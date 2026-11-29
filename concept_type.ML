@@ -1470,15 +1470,26 @@ fun home thy t =
       end
   end;
 
+(*the keys whose equations are being proved around a context*)
+structure Under_Proof = Proof_Data
+(
+  type T = term list;
+  fun init _ = [];
+);
+
 (*the meta equation whose left side is key: the one stored, when the theory has the theory of
   that; else proved, in the home of key or in the theory, apart from what the context assumes,
   and stored unless the one stored serves the theories that the new one serves.  None where
-  nothing proves it or the steps do not suffice.  The proof is one bounded unit, and the stored
-  equation charges the steps of its proof in such a unit: the bounds around count the same
-  whether the equation was stored or not*)
+  nothing proves it or the steps do not suffice, and where its own proof asks for it: a search
+  that the proof starts may come to key again, and nothing else would end that.  The proof is
+  one bounded unit, and the stored equation charges the steps of its proof in such a unit: the
+  bounds around count the same whether the equation was stored or not, except where the proofs
+  of two keys ask for each other: the one proved inside the proof of the other is stored with
+  the steps of a proof that was refused the other*)
 fun cached ctxt key prove =
   let
     val thy = Proof_Context.theory_of ctxt;
+    val under_proof = Under_Proof.get ctxt;
     fun peek tab =
       Termtab.lookup tab key |> Option.mapPartial (fn (steps, r) =>
         Option.map (pair steps) (Unsynchronized.weak_peek r));
@@ -1491,16 +1502,20 @@ fun cached ctxt key prove =
         fun live (entry as (_, (_, r))) = Unsynchronized.weak_active r ? Termtab.update entry;
       in if n < 255 then (n + 1, tab') else (0, Termtab.fold live tab' Termtab.empty) end;
     fun proved () =
-      bounded (K key) (fn ctxt' =>
-        let
-          val ctxts =
-            map (Simp_Steps.inherit ctxt' o Proof_Context.init_global)
-              (the_list (home thy key) @ [thy]);
-        in get_first prove ctxts |> Option.map (fn th => (the (Simp_Steps.count ctxt'), th)) end)
-        ctxt
-      |> Option.join
-      |> Option.map (fn (steps, th) =>
-        (Synchronized.change cache (store (steps, Thm.trim_context th)); Thm.transfer thy th));
+      if member (op aconv) under_proof key then NONE
+      else
+        bounded (K key) (fn ctxt' =>
+          let
+            val ctxts =
+              map (Under_Proof.put (key :: under_proof) o Simp_Steps.inherit ctxt' o
+                  Proof_Context.init_global)
+                (the_list (home thy key) @ [thy]);
+          in
+            get_first prove ctxts |> Option.map (fn th => (the (Simp_Steps.count ctxt'), th))
+          end) ctxt
+        |> Option.join
+        |> Option.map (fn (steps, th) =>
+          (Synchronized.change cache (store (steps, Thm.trim_context th)); Thm.transfer thy th));
   in
     (case peek (#2 (Synchronized.value cache)) of
       SOME (steps, th) =>
