@@ -745,6 +745,17 @@ fun selector_equation ctxt cond =
     in if Thm.is_reflexive eq then NONE else SOME eq end
   else NONE;
 
+(*th, then the conjuncts of its proposition (th again where it is no conjunction).  The test
+  comes first: HOLogic.conj_elims fails on Trueprop (f a b) only after instantiating its rule*)
+fun with_conjuncts th =
+  let
+    fun conjuncts th =
+      (case Thm.prop_of th of
+        \<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for _ _\<close>\<close> =>
+          let val (th1, th2) = HOLogic.conj_elim th in conjuncts th1 @ conjuncts th2 end
+      | _ => [th]);
+  in th :: conjuncts th end;
+
 (*c == True from |- c*)
 fun eq_true th =
   Thm.equal_intr (Thm.implies_intr (Thm.cprop_of th) @{thm TrueI})
@@ -1140,7 +1151,7 @@ fun run {max_leaps = leaps, unconditional, closing} ctxt0 prop =
       (*the premises that the simplifier has assumed here, and their conjuncts, each by its
         proposition in beta-eta normal form: what closes a condition by lookup*)
       val premise_facts =
-        assumed |> maps (fn th => th :: HOLogic.conj_elims th)
+        assumed |> maps with_conjuncts
         |> map (fn th => Conv.fconv_rule Drule.beta_eta_conversion th)
         |> map (fn th => (Thm.prop_of th, th))
         |> distinct (op aconv o apply2 #1);
