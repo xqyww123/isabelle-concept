@@ -1139,8 +1139,7 @@ val closing_bound = 400;
 
 (*ct rewritten once as in asm_lr_rewrite by the closing simpset, with the premises of ctxt that it
   lacks, in beta-eta normal form; none where closing_bound simplifier steps do not suffice.  The
-  steps count on that bound alone, on no counter of a bounded run around: the context of the
-  rewriting takes its open counters, which are none, from a context made of the theory*)
+  steps count on that bound alone, on no enclosing counter*)
 fun closing_rewrite ctxt (Closing_Simpset ss) ct =
   let
     val ctxt1 = Simplifier.put_simpset ss ctxt;
@@ -1148,7 +1147,7 @@ fun closing_rewrite ctxt (Closing_Simpset ss) ct =
       ctxt1
       |> Simplifier.add_prems
           (subtract Thm.eq_thm_prop (Simplifier.prems_of ctxt1) (Simplifier.prems_of ctxt))
-      |> Simp_Steps.inherit (Proof_Context.init_global (Proof_Context.theory_of ctxt));
+      |> Simp_Steps.uncounted;
   in
     Simp_Steps.limited closing_bound
       (fn ctxt3 => (Simplifier.asm_lr_rewrite ctxt3 then_conv Drule.beta_eta_conversion) ct) ctxt2

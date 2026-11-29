@@ -192,12 +192,8 @@ fun read_assumptions thy name (assumes: (Attrib.binding * (string * string list)
       else ());
     (*the type variables that the user wrote*)
     val written = filter (String.isPrefix "'") ((fold o fold) Term.add_tfree_names parsed []);
-    val names = Variable.names_of ((fold o fold) Variable.declare_term parsed ctxt);
-    val (parsed', _) = (fold_map o fold_map) Term.free_dummy_patterns parsed names;
-    fun close prop =
-      let val xs = rev (Variable.add_free_names ctxt prop [])
-      in Logic.close_prop_constraint (Variable.default_type ctxt) (xs ~~ xs) [] prop end;
-    val closed = (map o map) close parsed';
+    val closed =
+      (map o map) (Specification.close_form ctxt [] []) (Specification.dummy_frees ctxt [] parsed);
     val checked = unflat closed (Syntax.check_props ctxt (flat closed));
     (*a type variable that is no type parameter: written, or left by type inference*)
     val determined = Term.add_tfreesT (fastype_of S) [];
