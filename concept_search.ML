@@ -1337,9 +1337,9 @@ fun local_prems_of ctxt =
   distinct (op aconv) (map Thm.prop_of (Premises.get ctxt @ Simplifier.assumed_prems ctxt));
 
 (*The context in which the solver of a call runs on a subgoal with in_force hypotheses in
-  force: ctxt with the simpset of the solver of the call, without step counters (the counters
-  of goals stay), telling the
-  ready-made solvers what Solver_Context holds.  The hypotheses in force reach the solver in the
+  force: ctxt with the simpset of the solver of the call and with the counters of ctxt (how the
+  steps of a run count, run_solver decides), telling the ready-made solvers what Solver_Context
+  holds.  The hypotheses in force reach the solver in the
   subgoal, and a search started in its run reads those that the simplifier assumes from it; so
   the premises put by with_premises are dropped here.  The simpset of the call keeps the
   premises of the context of the outermost search, those that the simplifier has assumed
@@ -1348,7 +1348,6 @@ fun local_prems_of ctxt =
 fun solver_context_of ({closing, solver}: simpsets) in_force ctxt =
   ctxt
   |> Concept_Type.put_closing_simpset solver
-  |> Simp_Steps.uncounted
   |> Premises.put []
   |> Solver_Context.put (SOME {in_force = in_force, closing = closing});
 
@@ -1358,8 +1357,10 @@ datatype 'a outcome = Gave of 'a | Reached of bound;
 (*The run of the solver of a closing on a subgoal with in_force hypotheses in force, in the
   context of a solver made of ctxt, the schematic variables of the subgoal fixed, within the
   bounds of the closing: the first theorem without premises that it gives, or none; or the bound
-  that it reached, and then restoring has put back what it saved.  Its simplifier steps count on
-  its own counter alone, within the bound of the closing.  The goals that the searches inside
+  that it reached, and then restoring has put back what it saved.  With a bound, its simplifier
+  steps count on a counter of their own alone, within that bound; without one it opens no
+  counter, and they count on the counters open in ctxt, as the steps of the simplifier there
+  do.  The goals that the searches inside
   it tell count on a counter of its own too, within goals, and on those around it: where one of
   those has reached its bound, STOP.  What it raises goes through, after restoring has put back
   what it saved*)
@@ -1370,22 +1371,28 @@ fun run_solver ({solver, bound}: closing) goals simpsets ctxt (in_force, subgoal
     val ct = Thm.cterm_of ctxt' (fix subgoal);
     (*the solver gets the subgoal in HHF normal form, as the subgoals of a proof state are: a
       condition with parameters of its own stands under the hypotheses in force otherwise, and
-      a tactic that focuses a subgoal fails on that*)
-    val normal = Raw_Simplifier.rewrite_wrt ctxt' true Drule.norm_hhf_eqs ct;
-    val goal = Thm.rhs_of normal;
-    val st = Goal.init goal;
-    (*Goal.finish gives the goal in beta normal form; the theorem states the subgoal as it
-      stands, so that its premises are the hypotheses in force literally, which the wrappers,
-      the entrance or the simplifier around discharge*)
-    fun stated th =
-      (if Thm.prop_of th aconv Thm.term_of goal then th
-       else of_normal_form goal (Conv.fconv_rule Drule.beta_eta_conversion th))
-      |> Thm.equal_elim (Thm.symmetric normal);
+      a tactic that focuses a subgoal fails on that.  Those steps are steps of the run*)
     fun first ctxt'' =
-      Seq.pull (Seq.filter Thm.no_prems (Simplifier.solver ctxt'' solver 1 st))
-      |> Option.map (thaw_thm o stated o Goal.finish ctxt'' o #1);
+      let
+        val normal = Raw_Simplifier.rewrite_wrt ctxt'' true Drule.norm_hhf_eqs ct;
+        val goal = Thm.rhs_of normal;
+        (*Goal.finish gives the goal in beta normal form; the theorem states the subgoal as it
+          stands, so that its premises are the hypotheses in force literally, which the
+          wrappers, the entrance or the simplifier around discharge*)
+        fun stated th =
+          (if Thm.prop_of th aconv Thm.term_of goal then th
+           else of_normal_form goal (Conv.fconv_rule Drule.beta_eta_conversion th))
+          |> Thm.equal_elim (Thm.symmetric normal);
+      in
+        Seq.pull (Seq.filter Thm.no_prems (Simplifier.solver ctxt'' solver 1 (Goal.init goal)))
+        |> Option.map (thaw_thm o stated o Goal.finish ctxt'' o #1)
+      end;
+    (*with a bound, the steps of the run count on a counter of their own alone; without one,
+      they count where the simplification around the run counts*)
     val within_steps =
-      (case bound of SOME n => Simp_Steps.limited n first | NONE => SOME o first);
+      (case bound of
+        SOME n => Simp_Steps.limited n first o Simp_Steps.uncounted
+      | NONE => SOME o first);
     fun bounded ctxt'' =
       (case Goal_Count.limited goals within_steps ctxt'' of
         NONE => Reached Goals
