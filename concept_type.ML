@@ -17,7 +17,8 @@ selector Simpset rewrites with these simprocs and with no rule of the theory's s
 simp, what its congruence rules assume (P in P --> Q, x : A under a bounded quantifier) rewrites
 the other side.  It is used through selector_rewrite, selector_conv, selector_simp_tac and
 selector_simplify only, each call within a bound on the simplifier steps.  The conditions of
-rules are closed in a simpset without anything of the package (closing_simpset, closing_rewrite).
+rules are closed in a simpset at simp depth 0 (closing_simpset, put_closing_simpset), and
+closing_rewrite rewrites in it within a bound of its own.
 *)
 
 signature CONCEPT_TYPE =
@@ -62,22 +63,22 @@ sig
   val derive_truncate_cong: Proof.context -> {const: term, def: thm, position: int} ->
     cong_rule option
   val add_derived_congs: term -> thm -> string list -> theory -> theory
-  val in_selector_simp: Proof.context -> bool
+  val making_form: Proof.context -> bool
   val replaced_simpset: Proof.context -> simpset option
   val trace: bool Config.T
   val restoring: (unit -> exn option -> unit) -> Proof.context -> Proof.context
+  val with_restoring: ('a -> bool) -> (Proof.context -> 'a) -> Proof.context -> 'a
   val selector_rewrite: Proof.context -> cterm -> thm option
   val selector_conv: Proof.context -> conv
   val selector_simp_tac: Proof.context -> thm list -> int -> tactic
   val selector_simplify: Proof.context -> thm -> thm option
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   val may_rewrite: Proof.context -> term -> bool
-  val add_simproc: simproc -> Context.generic -> Context.generic
-  val add_mksimps_handler: string * Simplifier.mksimps_handler -> Context.generic ->
-    Context.generic
   type closing_simpset
   val closing_simpset: Proof.context -> simpset -> closing_simpset
-  val closing_bound: int
+  val selector_simp_step_limit: int Config.T
+  val condition_solver_step_limit: int Config.T
+  val put_closing_simpset: closing_simpset -> Proof.context -> Proof.context
   val closing_rewrite: Proof.context -> closing_simpset -> cterm -> thm option
   val selector_equation: Proof.context -> term -> thm option
   val source_equation: Proof.context -> term -> thm option
@@ -926,12 +927,13 @@ datatype stored_leaf = Inherited of term | Written of given_value;
 
 (** the selector Simpset **)
 
-(*whether a context is one that an entry of the selector Simpset has made, or comes from one:
-  for those whose procedures the selector Simpset calls*)
-val in_selector_simp_config =
-  Config.declare_bool ("concept_in_selector_simp", \<^here>) (K false);
+(*whether a context is one in which the package makes a form, or comes from one: a run of the
+  selector Simpset, or closing_rewrite; for the procedures and handlers that such a
+  simplification calls: a form must not depend on where it is made*)
+val making_form_config =
+  Config.declare_bool ("concept_making_form", \<^here>) (K false);
 
-fun in_selector_simp ctxt = Config.get ctxt in_selector_simp_config;
+fun making_form ctxt = Config.get ctxt making_form_config;
 
 (*the option concept_fact_trace, of the search for concept facts: declared here, for what this
   layer traces of its own work*)
@@ -941,14 +943,16 @@ val trace = Attrib.setup_config_bool \<^binding>\<open>concept_fact_trace\<close
   the selector Simpset, a filling of the cache, an attempt at a truncate congruence rule, a
   comparison of two values.  A unit that needs more gives NONE from bounded, and under
   concept_fact_trace says so, with what it was simplifying;
-  each unit says what it then gives.  Nested units count on the bounds around them too; with
-  one bound everywhere a nested unit never gives NONE: the outermost unit stops*)
-val step_bound = 150;
+  each unit says what it then gives.  Nested units count on the bounds around them too; where
+  the option is the same for all of them a nested unit never gives NONE: the outermost unit
+  stops*)
+val selector_simp_step_limit =
+  Attrib.setup_config_int \<^binding>\<open>concept_selector_simp_step_limit\<close> (K 150);
 
-(*State outside the units that work inside a unit changes.  It is put back where a unit does
-  not give its result, so that such a unit leaves nothing behind: save is called before a unit;
-  what it gives is called where the unit reaches its bound, with NONE, and where an exception
-  ends it, with that exception*)
+(*State outside the units and the closings of conditions that work inside them changes.  It is
+  put back where a unit or a closing does not give its result, so that it leaves nothing behind:
+  save is called before it; what save gives is called where it reaches its bound, with NONE,
+  and where an exception ends it, with that exception*)
 structure Restoring = Proof_Data
 (
   type T = (unit -> exn option -> unit) list;
@@ -957,21 +961,22 @@ structure Restoring = Proof_Data
 
 fun restoring save = Restoring.map (cons save);
 
-fun bounded simplifying f ctxt =
+(*f ctxt, a unit or a closing; reached: whether what it gives says that it reached a bound*)
+fun with_restoring reached f ctxt =
   let
     val saved = map (fn save => save ()) (Restoring.get ctxt);
     fun restore ending = List.app (fn put_back => put_back ending) saved;
-  in
-    (case
-      \<^try>\<open>Simp_Steps.limited step_bound f ctxt
-        catch exn => (restore (SOME exn); Exn.reraise exn)\<close>
-     of
+    val result = \<^try>\<open>f ctxt catch exn => (restore (SOME exn); Exn.reraise exn)\<close>;
+  in if reached result then restore NONE else (); result end;
+
+fun bounded simplifying f ctxt =
+  let val n = Config.get ctxt selector_simp_step_limit in
+    (case with_restoring is_none (Simp_Steps.limited n f) ctxt of
       NONE =>
-        (restore NONE;
-         if Config.get ctxt trace then
+        (if Config.get ctxt trace then
           tracing ("the selector Simpset stopped: it reached its bound of " ^
-            string_of_int step_bound ^ " simplifier steps.\n  simplifying: " ^
-            Syntax.string_of_term ctxt (simplifying ()))
+            string_of_int n ^ (if n = 1 then " simplifier step" else " simplifier steps") ^
+            ".\n  simplifying: " ^ Syntax.string_of_term ctxt (simplifying ()))
          else ();
          NONE)
     | result => result)
@@ -1041,7 +1046,7 @@ fun put_selector_simpset ctxt =
   |> Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept)
   |> Simplifier.put_simpset (#1 (Selector_Simpset.get (Context.Proof ctxt)))
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
-  |> Config.put in_selector_simp_config true;
+  |> Config.put making_form_config true;
 
 in
 
@@ -1098,59 +1103,42 @@ end;
 
 (** the simpset that closes conditions **)
 
-(*what the package has put into the simpset of a context: its simprocs, each under a serial
-  taken where it is added (several share a name, and no equality on simprocs is exported), and
-  the names of its mksimps handlers*)
-structure Package_Items = Generic_Data
-(
-  type T = simproc Inttab.table * string list;
-  val empty = (Inttab.empty, []);
-  fun merge ((procs, names), (procs', names')) =
-    (Inttab.merge (K true) (procs, procs'), Library.merge (op =) (names, names'));
-);
-
-(*the package puts simprocs and mksimps handlers into the simpset of a context only through these
-  two, so that closing_simpset takes all of them out*)
-fun add_simproc proc context =
-  context
-  |> Simplifier.map_simpset (Simplifier.add_proc proc)
-  |> Package_Items.map (apfst (Inttab.update (serial (), proc)));
-
-fun add_mksimps_handler (name, handler) context =
-  context
-  |> Simplifier.map_simpset (Simplifier.add_mksimps_handler (name, handler))
-  |> Package_Items.map (apsnd (insert (op =) name));
-
-(*a simpset in which nothing of the package runs*)
+(*a simpset at simp depth 0*)
 datatype closing_simpset = Closing_Simpset of simpset;
 
-(*ss at simp depth 0, without what the package has put into simpsets; on an invisible context,
-  as ss may lack some of it*)
+(*ss at simp depth 0*)
 fun closing_simpset ctxt ss =
-  let val (procs, names) = Package_Items.get (Context.Proof ctxt) in
-    Closing_Simpset
-      (Simplifier.simpset_map (Context_Position.set_visible false ctxt)
-        (Simplifier.reset_simp_depth #>
-          Inttab.fold (Simplifier.del_proc o #2) procs #>
-          fold Simplifier.del_mksimps_handler names) ss)
-  end;
+  Closing_Simpset (Simplifier.simpset_map ctxt Simplifier.reset_simp_depth ss);
 
-val closing_bound = 400;
+(*the simplifier steps of one closing of a condition, where the package bounds them: the bound
+  of the closings of its call sites, and that of closing_rewrite*)
+val condition_solver_step_limit =
+  Attrib.setup_config_int \<^binding>\<open>concept_fact_condition_solver_step_limit\<close>
+    (K 400);
+
+(*ctxt with the closing simpset: where the conditions of rules are closed.  Whether a form is
+  being made stays as ctxt has it*)
+fun put_closing_simpset (Closing_Simpset ss) ctxt =
+  Simplifier.put_simpset ss ctxt;
 
 (*ct rewritten once as in asm_lr_rewrite by the closing simpset, with the premises of ctxt that it
-  lacks, in beta-eta normal form; none where closing_bound simplifier steps do not suffice.  The
-  steps count on that bound alone, on no enclosing counter*)
-fun closing_rewrite ctxt (Closing_Simpset ss) ct =
+  lacks, in beta-eta normal form, on a context in which a form is made; none where the
+  simplifier steps of concept_fact_condition_solver_step_limit do not suffice, and then what
+  restoring saved is put back, as where an exception ends it.  The steps count on that bound
+  alone, on no enclosing counter*)
+fun closing_rewrite ctxt closing ct =
   let
-    val ctxt1 = Simplifier.put_simpset ss ctxt;
+    val ctxt1 = put_closing_simpset closing ctxt |> Config.put making_form_config true;
     val ctxt2 =
       ctxt1
       |> Simplifier.add_prems
           (subtract Thm.eq_thm_prop (Simplifier.prems_of ctxt1) (Simplifier.prems_of ctxt))
       |> Simp_Steps.uncounted;
   in
-    Simp_Steps.limited closing_bound
-      (fn ctxt3 => (Simplifier.asm_lr_rewrite ctxt3 then_conv Drule.beta_eta_conversion) ct) ctxt2
+    with_restoring is_none
+      (Simp_Steps.limited (Config.get ctxt condition_solver_step_limit)
+        (fn ctxt3 => (Simplifier.asm_lr_rewrite ctxt3 then_conv Drule.beta_eta_conversion) ct))
+      ctxt2
   end;
 
 
@@ -2390,7 +2378,11 @@ fun add_selector_simproc name lhss context =
       Simplifier.make_simproc (Context.proof_of context)
         {name = name, kind = Simplifier.Simproc, lhss = lhss, proc = K selector_proc,
          identifier = []};
-  in context |> add_simproc proc |> map_selector_simpset (Simplifier.add_proc proc) end;
+  in
+    context
+    |> Simplifier.map_simpset (Simplifier.add_proc proc)
+    |> map_selector_simpset (Simplifier.add_proc proc)
+  end;
 
 (*the split of the more of the layer below that of concept name, whose views are defined, as
   users see it: an anonymous leaf is read through its view; its simproc on the equations at the

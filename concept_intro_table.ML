@@ -275,9 +275,9 @@ sig
   and premise =
       Concept of
        {params: (string * (string * typ)) list, hyps: term list, derivation: derivation}
-    | Remaining of {cond: term, simp: equation option}
+    | Remaining of {cond: term, simp: equation option, closed: thm option}
   val derivation_terms: derivation -> term list
-  val shown_condition: {cond: term, simp: equation option} -> term
+  val shown_condition: {cond: term, simp: equation option, closed: thm option} -> term
   val formula_of: term -> term
   val formula_conv: Proof.context -> conv
   val conditions_of: derivation -> term
@@ -286,7 +286,7 @@ sig
   val prop_of_formula: Proof.context -> term -> thm -> thm
   val disj_elim: thm -> thm -> thm -> thm
   val goal_thm: Proof.context -> derivation -> thm -> thm
-  datatype failure = No_Plan | User_Limit | Not_Concept_Goal
+  datatype failure = No_Plan | Stopped | Not_Concept_Goal
   datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure
   type destruct_work = {safe_intro: bool, notation: bool, masked_entries: bool}
   datatype site = In_Context | Internal_Call | Host_Premise | Theory_Level
@@ -304,7 +304,7 @@ sig
   val auto_extraction: bool Config.T
   val concept_extract: Proof.context -> Proof.context
   val lookup_fact: Proof.context -> term -> thm option
-  val lookup_table: Proof.context -> thm list  (*for tests*)
+  val lookup_table: Proof.context -> thm list
 end;
 
 (*the form of a concept fact, sealed inside Concept_Intro_Table*)
@@ -893,7 +893,9 @@ type equation = thm lazy;
 (*a solution without an entry: its rule is a theorem that another search of the same call has
   proved without conditions; it states the form of the goal and has no premise.  A parameter
   of a premise: the name that its binder has in the rule, and the free variable that stands
-  for it in the hypotheses and below*)
+  for it in the hypotheses and below.  A condition that a closing has closed: closed, the
+  theorem H1 ==> ... ==> Hn ==> the condition as it is given to the user, the Hi being
+  hypotheses in force where it stands*)
 datatype derivation =
   Goal of {goal: term, form: equation option, solutions: solution list}
 and solution =
@@ -902,7 +904,7 @@ and solution =
 and premise =
     Concept of
        {params: (string * (string * typ)) list, hyps: term list, derivation: derivation}
-  | Remaining of {cond: term, simp: equation option};
+  | Remaining of {cond: term, simp: equation option, closed: thm option};
 
 (*every term that a derivation speaks of, the parameters of its wrappers among them: with their
   schematic variables fixed, nothing in it has one*)
@@ -913,12 +915,13 @@ fun derivation_terms (Goal {goal, form, solutions}) =
     maps
       (fn Concept {params, hyps, derivation} =>
             map (Free o #2) params @ hyps @ derivation_terms derivation
-        | Remaining {cond, simp} =>
-            cond :: map (Thm.prop_of o Lazy.force) (the_list simp)) premises) solutions;
+        | Remaining {cond, simp, closed} =>
+            cond :: map (Thm.prop_of o Lazy.force) (the_list simp) @
+              map Thm.prop_of (the_list closed)) premises) solutions;
 
 (*a condition as it is given to the user: what the selector Simpset made of it, where that is
   another proposition*)
-fun shown_condition {cond, simp: equation option} =
+fun shown_condition {cond, simp: equation option, closed = _: thm option} =
   (case simp of
     SOME eq => #2 (Logic.dest_equals (Thm.prop_of (Lazy.force eq)))
   | NONE => cond);
@@ -948,7 +951,7 @@ fun formula_conv ctxt ct =
 
 (*the conditions that a derivation leaves, as one formula: the solutions of a goal are
   alternatives, the premises of a solution hold together; a condition is in the shape given to
-  the user*)
+  the user, True where it is closed*)
 fun conditions_of (Goal {solutions, ...}) =
   foldr1 HOLogic.mk_disj (map (fn Solution {premises, ...} =>
     if null premises then \<^Const>\<open>True\<close>
@@ -957,7 +960,9 @@ and premise_conditions (Concept {params, hyps, derivation}) =
       conditions_of derivation
       |> fold_rev (fn hyp => fn A => HOLogic.mk_imp (formula_of hyp, A)) hyps
       |> fold_rev (fn (_, (x, T)) => fn A => HOLogic.mk_all (x, T, A)) params
-  | premise_conditions (Remaining condition) = formula_of (shown_condition condition);
+  | premise_conditions (Remaining (condition as {closed, ...})) =
+      if is_some closed then \<^Const>\<open>True\<close>
+      else formula_of (shown_condition condition);
 
 (*a proposition under the parameters and the hypotheses of a premise again: each parameter is
   bound under the name that its binder has in the rule*)
@@ -980,8 +985,8 @@ fun map_derivation (f: term -> term) (g: thm -> thm) =
           Concept
            {params = map (apsnd (dest_Free o f o Free)) params, hyps = map f hyps,
             derivation = goal derivation}
-      | premise (Remaining {cond, simp}) =
-          Remaining {cond = f cond, simp = eq simp};
+      | premise (Remaining {cond, simp, closed}) =
+          Remaining {cond = f cond, simp = eq simp, closed = Option.map g closed};
   in goal end;
 
 
@@ -1034,9 +1039,17 @@ fun goal_thm ctxt (Goal {form, solutions, ...}) conditions =
           (@{map 3} premise_thm premises (Thm.prems_of rule') parts)
       end
 
-    (*the premise of the rule as the rule has it, from the theorem of what it leaves*)
-    and premise_thm (Remaining (condition as {simp, ...})) _ th =
-          backwards simp (prop_of_formula ctxt (shown_condition condition) th)
+    (*the premise of the rule as the rule has it, from the theorem of what it leaves; a closed
+      condition from its theorem, the hypotheses in force assumed*)
+    and premise_thm (Remaining (condition as {simp, closed, ...})) _ th =
+          backwards simp
+            (case closed of
+              SOME th' =>
+                Drule.implies_elim_list th'
+                  (map Thm.assume
+                    (take (Thm.nprems_of th' - Logic.count_prems (shown_condition condition))
+                      (Thm.cprems_of th')))
+            | NONE => prop_of_formula ctxt (shown_condition condition) th)
       | premise_thm (Concept {params, hyps, derivation}) prem th =
           let
             (*what the premise leaves, under its parameters and hypotheses again*)
@@ -1055,7 +1068,7 @@ fun goal_thm ctxt (Goal {form, solutions, ...}) conditions =
           in close prem params [] end;
   in backwards form (cases solutions conditions) end;
 
-datatype failure = No_Plan | User_Limit | Not_Concept_Goal;
+datatype failure = No_Plan | Stopped | Not_Concept_Goal;
 
 datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure;
 
@@ -2581,34 +2594,14 @@ fun lookup_parts th =
 (*the first theorem of a proposition stays*)
 fun add_part th table = if Item_Net.member table th then table else Item_Net.update th table;
 
-(*the closing simpset of the simpset of a context, kept with that simpset: making one takes a
-  deletion for each simproc of the package, and the facts of a context mostly come in under
-  one simpset*)
-structure Closing = Proof_Data
-(
-  type T = (simpset * Concept_Type.closing_simpset) option;
-  fun init _ = NONE;
-);
-
-fun closing_simpset ctxt =
-  let
-    val ss = Simplifier.simpset_of ctxt;
-    fun made () =
-      let val closing = Concept_Type.closing_simpset ctxt ss
-      in (closing, Closing.put (SOME (ss, closing)) ctxt) end;
-  in
-    (case Closing.get ctxt of
-      SOME (ss', closing) => if pointer_eq (ss, ss') then (closing, ctxt) else made ()
-    | NONE => made ())
-  end;
-
 (*The forms of a fact th after the one as written: th rewritten by the selector Simpset; that,
-  or th where there is none, simplified once by the closing simpset.  A step that fails, as
+  or th where there is none, simplified once by the closing simpset of the context.  A step that fails, as
   with a simproc of the user that fails, gives no form, like a simplification for which the
   steps do not suffice; nothing is said, and no error of it reaches the proof of the user.
   The schematic variables of th are fixed meanwhile*)
-fun further_forms ctxt closing th =
+fun further_forms ctxt th =
   let
+    val closing = Concept_Type.closing_simpset ctxt (Simplifier.simpset_of ctxt);
     val {context = ctxt', freeze, thaw_thm, ...} =
       Concept_Type.fix_schematics ctxt (Thm.prop_of th :: Thm.hyps_of th);
     fun step conv th' =
@@ -2633,10 +2626,7 @@ fun enter_lookup th0 ctxt =
   in
     if forall (Item_Net.member (Lookup.get ctxt)) written then ctxt
     else
-      let val (closing, ctxt') = closing_simpset ctxt in
-        Lookup.map
-          (fold add_part (written @ maps lookup_parts (further_forms ctxt' closing th))) ctxt'
-      end
+      Lookup.map (fold add_part (written @ maps lookup_parts (further_forms ctxt th))) ctxt
   end;
 
 
@@ -2759,8 +2749,9 @@ fun put_premise th0 =
 (*The handler of simp.  It gets a theorem with hypotheses: a part of a premise that the
   simplifier assumes, as the handlers of HOL have split it, or a rule that the user gives in a
   proof and that depends on an assumption.  It is taken apart with the mask of its hypotheses
-  (inside the selector Simpset it is only put), and the rules that the simplifier makes of it by default are kept; for a rule of the user the
-  simplifier drops what the handler did to the context, and the fact is mostly known already.
+  (where the package makes a form it is only put: Concept_Type.making_form), and the rules that
+  the simplifier makes of it by default are kept; for a rule of the user the simplifier drops
+  what the handler did to the context, and the fact is mostly known already.
   A theorem without hypotheses, and one without work, is passed over: the simplifier goes on as
   without the handler*)
 fun simp_handler ctxt th =
@@ -2769,7 +2760,7 @@ fun simp_handler ctxt th =
   else
     let
       val ctxt' =
-        if Concept_Type.in_selector_simp ctxt then put_premise th ctxt
+        if Concept_Type.making_form ctxt then put_premise th ctxt
         else
           destruct_assms {safe_intro = false, notation = false, masked_entries = true}
             Internal_Call [th] ctxt;
@@ -2785,8 +2776,9 @@ val _ =
             kept_by_clear_simpset = false, handler = simp_handler});
     in
       thy
-      |> Context.theory_map (Concept_Type.add_mksimps_handler handler #>
-        Concept_Type.map_selector_simpset (Simplifier.add_mksimps_handler handler))
+      |> Context.theory_map
+        (Simplifier.map_simpset (Simplifier.add_mksimps_handler handler) #>
+          Concept_Type.map_selector_simpset (Simplifier.add_mksimps_handler handler))
     end);
 
 end;
