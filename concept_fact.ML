@@ -1,11 +1,11 @@
 (*  Title:      concept_fact.ML
 
 The upper file of concept_fact: the entrance for goals that must leave no condition, and the
-procedure of the selector Simpset on it; the
-proof method concept_fact and its tactic; the attribute [[concept_fact "P"]], whose entrance
-prove_proposition is that of the attribute of_concept too, and name_of, which prints that
-attribute for a proposition; the decision on the host premise of an instance.  Not yet: the
-simproc concept_fact, and the trigger of Sledgehammer.
+two simprocs on it, concept_condition of the selector Simpset and concept_fact of the simpset
+of the theory; the proof method concept_fact and its tactic; the attribute
+[[concept_fact "P"]], whose entrance prove_proposition is that of the attribute of_concept too,
+and name_of, which prints that attribute for a proposition; the decision on the host premise of
+an instance.  Not yet: the trigger of Sledgehammer.
 *)
 
 signature CONCEPT_FACT =
@@ -13,7 +13,7 @@ sig
   type found = Concept_Search.found
   val trace: bool Config.T
   val search: {max_distance: int option, closing: Concept_Search.closing} -> Proof.context ->
-    term -> found Concept_Intro_Table.result
+    term -> found Concept_Reasoner.result
   val prove: Proof.context -> found -> thm
   val unconditional_fact: Concept_Search.closing -> Proof.context -> term -> thm option
   val concept_fact_tac: {max_distance: int option, warn_goal_limit: bool} ->
@@ -26,7 +26,7 @@ end;
 structure Concept_Fact: CONCEPT_FACT =
 struct
 
-structure Intro = Concept_Intro_Table;
+structure Intro = Concept_Reasoner;
 
 type found = Concept_Search.found;
 
@@ -48,28 +48,49 @@ fun bounded_simplifier ctxt =
   Concept_Search.simplifier (SOME (Config.get ctxt Concept_Type.condition_solver_step_limit));
 
 
-(** the procedure of the selector Simpset for the conditions of its rules **)
+(** the two simprocs **)
 
-(*a condition is a fact of the base concept.  It is searched without conditions in the context
-  that the simplifier hands over, unchanged: there the search finds what the searches around
-  this simplification tell it, and what it raises goes through to them*)
-fun condition_proc ctxt ct =
-  unconditional_fact (bounded_simplifier ctxt) ctxt (HOLogic.mk_Trueprop (Thm.term_of ct))
+(*A concept fact is searched without conditions in the context that the simplifier hands over,
+  unchanged: there the search finds what the searches around this simplification tell it, and
+  what it raises goes through to them.  What the search proves rewrites to True*)
+fun fact_proc closing ctxt ct =
+  unconditional_fact (closing ctxt) ctxt (HOLogic.mk_Trueprop (Thm.term_of ct))
   |> Option.map (fn th => th RS @{thm Eq_TrueI});
 
+(*concept_condition, in the selector Simpset: the conditions of its rules are facts of the base
+  concept, and the simplifier closes the conditions of that search within its bound*)
 val _ =
   Theory.setup (fn thy =>
-    let
-      val base = Concept_Type.base_name thy;
-      val T = domain_type (Sign.the_const_type thy base);
-      val simproc =
-        Simplifier.make_simproc (Proof_Context.init_global thy)
-          {name = "concept_condition", kind = Simplifier.Simproc,
-           lhss = [Concept_Package.holds base (Var (("x", 0), T))],
-           proc = K condition_proc, identifier = []};
-    in
-      Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_proc simproc)) thy
+    let val base = Concept_Type.base_name thy in
+      Context.theory_map
+        (Concept_Type.map_selector_simpset
+          (Simplifier.add_proc
+            (Simplifier.make_simproc (Proof_Context.init_global thy)
+             {name = "concept_condition", kind = Simplifier.Simproc,
+              lhss =
+                [Concept_Package.holds base
+                  (Var (("x", 0), domain_type (Sign.the_const_type thy base)))],
+              proc = K (fact_proc bounded_simplifier), identifier = []}))) thy
     end);
+
+(*concept_fact, in the simpset of the theory: a concept fact that a search without conditions
+  proves rewrites to True.  So the simp of the user closes a subgoal that is a concept fact, and
+  proves the concept condition of a rule.  The conditions of that search are closed by the
+  simplifier without a bound of steps of its own: its steps are steps of the simplification
+  that called the simproc, and count where that one counts.  So the simp of the user closes
+  them as it would close them itself, and a bounded simplification of the package (a fact that
+  comes into a context) stays within its bound.
+  One simproc serves every concept, as those of the record package serve every record: its
+  pattern is every proposition of HOL, and the search refuses at once what is no concept fact.
+  It has a name of its own, so "simproc del: concept_fact" removes it*)
+val concept_fact_proc = fact_proc (K (Concept_Search.simplifier NONE));
+
+val _ =
+  Theory.setup
+    (Named_Target.theory_map
+      (#2 o Simplifier.define_simproc
+       {passive = false, name = \<^binding>\<open>concept_fact\<close>, kind = Simplifier.Simproc,
+        lhss = [Free ("P", HOLogic.boolT)], proc = K concept_fact_proc, identifier = []}));
 
 
 

@@ -662,11 +662,11 @@ sig
   val rewriting_and_lookup: simpset option -> int option -> closing
   val simplifier: int option -> closing
   val with_premises: thm list -> Proof.context -> Proof.context
-  type found = {derivation: Concept_Intro_Table.derivation, closed: thm list}
+  type found = {derivation: Concept_Reasoner.derivation, closed: thm list}
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
-    found Concept_Intro_Table.result
+    found Concept_Reasoner.result
   val search_with_counts: {max_distance: int option, closing: closing} -> Proof.context ->
-    term -> found Concept_Intro_Table.result * {keys: int, goals: int}  (*for tests*)
+    term -> found Concept_Reasoner.result * {keys: int, goals: int}  (*for tests*)
   val search_unconditional: closing -> Proof.context -> term -> found option
   val closing_run_for_tests: closing -> Proof.context -> term -> term * thm option option
   val fact_rule_for_tests: thm -> thm option
@@ -677,7 +677,7 @@ end;
 structure Concept_Search: CONCEPT_SEARCH =
 struct
 
-structure Intro = Concept_Intro_Table;
+structure Intro = Concept_Reasoner;
 structure Kernel = Concept_Search_Kernel;
 
 
@@ -1308,7 +1308,7 @@ type simpsets = {closing: Concept_Type.closing_simpset, solver: Concept_Type.clo
 (*the rules enter on a context that prints no warning for a rule that the simpset has already*)
 fun call_simpsets ctxt =
   let
-    val ss = the_default (Simplifier.simpset_of ctxt) (Concept_Type.replaced_simpset ctxt);
+    val ss = Concept_Type.contextual_simpset ctxt;
     val with_facts =
       Simplifier.simpset_map ctxt
         (Context_Position.set_visible false #> Simplifier.add_simps (fact_rules ctxt)) ss;

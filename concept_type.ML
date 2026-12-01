@@ -65,6 +65,7 @@ sig
   val add_derived_congs: term -> thm -> string list -> theory -> theory
   val making_form: Proof.context -> bool
   val replaced_simpset: Proof.context -> simpset option
+  val contextual_simpset: Proof.context -> simpset
   val trace: bool Config.T
   val restoring: (unit -> exn option -> unit) -> Proof.context -> Proof.context
   val with_restoring: ('a -> bool) -> (Proof.context -> 'a) -> Proof.context -> 'a
@@ -991,6 +992,11 @@ structure Replaced_Simpset = Proof_Data
 );
 
 val replaced_simpset = Replaced_Simpset.get;
+
+(*the contextual simpset: the simpset of the context or, inside a run of the selector Simpset,
+  the one that the first such run around has replaced.  A search closes its conditions in it,
+  and the lookup table simplifies a fact in it*)
+fun contextual_simpset ctxt = the_default (Simplifier.simpset_of ctxt) (replaced_simpset ctxt);
 
 (*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
   the four entries to run it, each within a bound.  A procedure that the selector Simpset calls

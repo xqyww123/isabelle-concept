@@ -31,6 +31,7 @@ sig
   structure Declared: HOOKS where type arg = string and type state = theory
   type defined = {concept: string, binding: binding, mixfix: mixfix, lhs: term}
   structure Defined: HOOKS where type arg = defined and type state = local_theory
+  val auto_extraction: bool Config.T
   val declare: header -> theory -> concept * theory
   val pretty_constants: theory -> header -> Pretty.T
 end;
@@ -794,6 +795,12 @@ fun target_abbrev name prmode (b, mx) global_rhs (_, term_params) =
 
 (* the target *)
 
+(*whether a fact that a context indexes by its proposition is taken apart as it comes in: read
+  by the function on those facts (concept_reasoner.ML).  Off by default; the block of a concept
+  puts it on for its own assumption (target, below)*)
+val auto_extraction =
+  Attrib.setup_config_bool \<^binding>\<open>auto_concept_extraction\<close> (K false);
+
 fun target name : Named_Target.other_target =
   let
     val cname = Long_Name.base_name name;
@@ -807,12 +814,16 @@ fun target name : Named_Target.other_target =
           |> Proof_Context.add_fixes (fixes S) |> #2;
       in
         (*the assumption is a fact of a statement, as in a context with assumes: indexed by
-          its proposition*)
+          its proposition.  It is taken apart whatever auto_concept_extraction says: it is the
+          package's own assumption, not a fact that the user states.  A fact stated inside
+          the block follows the setting of the user*)
         ctxt
+        |> Config.put auto_extraction true
         |> Proof_Context.set_stmt true
         |> Proof_Context.add_assms Assumption.assume_export
             [((axiom, [Classical.safe_intro NONE]), [(assumption, [])])] |> #2
         |> Proof_Context.restore_stmt ctxt
+        |> Config.restore auto_extraction ctxt
         |> Proof_Context.put_default_fact_qualifiers (qualifiers thy name)
         |> Config.put Local_Theory.global_form_enabled true
       end;
