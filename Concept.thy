@@ -12,6 +12,7 @@ ML_file \<open>concept_type.ML\<close>
 setup \<open>Concept_Type.declare_base\<close>
 
 ML_file \<open>concept_package.ML\<close>
+ML_file \<open>forward_loop_detection.ML\<close>
 ML_file \<open>concept_reasoner.ML\<close>
 ML_file \<open>concept_search.ML\<close>
 ML_file \<open>concept_fact.ML\<close>
