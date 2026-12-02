@@ -268,6 +268,9 @@ sig
   type matched =
    {premises: term list, rule: thm lazy, concept_distance: int, how: how_matched}
   val match_rule: Proof.context -> entry -> form -> matched option
+  val fresh_index: int -> int
+  val instantiate_matched: Proof.context -> typ TVars.table * term Vars.table -> matched ->
+    matched
   type equation = thm lazy
   datatype derivation =
     Goal of {goal: term, form: equation option, solutions: solution list}
@@ -306,7 +309,9 @@ sig
   val auto_extraction: bool Config.T
   val extract_concepts: thm list -> Proof.context -> Proof.context
   val lookup_fact: Proof.context -> term -> thm option
+  val lookup_candidates: Proof.context -> term -> thm list
   val lookup_table: Proof.context -> thm list
+  val fact_parts: Proof.context -> thm -> thm list
 end;
 
 (*the form of a concept fact, sealed inside Concept_Reasoner*)
@@ -774,11 +779,13 @@ fun concept_distance thy N (C, t) distance =
       | NONE => distance)
   | _ => distance);
 
-(*a theorem under a matcher, in beta-eta normal form*)
-fun instance_of ctxt env th =
+(*a theorem under an instantiation, and under a matcher, in beta-eta normal form*)
+fun instance_at ctxt inst th =
   th
-  |> Thm.instantiate (Concept_Type.certify ctxt (Concept_Type.instantiation env))
+  |> Thm.instantiate (Concept_Type.certify ctxt inst)
   |> Conv.fconv_rule Drule.beta_eta_conversion;
+
+fun instance_of ctxt env = instance_at ctxt (Concept_Type.instantiation env);
 
 (*A rule ... ==> N s on a goal C t, N being C or below it.  First s is matched against t as
   written; else the type layer makes the truncations of the two equal (3.2 of the search plan),
@@ -900,6 +907,13 @@ fun match_rule ctxt ({concept = N, rule, pos, ...}: entry) form =
                     end))
         end)
   end;
+
+(*a matched rule at values of variables that the match has left: its premises and its theorem
+  under the instantiation, in beta-eta normal form; inst as Concept_Type.instantiation gives
+  one: a term variable at its type after the type instantiation*)
+fun instantiate_matched ctxt inst ({premises, rule, concept_distance, how}: matched) : matched =
+  {premises = map (Envir.beta_eta_contract o Term_Subst.instantiate inst) premises,
+   rule = Lazy.map (instance_at ctxt inst) rule, concept_distance = concept_distance, how = how};
 
 
 
@@ -1310,6 +1324,25 @@ fun open_fact th =
   | \<^Const_>\<open>Trueprop for \<^Const_>\<open>All _ for _\<close>\<close> => open_fact (th RS @{thm spec})
   | _ => [Conv.fconv_rule Drule.beta_eta_conversion th]);
 
+(*The parts of a theorem th by which a fact in hand is used where the conditions of rules are
+  closed: th in the form of a fact that comes in (normal), opened at the conjunctions and
+  universal quantifications of HOL at the head of its conclusion (open_fact); then the rules that
+  the simplifier of HOL takes out of th beyond those where it takes a premise apart
+  (Simpdata.mk_atomize with the pairs of HOL and Set, as Main has them): at an implication, a
+  bounded universal quantification or a conditional, and at what is below them.  The premises of
+  th stay on every part, first; a rule has premises of its own after them.  Each part is in
+  beta-eta normal form.  Of a fact without premises, the parts without premises are those of
+  open_fact, by which its forms enter the lookup table (lookup_parts); all of them serve where a
+  fact stands in force, as a premise of a subgoal or of the simplifier*)
+fun fact_parts ctxt th0 =
+  let
+    val th = normal ctxt th0;
+    val rules =
+      Simpdata.mk_atomize ctxt Simpdata.mksimps_pairs th
+      |> filter (fn part => Thm.nprems_of part > Thm.nprems_of th)
+      |> map (Conv.fconv_rule Drule.beta_eta_conversion);
+  in open_fact th @ rules end;
+
 
 (* the table *)
 
@@ -1339,6 +1372,11 @@ fun lookup_fact ctxt prop =
         |> Option.map (fn env => instance_of ctxt env th)
       end;
   in get_first instance (Item_Net.retrieve_matching (Lookup.get ctxt) prop) end;
+
+(*the facts of the table that may unify with the proposition prop, which is in beta-eta normal
+  form: the latest first, the order in which lookup_fact tries them.  A loose bound variable
+  of prop stands for a parameter of a subgoal: it unifies with a variable of a fact only*)
+fun lookup_candidates ctxt prop = Item_Net.retrieve (Lookup.get ctxt) prop;
 
 (*the parts by which a form goes in: what open_fact gives of it, without True, without the
   concept facts, which the intro table has, and without what is no proposition of HOL, as a

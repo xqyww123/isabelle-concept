@@ -42,9 +42,12 @@ sig
   val instantiation: Type.tyenv * Envir.tenv -> typ TVars.table * term Vars.table
   val certify: Proof.context -> typ TVars.table * term Vars.table ->
     ctyp TVars.table * cterm Vars.table
-  val fix_schematics: Proof.context -> term list ->
+  type fixing =
    {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
     thawT: typ -> typ, thaw_thm: thm -> thm}
+  val fix_schematics_except: (indexname * sort) list * (indexname * typ) list ->
+    Proof.context -> term list -> fixing
+  val fix_schematics: Proof.context -> term list -> fixing
   val fixing: Proof.context -> term list ->
     (Proof.context -> (thm -> thm) -> (term -> term) -> thm) -> thm
   val truncate_eq: Proof.context -> {concept: string, s: term, t: term} ->
@@ -3130,9 +3133,20 @@ fun prove_truncate_eq ctxt inst known (top: level) =
 (*A context that fixes the schematic variables of the terms, with the ways there, for terms and
   theorems, and back, for terms, types and theorems.  The terms are declared first, so that no
   name that the context invents is one of theirs*)
-fun fix_schematics ctxt ts =
+type fixing =
+ {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
+  thawT: typ -> typ, thaw_thm: thm -> thm};
+
+(*all but these type and term variables, which stay schematic; none of the others has one of
+  these type variables in its type.  The variables are read as import_inst reads those of ts,
+  so that, where none is kept, each gets the name that it invents for it there*)
+fun fix_schematics_except (keptT, kept) ctxt ts : fixing =
   let
-    val (inst, ctxt') = Variable.import_inst true ts (fold Variable.declare_term ts ctxt);
+    val fixed =
+      map (Logic.mk_type o TVar)
+        (subtract (op =) keptT (TVars.list_set (TVars.build (fold TVars.add_tvars ts)))) @
+      map Var (subtract (op =) kept (Vars.list_set (Vars.build (fold Vars.add_vars ts))));
+    val (inst, ctxt') = Variable.import_inst true fixed (fold Variable.declare_term ts ctxt);
     val (revertT, revert) = Variable.import_inst_revert inst;
   in
     {context = ctxt',
@@ -3144,6 +3158,8 @@ fun fix_schematics ctxt ts =
        Thm.instantiate_frees
         (TFrees.map (K (Thm.ctyp_of ctxt)) revertT, Frees.map (K (Thm.cterm_of ctxt)) revert)}
   end;
+
+val fix_schematics = fix_schematics_except ([], []);
 
 (*f in a context that fixes the schematic variables of the terms; it gets this fixing for
   theorems and for terms.  Its theorem comes back with these variables schematic again, so
