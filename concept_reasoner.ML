@@ -1360,11 +1360,11 @@ fun activation_list thy C = map (Thm.transfer thy) (Symtab.lookup_list (Activati
 type further = {fact: Form.fact, changed: bool, apart: bool, supplements: Form.fact list};
 
 (*A piece of work that the limit has stopped (4A.5): a node with the step that the limit
-  refused it.  size: that of the fact that first recorded the work, kept through
-  continuations, by which the work is as large as that fact allows, whoever continues it.
-  recorder: the key of the fact that came in for the traversal which recorded the piece.
-  names: the entries under which the piece is named; a node that meets one of them continues
-  the piece.  Only a call without a mask leaves pieces*)
+  refused it.  key: that of the node.  size: that of the fact that first recorded the work,
+  kept through continuations, by which the work is as large as that fact allows, whoever
+  continues it.  recorder: the key of the fact that came in for the traversal which recorded
+  the piece.  names: the entries under which the piece is named; a node that meets one of them
+  continues the piece.  Only a call without a mask leaves pieces*)
 datatype stopped_step =
   Apply_Rules of thm * (string * int) list * Loop.chain
     (*to a relation fact; the keys of the rules that the detection has withheld there, and the
@@ -1374,25 +1374,26 @@ datatype stopped_step =
 | Further_Work of further;   (*of an activation result in the table*)
 
 type stopped =
- {step: stopped_step, size: int, recorder: term, names: Termset.T};
+ {key: term, step: stopped_step, size: int, recorder: term, names: Termset.T};
 
 (*the theorem that a step is applied to*)
 fun step_thm (Apply_Rules (th, _, _)) = th
   | step_thm (Take_Apart fact) = Form.thm_of fact
   | step_thm (Further_Work {fact, ...}) = Form.thm_of fact;
 
-(*the kind of a step and the key of its proposition*)
-fun step_key (Apply_Rules (th, _, _)) = (0, canonical (Thm.prop_of th))
-  | step_key (Take_Apart fact) = (1, entry_prop fact)
-  | step_key (Further_Work {fact, ...}) = (2, entry_prop fact);
+(*the kind of a step*)
+fun step_kind (Apply_Rules _) = 0
+  | step_kind (Take_Apart _) = 1
+  | step_kind (Further_Work _) = 2;
 
 (*one piece: the same step on the same proposition, the same recorder*)
 fun same_stopped (piece: stopped, piece': stopped) =
-  eq_pair (op =) (op aconv) (step_key (#step piece), step_key (#step piece')) andalso
-  #recorder piece aconv #recorder piece';
+  step_kind (#step piece) = step_kind (#step piece') andalso
+  #key piece aconv #key piece' andalso #recorder piece aconv #recorder piece';
 
-fun add_names names ({step, size, recorder, names = names'}: stopped) : stopped =
-  {step = step, size = size, recorder = recorder, names = Termset.merge (names', names)};
+fun add_names names ({key, step, size, recorder, names = names'}: stopped) : stopped =
+  {key = key, step = step, size = size, recorder = recorder,
+   names = Termset.merge (names', names)};
 
 (*The propositions that have gone through the first stage in a context (4A.4), by their keys:
   that of a concept fact, any other proposition in beta-eta normal form with canonical
@@ -1428,7 +1429,7 @@ fun destruction_state ctxt =
     {capped =
        Termtab.fold (fn (key, note) =>
          (case usable ctxt note of SOME (Capped {limit, ...}) => cons (key, limit) | _ => I)) seen [],
-     stopped = map (fn {step, names, ...} => (#2 (step_key step), Termset.dest names)) stopped}
+     stopped = map (fn {key, names, ...} => (key, Termset.dest names)) stopped}
   end;
 
 (*the entries of a concept fact: what its step into the table puts or meets*)
@@ -2208,7 +2209,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables} root ctxt0 =
       end;
     val stopped =
       refused |> map (fn (nd: node, step) =>
-        {step = step, size = fact_size nd, recorder = recorder,
+        {key = #key nd, step = step, size = fact_size nd, recorder = recorder,
          names = Termset.merge (Termset.make (entries_at nd @ #chain nd), #inherited nd)}: stopped)
       |> (fn pieces => fold record_piece pieces (#stopped (Destruction.get ctxt1)))
       |> close;
