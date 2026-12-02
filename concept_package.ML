@@ -13,6 +13,8 @@ sig
   type header =
    {args: (string * string option) list, name: binding, major: string option, items: item list,
     assumes: (Attrib.binding * (string * string list) list) list}
+  val name: binding parser
+  val path: (string * Position.T) list parser
   val header: header parser
   datatype kind = Major of string | View of string * string | Edge of string | Plain
   type component = {kind: kind, name: Thm_Name.T option, rule: thm}

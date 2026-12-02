@@ -823,18 +823,17 @@ fun selector_equation ctxt cond =
     in if Thm.is_reflexive eq then NONE else SOME eq end
   else NONE;
 
-(*the conjuncts of the conclusion of th, each with the premises of th, none where it is no
-  conjunction; opened at the conjunctions as open_fact opens a fact.  The test comes first, so
-  that RS is tried on conjunctions only*)
+(*the conjuncts of the proposition of th, none where it is no conjunction.  The test comes
+  first: HOLogic.conj_elim fails on Trueprop (f a b) only after instantiating its rule*)
 fun conjuncts th =
-  (case Thm.concl_of th of
+  (case Thm.prop_of th of
     \<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for _ _\<close>\<close> =>
-      @{thms conjunct1 conjunct2} |> maps (fn rule =>
-        let val th' = th RS rule in (case conjuncts th' of [] => [th'] | ths => ths) end)
+      let val (th1, th2) = HOLogic.conj_elim th
+      in maps (fn th' => (case conjuncts th' of [] => [th'] | ths => ths)) [th1, th2] end
   | _ => []);
 
-(*th, then the conjuncts of its proposition where it has no premises*)
-fun with_conjuncts th = th :: (if Thm.no_prems th then conjuncts th else []);
+(*th, then the conjuncts of its proposition*)
+fun with_conjuncts th = th :: conjuncts th;
 
 (*a theorem of ct from one of the beta-eta normal form of ct*)
 fun of_normal_form ct th = Thm.equal_elim (Thm.symmetric (Drule.beta_eta_conversion ct)) th;
@@ -962,16 +961,21 @@ fun then_each tac close =
   SELECT_GOAL (tac 1 THEN DEPTH_SOLVE (distinct_closings close 1));
 
 (*The rules by which a conclusion is taken apart: the introduction rules that HOL and Set declare
-  for the method rule (HOL.thy, [Pure.intro!] and [Pure.intro]; Set.thy, ballI and bexI), at the
+  for the method rule (HOL.thy, [Pure.intro!] and [Pure.intro]; Set.thy, ballI), at the
   connectives at which a fact is taken apart (Intro.fact_parts: conjunction, implication,
-  universal and bounded universal quantification) and at those whose proof is a choice that a
-  later unification makes (disjunction, existential and bounded existential quantification);
+  universal and bounded universal quantification) and at disjunction, whose proof is a choice;
   without TrueI and refl, which are facts of logic below, notI, whose False only a contradiction
   closes, and iffI.  Applied by matching, as the solver of HOL applies conjI: the step
   instantiates nothing in the subgoal, and a conclusion with a variable at its head is not taken
-  apart.  The left disjunct first; bexI has the body closed before the membership, so that the
-  body chooses the witness*)
-val intro_rules = @{thms conjI impI allI ballI disjI1 disjI2 exI bexI};
+  apart.  The left disjunct first*)
+val intro_rules = @{thms conjI impI allI ballI disjI1 disjI2};
+
+(*The same at the existential and the bounded existential quantification (HOL.thy, [Pure.intro];
+  Set.thy, bexI), whose proof is a choice that a later unification makes: the step leaves a
+  variable for the witness, to which the solver below it gives values as to a variable of a run
+  for values (for_values), so from facts alone.  bexI has the body closed before the membership,
+  so that the body chooses the witness*)
+val existential_rules = @{thms exI bexI};
 
 (*the rules [sym] of HOL: an equation, and a negated one, the other way round*)
 val sym_rules = @{thms sym not_sym};
@@ -1062,28 +1066,45 @@ fun rules_tac ctxt elim for_values ths =
     premise of the simplifier, its premises closed by this solver at one depth less, the first
     one first;
   - the same on an equation or a negated one read the other way round (sym_rules), once;
-  - the conclusion taken apart by intro_rules, each part closed by this solver, the first one
-    first.
+  - while the budget allows, the conclusion taken apart by intro_rules, then by
+    existential_rules, each part closed by this solver with one step less of the budget, the
+    first one first.
   A part of a premise R of the subgoal is of the rule R ==> ... that Goal.assume_rule_tac makes,
   applied as it applies one: R is then no premise for the premises of that rule, so on one path
   a premise is taken as a rule once.  Depth 2: two rules on a path, as a premise taken as a rule
-  whose premises the method assumption closes, itself by a premise taken as a rule.  Nothing is
-  focused, so nothing is fixed: a schematic variable of a term or a type of the subgoal gets its
-  values from the facts by unification; where the subgoal has one, the solver gives values
-  (for_values), and no rule gives it a term of its own making (rules_tac).  In the closing of a
-  condition every variable is fixed.  It ends by itself: a rule lowers the depth, sym_rules is
-  followed by facts alone, and a connective taken apart leaves parts without it.  It starts no
-  search, and what it rewrites to HHF normal form is no step of the simplifier: it counts none.
+  whose premises the method assumption closes, itself by a premise taken as a rule.  The budget
+  is the size (Term.size_of_term) of the conclusion where it comes to this solver, at first and
+  as a premise of a rule.  A step of taking apart takes away an occurrence of a connective of
+  that conclusion, which has fewer of them than its size, so the budget never stops the taking
+  apart of what the conclusion has; it stops that of the connectives that a value from a fact
+  brings into a later part, which can bring the conclusion back (EX x. F x & x beside the fact
+  F (EX x. F x & x)).  Nothing is focused, so nothing is fixed: a schematic variable of a term
+  or a type of the subgoal gets its values from the facts by unification; where the subgoal has
+  one, and below existential_rules, whose witness is one, the solver gives values (for_values),
+  and no rule gives it a term of its own making (rules_tac).  In the closing of a condition
+  every variable is fixed but such a witness.  It ends: a rule lowers the depth, sym_rules is
+  followed by facts alone, and a step of taking apart lowers the budget.  It starts no search,
+  and what it rewrites to HHF normal form is no step of the simplifier: it counts none.
   One fact may give one state twice; each closing takes each state once (distinct_closings).
   The ready-made solver (simplifier_solver) also has the simplifier try it first at the end of
-  the simplification that it runs, on what that leaves of a condition where it has changed it;
-  on the conditions of the rules that the simplifier tries it takes no part*)
+  the simplification that it runs, on what that leaves of a condition where it has changed it,
+  the other solvers after it; on the conditions of the rules that the simplifier tries it takes
+  no part*)
 val lookup_solver =
   let
-    fun lookup_tac depth for_values ctxt i st =
+    fun lookup_tac depth for_values ctxt =
+      CSUBGOAL (fn (goal, i) =>
+        taking_apart depth (Term.size_of_term (Logic.strip_assums_concl (Thm.term_of goal)))
+          for_values ctxt i)
+    and taking_apart depth budget for_values ctxt i st =
       (facts_tac depth for_values ctxt APPEND'
         then_each (match_tac ctxt sym_rules) (facts_tac depth for_values ctxt) APPEND'
-        then_each (match_tac ctxt intro_rules) (lookup_tac depth for_values ctxt)) i st
+        (if budget = 0 then K no_tac
+         else
+           then_each (match_tac ctxt intro_rules)
+             (taking_apart depth (budget - 1) for_values ctxt) APPEND'
+           then_each (match_tac ctxt existential_rules)
+             (taking_apart depth (budget - 1) true ctxt))) i st
     and facts_tac depth for_values ctxt =
       CSUBGOAL (fn (goal, i) =>
         let
@@ -1112,36 +1133,41 @@ val lookup_solver =
       end)
   end;
 
-(*ctxt with solver the one that the simplifier tries first at the end of a simplification, where
-  it tries the unsafe solvers from the last of their list (generic_simp_tac), the others
-  following as they were; and with the subgoaler of Isabelle, asm_simp_tac, on the context
-  without solver: on the conditions of the rules that the simplifier tries (solve_all_tac)
-  solver takes no part, so the simplifier rewrites as without it.  asm_simp_tac is the
-  subgoaler of every simpset that Isabelle makes*)
-fun with_final_solver solver ctxt =
+(*ctxt with one unsafe solver: final, then the unsafe solvers of ctxt as the simplifier tries
+  them (generic_simp_tac: from the last of their list, up to the first that gives a state), the
+  states of the two of one sequence; and with the subgoaler of Isabelle, asm_simp_tac, on the
+  context with the unsafe solvers of ctxt in place of that one: on the conditions of the rules
+  that the simplifier tries (solve_all_tac) final takes no part, so the simplifier rewrites as
+  without it.  asm_simp_tac is the subgoaler of every simpset that Isabelle makes*)
+fun with_final_solver final ctxt =
   let
+    val (unsafe, safe) = Simplifier.solvers ctxt;
+    val solver =
+      Simplifier.mk_solver (Simplifier.solver_name final) (fn ctxt' =>
+        Simplifier.solver ctxt' final APPEND'
+          FIRST' (map (Simplifier.solver ctxt') (rev unsafe)));
     fun without ctxt' =
       Simplifier.put_solvers
-        (apply2 (filter_out (fn s => Simplifier.eq_solver (s, solver)))
+        (apply2 (maps (fn s => if Simplifier.eq_solver (s, solver) then unsafe else [s]))
           (Simplifier.solvers ctxt')) ctxt';
-    val (unsafe, safe) = Simplifier.solvers (without ctxt);
   in
     ctxt
-    |> Simplifier.put_solvers (unsafe @ [solver], safe)
+    |> Simplifier.put_solvers ([solver], safe)
     |> Simplifier.set_subgoaler (Simplifier.asm_simp_tac o without)
   end;
 
 (*The ready-made solver of a call, the results of one sequence: the solver that looks up facts,
   on the subgoal as it stands; then asm_full_simp_tac on the subgoal in the simpset of the
   context of the solver (call_simpsets), where each form of a fact in hand acts by its rule
-  F == True.  In that simplification alone, the solver that looks up facts is the one that the
-  simplifier tries first at its end (with_final_solver), on what it leaves of the subgoal, but
-  not on the subgoal as it stood: where the simplification changes nothing, Conv.gconv_rule
+  F == True.  In that simplification alone, the simplifier tries at its end the solver that
+  looks up facts, on what it leaves of the subgoal, and after its states those of the other
+  unsafe solvers (with_final_solver); the looper follows where none gives a state.  It does not
+  try it on the subgoal as it stood: where the simplification changes nothing, Conv.gconv_rule
   keeps the state, and the solver that looks up facts would give again the states that it has
-  given; there the other solvers follow at once, and the looper.  On the conditions of the
-  rules that the simplifier tries it takes no part: the simplifier rewrites as it rewrites
-  without it.  It is made where the simplification starts; the simpset of the call, in which a
-  solver of the user's runs, has no such solver*)
+  given; there the other solvers act at once, and the looper where none of them gives a state.
+  On the conditions of the rules that the simplifier tries it takes no part: the simplifier
+  rewrites as it rewrites without it.  It is made where the simplification starts; the simpset
+  of the call, in which a solver of the user's runs, has no such solver*)
 val simplifier_solver =
   Simplifier.mk_solver "the simplifier" (fn ctxt =>
     Simplifier.solver ctxt lookup_solver APPEND'
@@ -1755,14 +1781,15 @@ type solution = {values: typ TVars.table * term Vars.table, closed: thm list, ke
   (solve_all_tac): the subgoals of one state, each in HHF normal form, as the subgoals of a
   proof state are (a condition with parameters of its own stands under the hypotheses in force
   otherwise, and a tactic that focuses a subgoal fails on that), each whose conclusion is a
-  conjunction taken apart into its conjuncts (conjI), so that a conjunction is closed exactly
-  where its conjuncts, as conditions of their own, are, whatever the solver; the solver on the
-  first of them, which it closes or else has failed, and so on, back to a further closing of an
-  earlier one where a later one fails (distinct_closings).  The variables of free and the
-  watched terms stand in the state as terms, so that it has their values.  A variable that a
-  solution leaves or brings, the same in all that the solution gives, gets an index that no
-  other solution has.  A search inside one application of the solver that gives up ends that
-  application alone, and on_give_up gets its marks.  The sequence is to be pulled in ctxt*)
+  conjunction taken apart into its conjuncts (conjI), so that, within the bounds of one closing,
+  which its conjuncts share, a conjunction is closed exactly where its conjuncts, as conditions
+  of their own, are, whatever the solver; the solver on the first of them, which it closes or
+  else has failed, and so on, back to a further closing of an earlier one where a later one
+  fails (distinct_closings).  The variables of free and the watched terms stand in the state as
+  terms, so that it has their values.  A variable that a solution leaves or brings, the same in
+  all that the solution gives, gets an index that no other solution has.  A search inside one
+  application of the solver that gives up ends that application alone, and on_give_up gets its
+  marks.  The sequence is to be pulled in ctxt*)
 fun solutions solver on_give_up ctxt ({fix, thaw_thm, ...}: Concept_Type.fixing) subgoals
     ((freeT, free): variables) watched : solution Seq.seq =
   let

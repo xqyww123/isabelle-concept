@@ -38,6 +38,7 @@ sig
   val get_info: theory -> string -> info option
   val the_info: theory -> string -> info
   val get_instance: theory -> string -> instance option
+  val instances: theory -> instance list
   val equality: theory -> string -> thm option
   val instantiation: Type.tyenv * Envir.tenv -> typ TVars.table * term Vars.table
   val certify: Proof.context -> typ TVars.table * term Vars.table ->
@@ -407,6 +408,11 @@ fun instance_of
 fun get_info thy = Option.map info_of o get_entry thy;
 val the_info = info_of oo the_entry;
 fun get_instance thy = Option.map instance_of o get_instance_entry thy;
+
+(*all instances*)
+fun instances thy =
+  Symtab.dest (#instances (Data.get thy))
+  |> map (instance_of o map_instance_thms (Thm.transfer thy) o #2);
 
 
 (* the constants the selector simproc knows *)
