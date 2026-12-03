@@ -1002,6 +1002,17 @@ fun opens (\<^Const_>\<open>Pure.all _ for _\<close>) = true
 fun flexible (\<^Const_>\<open>Trueprop for t\<close>) = is_Var (Term.head_of t)
   | flexible t = is_Var (Term.head_of t);
 
+(*What the solver that looks up facts rewrites: a theorem brought to HHF normal form, by f.
+  That rewriting counts on a counter of its own, not on those of the closing around, so that a
+  closing does not reach its bound by the premises and facts in hand.  Its rules end; the bound
+  is beyond what the proposition can take.  None where it is reached all the same*)
+fun rewriting_alone f ctxt th =
+  Simp_Steps.limited_alone (10 * Term.size_of_term (Thm.prop_of th) + 10)
+    (fn ctxt' => f ctxt' th) ctxt;
+
+(*the parts of a theorem (Intro.fact_parts, which makes its HHF normal form first)*)
+fun parts_alone ctxt th = the_default [] (rewriting_alone Intro.fact_parts ctxt th);
+
 (*The parts of the premises of the subgoal goal, premise by premise, of those that opens admits:
   a premise R taken as the rule R ==> R, the parameters of the subgoal schematic in it, as
   Goal.assume_rule_tac makes it, and that rule opened (Intro.fact_parts, which makes its HHF
@@ -1014,7 +1025,7 @@ fun premise_parts ctxt goal =
     let
       val ((_, goal'), ctxt') = Variable.focus_cterm NONE goal ctxt;
       fun parts R =
-        Intro.fact_parts ctxt (Thm.trivial R)
+        parts_alone ctxt (Thm.trivial R)
         |> filter_out (fn th =>
           Thm.nprems_of th = 1 andalso
             Thm.concl_of th aconv Envir.beta_eta_contract (Thm.term_of R));
@@ -1029,7 +1040,7 @@ fun premise_parts ctxt goal =
   first; then the parts of the lookup table whose conclusions may unify with concl, the latest
   first, none of which has premises: those without premises, then those with*)
 fun outside_parts ctxt concl =
-  (maps (fn th => if opens (Thm.prop_of th) then Intro.fact_parts ctxt th else [th])
+  (maps (fn th => if opens (Thm.prop_of th) then parts_alone ctxt th else [th])
       (Simplifier.prems_of ctxt) @
     Intro.lookup_candidates ctxt concl)
   |> List.partition Thm.no_prems;
@@ -1084,7 +1095,8 @@ fun rules_tac ctxt elim for_values ths =
   and no rule gives it a term of its own making (rules_tac).  In the closing of a condition
   every variable is fixed but such a witness.  It ends: a rule lowers the depth, sym_rules is
   followed by facts alone, and a step of taking apart lowers the budget.  It starts no search,
-  and what it rewrites to HHF normal form is no step of the simplifier: it counts none.
+  and what it rewrites to HHF normal form counts on a counter of its own, not on those of the
+  closing around.
   One fact may give one state twice; each closing takes each state once (distinct_closings).
   The ready-made solver (simplifier_solver) also has the simplifier try it first at the end of
   the simplification that it runs, on what that leaves of a condition where it has changed it,
@@ -1126,11 +1138,9 @@ val lookup_solver =
               in then_each premise_rules below APPEND' then_each outside_rules below end;
         in (as_they_stand APPEND' as_rules) i end);
   in
-    Simplifier.mk_solver "concept_fact lookup" (fn ctxt0 =>
-      let val ctxt = Simp_Steps.uncounted ctxt0 in
-        (fn i => REPEAT_DETERM (match_tac ctxt @{thms simp_impliesI} i)) THEN'
-        CSUBGOAL (fn (goal, i) => lookup_tac 2 (Term.is_schematic (Thm.term_of goal)) ctxt i)
-      end)
+    Simplifier.mk_solver "concept_fact lookup" (fn ctxt =>
+      (fn i => REPEAT_DETERM (match_tac ctxt @{thms simp_impliesI} i)) THEN'
+      CSUBGOAL (fn (goal, i) => lookup_tac 2 (Term.is_schematic (Thm.term_of goal)) ctxt i))
   end;
 
 (*ctxt with one unsafe solver: final, then the unsafe solvers of ctxt as the simplifier tries
@@ -1852,7 +1862,7 @@ fun within_bounds ({bound, ...}: closing) goals f ctxt =
   let
     val within_steps =
       (case bound of
-        SOME n => Simp_Steps.limited n f o Simp_Steps.uncounted
+        SOME n => Simp_Steps.limited_alone n f
       | NONE => SOME o f);
     fun bounded ctxt' =
       (case Goal_Count.limited goals within_steps ctxt' of
@@ -2355,8 +2365,8 @@ fun run args ctxt0 prop =
     (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0})
   else if is_some (Around.get ctxt0) then searched args ctxt0 prop
   else
-    Goal_Count.counting (Config.get ctxt0 goal_limit) (fn ctxt => searched args ctxt prop)
-      (Goal_Count.uncounted ctxt0)
+    Goal_Count.counting_alone (Config.get ctxt0 goal_limit) (fn ctxt => searched args ctxt prop)
+      ctxt0
     |> #1 |> Exn.release;
 
 (*max_distance: the greatest effective distance of a solution; else that of the option

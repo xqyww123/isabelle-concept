@@ -1147,11 +1147,10 @@ fun closing_rewrite ctxt closing ct =
     val ctxt2 =
       ctxt1
       |> Simplifier.add_prems
-          (subtract Thm.eq_thm_prop (Simplifier.prems_of ctxt1) (Simplifier.prems_of ctxt))
-      |> Simp_Steps.uncounted;
+          (subtract Thm.eq_thm_prop (Simplifier.prems_of ctxt1) (Simplifier.prems_of ctxt));
   in
     with_restoring is_none
-      (Simp_Steps.limited (Config.get ctxt condition_solver_step_limit)
+      (Simp_Steps.limited_alone (Config.get ctxt condition_solver_step_limit)
         (fn ctxt3 => (Simplifier.asm_lr_rewrite ctxt3 then_conv Drule.beta_eta_conversion) ct))
       ctxt2
   end;
