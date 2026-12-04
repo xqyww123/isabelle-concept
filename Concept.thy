@@ -6,11 +6,16 @@ theory Concept
     and "print_instances_of_concept" "print_instances_of_family" :: diag
 begin
 
+text \<open>The predicate of all concept types: it reads the hidden field of a structure.  Every type
+  of a concept is an instance of this class.\<close>
+
+class "concept" =
+  fixes "concept" :: "'a \<Rightarrow> bool"
+
+setup \<open>Concept.add_predicate \<^const_name>\<open>concept\<close> \<^const_name>\<open>concept\<close>\<close>
+
 ML_file \<open>undetermined_types.ML\<close>
 ML_file \<open>concept_type.ML\<close>
-
-setup \<open>Concept_Type.declare_base\<close>
-
 ML_file \<open>concept_package.ML\<close>
 ML_file \<open>forward_loop_detection.ML\<close>
 ML_file \<open>concept_reasoner.ML\<close>

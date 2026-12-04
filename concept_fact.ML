@@ -1,11 +1,12 @@
 (*  Title:      concept_fact.ML
 
 The upper file of concept_fact: the entrance for goals that must leave no condition, and the
-two simprocs on it, concept_condition of the selector Simpset and concept_fact of the simpset
-of the theory; the proof method concept_fact and its tactic; the attribute
-[[concept_fact "P"]], whose entrance prove_proposition is that of the attribute of_concept too,
-and name_of, which prints that attribute for a proposition; the decision on the host premise of
-an instance.  Not yet: the trigger of Sledgehammer.
+solver concept_condition of the selector Simpset on it; the tactic concept_fact, which may
+instantiate the schematic variables of the conclusion of its subgoal from the concept facts that
+the proof has, with the solver concept_fact of the simpset of the theory and the proof method
+concept_fact on it; the attribute [[concept_fact "P"]], whose entrance prove_proposition is that
+of the attribute of_concept too, and name_of, which prints that attribute for a proposition; the
+decision on the host premise of an instance.  Not yet: the trigger of Sledgehammer.
 *)
 
 signature CONCEPT_FACT =
@@ -16,8 +17,11 @@ sig
     term -> found Concept_Reasoner.result
   val prove: Proof.context -> found -> thm
   val unconditional_fact: Concept_Search.closing -> Proof.context -> term -> thm option
-  val concept_fact_tac: {max_distance: int option, warn_goal_limit: bool} ->
+  val solver_in_simp: bool Config.T
+  val concept_fact_tac:
+    {instantiate: bool, conditions: bool, max_distance: int option, warn_goal_limit: bool} ->
     Proof.context -> int -> tactic
+  val concept_fact_solver: {instantiate: bool} -> Simplifier.solver
   val prove_proposition: Proof.context -> string * Position.T -> thm
   val name_of: Proof.context -> term -> string
   val host_premise: theory -> {host: term, conditions: term list} -> thm option
@@ -48,103 +52,163 @@ fun bounded_simplifier ctxt =
   Concept_Search.simplifier (SOME (Config.get ctxt Concept_Type.condition_solver_step_limit));
 
 
-(** the two simprocs **)
+(*the premises of a subgoal, assumed: they go through assumption destruction into a context of
+  the call, and they are the premises in force at the entrance of its search*)
+fun with_assumed prems ctxt =
+  Intro.destruct_assms {safe_intro = false, notation = false, masked_entries = false}
+    Intro.Internal_Call prems ctxt
+  |> Concept_Search.with_premises prems;
 
-(*A concept fact is searched without conditions in the context that the simplifier hands over,
-  unchanged: there the search finds what the searches around this simplification tell it, and
-  what it raises goes through to them.  What the search proves rewrites to True*)
-fun fact_proc closing ctxt ct =
-  unconditional_fact (closing ctxt) ctxt (HOLogic.mk_Trueprop (Thm.term_of ct))
-  |> Option.map (fn th => th RS @{thm Eq_TrueI});
+(*the premises of a subgoal, assumed as simp and auto assume the premises of a subgoal before
+  they rewrite its conclusion (mut_impc0 of the simplifier): each goes to the handlers of the
+  simpset, where the handler concept decides what the package does with it, while the
+  simplifier has no premise yet; then all become premises of the simplifier, in their order,
+  which a search reads as premises in force.  The rewrite rules made of the premises are
+  dropped: a closing makes them again from its subgoal*)
+fun assumed_by_simp prems ctxt =
+  fold (fn prem => #2 o Simplifier.mksimps_context prem) prems ctxt
+  |> Simplifier.add_prems (rev prems);
 
-(*concept_condition, in the selector Simpset: the conditions of its rules are facts of the base
-  concept, and the simplifier closes the conditions of that search within its bound*)
+(*how a call closes the conditions of its search, in the context of the search, and how it
+  assumes the premises of its subgoal*)
+type how =
+ {closing: Proof.context -> Concept_Search.closing,
+  assume: thm list -> Proof.context -> Proof.context};
+
+
+
+(** the solver of the selector Simpset; a subgoal closed without conditions **)
+
+(*a concept fact is searched without conditions; what the search proves closes the subgoal*)
+fun solve_fact_tac closing ctxt goal i =
+  (case unconditional_fact closing ctxt goal of
+    SOME th => resolve_tac ctxt [th] i
+  | NONE => no_tac);
+
+(*concept_condition, a solver of the selector Simpset: the conditions of its rules are facts of the
+  base concept.  It closes such a condition by a search without conditions, whose own conditions
+  the simplifier closes within its bound; it rewrites nothing, so a concept fact inside a
+  proposition that the selector Simpset rewrites stays as it is*)
+val concept_condition =
+  Simplifier.mk_solver "concept_condition" (fn ctxt => SUBGOAL (fn (goal, i) =>
+    (case goal of
+      \<^Const_>\<open>Trueprop for \<open>Const (c, _) $ _\<close>\<close> =>
+        if c = Concept_Type.base_name (Proof_Context.theory_of ctxt) andalso
+          not (Term.exists_subterm is_Var goal)
+        then solve_fact_tac (bounded_simplifier ctxt) ctxt goal i
+        else no_tac
+    | _ => no_tac)));
+
 val _ =
-  Theory.setup (fn thy =>
-    let val base = Concept_Type.base_name thy in
-      Context.theory_map
-        (Concept_Type.map_selector_simpset
-          (Simplifier.add_proc
-            (Simplifier.make_simproc (Proof_Context.init_global thy)
-             {name = "concept_condition", kind = Simplifier.Simproc,
-              lhss =
-                [Concept_Package.holds base
-                  (Var (("x", 0), domain_type (Sign.the_const_type thy base)))],
-              proc = K (fact_proc bounded_simplifier), identifier = []}))) thy
+  Theory.setup (Context.theory_map
+    (Concept_Type.map_selector_simpset (Simplifier.add_unsafe_solver concept_condition)));
+
+(*The option of the solver concept_fact, in the words of its documentation (the owner,
+  2026-12-03 09:43:13 UTC):*)
+
+(*concept_fact_solver_in_simp (default true)
+  Whether the simplifier calls concept_fact to prove a subgoal that is a concept fact.  Set it
+  to false, for a theory by "declare" or for one proof step by "using", to switch that off.*)
+
+(*an option, since a user has no way to take a solver out of a simpset*)
+val solver_in_simp =
+  Attrib.setup_config_bool \<^binding>\<open>concept_fact_solver_in_simp\<close> (K true);
+
+(*A subgoal whose conclusion has no schematic variable and that is a concept fact, or concludes
+  one, closed by a search without conditions in the context that the caller hands over.  The
+  premises of the subgoal are assumed as the caller says (how): at the solvers as simp assumes
+  those of a subgoal (assumed_by_simp), so the handler concept treats them as it treats the
+  premises of every simplification.  Nothing is instantiated; a schematic type variable stays as
+  it is, since an entry is matched against the goal*)
+fun unconditional_tac ({closing, assume}: how) ctxt =
+  SUBGOAL (fn (goal, i) =>
+    let
+      val thy = Proof_Context.theory_of ctxt;
+      val concl = Logic.strip_assums_concl goal;
+    in
+      if Term.exists_subterm is_Var concl then no_tac
+      else if is_some (Intro.dest_fact thy goal) then solve_fact_tac (closing ctxt) ctxt goal i
+      else if is_some (Intro.dest_fact thy concl) then
+        Subgoal.FOCUS_PREMS (fn {context = ctxt', prems, concl, ...} =>
+          let val ctxt'' = assume prems ctxt'
+          in solve_fact_tac (closing ctxt'') ctxt'' (Thm.term_of concl) 1 end) ctxt i
+      else no_tac
     end);
-
-(*concept_fact, in the simpset of the theory: a concept fact that a search without conditions
-  proves rewrites to True.  So the simp of the user closes a subgoal that is a concept fact, and
-  proves the concept condition of a rule.  The conditions of that search are closed by the
-  simplifier without a bound of steps of its own: its steps are steps of the simplification
-  that called the simproc, and count where that one counts.  So the simp of the user closes
-  them as it would close them itself, and a bounded simplification of the package (a fact that
-  comes into a context) stays within its bound.
-  One simproc serves every concept, as those of the record package serve every record: its
-  pattern is every proposition of HOL, and the search refuses at once what is no concept fact.
-  It has a name of its own, so "simproc del: concept_fact" removes it*)
-val concept_fact_proc = fact_proc (K (Concept_Search.simplifier NONE));
-
-val _ =
-  Theory.setup
-    (Named_Target.theory_map
-      (#2 o Simplifier.define_simproc
-       {passive = false, name = \<^binding>\<open>concept_fact\<close>, kind = Simplifier.Simproc,
-        lhss = [Free ("P", HOLogic.boolT)], proc = K concept_fact_proc, identifier = []}));
 
 
 
 (** a subgoal with its parameters and premises **)
 
-(*The theorem lifted R1 ==> ... ==> lifted Rr ==> subgoal for a subgoal with parameters,
-  premises and schematic variables (the five steps of 7.1 of the B plan, without the last).
-  The premises of the subgoal are assumed: they go through assumption destruction into a
-  context of this call, and they are the premises in force at the entrance of the search, so
-  the outermost hypotheses in force and premises of the subgoal of every condition.  A
-  condition that is left comes back in HHF normal form, under the parameters and premises of
-  the subgoal.  The variables of the subgoal come back as they were; those that the rules leave
-  get indexes above maxidx, applied to the parameters where the conclusion does not have them.
-  The order of the steps is that of Subgoal.retrofit*)
-fun prove_subgoal {max_distance, maxidx} ctxt subgoal : thm Intro.result =
+(*A subgoal in a context that fixes its schematic variables and its parameters, with its
+  premises assumed: they are the outermost hypotheses in force and premises of the subgoal of
+  every condition.  assume: how they are assumed, with_assumed at the method and the attribute,
+  assumed_by_simp at the solvers.  fixed: the context that fixes the schematic variables; thaw,
+  thaw_thm: back from there*)
+type subgoal_context =
+ {fixed: Proof.context, context: Proof.context, params: (string * cterm) list,
+  asms: cterm list, prems: thm list, concl: term, thaw: term -> term, thaw_thm: thm -> thm};
+
+fun subgoal_context assume ctxt subgoal : subgoal_context =
   let
-    val {context = ctxt1, fix, thaw_thm, ...} = Concept_Type.fix_schematics ctxt [subgoal];
+    val {context = ctxt1, fix, thaw, thaw_thm, ...} = Concept_Type.fix_schematics ctxt [subgoal];
     val ((params, body), ctxt2) =
       Variable.focus_cterm NONE (Thm.cterm_of ctxt1 (fix subgoal)) ctxt1;
     val asms = Drule.strip_imp_prems body;
     val prems = map Thm.assume asms;
-    val ctxt3 =
-      Intro.destruct_assms {safe_intro = false, notation = false, masked_entries = false}
-        Intro.Internal_Call prems ctxt2
-      |> Concept_Search.with_premises prems;
   in
-    (case
-      Concept_Search.search
-        {max_distance = max_distance, closing = bounded_simplifier ctxt3}
-        ctxt3
-        (Thm.term_of (Drule.strip_imp_concl body)) of
-      Intro.Failed failure => Intro.Failed failure
-    | Intro.Found {value = found, cut_short} =>
-        let
-          val idx = maxidx + 1;
-          val ps = map #2 params;
-          (*the variables that the rules leave start from index 0, as those of a rule that the
-            user applies*)
-          val th =
-            prove ctxt3 found |> Raw_Simplifier.norm_hhf ctxt3 |> Drule.zero_var_indexes;
-          val ((rule_inst, th'), ctxt4) = Subgoal.lift_import idx ps th ctxt3;
-          val (conditions, th'') = Subgoal.lift_subgoals ctxt4 params asms th';
-          val rule =
-            th''
-            |> Drule.implies_intr_list asms
-            |> Drule.forall_intr_list ps
-            |> Drule.implies_intr_list conditions
-            |> fold_rev (Thm.forall_intr o #1) rule_inst
-            |> fold (Thm.forall_elim o #2) rule_inst
-            |> thaw_thm
-            |> Thm.adjust_maxidx_thm idx
-            |> singleton (Variable.export ctxt4 ctxt1);
-        in Intro.Found {value = rule, cut_short = cut_short} end)
+    {fixed = ctxt1, context = assume prems ctxt2, params = params, asms = asms,
+     prems = prems, concl = Thm.term_of (Drule.strip_imp_concl body), thaw = thaw,
+     thaw_thm = thaw_thm}
   end;
+
+(*A theorem R1 ==> ... ==> Rr ==> C of the context of a subgoal as the rule
+  lifted R1 ==> ... ==> lifted Rr ==> subgoal (the five steps of 7.1 of the B plan, without the
+  last).  A condition comes back in HHF normal form, under the parameters and premises of the
+  subgoal.  The variables of the subgoal come back as they were; those of the theorem get
+  indexes above maxidx, applied to the parameters where the conclusion does not have them.  The
+  order of the steps is that of Subgoal.retrofit*)
+fun lift_to_subgoal maxidx
+    ({fixed, context = ctxt3, params, asms, thaw_thm, ...}: subgoal_context) th =
+  let
+    val idx = maxidx + 1;
+    val ps = map #2 params;
+    (*the variables of the theorem start from index 0, as those of a rule that the user applies*)
+    val th' = th |> Raw_Simplifier.norm_hhf ctxt3 |> Drule.zero_var_indexes;
+    val ((rule_inst, th''), ctxt4) = Subgoal.lift_import idx ps th' ctxt3;
+    val (conditions, th''') = Subgoal.lift_subgoals ctxt4 params asms th'';
+  in
+    th'''
+    |> Drule.implies_intr_list asms
+    |> Drule.forall_intr_list ps
+    |> Drule.implies_intr_list conditions
+    |> fold_rev (Thm.forall_intr o #1) rule_inst
+    |> fold (Thm.forall_elim o #2) rule_inst
+    |> thaw_thm
+    |> Thm.adjust_maxidx_thm idx
+    |> singleton (Variable.export ctxt4 fixed)
+  end;
+
+(*the rule of a search in the context of a subgoal, lifted to the subgoal; closing: of the
+  conditions, in that context*)
+fun proved_in {max_distance, maxidx} closing
+    (sc as {context = ctxt3, concl, ...}: subgoal_context) : thm Intro.result =
+  (case
+    Concept_Search.search {max_distance = max_distance, closing = closing ctxt3} ctxt3 concl
+   of
+    Intro.Failed failure => Intro.Failed failure
+  | Intro.Found {value = found, cut_short} =>
+      Intro.Found {value = lift_to_subgoal maxidx sc (prove ctxt3 found), cut_short = cut_short});
+
+(*the conditions closed by the simplifier within its bound, the premises assumed as the method
+  assumes them*)
+fun prove_subgoal args ctxt subgoal =
+  proved_in args bounded_simplifier (subgoal_context with_assumed ctxt subgoal);
+
+(*the states in which a rule lifted to the subgoal i replaces it by its conditions; match: no
+  schematic variable of the state is instantiated*)
+fun compose ctxt match subgoal rule i st =
+  Thm.bicompose (SOME ctxt) {flatten = true, match = match, incremented = false}
+    (false, rule, Thm.nprems_of rule - Logic.count_prems subgoal) i st;
 
 
 
@@ -166,44 +230,278 @@ fun stopped_collecting ctxt outputs =
     " may not be the weakest and may thus be unprovable " ^ increase n
   end;
 
+(*the rule of a search with conditions on a subgoal, and what the user is told of the limit,
+  where the position is visible*)
+fun told {warn_goal_limit} ctxt result =
+  let
+    fun warn text =
+      if warn_goal_limit andalso Context_Position.is_visible ctxt
+      then warning ("Tactic concept_fact " ^ text)
+      else ();
+  in
+    (case result of
+      Intro.Found {value, cut_short} =>
+        (if cut_short then warn (stopped_collecting ctxt "the proof obligations it outputs")
+         else ();
+         SOME value)
+    | Intro.Failed Intro.Stopped => (warn (gave_up ctxt); NONE)
+    | Intro.Failed _ => NONE)
+  end;
+
+
+
+(** instantiation from facts **)
+
+(*the concept facts on C that a fact without premises gives along parent edges and views, itself
+  first: each as the fact, the structure given and the steps (Concept_Package.by_steps)*)
+fun given_on thy C th =
+  (case Intro.dest_fact thy (Thm.prop_of th) of
+    SOME (D, _, u) =>
+      Concept_Package.along_parent_edges (K true) thy (D, u)
+      |> map_filter (fn (E, w, steps) => if E = C then SOME (th, w, steps) else NONE)
+  | NONE => []);
+
+(*what the facts of one source give on C, in their order, those given by fewer rules first*)
+fun candidates thy C facts =
+  maps (given_on thy C) facts |> sort (int_ord o apply2 (length o #3));
+
+(*A state with terms carried behind its premises, each as a premise TERM t: what instantiates
+  the state instantiates them*)
+fun carrying ctxt ts st =
+  fold (fn t => Thm.permute_prems 0 1 o Thm.implies_intr (Thm.cterm_of ctxt (Logic.mk_term t)))
+    ts st;
+
+(*the n terms that a state carries, as they are now, and the state without them*)
+fun carried n st =
+  funpow_yield n (fn st' =>
+      let
+        val last_first = Thm.permute_prems 0 ~1 st';
+        val ct = Thm.dest_arg (Thm.cprem_of last_first 1);
+      in (Thm.term_of ct, Thm.implies_elim last_first (Drule.mk_term ct)) end)
+    st
+  |>> rev;
+
+(*"?x := t" for each of the schematic variables vars that has become another term t*)
+fun assignments ctxt vars ts =
+  (vars ~~ ts) |> map_filter (fn (v, t) =>
+    if t aconv Var v then NONE
+    else
+      SOME (quote (Syntax.string_of_term ctxt (Var v) ^ " := " ^ Syntax.string_of_term ctxt t)))
+  |> commas;
+
+(*the line of the trace on a goal: each instantiation with the fact that it comes from*)
+fun instantiation_line goal items =
+  let
+    val n = length items;
+    val found =
+      if n = 1 then "1 instantiation is found: "
+      else string_of_int n ^ " instantiations are found, in this order: ";
+  in
+    "concept_fact: the goal " ^ quote goal ^
+    " is proved by instantiating its schematic variables; " ^ found ^
+    space_implode "; "
+      (map (fn (assigned, fact) => assigned ^ " from the fact " ^ quote fact) items)
+  end;
+
+(*The states in which the subgoal i of st is closed by instantiating its schematic variables
+  (3.4 to 3.6 of the design of goal instantiation).  A state comes from a concept fact without
+  premises of a source, or from what such a fact gives along parent edges and views, by
+  resolution: no search runs.  The sources, in this order: the premises of the subgoal, from the
+  first; the premises of the simplifier, in their order; the concept facts of the context of the
+  subgoal, newest first.  Within a source the facts given by fewer rules come first, and a fact
+  as it came in comes before its form.  For each of them the goal is tried as it is written, and
+  then through its form where the two differ; the form of the goal is made once, when the first
+  of them has no more states for the goal as written.  Only a fact that could unify with the
+  goal is carried along its rules.  A source is read only when the states of those before it are
+  used up.  Each state once.  A state carries the schematic variables of the goal through its
+  resolution, so what the trace says of a state is read off that state.
+  Under the trace the whole sequence is made and said: it ends, since the facts of the sources
+  are finitely many, each gives finitely many facts along parent edges and views, and each
+  composition has finitely many states*)
+fun instantiations ctxt i st
+    (sc as {context = ctxt', prems, concl, thaw, ...}: subgoal_context) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val subgoal = Thm.term_of (Thm.cprem_of st i);
+    val goal = thaw concl;
+    val (C, _, t) = the (Intro.dest_fact thy goal);
+    val sources =
+      [fn () => prems, fn () => Simplifier.prems_of ctxt,
+       fn () =>
+        Intro.context_facts ctxt' C |> maps (fn {written, form} =>
+          if Thm.prop_of written aconv Thm.prop_of form then [written] else [written, form])]
+      |> map (fn source => Lazy.lazy (candidates thy C o source));
+    val facts = Seq.of_list sources |> Seq.maps (Seq.of_list o Lazy.force);
+    (*carried through the compositions for the trace alone*)
+    val vars =
+      if Config.get ctxt trace then rev (Term.add_vars (Logic.strip_assums_concl subgoal) [])
+      else [];
+    val show = Syntax.string_of_term ctxt';
+    (*a state whose subgoal i is the goal in one writing, a goal on the structure s*)
+    fun writing s st' =
+      {structure_term = s, maxidx = Thm.maxidx_of st', state = carrying ctxt (map Var vars) st'};
+    (*the goal after the step C t' ==> C t by the equation of its form*)
+    val through_form =
+      Lazy.lazy (fn () =>
+        (case Option.mapPartial Intro.form_equation (Intro.form_of_goal ctxt' concl) of
+          SOME eq =>
+            let
+              val eq' = Lazy.force eq;
+              val ct = Thm.rhs_of eq';
+              val step = Thm.implies_intr ct (Thm.equal_elim (Thm.symmetric eq') (Thm.assume ct));
+              val (_, _, s) = the (Intro.dest_fact thy (thaw (Thm.term_of ct)));
+            in
+              compose ctxt true subgoal (lift_to_subgoal (Thm.maxidx_of st) sc step) i st
+              |> Seq.list_of |> map (writing s)
+            end
+        | NONE => []));
+    (*the states in which a fact closes the goal in one writing, each with what the trace says
+      of it*)
+    fun closed (th, w, steps) {structure_term = s, maxidx, state = st'} =
+      if not (Term.could_unify (s, w)) then Seq.empty
+      else
+        let val rule = lift_to_subgoal maxidx sc (Concept_Package.by_steps thy steps th) in
+          compose ctxt false (Thm.term_of (Thm.cprem_of st' i)) rule i st'
+          |> Seq.map (fn result =>
+            let val (ts, st'') = carried (length vars) result
+            in (st'', fn () => (assignments ctxt' vars ts, show (thaw (Thm.prop_of th)))) end)
+        end;
+    val written = writing t st;
+    val results =
+      facts |> Seq.maps (fn fact =>
+        Seq.append (closed fact written)
+          (Seq.make (fn () =>
+            Seq.pull (Seq.maps (closed fact) (Seq.of_list (Lazy.force through_form))))));
+  in
+    if Config.get ctxt trace then
+      let
+        val all = Seq.list_of results;
+        val states = Seq.list_of (Concept_Search.distinct_states (Seq.of_list (map #1 all)));
+        val items =
+          states |> map (fn st' =>
+            #2 (the (find_first (fn (st'', _) => pointer_eq (st'', st')) all)) ());
+        val _ = if null items then () else tracing (instantiation_line (show goal) items);
+      in Seq.of_list states end
+    else Concept_Search.distinct_states (Seq.map #1 results)
+  end;
+
+
+
+(** the tactic **)
+
+(*the state in HHF normal form, as Subgoal.focus makes it*)
+fun normal_state ctxt st =
+  st |> Thm.solve_constraints |> Thm.transfer' ctxt |> Raw_Simplifier.norm_hhf_protect ctxt;
+
+(*The subgoal i by a search in the context of the subgoal, where its schematic variables are
+  fixed: the way of a subgoal that may leave conditions, and of one whose conclusion is a
+  concept fact with a schematic variable (3.1 of the design of goal instantiation).  First the
+  search on the goal as it stands, which instantiates nothing; where that proves it without
+  conditions, that is the only result.  Else, with instantiate, the instantiations from facts;
+  and then, where conditions may be left, the result of that search: its conditions become
+  subgoals, under the parameters and premises of the subgoal.  Without instantiate the search on
+  the goal as it stands is all, as HOL's safe solver proves by matching.  instantiate is given
+  only for a conclusion that is a concept fact (fact_tac)*)
+fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
+    ({closing, assume}: how) ctxt i raw_st =
+  let val st = normal_state ctxt raw_st in
+    if i < 1 orelse i > Thm.nprems_of st then Seq.empty
+    else
+      let
+        val subgoal = Thm.term_of (Thm.cprem_of st i);
+        val maxidx = Thm.maxidx_of st;
+        val sc as {context = ctxt', concl, ...} = subgoal_context assume ctxt subgoal;
+        val as_it_stands =
+          if conditions then
+            told {warn_goal_limit = warn_goal_limit} ctxt
+              (proved_in {max_distance = max_distance, maxidx = maxidx} closing sc)
+          else
+            Concept_Search.search_unconditional (closing ctxt') ctxt' concl
+            |> Option.map (lift_to_subgoal maxidx sc o prove ctxt');
+        fun instantiated () = if instantiate then instantiations ctxt i st sc else Seq.empty;
+      in
+        (case as_it_stands of
+          SOME rule =>
+            if Thm.nprems_of rule = Logic.count_prems subgoal
+            then compose ctxt true subgoal rule i st
+            else Seq.append (instantiated ()) (compose ctxt true subgoal rule i st)
+        | NONE => instantiated ())
+      end
+  end;
+
+(*the conclusion of the subgoal i is a concept fact with a schematic variable*)
+fun instantiable ctxt st i =
+  i >= 1 andalso i <= Thm.nprems_of st andalso
+  let val concl = Logic.strip_assums_concl (Logic.nth_prem (i, Thm.prop_of st)) in
+    Term.exists_subterm is_Var concl andalso
+    is_some (Intro.dest_fact (Proof_Context.theory_of ctxt) concl)
+  end;
+
+(*The subgoal i by concept_fact.  conditions: the conditions that are left become subgoals;
+  else the subgoal is closed.  instantiate: the schematic variables of its conclusion may be
+  instantiated; without it nothing of the state is instantiated.  A subgoal that may leave
+  conditions, and one whose conclusion is a concept fact with a schematic variable, go to
+  general_tac; one to be closed whose conclusion has no schematic variable, which is nearly
+  every one that a solver gets, takes the direct way*)
+fun fact_tac {instantiate, conditions, max_distance, warn_goal_limit} (how: how) ctxt i st =
+  let val schematic = instantiable ctxt st i in
+    if conditions orelse schematic then
+      general_tac
+        {instantiate = instantiate andalso schematic, conditions = conditions,
+         max_distance = max_distance, warn_goal_limit = warn_goal_limit}
+        how ctxt i st
+    else unconditional_tac how ctxt i st
+  end;
+
+(*the conditions closed by the simplifier within its bound and the premises assumed, as by the
+  method.  max_distance and warn_goal_limit act only on the search with conditions*)
+fun concept_fact_tac args =
+  fact_tac args {closing = bounded_simplifier, assume = with_assumed};
+
+
+
+(** the solver concept_fact **)
+
+(*concept_fact, a solver of the simpset of the theory: the simp of the user closes a subgoal
+  that is a concept fact, and proves the concept condition of a rule; it rewrites nothing.  The
+  search is one without conditions, in the context that the simplifier hands over: there it
+  finds what the searches around this simplification tell it, and what it raises goes through to
+  them.  Its conditions are closed by the simplifier without a bound of steps of its own: its
+  steps are steps of the simplification that called the solver, and count where that one counts.
+  The simpset has it twice: as an unsafe solver, which instantiates the schematic variables of a
+  conclusion, and as a safe one, which does not, as HOL's safe solver: that one proves such a
+  conclusion only where it holds as it stands.  The last subgoal of a safe simplification, as in
+  auto, sees the safe solvers alone*)
+fun concept_fact_solver {instantiate} =
+  Simplifier.mk_solver "concept_fact" (fn ctxt =>
+    if Config.get ctxt solver_in_simp then
+      fact_tac
+        {instantiate = instantiate, conditions = false, max_distance = NONE,
+         warn_goal_limit = false}
+        {closing = K (Concept_Search.simplifier NONE), assume = assumed_by_simp} ctxt
+    else K no_tac);
+
+val _ =
+  Theory.setup (Context.theory_map (Simplifier.map_simpset
+    (Simplifier.add_safe_solver (concept_fact_solver {instantiate = false}) #>
+     Simplifier.add_unsafe_solver (concept_fact_solver {instantiate = true}))));
+
 
 
 (** the proof method **)
 
-(*The subgoal i by concept_fact: the conditions that are left become subgoals, under its
-  parameters and premises.  No schematic variable of the state is instantiated.  The state is
-  put into HHF normal form first, as Subgoal.focus does*)
-fun concept_fact_tac {max_distance, warn_goal_limit} ctxt i raw_st =
-  let
-    val st =
-      raw_st |> Thm.solve_constraints |> Thm.transfer' ctxt
-      |> Raw_Simplifier.norm_hhf_protect ctxt;
-    fun warn text = if warn_goal_limit then warning ("Tactic concept_fact " ^ text) else ();
-  in
-    if i < 1 orelse i > Thm.nprems_of st then Seq.empty
-    else
-      let val subgoal = Thm.term_of (Thm.cprem_of st i) in
-        (case
-          prove_subgoal {max_distance = max_distance, maxidx = Thm.maxidx_of st} ctxt subgoal
-         of
-          Intro.Found {value = rule, cut_short} =>
-            (if cut_short then
-              warn (stopped_collecting ctxt "the proof obligations it outputs")
-             else ();
-             Thm.bicompose (SOME ctxt) {flatten = true, match = true, incremented = false}
-               (false, rule, Thm.nprems_of rule - Logic.count_prems subgoal) i st)
-        | Intro.Failed Intro.Stopped => (warn (gave_up ctxt); Seq.empty)
-        | Intro.Failed _ => Seq.empty)
-      end
-  end;
-
+(*instantiating unless "(no_inst)" is given*)
 val _ =
   Theory.setup
     (Method.setup \<^binding>\<open>concept_fact\<close>
-      (Scan.lift (Scan.option (Args.$$$ "distance" |-- Args.colon |-- Parse.nat)) >>
-        (fn max_distance => fn ctxt =>
+      (Scan.lift
+        (Args.mode "no_inst" -- Scan.option (Args.$$$ "distance" |-- Args.colon |-- Parse.nat)) >>
+        (fn (no_inst, max_distance) => fn ctxt =>
           SIMPLE_METHOD'
-            (concept_fact_tac {max_distance = max_distance, warn_goal_limit = true} ctxt)))
+            (concept_fact_tac
+              {instantiate = not no_inst, conditions = true, max_distance = max_distance,
+               warn_goal_limit = true}
+              ctxt)))
       "proof of a concept fact from the intro table");
 
 

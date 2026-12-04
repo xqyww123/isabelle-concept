@@ -20,6 +20,7 @@ signature FORWARD_LOOP_DETECTION =
 sig
   val canonical: term -> term
   val normal: Proof.context -> thm -> thm
+  val quiet: Proof.context -> Proof.context
   val open_moves: thm -> (thm list * thm) list
   val open_fact: thm -> thm list
   val can_grow: thm -> bool
