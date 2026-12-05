@@ -199,15 +199,21 @@ fun lift_to_subgoal maxidx
   end;
 
 (*the rule of a search in the context of a subgoal, lifted to the subgoal; closing: of the
-  conditions, in that context*)
+  conditions, in that context.  With the way that Concept_Search.search_with_way gives*)
 fun proved_in {max_distance, maxidx} closing
-    (sc as {context = ctxt3, concl, ...}: subgoal_context) : thm Intro.result =
-  (case
-    Concept_Search.search {max_distance = max_distance, closing = closing ctxt3} ctxt3 concl
-   of
-    Intro.Failed failure => Intro.Failed failure
-  | Intro.Found {value = found, cut_short} =>
-      Intro.Found {value = lift_to_subgoal maxidx sc (prove ctxt3 found), cut_short = cut_short});
+    (sc as {context = ctxt3, concl, ...}: subgoal_context) : thm Intro.result * Intro.entry list =
+  let
+    val (result, way) =
+      Concept_Search.search_with_way {max_distance = max_distance, closing = closing ctxt3}
+        ctxt3 concl;
+  in
+    ((case result of
+      Intro.Failed failure => Intro.Failed failure
+    | Intro.Found {value = found, cut_short} =>
+        Intro.Found
+         {value = lift_to_subgoal maxidx sc (prove ctxt3 found), cut_short = cut_short}),
+      way)
+  end;
 
 (*the conditions closed by the simplifier within its bound, the premises assumed as the method
   assumes them*)
@@ -227,7 +233,7 @@ fun compose ctxt match subgoal rule i st =
 fun searching n = "searching " ^ string_of_int n ^ (if n = 1 then " goal" else " goals");
 
 fun increase n =
-  "(increase it by \"declare [[concept_fact_goal_limit = " ^ string_of_int (2 * n) ^ "]]\")";
+  "(please increase it by \"declare [[concept_fact_goal_limit = " ^ string_of_int (2 * n) ^ "]]\")";
 
 fun gave_up ctxt =
   let val n = Config.get ctxt Concept_Search.goal_limit
@@ -241,12 +247,12 @@ fun stopped_collecting ctxt outputs =
   end;
 
 (*the rule of a search with conditions on a subgoal, and what the user is told of the limit,
-  where the position is visible*)
-fun told {warn_goal_limit} ctxt result =
+  where the position is visible: with the rules that may loop*)
+fun told {warn_goal_limit} ctxt (result, way) =
   let
     fun warn text =
       if warn_goal_limit andalso Context_Position.is_visible ctxt
-      then warning ("Tactic concept_fact " ^ text)
+      then warning ("Tactic concept_fact " ^ text ^ Concept_Search.may_loop ctxt way)
       else ();
   in
     (case result of
@@ -562,21 +568,23 @@ fun prove_proposition ctxt (text, pos) =
     (*P == its HHF normal form, which is what the proof method would get as a subgoal*)
     val hhf = Raw_Simplifier.rewrite_wrt ctxt true Drule.norm_hhf_eqs (Thm.cterm_of ctxt prop);
     val subgoal = Thm.term_of (Thm.rhs_of hhf);
+    val (result, way) =
+      prove_subgoal {max_distance = NONE, maxidx = Term.maxidx_of_term prop} ctxt subgoal;
+    fun may_loop () = Concept_Search.may_loop ctxt way;
   in
-    (case
-      prove_subgoal {max_distance = NONE, maxidx = Term.maxidx_of_term prop} ctxt subgoal
-     of
+    (case result of
       Intro.Found {value, cut_short} =>
         (if cut_short andalso Context_Position.is_visible ctxt then
           warning
-            ("concept_fact " ^ stopped_collecting ctxt "the premises of the theorem it returns")
+            ("concept_fact " ^ stopped_collecting ctxt "the premises of the theorem it returns" ^
+              may_loop ())
          else ();
          (*behind the conditions that are left, P as it was written*)
          Conv.fconv_rule
            (Conv.concl_conv (Thm.nprems_of value - Logic.count_prems subgoal)
              (K (Thm.symmetric hhf))) value)
     | Intro.Failed Intro.No_Plan => fail ""
-    | Intro.Failed Intro.Stopped => fail (": it " ^ gave_up ctxt)
+    | Intro.Failed Intro.Stopped => fail (": it " ^ gave_up ctxt ^ may_loop ())
     | Intro.Failed Intro.Not_Concept_Goal =>
         fail
           (if null (Logic.strip_assums_hyp subgoal) then ": it is not a concept fact"

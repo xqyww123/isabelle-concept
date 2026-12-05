@@ -6,20 +6,33 @@ The kernel knows goals only by what a problem tells of them: the key of a goal a
 and the steps that apply to it.  A step is a rule on the goal: a premise of it is a goal again, at
 the distance of the goal or a leap further, or a condition that is left to the user.  The
 effective distance of a solution adds, for every step that leaves conditions, the distance of its
-goal and its leap.  The search takes the solutions of least effective distance: the first one
-found where that is 0, else all of them, as far as the number of solutions allows and until they
-leave no condition as conditions are given to the user; the solutions of one goal are
-alternatives.
+goal and its leap.  The search takes the solutions of least effective distance: all of them, as
+far as the number of solutions allows and until they leave no condition as conditions are given
+to the user; the solutions of one goal are alternatives.  A first solution that leaves no
+condition ends the search: none can ask less.
+
+A solution contains another solution of its goal where its step has every condition of that
+one, and every goal of that one that leaves conditions, closed by the same entry: it asks for
+all that the other asks for.  A solution that contains an admitted solution of its entry (the
+first solution, or one admitted to the result after it) is no alternative: it is not recorded,
+and a branch that can only end in such solutions is not taken further.  While that branch is
+the one solving a goal, it is set aside, until the goal is waited for or solved.
 
 Branches are taken from a queue by effective distance, then by the number of steps that leave
 conditions, then by the number of steps, then by age.  A table has every goal at its distance:
 being solved, with the branches that wait for it, or solved, with its first solution and the
-solutions recorded after it that tie with it.  A goal solved without conditions serves at every
-distance.
+solutions recorded after it, which tie with it.  A goal solved without conditions serves at
+every distance.  A recorded solution enters the result once its goal is in the result; the
+result is then evaluated again, unless the conditions of the solution outside every disjunction
+and wrapper show that it says no more than an admitted solution of its entry.  An evaluation
+leaves out each solution that entered without one and still says no more than another admitted
+solution of its entry.  The search gives the result as it was last evaluated: the solutions that
+entered since say no more than another solution of their goal.
 
-A premise may stand under a wrapper: parameters and hypotheses around its goal.  The key is the
-problem's: it may make goals of one form under different hypotheses different goals.  What a
-solution leaves stands under the wrapper.
+A premise may stand under a wrapper: parameters and hypotheses around its goal.  What a
+solution leaves stands under the wrapper.  The key is the problem's.  In the steps of one goal,
+premises of one key leave what says the same there, whatever wrapper each stands under:
+containment relies on it.
 
 What a problem tells of a goal, makes of its steps or makes of a condition may take a search of
 its own: the kernel tells it the situation, for that search to go on from.  The key of a goal is
@@ -122,13 +135,15 @@ type 'g situation =
  {dist: int, steps: int, under_way: ('g * (int * int)) list};
 
 (*what the functions of a problem may raise.  STOP: the search ends with what it has; WAIT, from
-  key only: the goal cannot be told before the entry is solved, which is one of under_way; ASIDE,
-  from key only: the goal cannot be told in this search, and the branch is left aside*)
+  key only: the goal cannot be told before the entry is solved, which is one of under_way; the
+  goal is told again when its branch is taken up; ASIDE, from key only: the goal cannot be told
+  in this search, and the branch is dropped (not set aside: it does not come back)*)
 exception STOP = Concept_Type.STOP;
 exception WAIT of int * int;
 exception ASIDE;
 
-(*key: goals of one key are one goal to the table; steps: of a goal entered at its distance, in
+(*key: goals of one key are one goal to the table, and in the steps of one goal the premises of
+  one key leave what says the same there; steps: of a goal entered at its distance, in
   the order in which they are tried; solved: called when a goal is first solved without
   conditions, with what gives its solutions then and later;
   simplify: of a condition as a rule leaves it, the condition as it is given to the user;
@@ -176,10 +191,11 @@ fun absorb eq conjs =
 
 (*A conjunction and a disjunction made simpler, by steps that keep what they say, until no step
   applies; ctx and outer: the literals that hold around them.  A literal that holds around is
-  dropped; under a wrapper, what holds around the wrapper holds, and what holds around it under
-  the same wrapper.  A branch with another branch as a part is dropped, so a true branch leaves
-  the disjunction true; then a disjunction that is a branch becomes its branches; what all
-  branches have is taken out of the disjunction*)
+  dropped, and so is a disjunction that a disjunction around implies: each branch of that one
+  has a branch of it as a part.  Under a wrapper, what holds around the wrapper holds, and what
+  holds around it under the same wrapper.  A branch with another branch as a
+  part is dropped, so a true branch leaves the disjunction true; then a disjunction that is a
+  branch becomes its branches; what all branches have is taken out of the disjunction*)
 fun clean_conj (reading as {at_wrapper, ...}: ('g, 'w, 's) reading) ctx lits =
   let
     val eq = same_literal reading;
@@ -191,9 +207,13 @@ fun clean_conj (reading as {at_wrapper, ...}: ('g, 'w, 's) reading) ctx lits =
           if member eq lits d then
             let
               val around = join eq ctx (remove eq d lits);
+              fun implied branches =
+                around |> exists (fn Or others =>
+                    others |> forall (fn e => branches |> exists (fn b => subset eq (b, e)))
+                  | _ => false);
               val replacement =
                 (case d of
-                  Or branches => clean_or reading around branches
+                  Or branches => if implied branches then [] else clean_or reading around branches
                 | Under (w, l) =>
                     map (fn l' => Under (w, l'))
                       (clean_conj reading (join eq around (inside w around)) [l])
@@ -288,9 +308,10 @@ structure Keytab = Table(type key = int * int val ord = prod_ord int_ord int_ord
 structure Queue = Table(type key = int list val ord = dict_ord int_ord);
 
 (*what a branch has to do next: a goal; or the end of the solution of a goal, with the three
-  numbers of the branch when it began*)
+  numbers of the branch when it began.  again: the goal has made the branch wait by WAIT, and
+  the problem counts on being told it again*)
 datatype 'g item =
-    Todo of {goal: 'g, dist: int, steps: int}
+    Todo of {goal: 'g, dist: int, steps: int, again: bool}
   | Done of {key: int * int, goal: 'g, eff: int, ncond: int, nrules: int};
 
 (*a step under way on a goal at dist after steps, with its goals closed so far, the latest
@@ -307,6 +328,10 @@ type ('g, 'r, 'c) branch =
 (*a condition of a solution of a goal at dist after steps: as its rule leaves it, and as it
   is given to the user once that has been made*)
 type ('c, 's) cell = {raw: 'c, dist: int, steps: int, simplified: 's option Unsynchronized.ref};
+
+(*what becomes of a branch before it takes up its next goal: it goes on; it is dropped; it is set
+  aside under these entries*)
+datatype course = Go_On | Drop | Set_Aside of (int * int) list;
 
 (*a solution of a goal: a step with what closes each of its goals*)
 type ('g, 'r, 'c, 's) alt =
@@ -349,9 +374,25 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     fun the_entry key = the (Keytab.lookup (! table) key);
     fun solved key = is_some (#solved (the_entry key));
     fun map_entry key f = Unsynchronized.change table (Keytab.map_entry key f);
+    (*the branches set aside, under each of the entries that they were solving, the latest
+      first: a branch comes back once, when the first of its entries is waited for or solved*)
+    val aside =
+      Unsynchronized.ref
+        (Keytab.empty: (('g, 'r, 'c) branch * bool Unsynchronized.ref) list Keytab.table);
+    fun set_aside keys b =
+      let val cell = (b, Unsynchronized.ref false)
+      in List.app (fn key => Unsynchronized.change aside (Keytab.cons_list (key, cell))) keys end;
+    fun put_back key =
+      (case Keytab.lookup (! aside) key of
+        SOME cells =>
+         (Unsynchronized.change aside (Keytab.delete key);
+          rev cells |> List.app (fn (b, back) => if ! back then () else (back := true; push b)))
+      | NONE => ());
+    (*every wait goes through here: no branch waits for a goal whose branches are set aside*)
     fun wait key b =
-      map_entry key (fn {solved, alts, waiting} =>
+     (map_entry key (fn {solved, alts, waiting} =>
         {solved = solved, alts = alts, waiting = b :: waiting});
+      put_back key);
     fun alt_of ({rule, premises, closed, dist, steps}: ('g, 'r, 'c) frame) =
       let
         fun fill (Subgoal _ :: premises) (closing :: closed) =
@@ -377,6 +418,8 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
 
     (* what solutions make of a goal *)
 
+    (*the admitted solutions of an entry: its first solution, then the ties admitted to the
+      result after it*)
     fun admitted_at admitted key = the_default [0] (Keytab.lookup admitted key);
 
     (*what the admitted solutions of an entry make of its goal: node makes it of a goal and of
@@ -447,6 +490,12 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     (*the solutions admitted to the result, where they are more than the first*)
     val admitted = Unsynchronized.ref Keytab.empty;
     val in_result = Unsynchronized.ref Keytab.empty;
+    (*the result as it was last evaluated: the admitted solutions that it was made of, its
+      conditions, and the number of solutions that these show.  The search gives that and
+      nothing else; where it is none, the first solution as it is written*)
+    val evaluated = Unsynchronized.ref NONE;
+    (*the solutions admitted without an evaluation, the latest first*)
+    val unevaluated = Unsynchronized.ref ([]: ((int * int) * int) list);
     (*the recorded solutions not yet judged, in the order of recording*)
     val pending = Unsynchronized.ref ([]: ((int * int) * int) list);
     (*the effective distance of the first solution of the top goal*)
@@ -463,33 +512,138 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
         val conj = clean reading (node top (the (build admitted node top_key)));
       in (conj, count conj) end;
 
-    (*the entries that the admitted solutions use*)
-    fun reach admitted =
+    fun premises_of key i = #premises (nth (#alts (the_entry key)) i);
+    (*the first solution of an entry leaves conditions*)
+    fun conditional key = #2 (the (#solved (the_entry key))) > 0;
+
+    (*The entries that the admitted solutions use, kept as solutions are admitted: they are only
+      added to.  enter: an entry with its admitted solutions; enter_solution: what one solution
+      of an entry of the result uses*)
+    fun enter key =
+      if Keytab.defined (! in_result) key then ()
+      else
+       (Unsynchronized.change in_result (Keytab.update (key, ()));
+        List.app (enter_solution key) (admitted_at (! admitted) key))
+    and enter_solution key i =
+      List.app (fn Subgoal (_, k) => enter k | Condition _ => ()) (premises_of key i);
+
+    (*The step of the frame contains an admitted solution of the entry: it has each condition
+      of that one that does not hold as written, as written, and has closed each goal of that
+      one that leaves conditions by the same entry.  Whatever its other goals leave, its
+      solution then asks for all that the other asks for.  Once true of a branch, it stays true:
+      solutions are only admitted, never taken back, and a step only closes more goals*)
+    fun contains key ({premises, closed, ...}: ('g, 'r, 'c) frame) =
       let
-        fun visit key seen =
-          if Keytab.defined seen key then seen
-          else
-            fold (fn i =>
-                fold (fn Subgoal (_, k) => visit k | Condition _ => I)
-                  (#premises (nth (#alts (the_entry key)) i)))
-              (admitted_at admitted key) (Keytab.update (key, ()) seen);
-      in visit top_key Keytab.empty end;
+        val conditions =
+          map_filter (fn Condition c => SOME (as_written c) | Subgoal _ => NONE) premises;
+        fun has (Condition ({raw, ...}: ('c, 's) cell)) =
+              let val c = as_written raw
+              in trivial c orelse exists (fn c' => #same reading (c, c')) conditions end
+          | has (Subgoal (_, k)) =
+              not (conditional k) orelse exists (fn (_, k') => k' = k) closed;
+      in admitted_at (! admitted) key |> exists (forall has o premises_of key) end;
+
+    (*A branch with these items and frames can only end at its innermost solved entry, the
+      first of its Done items that is solved.  Where its step there contains an admitted
+      solution of that entry, nothing that it finds is an alternative.  It is dropped; but while it
+      is solving the entries before that one, it is set aside under them, unless a branch
+      already waits for one of them*)
+    fun course_of items frames =
+      let val keys = map_filter (fn Done {key, ...} => SOME key | Todo _ => NONE) items in
+        (case find_index solved keys of
+          ~1 => Go_On
+        | i =>
+            if not (contains (nth keys i) (nth frames i)) then Go_On
+            else if i = 0 then Drop
+            else
+              let val being_solved = take i keys in
+                if exists (not o null o #waiting o the_entry) being_solved then Go_On
+                else Set_Aside being_solved
+              end)
+      end;
+
+    (*The conditions of the i-th solution of an entry that stand outside every disjunction and
+      wrapper, as the admitted solutions of table make them and as they are given to the user:
+      its own, and those of each of its goals that has one admitted solution and no wrapper,
+      followed down.  whole: only where they are all that the solution leaves.  None where the
+      solution leads back to an entry of path*)
+    fun outer_conditions table whole =
+      let
+        fun of_solution path key i =
+          fold (fn premise => fn found =>
+              (case (premise, found) of
+                (_, NONE) => NONE
+              | (Condition cell, SOME conds) =>
+                  let val c = strict cell in SOME (if trivial c then conds else c :: conds) end
+              | (Subgoal (goal, k), SOME conds) =>
+                  if not (conditional k) then found
+                  else if member (op =) path k then NONE
+                  else
+                    (case admitted_at table k of
+                      [j] =>
+                        (case of_solution (k :: path) k j of
+                          NONE => NONE
+                        | SOME [] => found
+                        | SOME conds' =>
+                            if is_none (#wrapper reading goal) then SOME (conds' @ conds)
+                            else if whole then NONE
+                            else found)
+                    | _ => if whole then NONE else found)))
+            (premises_of key i) (SOME []);
+      in fn key => of_solution [key] key end;
+
+    (*The i-th solution of an entry says no more than another admitted solution of its entry in
+      table: its conditions outside every disjunction and wrapper have all the conditions of such
+      a solution that leaves nothing else.  No walk reads the admitted solutions of the entry
+      itself, so whether i is among them does not matter*)
+    fun says_no_more table (key, i) =
+      (case outer_conditions table false key i of
+        SOME conds =>
+          admitted_at table key |> exists (fn j =>
+            j <> i andalso
+            (case outer_conditions table true key j of
+              SOME conds' => subset (#same reading) (conds', conds)
+            | NONE => false))
+      | NONE => false);
+
+    (*The admitted solutions of table, with those admitted without an evaluation that still say no
+      more than another admitted solution of their entry left out: the latest first, each in the
+      table without the later ones left out.  A solution admitted later stands deeper, so that
+      leaving it out first lets the conditions of an earlier one be followed down*)
+    fun leave_out table =
+      fold (fn (key, i) => fn table' =>
+          if says_no_more table' (key, i)
+          then Keytab.update (key, remove (op =) i (admitted_at table' key)) table'
+          else table')
+        (! unevaluated) table;
 
     (*These solutions become the result, unless it would then show too many solutions: then
-      nothing more enters.  Their conditions are simplified for that; where that stops the
-      search, they have not entered.  Nothing more enters either once the result leaves no
-      condition: no further solution can ask less*)
-    fun admit trial =
-      let val (conj, n) = evaluate strict trial in
+      nothing more enters.  The result is evaluated without the solutions that leave_out leaves
+      out; its conditions are simplified for that; where that stops the search, the
+      solutions have not entered.  Nothing more enters either once the result leaves no
+      condition: no further solution can ask less.  entered: adds what the new one uses*)
+    fun admit trial entered =
+      let
+        val given = leave_out trial;
+        val (conj, n) = evaluate strict given;
+      in
         if n > max_solution_number then stopped := true
         else
-         (admitted := trial; in_result := reach trial;
+         (admitted := trial; evaluated := SOME (given, conj, n); entered ();
           if null conj orelse n = max_solution_number then stopped := true else ())
       end;
 
-    (*a recorded solution enters the result*)
+    (*A recorded solution enters the result.  Where it says no more than an admitted solution of
+      its entry, the result says the same with it, and is not evaluated again.  It enters all
+      the same: what its goals leave may yet grow, and the solutions recorded at them are
+      judged*)
     fun judge (key, i) =
-      admit (Keytab.update (key, admitted_at (! admitted) key @ [i]) (! admitted));
+      let val trial = Keytab.update (key, admitted_at (! admitted) key @ [i]) (! admitted) in
+        if says_no_more (! admitted) (key, i) then
+         (admitted := trial; Unsynchronized.change unevaluated (cons (key, i));
+          enter_solution key i)
+        else admit trial (fn () => enter_solution key i)
+      end;
 
     (*the recorded solutions of the entries in the result are judged, the earliest first*)
     fun judge_pending () =
@@ -519,8 +673,8 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
             conditions are simplified now; where that stops the search, the others stay as
             they are written*)
          (first := SOME eff;
-          admit (! admitted);
-          if eff = 0 then stopped := true else judge_pending ())
+          admit (! admitted) (fn () => enter top_key);
+          judge_pending ())
       | Done {key, goal, eff = eff0, ncond = ncond0, nrules = nrules0} :: items' =>
           let
             val own as (own_eff, own_ncond, _) = (eff - eff0, ncond - ncond0, nrules - nrules0);
@@ -528,10 +682,12 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
           in
             (case solved of
               SOME (first_eff, _, _) =>
-                (*recorded where it ties with the first solution, unless the first leaves no
-                  leap to the user.  Only a branch that has waited by WAIT can come with a
-                  cheaper one, which is dropped like a dearer one*)
-                if own_eff = first_eff andalso first_eff > 0 then record key (hd frames) else ()
+                (*recorded where it ties with the first solution and contains no admitted
+                  solution of the entry; one without a step that leaves conditions is
+                  contained in every other.  Only a branch that has waited by WAIT can come with
+                  a cheaper one, which is dropped like a dearer one*)
+                if own_eff = first_eff andalso not (contains key (hd frames))
+                then record key (hd frames) else ()
             | NONE =>
                (map_entry key (K {solved = SOME own, alts = [alt_of (hd frames)], waiting = []});
                 if own_ncond = 0 andalso not (Inttab.defined (! unconditional_keys) (#1 key))
@@ -540,38 +696,55 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                   on_solved goal (unconditional_solutions key))
                 else ();
                 List.app push (rev waiting);
+                put_back key;
                 run {eff = eff, ncond = ncond, nrules = nrules, items = items',
                   frames = close (goal, key) (tl frames)}))
           end
-      | Todo {goal, dist, steps} :: items' =>
-          let val ancestors = under_way items' in
-            (case
+      | Todo {goal, dist, steps, again} :: items' =>
+          let
+            val ancestors = under_way items';
+            fun told () =
               SOME (key_of (situation dist steps ancestors) goal)
-                handle WAIT k => (wait k b; NONE) | ASIDE => NONE
-             of
-              NONE => ()
-            | SOME id =>
-                let val key = the_default (id, dist) (Inttab.lookup (! unconditional_keys) id) in
-                  (case Keytab.lookup (! table) key of
-                    SOME {solved = SOME (eff1, ncond1, nrules1), ...} =>
-                      let
-                        val b' =
-                          {eff = eff + eff1, ncond = ncond + ncond1, nrules = nrules + nrules1,
-                           items = items', frames = close (goal, key) frames};
-                      in
-                        if eff + eff1 >= max_leaps then ()
-                        (*dearer now: other branches may come first*)
-                        else if eff1 > 0 orelse ncond1 > 0 then push b'
-                        else run b'
-                      end
-                  | SOME _ => wait key b
-                  | NONE =>
-                      (*not entered again while the same goal is being solved below on this
-                        branch, at whatever distance*)
-                      (case find_first (fn (_, k) => #1 k = id) ancestors of
-                        SOME (_, k) => wait k b
-                      | NONE => expand b key goal dist steps items'))
-                end)
+                handle
+                  WAIT k =>
+                   (wait k
+                     {eff = eff, ncond = ncond, nrules = nrules, frames = frames,
+                      items =
+                        Todo {goal = goal, dist = dist, steps = steps, again = true} :: items'};
+                    NONE)
+                | ASIDE => NONE;
+            fun unless_contained go_on =
+              (case course_of items' frames of
+                Drop => ()
+              | Set_Aside keys => set_aside keys b
+              | Go_On => go_on ());
+            fun take_up id =
+              let val key = the_default (id, dist) (Inttab.lookup (! unconditional_keys) id) in
+                (case Keytab.lookup (! table) key of
+                  SOME {solved = SOME (eff1, ncond1, nrules1), ...} =>
+                    let
+                      val b' =
+                        {eff = eff + eff1, ncond = ncond + ncond1, nrules = nrules + nrules1,
+                         items = items', frames = close (goal, key) frames};
+                    in
+                      if eff + eff1 >= max_leaps then ()
+                      (*dearer now: other branches may come first*)
+                      else if eff1 > 0 orelse ncond1 > 0 then push b'
+                      else run b'
+                    end
+                | SOME _ => wait key b
+                | NONE =>
+                    (*not entered again while the same goal is being solved below on this
+                      branch, at whatever distance*)
+                    (case find_first (fn (_, k) => #1 k = id) ancestors of
+                      SOME (_, k) => wait k b
+                    | NONE => expand b key goal dist steps items'))
+              end;
+          in
+            (*no goal is told for a branch that is dropped or set aside, but the goal that the
+              problem counts on being told again*)
+            if again then Option.app (fn id => unless_contained (fn () => take_up id)) (told ())
+            else unless_contained (fn () => Option.app take_up (told ()))
           end)
 
     and expand ({eff, ncond, nrules, frames, ...}: ('g, 'r, 'c) branch) key goal dist steps
@@ -597,7 +770,9 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                 nrules = nrules + 1,
                 items =
                   map (fn (g, keeps) =>
-                    Todo {goal = g, dist = if keeps then dist else dist + leap, steps = steps + 1})
+                    Todo
+                     {goal = g, dist = if keeps then dist else dist + leap, steps = steps + 1,
+                      again = false})
                     goals @ done :: items',
                 frames =
                   {rule = rule, premises = premises, closed = [], dist = dist, steps = steps} ::
@@ -621,17 +796,26 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     val cut_short =
       (push
         {eff = 0, ncond = 0, nrules = 0,
-         items = [Todo {goal = top, dist = top_dist, steps = top_steps}], frames = []};
+         items = [Todo {goal = top, dist = top_dist, steps = top_steps, again = false}],
+         frames = []};
        work (); false)
       handle STOP => true;
   in
     (case ! first of
       NONE => Failed (if cut_short then Stopped else No_Plan)
     | SOME distance =>
-        let val (conditions, count) = evaluate lenient (! admitted) in
+        let
+          (*the result as it was last evaluated; none where reading the conditions of the
+            first solution stopped the search: these stay as they are written*)
+          val (final, conditions, count) =
+            (case ! evaluated of
+              SOME result => result
+            | NONE =>
+                let val (conditions, count) = evaluate lenient Keytab.empty
+                in (Keytab.empty, conditions, count) end);
+        in
           Found
-           {derivation =
-              derivation lenient top (the (build (! admitted) (derivation lenient) top_key)),
+           {derivation = derivation lenient top (the (build final (derivation lenient) top_key)),
             conditions = conditions, distance = distance, count = count, cut_short = cut_short}
         end)
   end;
@@ -684,7 +868,11 @@ sig
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
     found Concept_Reasoner.result
   val search_with_counts: {max_distance: int option, closing: closing} -> Proof.context ->
-    term -> found Concept_Reasoner.result * {keys: int, goals: int}  (*for tests*)
+    term ->
+    found Concept_Reasoner.result * {keys: int, goals: int, way: Concept_Reasoner.entry list}
+  val search_with_way: {max_distance: int option, closing: closing} -> Proof.context -> term ->
+    found Concept_Reasoner.result * Concept_Reasoner.entry list
+  val may_loop: Proof.context -> Concept_Reasoner.entry list -> string
   val search_unconditional: closing -> Proof.context -> term -> found option
   val closing_run_for_tests: closing -> Proof.context -> term -> term * thm option option
   val tidy: Proof.context -> found -> {conditions: term list, proof: thm lazy}
@@ -784,14 +972,17 @@ datatype told =
   prop: C t, as a rule or the caller writes it, or the form of such a goal; of_form: for the
   goal of a form, that form, which is its own; wrapper: its own; outer: the hypotheses in force
   at the goal it comes from; unconditional: only a solution that leaves no condition is one of
-  it, and so with every goal that comes from it*)
+  it, and so with every goal that comes from it; way: the rules applied on the way from the top
+  goal of the call down to it, each to a premise of the one before or to a goal of a search
+  started by the step of the one before, the last applied first.  A search started where a
+  condition is read for the user goes on from the top goal of the search that reads it*)
 type goal =
  {prop: term, of_form: Intro.form option, told: told Unsynchronized.ref, wrapper: wrapper,
-  outer: wrapper, unconditional: bool};
+  outer: wrapper, unconditional: bool, way: Intro.entry list};
 
-fun goal_of unconditional outer wrapper prop : goal =
+fun goal_of way unconditional outer wrapper prop : goal =
   {prop = prop, of_form = NONE, told = Unsynchronized.ref (Untold []), wrapper = wrapper,
-   outer = outer, unconditional = unconditional};
+   outer = outer, unconditional = unconditional, way = way};
 
 (*of a goal that has been told*)
 fun told_of ({told, ...}: goal) =
@@ -807,10 +998,10 @@ fun form_prop_of goal =
 
 (*the goal of the form of a goal that has been told, where the two differ: it stands under the
   hypotheses in force at that goal, with no wrapper of its own, and must be solved without
-  conditions where that goal must*)
-fun form_goal ({unconditional, ...}: goal) form around : goal =
+  conditions where that goal must; no rule leads from that goal to it*)
+fun form_goal ({unconditional, way, ...}: goal) form around : goal =
   {prop = Intro.form_prop form, of_form = SOME form, told = Unsynchronized.ref (Untold []),
-   wrapper = no_wrapper, outer = around, unconditional = unconditional};
+   wrapper = no_wrapper, outer = around, unconditional = unconditional, way = way};
 
 (*How the conditions of a call are closed: solver closes the subgoal of a condition, the
   condition under the parameters and the hypotheses in force where it stands, which it gets in
@@ -1536,11 +1727,11 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
           gives along parent edges (5.3 of the search plan)*)
         val given = (C, t) :: Concept_Package.presupposed thy t;
 
-        (*the premises of a step, numbered as the rule has them.  closed: the condition of a
-          number as a run for values has closed it; stopped: of a number, what the run of the
-          set of that condition says of it where it stays open; at_value: whether the premise
-          of a number has a variable of a set with values*)
-        fun premises closed stopped at_value prems =
+        (*the premises of a step of a rule, numbered as the rule has them.  closed: the
+          condition of a number as a run for values has closed it; stopped: of a number, what
+          the run of the set of that condition says of it where it stays open; at_value:
+          whether the premise of a number has a variable of a set with values*)
+        fun premises way closed stopped at_value prems =
           let
             fun make [] _ = []
               | make ((i, prem) :: prems) trying =
@@ -1553,7 +1744,8 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
                           member (op =) (Concept_Package.given_in_search thy fact t') C');
                     in
                       Kernel.Subgoal
-                        (goal_of (unconditional orelse at_value i) around wrapper fact, keeps) ::
+                        (goal_of way (unconditional orelse at_value i) around wrapper fact,
+                          keeps) ::
                         make prems trying
                     end
                   else
@@ -1563,16 +1755,18 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
                           SOME c => c
                         | NONE =>
                             stopped i
-                              (if trying then close situation around prem
+                              (if trying then close situation way around prem
                                else written around prem));
                     in Kernel.Condition c :: make prems (trying andalso holds c) end;
           in make (map_index I prems) true end;
 
         fun rule_steps (entry: Intro.entry, matched: Intro.matched) =
           let
+            (*the way of the goals and the searches that a step of the rule starts*)
+            val way = entry :: #way goal;
             fun step matched' closed stopped at_value : (goal, rule, cond) Kernel.step =
               {rule = Rule {entry = entry, matched = matched'},
-               premises = premises closed stopped at_value (#premises matched'),
+               premises = premises way closed stopped at_value (#premises matched'),
                leap = leap entry matched'};
 
             (*the runs of the sets that have conditions, each with the numbers of its
@@ -1595,7 +1789,7 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
                   in
                     if null conditions then NONE
                     else
-                      let val {solutions, stopped}: set_values = run situation around set in
+                      let val {solutions, stopped}: set_values = run situation way around set in
                         SOME (map #1 conditions, map #1 concepts,
                           filter_out circular solutions, stopped, null solutions)
                       end
@@ -1630,7 +1824,7 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
             | sets =>
                 let
                   val reached = maps #2 sets;
-                  val _ = made (fold (Integer.mult o length o #3) sets 1);
+                  val _ = made way (fold (Integer.mult o length o #3) sets 1);
                   val choices =
                     fold_rev (fn (conditions, _, solutions, _, _) => fn rest =>
                         solutions |> maps (fn solution => map (cons (conditions, solution)) rest))
@@ -1923,8 +2117,11 @@ fun prove ctxt (found as {derivation, ...}: found) =
 (*What a search tells the searches that are started while a goal or a condition of this one is
   simplified, by the selector Simpset or in a closing.  dist, steps: of the situation: a search
   inside goes on from them; under_way: the forms of the goals under way in the situation, each
-  with its entry*)
-type level = {id: serial, dist: int, steps: int, under_way: (term * (int * int)) list};
+  with its entry; way: of the goal or the step whose work starts the searches inside, of the top
+  goal where a condition is read for the user*)
+type level =
+ {id: serial, dist: int, steps: int, under_way: (term * (int * int)) list,
+  way: Intro.entry list};
 
 (*a goal proved without conditions by a search of the call, where no hypothesis but these
   premises was in force.  prems: the premises in force where that search started: the theorem
@@ -2132,13 +2329,16 @@ fun run_for_values (closing as {solver, ...}: closing) goals simpset on_give_up 
   conditions, by the goals' own propositions, the earliest first; levels: of the searches around,
   the innermost first; closing: of the call, with closing_goals, the goals that the searches
   inside one run of its solver may tell, and with its simpset, made when first needed;
-  instantiate: whether the variables that a rule leaves get values*)
+  instantiate: whether the variables that a rule leaves get values; counted: the way of the goal
+  told or the step with values that the call counted last; for a solution of a run for values,
+  which counts after the goals that the searches inside the run tell, the way of the last of
+  those goals, else of the run's step*)
 structure Around = Proof_Data
 (
   type T =
    {proved: proved list Termtab.table Unsynchronized.ref, levels: level list,
     closing: closing, closing_goals: int, simpset: Concept_Type.closing_simpset lazy,
-    instantiate: bool} option;
+    instantiate: bool, counted: Intro.entry list Unsynchronized.ref} option;
   fun init _ = NONE;
 );
 
@@ -2172,7 +2372,11 @@ structure Subgoals = Table(type key = int * term val ord = prod_ord int_ord Term
   the steps (4.7 of the search plan).  Goals of one key term have literally the
   same hypotheses in force; goals of different key terms have one key only where served gives
   it: so a goal that must be solved without conditions and one that need not be share a
-  solution only where it leaves none*)
+  solution only where it leaves none.  The kernel asks that, in the steps of one goal, premises
+  of one key leave what says the same: they have one key term, so one proposition and the same
+  hypotheses in force, and their own wrappers then differ only by copies of hypotheses in force
+  and by parameters that the proposition does not have; or served gave them the key of a goal
+  solved without conditions, which leaves nothing*)
 fun key_term_of unconditional source hyps prop =
   let
     val (taken, form_only) =
@@ -2201,19 +2405,24 @@ fun uses hyps (solutions: (goal, rule, cond) Kernel.solution list) =
   search gives what it has, and a search inside another one gives nothing and raises STOP.  A
   search inside another one finds nothing where the distance and the number of steps that it
   starts from add up to concept_fact_max_search_distance.  With the result: the keys that the
-  search has made, and the goals that it and the searches inside it have told*)
+  search has made, the goals that it and the searches inside it have told, and, where a
+  counter of goals has stopped it, the way of what the call counted last, where the counter
+  stopped it*)
 fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
     let
       val id = serial ();
       val around = Around.get ctxt0;
-      val {proved, levels, closing, closing_goals, simpset, instantiate} =
+      val {proved, levels, closing, closing_goals, simpset, instantiate, counted} =
         (case around of
           SOME around => around
         | NONE =>
             {proved = Unsynchronized.ref Termtab.empty, levels = [], closing = given,
              closing_goals = Config.get ctxt0 condition_solver_goal_limit,
              simpset = Lazy.lazy (fn () => call_simpset ctxt0),
-             instantiate = Config.get ctxt0 instantiate_rule_variables});
+             instantiate = Config.get ctxt0 instantiate_rule_variables,
+             counted = Unsynchronized.ref []});
+      (*the way of the top goal: that of the work that started this search*)
+      val start_way = (case levels of {way, ...} :: _ => way | [] => []);
       val goals_before = the_default 0 (Goal_Count.count ctxt0);
       val local_prems = local_prems_of ctxt0;
       (*The context of this search, also for the theorems that are made of it later: without
@@ -2236,19 +2445,21 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         if is_some around andalso out_of_goals () then raise Kernel.STOP else x;
 
       (*the context for what the selector Simpset and a closing do in a situation of this
-        search*)
-      fun inside ({dist, steps, under_way}: goal Kernel.situation) =
+        search, for the goal or the step of this way*)
+      fun inside way ({dist, steps, under_way}: goal Kernel.situation) =
         let
           val level: level =
             {id = id, dist = dist, steps = steps,
              under_way =
                under_way |> map_filter (fn (goal, key) =>
-                 Option.map (rpair key) (form_prop_of goal))};
+                 Option.map (rpair key) (form_prop_of goal)),
+             way = way};
         in
           ctxt |> Around.put
             (SOME
               {proved = proved, levels = level :: levels, closing = closing,
-               closing_goals = closing_goals, simpset = simpset, instantiate = instantiate})
+               closing_goals = closing_goals, simpset = simpset, instantiate = instantiate,
+               counted = counted})
         end;
 
       (*the marks of this search, and those of the searches around*)
@@ -2276,14 +2487,15 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         Unsynchronized.change closing_marks (union (op =) (#2 (split_marks marks)));
       (*the run of the solver of the call on a subgoal with in_force hypotheses in force, in a
         situation of this search: what it gave*)
-      fun solve situation in_force subgoal =
-        run_solver closing closing_goals (Lazy.force simpset) gave_up (inside situation)
+      fun solve situation way in_force subgoal =
+        run_solver closing closing_goals (Lazy.force simpset) gave_up (inside way situation)
           (in_force, subgoal);
       (*The values of a set of variables that a rule leaves, in a situation of this search
         under the hypotheses in force around: the subgoals of the run are its conditions, each
         under those hypotheses, at the parameters as the step has them; no run is kept.  A
         condition at the values is closed by its theorem of the run, as a closing closes one*)
-      fun values situation (around as {hyps, ...}: wrapper) ({conditions, free, watched}: set) =
+      fun values situation way (around as {hyps, ...}: wrapper)
+          ({conditions, free, watched}: set) =
         let
           val under_hyps = curry Logic.list_implies hyps;
           fun closed_by th c : cond =
@@ -2292,8 +2504,10 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
              how =
                SOME ([Intro.under around c], Solved (Simplifier.solver_name (#solver closing))),
              around = around};
+          val _ = counted := way;
           val {taken, reached} =
-            run_for_values closing closing_goals (Lazy.force simpset) gave_up (inside situation)
+            run_for_values closing closing_goals (Lazy.force simpset) gave_up
+              (inside way situation)
               {in_force = length hyps, subgoals = map under_hyps conditions, free = free,
                watched = watched};
           (*a condition of the set that stays open, and of which no run of its own says more*)
@@ -2316,7 +2530,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         taken wherever the subgoal comes again.  A run that gave none is taken only where a new
         run would read what it read: in its situation, and with the table of the call that it
         started from; elsewhere the solver runs again*)
-      fun close_subgoal (situation as {dist, steps, under_way}: goal Kernel.situation)
+      fun close_subgoal (situation as {dist, steps, under_way}: goal Kernel.situation) way
           (key as (in_force, subgoal)) =
         let
           val at = (dist, steps, map #2 under_way);
@@ -2327,7 +2541,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
           fun run () =
             let
               val memo =
-                (case solve situation in_force subgoal of
+                (case solve situation way in_force subgoal of
                   Gave (SOME th) => Closed (th, Simplifier.solver_name (#solver closing))
                 | Gave NONE => open_at NONE
                 | Reached bound => open_at (SOME bound));
@@ -2341,10 +2555,10 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         end;
       (*the subgoal of c, in beta-eta normal form, under the hypotheses in force around it:
         H1 ==> ... ==> Hn ==> c at the parameters of around*)
-      fun close_prop situation (around: wrapper) c =
+      fun close_prop situation way (around: wrapper) c =
         let
           val subgoal = Intro.under around c;
-          val (th, how) = close_subgoal situation (length (#hyps around), subgoal);
+          val (th, how) = close_subgoal situation way (length (#hyps around), subgoal);
         in
           (Option.map (at_params (Thm.cterm_of ctxt) around) th,
             Option.map (pair [subgoal]) how)
@@ -2356,18 +2570,18 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         rule writes the condition otherwise, the closing takes it as the rule writes it too: a
         premise in force is as its author wrote it, and one that states the condition in the
         rule's words closes it.  The condition is then kept as written, closed*)
-      fun closed situation around cond selected : cond =
+      fun closed situation way around cond selected : cond =
         let
           val target = (case selected of SOME eq => Thm.term_of (Thm.rhs_of eq) | NONE => cond);
           val (th, how) =
-            if is_true target then (NONE, NONE) else close_prop situation around target;
+            if is_true target then (NONE, NONE) else close_prop situation way around target;
           val as_shown : cond =
             {cond = cond, simp = Option.map Lazy.value selected, closed = th, how = how,
              around = around};
         in
           if is_some th orelse is_true target orelse is_none selected then as_shown
           else
-            (case close_prop situation around cond of
+            (case close_prop situation way around cond of
               (th' as SOME _, how') =>
                 {cond = cond, simp = NONE, closed = th', how = how', around = around}
             | _ => as_shown)
@@ -2380,7 +2594,9 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         if holds c then c
         else
           let
-            val c' = closed situation around cond (selector_equation (inside situation) cond);
+            val c' =
+              closed situation start_way around cond
+                (selector_equation (inside start_way situation) cond);
           in
             if holds c' orelse is_some (#how c') then c'
             else {cond = cond, simp = #simp c', closed = NONE, how = how, around = around}
@@ -2416,11 +2632,12 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
           rule and not in the other.
         The hypotheses in force at the goal are those of its own proposition*)
       fun tell (situation: goal Kernel.situation)
-          (goal as {prop, of_form, told, unconditional, ...}: goal) =
+          (goal as {prop, of_form, told, unconditional, way, ...}: goal) =
         (case ! told of
           Told told' => told'
         | Untold _ =>
             let
+              val _ = counted := way;
               val _ = Goal_Count.step ctxt;
               fun proved_outside prop' =
                 Termtab.lookup_list (! proved) prop'
@@ -2431,7 +2648,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                 (case of_form of
                   SOME form => form
                 | NONE =>
-                    the (Intro.form_of_goal (inside situation) prop)
+                    the (Intro.form_of_goal (inside way situation) prop)
                     handle GIVE_UP marks =>
                       let val (own, outer) = split_marks marks in
                         set_marks goal outer;
@@ -2483,16 +2700,10 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                                 then SOME prop' else NONE
                             | Taken _ => NONE));
                       val _ =
-                        (case (equation, same_form) of
-                          (NONE, _) => ()
-                        | (SOME _, NONE) =>
-                            trace_goal ctxt prop (fn show =>
-                              " is also tried in its simplified form " ^ show form_prop)
-                        | (SOME _, SOME prop') =>
-                            trace_goal ctxt prop (fn show =>
-                              " is tried only in its simplified form " ^ show form_prop ^
-                              ": the goal " ^ show prop' ^
-                              ", which is being proved, has the same simplified form"));
+                        if is_some equation andalso is_none same_form then
+                          trace_goal ctxt prop (fn show =>
+                            " is also tried in its simplified form " ^ show form_prop)
+                        else ();
                     in formed (is_some same_form) end);
               val result = {source = source, around = around};
             in told := Told result; result end);
@@ -2551,7 +2762,8 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
               val made =
                 Option.map Lazy.value
                   (selector_equation
-                    (inside {dist = start_dist, steps = start_steps, under_way = []}) h)
+                    (inside start_way {dist = start_dist, steps = start_steps, under_way = []})
+                    h)
                 handle Kernel.STOP => NONE;
             in Unsynchronized.change hyp_simps (Termtab.update (h, made)); made end);
 
@@ -2599,10 +2811,11 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
            {key = key,
             steps =
               steps
-               {close = fn situation => fn w => fn cond => closed situation w cond NONE,
+               {close = fn situation => fn way => fn w => fn cond =>
+                  closed situation way w cond NONE,
                 values = if instantiate then SOME values else NONE,
                 (*a step with values counts as one goal of the call, as a goal told does*)
-                made = fn n => Goal_Count.charge n ctxt}
+                made = fn way => fn n => (counted := way; Goal_Count.charge n ctxt)}
                ctxt names,
             solved = solved, simplify = read, as_written = I,
             (*the wrapper of a goal with its hypotheses as they are shown*)
@@ -2613,7 +2826,8 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                    Intro.shown_hypothesis {hyp = h, simp = hyp_simp h})})}
            {max_search_distance = distance_bound, max_leaps = leaps,
             max_solution_number = max_solutions, unconditional = unconditional}
-           {goal = goal_of unconditional {params = [], hyps = local_prems} no_wrapper prop,
+           {goal =
+              goal_of start_way unconditional {params = [], hyps = local_prems} no_wrapper prop,
             dist = start_dist, steps = start_steps}
           handle GIVE_UP marks => raise GIVE_UP (union (op =) (outer_marks ()) marks);
       (*A condition of the result that joins solutions has had no run of the solver, as its
@@ -2634,19 +2848,21 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
             let
               val subgoal = Logic.list_implies (local_prems, literal_prop lit);
               val (th, how) =
-                close_subgoal {dist = start_dist, steps = start_steps, under_way = []}
+                close_subgoal {dist = start_dist, steps = start_steps, under_way = []} start_way
                   (length local_prems + wrapped lit, subgoal)
                 handle Kernel.STOP => (NONE, NONE);
             in (th, Option.map (pair [subgoal]) how) end
           else (NONE, NONE)
         end;
       (*without a solution free of conditions, a search gives up where goals under way around
-        it have kept goals of it untold or conditions of it open*)
+        it have kept goals of it untold or conditions of it open.  A branch that the kernel
+        drops, or sets aside and never puts back, before it tells its goal leaves no mark: so
+        whether a search gives up may depend on the order of the steps of a goal*)
       fun unless_untold result =
         (case outer_marks () of [] => result | marks => raise GIVE_UP marks);
       val result =
         (case unless_stopped found of
-          Kernel.Found {derivation, conditions, distance, ...} =>
+          Kernel.Found {derivation, conditions, ...} =>
             let val joined = unless_stopped (map close_joined conditions) in
               if is_none around then
                 trace_conditions ctxt {steps = #bound closing, goals = closing_goals} derivation
@@ -2656,9 +2872,10 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                {value =
                   {derivation = derivation_of hyp_simp derivation,
                    closed = map_filter #1 joined},
-                (*nothing was to be collected at the distance 0, nor where one solution is
-                  all that is wanted*)
-                cut_short = out_of_goals () andalso distance > 0 andalso max_solutions > 1}
+                (*nothing was to be collected where the result leaves no condition, nor where
+                  one solution is all that is wanted*)
+                cut_short =
+                  out_of_goals () andalso not (null conditions) andalso max_solutions > 1}
               |> exists (is_none o #1) joined ? unless_untold
             end
         | Kernel.Failed _ =>
@@ -2666,7 +2883,8 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
             else unless_untold (Intro.Failed Intro.No_Plan));
     in
       (result,
-        {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before})
+        {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
+         way = if out_of_goals () then ! counted else []})
     end;
 
 (*A search in a context without Around is the outermost search of a call: the goals of the call
@@ -2674,7 +2892,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
   context; a search inside the call counts on the counters of its context*)
 fun run args ctxt0 prop =
   if is_none (Intro.dest_fact (Proof_Context.theory_of ctxt0) prop) then
-    (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0})
+    (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []})
   else if is_some (Around.get ctxt0) then searched args ctxt0 prop
   else
     Goal_Count.counting_alone (Config.get ctxt0 goal_limit) (fn ctxt => searched args ctxt prop)
@@ -2690,6 +2908,35 @@ fun search_with_counts {max_distance, closing} ctxt prop =
     unconditional = false, closing = closing} ctxt prop;
 
 fun search args ctxt prop = #1 (search_with_counts args ctxt prop);
+
+(*the result, and where a counter of goals has stopped the search, the way of what the call
+  counted last; else none*)
+fun search_with_way args ctxt prop =
+  let val (result, {way, ...}) = search_with_counts args ctxt prop in (result, way) end;
+
+(*The lines that follow what a user is told where the counter of goals has stopped a search:
+  they name the rules that may loop.  way: as search_with_way gives it.  Named are the rules
+  that stand on the way more than once, the one applied most often first, of two applied
+  equally often the one applied first on the way from the top goal; three at most; each with
+  where it was declared (a fact of a proof has no such place).  "" where no rule is named*)
+fun may_loop ctxt way =
+  let
+    fun same (e: Intro.entry, e': Intro.entry) = Thm.eq_thm_prop (#rule e, #rule e');
+    val from_top = rev way;
+    val named =
+      distinct same from_top
+      |> map (fn e => (e, length (filter (curry same e) from_top)))
+      |> filter (fn (_, n) => n > 1)
+      |> sort (rev_order o int_ord o apply2 #2)
+      |> take 3 |> map #1;
+    fun shown ({rule, pos, ...}: Intro.entry) =
+      quote (Syntax.string_of_term ctxt (Thm.prop_of rule)) ^ Position.here pos;
+  in
+    (case named of
+      [] => ""
+    | [e] => "\nThe following rule may loop:\n  " ^ shown e
+    | _ => "\nThe following rules may loop:" ^ implode (map (fn e => "\n  " ^ shown e) named))
+  end;
 
 fun search_unconditional closing ctxt prop =
   (case #1 (run {max_leaps = 1, unconditional = true, closing = closing} ctxt prop) of
