@@ -487,15 +487,19 @@ fun concept_fact_tac args =
   The simpset has it twice: as an unsafe solver, which instantiates the schematic variables of a
   conclusion, and as a safe one, which does not, as HOL's safe solver: that one proves such a
   conclusion only where it holds as it stands.  The last subgoal of a safe simplification, as in
-  auto, sees the safe solvers alone*)
+  auto, sees the safe solvers alone.  Where the package makes a form with the simpset of the
+  user, the unsafe one takes no subgoal whose conclusion has a schematic variable, as
+  concept_condition takes none (the owner, 2026-12-05): there it is unconditional_tac*)
 fun concept_fact_solver {instantiate} =
   Simplifier.mk_solver "concept_fact" (fn ctxt =>
-    if Config.get ctxt solver_in_simp then
-      fact_tac
-        {instantiate = instantiate, conditions = false, max_distance = NONE,
-         warn_goal_limit = false}
-        {closing = K (Concept_Search.simplifier NONE), assume = assumed_by_simp} ctxt
-    else K no_tac);
+    let val how = {closing = K (Concept_Search.simplifier NONE), assume = assumed_by_simp} in
+      if not (Config.get ctxt solver_in_simp) then K no_tac
+      else if instantiate andalso Concept_Type.making_form ctxt then unconditional_tac how ctxt
+      else
+        fact_tac
+          {instantiate = instantiate, conditions = false, max_distance = NONE,
+           warn_goal_limit = false} how ctxt
+    end);
 
 val _ =
   Theory.setup (Context.theory_map (Simplifier.map_simpset
