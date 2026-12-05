@@ -3463,23 +3463,38 @@ fun rule_entries marks th thy =
   completion of an entry against the equation is the entry instantiated so that its structure
   term has an instance of l, with the condition concept t of the equation in front, brought
   into its form with all its premises held.  It is stored where the equation has rewritten its
-  conclusion, as a rule of the system is stored.  The contextual part is not completed (2.5 of
-  the plan of fact entries)*)
+  conclusion, as a rule of the system is stored.  Each occurrence of l has an instance of its
+  own, as where the simplifier rewrites it; under binders that instance may vary with the bound
+  variables: there the variables of the equation are lifted over the binders, and the condition
+  goes in front closed over the binders that it mentions.  The contextual part is not completed
+  (2.5 of the plan of fact entries)*)
 
 (*the subterms of t that an instance of l may equal: the constant at the head of l with as many
-  arguments and no loose bound variable, each once*)
+  arguments; each with the binders around it, the outermost first, where it has a loose bound
+  variable, and with none where it has not.  Each once: the names of binders do not count.  In
+  the order in which they stand in t*)
 fun occurrences l t =
   let
     val (head, args) = Term.strip_comb l;
     fun occurs u =
       (case (head, Term.strip_comb u) of
-        (Const (c, _), (Const (c', _), us)) =>
-          c = c' andalso length us = length args andalso not (Term.is_open u)
+        (Const (c, _), (Const (c', _), us)) => c = c' andalso length us = length args
       | _ => false);
-    fun walk u =
-      (occurs u ? insert (op aconv) u) #>
-      (case u of f $ x => walk f #> walk x | Abs (_, _, b) => walk b | _ => I);
-  in walk t [] end;
+    val same = eq_pair (eq_list (op = o apply2 #2)) (op aconv);
+    fun walk binders u =
+      (occurs u ? insert same (if Term.is_open u then rev binders else [], u)) #>
+      (case u of
+        f $ x => walk binders f #> walk binders x
+      | Abs (x, T, b) => walk ((x, T) :: binders) b
+      | _ => I);
+  in rev (walk [] t []) end;
+
+(*t, under binders given the outermost first, closed over those that it mentions*)
+fun close_over binders t =
+  fold_rev (fn (x, T) => fn u =>
+      if Term.is_dependent u then Logic.all_const T $ Abs (x, T, u)
+      else Term.incr_boundvars ~1 u)
+    binders t;
 
 (*the sublists of xs but for the empty one*)
 fun nonempty_sublists xs =
@@ -3495,11 +3510,16 @@ fun unifier_instantiation env =
 
 (*The completions of an entry, given as its theorem with its mark, against the equations that
   rewrites gives for a constant of its structure term; each with the proposition of its
-  equation.  Each non-empty set of occurrences of a left side that unifies with one instance of
-  that left side, as patterns, gives one completion.  None where the conclusion stays as the
-  instance has it: the equation has not rewritten it, a premise of the equation being none of
-  those held.  The mark is that of the entry; with the condition in front, that of a rule stored
-  without a mark given.  ctxt: the context of the theory*)
+  equation.  Each non-empty set of occurrences of a left side that unifies with it, as
+  patterns, gives one completion.  Each occurrence is unified, as its abstraction over its
+  binders, with an instance of the left side of its own: the variables of the equation, lifted
+  over those binders, with indexes of their own for the occurrence; so the instances of two
+  occurrences are independent, and one under binders may vary with the bound variables.  The
+  condition goes in front for each occurrence of the set, closed over the binders that it
+  mentions; equal ones once.  None where the conclusion stays as the instance has it: the
+  equation has not rewritten it, a premise of the equation being none of those held.  The mark
+  is that of the entry; with a condition in front, that of a rule stored without a mark given.
+  ctxt: the context of the theory*)
 fun completions ctxt rewrites (th0, safety) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -3509,19 +3529,31 @@ fun completions ctxt rewrites (th0, safety) =
       let
         val e = Thm.incr_indexes (Thm.maxidx_of th + 1) (Thm.transfer thy equation);
         val l = left_side {equation = e, conditioned = conditioned};
-        val maxidx = Int.max (Thm.maxidx_of th, Thm.maxidx_of e);
+        (*the occurrences, numbered; the variables of e for the occurrence k are those of e with
+          their indexes moved by k times width*)
+        val found = map_index I (occurrences l t);
+        val width = Int.max (Thm.maxidx_of th, Thm.maxidx_of e) + 1;
+        val maxidx = length found * width - 1;
+        fun lifted (k, (binders, _)) = Logic.incr_indexes (map #2 binders, k * width);
+        fun unify (occurrence as (_, (binders, u))) =
+          Pattern.unify quiet (apply2 (fold_rev Term.abs binders) (u, lifted occurrence l));
         fun unifier us =
-          SOME (fold (fn u => Pattern.unify quiet (u, l)) us (Envir.empty maxidx))
+          SOME (fold unify us (Envir.empty maxidx))
             handle Pattern.Unif => NONE | Pattern.Pattern => NONE
               | ListPair.UnequalLengths => NONE;
-        fun completion env =
+        (*the condition of e for each occurrence of us, in their order*)
+        fun conditions env us =
+          us |> map (fn occurrence as (_, (binders, _)) =>
+            Envir.norm_term env (lifted occurrence (Thm.term_of (Thm.cprem_of e 1)))
+            |> close_over (map (apsnd (Envir.norm_type (Envir.type_env env))) binders))
+          |> distinct (op aconv);
+        fun completion (us, env) =
           let
             val inst = Concept_Type.certify ctxt (unifier_instantiation env);
             val instance =
               Thm.instantiate inst th
-              |> (if conditioned
-                  then Thm.implies_intr (Thm.instantiate_cterm inst (Thm.cprem_of e 1))
-                  else I);
+              |> fold_rev (Thm.implies_intr o Thm.cterm_of ctxt)
+                  (if conditioned then conditions env us else []);
             val fact = the (Form.of_thm ctxt instance);
             val rule = Form.thm_of fact;
           in
@@ -3532,8 +3564,8 @@ fun completions ctxt rewrites (th0, safety) =
             else SOME (eq, (fact, if conditioned then stored_safety rule else safety))
           end;
       in
-        map_filter (Option.mapPartial completion o unifier)
-          (nonempty_sublists (occurrences l t))
+        map_filter (fn us => Option.mapPartial (completion o pair us) (unifier us))
+          (nonempty_sublists found)
       end;
   in
     (case maps rewrites (Term.add_const_names t []) of
