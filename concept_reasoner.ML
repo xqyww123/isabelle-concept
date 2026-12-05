@@ -1236,15 +1236,16 @@ datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure;
 
 (** the options of assumption destruction; where a declaration applies **)
 
-(*The two limits, in the words of their documentation (the owner, 2026-12-03 07:55:39 UTC):*)
+(*The two limits, in the words of their documentation (the owner, 2026-12-03 07:55:39 UTC; the
+  sentence on what counts, 2026-12-05 06:55:16 UTC):*)
 
 (*concept_extraction_limit (default 300)
   How much work concept extraction does on one fact that is handed to it or declared in a
-  theory, before it stops.  Each concept fact counts 1, the fact itself included; one that
-  the context does not have yet counts 1 more for each fact that follows from the definition
-  of its concept.  Each further fact that an extraction rule is applied to counts 1.  No
-  extraction rule is applied to a proposition that is more than this many symbols larger
-  than the fact.
+  theory, before it stops.  Each concept fact counts 1, the fact itself included, and so does
+  each fact that concept extraction works out from the definition of a concept; a fact that a
+  rule of the concept gives anyway is not worked out and counts nothing.  Each further fact
+  that an extraction rule is applied to counts 1.  No extraction rule is applied to a
+  proposition that is more than this many symbols larger than the fact.
 
   When the limit is reached, concept extraction keeps what it has found and warns.  Prove a
   missing concept fact with the attribute extract_concepts, or raise the limit and state the
@@ -2052,38 +2053,99 @@ fun at_theory_level site = member (op =) [Theory_Level, Activation_List] site;
 
 (*An item of the list of a concept C (7 of the plan of the reasoner).  rule: C ?S ==> ..., a fact
   that holds where C holds.  mark: where a rule that a declaration registers on views has the item
-  as its conclusion and C ?S, or another item, gives its premise, the views that the rule crosses,
-  the one applied first at the head.  instance: the item mentions an instance constant*)
-type item = {rule: thm, mark: string list option, instance: bool};
+  as its conclusion and C ?S, or another item, gives its premise: the views that the rule crosses,
+  the one applied first at the head, and the place in the list of the item that gives the
+  premise, none where C ?S gives it.  The rule concludes a declared concept, so an item with a
+  mark is never of the predicate concept.  instance: the item mentions an instance constant*)
+type mark = {views: string list, premise: int option};
+type item = {rule: thm, mark: mark option, instance: bool};
+
+(*The list of a concept.  constants: the type of the structure of the concept, and the constants
+  of the structure terms of the items with their types, the type variables of the declaration
+  schematic: where that type is matched against the type of an activated structure, the
+  constants have their types there.  None where a constant has a type variable that the type of
+  the structure has not*)
+type activation = {items: item list, constants: (typ * (string * typ) list) option};
 
 structure Activation = Theory_Data
 (
-  type T = item list Symtab.table;
+  type T = activation Symtab.table;
   val empty = Symtab.empty;
   val merge = Symtab.merge (K true);
 );
 
-fun activation_items thy C = Symtab.lookup_list (Activation.get thy) C;
+fun activation_items thy C =
+  (case Symtab.lookup (Activation.get thy) C of SOME {items, ...} => items | NONE => []);
 
 fun activation_list thy C =
   activation_items thy C
-  |> map (fn {rule, mark, ...} => {rule = Thm.transfer thy rule, mark = mark});
+  |> map (fn {rule, mark, ...} => {rule = Thm.transfer thy rule, mark = Option.map #views mark});
 
 fun mentions P = Term.exists_Const (P o #1);
 fun mentions_instance thy = mentions (is_some o Concept_Type.get_instance thy);
 
-(*The items on a fact about the structure t that an activation passes over: those with a mark,
-  where neither the item nor t mentions an instance constant, and no view in t has a node
-  equation.  There no equation rewrites a view away, and the rule of the mark reaches the item.
-  The one place of this condition*)
-fun gate thy t =
+(*a value of one activation, computed where it is first asked for.  Not a lazy value: forcing
+  one costs a promise, on every hand-over*)
+fun once f =
+  let val cell = Unsynchronized.ref NONE in
+    fn () =>
+      (case ! cell of
+        SOME x => x
+      | NONE => let val x = f () in cell := SOME x; x end)
+  end;
+
+(*What an activation records for the term that an item speaks about, and for the structure of
+  the fact itself: its form, and whether what the selector Simpset makes of that form may depend
+  on the context*)
+type recorded = {form: unit -> term, dependent: unit -> bool};
+
+(*whether an activation may pass over an item at all, by the fast step or by the gate: the item
+  has a mark and mentions no instance constant*)
+fun may_pass_over ({mark, instance, ...}: item) = is_some mark andalso not instance;
+
+(*The gate of an activation on an item that may be passed over, the fact being about the
+  structure t.  closed: t mentions no instance constant.  views: those of the mark of the item.
+  recorded: what the activation has recorded for the term that the premise of the rule of the
+  mark speaks about.  The item is passed over where t mentions no instance constant, and the
+  activation can tell without forming the item that its form is what the rule of the mark gives
+  on the form u recorded: nothing that the selector Simpset makes of u depends on the context,
+  so, as argued, u stays the form of that term through the activation (not covered: a rewrite
+  with conditions that failed on the way to u and left no trace in it); and no entry of the
+  selector Simpset rewrites at a view of the mark over u*)
+fun gate ctxt closed views ({form, dependent}: recorded) =
+  closed () andalso not (dependent ()) andalso
   let
-    val closed =
-      Lazy.lazy (fn () =>
-        not (mentions_instance thy t orelse mentions (Concept_Type.has_node_equation thy) t));
+    val thy = Proof_Context.theory_of ctxt;
+    fun quiet [] _ = true
+      | quiet (c :: cs) u =
+          let val u' = Concept_Type.apply_views thy [c] u
+          in not (Concept_Type.may_rewrite_at_head ctxt u') andalso quiet cs u' end;
+  in quiet views (form ()) end;
+
+(*The fast step in front of the gate: whether an activation of a fact of the concept C may pass
+  over every item that may be passed over at all (may_pass_over), with no work on the item.
+  recorded: of the structure t of the fact.  The list was made at the declaration over a free
+  variable, and an item has its mark where the rule of the mark reached it there; the selector
+  simprocs read a structure only through its skeleton where it holds no instance constant; what
+  reads more needs one, which the conditions here and the item's own test exclude.  So the mark
+  of the declaration is the answer on t where the skeleton of t is a variable, nothing that the
+  selector Simpset makes of t depends on the context, and no entry of the selector Simpset
+  other than the selector simprocs has every constant of its left side among those of the list
+  and of t*)
+fun fast_step ctxt C ({form, dependent}: recorded) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val t = form ();
   in
-    fn ({mark, instance, ...}: item) =>
-      is_some mark andalso not instance andalso Lazy.force closed
+    Concept_Type.skeleton_is_variable thy t andalso not (dependent ()) andalso
+    (case Symtab.lookup (Activation.get thy) C of
+      SOME {constants = SOME (T, consts), ...} =>
+        let val tyenv = Sign.typ_match thy (T, fastype_of t) Vartab.empty in
+          not (Concept_Type.other_rule_within ctxt
+            (fold (fn (c, U) => cons (c, Envir.subst_type tyenv U)) consts
+              (Term.add_consts t [])))
+        end
+    | _ => false)
   end;
 
 
@@ -2434,28 +2496,71 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       (case Term.head_of (Form.structure_term (Form.conclusion fact)) of
         Free (x, _) => member (op =) own_variables x
       | _ => false);
-    (*the items of the list of the concept of a fact that its activation does not pass over*)
+    (*the items of the list of the concept of a fact, each with its place in the list*)
     fun items_on fact =
-      let val form = Form.conclusion fact in
-        activation_items thy (Form.concept form)
-        |> not declaring ? filter_out (gate thy (Form.structure_term form))
-      end;
+      map_index I (activation_items thy (Form.concept (Form.conclusion fact)));
 
     (* what the traversal changes *)
 
     val context = Unsynchronized.ref ctxt0;
     val count = Unsynchronized.ref 0;
-    fun full () = ! count >= limit;
+    (*The items that the lists of new entries will still form, which count only once they are
+      formed (activate): to_form, the sum of what waits, by the propositions of the entries.
+      An entry is taken in where its fact appears (count_fact) and where the further work that
+      gives it as a supplement begins (further_work), and let go at the end of its activation.
+      At the end of the activations of a round nothing waits any more*)
+    val to_form = Unsynchronized.ref 0;
+    val to_form_by_entry = Unsynchronized.ref (Termtab.empty: int Termtab.table);
+    fun will_form_at prop n =
+      (Unsynchronized.change to_form_by_entry (Termtab.map_default (prop, 0) (fn m => m + n));
+       to_form := ! to_form + n);
+    fun formed_at prop =
+      (case Termtab.lookup (! to_form_by_entry) prop of
+        SOME n =>
+          (Unsynchronized.change to_form_by_entry (Termtab.delete prop); to_form := ! to_form - n)
+      | NONE => ());
+    fun full () = ! count + ! to_form >= limit;
     (*by table of propositions taken apart, the size of its fact: that of the root, or the size
       of the piece that the table continues*)
     val fact_sizes = Unsynchronized.ref (Inttab.make [(0, size_of root)]);
     fun fact_size ({table, ...}: node) = the (Inttab.lookup (! fact_sizes) table);
-    (*a step may begin: the count is below the limit, and the theorem that the step is applied
-      to is not more than the limit larger than its fact, whose size is given*)
+    (*a step may begin: the count, with what the lists of new entries will still form, is below
+      the limit, and the theorem that the step is applied to is not more than the limit larger
+      than its fact, whose size is given*)
     fun may_begin size step = not (full ()) andalso size_of (step_thm step) <= size + limit;
-    (*what the list of the concept of an entry adds to the count where the entry is activated:
-      its items, whether or not the activation passes over them or the table has what they give*)
-    fun list_charge fact' = length (activation_items thy (Form.concept (Form.conclusion fact')));
+
+    (*what the records of an activation start from: a term, which is its form, and whether what
+      the selector Simpset makes of it may depend on the context*)
+    fun of_term u : recorded =
+      {form = K u, dependent = once (fn () => Concept_Type.may_depend_on_context ctxt0 u)};
+    (*For the activation of fact: the record of its structure term, and which items of the list
+      of its concept the fast step passes over: where the fast step is on, every item that may be
+      passed over at all (may_pass_over); none while a list is being declared.  The one place
+      that decides it, made once in a traversal for each form, for the activation (activate)
+      and for what the activation will still form (will_form)*)
+    val fast_step_decisions =
+      Unsynchronized.ref (Termtab.empty: (recorded * (item -> bool)) Termtab.table);
+    fun fast_step_decision fact =
+      let val form = Form.conclusion fact in
+        (case Termtab.lookup (! fast_step_decisions) (Form.prop form) of
+          SOME decision => decision
+        | NONE =>
+            let
+              val record = of_term (Form.structure_term form);
+              val on =
+                once (fn () => not declaring andalso fast_step ctxt0 (Form.concept form) record);
+              val decision = (record, fn item => may_pass_over item andalso on ());
+            in
+              Unsynchronized.change fast_step_decisions (Termtab.update (Form.prop form, decision));
+              decision
+            end)
+      end;
+    (*what an activation of the entry fact' will still form: the items of its list less those
+      that the fast step passes over*)
+    fun will_form fact' =
+      activation_items thy (Form.concept (Form.conclusion fact'))
+      |> filter_out (#2 (fast_step_decision fact'))
+      |> length;
 
     (* the detection of loops of extraction rules *)
 
@@ -2561,30 +2666,27 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
        {parent = SOME (#id nd), chain = chain, inherited = #inherited nd, table = #table nd,
         derived = true, stated = false, root = false} part;
 
-    (*the lists counted in this traversal, by the propositions of their entries*)
-    val listed = Unsynchronized.ref Termset.empty;
-
-    (*a concept fact, stated or given by a rule or an instance, counts where it appears first
-      in its table, unless the set lets it pass (4A.3)*)
+    (*A concept fact, stated or given by a rule or an instance, counts 1 where it appears first
+      in its table, unless the set lets it pass (4A.3).  The items of its lists count where an
+      activation forms them (activate); an item that the activation passes over counts nothing
+      (the owner, 2026-12-05).  Until they are formed, what the lists of its entries that will be
+      activated will form waits (to_form): those that the step into the table finds new, a list
+      that waits already not taken in again*)
     fun count_fact (nd: node) =
       (case #leaf nd of
         Concept_Fact fact =>
           if has_appeared nd orelse is_some (status_of (! context) mask fact) then ()
           else
             (appear nd;
-             (*with it, the lists of its entries that will be activated: those that the step
-               into the table finds new, each list once in a traversal*)
-             count :=
-               ! count + 1 +
-               fold (fn ({fact = fact', ...}: registration, new) => fn n =>
-                   let val prop = entry_prop fact' in
-                     if not new orelse on_own_variable fact' orelse Termset.member (! listed) prop
-                     then n
-                     else
-                       (Unsynchronized.change listed (Termset.insert prop);
-                        n + list_charge fact')
-                   end)
-                 (#1 (put_strengthened {keep = declaring} mask NONE fact (! context))) 0)
+             ignore (Unsynchronized.inc count);
+             #1 (put_strengthened {keep = declaring} mask NONE fact (! context))
+             |> List.app (fn ({fact = fact', ...}: registration, new) =>
+                 let val prop = entry_prop fact' in
+                   if not new orelse on_own_variable fact' orelse
+                     Termtab.defined (! to_form_by_entry) prop
+                   then ()
+                   else will_form_at prop (will_form fact')
+                 end))
       | _ => ());
 
     fun skip ({id, ...}: node) first = Unsynchronized.change skips (cons (id, first));
@@ -2771,61 +2873,97 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
         else ()
       end;
 
-    (*Items on a fact that is in the table (2.2).  With a mark an item is put only where the
-      selector Simpset has moved it: where its form is not what the rule of the mark concludes on
-      the form of the term that the premise of the rule speaks about.  Nothing is put on an
-      arbitrary structure, nor what a premise of the fact gives.  A result that is put carries the
-      chain given and appears in its table (4A.3); a new one that needs more than the list waits
-      for the end of the round*)
+    (*Items on a fact that is in the table (2.2), each with its place in the list.  An item with
+      a mark is passed over, and not formed, where the fast step or the gate says so
+      (fast_step_decision, gate).  An item that is formed is put only where the selector Simpset has
+      moved it: where its form is not what the rule of its mark concludes on the form recorded
+      for the term that the premise of the rule speaks about.  Nothing is put on an arbitrary
+      structure, nor what a premise of the fact gives.  A result that is put carries the chain
+      given and appears in its table (4A.3); a new one that needs more than the list waits for
+      the end of the round*)
     fun activate items {fact, node = nd, chain} =
       let
         val t = Form.structure_term (Form.conclusion fact);
-        (*the structure terms that the items speak about, each with its form, whether or not the
-          item is put; not those of the predicate concept, whose forms are below views.  A term
-          that is missing, for supplement left its item out, stands for itself: that can only put
-          more.  A term with several items has a pair for each, formed at different moments: an item
-          above it is reached only where all agree*)
-        val forms = Unsynchronized.ref [(t, t)];
         (*a term without the views of a mark at its head*)
         fun below views u =
           fold_rev
             (fn c => fn SOME (Const (c', _) $ v) => if c = c' then SOME v else NONE | _ => NONE)
             views (SOME u);
-        (*s: the structure term as the list gives it*)
-        fun reached _ _ NONE = false
-          | reached form s (SOME views) =
-              (case (below views s, below views (Form.structure_term form)) of
-                (SOME w, SOME w') =>
-                  forall (fn u => u aconv w')
-                    (case map_filter (fn (v, u) => if v aconv w then SOME u else NONE) (! forms) of
-                      [] => [w]
-                    | us => us)
-              | _ => false);
-        fun one ({rule, mark, ...}: item) =
-          let
-            val ctxt = ! context;
-            val th =
-              elim_first ctxt (Thm.transfer thy rule) (Form.thm_of fact) |> Drule.zero_var_indexes;
-            val result = the (Form.of_thm ctxt th);   (*an item is a concept fact*)
-            val form = Form.conclusion result;
-            val (_, _, s) = the (dest_fact thy (Thm.concl_of th));
-            val _ =
-              if Form.concept form = Concept_Type.base_name thy then ()
-              else Unsynchronized.change forms (cons (s, Form.structure_term form));
-          in
-            if not declaring andalso reached form s mark orelse
-              is_some (schematic_head form) orelse given_by_premise ctxt result
-            then ()
-            else
-              let
-                val rn =
-                  make
-                   {parent = NONE, chain = chain, inherited = #inherited nd, table = #table nd,
-                    derived = false, stated = false, root = false} (th, Concept_Fact result);
-                val _ = appear rn;
-              in store rn result s end
-          end;
-      in List.app one items end;
+
+        (*What is recorded.  For the fact: t, which is in its form.  For an item, by its place:
+          where it is formed, the form of its structure term; where the gate passes it over, the
+          views of its mark on the form recorded for the term of its premise.  An item that the
+          fast step passes over has no record, and no item asks for one: where the fast step is
+          on, an item with a mark that is formed mentions an instance constant, so the item that
+          gives its premise does too, and that one is formed, earlier in the list.  An item of
+          the predicate concept, whose form is below views, has no record; nor has an item that
+          supplement has left out*)
+        val (of_fact, fast_passes) = fast_step_decision fact;
+        (*the premise's dependent carries over: the gate has refused every entry of the selector
+          Simpset other than the selector simprocs at these views*)
+        fun above views ({form, dependent}: recorded) : recorded =
+          {form = once (fn () => Concept_Type.apply_views thy views (form ())),
+           dependent = dependent};
+        val records = Unsynchronized.ref (Inttab.empty: recorded Inttab.table);
+        fun recorded NONE = SOME of_fact
+          | recorded (SOME j) = Inttab.lookup (! records) j;
+        val closed = once (fn () => not (mentions_instance thy t));
+        (*Whether the item at place i is passed over, not formed; the one place of this
+          condition.  An item that may be passed over at all is passed over where the fast step
+          is on; else, not while a list is being declared, where the gate says so on the record
+          of its premise, and then it is recorded*)
+        fun passed_over (i, item as {mark, ...}: item) =
+          fast_passes item orelse
+            may_pass_over item andalso not declaring andalso
+              let val {views, premise} = the mark in
+                (case recorded premise of
+                  SOME record =>
+                    gate ctxt0 closed views record andalso
+                      (Unsynchronized.change records (Inttab.update (i, above views record));
+                       true)
+                | NONE => false)
+              end;
+        (*s: the structure term as the list gives it.  Where the item that gives the premise has
+          no record, its term stands for itself: that can only put more*)
+        fun reached form s ({views, premise}: mark) =
+          (case (below views s, below views (Form.structure_term form)) of
+            (SOME w, SOME w') =>
+              (case recorded premise of
+                SOME {form = u, ...} => u () aconv w'
+              | NONE => w aconv w')
+          | _ => false);
+        fun one (place as (i, {rule, mark, ...}: item)) =
+          if passed_over place then ()
+          else
+            let
+              val ctxt = ! context;
+              val th =
+                elim_first ctxt (Thm.transfer thy rule) (Form.thm_of fact)
+                |> Drule.zero_var_indexes;
+              (*a formed item counts 1*)
+              val _ = Unsynchronized.inc count;
+              val result = the (Form.of_thm ctxt th);   (*an item is a concept fact*)
+              val form = Form.conclusion result;
+              val (_, _, s) = the (dest_fact thy (Thm.concl_of th));
+              val _ =
+                if Form.concept form = Concept_Type.base_name thy then ()
+                else
+                  Unsynchronized.change records
+                    (Inttab.update (i, of_term (Form.structure_term form)));
+            in
+              if not declaring andalso (case mark of SOME m => reached form s m | NONE => false)
+                orelse is_some (schematic_head form) orelse given_by_premise ctxt result
+              then ()
+              else
+                let
+                  val rn =
+                    make
+                     {parent = NONE, chain = chain, inherited = #inherited nd, table = #table nd,
+                      derived = false, stated = false, root = false} (th, Concept_Fact result);
+                  val _ = appear rn;
+                in store rn result s end
+            end;
+      in List.app one items; formed_at (entry_prop fact) end;
 
     (*The supplementary activation of an entry that strengthening gave a result in another
       concept: the list of that concept on the entry, without the items that give there what
@@ -2844,7 +2982,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
               val own =
                 map (given result) (activation_items thy (Form.concept (Form.conclusion result)));
             in
-              activate (filter_out (member (op aconv) own o given fact') items)
+              activate (filter_out (member (op aconv) own o given fact' o #2) items)
                 {fact = fact', node = nd, chain = chain}
             end)
       end;
@@ -2855,7 +2993,8 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
     fun further_work (nd: node) (work as {fact, apart, supplements, ...}: further) =
       let
         val _ = set_taken nd (class_of work);
-        val _ = count := ! count + fold (fn fact' => fn n => n + list_charge fact') supplements 0;
+        val _ =
+          supplements |> List.app (fn fact' => will_form_at (entry_prop fact') (will_form fact'));
         val chain = entries_at nd @ #chain nd;
       in
         (if apart then parts nd fact chain else [],
@@ -2941,7 +3080,8 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
     (* rounds *)
 
     (*the activations of a round: the new entries of its first stage, each with the list of
-      its concept; then the supplementary activations that belong to the round*)
+      its concept; then the supplementary activations that belong to the round.  What waited
+      (to_form) is then formed and counted*)
     fun activation () =
       let
         val activating = rev (! entered);
@@ -2950,7 +3090,8 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           activate (items_on fact) a);
         val supplements = ! supplementary;
         val _ = supplementary := [];
-      in List.app (fn run => run ()) supplements end;
+        val _ = List.app (fn run => run ()) supplements;
+      in (to_form := 0; to_form_by_entry := Termtab.empty) end;
 
     (*Between two rounds what was scheduled begins, in its order, until nothing is scheduled.
       A result whose instance term is to be taken apart begins here, and its supplementary
@@ -3457,16 +3598,20 @@ fun declare_activation name thy =
       |> sort (int_ord o apply2 (size_of_term o structure_of));
 
     (*what the rules registered on views conclude from C S and from the items under the premise C S
-      alone, each with the views that the rule crosses, the fewest first*)
+      alone, each with the views that the rule crosses and the place of what gives its premise,
+      the fewest views first*)
     val concluded =
-      (name, S) :: map (fn fact => (concept_of fact, structure_of fact)) (filter direct kept)
-      |> maps (fn (C, w) =>
+      (NONE, (name, S)) ::
+        map_filter (fn (j, fact) =>
+          if direct fact then SOME (SOME j, (concept_of fact, structure_of fact)) else NONE)
+          (map_index I kept)
+      |> maps (fn (place, (C, w)) =>
           C :: map #1 (Concept_Package.ancestors thy C) |> maps (Concept_Package.view_rules thy)
           |> map (fn {concept = D, views, ...} =>
-              ((D, Concept_Type.apply_views thy views w), views)))
-      |> sort (int_ord o apply2 (length o #2));
+              ((D, Concept_Type.apply_views thy views w), {views = views, premise = place}: mark)))
+      |> sort (int_ord o apply2 (length o #views o #2));
     (*the views, the fewest, that a rule registered on views crosses, where it concludes the fact
-      and its premise is given*)
+      and its premise is given; with the place of what gives the premise: C S, or an item*)
     fun mark_of fact =
       if direct fact then
         AList.lookup (eq_pair (op =) (op aconv)) concluded (concept_of fact, structure_of fact)
@@ -3479,7 +3624,20 @@ fun declare_activation name thy =
       map2 (fn fact => fn rule =>
         {rule = rule, mark = mark_of fact, instance = mentions_instance thy (Thm.prop_of rule)})
         kept rules;
-  in Activation.map (Symtab.update (name, items)) thy end;
+    (*the constants of the structure terms of the items, for the fast step (fast_step)*)
+    val constants =
+      let
+        val T = fastype_of S;
+        val consts = distinct (op =) (fold (Term.add_consts o structure_of) kept []);
+        val closed =
+          consts |> forall (fn (_, U) =>
+            null (Term.add_tvarsT U []) andalso
+            subset (op =) (Term.add_tfreesT U [], Term.add_tfreesT T []));
+      in
+        if closed then SOME (Logic.varifyT_global T, map (apsnd Logic.varifyT_global) consts)
+        else NONE
+      end;
+  in Activation.map (Symtab.update (name, {items = items, constants = constants})) thy end;
 
 
 (* what a declaration puts into the table *)

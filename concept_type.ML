@@ -77,6 +77,10 @@ sig
   val selector_simplify: Proof.context -> thm -> thm option
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   val may_rewrite: Proof.context -> term -> bool
+  val may_rewrite_at_head: Proof.context -> term -> bool
+  val may_depend_on_context: Proof.context -> term -> bool
+  val other_rule_within: Proof.context -> (string * typ) list -> bool
+  val skeleton_is_variable: theory -> term -> bool
   type closing_simpset
   val closing_simpset: Proof.context -> simpset -> closing_simpset
   val selector_simp_step_limit: int Config.T
@@ -1375,6 +1379,15 @@ val replaced_simpset = Replaced_Simpset.get;
   and the lookup table simplifies a fact in it*)
 fun contextual_simpset ctxt = the_default (Simplifier.simpset_of ctxt) (replaced_simpset ctxt);
 
+(*where a left side of a simpset comes from: a rewrite rule, with or without premises; the
+  selector simproc of the constant at its head; another procedure, with its name; a congruence
+  rule, under which the simplifier assumes one side while it rewrites the other, or does not*)
+datatype origin =
+    Rule of {premises: bool}
+  | Selector_Simproc
+  | Procedure of string
+  | Congruence of {assumes: bool};
+
 (*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
   the entries to run it, each within a bound.  A procedure that the selector Simpset calls
   gets a context with the counters of the entry*)
@@ -1386,20 +1399,51 @@ fun rewrites_all_args cong =
   let val (lhs, rhs) = Logic.dest_equals (Thm.concl_of cong)
   in not (ListPair.exists (op aconv) (#2 (strip_comb lhs), #2 (strip_comb rhs))) end;
 
-(*a simpset with its heads: the constants at the head of a left side of its rewrite rules,
-  simprocs and congruence rules, each with its types there; none when some left side has no
-  constant at its head*)
-fun with_heads ss =
+(*A simpset with what the package asks of its left sides, made in one pass when first asked
+  for.  heads: the constants at the head of a left side of its rewrite rules, simprocs and
+  congruence rules, each with its type there and where the left side comes from; others: of
+  each left side that is not that of a selector simproc, its constants with their types, by the
+  constant at its head.
+  None when some left side has no constant at its head.  own: the constants whose selector
+  simprocs the package has added (map_selector_simpset_own): a simproc named as the constant
+  at the head of its left side is the selector simproc of that constant only then*)
+fun with_heads own ss =
   let
     fun heads () =
       let
         val {simps, simprocs, congprocs, congs, ...} = Simplifier.dest_ss ss;
-        fun lhs (_, th) = #1 (Logic.dest_equals (Thm.concl_of th));
+        fun lhs th = #1 (Logic.dest_equals (Thm.concl_of th));
+        (*a premise with a premise of its own, under ==> or =simp=>*)
+        fun assumes cong =
+          Thm.prems_of cong |> exists (fn prem =>
+            not (null (Logic.strip_assums_hyp prem)) orelse
+            (case Logic.strip_assums_concl prem of
+              \<^Const_>\<open>simp_implies for _ _\<close> => true
+            | _ => false));
         val lhss =
-          map lhs simps @ maps #2 simprocs @ maps (#lhss o #2) congprocs @ map lhs congs;
-        val consts = map (try dest_Const o Term.head_of) lhss;
-      in if forall is_some consts then SOME (Symtab.make_list (map the consts)) else NONE end;
-  in (ss, Lazy.lazy heads) end;
+          map (fn (_, th) => (lhs th, Rule {premises = not (Thm.no_prems th)})) simps @
+          maps (fn (name, lhss) => lhss |> map (fn t =>
+            (t,
+              (case Term.head_of t of
+                Const (c, _) =>
+                  if c = name andalso Symtab.defined own c then Selector_Simproc
+                  else Procedure name
+              | _ => Procedure name)))) simprocs @
+          maps (fn (name, {lhss, ...}) => map (rpair (Procedure name)) lhss) congprocs @
+          map (fn (_, th) => (lhs th, Congruence {assumes = assumes th})) congs;
+        val consts =
+          lhss |> map (fn (t, origin) =>
+            try dest_Const (Term.head_of t) |> Option.map (fn (c, T) => (c, (T, origin))));
+      in
+        if forall is_some consts then
+          SOME
+           {heads = Symtab.make_list (map the consts),
+            others =
+              Symtab.make_list (lhss |> map_filter (fn (_, Selector_Simproc) => NONE
+                | (t, _) => SOME (dest_Const_name (Term.head_of t), Term.add_consts t [])))}
+        else NONE
+      end;
+  in (ss, own, Lazy.lazy heads) end;
 
 (*the simpset for rewriting inside the package: the simpset of the theory loading this file
   without its rewrite rules, simprocs and loopers, with those of its congruence rules again
@@ -1410,7 +1454,10 @@ fun with_heads ss =
   simp*)
 structure Selector_Simpset = Generic_Data
 (
-  type T = simpset * typ list Symtab.table option lazy;
+  type T =
+    simpset * Symtab.set *
+    {heads: (typ * origin) list Symtab.table, others: (string * typ) list list Symtab.table}
+      option lazy;
   val empty =
     let
       val ctxt = Context.the_local_context ();
@@ -1421,10 +1468,11 @@ structure Selector_Simpset = Generic_Data
       |> Simplifier.set_safe_solver Simpdata.safe_solver
       |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
       |> fold Simplifier.add_eqcong congs |> Simplifier.simpset_of
-      |> with_heads
+      |> with_heads Symtab.empty
     end;
-  fun merge (data as (ss1, _), (ss2, _)) =
-    if pointer_eq (ss1, ss2) then data else with_heads (Simplifier.merge_ss (ss1, ss2));
+  fun merge (data as (ss1, own1, _), (ss2, own2, _)) =
+    if pointer_eq (ss1, ss2) then data
+    else with_heads (Symtab.merge (K true) (own1, own2)) (Simplifier.merge_ss (ss1, ss2));
 );
 
 (*the context having the selector Simpset as simpset, with the premises that a surrounding
@@ -1438,20 +1486,29 @@ fun put_selector_simpset ctxt =
 
 in
 
-(*change the selector Simpset: f gets a context having it as simpset*)
-fun map_selector_simpset f context =
-  Selector_Simpset.map
-    (with_heads o Simplifier.simpset_map (Context.proof_of context) f o #1) context;
+(*change the selector Simpset: f gets a context having it as simpset.  own: f adds the selector
+  simproc of this constant, under the name of the constant*)
+local
+  fun change own f context =
+    Selector_Simpset.map (fn (ss, names, _) =>
+      with_heads (own names) (Simplifier.simpset_map (Context.proof_of context) f ss)) context;
+in
+  fun map_selector_simpset f = change I f;
+  fun map_selector_simpset_own c f = change (Symtab.insert_set c) f;
+end;
+
+(*what the package asks of the left sides of the selector Simpset of a context (with_heads)*)
+fun selector_heads ctxt = Lazy.force (#3 (Selector_Simpset.get (Context.Proof ctxt)));
 
 (*false only where the entries that rewrite a term leave t as it is, modulo beta and eta:
   every left side of the selector Simpset has a constant at its head, and no constant of t is
   among its heads at an instance of one of its types there*)
 fun may_rewrite ctxt t =
-  (case Lazy.force (#2 (Selector_Simpset.get (Context.Proof ctxt))) of
-    SOME heads =>
+  (case selector_heads ctxt of
+    SOME {heads, ...} =>
       let val thy = Proof_Context.theory_of ctxt in
         t |> Term.exists_Const (fn (c, T) =>
-          exists (fn U => Sign.typ_instance thy (T, U)) (Symtab.lookup_list heads c))
+          exists (fn (U, _) => Sign.typ_instance thy (T, U)) (Symtab.lookup_list heads c))
       end
   | NONE => true);
 
@@ -2049,29 +2106,40 @@ fun at_source ctxt x nx source =
   else
     fixing ctxt [nx] (fn ctxt' => fn _ => fn fix => at_source_fixed ctxt' (fix x) (fix nx) source);
 
-(*the equation of t with its source: t the views of an instance that has a source at them, or
-  an instance with a source of its own type; with its premises concept _.  The view of a major
-  parent of an instance x with a source s of its own type has the equation v x = v s under the
-  premises of x = s: the view keeps the hidden field.  Views above it follow by congruence*)
-fun source_equation ctxt t =
+(*the source that an instance x has for t: at the views of t; or of its own type, t being the
+  view of a major parent of x*)
+datatype source_hit = At_Views of stored source_of | Of_Whole of stored source_of;
+
+(*The source that the theory has for t, with the instance: t the views of an instance that has a
+  source at them, or an instance with a source of its own type.  A lookup in the theory by the
+  term alone: the selector simproc makes it, and whoever asks whether that simproc may rewrite t
+  (may_rewrite_at_head)*)
+fun source_at thy t =
   let
-    val thy = Proof_Context.theory_of ctxt;
     val (views, x) = strip_views thy t;
     fun at path = find_first (fn source: stored source_of => #path source = path);
   in
     (case dest_head thy x of
       SOME (Instance_Head {sources, ...}, _, _) =>
         (case (at views sources, views, at [] sources) of
-          (SOME source, _, _) => SOME (at_source ctxt x t source)
+          (SOME source, _, _) => SOME (x, At_Views source)
         | (NONE, [v], SOME source) =>
-            if is_some (major_view thy v) then
-              SOME (at_source ctxt x x source RS
-                Drule.infer_instantiate' ctxt
-                  [NONE, NONE, SOME (Thm.cterm_of ctxt (Term.head_of t))] @{thm arg_cong})
-            else NONE
+            if is_some (major_view thy v) then SOME (x, Of_Whole source) else NONE
         | _ => NONE)
     | _ => NONE)
   end;
+
+(*the equation of t with its source, where source_at finds one; with its premises concept _.
+  The view of a major parent of an instance x with a source s of its own type has the equation
+  v x = v s under the premises of x = s: the view keeps the hidden field.  Views above it follow
+  by congruence*)
+fun source_equation ctxt t =
+  source_at (Proof_Context.theory_of ctxt) t |> Option.map
+    (fn (x, At_Views source) => at_source ctxt x t source
+      | (x, Of_Whole source) =>
+          at_source ctxt x x source RS
+            Drule.infer_instantiate' ctxt
+              [NONE, NONE, SOME (Thm.cterm_of ctxt (Term.head_of t))] @{thm arg_cong});
 
 
 (*nx = r for views nx of a view of a structure and the term r that the header gives them as,
@@ -2086,21 +2154,26 @@ fun prove_node thy xs (nx, r) =
       SOME th => resolve_tac ctxt [th] 1
     | NONE => no_tac));
 
-(*the node equation of t: views of a view with a qualifier whose header gives the node of these
-  views as a whole*)
-fun node_equation ctxt t =
+(*the node equation that the theory has for t, as it is stored: t views of a view with a
+  qualifier whose header gives the node of these views as a whole.  A lookup by the term alone,
+  as source_at*)
+fun node_at thy t =
   let
-    val thy = Proof_Context.theory_of ctxt;
     (*above: the constants of the views between u and t, the one applied first at the head*)
     fun below above u =
       (case (u, dest_head thy u) of
         (Const (c, _) $ s, SOME (View_Head {nodes, ...}, _, _)) =>
           (case AList.lookup (op =) nodes above of
-            SOME th => SOME (instantiate_at ctxt lhs_of t (stored_in thy th))
+            SOME th => SOME th
           | NONE => below (c :: above) s)
       | (Const (c, _) $ s, SOME (Major_Head _, _, _)) => below (c :: above) s
       | _ => NONE);
   in below [] t end;
+
+(*the node equation of t, where node_at finds one*)
+fun node_equation ctxt t =
+  let val thy = Proof_Context.theory_of ctxt
+  in node_at thy t |> Option.map (instantiate_at ctxt lhs_of t o stored_in thy) end;
 
 (*for an instance term x declared by named clauses: concept x ==> concept s ==> x = s, s being
   the term of the first of them under the views to the type of x*)
@@ -2171,7 +2244,7 @@ fun add_selector_simproc name lhss context =
   in
     context
     |> Simplifier.map_simpset (Simplifier.add_proc proc)
-    |> map_selector_simpset (Simplifier.add_proc proc)
+    |> map_selector_simpset_own name (Simplifier.add_proc proc)
   end;
 
 (*rewrite rules in the simpset and in the selector Simpset*)
@@ -2256,6 +2329,79 @@ val _ =
 (** the fact trigger of Sledgehammer **)
 
 fun has_simproc ctxt c = not (null (kind_arities (Proof_Context.theory_of ctxt) c));
+
+(*False only where no entry of the selector Simpset rewrites t at its head, its arguments being
+  as they stand.  A view at the head: the theory has neither a source nor a node equation for t,
+  by the lookups of the selector simproc itself (where it has a source, the rewrite still waits
+  for the premises of the source equation: that counts as may), and no other entry has the view
+  at the head of a left side.  Any other head: no entry has it at the head of a left side.  True
+  where some left side has no constant at its head*)
+fun may_rewrite_at_head ctxt t =
+  (case (selector_heads ctxt, Term.head_of t) of
+    (NONE, _) => true
+  | (SOME {heads, ...}, Const (c, T)) =>
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val is_view = (case get_kind thy c of SOME (View_Const _) => true | _ => false);
+      in
+        Symtab.lookup_list heads c |> exists (fn (U, origin) =>
+          not (is_view andalso origin = Selector_Simproc) andalso
+          Sign.typ_instance thy (T, U)) orelse
+        is_view andalso (is_some (source_at thy t) orelse is_some (node_at thy t))
+      end
+  | (SOME _, _) => false);
+
+(*False only where what the selector Simpset makes of t does not depend on the context.  That is:
+  no instance constant of t has a source, whose equation has premises; and no constant of t is,
+  at an instance of its type, at the head of a left side of a rewrite rule with premises, of a
+  procedure other than the selector simprocs, which may read the context, or of a congruence
+  rule under which the simplifier assumes, since what it assumes of t may become a rule with
+  premises.  True where some left side has no constant at its head*)
+fun may_depend_on_context ctxt t =
+  (case selector_heads ctxt of
+    NONE => true
+  | SOME {heads, ...} =>
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        fun dependent (Rule {premises}) = premises
+          | dependent Selector_Simproc = false
+          | dependent (Procedure _) = true
+          | dependent (Congruence {assumes}) = assumes;
+      in
+        t |> Term.exists_Const (fn (c, T) =>
+          (case get_instance_entry thy c of
+            SOME {sources, ...} => not (null sources)
+          | NONE => false) orelse
+          Symtab.lookup_list heads c |> exists (fn (U, origin) =>
+            dependent origin andalso Sign.typ_instance thy (T, U)))
+      end);
+
+(*Whether some entry of the selector Simpset other than the selector simprocs (a rewrite rule,
+  another procedure, a congruence rule) has a left side all of whose constants are among
+  consts, each at an instance of its type in that left side: only such an entry can rewrite a
+  term made of these constants.  True where some left side has no constant at its head.  The
+  left sides of the other entries are kept apart when the heads are made, by the constant at
+  their head, which such a left side has among consts: only those of the constants of consts
+  are gone through, and never the selector simprocs, one for every selector and view*)
+fun other_rule_within ctxt consts =
+  (case selector_heads ctxt of
+    NONE => true
+  | SOME {others, ...} =>
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        fun within (d, U) =
+          consts |> exists (fn (d', T) => d = d' andalso Sign.typ_instance thy (T, U));
+      in
+        distinct (op =) (map #1 consts) |> exists (fn c =>
+          Symtab.lookup_list others c |> exists (forall within))
+      end);
+
+(*Whether the skeleton of a structure term is a variable: the term is neither an instance
+  applied to all its parameters nor a view applied to one structure.  It is asked through
+  dest_head, by which skeleton and the selector simprocs take a structure term apart: so a
+  free or schematic variable, a constant that is no instance, an application of such a
+  constant, and an instance applied to another number of arguments than it has parameters*)
+fun skeleton_is_variable thy t = is_none (dest_head thy t);
 
 fun is_instance ctxt = is_some o get_instance_entry (Proof_Context.theory_of ctxt);
 
