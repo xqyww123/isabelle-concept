@@ -76,8 +76,9 @@ sig
     Accepted | Refused of string | Not_Accepted of {intro: bool, text: string}
   val check_extraction: Proof.context -> thm -> extraction_verdict
   val fact_context: Proof.context -> thm -> thm * Proof.context
-  val add_instance_entries: {rule: thm, theorem: thm} -> theory -> theory
-  val add_system_entries: {rule: thm, safety: safety option} list -> theory -> theory
+  val add_instance_entries: Position.T -> {rule: thm, theorem: thm} -> theory -> theory
+  val add_system_entries: Position.T -> {rule: thm, safety: safety option} list -> theory ->
+    theory
   val add_rewrite_equations: {conditioned: bool, equations: thm list} -> Context.generic ->
     Context.generic
   val has_work: theory -> term -> bool  (*for tests*)
@@ -125,8 +126,9 @@ structure Loop = Forward_Loop_Detection;
 datatype safety = Unsafe | Safe_By_User | Safe_By_System;
 
 (*an entry as it is handed out, with the theorem that holds where it is asked for.  It has no
-  name: what refers to a concept fact gives its proposition.  pos: where a user declared the
-  rule, none for an entry that the system makes*)
+  name: what refers to a concept fact gives its proposition.  pos: where the declaration that
+  made the entry stands; none where no declaration stands behind it, as for a fact put into a
+  proof context*)
 type entry = {concept: string, rule: thm, user: bool, safety: safety, pos: Position.T};
 
 fun map_entry_rule f ({concept, rule, user, safety, pos}: entry) : entry =
@@ -406,9 +408,10 @@ fun with_mark safety ({concept, rules, user, safety = safety', pos, equations}: 
 fun join_notes (eqs, eqs') = if null eqs orelse null eqs' then [] else union (op aconv) eqs' eqs;
 
 (*of two entries of one proposition one stays: one without a mask, then one of a user, then the
-  lesser theorem; two with masks keep the theorems of both, those of the first one first
-  (append joins the two lists).  Its mark is the stronger of the two, its note that of the two
-  joined*)
+  lesser theorem; where the two tie in all of these, the first, with its position, so after a
+  merge the entry of the first parent.  Two with masks keep the theorems of both, those of the
+  first one first (append joins the two lists).  Its mark is the stronger of the two, its note
+  that of the two joined*)
 fun join_entries_by append (s: stored, s': stored) : stored =
   let
     fun rank ({rules, user, ...}: stored) =
@@ -1711,8 +1714,8 @@ datatype extraction_verdict =
 local
 
 val ordinary =
-  "Use your rule as an ordinary lemma instead: declare it [simp], or use it by its name with the \
-  \attribute OF";
+  "Please use your rule as an ordinary lemma instead: declare it [simp], or use it by its name \
+  \with the attribute OF";
 
 (*a variable of the premise applied to something that leaves the matching several answers:
   anything but distinct bound variables.  The argument comes back with the names of the bound
@@ -1832,8 +1835,8 @@ fun refuse_extraction ctxt written th =
                   if member (op =) (Term.add_var_names prem []) v then ()
                   else
                     refuse ("cannot have a conclusion about a structure unconstrained in the first \
-                      \premise: " ^ show head ^ ". Move a premise that contains " ^ show head ^
-                      " to the front")
+                      \premise: " ^ show head ^ ". Please move a premise that contains " ^
+                      show head ^ " to the front")
               | _ => ())
           | _ => ())
       | _ => ());
@@ -1944,7 +1947,7 @@ fun check_extraction ctxt th =
           text =
             "A concept_extraction rule " ^ verb ^ " have a conclusion containing " ^ noun ^
               " that its " ^ premise ^ " does not contain. " ^
-              (if intro then "Declare your rule [concept_intro] instead" else ordinary)}
+              (if intro then "Please declare your rule [concept_intro] instead" else ordinary)}
       end;
   in
     (case (refuse_extraction ctxt th rule; NONE) handle ERROR msg => SOME msg of
@@ -2000,19 +2003,22 @@ fun delete_extraction pos th =
       |> note_deletion "concept_extraction" pos (prop, th) {found = not (null stated)}
     end);
 
-(*defined on its whole source, which has the position of its name, as concept_intro is*)
-val _ =
+(*an attribute that its parser makes from the position of its name: it is defined on its whole
+  source, which has that position; Attrib.setup hands over the arguments alone*)
+fun setup_attribute binding parser comment =
   Theory.setup
-    (Attrib.define_global \<^binding>\<open>concept_extraction\<close>
-      (fn src =>
-        let val pos = #2 (Token.name_of_src src) in
-          Attrib.attribute_syntax
-            (Attrib.add_del
-              (Thm.declaration_attribute (register_extraction pos))
-              (Thm.declaration_attribute (delete_extraction pos))) src
-        end)
-      "declaring a so-called extraction rule, used to extract concept facts from the applicable \
-      \propositions" #> #2);
+    (Attrib.define_global binding
+      (fn src => Attrib.attribute_syntax (parser (#2 (Token.name_of_src src))) src) comment
+      #> #2);
+
+val _ =
+  setup_attribute \<^binding>\<open>concept_extraction\<close>
+    (fn pos =>
+      Attrib.add_del
+        (Thm.declaration_attribute (register_extraction pos))
+        (Thm.declaration_attribute (delete_extraction pos)))
+    "declaring a so-called extraction rule, used to extract concept facts from the applicable \
+    \propositions";
 
 
 
@@ -2294,7 +2300,7 @@ fun pieces_of_work 1 = "1 piece of work" | pieces_of_work n = string_of_int n ^ 
 (*the line for the user where the limit has stopped a traversal*)
 fun limit_line limit =
   "concept extraction stopped at its limit (concept_extraction_limit = " ^ string_of_int limit ^
-  "): some concept facts may be missing; prove the ones you need with the attribute \
+  "): some concept facts may be missing. Please prove the ones you need with the attribute \
   \extract_concepts";
 
 (*a proposition in one line of a message; cut after 100 symbols, with the number of all*)
@@ -3509,8 +3515,9 @@ fun stored_safety th = if Thm.no_prems th then Safe_By_System else Unsafe;
 
 (*What th gives to the table of a theory: every entry that it reaches when it is taken apart in
   its fact_context, each once, also one that the theory has already; with its premises on it
-  as a fact of a proof has them.  Left out unless own holds: what th itself puts*)
-fun destruction_entries {own = with_own} thy th =
+  as a fact of a proof has them, and with pos, where the declaration that gives it stands.
+  Left out unless own holds: what th itself puts*)
+fun destruction_entries {own = with_own} pos thy th =
   let
     val outer = Proof_Context.init_global thy;
     val (fact, ctxt) = fact_context outer th;
@@ -3531,7 +3538,7 @@ fun destruction_entries {own = with_own} thy th =
     |> map_filter (Form.of_thm outer o Drule.zero_var_indexes)
     |> map (fn f =>
         {fact = f, user = false, safety = stored_safety (Form.thm_of f), mask = NONE,
-         pos = Position.none, base = false, written = NONE}: registration)
+         pos = pos, base = false, written = NONE}: registration)
   end;
 
 (*what goes into the table of the theory with th beside the entries of th itself, which its
@@ -3549,10 +3556,10 @@ fun own_entries ctxt ({user, safety, pos}: marks) fact =
 
 (*a rule in a theory: its own entries, which the rule puts, and what it gives when it is taken
   apart; all computed on the theory that does not have the rule*)
-fun rule_entries marks th thy =
+fun rule_entries (marks as {pos, ...}: marks) th thy =
   let val ctxt = Proof_Context.init_global thy in
     rows_of (Rule (rule_prop th)) [] (own_entries ctxt marks (the (Form.of_thm ctxt th))) @
-    rows_of Given [] (activation_entries thy th)
+    rows_of Given [] (activation_entries pos thy th)
   end;
 
 
@@ -3677,32 +3684,32 @@ fun completions ctxt rewrites (th0, safety) =
 (*The completions of a stored entry against the equations that rewrites gives and that have
   not made it: an entry in the table in its own right is completed against every one.  Each
   with the equations that make it, the one of the completion and those of the entry, and with
-  the proposition of the entry*)
+  the proposition of the entry; each with the position of the entry*)
 fun entry_completions ctxt rewrites ((_, prop), s: stored) =
   completions ctxt (filter_out (member (op aconv) (#equations s) o #1) o rewrites)
     (first_rule s, #safety s)
-  |> map (apfst (fn eq => (eq :: #equations s, prop)));
+  |> map (fn (eq, (fact, safety)) => ((eq :: #equations s, prop), (fact, safety, #pos s)));
 
 (*what completions put into the table of the theory, each given with the equations that make
   it and the proposition of the entry that was completed.  Each is stored as a rule of the
   system is: its own entries, strengthened, which the completion of that entry puts with its
-  own mark and equations.  What several completions give alike is taken apart once, with its
-  premises on it; what that gives has the equations that the table would give the entries of
-  all of them joined*)
+  own mark and equations, at the position of that entry.  What several completions give alike
+  is taken apart once, with its premises on it; what that gives has the equations that the
+  table would give the entries of all of them joined*)
 fun completion_entries ctxt completions =
   let
     val thy = Proof_Context.theory_of ctxt;
     val own =
-      completions |> maps (fn ((eqs, completed), (fact, safety)) =>
+      completions |> maps (fn ((eqs, completed), (fact, safety, pos)) =>
         rows_of (Completion completed) eqs
-          (own_entries ctxt {user = false, safety = safety, pos = Position.none} fact));
+          (own_entries ctxt {user = false, safety = safety, pos = pos} fact));
     val given =
-      fold (fn ((eqs, _), (fact, _)) =>
-          Termtab.map_default (entry_prop fact, (eqs, fact))
+      fold (fn ((eqs, _), (fact, _, pos)) =>
+          Termtab.map_default (entry_prop fact, (eqs, (fact, pos)))
             (apfst (fn eqs' => join_notes (eqs', eqs))))
         completions Termtab.empty
-      |> Termtab.dest |> maps (fn (_, (eqs, fact)) =>
-        rows_of Given eqs (activation_entries thy (Form.thm_of fact)));
+      |> Termtab.dest |> maps (fn (_, (eqs, (fact, pos))) =>
+        rows_of Given eqs (activation_entries pos thy (Form.thm_of fact)));
   in own @ given end;
 
 (*What a pass stores, given the completions that begin it: these, the completions of what
@@ -3808,24 +3815,24 @@ fun register_theory (made: theory -> row list) =
 
 (* declarations *)
 
-(*the rules of an import, or the fact of a view: one writing for all of them.  Without a mark
-  given, a rule without premises is safe and one with premises unsafe*)
-fun add_system_entries rules =
+(*the rules of an import, or the facts and rules of the views of a concept: one writing for all
+  of them, at the position pos.  Without a mark given, a rule without premises is safe and one
+  with premises unsafe*)
+fun add_system_entries pos rules =
   register_theory (fn thy =>
     rules |> maps (fn {rule, safety} =>
       rule_entries
-       {user = false, pos = Position.none,
-        safety = the_default (stored_safety rule) safety} rule thy));
+       {user = false, pos = pos, safety = the_default (stored_safety rule) safety} rule thy));
 
 (*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
-  from concept t to the declared concept is taken apart*)
-fun add_instance_entries {rule, theorem} =
+  from concept t to the declared concept is taken apart.  pos: where the instance is declared*)
+fun add_instance_entries pos {rule, theorem} =
   register_theory (fn thy =>
     let val ctxt = Proof_Context.init_global thy in
       rows_of (Rule (rule_prop rule)) []
-        (own_entries ctxt {user = false, safety = Safe_By_System, pos = Position.none}
+        (own_entries ctxt {user = false, safety = Safe_By_System, pos = pos}
           (the (Form.of_thm ctxt rule))) @
-      rows_of Given [] (activation_entries thy theorem)
+      rows_of Given [] (activation_entries pos thy theorem)
     end);
 
 (*What the declaration of a concept C registers on views (5 of the plan of the reasoner): the rules
@@ -3870,7 +3877,9 @@ fun add_view_entries name thy =
       |> map_filter (fn {qualifier, concept_eq, ...} =>
           if is_none qualifier then NONE
           else SOME {rule = concept_eq RS @{thm eqTrueE}, safety = SOME Safe_By_System});
-  in add_system_entries (facts @ rules) thy end;
+    (*where the concept is declared: the name of its predicate*)
+    val pos = Name_Space.the_entry_pos (Sign.const_space thy) name;
+  in add_system_entries pos (facts @ rules) thy end;
 
 (*what the declaration of a concept gives: the entries of its views, and then its activation
   list, whose marks are read off the same rules*)
@@ -3942,20 +3951,15 @@ fun delete_rule pos th =
         | NONE => (false, thy));
     in note_deletion "concept_intro" pos (prop, th) {found = found} thy' end);
 
-(*the attribute is defined on its whole source, which has the position of its name; Attrib.setup
-  hands over the arguments alone.  "add" and "del" as the attribute iff of HOL has them*)
+(*"add" and "del" as the attribute iff of HOL has them*)
 val _ =
-  Theory.setup
-    (Attrib.define_global \<^binding>\<open>concept_intro\<close>
-      (fn src =>
-        let val pos = #2 (Token.name_of_src src) in
-          Attrib.attribute_syntax
-            (Scan.lift
-              (Args.del >> K (Thm.declaration_attribute (delete_rule pos)) ||
-               Scan.option Args.add |-- Scan.optional (Args.bang >> K true) false >> (fn safe =>
-                 Thm.declaration_attribute (register_rule {safe = safe} pos)))) src
-        end)
-      "declaring an introduction rule, used to prove that a structure is a concept" #> #2);
+  setup_attribute \<^binding>\<open>concept_intro\<close>
+    (fn pos =>
+      Scan.lift
+        (Args.del >> K (Thm.declaration_attribute (delete_rule pos)) ||
+         Scan.option Args.add |-- Scan.optional (Args.bang >> K true) false >> (fn safe =>
+           Thm.declaration_attribute (register_rule {safe = safe} pos))))
+    "declaring an introduction rule, used to prove that a structure is a concept";
 
 
 
@@ -4057,13 +4061,14 @@ val _ = Theory.setup (Context.theory_map (Proof_Context.Indexed_Facts.add 0 take
   the theorem is taken apart as extract_concepts takes it, and it waits in Taken_Out with what
   it has given.  On a theorem of a theory, what the theorem puts when it is taken apart there
   goes into the table of the theory; its parts that are no concept facts are not recorded, for
-  a theory has no lookup table.  The application to a level of a local theory does nothing*)
-fun extract_declaration th context =
+  a theory has no lookup table.  The application to a level of a local theory does nothing.
+  pos: where the attribute stands*)
+fun extract_declaration pos th context =
   (case context of
     Context.Theory thy =>
       Context.Theory
-        (register_theory (fn thy' => rows_of Given [] (destruction_entries {own = true} thy' th))
-          thy)
+        (register_theory
+          (fn thy' => rows_of Given [] (destruction_entries {own = true} pos thy' th)) thy)
   | Context.Proof ctxt =>
       if on_level context then context
       else
@@ -4072,10 +4077,9 @@ fun extract_declaration th context =
             Taken_Out.map (fn ths => ths @ products @ [th]))));
 
 val _ =
-  Theory.setup
-    (Attrib.setup \<^binding>\<open>extract_concepts\<close>
-      (Scan.succeed (Thm.declaration_attribute extract_declaration))
-      "extracting the concept facts that follow from a theorem or lemma");
+  setup_attribute \<^binding>\<open>extract_concepts\<close>
+    (fn pos => Scan.succeed (Thm.declaration_attribute (extract_declaration pos)))
+    "extracting the concept facts that follow from a theorem or lemma";
 
 
 

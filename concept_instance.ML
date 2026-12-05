@@ -1153,7 +1153,8 @@ fun finish lthy
           map (equation (Proof_Context.transfer thy2 ctxt)) proved_equations)
       (*the rule goes into the intro table, and the fact is activated*)
       |> Local_Theory.raw_theory
-          (Concept_Reasoner.add_instance_entries {rule = export rule, theorem = of_concept});
+          (Concept_Reasoner.add_instance_entries (Binding.pos_of b)
+            {rule = export rule, theorem = of_concept});
       (*TEMPORARY: here an instance without parameters imports the rules of its concept*)
     val thy' = Proof_Context.theory_of lthy';
     val _ =
@@ -1194,7 +1195,8 @@ fun finish_member lthy
           map (equation (Proof_Context.transfer thy' ctxt)) proved_equations)
       (*the fact is the rule of the member, and it is what is activated*)
       |> Local_Theory.raw_theory
-          (Concept_Reasoner.add_instance_entries {rule = fact, theorem = fact});
+          (Concept_Reasoner.add_instance_entries (Binding.pos_of b)
+            {rule = fact, theorem = fact});
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results then
