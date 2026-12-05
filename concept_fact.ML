@@ -52,12 +52,21 @@ fun bounded_simplifier ctxt =
   Concept_Search.simplifier (SOME (Config.get ctxt Concept_Type.condition_solver_step_limit));
 
 
+(*f with the premises asms of a subgoal, each assumed as it stands (A |- A), as rules_of_prem of
+  the simplifier assumes a premise; only such a premise counts as assumed by the simplifier
+  (Raw_Simplifier.assumed_prems), so the masks of what the handler concept writes for it hold
+  and a search reads it.  Not the prems of a focus: Assumption.assume_hyps makes their outer
+  quantifiers schematic*)
+fun assuming f asms ctxt =
+  let val prems = map Thm.assume asms in (prems, f prems ctxt) end;
+
 (*the premises of a subgoal, assumed: they go through assumption destruction into a context of
   the call, and they are the premises in force at the entrance of its search*)
-fun with_assumed prems ctxt =
-  Intro.destruct_assms {safe_intro = false, notation = false, masked_entries = false}
-    Intro.Internal_Call prems ctxt
-  |> Concept_Search.with_premises prems;
+val with_assumed =
+  assuming (fn prems =>
+    Intro.destruct_assms {safe_intro = false, notation = false, masked_entries = false}
+      Intro.Internal_Call prems
+    #> Concept_Search.with_premises prems);
 
 (*the premises of a subgoal, assumed as simp and auto assume the premises of a subgoal before
   they rewrite its conclusion (mut_impc0 of the simplifier): each goes to the handlers of the
@@ -65,15 +74,16 @@ fun with_assumed prems ctxt =
   simplifier has no premise yet; then all become premises of the simplifier, in their order,
   which a search reads as premises in force.  The rewrite rules made of the premises are
   dropped: a closing makes them again from its subgoal*)
-fun assumed_by_simp prems ctxt =
-  fold (fn prem => #2 o Simplifier.mksimps_context prem) prems ctxt
-  |> Simplifier.add_prems (rev prems);
+val assumed_by_simp =
+  assuming (fn prems =>
+    fold (fn prem => #2 o Simplifier.mksimps_context prem) prems
+    #> Simplifier.add_prems (rev prems));
 
 (*how a call closes the conditions of its search, in the context of the search, and how it
-  assumes the premises of its subgoal*)
+  assumes the premises of its subgoal: it gives them assumed, and the context*)
 type how =
  {closing: Proof.context -> Concept_Search.closing,
-  assume: thm list -> Proof.context -> Proof.context};
+  assume: cterm list -> Proof.context -> thm list * Proof.context};
 
 
 
@@ -129,8 +139,8 @@ fun unconditional_tac ({closing, assume}: how) ctxt =
       if Term.exists_subterm is_Var concl then no_tac
       else if is_some (Intro.dest_fact thy goal) then solve_fact_tac (closing ctxt) ctxt goal i
       else if is_some (Intro.dest_fact thy concl) then
-        Subgoal.FOCUS_PREMS (fn {context = ctxt', prems, concl, ...} =>
-          let val ctxt'' = assume prems ctxt'
+        Subgoal.FOCUS_PREMS (fn {context = ctxt', asms, concl, ...} =>
+          let val ctxt'' = #2 (assume asms ctxt')
           in solve_fact_tac (closing ctxt'') ctxt'' (Thm.term_of concl) 1 end) ctxt i
       else no_tac
     end);
@@ -154,9 +164,9 @@ fun subgoal_context assume ctxt subgoal : subgoal_context =
     val ((params, body), ctxt2) =
       Variable.focus_cterm NONE (Thm.cterm_of ctxt1 (fix subgoal)) ctxt1;
     val asms = Drule.strip_imp_prems body;
-    val prems = map Thm.assume asms;
+    val (prems, ctxt3) = assume asms ctxt2;
   in
-    {fixed = ctxt1, context = assume prems ctxt2, params = params, asms = asms,
+    {fixed = ctxt1, context = ctxt3, params = params, asms = asms,
      prems = prems, concl = Thm.term_of (Drule.strip_imp_concl body), thaw = thaw,
      thaw_thm = thaw_thm}
   end;
