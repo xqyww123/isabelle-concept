@@ -914,7 +914,7 @@ val max_solution_number =
   search plan): the parameters, each the name of its binder with the free variable that the
   fact and the hypotheses have for it, and the hypotheses.  Nothing stands around a fact where
   there are neither.  The hypotheses in force at a goal are a wrapper too: the premises in force
-  where the search starts (local_prems_of), then those that the wrappers on the path from the
+  where the search starts (local_prem_thms), then those that the wrappers on the path from the
   top goal down to the goal add (stands_under: a copy of hypotheses in force adds none), the
   outermost first*)
 type wrapper = {params: (string * (string * typ)) list, hyps: term list};
@@ -1139,9 +1139,9 @@ fun conds (solutions: ('g, 'r, cond) Kernel.solution list) =
         | Kernel.Condition c => [c]));
 
 (*with concept_fact_trace: what has closed the conditions of a result, those that rules leave
-  and then those that join solutions (joined), and the runs on them that reached a bound of the
-  closings of the call: steps, goals*)
-fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) joined =
+  and then those run at the end of the search (at_end), and the runs on them that reached a
+  bound of the closings of the call: steps, goals*)
+fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at_end =
   if Config.get ctxt Concept_Type.trace then
     let
       val show = Syntax.string_of_term ctxt;
@@ -1157,7 +1157,7 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) jo
         | line (cs, Bound Steps) = stopped cs (the steps) "simplifier step"
         | line (cs, Bound Goals) = stopped cs goals "goal";
     in
-      List.app (tracing o line) (distinct (op =) (map_filter #how (conds solutions) @ joined))
+      List.app (tracing o line) (distinct (op =) (map_filter #how (conds solutions) @ at_end))
     end
   else ();
 
@@ -1884,6 +1884,15 @@ and premise_of hyp_simp (Kernel.Subgoal (derivation as Kernel.Derivation {goal, 
 and derivation_of hyp_simp (Kernel.Derivation {goal, solutions}) =
   Intro.Goal {goal = #prop goal, solutions = map (solution_of hyp_simp) solutions};
 
+(*whether a derivation shows a hypothesis of a wrapper, or a condition that stays open,
+  otherwise than its rule writes it*)
+fun shows_otherwise (Intro.Goal {solutions, ...}) =
+  solutions |> exists (fn Intro.Solution {premises, ...} =>
+    premises |> exists
+      (fn Intro.Concept {hyps, derivation, ...} =>
+            exists (is_some o #simp) hyps orelse shows_otherwise derivation
+        | Intro.Remaining c => is_some (#simp c) andalso not (holds (of_intro c))));
+
 
 
 (** the conditions for the user **)
@@ -1901,8 +1910,8 @@ fun kernel_of wrapper (Intro.Goal {solutions, ...}) =
                 (kernel_of {params = params, hyps = map Intro.shown_hypothesis hyps} derivation)
           | Intro.Remaining c => Kernel.Condition (of_intro c))})};
 
-(*What a search finds.  closed: of the conditions of the derivation that join solutions, those
-  that the closing of the call has closed, each by the theorem H1 ==> ... ==> Hn ==> the
+(*What a search finds.  closed: the conditions of the derivation that the closing of the call
+  has closed at the end of the search, each by the theorem H1 ==> ... ==> Hn ==> the
   proposition for the user, the Hi the premises in force where the search started*)
 type found = {derivation: Intro.derivation, closed: thm list};
 
@@ -2148,11 +2157,12 @@ structure Premises = Proof_Data
   in it; whoever assumed them discharges them*)
 val with_premises = Premises.put;
 
-(*the outermost hypotheses in force of a search that starts in a context: the premises put by
-  with_premises, then those that the simplifier has assumed there, each once: the simplifier of
-  a closing assumes again, from the subgoal, what the simpset of the call has assumed already*)
-fun local_prems_of ctxt =
-  distinct (op aconv) (map Thm.prop_of (Premises.get ctxt @ Simplifier.assumed_prems ctxt));
+(*the theorems of the outermost hypotheses in force of a search that starts in a context: the
+  premises put by with_premises, then those that the simplifier has assumed there, each once:
+  the simplifier of a closing assumes again, from the subgoal, what the simpset of the call has
+  assumed already*)
+fun local_prem_thms ctxt =
+  distinct Thm.eq_thm_prop (Premises.get ctxt @ Simplifier.assumed_prems ctxt);
 
 (*The context in which the solver of a call runs on a subgoal with in_force hypotheses in
   force: ctxt with the simpset of the call and with the counters of ctxt (how the
@@ -2162,7 +2172,7 @@ fun local_prems_of ctxt =
   the premises put by with_premises are dropped here.  The simpset of the call keeps the
   premises of the context of the outermost search, those that the simplifier has assumed
   there: the simplifier of a closing assumes them a second time from the subgoal, and
-  local_prems_of reads them once*)
+  local_prem_thms reads them once*)
 fun solver_context_of simpset in_force ctxt =
   ctxt
   |> Concept_Type.put_closing_simpset simpset
@@ -2424,7 +2434,8 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
       (*the way of the top goal: that of the work that started this search*)
       val start_way = (case levels of {way, ...} :: _ => way | [] => []);
       val goals_before = the_default 0 (Goal_Count.count ctxt0);
-      val local_prems = local_prems_of ctxt0;
+      val prem_thms = local_prem_thms ctxt0;
+      val local_prems = map Thm.prop_of prem_thms;
       (*The context of this search, also for the theorems that are made of it later: without
         what the searches around tell, which holds only while they stand where they stood.  The
         premises put by with_premises stay: they are in force for the searches that the
@@ -2569,22 +2580,23 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         the selector Simpset leaves it; True needs no closing.  Where that stays open and the
         rule writes the condition otherwise, the closing takes it as the rule writes it too: a
         premise in force is as its author wrote it, and one that states the condition in the
-        rule's words closes it.  The condition is then kept as written, closed*)
+        rule's words closes it.  The condition is then kept as written, closed.  Else what
+        became of it: the first attempt's where it reached a bound, else the second's*)
       fun closed situation way around cond selected : cond =
         let
           val target = (case selected of SOME eq => Thm.term_of (Thm.rhs_of eq) | NONE => cond);
           val (th, how) =
             if is_true target then (NONE, NONE) else close_prop situation way around target;
-          val as_shown : cond =
+          fun as_shown how : cond =
             {cond = cond, simp = Option.map Lazy.value selected, closed = th, how = how,
              around = around};
         in
-          if is_some th orelse is_true target orelse is_none selected then as_shown
+          if is_some th orelse is_true target orelse is_none selected then as_shown how
           else
             (case close_prop situation way around cond of
               (th' as SOME _, how') =>
                 {cond = cond, simp = NONE, closed = th', how = how', around = around}
-            | _ => as_shown)
+            | (NONE, how') => as_shown (merge_options (how, how')))
         end;
 
       (*a condition as it is given to the user, made in a situation of this search: as the
@@ -2749,10 +2761,11 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
       (*a search inside another one goes on from the goal that started it, one step further*)
       val (start_dist, start_steps) =
         (case levels of {dist, steps, ...} :: _ => (dist, steps + 1) | [] => (0, 0));
-      (*The equation of a hypothesis of a wrapper to what the selector Simpset makes of it,
-        made once in the call for each hypothesis, in the situation in which the conditions that
-        join solutions are closed.  Where a counter of goals stops it, the hypothesis stays as
-        written for the whole call*)
+      (*where the conditions of the result are closed: at the top goal, nothing under way*)
+      val start_situation = {dist = start_dist, steps = start_steps, under_way = []};
+      (*The equation of a hypothesis in force, of a wrapper or a premise in force, to what the
+        selector Simpset makes of it, made once in this search for each, in start_situation.
+        Where a counter of goals stops it, the hypothesis stays as written in this search*)
       val hyp_simps = Unsynchronized.ref (Termtab.empty: Intro.equation option Termtab.table);
       fun hyp_simp h =
         (case Termtab.lookup (! hyp_simps) h of
@@ -2762,7 +2775,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
               val made =
                 Option.map Lazy.value
                   (selector_equation
-                    (inside start_way {dist = start_dist, steps = start_steps, under_way = []})
+                    (inside start_way start_situation)
                     h)
                 handle Kernel.STOP => NONE;
             in Unsynchronized.change hyp_simps (Termtab.update (h, made)); made end);
@@ -2830,29 +2843,62 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
               goal_of start_way unconditional {params = [], hyps = local_prems} no_wrapper prop,
             dist = start_dist, steps = start_steps}
           handle GIVE_UP marks => raise GIVE_UP (union (op =) (outer_marks ()) marks);
-      (*A condition of the result that joins solutions has had no run of the solver, as its
-        steps had only the conditions that it joins.  It is closed like them, with nothing under
-        way: its subgoal is its proposition for the user under the premises in force here; of
-        the premises of that in HHF normal form those and the hypotheses of its wrappers are in
-        force.  Else what became of the subgoal.  It stays as written where a counter of goals
-        stops its closing*)
-      fun close_joined lit =
+      (*the premises in force in their forms: of each the theorem of its form, from the premise by
+        its equation, or the premise where its form is itself; none where no form differs.  Made
+        once, where a second run on a literal is first wanted*)
+      val prems_in_form =
+        Lazy.lazy (fn () =>
+          let val eqs = map (hyp_simp o Thm.prop_of) prem_thms in
+            if forall is_none eqs then NONE
+            else
+              SOME (map2 (fn prem =>
+                fn SOME eq => Thm.equal_elim (Lazy.force eq) prem | NONE => prem) prem_thms eqs)
+          end);
+      (*A literal of the result is closed here, with nothing under way, where no run has had it as
+        it is shown: its proposition for the user under the premises in force as written.  Where
+        that stays open, the result shows something otherwise than its rules write it
+        (otherwise), and a premise has a form that differs, it is run once more under the
+        premises in their forms, as the literal is (as a condition is tried once more as the rule
+        writes it, 4.11 of the search plan); that theorem is brought back under the premises.
+        Else what became of it: the first run's where it reached a bound, else the second's*)
+      fun close_literal otherwise lit =
         let
-          fun joins (Kernel.Under (_, lit')) = joins lit'
-            | joins (Kernel.Or _) = true
-            | joins (Kernel.Cond _) = false;
+          (*whether a run has had the literal as it is shown, under wrappers with hypotheses hyps:
+            not one that joins solutions, whose steps had only the conditions that it joins; one
+            that joins nothing where the hypotheses of its wrappers as shown were in force where
+            its condition was read*)
+          fun run_as_shown _ (Kernel.Or _) = false
+            | run_as_shown hyps (Kernel.Under ({hyps = hyps', ...}: wrapper, lit')) =
+                run_as_shown (hyps @ hyps') lit'
+            | run_as_shown hyps (Kernel.Cond ({around, ...}: cond)) =
+                subset (op aconv) (hyps, #hyps around);
           fun wrapped (Kernel.Under ({hyps, ...}: wrapper, lit')) = length hyps + wrapped lit'
             | wrapped _ = 0;
-        in
-          if joins lit then
+          (*a run on the literal under prems, theorems of the premises of its subgoal*)
+          fun attempt prems =
             let
-              val subgoal = Logic.list_implies (local_prems, literal_prop lit);
+              val subgoal = Logic.list_implies (map Thm.prop_of prems, literal_prop lit);
               val (th, how) =
-                close_subgoal {dist = start_dist, steps = start_steps, under_way = []} start_way
-                  (length local_prems + wrapped lit, subgoal)
-                handle Kernel.STOP => (NONE, NONE);
+                close_subgoal start_situation start_way (length prems + wrapped lit, subgoal);
             in (th, Option.map (pair [subgoal]) how) end
-          else (NONE, NONE)
+            handle Kernel.STOP => (NONE, NONE);
+          (*the theorem of a run under the premises in their forms, under the premises in force*)
+          fun from_forms forms th =
+            Drule.implies_elim_list th forms
+            |> Drule.implies_intr_list (map Thm.cprop_of prem_thms);
+          fun second () = if Lazy.force otherwise then Lazy.force prems_in_form else NONE;
+        in
+          if run_as_shown [] lit then (NONE, NONE)
+          else
+            (case attempt prem_thms of
+              (NONE, how) =>
+                (case second () of
+                  NONE => (NONE, how)
+                | SOME forms =>
+                    (case attempt forms of
+                      (SOME th, how') => (SOME (from_forms forms th), how')
+                    | (NONE, how') => (NONE, merge_options (how, how'))))
+            | closed => closed)
         end;
       (*without a solution free of conditions, a search gives up where goals under way around
         it have kept goals of it untold or conditions of it open.  A branch that the kernel
@@ -2863,20 +2909,22 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
       val result =
         (case unless_stopped found of
           Kernel.Found {derivation, conditions, ...} =>
-            let val joined = unless_stopped (map close_joined conditions) in
+            let
+              val shown = derivation_of hyp_simp derivation;
+              val otherwise = Lazy.lazy (fn () => shows_otherwise shown);
+              val at_end = unless_stopped (map (close_literal otherwise) conditions);
+            in
               if is_none around then
                 trace_conditions ctxt {steps = #bound closing, goals = closing_goals} derivation
-                  (map_filter #2 joined)
+                  (map_filter #2 at_end)
               else ();
               Intro.Found
-               {value =
-                  {derivation = derivation_of hyp_simp derivation,
-                   closed = map_filter #1 joined},
+               {value = {derivation = shown, closed = map_filter #1 at_end},
                 (*nothing was to be collected where the result leaves no condition, nor where
                   one solution is all that is wanted*)
                 cut_short =
                   out_of_goals () andalso not (null conditions) andalso max_solutions > 1}
-              |> exists (is_none o #1) joined ? unless_untold
+              |> exists (is_none o #1) at_end ? unless_untold
             end
         | Kernel.Failed _ =>
             if out_of_goals () then Intro.Failed Intro.Stopped
@@ -2948,7 +2996,7 @@ fun search_unconditional closing ctxt prop =
   makes them only where the run starts none*)
 fun closing_run_for_tests closing ctxt c =
   let
-    val hyps = local_prems_of ctxt;
+    val hyps = map Thm.prop_of (local_prem_thms ctxt);
     val subgoal = Intro.under {params = [], hyps = hyps} c;
     val goals = Config.get ctxt condition_solver_goal_limit;
   in
