@@ -82,6 +82,9 @@ sig
     Context.generic
   val has_work: theory -> term -> bool  (*for tests*)
   val entry_note: theory -> term -> term list option  (*for tests*)
+  val entry_sources: theory -> term ->
+    {rules: term list, given: bool, completions_of: term list} option  (*for tests*)
+  val sources_agree: theory -> bool  (*for tests*)
   val masked_theorem_counts: Proof.context -> int list  (*for tests*)
   val premise_registrations: Proof.context -> (term * string) list  (*for tests*)
   val auto_extraction: bool Config.T
@@ -398,16 +401,14 @@ fun with_mark safety ({concept, rules, user, safety = safety', pos, equations}: 
   {concept = concept, rules = rules, user = user, safety = stronger (safety, safety'), pos = pos,
    equations = equations};
 
-(*the mark and the note of two entries of one proposition, also of two that are yet to be
-  stored: the stronger mark; in the table in its own right where one of the two is, else made
-  by the equations of both*)
-fun join_mark_and_note ((safety, eqs), (safety', eqs')) =
-  (stronger (safety, safety'),
-   if null eqs orelse null eqs' then [] else union (op aconv) eqs' eqs);
+(*the note of two entries of one proposition: in the table in its own right where one of the
+  two is, else made by the equations of both*)
+fun join_notes (eqs, eqs') = if null eqs orelse null eqs' then [] else union (op aconv) eqs' eqs;
 
 (*of two entries of one proposition one stays: one without a mask, then one of a user, then the
   lesser theorem; two with masks keep the theorems of both, those of the first one first
-  (append joins the two lists).  Its mark and its note are those of the two joined*)
+  (append joins the two lists).  Its mark is the stronger of the two, its note that of the two
+  joined*)
 fun join_entries_by append (s: stored, s': stored) : stored =
   let
     fun rank ({rules, user, ...}: stored) =
@@ -418,11 +419,9 @@ fun join_entries_by append (s: stored, s': stored) : stored =
       (case (#rules s, #rules s') of
         (Masked alts, Masked alts') => Masked (append (alts, alts'))
       | _ => rules);
-    val (safety, equations) =
-      join_mark_and_note ((#safety s, #equations s), (#safety s', #equations s'));
   in
-    {concept = concept, rules = rules', user = user, safety = safety, pos = pos,
-     equations = equations}
+    {concept = concept, rules = rules', user = user, safety = stronger (#safety s, #safety s'),
+     pos = pos, equations = join_notes (#equations s, #equations s')}
   end;
 
 val join_entries = join_entries_by (op @);
@@ -440,7 +439,7 @@ val merge_entries = join_entries_by (append_masked Thm.eq_thm);
   proposition*)
 type table = stored Termtab.table Symtab.table;
 
-fun entries_of (tab: table) key = the_default Termtab.empty (Symtab.lookup tab key);
+fun entries_of tab key = the_default Termtab.empty (Symtab.lookup tab key);
 
 
 (* registration *)
@@ -455,6 +454,47 @@ type registration =
 
 (*the proposition by which the table tells the entry of a fact from its other entries*)
 fun entry_prop fact = canonical (Thm.prop_of (Form.thm_of fact));
+
+(*the proposition by which a rule is known: as it is stated, whatever the names of its
+  variables*)
+fun rule_prop th = canonical (Thm.prop_of (Conv.fconv_rule Drule.beta_eta_conversion th));
+
+(*What puts an entry into the part of the theory.  Rule: the declaration of a rule, of the user
+  or of the package, known by the proposition that the rule states; it puts the own entries of
+  the rule.  Completion: the completion of an entry, known by the proposition of that entry; it
+  puts the own entries of what the entry is completed to.  Given: what a declaration or a
+  completion gave when it was taken apart, and what the attribute extract_concepts put: every
+  entry reached, whether the theory had it then or not (destruction_entries); no deletion takes
+  that back (2.3 of the entry plan)*)
+datatype source = Rule of term | Completion of term | Given;
+
+fun eq_source (Rule p, Rule q) = p aconv q
+  | eq_source (Completion p, Completion q) = p aconv q
+  | eq_source (Given, Given) = true
+  | eq_source _ = false;
+
+(*a place of the table, a source, and the entry that this source alone puts there*)
+type row = (string * term) * (source * stored);
+
+(*The sources of an entry of a theory, kept beside it.  One: the entry is what that source
+  puts.  Several: two sources or more, each with what it alone puts; the entry is these
+  joined*)
+datatype sources = One of source | Several of (source * stored) list;
+
+fun source_rows (e: stored, One source) = [(source, e)]
+  | source_rows (_, Several rows) = rows;
+
+(*two entries of one proposition with their sources: the entries joined, and the sources of
+  both; what one source has put twice is joined*)
+fun join_with_sources ((e, srcs), (e', srcs')) =
+  (join_entries (e, e'),
+   (case (srcs, srcs') of
+     (One source, One source') =>
+       if eq_source (source, source') then srcs else Several [(source', e'), (source, e)]
+   | _ =>
+       Several
+        (AList.join eq_source (K join_entries)
+          (source_rows (e, srcs), source_rows (e', srcs')))));
 
 (*A concept fact without premises that has come into a context, for the instantiation of the
   schematic variables of a goal (concept_fact.ML): the theorem as it came in, and that of its
@@ -491,35 +531,33 @@ fun left_head rewrite = (case Term.head_of (left_side rewrite) of Const (c, _) =
 local
 
 (*the two parts of the table: nothing outside this block writes them.  The part of the theory
-  has, beside its entries: recorded, the equations of rewrites, by the constants at the heads of
-  their left sides and by their propositions; completed, the propositions of those against
-  which every entry is completed; completed_to, for an entry that was completed, the places of
-  the own entries of its completions, which leave the table with it unless they are in it in
-  their own right: a relation between entries, so it is kept beside them, by the proposition of
-  the entry that was completed, and not in one of them.  In a merge an equation stays completed
-  only where every parent has completed against it; the step at the beginning of a theory makes
-  up for the others.  All are one value: a parent that holds entries then holds these too, so
-  the merge sees where it has not completed against an equation of another parent*)
-val eq_place: (string * term) * (string * term) -> bool = eq_pair (op =) (op aconv);
-
+  has each entry with its sources beside it (join_with_sources): an entry is what its sources
+  put, joined, and is in the table exactly while it has a source.  The search reads the
+  entries; a deletion reads the sources (unregister_theory).  recorded: the equations of
+  rewrites, by the constants at the heads of their left sides and by their propositions;
+  completed: the propositions of those against which every entry is completed.  In a merge the
+  sources of an entry are those of both parents, and an equation stays completed only where
+  every parent has completed against it; the step at the beginning of a theory makes up for
+  the others.  All are one value: a parent that holds entries then holds these too, so the
+  merge sees where it has not completed against an equation of another parent*)
 structure Static = Theory_Data
 (
   type T =
-   {entries: table, recorded: rewrite Termtab.table Symtab.table, completed: Termtab.set,
-    completed_to: (string * term) list Termtab.table};
-  val empty: T =
-    {entries = Symtab.empty, recorded = Symtab.empty, completed = Termtab.empty,
-     completed_to = Termtab.empty};
+   {entries: (stored * sources) Termtab.table Symtab.table,
+    recorded: rewrite Termtab.table Symtab.table, completed: Termtab.set};
+  val empty: T = {entries = Symtab.empty, recorded = Symtab.empty, completed = Termtab.empty};
+  (*an entry that both parents have from one ancestor, unchanged, is one object*)
+  fun merge_entry (e, e') =
+    if pointer_eq (e, e') then raise Termtab.SAME else join_with_sources (e, e');
   fun merge (a: T, b: T) : T =
-    {entries = Symtab.join (K (Termtab.join (K join_entries))) (#entries a, #entries b),
+    {entries = Symtab.join (K (Termtab.join (K merge_entry))) (#entries a, #entries b),
      recorded = Symtab.join (K (Termtab.merge (K true))) (#recorded a, #recorded b),
      completed =
        Termtab.fold (fn (eq, ()) => not (Termtab.defined (#completed b) eq) ? Termtab.delete eq)
-         (#completed a) (#completed a),
-     completed_to =
-       Termtab.join (K (Library.merge eq_place)) (#completed_to a, #completed_to b)};
+         (#completed a) (#completed a)};
 );
 
+(*the entries of a theory, each with its sources*)
 val theory_part = #entries o Static.get;
 
 structure Contextual = Proof_Data
@@ -570,7 +608,7 @@ fun fact_place fact = (key_of (Form.structure_term (Form.conclusion fact)), entr
 fun place ({fact, ...}: registration) = fact_place fact;
 
 (*nothing about an arbitrary structure enters: it would serve every goal*)
-fun insert_by join (key, prop) (e: stored) (tab: table) =
+fun insert_by join (key, prop) e tab =
   if key = schematic_key then tab
   else
     let val es = entries_of tab key in
@@ -583,75 +621,120 @@ val insert = insert_by join_entries;
 
 in
 
-(*What one writing puts for a fact.  own: the entries of the fact itself; given: what it gives
-  when it is taken apart.  For a completion, equations: that of the completion, and those that
-  made the entry that was completed; sources: the propositions of the entries that were
-  completed.  Without equations it is no completion*)
-type writing =
- {equations: term list, sources: term list, own: registration list, given: registration list};
+(*the rows of registrations under one source; equations: the note of each entry, those of the
+  completion that stores it, none for a registration in its own right*)
+fun rows_of source equations (registrations: registration list) : row list =
+  registrations |> map (fn r =>
+    (place r, (source, map_rules Thm.trim_context (entry_of equations r))));
 
-(*the entries of one writing put into a table, each with the note of the writing: where the
-  table has the entry, or the writing gives it twice, the two are joined*)
-fun put_writing ({equations, own, given, ...}: writing) =
-  fold (fn r => insert (place r) (map_rules Thm.trim_context (entry_of equations r)))
-    (own @ given);
+(*the entries of rows put into a table: where the table has the entry, or the rows give it
+  twice, the two are joined*)
+fun put_rows (rows: row list) = fold (fn (place, (_, s)) => insert place s) rows;
 
-(*The only writer of the entries of the theory that adds.  made gets the theory before
-  anything of this registration is in it; what it gives goes in at once, so no entry of a
-  registration can hide the activation of another.  The own entries of a completion are noted
-  at the entries that were completed*)
-fun write_theory (made: theory -> writing list) thy =
-  let
-    val groups = made thy;
-    fun note_at sources (r: registration) =
-      fold (fn source => Termtab.map_default (source, []) (Library.insert eq_place (place r))) sources;
-  in
-    thy |> Static.map (fn {entries, recorded, completed, completed_to} =>
-      {entries = fold put_writing groups entries, recorded = recorded, completed = completed,
-       completed_to =
-         fold (fn {sources, own, ...}: writing => fold (note_at sources) own) groups completed_to})
+(*The only writer of the part of the theory that adds.  made gets the theory before anything
+  of this registration is in it; what it gives goes in at once, so no entry of a registration
+  can hide the activation of another.  Each row goes in as the entry of its one source, joined
+  with the entry that is there and its sources*)
+fun write_theory (made: theory -> row list) thy =
+  let val rows = made thy in
+    thy |> Static.map (fn {entries, recorded, completed} =>
+      {entries =
+         fold (fn (place, (source, s)) => insert_by join_with_sources place (s, One source))
+           rows entries,
+       recorded = recorded, completed = completed})
   end;
+
+(*the entry that the theory has at this key of this proposition*)
+fun theory_entry thy (key, prop) =
+  Option.map #1 (Termtab.lookup (entries_of (theory_part thy) key) prop);
 
 (*whether the theory has an entry at this key of this proposition*)
 fun in_theory thy (key, prop) = Termtab.defined (entries_of (theory_part thy) key) prop;
 
-(*The only one that takes entries away.  Where the theory has the entry of one of main, the
-  entries of main and of rest leave it, each by its proposition, whoever put it, and with them
-  the own entries of their completions, and of the completions of these: a completion is the
-  entry written with the other side of an equation.  A completion that is also in the table in
-  its own right stays: somebody put it, as a rule declared on its own stays where another rule
-  is deleted.  What a removed entry gave when it was taken apart stays.  What is noted at the
-  removed entries goes too; else nothing changes.  It gives whether the theory had one.  A
-  merge with a theory that still has such an entry brings it back*)
-fun unregister_theory {main, rest} thy =
-  let
-    val {entries = tab, completed_to = noted, ...} = Static.get thy;
-    fun delete (key, prop) = Symtab.map_entry key (Termtab.delete_safe prop);
-    fun in_its_own_right (key, prop) =
-      (case Termtab.lookup (entries_of tab key) prop of
-        SOME (s: stored) => null (#equations s)
-      | NONE => false);
-    fun with_completions places [] = places
-      | with_completions places ((place as (_, prop)) :: more) =
-          if member eq_place places place then with_completions places more
-          else
-            with_completions (place :: places)
-              (filter_out in_its_own_right (Termtab.lookup_list noted prop) @ more);
-    val places = with_completions [] (map fact_place (main @ rest));
-  in
-    if exists (in_theory thy o fact_place) main then
-      (true,
-       thy |> Static.map (fn {entries, recorded, completed, completed_to} =>
-         {entries = fold delete places entries, recorded = recorded, completed = completed,
-          completed_to = fold (Termtab.delete_safe o #2) places completed_to}))
-    else (false, thy)
-  end;
-
 (*the entries of a table, each with its key and its proposition*)
-fun table_entries (tab: table) =
+fun table_entries tab =
   Symtab.fold (fn (key, es) => Termtab.fold (fn (prop, s) => cons ((key, prop), s)) es) tab [];
 
-val theory_entries = table_entries o theory_part;
+(*The only one that takes entries away: for the deletion of the rule that states the
+  proposition rule.  The candidates are the entries that the rule put, the entries that the
+  completions of these put, and so on.  They leave the table with their sources.  It gives the
+  rows that sources which stay put at the candidates: the declaration of another rule, what was
+  given, the completion of an entry that is no candidate.  These are to be registered again
+  (delete_rule).  None where no entry has the rule among its sources.  A merge with a theory
+  that still has the rule brings it back*)
+fun unregister_theory rule thy =
+  let
+    val {entries, recorded, completed} = Static.get thy;
+    fun deleted (Rule p) = p aconv rule
+      | deleted _ = false;
+    fun put_by_rule e = exists (deleted o #1) (source_rows e);
+    val own =
+      Symtab.fold (fn (key, under_key) => Termtab.fold (fn (prop, e) =>
+        put_by_rule e ? cons (key, prop)) under_key) entries [];
+  in
+    if null own then NONE
+    else
+      let
+        (*the places of the completions of each entry*)
+        fun completion place (Completion q) = Termtab.cons_list (q, place)
+          | completion _ _ = I;
+        fun completions place e = fold (completion place o #1) (source_rows e);
+        val completed_to =
+          Symtab.fold (fn (key, under_key) => Termtab.fold (fn (prop, e) =>
+            completions (key, prop) e) under_key) entries Termtab.empty;
+        fun reach [] candidates = candidates
+          | reach ((place as (_, prop)) :: more) candidates =
+              if Termtab.defined candidates prop then reach more candidates
+              else
+                reach (Termtab.lookup_list completed_to prop @ more)
+                  (Termtab.update (prop, place) candidates);
+        val candidates = reach own Termtab.empty;
+        fun stays (Completion q) = not (Termtab.defined candidates q)
+          | stays source = not (deleted source);
+        val put_back: row list =
+          Termtab.fold (fn (prop, place as (key, _)) =>
+            (case Termtab.lookup (entries_of entries key) prop of
+              SOME e => append (map (pair place) (filter (stays o #1) (source_rows e)))
+            | NONE => I)) candidates [];
+        fun delete (_, (key, prop)) = Symtab.map_entry key (Termtab.delete_safe prop);
+      in
+        SOME (put_back,
+          Static.put
+           {entries = Termtab.fold delete candidates entries, recorded = recorded,
+            completed = completed} thy)
+      end
+  end;
+
+(*for tests: the sources of the entry of the theory with this proposition*)
+fun entry_sources thy prop =
+  get_first (fn ((_, prop'), e) => if prop aconv prop' then SOME (source_rows e) else NONE)
+    (table_entries (theory_part thy))
+  |> Option.map (fn rows =>
+     {rules = map_filter (fn (Rule p, _) => SOME p | _ => NONE) rows,
+      given = exists (fn (Given, _) => true | _ => false) rows,
+      completions_of = map_filter (fn (Completion q, _) => SOME q | _ => NONE) rows});
+
+(*for tests: every entry with several sources is what they put, joined: its mark, its note,
+  its user flag and the proposition of its theorem*)
+fun sources_agree thy =
+  let
+    fun same (s: stored, s': stored) =
+      #safety s = #safety s' andalso #user s = #user s' andalso
+      eq_set (op aconv) (#equations s, #equations s') andalso
+      Thm.prop_of (first_rule s) aconv Thm.prop_of (first_rule s');
+  in
+    table_entries (theory_part thy) |> forall (fn (_, (s, srcs)) =>
+      (case srcs of
+        One _ => true
+      | Several rows =>
+          (case rev (map #2 rows) of
+            s' :: (more as _ :: _) =>
+              same (s, fold (fn s2 => fn s1 => join_entries (s1, s2)) more s')
+          | _ => false)))
+  end;
+
+(*the entries of a theory, each with its key and its proposition*)
+fun theory_entries thy = map (apsnd #1) (table_entries (theory_part thy));
 
 (*the recorded equations whose left sides have the constant c at their heads, each with its
   proposition*)
@@ -668,20 +751,20 @@ fun pending_rewrites thy =
   end;
 
 fun record_rewrite ({equation, conditioned}: rewrite) =
-  Static.map (fn {entries, recorded, completed, completed_to} =>
+  Static.map (fn {entries, recorded, completed} =>
     let val rewrite = {equation = Thm.trim_context equation, conditioned = conditioned} in
       {entries = entries,
        recorded =
          Symtab.map_default (left_head rewrite, Termtab.empty)
            (Termtab.update (rewrite_prop rewrite, rewrite)) recorded,
-       completed = completed, completed_to = completed_to}
+       completed = completed}
     end);
 
 (*every entry is now completed against these equations*)
 fun completed_against eqs =
-  Static.map (fn {entries, recorded, completed, completed_to} =>
-    {entries = entries, recorded = recorded, completed = fold Termtab.insert_set eqs completed,
-     completed_to = completed_to});
+  Static.map (fn {entries, recorded, completed} =>
+    {entries = entries, recorded = recorded,
+     completed = fold Termtab.insert_set eqs completed});
 
 (*whether the proposition is new to the table.  Nothing is written where the static part has
   the entry with a mark at least as strong: the contextual part stays small.  Where an entry
@@ -692,7 +775,7 @@ fun add_contextual (r: registration) ctxt0 =
     val ctxt = add_context_fact r ctxt0;
     val thy = Proof_Context.theory_of ctxt;
     val (key, prop) = place r;
-    val static = Termtab.lookup (entries_of (theory_part thy) key) prop;
+    val static = theory_entry thy (key, prop);
     val tab = Contextual.get ctxt;
     val covered =
       (case static of
@@ -801,11 +884,17 @@ fun entries_for ctxt goal =
             | NONE => Termtab.delete prop))) es es;
     fun handed_out (s: stored) : entry =
       {concept = #concept s, rule = first_rule s, user = #user s, safety = #safety s, pos = #pos s};
-    val static = theory_part thy and contextual = Contextual.get ctxt;
+    (*the entries of the context, each joined with that of the theory where both have one,
+      and the others of the theory*)
+    val (joined, others) =
+      Termtab.fold (fn (prop, s') => fn (joined, others) =>
+          (case Termtab.lookup others prop of
+            SOME (s, _) => (join_entries (s, s') :: joined, Termtab.delete prop others)
+          | NONE => (s' :: joined, others)))
+        (now (entries_of (Contextual.get ctxt) key)) ([], entries_of (theory_part thy) key);
   in
-    (entries_of static key, now (entries_of contextual key))
-    |> Termtab.join (K join_entries)
-    |> Termtab.dest |> map (map_entry_rule (Thm.transfer' ctxt) o handed_out o #2)
+    Termtab.fold (cons o #1 o #2) others joined
+    |> map (map_entry_rule (Thm.transfer' ctxt) o handed_out)
     |> sort (Thm.thm_ord o apply2 #rule)
   end;
 
@@ -1901,7 +1990,7 @@ fun register_extraction pos th =
 fun delete_extraction pos th =
   on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
     let
-      val prop = canonical (Thm.prop_of (Conv.fconv_rule Drule.beta_eta_conversion th));
+      val prop = rule_prop th;
       val stated =
         Item_Net.content (extraction_rules thy)
         |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
@@ -1947,6 +2036,10 @@ val _ =
 type destruct_work = {safe_intro: bool, notation: bool, masked_entries: bool};
 
 datatype site = In_Context | Internal_Call | Host_Premise | Theory_Level | Activation_List;
+
+(*the sites at the level of a theory: the work is for the table of a theory or for an activation
+  list, not for a proof*)
+fun at_theory_level site = member (op =) [Theory_Level, Activation_List] site;
 
 
 (* activation lists *)
@@ -2322,10 +2415,13 @@ datatype scheduled =
   a theory, fixed for this traversal; a fact on such a variable is put and not activated: where
   the rule is used the variable is schematic, and a proof that has the same theorem makes
   nothing of such a fact.  declaring: the traversal makes an activation list; every item of the
-  lists that it uses is put, and strengthening replaces nothing.  It gives the new context, the
-  entries put, what rules and instances have given of the fact, whether the limit has left work
-  below the fact (4A.4), and the loops that were stopped*)
-fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring} root ctxt0 =
+  lists that it uses is put, and strengthening replaces nothing.  record_met: the traversal is
+  at the level of a theory (at_theory_level); an entry that it reaches is recorded as put also
+  where the table has it already, so that the theory knows all that the fact gives (the sources
+  of an entry, 2.3 of the entry plan); inside a proof such an entry is left out.  It gives the
+  new context, the entries put, what rules and instances have given of the fact, whether the
+  limit has left work below the fact (4A.4), and the loops that were stopped*)
+fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, record_met} root ctxt0 =
   let
     val thy = Proof_Context.theory_of ctxt0;
     fun on_own_variable fact =
@@ -2507,16 +2603,18 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring} root 
              (cons (Continue {pieces = pieces, at = nd, entry = entry})))
       end;
 
-    (*the step of a fact into the table; each entry with whether it is new.  For an activation
-      list every entry is recorded: a fact that went in as a base fact and is then stated is
-      recorded again, as an item.  written: the theorem of the node of the fact*)
+    (*the step of a fact into the table; each entry with whether it is new.  At the level of a
+      theory every entry is recorded, also one that is not new: the table of the theory keeps
+      it as given by this fact too, and for an activation list a fact that went in as a base
+      fact and is then stated is recorded again, as an item.  Nothing is activated below an
+      entry that is not new, here as in a proof.  written: the theorem of the node of the fact*)
     fun put_entries written fact =
       let
         val (results, ctxt) = put_strengthened {keep = declaring} mask written fact (! context)
       in
         context := ctxt;
         results |> List.app (fn (registration, new) =>
-          if new orelse declaring then Unsynchronized.change put (cons registration) else ());
+          if new orelse record_met then Unsynchronized.change put (cons registration) else ());
         map (fn (registration: registration, new) => (#fact registration, new)) results
       end;
 
@@ -3014,7 +3112,8 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
     fun traversal safe =
       traverse
        {limit = limit, safe_intro = safe, mask = mask, recorder = key,
-        own_variables = own_variables, declaring = (site = Activation_List)} th;
+        own_variables = own_variables, declaring = (site = Activation_List),
+        record_met = at_theory_level site} th;
     fun set_status status = map_seen (add_note mask (key, status));
     val nothing = {put = [], products = [], stopped = false, loops = []};
     (*the fact with the loops stopped in a traversal of it*)
@@ -3124,7 +3223,7 @@ fun destruct_facts own_variables (work as {masked_entries, ...}: destruct_work) 
   else
     let
       val outer = Destruction.get ctxt;
-      val apart = member (op =) [Theory_Level, Activation_List] site;
+      val apart = at_theory_level site;
       val start =
         if apart then map_seen (K Termtab.empty)
         else if site = Internal_Call then map_stopped (K [])
@@ -3408,9 +3507,9 @@ fun fact_context ctxt th =
   judgment at a declaration (2.3 of the search plan), which is not written*)
 fun stored_safety th = if Thm.no_prems th then Safe_By_System else Unsafe;
 
-(*What th gives to the table of a theory: everything that it puts when it is taken apart in its
-  fact_context, with its premises on it as a fact of a proof has them.  Left out unless own
-  holds: what th itself puts*)
+(*What th gives to the table of a theory: every entry that it reaches when it is taken apart in
+  its fact_context, each once, also one that the theory has already; with its premises on it
+  as a fact of a proof has them.  Left out unless own holds: what th itself puts*)
 fun destruction_entries {own = with_own} thy th =
   let
     val outer = Proof_Context.init_global thy;
@@ -3424,9 +3523,10 @@ fun destruction_entries {own = with_own} thy th =
     val _ = (warn_loops ctxt NONE loops; warn_stopped ctxt stopped);
   in
     put
-    |> not with_own ?
-        filter_out (fn {fact = f, ...}: registration => member (op aconv) own (entry_prop f))
-    |> map (Form.thm_of o #fact)
+    |> map (fn {fact = f, ...}: registration => (entry_prop f, f))
+    |> distinct (op aconv o apply2 #1)
+    |> not with_own ? filter_out (member (op aconv) own o #1)
+    |> map (Form.thm_of o #2)
     |> Proof_Context.export ctxt' outer
     |> map_filter (Form.of_thm outer o Drule.zero_var_indexes)
     |> map (fn f =>
@@ -3447,11 +3547,12 @@ fun own_entries ctxt ({user, safety, pos}: marks) fact =
       {fact = f, user = user, safety = s, mask = NONE, pos = pos, base = base, written = NONE}:
         registration);
 
-(*a rule in a theory: its own entries, and what it gives when it is taken apart; all computed
-  on the theory that does not have the rule*)
+(*a rule in a theory: its own entries, which the rule puts, and what it gives when it is taken
+  apart; all computed on the theory that does not have the rule*)
 fun rule_entries marks th thy =
   let val ctxt = Proof_Context.init_global thy in
-    own_entries ctxt marks (the (Form.of_thm ctxt th)) @ activation_entries thy th
+    rows_of (Rule (rule_prop th)) [] (own_entries ctxt marks (the (Form.of_thm ctxt th))) @
+    rows_of Given [] (activation_entries thy th)
   end;
 
 
@@ -3583,21 +3684,26 @@ fun entry_completions ctxt rewrites ((_, prop), s: stored) =
   |> map (apfst (fn eq => (eq :: #equations s, prop)));
 
 (*what completions put into the table of the theory, each given with the equations that make
-  it and the proposition of the entry that was completed: it is stored as a rule of the system
-  is, its own entries strengthened, and taken apart with its premises on it; one that several
-  completions give is stored once, from the entries of all of them, with the mark and the
-  equations that the table would give the entries of each joined*)
+  it and the proposition of the entry that was completed.  Each is stored as a rule of the
+  system is: its own entries, strengthened, which the completion of that entry puts with its
+  own mark and equations.  What several completions give alike is taken apart once, with its
+  premises on it; what that gives has the equations that the table would give the entries of
+  all of them joined*)
 fun completion_entries ctxt completions =
-  fold (fn ((eqs, source), (fact, safety)) =>
-      Termtab.map_default (entry_prop fact, ((safety, eqs), ([], fact)))
-        (fn (mark_and_note, (sources, fact')) =>
-          (join_mark_and_note (mark_and_note, (safety, eqs)),
-           (insert (op aconv) source sources, fact'))))
-    completions Termtab.empty
-  |> Termtab.dest |> map (fn (_, ((safety, eqs), (sources, fact))) =>
-    {equations = eqs, sources = sources,
-     own = own_entries ctxt {user = false, safety = safety, pos = Position.none} fact,
-     given = activation_entries (Proof_Context.theory_of ctxt) (Form.thm_of fact)}: writing);
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val own =
+      completions |> maps (fn ((eqs, completed), (fact, safety)) =>
+        rows_of (Completion completed) eqs
+          (own_entries ctxt {user = false, safety = safety, pos = Position.none} fact));
+    val given =
+      fold (fn ((eqs, _), (fact, _)) =>
+          Termtab.map_default (entry_prop fact, (eqs, fact))
+            (apfst (fn eqs' => join_notes (eqs', eqs))))
+        completions Termtab.empty
+      |> Termtab.dest |> maps (fn (_, (eqs, fact)) =>
+        rows_of Given eqs (activation_entries thy (Form.thm_of fact)));
+  in own @ given end;
 
 (*What a pass stores, given the completions that begin it: these, the completions of what
   they store against the other recorded equations, and so on.  So an entry with the left sides
@@ -3616,13 +3722,13 @@ fun pass_entries ctxt seen first =
     fun rounds _ [] = []
       | rounds seen made =
           let
-            val writings = completion_entries ctxt made;
+            val rows = completion_entries ctxt made;
             val stored =
-              table_entries (fold put_writing writings Symtab.empty)
+              table_entries (put_rows rows Symtab.empty)
               |> filter_out (fn (place as (_, prop), _) =>
                   in_theory thy place orelse Termtab.defined seen prop);
           in
-            writings @
+            rows @
             rounds (fold (Termtab.insert_set o #2 o #1) stored seen)
               (maps (entry_completions ctxt (rewrites_at thy)) stored)
           end;
@@ -3669,19 +3775,34 @@ val _ =
     | rewrites => SOME (complete_theory rewrites thy))));
 
 (*Every registration in a theory: what it puts is completed against the recorded equations, in
-  the same writing.  What is registered is in the table in its own right, so it is completed
-  against every recorded equation, also where the theory has the entry from a completion*)
-fun register_theory (made: theory -> registration list) =
+  the same writing.  The entries are completed as the rows give them, joined.  One that is new
+  to the theory: against the recorded equations that its note does not have, so one in the
+  table in its own right against every one, and one that a deletion registers again against
+  those that did not make it.  One that the theory has is completed there already, against the
+  equations outside its note: it is completed, as the theory will have it, only against the
+  equations that its note in the theory has and the joined note has not, none where that note
+  is empty; but where the registration gives it a stronger mark, as a new one, so that its
+  completions get that mark*)
+fun register_theory (made: theory -> row list) =
   write_theory (fn thy =>
     let
       val ctxt = Proof_Context.init_global thy;
-      val registered: writing = {equations = [], sources = [], own = made thy, given = []};
-      val entries = table_entries (put_writing registered Symtab.empty);
-      val new = filter_out (in_theory thy) (map #1 entries);
+      val registered = made thy;
+      val entries =
+        table_entries (put_rows registered Symtab.empty)
+        |> map (fn entry as (place, _) => (entry, theory_entry thy place));
+      val new = map_filter (fn (((_, prop), _), NONE) => SOME prop | _ => NONE) entries;
+      fun completions_of (entry, NONE) = entry_completions ctxt (rewrites_at thy) entry
+        | completions_of (entry as (place, s: stored), SOME (s0: stored)) =
+            if stronger (#safety s0, #safety s) <> #safety s0 then
+              entry_completions ctxt (rewrites_at thy) entry
+            else if null (#equations s0) then []
+            else
+              entry_completions ctxt
+                (filter (member (op aconv) (#equations s0) o #1) o rewrites_at thy)
+                (place, join_entries (s0, s));
     in
-      registered ::
-      pass_entries ctxt (Termtab.make_set (map #2 new))
-        (maps (entry_completions ctxt (rewrites_at thy)) entries)
+      registered @ pass_entries ctxt (Termtab.make_set new) (maps completions_of entries)
     end);
 
 
@@ -3701,9 +3822,10 @@ fun add_system_entries rules =
 fun add_instance_entries {rule, theorem} =
   register_theory (fn thy =>
     let val ctxt = Proof_Context.init_global thy in
-      own_entries ctxt {user = false, safety = Safe_By_System, pos = Position.none}
-        (the (Form.of_thm ctxt rule)) @
-      activation_entries thy theorem
+      rows_of (Rule (rule_prop rule)) []
+        (own_entries ctxt {user = false, safety = Safe_By_System, pos = Position.none}
+          (the (Form.of_thm ctxt rule))) @
+      rows_of Given [] (activation_entries thy theorem)
     end);
 
 (*What the declaration of a concept C registers on views (5 of the plan of the reasoner): the rules
@@ -3800,29 +3922,25 @@ fun register_rule {safe} pos th context =
     end;
 
 (*The deletion, in the theory alone (on_theory): the entries of a context would need a set of
-  deleted propositions that every lookup reads.  th counts as declared where the part of the
-  theory has its entry: that of its form today, or that of what strengthening puts first for it
-  now, which is that form or the companion that replaces it.  (Both are asked for: a rule that
-  was declared before the facts of its instance were there is in the table in its form, not as
-  the companion.  A rule whose form an equation of the selector Simpset has changed since its
-  declaration is not found.)  Then these and the other entries that strengthening makes of th
-  leave the part of the theory, as the rules that the simplifier makes of a theorem leave the
-  simpset by "simp del"; else nothing changes.  What th gave when it was taken apart stays (2.3
-  of the entry plan)*)
+  deleted propositions that every lookup reads.  The rule is known by the proposition that th
+  states, as the declaration of it is, by the user or by the package; th counts as declared
+  where an entry of the theory has that rule among its sources.  Then the candidates leave the
+  part of the theory (unregister_theory), and what the sources that stay put there is
+  registered again, and so completed again as every registration is.  So an entry stays while
+  something that stays puts it (the declaration of a rule, what an activation gave, the
+  completion of an entry that stays), and it is then what those put, joined, except where the
+  entry plan lists otherwise.  What th gave when it was taken apart stays (2.3 of the entry
+  plan).  That registration speaks as every registration does: where the limit stops what a
+  completion gives when it is taken apart, it says so at the deletion*)
 fun delete_rule pos th =
   on_theory {kind = "concept_intro", deleted = true} pos (fn thy =>
     let
-      val ctxt = Proof_Context.init_global thy;
+      val prop = rule_prop th;
       val (found, thy') =
-        (case Form.of_thm ctxt th of
-          SOME fact =>
-            let val entries = map #fact (strengthened ctxt (fact, Unsafe)) in
-              unregister_theory {main = [fact, hd entries], rest = tl entries} thy
-            end
+        (case unregister_theory prop thy of
+          SOME (put_back, thy') => (true, register_theory (K put_back) thy')
         | NONE => (false, thy));
-    in
-      note_deletion "concept_intro" pos (canonical (Thm.prop_of th), th) {found = found} thy'
-    end);
+    in note_deletion "concept_intro" pos (prop, th) {found = found} thy' end);
 
 (*the attribute is defined on its whole source, which has the position of its name; Attrib.setup
   hands over the arguments alone.  "add" and "del" as the attribute iff of HOL has them*)
@@ -3943,7 +4061,9 @@ val _ = Theory.setup (Context.theory_map (Proof_Context.Indexed_Facts.add 0 take
 fun extract_declaration th context =
   (case context of
     Context.Theory thy =>
-      Context.Theory (register_theory (fn thy' => destruction_entries {own = true} thy' th) thy)
+      Context.Theory
+        (register_theory (fn thy' => rows_of Given [] (destruction_entries {own = true} thy' th))
+          thy)
   | Context.Proof ctxt =>
       if on_level context then context
       else
