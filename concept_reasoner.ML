@@ -31,6 +31,8 @@ sig
   (*the term is the goal's own proposition, a concept fact in beta-eta normal form: as it was
     written, or its form*)
   val entries_for: Proof.context -> term -> entry list
+  (*the term is a structure term*)
+  val entries_without_premises: Proof.context -> term -> entry list
   type matched = {premises: term list, rule: thm lazy, concept_distance: int lazy}
   type context_fact = {written: thm, form: thm}
   val context_facts: Proof.context -> string -> context_fact list
@@ -38,6 +40,7 @@ sig
   val fresh_index: int -> int
   val instantiate_matched: Proof.context -> typ TVars.table * term Vars.table -> matched ->
     matched
+  val discharge_prems: (term -> thm option) -> thm -> thm
   type equation = thm lazy
   datatype derivation =
     Goal of {goal: term, solutions: solution list}
@@ -866,25 +869,25 @@ fun context_facts ctxt C =
           {written = Thm.transfer' ctxt written, form = Thm.transfer' ctxt form}))
   end;
 
-(*those under the key of the goal; an entry that premises of the simplifier gave has the first of
-  their theorems that holds now, and is left out where none does; an entry of each part for one
-  proposition joined into one; in the order of their theorems*)
-fun entries_for ctxt goal =
+(*those under key whose propositions select accepts; an entry that premises of the simplifier
+  gave has the first of their theorems that holds now, and is left out where none does; an entry
+  of each part for one proposition joined into one; in no order*)
+fun entries_at ctxt select key =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val (_, _, t) = the (dest_fact thy goal);
-    val key = key_of t;
     fun now (es: stored Termtab.table) =
       Termtab.fold (fn (prop, s: stored) =>
-        (case #rules s of
-          Unmasked _ => I
-        | Masked alts =>
-            (case find_first (fn (_, mask) => mask ctxt) alts of
-              SOME alt =>
-                Termtab.update (prop,
-                  {concept = #concept s, rules = Masked [alt], user = #user s,
-                   safety = #safety s, pos = #pos s, equations = #equations s})
-            | NONE => Termtab.delete prop))) es es;
+        if not (select prop) then Termtab.delete prop
+        else
+          (case #rules s of
+            Unmasked _ => I
+          | Masked alts =>
+              (case find_first (fn (_, mask) => mask ctxt) alts of
+                SOME alt =>
+                  Termtab.update (prop,
+                    {concept = #concept s, rules = Masked [alt], user = #user s,
+                     safety = #safety s, pos = #pos s, equations = #equations s})
+              | NONE => Termtab.delete prop))) es es;
     fun handed_out (s: stored) : entry =
       {concept = #concept s, rule = first_rule s, user = #user s, safety = #safety s, pos = #pos s};
     (*the entries of the context, each joined with that of the theory where both have one,
@@ -896,10 +899,18 @@ fun entries_for ctxt goal =
           | NONE => (s' :: joined, others)))
         (now (entries_of (Contextual.get ctxt) key)) ([], entries_of (theory_part thy) key);
   in
-    Termtab.fold (cons o #1 o #2) others joined
+    Termtab.fold (fn (prop, (s, _)) => select prop ? cons s) others joined
     |> map (map_entry_rule (Thm.transfer' ctxt) o handed_out)
-    |> sort (Thm.thm_ord o apply2 #rule)
   end;
+
+(*those under the key of the goal, in the order of their theorems*)
+fun entries_for ctxt goal =
+  let val (_, _, t) = the (dest_fact (Proof_Context.theory_of ctxt) goal) in
+    entries_at ctxt (K true) (key_of t) |> sort (Thm.thm_ord o apply2 #rule)
+  end;
+
+(*those without premises under the key of the structure term t, in no order*)
+fun entries_without_premises ctxt t = entries_at ctxt Logic.no_prems (key_of t);
 
 end;
 

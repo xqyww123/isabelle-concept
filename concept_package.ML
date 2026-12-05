@@ -37,8 +37,12 @@ sig
     (string * term * step list) list
   val by_steps: theory -> step list -> thm -> thm
   val concepts_given: theory -> string -> string list
+  val below_views: theory -> term -> term list
+  val steps_along_parent_edges: (string -> string list) -> theory -> string * term -> term ->
+    (string * step list) list
   val given_along_parent_edges: (string -> string list) -> theory -> string * term -> term ->
     string list
+  val steps_in_search: theory -> string * term -> term -> (string * step list) list
   val given_in_search: theory -> string * term -> term -> string list
   val atomize: Proof.context -> binding -> term -> term * thm
   val holds: string -> term -> term
@@ -459,22 +463,28 @@ fun concepts_given thy name =
         |> fold (add o #1) (under_views thy C);
   in rev (add name []) end;
 
+(*u and the terms below the views at its head, u first*)
+fun below_views thy u =
+  u :: (case Concept_Type.dest_view thy u of SOME w => below_views thy w | NONE => []);
+
 (*the concepts that the concept fact C t gives of the term u along parent edges, u being t under
-  views.  rows: as in walk*)
-fun given_along_parent_edges rows thy (C, t) u =
-  let
-    fun under w = w :: (case Concept_Type.dest_view thy w of SOME s => under s | NONE => []);
-    val on_the_way = member (op aconv) (under u);
-  in
+  views, each with the fewest steps that lead to it.  rows: as in walk*)
+fun steps_along_parent_edges rows thy (C, t) u =
+  let val on_the_way = member (op aconv) (below_views thy u) in
     if on_the_way t then
       walk rows on_the_way thy (C, t)
-      |> map_filter (fn (D, t', _) => if t' aconv u then SOME D else NONE)
+      |> map_filter (fn (D, t', steps) => if t' aconv u then SOME (D, steps) else NONE)
     else []
   end;
 
-(*the same as the search reads it, for the concept distance of a rule and for the distance kept
-  at a premise (5.2 and 5.3 of the search plan): by the entailments of the definitions*)
-fun given_in_search thy = given_along_parent_edges (map #1 o ancestors thy) thy;
+(*the same without the steps*)
+fun given_along_parent_edges rows thy fact u = map #1 (steps_along_parent_edges rows thy fact u);
+
+(*the same as the search reads it, for the concept distance of a rule, for the distance kept at
+  a premise (5.2 and 5.3 of the search plan) and for a premise that a fact in hand gives (5 of
+  the item-rules plan): by the entailments of the definitions*)
+fun steps_in_search thy = steps_along_parent_edges (map #1 o ancestors thy) thy;
+fun given_in_search thy fact u = map #1 (steps_in_search thy fact u);
 
 (*a concept with a type of its own has the rule C.equality*)
 fun owns_type thy name = #owner (Concept_Type.the_info thy name) = name;

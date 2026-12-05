@@ -1687,6 +1687,52 @@ type valued = {values: typ TVars.table * term Vars.table, closed: term list -> c
   bound, where it did*)
 type set_values = {solutions: valued list, stopped: cond -> cond};
 
+(*The discharge at the match (5 of the item-rules plan), made once for a search.  A premise of a
+  matched rule that is a concept fact C' t' without a variable is discharged where a fact in
+  hand gives it along parent edges as the search reads them: an entry without premises of the
+  table of the search at t' or at a term below the views at its head, matched on its own concept
+  there.  Such a premise is a goal that a step without a condition closes at effective distance
+  0, so it is no goal.  The search tries this on almost every rule and mostly finds nothing:
+  match_rule runs where it says nothing of the facts that do not apply*)
+fun discharging ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val quiet = Config.put Concept_Type.trace false ctxt;
+    fun in_hand prem =
+      (case Intro.dest_fact thy prem of
+        SOME (C', _, t') =>
+          if no_variables (variables_of [prem]) then
+            Concept_Package.below_views thy t' |> get_first (fn w =>
+              Intro.entries_without_premises quiet w |> get_first (fn entry =>
+                let val (X, c, _) = the (Intro.dest_fact thy (Thm.concl_of (#rule entry))) in
+                  Intro.match_rule quiet (HOLogic.mk_Trueprop (Concept_Type.holds c w)) entry
+                  |> Option.mapPartial (fn {rule, ...}: Intro.matched =>
+                    Concept_Package.steps_in_search thy (X, w) t'
+                    |> find_first (fn (D, _) => D = C')
+                    |> Option.map (fn (_, path) =>
+                      Lazy.map
+                        (Conv.fconv_rule Drule.beta_eta_conversion o
+                          Concept_Package.by_steps thy path) rule))
+                end))
+          else NONE
+      | NONE => NONE);
+  in
+    fn matched as {premises, rule, concept_distance}: Intro.matched =>
+      (case map_filter (fn prem => Option.map (pair prem) (in_hand prem)) premises of
+        [] => matched
+      | given =>
+          {premises = filter_out (AList.defined (op aconv) given) premises,
+           rule =
+            Lazy.map
+              (Intro.discharge_prems (Option.map Lazy.force o AList.lookup (op aconv) given))
+              rule,
+           concept_distance = concept_distance})
+  end;
+
+(*a step that closes its goal at once: no goal, and every condition closed*)
+fun closes_at_once ({premises, ...}: ('g, 'r, cond) Kernel.step) =
+  forall (fn Kernel.Subgoal _ => false | Kernel.Condition c => holds c) premises;
+
 (*The steps on a goal that has been told.  Proved by another search of the call: the one step
   that takes that theorem.  Tried through its form only: the one step from the goal of its
   form.  Else the rules on the goal as it is written, of the concept C on the structure t, and
@@ -1713,8 +1759,13 @@ type set_values = {solutions: valued list, stopped: cond -> cond};
   a step leaves is a part of what the step without values leaves.
 
   Of a goal that must be solved without conditions, a step that leaves a condition is dropped,
-  and every goal that comes from it must be solved without conditions too*)
-fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal) =
+  and every goal that comes from it must be solved without conditions too.
+
+  discharged takes the premises that facts in hand give off a matched rule (discharging).  A
+  step that closes the goal at once comes before the others: whether a goal of a sibling is
+  told before it then does not rest on the order of the entries*)
+fun steps {close, values, made, discharged} ctxt names situation
+    (goal as {prop, ...}: goal) =
   (case told_of goal of
     {source = Taken th, ...} => [{rule = Theorem th, premises = [], leap = 0}]
   | {source = Formed {form, from_form, ...}, around} =>
@@ -1760,8 +1811,9 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
                     in Kernel.Condition c :: make prems (trying andalso holds c) end;
           in make (map_index I prems) true end;
 
-        fun rule_steps (entry: Intro.entry, matched: Intro.matched) =
+        fun rule_steps (entry: Intro.entry, matched0: Intro.matched) =
           let
+            val matched = discharged matched0;
             (*the way of the goals and the searches that a step of the rule starts*)
             val way = entry :: #way goal;
             fun step matched' closed stopped at_value : (goal, rule, cond) Kernel.step =
@@ -1852,8 +1904,11 @@ fun steps {close, values, made} ctxt names situation (goal as {prop, ...}: goal)
         (case from_form of
           SOME {only = true, ...} => through_form
         | _ =>
-            (map_filter (match ctxt prop) (Intro.entries_for ctxt prop)
-              |> maps rule_steps |> filter taken) @ through_form)
+            let
+              val (at_once, others) =
+                map_filter (match ctxt prop) (Intro.entries_for ctxt prop)
+                |> maps rule_steps |> filter taken |> List.partition closes_at_once;
+            in at_once @ others @ through_form end)
       end);
 
 
@@ -2828,7 +2883,8 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                   closed situation way w cond NONE,
                 values = if instantiate then SOME values else NONE,
                 (*a step with values counts as one goal of the call, as a goal told does*)
-                made = fn way => fn n => (counted := way; Goal_Count.charge n ctxt)}
+                made = fn way => fn n => (counted := way; Goal_Count.charge n ctxt),
+                discharged = discharging ctxt}
                ctxt names,
             solved = solved, simplify = read, as_written = I,
             (*the wrapper of a goal with its hypotheses as they are shown*)

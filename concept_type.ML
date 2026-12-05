@@ -64,6 +64,7 @@ sig
   val assume_implications: term list -> Proof.context -> Proof.context
   val add_implication: string -> thm -> theory -> theory
   val holds: string -> term -> term
+  val app: theory -> term -> term -> term
   val making_form: Proof.context -> bool
   val replaced_simpset: Proof.context -> simpset option
   val contextual_simpset: Proof.context -> simpset
