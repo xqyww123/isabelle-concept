@@ -3311,7 +3311,9 @@ datatype wheres =
   providing it, on the parameters of the instance.
   The clause others = t gives the leaves that nothing else gives; where it gave one and the
   instance has no other source on its major chain, the nearest node all of whose leaves are
-  stored as they are read of t has the part of t there as its source.  Named clauses give
+  stored as they are read of t has the part of t there as its source; a view with a qualifier
+  that no source covers, of which it gave a leaf, has its part of t as its source where all
+  its leaves are stored as they are read of that part.  Named clauses give
   every leaf; outside a family the term of the first is the source of the whole instance.
   Without define, which the caller passes only when a member of the family provides the node
   of D itself and no super is given, no constant is made: the given values are checked against
@@ -3519,11 +3521,10 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       (case maps complaint (0 upto length leaves_D - 1) of
         [] => ()
       | complaints => error (cat_lines complaints));
-    (*the equations of the values that are the same as the ones stored, but not as they stand*)
-    val agreed =
-      comparisons |> map_filter (fn (_, (_, Agree th)) =>
-          if Thm.is_reflexive th then NONE else SOME th
-        | _ => NONE);
+    (*the equation of a value that is the same as the one stored, but not as it stands*)
+    fun agreed_equation (Agree th) = if Thm.is_reflexive th then NONE else SOME th
+      | agreed_equation _ = NONE;
+    val agreed = map_filter (agreed_equation o #2 o #2) comparisons;
     val missing = filter_out (is_some o stored_term o #1) (map_index I leaves_D);
     val _ = null missing orelse
       let
@@ -3538,10 +3539,15 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       end;
     val values = map_index (the o stored_term o #1) leaves_D;
     fun views_to_node Q = map dest_Const_name (the (views_to thy (value_type thy p_D) Q));
+    (*where all the values compared agree: the equations of those that are the same, but not
+      as they stand*)
+    fun all_agree results =
+      if forall (fn Agree _ => true | _ => false) results then
+        SOME (map_filter agreed_equation results)
+      else NONE;
     (*others = t that gave a leaf, on an instance without another source on its major chain:
       the nearest node of D all of whose leaves are stored as they are read of t has the part
-      of t there as its source; with the equations of the values that are the same, but not
-      as they stand*)
+      of t there as its source*)
     val recognised =
       (case others_term of
         SOME (t, _) =>
@@ -3551,18 +3557,10 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
               (case under_views_to thy Q t of
                 NONE => NONE
               | SOME t_Q =>
-                  let
-                    val results =
-                      map_index (fn (j, _) =>
-                        compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q))
-                        (flat_leaves thy p_Q);
-                  in
-                    if forall (fn Agree _ => true | _ => false) results then
-                      SOME (views_to_node Q, t_Q,
-                        map_filter (fn Agree th => if Thm.is_reflexive th then NONE else SOME th
-                          | _ => NONE) results)
-                    else NONE
-                  end))
+                  map_index (fn (j, _) =>
+                    compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q))
+                    (flat_leaves thy p_Q)
+                  |> all_agree |> Option.map (fn ths => (views_to_node Q, t_Q, ths))))
       | NONE => NONE);
     val agreed = agreed @ (case recognised of SOME (_, _, ths) => ths | NONE => []);
     (*the nodes with a source, by the constants of the views to the node, each with its term
@@ -3581,6 +3579,40 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         | _ => NONE)) @
       (case recognised of SOME (views, t, _) => [(views, t, Clause)] | NONE => [])
       |> distinct (fn ((views, _, _), (views', _, _)) => views = views');
+    (*others = t that gave a leaf of a view with a qualifier, also beside a source of the major
+      chain: where no source covers the view (one whose path is not empty and leads to it, a
+      clause that gives it as a whole among them), its header fixes none of its leaves to a
+      value, and every leaf of it is stored as it is read of C.q t, C declaring the view, C.q t
+      is its source, as if q = "C.q t" were written.  Views inside views are not reached*)
+    val recognised_views =
+      (case others_term of
+        NONE => []
+      | SOME (t, _) =>
+          children thy p_D |> map_filter
+            (fn (_, (View_Child {views, parent, slots}, (c, C))) =>
+                let
+                  (*the leaves of D in the slots of the view's parent; used only where every
+                    slot holds one, so that a position here is the index of a slot*)
+                  val leaves = map_filter (fn Leaf j => SOME j | Given _ => NONE) slots;
+                  val covered =
+                    sourced |> exists (fn (views', _, _) =>
+                      not (null views') andalso is_prefix (op =) views' views);
+                in
+                  if length leaves < length slots orelse covered orelse
+                    not (exists (AList.defined (op =) others_given) leaves)
+                  then NONE
+                  else
+                    under_views_to thy (#owner (the_entry thy C)) t
+                    |> Option.mapPartial (fn t_C =>
+                      let val K = apply_views thy [c] t_C in
+                        map_index (fn (r, j) =>
+                          compare_values ctxt (nth values j) (read_leaf thy parent r K)) leaves
+                        |> all_agree |> Option.map (pair (views, K, Clause))
+                      end)
+                end
+              | _ => NONE));
+    val agreed = agreed @ maps #2 recognised_views;
+    val sourced = sourced @ map #1 recognised_views;
     (*the path of the node that the chosen clause on super gives*)
     val super_views =
       super |> Option.mapPartial (fn i =>
