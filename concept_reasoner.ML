@@ -83,6 +83,8 @@ sig
     theory
   val add_rewrite_equations: {conditioned: bool, equations: thm list} -> Context.generic ->
     Context.generic
+  structure Intro_Rule_Changed: HOOKS
+    where type arg = Position.T * {rule: thm, safe: bool, delete: bool} and type state = theory
   val has_work: theory -> term -> bool  (*for tests*)
   val premises_given: theory -> thm -> bool  (*for tests*)
   val entry_note: theory -> term -> term list option  (*for tests*)
@@ -657,17 +659,20 @@ fun table_entries tab =
   completions of these put, and so on.  They leave the table with their sources.  It gives the
   rows that sources which stay put at the candidates: the declaration of another rule, what was
   given, the completion of an entry that is no candidate.  These are to be registered again
-  (delete_rule).  None where no entry has the rule among its sources.  A merge with a theory
-  that still has the rule brings it back*)
+  (delete_rule).  by_user: whether a user declared the rule.  None where no entry has the rule
+  among its sources.  A merge with a theory that still has the rule brings it back*)
 fun unregister_theory rule thy =
   let
     val {entries, recorded, completed} = Static.get thy;
     fun deleted (Rule p) = p aconv rule
       | deleted _ = false;
-    fun put_by_rule e = exists (deleted o #1) (source_rows e);
+    (*the entries that the rule put, each with what the rule put there*)
     val own =
       Symtab.fold (fn (key, under_key) => Termtab.fold (fn (prop, e) =>
-        put_by_rule e ? cons (key, prop)) under_key) entries [];
+        (case AList.lookup eq_source (source_rows e) (Rule rule) of
+          SOME s => cons ((key, prop), s)
+        | NONE => I)) under_key) entries [];
+    val by_user = exists (#user o #2) own;
   in
     if null own then NONE
     else
@@ -685,7 +690,7 @@ fun unregister_theory rule thy =
               else
                 reach (Termtab.lookup_list completed_to prop @ more)
                   (Termtab.update (prop, place) candidates);
-        val candidates = reach own Termtab.empty;
+        val candidates = reach (map #1 own) Termtab.empty;
         fun stays (Completion q) = not (Termtab.defined candidates q)
           | stays source = not (deleted source);
         val put_back: row list =
@@ -695,7 +700,7 @@ fun unregister_theory rule thy =
             | NONE => I)) candidates [];
         fun delete (_, (key, prop)) = Symtab.map_entry key (Termtab.delete_safe prop);
       in
-        SOME (put_back,
+        SOME ({put_back = put_back, by_user = by_user},
           Static.put
            {entries = Termtab.fold delete candidates entries, recorded = recorded,
             completed = completed} thy)
@@ -4188,6 +4193,18 @@ structure Taken_Out = Proof_Data
   fun init _ = [];
 );
 
+(*What a user's concept_intro rule changes in a theory, for the imports of concepts (2.2 of the
+  entry plan): each function gets where the attribute stands, the rule, whether it is written
+  with "!", and whether it is deleted.  It runs after the declaration of the rule in a theory,
+  and after its deletion where a user had declared it; not in a proof, nor for the entries of
+  the system and of instances.  Where the package stores a fact of a target,
+  Concept_Package.storing_target_facts holds*)
+structure Intro_Rule_Changed =
+  Hooks(type arg = Position.T * {rule: thm, safe: bool, delete: bool} type state = theory);
+
+fun intro_rule_changed pos change thy =
+  Intro_Rule_Changed.invoke (Context.Theory thy) (pos, change) thy;
+
 (*pos: where the attribute stands.  In a proof, and on an assumption of a statement, the
   attribute runs before the function on the indexed facts: it takes the rule in itself, and
   then puts the entries of the rule with the marks of the declaration.  Put first, they would
@@ -4201,7 +4218,10 @@ fun register_rule {safe} pos th context =
       val marks = {user = true, safety = if safe then Safe_By_User else Unsafe, pos = pos};
     in
       (case context of
-        Context.Theory thy => Context.Theory (register_theory (rule_entries marks th) thy)
+        Context.Theory thy =>
+          Context.Theory
+            (thy |> register_theory (rule_entries marks th)
+              |> intro_rule_changed pos {rule = th, safe = safe, delete = false})
       | Context.Proof ctxt =>
           let
             val ctxt' =
@@ -4228,7 +4248,10 @@ fun delete_rule pos th =
       val prop = rule_prop th;
       val (found, thy') =
         (case unregister_theory prop thy of
-          SOME (put_back, thy') => (true, register_theory (K put_back) thy')
+          SOME ({put_back, by_user}, thy') =>
+            (true,
+             thy' |> register_theory (K put_back)
+             |> by_user ? intro_rule_changed pos {rule = th, safe = false, delete = true})
         | NONE => (false, thy));
     in note_deletion "concept_intro" pos (prop, th) {found = found} thy' end);
 
