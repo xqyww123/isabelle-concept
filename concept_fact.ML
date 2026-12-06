@@ -323,9 +323,11 @@ fun instantiation_line goal items =
   (3.4 to 3.6 of the design of goal instantiation).  A state comes from a concept fact without
   premises of a source, or from what such a fact gives along parent edges and views, by
   resolution: no search runs.  The sources, in this order: the premises of the subgoal, from the
-  first; the premises of the simplifier, in their order; the concept facts of the context of the
-  subgoal, newest first.  Within a source the facts given by fewer rules come first, and a fact
-  as it came in comes before its form.  For each of them the goal is tried as it is written, and
+  first; the premises of the simplifier, in their order; the stated concept facts of the context
+  of the subgoal (those that came into assumption destruction, their parts and the forms of
+  either), newest first; the other concept facts of that context, which assumption destruction
+  gave, newest first.  Within a source the facts given by fewer rules come first, and a fact as
+  it came in comes before its form.  For each of them the goal is tried as it is written, and
   then through its form where the two differ; the form of the goal is made once, when the first
   of them has no more states for the goal as written.  Only a fact that could unify with the
   goal is carried along its rules.  A source is read only when the states of those before it are
@@ -343,7 +345,8 @@ fun instantiations ctxt i st
     val (C, _, t) = the (Intro.dest_fact thy goal);
     val sources =
       [fn () => prems, fn () => Simplifier.prems_of ctxt,
-       fn () => Intro.context_facts ctxt' C]
+       fn () => Intro.context_facts {stated = true} ctxt' C,
+       fn () => Intro.context_facts {stated = false} ctxt' C]
       |> map (fn source => Lazy.lazy (candidates thy C o source));
     val facts = Seq.of_list sources |> Seq.maps (Seq.of_list o Lazy.force);
     (*carried through the compositions for the trace alone*)
