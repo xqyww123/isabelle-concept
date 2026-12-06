@@ -1705,7 +1705,7 @@ fun discharging ctxt =
             Concept_Package.below_views thy t' |> get_first (fn w =>
               Intro.entries_without_premises quiet w |> get_first (fn entry =>
                 let val (X, c, _) = the (Intro.dest_fact thy (Thm.concl_of (#rule entry))) in
-                  Intro.match_rule quiet (HOLogic.mk_Trueprop (Concept_Type.holds c w)) entry
+                  Intro.match_rule quiet (HOLogic.mk_Trueprop (Concept_Package.holds c w)) entry
                   |> Option.mapPartial (fn {rule, ...}: Intro.matched =>
                     Concept_Package.steps_in_search thy (X, w) t'
                     |> find_first (fn (D, _) => D = C')

@@ -27,13 +27,13 @@ sig
   type concept =
    {name: string, def: thm, components: component list, construction: thm,
     header_assumes: Attrib.fact list, header_rules: thm list}
-  type entailment = {distance: int, entailment: thm, path: Thm_Name.T list option}
+  type entailment = {distance: int, entailment: thm}
   val get_concept: theory -> string -> concept option
   val the_concept: theory -> string -> concept
   val header_assumes: theory -> string -> Attrib.fact list
   val header_rules: theory -> string -> thm list
   val entailment: theory -> string -> string -> entailment option
-  val ancestors: theory -> string -> (string * entailment) list
+  val ancestor_names: theory -> string -> string list
   val view_rules: theory -> string -> {rule: thm, concept: string, views: string list} list
   val presupposed: theory -> term -> (string * term) list
   val parent_edges: theory -> string -> (string * string list) list
@@ -43,8 +43,6 @@ sig
   val by_steps: theory -> step list -> thm -> thm
   val concepts_given: theory -> string -> string list
   val below_views: theory -> term -> term list
-  val steps_along_parent_edges: (string -> string list) -> theory -> string * term -> term ->
-    (string * step list) list
   val given_along_parent_edges: (string -> string list) -> theory -> string * term -> term ->
     string list
   val steps_in_search: theory -> string * term -> term -> (string * step list) list
@@ -83,6 +81,10 @@ sig
     chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}}
   val target: block -> Named_Target.other_target
   val check_constant: string -> binding -> Proof.context -> unit
+  val strict_mode: bool Config.T
+  val check_fact_name: string -> binding -> Proof.context -> unit
+  val check_instance_name: binding -> Proof.context -> unit
+  val check_family_name: binding -> Proof.context -> unit
   val block_of: Proof.context -> string option
   val pretty_constant: theory -> string -> Pretty.T
   val pretty_constants: theory -> header -> Pretty.T
@@ -98,23 +100,22 @@ struct
 (*a where clause: the segments of its path, and its right-hand side*)
 type clause = (string * Position.T) list * string;
 
-(*what follows = in a header: the major parent, a type; then named items, each a field or a
-  parent with a qualifier, which only its type tells apart; then the assumptions*)
+(*what follows = in a header: the major parent, a type, if any; then named items, each a field
+  or a parent with a qualifier, which only its type tells apart; then the assumptions*)
 type item =
  {name: binding, typ: string, mixfix: mixfix, where_: (Position.T * clause list) option};
 type header =
  {args: (string * string option) list, name: binding, major: string option, items: item list,
   assumes: (Attrib.binding * (string * string list) list) list};
 
-(*the approved text of a command, at the token that does not fit: the lines of its correct use
-  after the first*)
+(*the approved text of a command, at a position: the lines of its correct use after the first*)
 fun bad_syntax command example pos =
   cat_lines
     (("Bad syntax" ^ Position.here pos ^ ". The correct syntax of " ^ command ^ " is:") ::
       example);
 
-(*a parser that fails, once its first token is taken, with a text at the token that does not
-  fit*)
+(*a parser whose failure is final, with a text at the first token that it was given: that of
+  the smallest construct that cannot be read, or the token after the end of what can*)
 fun cut_with text parser =
   Scan.!! (fn (toks: Token.T list, _) => fn () =>
     text (case toks of tok :: _ => Token.pos_of tok | [] => Position.none)) parser;
@@ -185,30 +186,30 @@ fun declare_type ({args, name = b, major, items, ...}: header) thy =
     val ctxt0 = Proof_Context.init_global thy;
     val args' = map (apsnd (Typedecl.read_constraint ctxt0)) args;
     val ctxt = fold (Variable.declare_typ o TFree) args' ctxt0;
-    val read = Proof_Context.read_typ_abbrev ctxt;
     val expand = Proof_Context.cert_typ ctxt;
+    (*read together, as record reads its fields: a sort written in one type holds in all*)
+    val (major_T, item_Ts) =
+      Syntax.read_typs (Type.set_mode Type.mode_abbrev ctxt) (the_list major @ map #typ items)
+      |> chop (length (the_list major));
     val parent =
-      major |> Option.map (fn s =>
-        let val T = read s in
+      (case major_T of
+        [T] =>
           (case dest_written thy T of
-            SOME (Ts, c) => (map expand Ts, c)
+            SOME (Ts, c) => SOME (map expand Ts, c)
           | NONE =>
               error ("The parent type " ^ quote (Syntax.string_of_typ ctxt T) ^ " of concept " ^
                 quote (Binding.name_of b) ^ " must be a concept type, such as \"'a group\""))
-        end);
+      | _ => NONE);
     val items' =
-      items |> map (fn {name = x, typ, mixfix, where_} =>
-        let val T = read typ in
-          (case (dest_written thy T, where_) of
-            (SOME (Ts, c), _) =>
-              if Mixfix.is_empty mixfix then
-                Concept_Type.View
-                 {qualifier = x, parent = (map expand Ts, c),
-                  where_ = these (Option.map #2 where_)}
-              else error (concept_syntax (Mixfix.pos_of mixfix))
-          | (NONE, NONE) => Concept_Type.Field (x, expand T)
-          | (NONE, SOME (pos, _)) => error (concept_syntax pos))
-        end);
+      (items ~~ item_Ts) |> map (fn ({name = x, mixfix, where_, ...}, T) =>
+        (case (dest_written thy T, where_) of
+          (SOME (Ts, c), _) =>
+            if Mixfix.is_empty mixfix then
+              Concept_Type.View
+               {qualifier = x, parent = (map expand Ts, c), where_ = these (Option.map #2 where_)}
+            else error (concept_syntax (Mixfix.pos_of mixfix))
+        | (NONE, NONE) => Concept_Type.Field (x, expand T)
+        | (NONE, SOME (pos, _)) => error (concept_syntax pos)));
     (*the sorts of the type parameters that the types determine*)
     val Ts = maps #1 (the_list parent) @ maps Concept_Type.item_types items';
     val ctxt' = fold Variable.declare_typ Ts ctxt;
@@ -225,7 +226,7 @@ fun at (a: binding) = quote (Binding.name_of a) ^ Position.here (Binding.pos_of 
   props as they are written*)
 fun name_used_twice a first props =
   error ("The name " ^ at a ^ " is already used by another assumption" ^
-    Position.here (Binding.pos_of first) ^ ": " ^ space_implode " " (map quote props));
+    Position.here (Binding.pos_of first) ^ ": " ^ commas (map quote props));
 
 (*the names of assumptions in their order, each with the propositions that it says as they
   are written: the first name that comes again is refused, with the assumption that used it
@@ -326,9 +327,8 @@ type 'thm concept_of =
    header_rules: 'thm list};
 type concept = thm concept_of;
 
-(*from a concept to an ancestor: the number of steps, C ?S ==> A ?S, and the names of the rules
-  of the steps, from C on, unless one of them has no name*)
-type 'thm entailment_of = {distance: int, entailment: 'thm, path: Thm_Name.T list option};
+(*from a concept to an ancestor: the number of steps, and C ?S ==> A ?S*)
+type 'thm entailment_of = {distance: int, entailment: 'thm};
 type entailment = thm entailment_of;
 
 fun map_concept f
@@ -340,8 +340,8 @@ fun map_concept f
    construction = f construction,
    header_assumes = Attrib.map_thms f header_assumes, header_rules = map f header_rules};
 
-fun map_entailment f ({distance, entailment, path}: 'a entailment_of) : 'b entailment_of =
-  {distance = distance, entailment = f entailment, path = path};
+fun map_entailment f ({distance, entailment}: 'a entailment_of) : 'b entailment_of =
+  {distance = distance, entailment = f entailment};
 
 (*prefixes: by the name of a concept or an instance, the prefixes under which a declaration or a
   block has stored facts of it, each with the number of ancestors of the theory that stored facts
@@ -408,6 +408,10 @@ fun ancestors thy name =
   these (Option.map Symtab.dest (Symtab.lookup (#entailments (Data.get thy)) name))
   |> map (apsnd (map_entailment (Concept_Type.stored_in thy)));
 
+(*their names, without taking their theorems*)
+fun ancestor_names thy name =
+  these (Option.map Symtab.keys (Symtab.lookup (#entailments (Data.get thy)) name));
+
 fun entailment thy name ancestor =
   Symtab.lookup (#entailments (Data.get thy)) name
   |> Option.mapPartial (fn tab => Symtab.lookup tab ancestor)
@@ -472,19 +476,16 @@ fun parent_edges thy name =
       | Plain => NONE))
   end;
 
-(*the concepts that a concept reaches along parent edges, each with the least number of edges:
-  the nearer first, among equals by name*)
+(*the concepts that a concept reaches along parent edges, each before every concept that it
+  reaches: by the longest way to each, among equals in the order of the headers.  Parent edges
+  only go to concepts declared before, so the ways end*)
 fun parent_chain thy name =
   let
     val parents = map #1 o parent_edges thy;
-    fun reach _ [] reached = reached
-      | reach d cs reached =
-          let
-            val next =
-              distinct (op =) (maps parents cs)
-              |> filter_out (fn c => c = name orelse AList.defined (op =) reached c);
-          in reach (d + 1) next (reached @ map (rpair d) next) end;
-  in reach 1 [name] [] |> sort (prod_ord int_ord string_ord o apply2 swap) |> map #1 end;
+    (*the concepts at the ends of the ways of each length, the length 0 first*)
+    fun ways [] = []
+      | ways cs = cs @ ways (distinct (op =) (maps parents cs));
+  in tl (rev (distinct (op =) (rev (ways [name])))) end;
 
 (*a step along parent edges, (X, D, views): from a concept fact X w to D (V w), V the views,
   the one applied first at the head; without views to D w, D a concept that X gives on one
@@ -515,7 +516,7 @@ fun walk rows follows thy start =
 
 (*the same by the entailments of the definitions, by which by_steps proves a step on one
   structure*)
-fun along_parent_edges follows thy = walk (map #1 o ancestors thy) follows thy;
+fun along_parent_edges follows thy = walk (ancestor_names thy) follows thy;
 
 (*the theorem of a concept fact carried along the steps of along_parent_edges*)
 fun by_steps thy (steps: step list) =
@@ -535,8 +536,7 @@ fun concepts_given thy name =
       if member (op =) seen C then seen
       else
         (C :: seen)
-        |> fold add
-            (these (Option.map Symtab.keys (Symtab.lookup (#entailments (Data.get thy)) C)))
+        |> fold add (ancestor_names thy C)
         |> fold (add o #1) (under_views thy C);
   in rev (add name []) end;
 
@@ -560,7 +560,7 @@ fun given_along_parent_edges rows thy fact u = map #1 (steps_along_parent_edges 
 (*the same as the search reads it, for the concept distance of a rule, for the distance kept at
   a premise (5.2 and 5.3 of the search plan) and for a premise that a fact in hand gives (5 of
   the item-rules plan): by the entailments of the definitions*)
-fun steps_in_search thy = steps_along_parent_edges (map #1 o ancestors thy) thy;
+fun steps_in_search thy = steps_along_parent_edges (ancestor_names thy) thy;
 fun given_in_search thy fact u = map #1 (steps_in_search thy fact u);
 
 (*Filling a concept premise (2.6 of the declaration plan, 5.3 of the import plan).  rule: its
@@ -660,10 +660,19 @@ fun no_concept_premise ctxt rule =
 (*a concept with a type of its own has the rule C.equality*)
 fun owns_type thy name = #owner (Concept_Type.the_info thy name) = name;
 
-(*the approved text for the name a of a fact that the concept has by its declaration*)
-fun already_bound ctxt cname a th =
-  error ("The name " ^ quote a ^ " is already bound to the fact " ^ cname ^ "." ^ a ^ ": " ^
-    Thm.string_of_thm ctxt th ^ "\nPlease use a different name");
+(*a fact by the name that reads it back in the theory*)
+fun extern_fact ctxt =
+  Name_Space.extern ctxt (Global_Theory.fact_space (Proof_Context.theory_of ctxt));
+
+(*the approved text for the name a, as it is written, of the fact th that the concept has by its
+  declaration under the full name*)
+fun already_bound ctxt a full_name th =
+  error ("The name " ^ quote a ^ " is already bound to the fact " ^ extern_fact ctxt full_name ^
+    ": " ^ Thm.string_of_thm ctxt th ^ "\nPlease use a different name");
+
+(*what flex mode warns of is an error: a choice of the user (CONCEPT_FACT_ENTRY_PLAN.md 3.6),
+  read here and in concept_reasoner.ML*)
+val strict_mode = Attrib.setup_config_bool \<^binding>\<open>concept_strict_mode\<close> (K false);
 
 (*run when a concept is declared, after its data are stored*)
 structure Declared = Hooks(type arg = string type state = theory);
@@ -671,7 +680,8 @@ structure Declared = Hooks(type arg = string type state = theory);
 (*Whether the package is storing facts of a target in the theory: those of a declaration, or
   those that a block notes.  True within that step only, never in a theory that is handed on:
   for a function that the attributes of such a fact reach, to leave the fact to those that
-  hear of it from the package (Declared, Noted)*)
+  hear of it from the package (Declared, Noted).  Neither hears of the facts of the context of
+  an instance*)
 val storing_config =
   Config.declare_bool ("concept_storing_target_facts", \<^here>) (K false);
 
@@ -755,14 +765,12 @@ fun conjuncts 1 th = [th]
 
 (*the entailments of a new concept from the rules to its direct parents, in header order: the
   shorter way wins, among equals the earlier parent*)
-fun entailments thy (steps: (string * Thm_Name.T option * thm) list) =
+fun entailments thy (steps: (string * thm) list) =
   let
-    fun step (parent, name, rule) =
-      (parent, {distance = 1, entailment = rule, path = Option.map single name}) ::
-      (ancestors thy parent |> map (fn (ancestor, {distance, entailment, path}) =>
-        (ancestor,
-         {distance = distance + 1, entailment = rule RS entailment,
-          path = (case (name, path) of (SOME a, SOME names) => SOME (a :: names) | _ => NONE)})));
+    fun step (parent, rule) =
+      (parent, {distance = 1, entailment = rule}) ::
+      (ancestors thy parent |> map (fn (ancestor, {distance, entailment}) =>
+        (ancestor, {distance = distance + 1, entailment = rule RS entailment})));
     fun shorter (e: entailment, e': entailment) = if #distance e' < #distance e then e' else e;
   in
     fold (fn (ancestor, e) => Symtab.map_default (ancestor, e) (fn e' => shorter (e', e)))
@@ -853,15 +861,15 @@ fun define b S (parents: (string option * kind * term) list)
     fun global th =
       th |> Thm.implies_intr (Thm.cprop_of holds_S) |> Goal.norm_result ctxt1
       |> Drule.export_without_context;
-    (*D u for a concept D, u being S under views of major parents: an edge*)
+    (*D u for a concept D other than the base, u being S under views of major parents: an
+      edge*)
     fun edge prop =
-      (case try HOLogic.dest_Trueprop prop of
-        SOME (Const (D, _) $ t) =>
+      (case dest_fact thy1 prop of
+        SOME (D, _, t) =>
           let val (views, u) = Concept_Type.strip_major_views thy1 t in
-            if u aconv S andalso is_some (Concept_Type.get_info thy1 D)
-            then SOME (D, views) else NONE
+            if u aconv S andalso D <> base then SOME (D, views) else NONE
           end
-      | _ => NONE);
+      | NONE => NONE);
     val parent_components : component list =
       map2 (fn (a, kind, _) => fn th =>
         {kind = kind, name = Option.map (rpair 0 o full) a, rule = global th})
@@ -890,20 +898,28 @@ fun define b S (parents: (string option * kind * term) list)
 
     (* facts *)
 
-    (*the assumptions first, as their attributes leave them: evaluated as the notes of a block
-      are, so that the theory stores each theorem with the attributes that only declare*)
     (*a theorem under the name of the assumption that it is made of*)
     fun hinted name = fold Thm.put_name_hint (the_list name);
+    (*the assumptions first, as their attributes leave them: evaluated as the notes of a block
+      are, so that the theory stores each theorem with the attributes that only declare.  The
+      attributes are read where S is fixed, and their arguments leave that context as the
+      theorems do: S becomes ?S*)
+    val ctxt2 =
+      ctxt1
+      |> Proof_Context.add_fixes [(Binding.name (#1 (dest_Free S)), SOME (fastype_of S), NoSyn)]
+      |> #2;
+    val to_theory =
+      Proof_Context.export_morphism ctxt2 (Proof_Context.init_global thy1)
+      |> Morphism.set_context thy1;
     val assumption_groups =
-      evaluate ctxt1
+      evaluate ctxt2
         (map2 (fn ((a, atts), _) => fn cs =>
             ((Binding.qualify true cname a, atts),
               [(map (fn {rule, name, ...}: component => hinted name rule) cs, [])]))
-          assumptions (unflat (map #2 assumptions) assumption_components));
+          assumptions (unflat (map #2 assumptions) assumption_components))
+      |> map (Attrib.map_facts ((map o map) (Token.transform to_theory)));
     val (stored, thy3) =
       thy1 |> storing (Attrib.global_notes "" (flat assumption_groups));
-    (*each assumption, then each of its propositions: the theorem of its fact*)
-    val assumption_thms = maps (#2 o List.last) (unflat assumption_groups stored);
     (*An assumption that is no concept fact, has the structure in it and, in its global form,
       has no premise but C ?S: the simplifier proves it wherever it proves C ?S, by
       C ?S ==> assumption == True.  An equation is only proved so: nothing is rewritten by it.
@@ -922,26 +938,21 @@ fun define b S (parents: (string option * kind * term) list)
               (Conv.fconv_rule (Conv.concl_conv 1 (Object_Logic.atomize ctxt1)) rule
                 RS @{thm Eq_TrueI}))
         else NONE);
-    (*the steps on the structure itself: the first, then the edges on it.  The fact of an edge
-      names its step unless an attribute has made another theorem of it*)
+    (*the steps on the structure itself: the first, then the edges on it, each by its rule as
+      the definition gives it, whatever the attributes of its assumption make of its fact*)
     val edges =
-      (assumption_components ~~ assumption_thms) |> map_filter
-        (fn ({kind = Edge (D, []), name, rule}, th) =>
-            SOME (D, if Thm.eq_thm_prop (rule, th) then name else NONE, rule)
-          | _ => NONE);
+      assumption_components |> map_filter
+        (fn {kind = Edge (D, []), rule, ...} => SOME (D, rule) | _ => NONE);
     (*the first step: to the major parent of a concept without a type of its own, which has the
       way on to the predicate concept; else to the predicate concept, one step for a concept
       with a type of its own: through the view of its major parent, which keeps the hidden
       field, where it has one*)
     val first =
       (case hd parent_components of
-        {kind = Major P, name = fact, rule} => (P, fact, rule)
+        {kind = Major P, rule, ...} => (P, rule)
       | {kind = View (_, P), ...} =>
-          let
-            val {concept_eq, ...} = hd (#views (Concept_Type.the_info thy3 name));
-            val kept = concept_eq RS @{thm iffD1};
-            val to_concept = #entailment (the (entailment thy3 P base));
-          in (base, NONE, global ((hd parent_facts RS to_concept) RS kept)) end
+          let val to_concept = #entailment (the (entailment thy3 P base))
+          in (base, global (Concept_Type.concept_at ctxt1 S (hd parent_facts RS to_concept))) end
       | _ => raise Fail "define: the first conjunct is that of no parent");
     val table = entailments thy3 (first :: edges);
     val to_base = #entailment (the (Symtab.lookup table base));
@@ -958,11 +969,13 @@ fun define b S (parents: (string option * kind * term) list)
         parents parent_components;
     (*an assumption with the name of a fact that the concept has anyway*)
     val _ = assumptions |> List.app (fn ((a, _), _) =>
-      (case find_first (fn ((a', _), _) => Binding.name_of a' = Binding.name_of a)
-          (map_filter I parent_notes @ the_list equality) of
-        SOME (_, (th :: _, _) :: _) =>
-          already_bound (Proof_Context.init_global thy3) cname (Binding.name_of a) th
-      | _ => ()));
+      let val x = Binding.name_of a in
+        (case find_first (fn ((a', _), _) => Binding.name_of a' = x)
+            (map_filter I parent_notes @ the_list equality) of
+          SOME (_, (th :: _, _) :: _) =>
+            already_bound (Proof_Context.init_global thy3) x (full x) th
+        | _ => ())
+      end);
     val concept : concept =
       {name = name, def = def, components = parent_components @ assumption_components,
        construction = construction,
@@ -993,7 +1006,6 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
     val assumes' =
       map (apfst (apsnd (map (Attrib.check_src (Proof_Context.init_global thy1))))) assumes;
     val (S, assumptions) = read_assumptions thy1 name assumes';
-    val ctxt1 = Proof_Context.init_global thy1 |> Variable.declare_term S;
     val base = Concept_Type.base_name thy1;
     (*a parent with a qualifier that is the name of a rule that the concept has anyway:
       equality, where the concept has a type of its own.  The name of the major parent is
@@ -1009,7 +1021,7 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
               quote (Binding.name_of b))
           else ()
         end);
-    fun part c = Syntax.check_term ctxt1 (Const (c, dummyT) $ S);
+    fun part c = Concept_Type.apply_views thy1 [c] S;
     (*the major parent holds of its view of S, or of S itself for a concept without a type of
       its own; without a major parent the predicate concept holds of S*)
     val major =
@@ -1201,36 +1213,57 @@ fun declared_facts thy name =
     thm_name |> Option.map (fn (a, _) =>
       (a, (case kind of Major _ => true | View _ => true | _ => false)))));
 
-(*a fact of a block with the name of one that the declaration of the concept made.  With its
-  very name: the approved error where the system chose the name; where the user wrote it,
-  storing the fact reports the duplicate.  Under another prefix the new fact hides that of the
-  declaration: a warning*)
-fun check_fact_names name facts lthy =
+(*a fact under the concept name, of a block or of an instance in the concept, with the name of
+  one that the declaration of the concept made.  With its very name: the approved error where
+  the system chose the name; where the user wrote it, storing the fact reports the duplicate.
+  Under another prefix the new fact hides that of the declaration: a warning, an error in
+  strict mode.  b: the name as it is written; lthy: the block of the concept, whose naming adds
+  the concept's path*)
+fun check_fact_name name b lthy =
   let
     val thy = Proof_Context.theory_of lthy;
-    val declared = declared_facts thy name;
-    val cname = Long_Name.base_name name;
+    val a = Local_Theory.full_name lthy b;
+    val a' = Long_Name.append name (Binding.long_name_of b);
   in
-    facts |> List.app (fn ((b, _), _) =>
-      let
-        val a = Local_Theory.full_name lthy b;
-        val a' = Long_Name.append name (Binding.long_name_of b);
-      in
-        (case AList.lookup (op =) declared a' of
-          NONE => ()
-        | SOME by_system =>
-            if a = a' then
-              if by_system then
-                already_bound lthy cname (Binding.name_of b) (Global_Theory.get_thm thy a)
-              else ()
-            else if Context_Position.is_visible lthy then
-              warning ("The theorem name " ^ quote (Binding.name_of b) ^
-                Position.here (Binding.pos_of b) ^ " hides the existing fact " ^ cname ^ "." ^
-                Binding.name_of b ^
-                Position.here (Name_Space.the_entry_pos (Global_Theory.fact_space thy) a'))
-            else ())
-      end)
+    (case AList.lookup (op =) (declared_facts thy name) a' of
+      NONE => ()
+    | SOME by_system =>
+        if a = a' then
+          if by_system then already_bound lthy (Binding.name_of b) a (Global_Theory.get_thm thy a)
+          else ()
+        else
+          let
+            val text =
+              "The theorem name " ^ quote (Binding.name_of b) ^ Position.here (Binding.pos_of b) ^
+              " hides the existing fact " ^ extern_fact lthy a' ^
+              Position.here (Name_Space.the_entry_pos (Global_Theory.fact_space thy) a');
+          in
+            if Config.get lthy strict_mode then error (text ^ "\nPlease use a different name")
+            else if Context_Position.is_visible lthy then warning text
+            else ()
+          end)
   end;
+
+fun check_fact_names name facts lthy =
+  List.app (fn ((b, _), _) => check_fact_name name b lthy) facts;
+
+(*whether a name as a user writes it names a concept: what context opens as a concept*)
+fun names_concept thy xname =
+  let val concepts = #concepts (Data.get thy)
+  in Name_Space.defined concepts (Name_Space.intern (Name_Space.space_of_table concepts) xname) end;
+
+(*the name of an instance that is no member of a family, or of a family: never that of a
+  concept*)
+fun check_not_concept what b ctxt =
+  let val x = Binding.name_of b in
+    if names_concept (Proof_Context.theory_of ctxt) x then
+      error ("You cannot name " ^ what ^ " as " ^ quote x ^ Position.here (Binding.pos_of b) ^
+        " as it is the name of a concept")
+    else ()
+  end;
+
+val check_instance_name = check_not_concept "an instance";
+val check_family_name = check_not_concept "a family";
 
 (*the facts of a block are stored in the theory in their global forms and bound nowhere else;
   the caller gets the local forms, as from the stock notes*)
@@ -1316,21 +1349,14 @@ fun defined name (b, mx) lhs lthy =
   else
     Defined.invoke (Context.Proof lthy) {concept = name, binding = b, mixfix = mx, lhs = lhs} lthy;
 
-(*the constant of the view of the major parent of a concept, which a concept with a type of
-  its own has for its major parent*)
-fun major_view thy name =
-  (case #views (Concept_Type.the_info thy name) of
-    {name = c, qualifier = NONE, ...} :: _ => SOME c
-  | _ => NONE);
-
-(*a constant under the name of the concept with the name of that view, or with a composite
-  name: a constant of the block, or an instance declared in the concept*)
+(*a constant under the name of the concept with the name of the view of its major parent, or
+  with a composite name: a constant of the block, or an instance declared in the concept*)
 fun check_constant name b ctxt =
   let val x = Binding.name_of b in
     if member (op =) (Concept_Type.reserved_view_names (Proof_Context.theory_of ctxt) name) x
     then
       error ("The constant name " ^ quote x ^ " is already bound to the constant " ^
-        Long_Name.base_name name ^ "." ^ x)
+        Proof_Context.extern_const ctxt (Long_Name.append name x))
     else ()
   end;
 
@@ -1448,37 +1474,39 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
 
 (*a name that a user writes for a target is first tried as the name of a concept*)
 val _ =
-  Theory.setup (Context.theory_map (Named_Target.Other_Target.add 0 (fn (thy, (xname, _)) =>
+  Theory.setup (Context.theory_map (Named_Target.Other_Target.add 0 (fn (thy, (xname, pos)) =>
     fn NONE =>
-        let
-          val concepts = #concepts (Data.get thy);
-          val name = Name_Space.intern (Name_Space.space_of_table concepts) xname;
-        in
-          if Name_Space.defined concepts name then SOME (target (concept_block thy name))
-          else NONE
-        end
+        if names_concept thy xname then
+          (*reported at the name, as a locale is*)
+          let
+            val (name, _) =
+              Name_Space.check (Context.Theory thy) (#concepts (Data.get thy)) (xname, pos);
+          in SOME (target (concept_block thy name)) end
+        else NONE
       | some => some)));
 
 
 (* what a declaration prints *)
 
-(*the line of a constant c of the theory: c :: "its type"*)
+(*the line of a constant c of the theory, or of an abbreviation: c :: "its type"*)
 fun pretty_constant thy c =
   let val ctxt = Proof_Context.init_global thy in
     Pretty.block
      [Pretty.str "  ", Pretty.str (Proof_Context.extern_const ctxt c), Pretty.str " ::",
       Pretty.brk 1,
-      Pretty.quote (Syntax.pretty_typ ctxt (Logic.unvarifyT_global (Sign.the_const_type thy c)))]
+      Pretty.quote
+        (Syntax.pretty_typ ctxt
+          (Logic.unvarifyT_global (Consts.type_scheme (Sign.consts_of thy) c)))]
   end;
 
 (*the constants of a new concept that a user can write: its predicate, the view of its major
-  parent where it has one, then its fields and its parents with a qualifier in the order of the
-  header*)
+  parent and its composite names where it has them, then its fields and its parents with a
+  qualifier in the order of the header*)
 fun pretty_constants thy ({name = b, items, ...}: header) =
   let
     val name = Sign.full_name thy b;
     val consts =
-      name :: the_list (major_view thy name) @
+      name :: map (Long_Name.append name) (Concept_Type.reserved_view_names thy name) @
       map (fn {name = x, ...} => Long_Name.append name (Binding.name_of x)) items;
   in
     Pretty.chunks

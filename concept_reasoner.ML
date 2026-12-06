@@ -938,7 +938,7 @@ fun entails thy C D = C = D orelse is_some (Concept_Package.entailment thy C D);
   parent edges, by the rows of the definitions; for the marks of a declaration.  What the search
   reads is Concept_Package.given_in_search*)
 fun given_along_parent_edges thy =
-  Concept_Package.given_along_parent_edges (map #1 o Concept_Package.ancestors thy) thy;
+  Concept_Package.given_along_parent_edges (Concept_Package.ancestor_names thy) thy;
 
 (*whether the fact, given so, gives D w*)
 fun gives_along_parent_edges thy fact (D, w) =
@@ -1280,7 +1280,7 @@ val extraction_limit_in_nested =
 val extraction_trace = Attrib.setup_config_bool \<^binding>\<open>concept_extraction_trace\<close> (K false);
 (*a declaration of concept_extraction that the check does not accept is an error and registers
   nothing, not a warning: strict mode against flex mode*)
-val extraction_strict = Attrib.setup_config_bool \<^binding>\<open>concept_strict_mode\<close> (K false);
+val extraction_strict = Concept_Package.strict_mode;
 
 (*The application of a declaration to one level of a local theory does nothing: the one to
   the theory has put the entry where every level reads it.  A stock locale without an
@@ -3626,7 +3626,7 @@ fun declare_activation name thy =
           if direct fact then SOME (SOME j, (concept_of fact, structure_of fact)) else NONE)
           (map_index I kept)
       |> maps (fn (place, (C, w)) =>
-          C :: map #1 (Concept_Package.ancestors thy C) |> maps (Concept_Package.view_rules thy)
+          C :: Concept_Package.ancestor_names thy C |> maps (Concept_Package.view_rules thy)
           |> map (fn {concept = D, views, ...} =>
               ((D, Concept_Type.apply_views thy views w), {views = views, premise = place}: mark)))
       |> sort (int_ord o apply2 (length o #views o #2));
