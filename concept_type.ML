@@ -25,7 +25,7 @@ sig
    {name: string, args: (string * sort) list, parent: parent option, owner: string,
     scheme: typ, views: view list}
   type source =
-    {path: string list, term: term, fields: thm, forward: thm option}
+    {path: string list, term: term, fields: thm, forward: thm option, by_super: bool}
   type instance =
    {name: string, const: term, concept: parent, params: term list, premises: term list,
     constraint: term, concept_eq: thm, family: string option, sources: source list}
@@ -41,6 +41,7 @@ sig
   val is_field: theory -> string -> bool
   val apply_views: theory -> string list -> term -> term
   val has_node_equation: theory -> string -> bool
+  val provided_nodes: theory -> string -> {views: string list, concept: string} list
   val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
@@ -175,7 +176,8 @@ datatype slot = Leaf of int | Given of string * term;
   the same; slots: one per leaf of the parent; def: C.q ?S == its canonical term; nodes: the
   node equations, N (C.q ?S) = r, for each node below the view that the header gives as a
   whole by a term r whose hidden field is True, by the constants of the views N from the view
-  to the node, the one applied first at the head*)
+  to the node, the one applied first at the head, the name that the selector Simpset gives the
+  node*)
 type view_entry =
  {name: string, qualifier: string, const: term, parent: parent, slots: slot list, def: stored,
   concept_eq: stored, nodes: (string list * stored) list};
@@ -195,13 +197,15 @@ type info =
   node, those of major parents included, the one applied first at the head; term: over the
   parameters xs, at the type of the node; fields: concept (N (c ?xs)) ==> concept term ==>
   N (c ?xs) = term, N being the views of path; forward: concept (c ?xs) ==> concept u, u being
-  term below the views of major parents at its head*)
+  term below the views of major parents at its head; by_super: the clause on super that the
+  definition takes, the one with the shortest path, gives the node (the command kept it)*)
 type 'thm source_of =
-  {path: string list, term: term, fields: 'thm, forward: 'thm option};
+  {path: string list, term: term, fields: 'thm, forward: 'thm option, by_super: bool};
 type source = thm source_of;
 
-fun map_source f ({path, term, fields, forward}: 'a source_of) : 'b source_of =
-  {path = path, term = term, fields = f fields, forward = Option.map f forward};
+fun map_source f ({path, term, fields, forward, by_super}: 'a source_of) : 'b source_of =
+  {path = path, term = term, fields = f fields, forward = Option.map f forward,
+   by_super = by_super};
 
 (*an instance constant applied to its parameters: the value of each leaf, and the premises of
   the instance, whose conjunction is the hidden field; def: x ?params == its canonical term;
@@ -1944,6 +1948,26 @@ fun strip_views thy w =
       | _ => (views, u));
   in strip [] w end;
 
+(*The nodes of a structure that another structure provides: for the constant of a view with a
+  qualifier, the nodes that its header gives as a whole, which have node equations, each by the
+  name that the selector Simpset gives it; for an instance, by its name, the node that the
+  clause on super that the definition takes gives (the one with the shortest path; the command
+  kept it), by its path as written.  Each by the constants of the views from the structure to
+  the node, the one applied first at the head, with the concept owning the type of the node.
+  None for any other name, and for a member of a family that defines no constant of its own*)
+fun provided_nodes thy name =
+  let fun at views t = {views = views, concept = #2 (concept_of_structure thy t)} in
+    (case get_kind thy name of
+      SOME (View_Const {concept = d, major = false}) =>
+        #nodes (the_view thy d name) |> map (fn (N, node) => at N (lhs_of (stored_prop node)))
+    | _ =>
+        (case get_instance_entry thy name of
+          SOME {sources, ...} =>
+            sources |> map_filter (fn {path, term, by_super, ...} =>
+              if by_super then SOME (at path term) else NONE)
+        | NONE => []))
+  end;
+
 (*The views with a qualifier on a path of views that have a node equation N (c ?S) = r ?S whose
   right side is the structure under views: for each, the views before c, the views M after
   it, N, the views of r, and the equation.  The node N of c has two names then, and the
@@ -3255,9 +3279,11 @@ fun add_implication c th thy =
     (*a stored term of the instance at the types and the arguments of the theorem*)
     val at = instance_term thy inst (fastype_of head) args;
     val sources' =
-      sources |> map (fn source as {path, term, fields, ...} =>
+      sources |> map (fn source as {path, term, fields, by_super, ...} =>
         if below_major_views thy (at term) aconv u
-        then {path = path, term = term, fields = fields, forward = SOME (store th)}
+        then
+          {path = path, term = term, fields = fields, forward = SOME (store th),
+           by_super = by_super}
         else source);
   in
     thy |> put_instance
@@ -3555,6 +3581,10 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         | _ => NONE)) @
       (case recognised of SOME (views, t, _) => [(views, t, Clause)] | NONE => [])
       |> distinct (fn ((views, _, _), (views', _, _)) => views = views');
+    (*the path of the node that the chosen clause on super gives*)
+    val super_views =
+      super |> Option.mapPartial (fn i =>
+        (case nth read i of ((_, _, Given_Node (_, _, views)), _) => SOME views | _ => NONE));
     (* the constant and its sealed definition *)
     fun defined () =
       let
@@ -3652,8 +3682,10 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
             t aconv the_default (hd terms) (find_first (is_some o concept_holds ctxt2) terms)
           end;
         val sources =
-          filter kept candidates |> map (fn ((_, (views, t)), th) =>
-            {path = views, term = t, fields = th, forward = NONE}: stored source_of);
+          filter kept candidates |> map (fn ((leaves, (views, t)), th) =>
+            {path = views, term = t, fields = th, forward = NONE,
+             by_super = (case leaves of Read _ => SOME views = super_views | _ => false)}
+            : stored source_of);
         (*the instance is the term of its first named clause: the equation of that source, or,
           where the instance continues a member of its family, proved on its own*)
         val whole =
