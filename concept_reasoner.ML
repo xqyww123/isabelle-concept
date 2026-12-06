@@ -79,11 +79,12 @@ sig
   val check_extraction: Proof.context -> thm -> extraction_verdict
   val fact_context: Proof.context -> thm -> thm * Proof.context
   val add_instance_entries: Position.T -> {rule: thm, theorem: thm} -> theory -> theory
-  val add_system_entries: Position.T -> {rule: thm, safety: safety option} list -> theory ->
+  val add_system_entries: Position.T -> {rule: thm, safety: safety} list -> theory ->
     theory
   val add_rewrite_equations: {conditioned: bool, equations: thm list} -> Context.generic ->
     Context.generic
   val has_work: theory -> term -> bool  (*for tests*)
+  val premises_given: theory -> thm -> bool  (*for tests*)
   val entry_note: theory -> term -> term list option  (*for tests*)
   val entry_sources: theory -> term ->
     {rules: term list, given: bool, completions_of: term list} option  (*for tests*)
@@ -3741,9 +3742,60 @@ fun fact_context ctxt th =
       | held _ = NONE;
   in (discharge_prems held th1, ctxt1) end;
 
-(*the mark of an entry that a declaration stores without a mark given.  It stands in for the
-  judgment at a declaration (2.3 of the search plan), which is not written*)
-fun stored_safety th = if Thm.no_prems th then Safe_By_System else Unsafe;
+(*The judgment at a declaration (2.3 of the search plan): whether every premise of an entry
+  ... ==> D w is had from concept w alone.  A structure that is known gives what it presupposes
+  and, headed by an instance with premises, what the destruction lemmas of that instance say of
+  it; the structures of the concept facts it gets are known in turn.  A concept premise E v is
+  had by a fact that gives E on v along parent edges; any other premise by a statement of the
+  same shape, the variables of the entry fixed and the others free to be renamed.  It proves
+  nothing: the mark it gives only orders solutions*)
+fun premises_given thy th =
+  let
+    val (_, _, w) = the (dest_fact thy (Thm.concl_of th));
+    val i = Thm.maxidx_of th + 1;
+    (*what a destruction lemma concept s ==> P says of t: P where s is t, its own variables
+      above those of th*)
+    fun destructed t d =
+      let val (prem, P) = Logic.dest_implies (Thm.prop_of (Thm.incr_indexes i d)) in
+        dest_fact thy prem |> Option.mapPartial (fn (_, _, s) =>
+          try (Pattern.match thy (s, t)) (Vartab.empty, Vartab.empty)
+          |> Option.map (fn env => Envir.beta_eta_contract (Envir.subst_term env P)))
+      end;
+    (*a statement is a concept fact if it has neither premises nor variables of its own*)
+    fun fact_of P =
+      if Term.maxidx_of_term P < i then
+        Option.map (fn (C, _, u) => (C, u)) (dest_fact thy P)
+      else NONE;
+    (*it ends: the conditions of an instance are read before its constant is defined, so its
+      destruction lemmas bring in only older instances, around the arguments of a known term;
+      counting down by the age of instances, only finitely many structures are built*)
+    fun close [] _ facts statements = (facts, statements)
+      | close (t :: ts) known facts statements =
+          let
+            val stated = map_filter (destructed t) (instance_destructions thy t);
+            val got = Concept_Package.presupposed thy t @ map_filter fact_of stated;
+            val structures = distinct (op aconv) (map #2 got) |> subtract (op aconv) known;
+          in
+            close (ts @ structures) (known @ structures) (got @ facts) (stated @ statements)
+          end;
+    val (facts, statements) = close [w] [w] [(Concept_Type.base_name thy, w)] [];
+    (*th first, so that only the statement's own variables are renamed*)
+    fun shape P = canonical (Logic.mk_implies (Thm.prop_of th, P));
+    val shapes = map shape statements;
+    (*a premise as a fact comes in: its outer parameters schematic*)
+    fun as_fact prem =
+      Term.subst_bounds
+        (rev (map_index (fn (k, (x, T)) => Var ((x, i + k), T)) (Term.strip_all_vars prem)),
+         Term.strip_all_body prem);
+    fun had prem =
+      (case dest_fact thy prem of
+        SOME (E, _, v) => exists (fn fact => gives_along_parent_edges thy fact (E, v)) facts
+      | NONE => member (op aconv) shapes (shape (as_fact prem)));
+  in forall had (Thm.prems_of th) end;
+
+(*the mark of an entry that a declaration stores: the judgment at a declaration*)
+fun stored_safety thy th =
+  if Thm.no_prems th orelse premises_given thy th then Safe_By_System else Unsafe;
 
 (*What th gives to the table of a theory: every entry that it reaches when it is taken apart in
   its fact_context, each once, also one that the theory has already; with its premises on it
@@ -3769,7 +3821,7 @@ fun destruction_entries {own = with_own} pos thy th =
     |> Proof_Context.export ctxt' outer
     |> map_filter (Form.of_thm outer o Drule.zero_var_indexes)
     |> map (fn f =>
-        {fact = f, user = false, safety = stored_safety (Form.thm_of f), mask = NONE,
+        {fact = f, user = false, safety = stored_safety thy (Form.thm_of f), mask = NONE,
          pos = pos, base = false}: registration)
   end;
 
@@ -3900,7 +3952,7 @@ fun completions ctxt rewrites (th0, safety) =
                 canonical (Envir.beta_eta_contract (Thm.concl_of instance)) orelse
               is_some (schematic_head (Form.conclusion fact))
             then NONE
-            else SOME (eq, (fact, if conditioned then stored_safety rule else safety))
+            else SOME (eq, (fact, if conditioned then stored_safety thy rule else safety))
           end;
       in
         map_filter (fn us => Option.mapPartial (completion o pair us) (unifier us))
@@ -4046,14 +4098,12 @@ fun register_theory (made: theory -> row list) =
 
 (* declarations *)
 
-(*the rules of an import, or the facts and rules of the views of a concept: one writing for all
-  of them, at the position pos.  Without a mark given, a rule without premises is safe and one
-  with premises unsafe*)
+(*the rules of an import, or the facts and rules of the views of a concept, each with its mark:
+  one writing for all of them, at the position pos*)
 fun add_system_entries pos rules =
   register_theory (fn thy =>
     rules |> maps (fn {rule, safety} =>
-      rule_entries
-       {user = false, pos = pos, safety = the_default (stored_safety rule) safety} rule thy));
+      rule_entries {user = false, pos = pos, safety = safety} rule thy));
 
 (*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
   from concept t to the declared concept is taken apart.  pos: where the instance is declared*)
@@ -4102,12 +4152,12 @@ fun add_view_entries name thy =
   let
     val rules =
       Concept_Package.view_rules thy name |> map (fn r =>
-        {rule = #rule r, safety = SOME (safety_on_views thy name r)});
+        {rule = #rule r, safety = safety_on_views thy name r});
     val facts =
       #views (Concept_Type.the_info thy name)
       |> map_filter (fn {qualifier, concept_eq, ...} =>
           if is_none qualifier then NONE
-          else SOME {rule = concept_eq RS @{thm eqTrueE}, safety = SOME Safe_By_System});
+          else SOME {rule = concept_eq RS @{thm eqTrueE}, safety = Safe_By_System});
     (*where the concept is declared: the name of its predicate*)
     val pos = Name_Space.the_entry_pos (Sign.const_space thy) name;
   in add_system_entries pos (facts @ rules) thy end;
