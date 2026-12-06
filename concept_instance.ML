@@ -26,6 +26,12 @@ sig
   val instances_of_family: theory -> string -> Concept_Type.instance list
   val names_of_concept: Proof.context -> string -> string list
   val names_of_family: Proof.context -> string -> string list
+  val instance_named: theory -> xstring -> string option
+  val host_of: string -> local_theory -> (string * term) option
+  val instance_elements: theory -> string ->
+    {segments: string list, fixes: (string * typ) list, term: term, rule: thm, axiom: binding}
+  type declared = {name: string, binding: binding, theorem: thm}
+  structure Declared: HOOKS where type arg = declared and type state = local_theory
 end;
 
 structure Concept_Instance: CONCEPT_INSTANCE =
@@ -117,6 +123,43 @@ fun check_reserved ({where_, rewrites, if_, ...}: spec) =
 
 
 
+(** the declarations **)
+
+(*What the context of an instance is opened from, by the name of the instance.  path: the
+  segments of its binding, under which its facts are stored on top of the naming of the theory
+  that declares it; the full name of its constant does not tell them where that naming has a
+  path of its own.  theorem: what gives its concept fact*)
+structure Declarations = Theory_Data
+(
+  type T = {path: string list, theorem: Concept_Type.stored} Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.merge (K true);
+);
+
+(*for the context of an instance, at its declaration: the prefix of its facts, for the lookup
+  chain, and what the context is opened from*)
+fun keep_for_context name b theorem =
+  let val path = Long_Name.explode (Binding.long_name_of b) in
+    Concept_Package.record_prefix name path #>
+    Declarations.map (Symtab.update (name, {path = path, theorem = Concept_Type.store theorem}))
+  end;
+
+(*an instance declared, for the import (zone E), whose file is loaded after this one.  name: the
+  constant, or a.D for a member that defines no constant; binding: that of its facts, at the
+  declaration; theorem: what gives its concept fact*)
+type declared = {name: string, binding: binding, theorem: thm};
+structure Declared = Hooks(type arg = declared type state = local_theory);
+
+(*the end of a declaration, after its facts and the equations of its rewrites are stored: what
+  its context is opened from is kept, its rule goes into the intro table and its theorem is
+  activated, then the hooks run; the copies of the import need all of these*)
+fun declared rule (arg as {name, binding = b, theorem}: declared) =
+  Local_Theory.raw_theory
+    (keep_for_context name b theorem #>
+     Concept_Reasoner.add_instance_entries (Binding.pos_of b) {rule = rule, theorem = theorem}) #>
+  (fn lthy => Declared.invoke (Context.Proof lthy) arg lthy);
+
+
 (** families **)
 
 (*the qualifiers declared as families.  A family is known by its name as written: two theories
@@ -130,11 +173,12 @@ structure Families = Theory_Data
 
 fun is_family thy a = Symset.member (Families.get thy) a;
 
-(*the global instances outside any family that are named a: the constant of such an instance
-  has this name under that of its theory alone*)
+(*the global instances outside any family that are named a: the binding of such an instance
+  is this name alone*)
 fun plain_instances thy a =
   Concept_Type.instances thy |> filter (fn {name, family, ...}: Concept_Type.instance =>
-    is_none family andalso (case Long_Name.explode name of [_, x] => x = a | _ => false));
+    is_none family andalso
+    Option.map #path (Symtab.lookup (Declarations.get thy) name) = SOME [a]);
 
 (*a name that is a family already stays one, and nothing is checked; the approved texts*)
 fun declare_family b thy =
@@ -147,7 +191,7 @@ fun declare_family b thy =
       Name_Space.theory_name {long = false} consts name;
     fun concept_of ({concept = (_, D), ...}: Concept_Type.instance) = Long_Name.base_name D;
     val cannot = "Cannot declare the family " ^ quote a ^ Position.here (Binding.pos_of b);
-    val another = "Use another name for the family";
+    val another = "Please use another name for the family";
     fun clash [] = ()
       | clash [i] =
           let
@@ -156,7 +200,7 @@ fun declare_family b thy =
                 quote (concept_of i);
           in
             if theory_of i = Context.theory_base_name thy then
-              error (head ^ "\nDeclare the family before that instance, and the instance " ^
+              error (head ^ "\nPlease declare the family before that instance, and the instance " ^
                 "will be named " ^ quote (a ^ "." ^ concept_of i) ^ ". Or use another name " ^
                 "for the family")
             else error (head ^ ", defined in " ^ quote (theory_of i) ^ "\n" ^ another)
@@ -186,10 +230,12 @@ val _ =
 (*TEMPORARY: the members of the families by their names as they are written, a.d for the
   concept d in the family a.  The type layer is to keep this table and to check, where theories
   are merged, that a name means one member (5.6); until then they are merged unchecked.
-  constant: none for a member that defines none; supers: the clauses of its declaration that
-  name a part by super alone, each by its path and its term as they are written*)
+  head: the constant at the head of its structure term, its own or, for a member that defines
+  none, that of the member that it continues; supers: the clauses of its declaration that name
+  a part by super alone, each by its path and its term as they are written*)
+datatype member_head = Own of string | Continued of string;
 type member =
- {family: string, concept: string, constant: string option, pos: Position.T,
+ {family: string, concept: string, head: member_head, pos: Position.T,
   supers: (string list * string) list};
 
 structure Members = Theory_Data
@@ -204,6 +250,13 @@ fun member_name a c = a ^ "." ^ Long_Name.base_name c;
 
 fun members_of_family thy a =
   Symtab.fold (fn (name, {family, ...}: member) => family = a ? cons name) (Members.get thy) [];
+
+(*the constant of the member that a member that defines no constant continues; none for any
+  other name*)
+fun continued_of thy name =
+  (case Symtab.lookup (Members.get thy) name of
+    SOME {head = Continued c, ...} => SOME c
+  | _ => NONE);
 
 (*a concept without a type of its own*)
 fun refinement thy D = #owner (Concept_Type.the_info thy D) <> D;
@@ -276,7 +329,7 @@ fun place thy a pos D =
         SOME covering => continues covering
       | NONE =>
           error (cannot ^ " because the family " ^ quote a ^ " has no " ^ base layer ^
-            " yet. Define " ^ base layer ^ " first"))
+            " yet. Please define " ^ base layer ^ " first"))
     else
       (case own of
         SOME {member, ...} =>
@@ -322,26 +375,33 @@ fun check_parameters a pos D layer member names names' =
 
 (* reading (step 1) *)
 
+(*an instance as users write it: the constant of an instance, or a member of a family that
+  defines no constant, which is its name as written*)
+fun extern_instance ctxt x =
+  if is_some (Concept_Type.get_instance (Proof_Context.theory_of ctxt) x)
+  then Proof_Context.extern_const ctxt x else x;
+
 (*the concept whose block a local theory is, with the structure of the block; none for a
-  theory.  The command stands nowhere else: the approved texts, at the command*)
-fun host_of lthy =
+  theory.  The command named cmd stands nowhere else: the approved texts, at the command*)
+fun host_of cmd lthy =
   let
     fun cannot place =
-      error ("concept_instance" ^ Position.here (Position.thread_data ()) ^
-        " cannot be used " ^ place);
+      error (cmd ^ Position.here (Position.thread_data ()) ^ " cannot be used " ^ place);
     fun inside kind name = cannot ("inside the " ^ kind ^ " " ^ quote (Locale.extern lthy name));
   in
     if Local_Theory.level lthy > 1 then cannot "inside an unnamed context"
     else if Named_Target.is_theory lthy then NONE
     else
       (case
-        (Named_Target.class_of lthy, Named_Target.locale_of lthy, Concept_Package.block_of lthy)
+        (Named_Target.class_of lthy, Named_Target.locale_of lthy, Concept_Package.place_of lthy)
        of
         (SOME c, _, _) => inside "class" c
       | (NONE, SOME l, _) => inside "locale" l
-      | (NONE, NONE, SOME C) =>
+      | (NONE, NONE, Concept_Package.In_Concept C) =>
           SOME (C, Free ("\<S>", Proof_Context.infer_type lthy ("\<S>", dummyT)))
-      | (NONE, NONE, NONE) => cannot "in this context")
+      | (NONE, NONE, Concept_Package.In_Instance x) =>
+          cannot ("inside the context of the instance " ^ quote (extern_instance lthy x))
+      | (NONE, NONE, Concept_Package.Outside) => cannot "in this context")
   end;
 
 (*a text as it is written; and in quotes, with its position after the closing quote*)
@@ -354,7 +414,7 @@ fun quoted s =
   cited; shown: a type name of that concept, as an example of what to write*)
 fun no_concept_named cite c shown =
   error (cite ^ " seems to refer to a concept, but no concept is named " ^
-    quote (Long_Name.base_name c) ^ ". Write the type name of the concept you mean, such as " ^
+    quote (Long_Name.base_name c) ^ ". Please write the type name of the concept you mean, such as " ^
     quote shown);
 
 (*the user's own abbreviation c of the type of a concept, as the type T is written: it would
@@ -471,7 +531,7 @@ type reading =
 fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy : reading =
   let
     val thy = Proof_Context.theory_of lthy;
-    val host = host_of lthy;
+    val host = host_of "concept_instance" lthy;
     val pos = Binding.pos_of b;
     val (args_D, D) = read_concept lthy b concept;
     (*an instance of a theory by the name of a family is a member of it, named by the family
@@ -504,7 +564,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
             Concept_Type.commas_and (clauses |> map (fn (path, _) =>
               quote (space_implode "." (map #1 path)) ^ Position.here (#2 (List.last path)))) ^
             " because " ^ Binding.name_of a ^ ": " ^ quoted s ^
-            " already specifies every field of " ^ quote (Binding.long_name_of b'))
+            " already specifies every component of " ^ quote (Binding.long_name_of b'))
       | _ => ());
 
     (* the parameters *)
@@ -989,7 +1049,7 @@ fun pretty_member thy {family = a, concept = D, continued = c_P} fact =
     Pretty.chunks
      [Pretty.str
         ("Defined no new constant: " ^ Long_Name.base_name D ^
-          " has no fields beyond those of " ^ Long_Name.base_name P ^ ", so the existing " ^
+          " has no components beyond those of " ^ Long_Name.base_name P ^ ", so the existing " ^
           member_name a c_P ^ " is used."),
       Pretty.str "Proved the concept fact",
       Pretty.block
@@ -1138,10 +1198,11 @@ fun finish lthy
     val (destructions', of_concept) = split_last (map (the_single o #2) stored);
     val lthy' =
       lthy1
-      |> Local_Theory.raw_theory
-          (Concept_Package.add_instance_facts c
-            {destructions = map #1 destructions ~~ destructions', of_concept = of_concept} #>
-           fold (Concept_Type.add_implication c) handed)
+      |> Local_Theory.raw_theory (fn thy =>
+          thy
+          |> Concept_Package.add_instance_facts c
+              {destructions = map #1 destructions ~~ destructions', of_concept = of_concept}
+          |> fold (Concept_Type.add_implication c) handed)
       |> note_facts
           (if null table then [((b, []), [([fact], [intro])])]
            else
@@ -1152,10 +1213,7 @@ fun finish lthy
       |> note_rewrites b {names = equations, conditioned = not (null table)} (fn thy2 =>
           map (equation (Proof_Context.transfer thy2 ctxt)) proved_equations)
       (*the rule goes into the intro table, and the fact is activated*)
-      |> Local_Theory.raw_theory
-          (Concept_Reasoner.add_instance_entries (Binding.pos_of b)
-            {rule = export rule, theorem = of_concept});
-      (*TEMPORARY: here an instance without parameters imports the rules of its concept*)
+      |> declared (export rule) {name = c, binding = b, theorem = of_concept};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results
@@ -1187,6 +1245,7 @@ fun finish_member lthy
     val fact = export (from_concept ds);
     (*an equation of rewrites, under the premise concept s where that is assumed*)
     fun equation ctxt' th = export (from_concept (stored_equation ctxt' ds th));
+    val name = member_name family D;
     val lthy' =
       lthy
       |> note_facts [((b, []), [([fact], [Classical.safe_intro NONE])])]
@@ -1194,9 +1253,7 @@ fun finish_member lthy
       |> note_rewrites b {names = equations, conditioned = is_some assumed} (fn thy' =>
           map (equation (Proof_Context.transfer thy' ctxt)) proved_equations)
       (*the fact is the rule of the member, and it is what is activated*)
-      |> Local_Theory.raw_theory
-          (Concept_Reasoner.add_instance_entries (Binding.pos_of b)
-            {rule = fact, theorem = fact});
+      |> declared fact {name = name, binding = b, theorem = fact};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results then
@@ -1209,12 +1266,11 @@ fun finish_member lthy
 (* the command *)
 
 (*TEMPORARY, see Members: the name of a member is entered*)
-fun enter_member ({concept = (_, D), binding = b, member, ...}: reading) constant =
+fun enter_member ({concept = (_, D), binding = b, member, ...}: reading) head =
   (case member of
     SOME {family = a, supers, ...} =>
       Members.map (Symtab.update (member_name a D,
-        {family = a, concept = D, constant = constant, pos = Binding.pos_of b,
-         supers = supers}))
+        {family = a, concept = D, head = head, pos = Binding.pos_of b, supers = supers}))
   | NONE => I);
 
 (*The equations of rewrites that are kept (step 3), of the instance with the structure term t.
@@ -1295,7 +1351,7 @@ fun member_cmd rewrites
         |> Concept_Type.define_instance context
             {family = SOME a, name = b', define = false, concept = concept, params = params,
              where_ = wheres, premises = []}
-        |> (fn ({term, ...}, thy') => (term, enter_member reading NONE thy')));
+        |> (fn ({term, ...}, thy') => (term, enter_member reading (Continued c_P) thy')));
 
     (* the obligation (step 3): under concept s, unless the hidden field of s is True *)
 
@@ -1338,7 +1394,7 @@ fun defined_cmd rewrites
             {family = Option.map #family member, name = b', define = true, concept = concept,
              params = params, where_ = wheres, premises = map formula table}
         |> (fn ({instance, term}, thy') =>
-            ((instance, term), enter_member reading (SOME (#name instance)) thy')));
+            ((instance, term), enter_member reading (Own (#name instance)) thy')));
 
     (* the obligation (step 3) *)
 
@@ -1428,6 +1484,110 @@ val _ =
 
 
 
+(** the context of an instance **)
+
+(*the instance that a written name means: the constant of an instance, or a member of a family
+  that defines no constant, by its name as written*)
+fun instance_named thy xname =
+  find_first (Symtab.defined (Declarations.get thy)) [Sign.intern_const thy xname, xname];
+
+(*What the context of an instance fixes and assumes (instance-context plan, section 1), from
+  the theorem from concept t to the declared concept D t: x.of_concept for an instance with a
+  constant, the fact of a member that defines none.  segments: those of the binding of the
+  instance; fixes: the variables of the instance term t, in the order of the parameters;
+  rule: concept t ==> D t, whose premise the context assumes whole, or D t alone where the
+  theorem has no such premise or the hidden field of t is True; axiom: the name of D t in the
+  context, the last segment with _axiom.  D t is the one fact that goes through assumption
+  destruction*)
+fun instance_elements thy x =
+  let
+    val {path = segments, theorem} = the (Symtab.lookup (Declarations.get thy) x);
+    val th = Thm.unvarify_global thy (Concept_Type.stored_in thy theorem);
+    val t = Thm.concl_of th |> HOLogic.dest_Trueprop |> Term.dest_comb |> #2;
+    val fixes =
+      (case Concept_Type.get_instance thy x of
+        SOME {params, ...} => map dest_Free params
+      | NONE => rev (Term.add_frees t []));
+    val rule =
+      if Thm.no_prems th then th
+      else
+        (case Concept_Type.concept_holds (Proof_Context.init_global thy) t of
+          SOME holds => Thm.implies_elim th holds
+        | NONE => th);
+  in
+    {segments = segments, fixes = fixes, term = t, rule = rule,
+     axiom = Binding.name (List.last segments ^ "_axiom")}
+  end;
+
+(*the host of an instance in a concept: the concept of the conclusion of its destruction lemma
+  ambient*)
+fun host_concept thy x =
+  Concept_Package.instance_facts thy x
+  |> Option.mapPartial (fn {destructions, ...} => AList.lookup (op =) destructions "ambient")
+  |> Option.map (dest_Const_name o Term.head_of o HOLogic.dest_Trueprop o Thm.concl_of);
+
+(*the concept of an instance that is a member of a family*)
+fun member_concept thy x =
+  (case Concept_Type.get_instance thy x of
+    SOME {family = SOME _, concept = (_, D), ...} => SOME D
+  | SOME _ => NONE
+  | NONE => Option.map #concept (Symtab.lookup (Members.get thy) x));
+
+(*The lookup chain of the context of an instance after its own prefixes: for an instance in a
+  concept the prefixes of its host and of the host's parent chain; for a member of a family
+  those of the members with the same constant at the head of their structure terms, whose
+  concepts are on the parent chain of its own, the nearer first.  The structure terms are not
+  compared: members declared on different types count too (the owner, 2026-12-05).
+  TEMPORARY: for a global instance in no family the plan names no chain (zone B)*)
+fun instance_chain thy x =
+  (case (host_concept thy x, member_concept thy x) of
+    (SOME C, _) => Concept_Package.qualifiers thy C
+  | (NONE, SOME D) =>
+      let
+        val c = the_default x (continued_of thy x);
+        (*each by the name of its context, with its concept*)
+        val same_head =
+          Symtab.fold (fn (name, {concept, head, ...}: member) =>
+            (case head of
+              Own c' => c' = c ? cons (c', concept)
+            | Continued c' => c' = c ? cons (name, concept))) (Members.get thy) [];
+      in
+        Concept_Package.parent_chain thy D |> maps (fn C =>
+          same_head
+          |> filter (fn (_, C') => C' = C)
+          |> maps (Concept_Package.recorded_prefixes thy o #1))
+      end
+  | (NONE, NONE) => []);
+
+(*the named target of the context of an instance*)
+fun instance_block thy x : Concept_Package.block =
+  let
+    val {segments, fixes, rule, axiom, ...} = instance_elements thy x;
+    val name = extern_instance (Proof_Context.init_global thy) x;
+  in
+    {whose = Concept_Package.Instance_Context {instance = x, axiom = axiom, rule = rule},
+     path = segments, name = name, fixes = fixes,
+     chain = fn thy' => instance_chain thy' x,
+     (*the approved texts*)
+     errors =
+      {global_interpretation =
+        "global_interpretation cannot be used in the context of the instance " ^ quote name ^
+        "\nPlease use interpretation instead, whose facts last until the end of this context, " ^
+        "or write global_interpretation outside the context of the instance",
+       sublocale =
+        "sublocale cannot be used in the context of the instance " ^ quote name ^
+        ": an instance is not a locale\n" ^
+        "Please use interpretation instead, whose facts last until the end of this context"}}
+  end;
+
+(*a name that a user writes for a target, which is not that of a concept, is tried as the name
+  of an instance*)
+val _ =
+  Theory.setup (Context.theory_map (Named_Target.Other_Target.add 1 (fn (thy, (xname, _)) =>
+    fn NONE => Option.map (Concept_Package.target o instance_block thy) (instance_named thy xname)
+     | some => some)));
+
+
 (** printing instances **)
 
 (*the instances declared of a concept*)
@@ -1451,8 +1611,7 @@ fun names_of_family ctxt a =
   let val thy = Proof_Context.theory_of ctxt in
     sort_strings
       (map (Proof_Context.extern_const ctxt o #name) (instances_of_family thy a) @
-        filter (fn name => is_none (#constant (the (Symtab.lookup (Members.get thy) name))))
-          (members_of_family thy a))
+        filter (is_some o continued_of thy) (members_of_family thy a))
   end;
 
 (*one line for each name; nothing for none*)
