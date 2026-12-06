@@ -57,7 +57,17 @@ sig
   val declare: header -> theory -> concept * theory
   datatype place = In_Concept of string | In_Instance of string | Outside
   val place_of: Proof.context -> place
-  val in_instance: string -> Proof.context -> Proof.context
+  val record_prefix: string -> string list -> theory -> theory
+  val recorded_prefixes: theory -> string -> string list
+  val parent_chain: theory -> string -> string list
+  val qualifiers: theory -> string -> string list
+  datatype whose =
+      Concept_Block of {concept: string, axiom: binding, prop: term}
+    | Instance_Context of {instance: string, axiom: binding, rule: thm}
+  type block =
+   {whose: whose, path: string list, name: string, fixes: (string * typ) list,
+    chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}}
+  val target: block -> Named_Target.other_target
   val block_of: Proof.context -> string option
   val pretty_constant: theory -> string -> Pretty.T
   val pretty_constants: theory -> header -> Pretty.T
@@ -296,8 +306,9 @@ fun map_concept f ({name, def, components, construction}: 'a concept_of) : 'b co
 fun map_entailment f ({distance, entailment, path}: 'a entailment_of) : 'b entailment_of =
   {distance = distance, entailment = f entailment, path = path};
 
-(*prefixes: by concept, the prefixes under which its facts are stored, each with the number of
-  ancestors of the theory that stored facts under it*)
+(*prefixes: by the name of a concept or an instance, the prefixes under which a declaration or a
+  block has stored facts of it, each with the number of ancestors of the theory that stored facts
+  under it*)
 structure Data = Theory_Data
 (
   type T =
@@ -317,15 +328,24 @@ structure Data = Theory_Data
 
 val unnamed = Binding.name "unnamed";
 
-(*a block of a concept stores its facts under the path of the concept, added to the naming of
-  the theory*)
-fun block_naming name = Name_Space.mandatory_path (Long_Name.base_name name);
+(*a block stores its facts under its path, added to the naming of the theory; that of a concept
+  is the base name of the concept*)
+val block_naming = fold Name_Space.mandatory_path;
+
+fun concept_path name = [Long_Name.base_name name];
 
 (*the prefix of these names, with the number of ancestors of the theory; for a theory with its
   own naming, not that of a block*)
-fun block_prefix thy name =
+fun block_prefix thy path =
   (length (Context.ancestors_of thy),
-    Long_Name.qualifier (Name_Space.full_name (block_naming name (Sign.naming_of thy)) unnamed));
+    Long_Name.qualifier (Name_Space.full_name (block_naming path (Sign.naming_of thy)) unnamed));
+
+(*that facts of a concept or an instance are stored under the prefix of a path in this theory,
+  for the lookup chain of its blocks*)
+fun record_prefix name path thy =
+  thy |> Data.map (fn {concepts, entailments, prefixes} =>
+    {concepts = concepts, entailments = entailments,
+     prefixes = Symtab.insert_list (op =) (name, block_prefix thy path) prefixes});
 
 (*a concept as it is stored: its theorems are taken where they are used*)
 fun stored_concept thy = Name_Space.lookup (#concepts (Data.get thy));
@@ -492,7 +512,7 @@ fun owns_type thy name = #owner (Concept_Type.the_info thy name) = name;
 (*the approved text for the name a of a fact that the concept has by its declaration*)
 fun already_bound ctxt cname a th =
   error ("The name " ^ quote a ^ " is already bound to the fact " ^ cname ^ "." ^ a ^ ": " ^
-    Thm.string_of_thm ctxt th ^ "\nUse a different name");
+    Thm.string_of_thm ctxt th ^ "\nPlease use a different name");
 
 (*run when a concept is declared, after its data are stored*)
 structure Declared = Hooks(type arg = string type state = theory);
@@ -722,7 +742,8 @@ fun define b S (parents: (string option * kind * term) list)
            entailments =
              Symtab.update (name, Symtab.map (K (map_entailment Concept_Type.store)) table)
                entailments,
-           prefixes = Symtab.insert_list (op =) (name, block_prefix thy' name) prefixes}));
+           prefixes = prefixes})
+          |> record_prefix name (concept_path name));
   in (concept, Declared.invoke (Context.Theory thy4) name thy4) end;
 
 (*the concept of a header: its type, then its predicate*)
@@ -768,19 +789,24 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
 
 (* the lookup chain *)
 
-(*the order among the prefixes of one concept: that of a theory with more ancestors first, so a
-  theory before those it imports; then by name*)
-val sorted_prefixes = sort (prod_ord (rev_order o int_ord) string_ord) #> map #2;
+(*the prefixes under which a declaration or a block has stored facts of a concept or an
+  instance: that of a theory with more ancestors first, so a theory before those it imports; then
+  by name*)
+fun recorded_prefixes thy name =
+  Symtab.lookup_list (#prefixes (Data.get thy)) name
+  |> sort (prod_ord (rev_order o int_ord) string_ord) |> map #2;
 
-fun stored_prefixes thy name = Symtab.lookup_list (#prefixes (Data.get thy)) name;
+(*the prefixes that resolve a short name in a block first: that of the block, which is there
+  before the block stores a fact, then those recorded under its name*)
+fun own_prefixes thy path name =
+  let val (_, own) = block_prefix thy path
+  in own :: remove (op =) own (recorded_prefixes thy name) end;
 
-(*the prefixes that resolve a short name in the block of the concept: its own, that of the
-  block first, which is there before the block stores a fact; then those of the concepts that
-  it reaches along parent edges, the nearer first, among equals by name*)
-fun qualifiers thy name =
+(*the concepts that a concept reaches along parent edges, each with the least number of edges:
+  the nearer first, among equals by name*)
+fun parent_chain thy name =
   let
     val parents = map #1 o parent_edges thy;
-    (*the concepts reached along parent edges, each with the least number of edges*)
     fun reach _ [] reached = reached
       | reach d cs reached =
           let
@@ -788,13 +814,7 @@ fun qualifiers thy name =
               distinct (op =) (maps parents cs)
               |> filter_out (fn c => c = name orelse AList.defined (op =) reached c);
           in reach (d + 1) next (reached @ map (rpair d) next) end;
-    val chain =
-      reach 1 [name] [] |> sort (prod_ord int_ord string_ord o apply2 swap) |> map #1;
-    val (_, own) = block_prefix thy name;
-  in
-    own :: remove (op =) own (sorted_prefixes (stored_prefixes thy name)) @
-    maps (sorted_prefixes o stored_prefixes thy) chain
-  end;
+  in reach 1 [name] [] |> sort (prod_ord int_ord string_ord o apply2 swap) |> map #1 end;
 
 
 (* what a block fixes and assumes *)
@@ -805,6 +825,65 @@ fun elements thy name =
     {S = S, axiom = Binding.name (Long_Name.base_name name ^ "_axiom"),
      assumption = HOLogic.mk_Trueprop (holds name S)}
   end;
+
+(*What is at the bottom of a context: the block of a concept, by the name of the concept; the
+  context of an instance, by the name of the instance; neither.  One slot: a context is in one
+  of the three.  The target puts the first two (target, below)*)
+datatype place = In_Concept of string | In_Instance of string | Outside;
+
+(*Whose block a named target of this package is, by the name of the concept or the instance,
+  with the fact of the block, which is taken apart as it comes in, and the assumption on which
+  its facts may depend.  Concept_Block: the assumption is the fact prop.  Instance_Context: rule
+  is the fact with the assumption as its premise, where there is one; the assumption is not
+  taken apart.  axiom: the name of the fact.  What is shown: the assumption, under that name
+  only where it is the fact*)
+datatype whose =
+    Concept_Block of {concept: string, axiom: binding, prop: term}
+  | Instance_Context of {instance: string, axiom: binding, rule: thm};
+
+fun whose_name (Concept_Block {concept, ...}) = concept
+  | whose_name (Instance_Context {instance, ...}) = instance;
+
+fun assumption_prop (Concept_Block {prop, ...}) = SOME prop
+  | assumption_prop (Instance_Context {rule, ...}) =
+      (case Thm.prems_of rule of [A] => SOME A | _ => NONE);
+
+(*A named target of this package.  path: under which it names what it stores; name: as it is
+  shown; fixes: the variables at the bottom of its context, in order; chain: the prefixes that
+  resolve a short name after those of the block itself, in a theory; errors: of
+  global_interpretation and sublocale in it.  The block of a concept checks the names of its
+  facts and constants against those of the concept and tells of its constants (Defined); the
+  context of an instance does neither*)
+type block =
+ {whose: whose, path: string list, name: string, fixes: (string * typ) list,
+  chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}};
+
+(*the prefixes that resolve a short name in a block, in a theory: its own, then its chain*)
+fun lookup_chain thy ({whose, path, chain, ...}: block) =
+  own_prefixes thy path (whose_name whose) @ chain thy;
+
+(*the block of a concept*)
+fun concept_block thy name : block =
+  let
+    val {S, axiom, assumption} = elements thy name;
+    val cname = Long_Name.base_name name;
+  in
+    {whose = Concept_Block {concept = name, axiom = axiom, prop = assumption},
+     path = concept_path name, name = cname, fixes = [dest_Free S],
+     chain = fn thy' => maps (recorded_prefixes thy') (parent_chain thy' name),
+     errors =
+      {global_interpretation =
+        "global_interpretation cannot be used in concept " ^ quote cname ^
+        "\nPlease use interpretation instead, whose facts last until the end of this context, " ^
+        "or write global_interpretation outside the concept",
+       sublocale =
+        "sublocale cannot be used in concept " ^ quote cname ^
+        ": a concept is not a locale\n" ^
+        "Please use interpretation instead, whose facts last until the end of this context"}}
+  end;
+
+(*the prefixes that resolve a short name in the block of a concept*)
+fun qualifiers thy name = lookup_chain thy (concept_block thy name);
 
 
 (* notes *)
@@ -818,15 +897,19 @@ fun shift_consumes n th =
 (*a theorem that re-declares a fact and depends on nothing but the assumption of the block, with
   that assumption made a premise again: it has no hyps and is stored as it is.  NONE for every
   other theorem, which takes the stock export*)
-fun redeclared name lthy =
+fun redeclared ({whose, ...}: block) lthy =
   if Local_Theory.redeclaring lthy then
-    let val A = Thm.cterm_of lthy (#assumption (elements (Proof_Context.theory_of lthy) name)) in
+    let val A = Option.map (Thm.cterm_of lthy) (assumption_prop whose) in
       fn th =>
         let val hyps = Thm.chyps_of th in
           if null hyps then SOME th
-          else if forall (fn h => h aconvc A) hyps then
-            SOME (th |> Thm.implies_intr A |> Rule_Cases.save th |> shift_consumes 1)
-          else NONE
+          else
+            (case A of
+              SOME A =>
+                if forall (fn h => h aconvc A) hyps then
+                  SOME (th |> Thm.implies_intr A |> Rule_Cases.save th |> shift_consumes 1)
+                else NONE
+            | NONE => NONE)
         end
     end
   else K NONE;
@@ -842,6 +925,33 @@ fun export redeclared (name_pos, th) lthy =
       |>> (fn (_, global) =>
         (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th, Rule_Cases.save th' global))
   | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
+
+(*the standard morphism from the working context to a target context, the theory or a level of
+  the block, except that a theorem that is stored as it is goes to every target in its global
+  form: the one theorem that notes would store*)
+fun block_morphism block lthy =
+  if Local_Theory.redeclaring lthy then
+    let
+      val thy_ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy);
+      val (as_it_is, _) =
+        lthy |> Local_Theory.global_form_result (fn lthy' =>
+          (Local_Theory.standard_morphism lthy' thy_ctxt, lthy'));
+      val redeclared = redeclared block lthy;
+    in
+      fn ctxt =>
+        let val phi = Local_Theory.standard_morphism lthy ctxt in
+          Morphism.morphism "Concept_Package.block_morphism"
+           {binding = [K (Morphism.binding phi)],
+            typ = [K (Morphism.typ phi)],
+            term = [K (Morphism.term phi)],
+            fact = [K (map (fn th =>
+              (case redeclared th of
+                SOME th' => Rule_Cases.save th' (Morphism.thm as_it_is th')
+              | NONE => Morphism.thm phi th)))]}
+          |> Morphism.set_context' lthy
+        end
+    end
+  else Local_Theory.standard_morphism lthy;
 
 (*the entries that partial evaluation makes of each fact, in order: the declarations that it
   splits off, if any, then the entry with the binding of the fact*)
@@ -896,9 +1006,12 @@ fun check_fact_names name facts lthy =
 
 (*the facts of a block are stored in the theory in their global forms and bound nowhere else;
   the caller gets the local forms, as from the stock notes*)
-fun notes name kind facts lthy =
+fun notes (block as {whose, path, ...}: block) kind facts lthy =
   let
-    val _ = check_fact_names name facts lthy;
+    val _ =
+      (case whose of
+        Concept_Block {concept, ...} => check_fact_names concept facts lthy
+      | Instance_Context _ => ());
     val thy = Proof_Context.theory_of lthy;
     (*the attributes once, in the block: those that change a theorem act on the statement as it
       is handed in; the others stay, for the theorem that is stored*)
@@ -908,29 +1021,35 @@ fun notes name kind facts lthy =
       |> map (apfst (apfst (fn b => if Binding.is_empty b then unnamed else b)))
       |> Attrib.partial_evaluation lthy
       |> regroup facts;
-    val export = export (redeclared name lthy);
+    val export = export (redeclared block lthy);
     val (exported, lthy1) =
       (flat groups, lthy) |-> fold_map (fn (a, thms) => fn lthy' =>
         let val thms' = Thm_Name.expr (Local_Theory.full_name_pos lthy' (#1 a)) thms
         in lthy' |> fold_map (fn (args, atts) => fold_map export args #>> rpair atts) thms'
           |>> pair a end);
     val local_facts = Attrib.map_thms #1 exported;
+    val global_thms = Attrib.map_thms #2 exported;
     (*what the caller gets: the local forms with the remaining attributes applied, in a copy of
       the context that is dropped*)
     val local_results =
       #1 (Attrib.local_notes kind local_facts (Context_Position.not_really lthy1));
-    val global_facts = Attrib.map_thms #2 exported;
-    (*with the prefix of the block, for the lookup chain of later blocks*)
-    val prefix = block_prefix thy name;
+    (*the theorems that are stored, with the remaining attributes, whose arguments go to a level
+      as declarations do (block_morphism): a term read in the block has its fixed variables
+      there*)
+    val to = block_morphism block lthy;
+    fun stored_at ctxt = Attrib.map_facts ((map o map) (Token.transform (to ctxt))) global_thms;
+    val global_facts = stored_at (Proof_Context.init_global thy);
+    (*with the prefix of the block, for the lookup chain of later blocks; it is recorded in the
+      naming of the theory, not in that of the block, which the theory has while the facts are
+      stored*)
     val (stored, lthy2) =
-      lthy1 |> Local_Theory.background_theory_result
-        (Attrib.global_notes kind global_facts
-          ##> Data.map (fn {concepts, entailments, prefixes} =>
-            {concepts = concepts, entailments = entailments,
-             prefixes = Symtab.insert_list (op =) (name, prefix) prefixes}));
+      lthy1
+      |> Local_Theory.background_theory_result (Attrib.global_notes kind global_facts)
+      ||> Local_Theory.raw_theory (record_prefix (whose_name whose) path);
     (*what the remaining attributes declare, at every level, for the theorems that are stored*)
-    val declared = map (apfst (K Binding.empty_atts)) global_facts;
-    val lthy3 = lthy2 |> Local_Theory.map_contexts (K (Attrib.local_notes kind declared #> #2));
+    val lthy3 =
+      lthy2 |> Local_Theory.map_contexts (fn _ => fn ctxt =>
+        #2 (Attrib.local_notes kind (map (apfst (K Binding.empty_atts)) (stored_at ctxt)) ctxt));
     val results =
       unflat groups (map2 (fn (a, _) => fn (_, ths) => (a, ths)) stored local_results)
       |> map List.last;
@@ -939,37 +1058,10 @@ fun notes name kind facts lthy =
 
 (* declaration *)
 
-(*the standard morphism from the working context to a target context, the theory or a level of
-  the block, except that a theorem that is stored as it is goes to every target in its global
-  form: the one theorem that notes would store*)
-fun block_morphism name lthy =
-  if Local_Theory.redeclaring lthy then
-    let
-      val thy_ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy);
-      val (as_it_is, _) =
-        lthy |> Local_Theory.global_form_result (fn lthy' =>
-          (Local_Theory.standard_morphism lthy' thy_ctxt, lthy'));
-      val redeclared = redeclared name lthy;
-    in
-      fn ctxt =>
-        let val phi = Local_Theory.standard_morphism lthy ctxt in
-          Morphism.morphism "Concept_Package.block_morphism"
-           {binding = [K (Morphism.binding phi)],
-            typ = [K (Morphism.typ phi)],
-            term = [K (Morphism.term phi)],
-            fact = [K (map (fn th =>
-              (case redeclared th of
-                SOME th' => Rule_Cases.save th' (Morphism.thm as_it_is th')
-              | NONE => Morphism.thm phi th)))]}
-          |> Morphism.set_context' lthy
-        end
-    end
-  else Local_Theory.standard_morphism lthy;
-
 (*the data of a package go to the theory and to every level of the block, as in the stock theory
   target; they are not replayed when the block is opened again*)
-fun declaration name (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl lthy =
-  let val phi = block_morphism name lthy in
+fun declaration block (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl lthy =
+  let val phi = block_morphism block lthy in
     lthy
     |> Local_Theory.background_theory (Context.theory_map (fn context =>
         Morphism.form
@@ -1014,34 +1106,33 @@ fun check_constant name b lthy =
       else lthy
   | NONE => lthy);
 
+(*f with the concept, for the block of a concept*)
+fun registered ({whose, ...}: block) f =
+  (case whose of Concept_Block {concept, ...} => f concept | Instance_Context _ => I);
+
 (*the constant of the theory as in a theory target, but the levels of the block get no
   abbreviation for its short name, and the theory no mixfix: both are left to those that listen.
   The local name that the stock lifting binds lasts until the end of the command*)
-fun foundation name (((b, U), mx), (b_def, rhs)) params =
-  check_constant name b
+fun foundation block (((b, U), mx), (b_def, rhs)) params =
+  registered block (fn name => check_constant name b)
   #> Generic_Target.background_foundation (((b, U), NoSyn), (b_def, rhs)) params
-  #-> (fn (lhs, def) => defined name (b, mx) lhs #> pair (lhs, def));
+  #-> (fn (lhs, def) => registered block (fn name => defined name (b, mx) lhs) #> pair (lhs, def));
 
-fun target_abbrev name prmode (b, mx) global_rhs (_, term_params) =
-  check_constant name b
+fun target_abbrev block prmode (b, mx) global_rhs (_, term_params) =
+  registered block (fn name => check_constant name b)
   #> Local_Theory.background_theory_result (Sign.add_abbrev (#1 prmode) (b, global_rhs))
   #-> (fn (lhs, _) =>
-    defined name (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params)));
+    registered block (fn name =>
+      defined name (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params))));
 
 
 (* the target *)
 
 (*whether a fact that a context indexes by its proposition is taken apart as it comes in: read
-  by the function on those facts (concept_reasoner.ML).  Off by default; the block of a concept
-  puts it on for its own assumption (target, below)*)
+  by the function on those facts (concept_reasoner.ML).  Off by default; a block puts it on for
+  its own fact (target, below)*)
 val auto_extraction =
   Attrib.setup_config_bool \<^binding>\<open>auto_concept_extraction\<close> (K false);
-
-(*What is at the bottom of a context: the block of a concept, by the name of the concept; the
-  context of an instance, by the name of the instance; neither.  One slot: a context is in one
-  of the three.  The block of a concept puts the first (target, below); the command of an
-  instance puts the second for its own context (in_instance)*)
-datatype place = In_Concept of string | In_Instance of string | Outside;
 
 structure Place = Proof_Data
 (
@@ -1050,67 +1141,84 @@ structure Place = Proof_Data
 );
 
 val place_of = Place.get;
-val in_instance = Place.put o In_Instance;
 
 (*the concept in whose block a context lies*)
 fun block_of ctxt = (case place_of ctxt of In_Concept name => SOME name | _ => NONE);
 
-fun target name : Named_Target.other_target =
+fun target (block as {whose, path, name, fixes, errors, ...}: block)
+    : Named_Target.other_target =
   let
-    val cname = Long_Name.base_name name;
-    fun fixes S = let val (s, T) = dest_Free S in [(Binding.name s, SOME T, NoSyn)] end;
+    val fixes' = map (fn (x, T) => (Binding.name x, SOME T, NoSyn)) fixes;
     fun setup thy =
       let
-        val {S, axiom, assumption} = elements thy name;
         val ctxt =
           Proof_Context.init_global thy
-          |> Variable.declare_term S
-          |> Proof_Context.add_fixes (fixes S) |> #2;
+          |> fold (Variable.declare_term o Free) fixes
+          |> Proof_Context.add_fixes fixes' |> #2;
+        (*the fact of the block is a fact of a statement, as in a context with assumes: indexed
+          by its proposition.  It is taken apart whatever auto_concept_extraction says: it is the
+          package's own fact, not one that the user states.  A fact stated inside the block
+          follows the setting of the user*)
+        fun as_statement f ctxt' =
+          ctxt'
+          |> Config.put auto_extraction true
+          |> Proof_Context.set_stmt true
+          |> f
+          |> Proof_Context.restore_stmt ctxt'
+          |> Config.restore auto_extraction ctxt';
+        val assumed =
+          (case whose of
+            Concept_Block {axiom, prop, ...} =>
+              ctxt |> as_statement
+                (Proof_Context.add_assms Assumption.assume_export
+                  [((axiom, [Classical.safe_intro NONE]), [(prop, [])])] #> #2)
+          | Instance_Context {axiom, rule, ...} =>
+              let
+                val ctxt' = Variable.declare_term (Thm.prop_of rule) ctxt;
+                val (fact, ctxt'') =
+                  (case Thm.nprems_of rule of
+                    0 => (rule, ctxt')
+                  | _ =>
+                      Assumption.add_assumes [Thm.cprem_of rule 1] ctxt'
+                      |>> (fn ths => Thm.implies_elim rule (the_single ths)));
+              in
+                ctxt'' |> as_statement
+                  (Proof_Context.note_thmss "" [((axiom, []), [([fact], [])])] #> #2)
+              end);
       in
-        (*the assumption is a fact of a statement, as in a context with assumes: indexed by
-          its proposition.  It is taken apart whatever auto_concept_extraction says: it is the
-          package's own assumption, not a fact that the user states.  A fact stated inside
-          the block follows the setting of the user*)
-        ctxt
-        |> Config.put auto_extraction true
-        |> Proof_Context.set_stmt true
-        |> Proof_Context.add_assms Assumption.assume_export
-            [((axiom, [Classical.safe_intro NONE]), [(assumption, [])])] |> #2
-        |> Proof_Context.restore_stmt ctxt
-        |> Config.restore auto_extraction ctxt
-        |> Proof_Context.put_default_fact_qualifiers (qualifiers thy name)
+        assumed
+        |> Proof_Context.put_default_fact_qualifiers (lookup_chain thy block)
         |> Config.put Local_Theory.global_form_enabled true
-        |> Place.put (In_Concept name)
+        |> Place.put
+            (case whose of
+              Concept_Block {concept, ...} => In_Concept concept
+            | Instance_Context {instance, ...} => In_Instance instance)
       end;
     fun pretty lthy =
       let
-        val thy = Proof_Context.theory_of lthy;
-        val {S, axiom, assumption} = elements thy name;
-        val ctxt = Proof_Context.init_global thy;
+        val ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy);
+        val (keyword, assumes) =
+          (case (whose, assumption_prop whose) of
+            (Concept_Block {axiom, prop, ...}, _) => ("concept", [((axiom, []), [(prop, [])])])
+          | (Instance_Context _, SOME A) => ("instance", [(Binding.empty_atts, [(A, [])])])
+          | (Instance_Context _, NONE) => ("instance", []));
       in
-        [Pretty.block (Pretty.keyword1 "concept" :: Pretty.brk 1 :: Pretty.str cname ::
+        [Pretty.block (Pretty.keyword1 keyword :: Pretty.brk 1 :: Pretty.str name ::
           maps (fn elem => [Pretty.fbrk, Pretty.chunks (Element.pretty_ctxt ctxt elem)])
-           [Element.Fixes (fixes S),
-            Element.Assumes [((axiom, []), [(assumption, [])])]])]
+           ((not (null fixes') ? cons (Element.Fixes fixes'))
+             (if null assumes then [] else [Element.Assumes assumes])))]
       end;
-    fun not_possible command hint _ =
-      error (command ^ " cannot be used in concept " ^ quote cname ^ hint);
+    fun not_possible message _ = error message;
   in
-    {naming = block_naming name,
+    {naming = block_naming path,
      setup = setup,
      operations =
-      {define = Generic_Target.define (foundation name),
-       notes = notes name,
-       abbrev = Generic_Target.abbrev (target_abbrev name),
-       declaration = declaration name,
-       theory_registration =
-         not_possible "global_interpretation"
-           ("\nUse interpretation instead, whose facts last until the end of this context, " ^
-            "or write global_interpretation outside the concept"),
-       locale_dependency =
-         not_possible "sublocale"
-           (": a concept is not a locale\n" ^
-            "Use interpretation instead, whose facts last until the end of this context"),
+      {define = Generic_Target.define (foundation block),
+       notes = notes block,
+       abbrev = Generic_Target.abbrev (target_abbrev block),
+       declaration = declaration block,
+       theory_registration = not_possible (#global_interpretation errors),
+       locale_dependency = not_possible (#sublocale errors),
        pretty = pretty}}
   end;
 
@@ -1121,7 +1229,10 @@ val _ =
         let
           val concepts = #concepts (Data.get thy);
           val name = Name_Space.intern (Name_Space.space_of_table concepts) xname;
-        in if Name_Space.defined concepts name then SOME (target name) else NONE end
+        in
+          if Name_Space.defined concepts name then SOME (target (concept_block thy name))
+          else NONE
+        end
       | some => some)));
 
 
@@ -1163,6 +1274,6 @@ val _ =
           val _ =
             if Config.get_global thy' Proof_Display.show_results
             then Pretty.writeln (pretty_constants thy' header) else ();
-        in Named_Target.init_other [] (target name) thy' end)));
+        in Named_Target.init_other [] (target (concept_block thy' name)) thy' end)));
 
 end;

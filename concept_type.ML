@@ -75,7 +75,8 @@ sig
   val selector_conv: Proof.context -> conv
   val selector_full_conv: Proof.context -> conv
   val selector_simp_tac: Proof.context -> thm list -> int -> tactic
-  val selector_simplify: Proof.context -> thm -> thm option
+  val selector_simpset_init: simpset
+  val selector_simplify: Proof.context -> simpset -> thm -> thm option
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   val may_rewrite: Proof.context -> term -> bool
   val may_rewrite_at_head: Proof.context -> term -> bool
@@ -1453,39 +1454,46 @@ fun with_heads own ss =
   selector simprocs are added to it.  Under these congruence rules the simplifier assumes one
   side while it rewrites the other, and what it assumes becomes rewrite rules there, as in
   simp*)
+val selector_simpset_init =
+  let
+    val ctxt = Context.the_local_context ();
+    val congs =
+      filter rewrites_all_args (map #2 (Simplifier.dest_congs (Simplifier.simpset_of ctxt)));
+  in
+    Simplifier.clear_simpset ctxt
+    |> Simplifier.set_safe_solver Simpdata.safe_solver
+    |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
+    |> fold Simplifier.add_eqcong congs |> Simplifier.simpset_of
+  end;
+
 structure Selector_Simpset = Generic_Data
 (
   type T =
     simpset * Symtab.set *
     {heads: (typ * origin) list Symtab.table, others: (string * typ) list list Symtab.table}
       option lazy;
-  val empty =
-    let
-      val ctxt = Context.the_local_context ();
-      val congs =
-        filter rewrites_all_args (map #2 (Simplifier.dest_congs (Simplifier.simpset_of ctxt)));
-    in
-      Simplifier.clear_simpset ctxt
-      |> Simplifier.set_safe_solver Simpdata.safe_solver
-      |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
-      |> fold Simplifier.add_eqcong congs |> Simplifier.simpset_of
-      |> with_heads Symtab.empty
-    end;
+  val empty = with_heads Symtab.empty selector_simpset_init;
   fun merge (data as (ss1, own1, _), (ss2, own2, _)) =
     if pointer_eq (ss1, ss2) then data
     else with_heads (Symtab.merge (K true) (own1, own2)) (Simplifier.merge_ss (ss1, ss2));
 );
 
-(*the context having the selector Simpset as simpset, with the premises that a surrounding
-  simplification has assumed (put_simpset alone drops them)*)
-fun put_selector_simpset ctxt =
+fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
+
+(*the context having ss in place of the selector Simpset as simpset, with the premises that a
+  surrounding simplification has assumed (put_simpset alone drops them)*)
+fun put_as_selector_simpset ss ctxt =
   ctxt
   |> Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept)
-  |> Simplifier.put_simpset (#1 (Selector_Simpset.get (Context.Proof ctxt)))
+  |> Simplifier.put_simpset ss
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
   |> Config.put making_form_config true;
 
+fun put_selector_simpset ctxt = put_as_selector_simpset (selector_simpset_of ctxt) ctxt;
+
 in
+
+val selector_simpset_init = selector_simpset_init;
 
 (*change the selector Simpset: f gets a context having it as simpset.  own: f adds the selector
   simproc of this constant, under the name of the constant*)
@@ -1541,14 +1549,15 @@ fun selector_simp_tac ctxt rules i st =
   | SOME NONE => Seq.empty
   | NONE => Seq.single st);
 
-(*a theorem simplified by the selector Simpset as in asm_lr_simplify: each premise is rewritten,
-  then assumed for what follows it.  What is assumed makes no rewrite rule: it only enters the
-  premises, where it solves the conditions of the equations; the mksimps handlers still take
-  it apart.  None where the steps do not suffice*)
-fun selector_simplify ctxt th =
+(*a theorem simplified by the selector Simpset with more merged into it for this call (more:
+  selector_simpset_init with rules added, or Simplifier.empty_ss for none), as in
+  asm_lr_simplify: each premise is rewritten, then assumed for what follows it.  What is assumed
+  makes no rewrite rule: it only enters the premises, where it solves the conditions of the
+  equations; the mksimps handlers still take it apart.  None where the steps do not suffice*)
+fun selector_simplify ctxt more th =
   bounded (fn () => Thm.prop_of th) (fn ctxt' =>
     Simplifier.asm_lr_simplify
-      (put_selector_simpset ctxt'
+      (put_as_selector_simpset (Simplifier.merge_ss (selector_simpset_of ctxt', more)) ctxt'
         |> Simplifier.set_mksimps_context (fn prem => fn ctxt'' =>
             ([], Simplifier.add_prems [prem] ctxt''))) th) ctxt;
 
@@ -2853,7 +2862,7 @@ fun check_declaration thy b args parent items =
             quote (Proof_Context.extern_const (Proof_Context.init_global thy) c) ^
             " in concept " ^ quote (Long_Name.base_name d) ^ "\n" ^
             "Concept " ^ quote cname ^ " inherits this name and cannot define it again\n" ^
-            "Use a different name")
+            "Please use a different name")
       | NONE => ()));
     val _ = items |> List.app
       (fn View {parent = p, ...} => check_parent thy cname p | Field _ => ());
@@ -3035,7 +3044,7 @@ fun declare {name = b, args, parent, items} thy0 =
               else
                 let val x' = Binding.name_of (#qualifier (nth views k)) in
                   error (assignment_of field ^ " uses " ^ quote x' ^
-                    ", which is not defined yet. Move " ^ quote x' ^ " before " ^ quote qname)
+                    ", which is not defined yet. Please move " ^ quote x' ^ " before " ^ quote qname)
                 end));
         val _ = check_determined ctxt sT (assignment_of field) t;
         val subst =
@@ -3280,7 +3289,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                 " part must equal " ^ shown ^ ", but:",
               "  " ^ shown ^ " :: " ^ print_typ T_A,
               "  the " ^ l ^ " part of " ^ xname ^ " :: " ^ print_typ T_D,
-              "Check your type declarations"])
+              "Please check your type declarations"])
           end;
         val m = matcher thy [(T_A, T_D)] handle Type.TYPE_MATCH => type_error ();
         val count = length (flat_leaves thy (node layer p_A));
