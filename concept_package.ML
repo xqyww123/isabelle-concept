@@ -1349,14 +1349,20 @@ fun defined name (b, mx) lhs lthy =
   else
     Defined.invoke (Context.Proof lthy) {concept = name, binding = b, mixfix = mx, lhs = lhs} lthy;
 
-(*a constant under the name of the concept with the name of the view of its major parent, or
-  with a composite name: a constant of the block, or an instance declared in the concept*)
+(*a constant under the name of the concept, of the block or an instance declared in the
+  concept, with the name of one that the type layer made for it: a field, a view (of its major
+  parent or with a qualifier), a composite name*)
 fun check_constant name b ctxt =
-  let val x = Binding.name_of b in
-    if member (op =) (Concept_Type.reserved_view_names (Proof_Context.theory_of ctxt) name) x
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val x = Binding.name_of b;
+    val c = Long_Name.append name x;
+  in
+    if Concept_Type.is_field thy c orelse is_some (Concept_Type.view_concept thy c) orelse
+      member (op =) (Concept_Type.reserved_view_names thy name) x
     then
       error ("The constant name " ^ quote x ^ " is already bound to the constant " ^
-        Proof_Context.extern_const ctxt (Long_Name.append name x))
+        Proof_Context.extern_const ctxt c)
     else ()
   end;
 
