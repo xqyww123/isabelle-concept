@@ -23,10 +23,14 @@ sig
   datatype kind =
     Major of string | View of string * string | Edge of string * string list | Plain
   type component = {kind: kind, name: Thm_Name.T option, rule: thm}
-  type concept = {name: string, def: thm, components: component list, construction: thm}
+  type concept =
+   {name: string, def: thm, components: component list, construction: thm,
+    header_assumes: Attrib.fact list, header_rules: thm list}
   type entailment = {distance: int, entailment: thm, path: Thm_Name.T list option}
   val get_concept: theory -> string -> concept option
   val the_concept: theory -> string -> concept
+  val header_assumes: theory -> string -> Attrib.fact list
+  val header_rules: theory -> string -> thm list
   val entailment: theory -> string -> string -> entailment option
   val ancestors: theory -> string -> (string * entailment) list
   val view_rules: theory -> string -> {rule: thm, concept: string, views: string list} list
@@ -44,6 +48,11 @@ sig
     string list
   val steps_in_search: theory -> string * term -> term -> (string * step list) list
   val given_in_search: theory -> string * term -> term -> string list
+  val dest_fact: theory -> term -> (string * string * term) option
+  val fill_concept_premise: Proof.context -> int -> thm -> thm -> thm option
+  val refuse_fill: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> unit
+  val no_concept_premise: Proof.context -> thm -> 'a
+  val left_shows_instance: thm -> bool
   val atomize: Proof.context -> binding -> term -> term * thm
   val holds: string -> term -> term
   val conjuncts: int -> thm -> thm list
@@ -51,6 +60,10 @@ sig
   val add_instance_facts: string -> instance_facts -> theory -> theory
   val instance_facts: theory -> string -> instance_facts option
   structure Declared: HOOKS where type arg = string and type state = theory
+  val storing_target_facts: theory -> bool
+  val shift_consumes: int -> thm -> thm
+  type noted = {concept: string, kind: string, facts: Attrib.fact list}
+  structure Noted: HOOKS where type arg = noted and type state = local_theory
   type defined = {concept: string, binding: binding, mixfix: mixfix, lhs: term}
   structure Defined: HOOKS where type arg = defined and type state = local_theory
   val auto_extraction: bool Config.T
@@ -265,6 +278,11 @@ fun read_assumptions thy name (assumes: (Attrib.binding * (string * string list)
 
 (** concepts **)
 
+(*the concept of a proposition C t, the constant of its predicate, and t*)
+fun dest_fact thy (\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ t\<close>\<close>) =
+      Concept.concept_of_predicate thy c |> Option.map (fn C => (C, c, t))
+  | dest_fact _ _ = NONE;
+
 (*what a conjunct of the predicate's definition says.
   Major: this concept holds of the structure: the major parent of a concept without a type of
     its own, or the predicate concept, for a concept without a major parent;
@@ -287,9 +305,15 @@ datatype kind =
 type 'thm component_of = {kind: kind, name: Thm_Name.T option, rule: 'thm};
 type component = thm component_of;
 
-(*def: C ?S == ...; components in the order of the definition; construction: ... ==> C ?S*)
+(*def: C ?S == ...; components in the order of the definition; construction: ... ==> C ?S;
+  header_assumes: the facts of the assumptions of the header that keep attributes, as Noted has
+  the facts of a block: the theorems as the theory has them, each with the attributes that were
+  left for it; header_rules: the rules C ?S ==> A == True that the declaration put into the
+  simpset for assumptions (define), each with the name of its assumption*)
 type 'thm concept_of =
-  {name: string, def: 'thm, components: 'thm component_of list, construction: 'thm};
+  {name: string, def: 'thm, components: 'thm component_of list, construction: 'thm,
+   header_assumes: (Attrib.binding * ('thm list * Token.src list) list) list,
+   header_rules: 'thm list};
 type concept = thm concept_of;
 
 (*from a concept to an ancestor: the number of steps, C ?S ==> A ?S, and the names of the rules
@@ -297,11 +321,14 @@ type concept = thm concept_of;
 type 'thm entailment_of = {distance: int, entailment: 'thm, path: Thm_Name.T list option};
 type entailment = thm entailment_of;
 
-fun map_concept f ({name, def, components, construction}: 'a concept_of) : 'b concept_of =
+fun map_concept f
+    ({name, def, components, construction, header_assumes, header_rules}: 'a concept_of)
+    : 'b concept_of =
   {name = name, def = f def,
    components = components |> map (fn {kind, name, rule} =>
      {kind = kind, name = name, rule = f rule}),
-   construction = f construction};
+   construction = f construction,
+   header_assumes = Attrib.map_thms f header_assumes, header_rules = map f header_rules};
 
 fun map_entailment f ({distance, entailment, path}: 'a entailment_of) : 'b entailment_of =
   {distance = distance, entailment = f entailment, path = path};
@@ -359,6 +386,12 @@ fun get_concept thy name =
   stored_concept thy name |> Option.map (map_concept (Concept_Type.stored_in thy));
 
 fun the_concept thy name = map_concept (Concept_Type.stored_in thy) (the_stored_concept thy name);
+
+fun header_assumes thy name =
+  Attrib.map_thms (Concept_Type.stored_in thy) (#header_assumes (the_stored_concept thy name));
+
+fun header_rules thy name =
+  map (Concept_Type.stored_in thy) (#header_rules (the_stored_concept thy name));
 
 (*the ancestors of a concept, the base included*)
 fun ancestors thy name =
@@ -428,6 +461,20 @@ fun parent_edges thy name =
       | Edge edge => SOME edge
       | Plain => NONE))
   end;
+
+(*the concepts that a concept reaches along parent edges, each with the least number of edges:
+  the nearer first, among equals by name*)
+fun parent_chain thy name =
+  let
+    val parents = map #1 o parent_edges thy;
+    fun reach _ [] reached = reached
+      | reach d cs reached =
+          let
+            val next =
+              distinct (op =) (maps parents cs)
+              |> filter_out (fn c => c = name orelse AList.defined (op =) reached c);
+          in reach (d + 1) next (reached @ map (rpair d) next) end;
+  in reach 1 [name] [] |> sort (prod_ord int_ord string_ord o apply2 swap) |> map #1 end;
 
 (*a step along parent edges, (X, D, views): from a concept fact X w to D (V w), V the views,
   the one applied first at the head; without views to D w, D a concept that X gives on one
@@ -506,6 +553,100 @@ fun given_along_parent_edges rows thy fact u = map #1 (steps_along_parent_edges 
 fun steps_in_search thy = steps_along_parent_edges (map #1 o ancestors thy) thy;
 fun given_in_search thy fact u = map #1 (steps_in_search thy fact u);
 
+(*Filling a concept premise (2.6 of the declaration plan, 5.3 of the import plan).  rule: its
+  premise number i is a concept fact P s; fact: C t, without premises.  The rule with that
+  premise filled by what the fact gives on the major chain of t.  For the predicate of a
+  concept A: A (V t) along parent edges, V the views of major parents from the type of t to
+  that of A.  For the predicate of all concepts: concept u, u the term below the views of major
+  parents at the head of t; where s below such views is a variable of the type of a concept, u
+  under the views to that type.  The premise is matched against it, so the fact is not
+  instantiated.  by_steps renames the variables of the fact: every term read, and the rule's
+  variables kept apart, are of the theorem that fills the premise.  None where the fact does
+  not give the premise*)
+fun fill_concept_premise ctxt i rule fact =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val base = Concept_Type.base_name thy;
+    val below = Concept_Type.below_major_views thy;
+    val dest = Option.map (fn (C, _, t) => (C, t)) o dest_fact thy;
+    (*the rule so instantiated that select of its premise i is obj, its variables kept apart
+      from those of obj*)
+    fun matched select obj =
+      Concept_Type.match_at thy (select o curry Logic.nth_prem i) obj rule
+      |> Option.map (fn (env, rule') =>
+          Thm.instantiate_beta (Concept_Type.certify ctxt (Concept_Type.instantiation env)) rule');
+    (*given is not instantiated: the premise was matched against its proposition*)
+    fun filled given rule' =
+      SOME (Thm.implies_elim (Thm.permute_prems 0 (i - 1) rule') given
+        |> Thm.permute_prems 0 (~ (i - 1)))
+      handle THM _ => NONE;
+  in
+    if Thm.nprems_of fact > 0 orelse Thm.nprems_of rule < i then NONE
+    else
+      (case (dest (Thm.prem_of rule i), dest (Thm.concl_of fact)) of
+        (SOME (A, s), SOME (C, t)) =>
+          if A = base then
+            let
+              val concept_t = if C = base then fact else by_steps thy [(C, base, [])] fact;
+              val u = below (#2 (the (dest (Thm.concl_of concept_t))));
+              val object =
+                (case below s of
+                  Var (_, S) =>
+                    (case Concept_Type.owner_of_type thy S of
+                      SOME (X, _) => Concept_Type.under_views_to thy X u
+                    | NONE => SOME u)
+                | _ => SOME u);
+            in
+              object |> Option.mapPartial (matched (below o #2 o the o dest))
+              |> Option.mapPartial (fn rule' =>
+                  filled
+                    (Concept_Type.concept_at ctxt (#2 (the (dest (Thm.prem_of rule' i)))) concept_t)
+                    rule')
+            end
+          else if C = base then NONE
+          else
+            (if A = C then SOME []
+             else
+              Concept_Type.under_views_to thy (#owner (Concept_Type.the_info thy A)) t
+              |> Option.mapPartial (fn u => AList.lookup (op =) (steps_in_search thy (C, t) u) A))
+            |> Option.mapPartial (fn steps =>
+                let val given = by_steps thy steps fact
+                in matched I (Thm.prop_of given) |> Option.mapPartial (filled given) end)
+      | _ => NONE)
+  end;
+
+(*The approved text for a fact that no step fills premise i of a rule with (2.6 and 10.1 of the
+  declaration plan): where both are concept facts, the fact without premises, and the concept of
+  the fact is not that of the premise and does not reach it along parent edges.  Nothing else is
+  reported here: it is left to OF.  first: as of_concept says it, which fills the first concept
+  premise; pos: where the fact is written*)
+fun refuse_fill ctxt {first} pos i rule fact =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val base = Concept_Type.base_name thy;
+    val concept_of = Option.map #1 o dest_fact thy;
+  in
+    if Thm.nprems_of fact > 0 orelse Thm.nprems_of rule < i then ()
+    else
+      (case (concept_of (Thm.prem_of rule i), concept_of (Thm.concl_of fact)) of
+        (SOME A, SOME C) =>
+          if A = base orelse C = A orelse
+            C <> base andalso member (op =) (parent_chain thy C) A
+          then ()
+          else
+            error (quote (Syntax.string_of_term ctxt (Thm.prop_of fact)) ^ Position.here pos ^
+              " cannot fill " ^
+              (if first then "the rule's first concept premise" else "the premise") ^
+              ", which needs a fact of " ^ quote (Long_Name.base_name A) ^
+              " or of a descendant of it")
+      | _ => ())
+  end;
+
+(*the approved text of of_concept for a rule without a concept premise*)
+fun no_concept_premise ctxt rule =
+  error ("The rule " ^ quote (Syntax.string_of_term ctxt (Thm.prop_of rule)) ^
+    " has no concept premise at all");
+
 (*a concept with a type of its own has the rule C.equality*)
 fun owns_type thy name = #owner (Concept_Type.the_info thy name) = name;
 
@@ -516,6 +657,49 @@ fun already_bound ctxt cname a th =
 
 (*run when a concept is declared, after its data are stored*)
 structure Declared = Hooks(type arg = string type state = theory);
+
+(*Whether the package is storing facts of a target in the theory: those of a declaration, or
+  those that a block notes.  True within that step only, never in a theory that is handed on:
+  for a function that the attributes of such a fact reach, to leave the fact to those that
+  hear of it from the package (Declared, Noted)*)
+val storing_config =
+  Config.declare_bool ("concept_storing_target_facts", \<^here>) (K false);
+
+val storing_target_facts = Config.apply_global storing_config;
+
+fun storing f thy =
+  thy |> Config.put_global storing_config true |> f
+  ||> Config.restore_global storing_config thy;
+
+
+(** the facts that are stored **)
+
+(*the entries that partial evaluation makes of each fact, in order: the declarations that it
+  splits off, if any, then the entry with the binding of the fact*)
+fun regroup facts evaluated =
+  let
+    fun close entry (pending, groups) =
+      if Binding.is_empty (#1 (#1 entry)) then (entry :: pending, groups)
+      else ([], rev (entry :: pending) :: groups);
+    val ([], groups) = fold close evaluated ([], []);
+    fun rebind ((b, _), _) group =
+      let val (decls, (_, fact)) = split_last group in decls @ [((b, []), fact)] end;
+  in map2 rebind facts (rev groups) end;
+
+(*the attributes once: those that change a theorem act on it, the others stay, for the theorem
+  that is stored; the entries of each fact (regroup)*)
+fun evaluate ctxt facts =
+  facts
+  |> map (apfst (apfst (fn b => if Binding.is_empty b then unnamed else b)))
+  |> Attrib.partial_evaluation ctxt
+  |> regroup facts;
+
+(*the theorems that global_notes gave for facts, each with the attributes that were left for
+  it*)
+fun as_stored (facts: Attrib.fact list) (stored: (string * thm list) list) : Attrib.fact list =
+  map2 (fn (a, thms) => fn (_, ths) =>
+      (a, map2 (fn (_, atts) => fn ths' => (ths', atts)) thms (unflat (map #1 thms) ths)))
+    facts stored;
 
 
 (** the facts of instances **)
@@ -584,6 +768,43 @@ fun atomize ctxt a prop =
         error ("The assumption " ^ at a ^ " is not a formula of HOL: " ^
           quote (Syntax.string_of_term ctxt prop)))
   end;
+
+(*a rule of an assumption, C ?S ==> ..., that has no other premise and the structure in its
+  conclusion*)
+fun about_structure rule =
+  (case Thm.prems_of rule of
+    [holds] =>
+      let val S' = #2 (dest_comb (HOLogic.dest_Trueprop holds))
+      in Term.exists_subterm (fn t => t aconv S') (Thm.concl_of rule) end
+  | _ => false);
+
+(*Whether a copy of such a rule as the simplifier has it, ... ==> A == True, still shows on its
+  left-hand side of which instance it is: every variable of its premises, of terms and of
+  types, is in a subterm of the left-hand side whose type is that of a concept.  A copy without
+  premises always does, and so does one whose premises have no variable: they name their
+  structure themselves.  Where it does not, the simplifier would find the premises for no
+  structure that the left-hand side names*)
+fun left_shows_instance th =
+  (case Thm.prems_of th of
+    [] => true
+  | prems =>
+      let
+        val thy = Thm.theory_of_thm th;
+        val concl = Thm.concl_of th;
+        val lhs = (case try Logic.dest_equals concl of SOME (lhs, _) => lhs | NONE => concl);
+        (*the outermost subterms of the type of a concept, under the binders of types Ts*)
+        fun structures Ts t =
+          if is_some (Concept_Type.owner_of_type thy (fastype_of1 (Ts, t))) then cons t
+          else
+            (case t of
+              Abs (_, T, body) => structures (T :: Ts) body
+            | f $ x => structures Ts f #> structures Ts x
+            | _ => I);
+        val shown = structures [] lhs [];
+      in
+        subset (op =) (fold Term.add_vars prems [], fold Term.add_vars shown []) andalso
+        subset (op =) (fold Term.add_tvars prems [], fold Term.add_tvars shown [])
+      end);
 
 (*the predicate of the declared concept b over the structure S, with its definition, its rules
   and its construction rule.  parents: the conjuncts of the parents, the major one first, or
@@ -659,38 +880,42 @@ fun define b S (parents: (string option * kind * term) list)
 
     (* facts *)
 
-    (*the assumptions first, as their attributes leave them*)
-    val (stored, thy3) = thy1
-      |> Attrib.global_notes ""
+    (*the assumptions first, as their attributes leave them: evaluated as the notes of a block
+      are, so that the theory stores each theorem with the attributes that only declare*)
+    (*a theorem under the name of the assumption that it is made of*)
+    fun hinted name = fold Thm.put_name_hint (the_list name);
+    val assumption_groups =
+      evaluate ctxt1
         (map2 (fn ((a, atts), _) => fn cs =>
-            ((Binding.qualify true cname a, atts), [(map #rule cs, [])]))
+            ((Binding.qualify true cname a, atts),
+              [(map (fn {rule, name, ...}: component => hinted name rule) cs, [])]))
           assumptions (unflat (map #2 assumptions) assumption_components));
+    val (stored, thy3) =
+      thy1 |> storing (Attrib.global_notes "" (flat assumption_groups));
+    (*each assumption, then each of its propositions: the theorem of its fact*)
+    val assumption_thms = maps (#2 o List.last) (unflat assumption_groups stored);
     (*An assumption that is no concept fact, has the structure in it and, in its global form,
       has no premise but C ?S: the simplifier proves it wherever it proves C ?S, by
       C ?S ==> assumption == True.  An equation is only proved so: nothing is rewritten by it.
       An assumption of the meta level (==, &&&) is taken as the formula of HOL that the
       definition of the predicate has for it.  Without the structure in it, the rule would be
       tried on every goal of its shape, of any concept or of none.  Where the author has put
-      [simp] on a relation, that has made the same rule; adding to the simpset of a theory
-      prints nothing about it*)
-    fun about_structure rule =
-      (case Thm.prems_of rule of
-        [holds] =>
-          let val S' = #2 (dest_comb (HOLogic.dest_Trueprop holds))
-          in Term.exists_subterm (fn t => t aconv S') (Thm.concl_of rule) end
-      | _ => false);
+      [simp] on a relation, that has made the same rule, its variables as RS leaves them, so
+      that the simplifier knows the two as one and simp del of the assumption removes it;
+      adding to the simpset of a theory prints nothing about it*)
     val proved_by_simp =
-      assumption_components |> map_filter (fn {rule, ...}: component =>
+      assumption_components |> map_filter (fn {rule, name, ...}: component =>
         if about_structure rule andalso not (Concept.is_concept_prop ctxt1 (Thm.concl_of rule))
         then
           SOME
-            (Conv.fconv_rule (Conv.concl_conv 1 (Object_Logic.atomize ctxt1)) rule
-              RS @{thm Eq_TrueI})
+            (hinted name
+              (Conv.fconv_rule (Conv.concl_conv 1 (Object_Logic.atomize ctxt1)) rule
+                RS @{thm Eq_TrueI}))
         else NONE);
     (*the steps on the structure itself: the first, then the edges on it.  The fact of an edge
       names its step unless an attribute has made another theorem of it*)
     val edges =
-      (assumption_components ~~ maps #2 stored) |> map_filter
+      (assumption_components ~~ assumption_thms) |> map_filter
         (fn ({kind = Edge (D, []), name, rule}, th) =>
             SOME (D, if Thm.eq_thm_prop (rule, th) then name else NONE, rule)
           | _ => NONE);
@@ -730,9 +955,14 @@ fun define b S (parents: (string option * kind * term) list)
       | _ => ()));
     val concept : concept =
       {name = name, def = def, components = parent_components @ assumption_components,
-       construction = construction};
+       construction = construction,
+       header_assumes =
+         as_stored (flat assumption_groups) stored
+         |> filter (exists (not o null o #2) o #2)
+         |> Attrib.map_facts ((map o map) Token.trim_context),
+       header_rules = proved_by_simp};
     val thy4 = thy3
-      |> Attrib.global_notes "" (map_filter I parent_notes @ the_list equality) |> #2
+      |> storing (Attrib.global_notes "" (map_filter I parent_notes @ the_list equality)) |> #2
       |> Context.theory_map (Simplifier.map_simpset (Simplifier.add_simps proved_by_simp))
       |> Concept.add_predicate name name
       |> (fn thy' => thy' |> Data.map (fn {concepts, entailments, prefixes} =>
@@ -801,20 +1031,6 @@ fun recorded_prefixes thy name =
 fun own_prefixes thy path name =
   let val (_, own) = block_prefix thy path
   in own :: remove (op =) own (recorded_prefixes thy name) end;
-
-(*the concepts that a concept reaches along parent edges, each with the least number of edges:
-  the nearer first, among equals by name*)
-fun parent_chain thy name =
-  let
-    val parents = map #1 o parent_edges thy;
-    fun reach _ [] reached = reached
-      | reach d cs reached =
-          let
-            val next =
-              distinct (op =) (maps parents cs)
-              |> filter_out (fn c => c = name orelse AList.defined (op =) reached c);
-          in reach (d + 1) next (reached @ map (rpair d) next) end;
-  in reach 1 [name] [] |> sort (prod_ord int_ord string_ord o apply2 swap) |> map #1 end;
 
 
 (* what a block fixes and assumes *)
@@ -885,8 +1101,19 @@ fun concept_block thy name : block =
 (*the prefixes that resolve a short name in the block of a concept*)
 fun qualifiers thy name = lookup_chain thy (concept_block thy name);
 
+(*f with the concept, for the block of a concept*)
+fun registered ({whose, ...}: block) f =
+  (case whose of Concept_Block {concept, ...} => f concept | Instance_Context _ => I);
+
 
 (* notes *)
+
+type noted = {concept: string, kind: string, facts: Attrib.fact list};
+
+(*run when the target of a concept has stored facts: the concept, the kind, and the facts as the
+  theory has them, each theorem with the attributes that were left for it.  Not for the context
+  of an instance*)
+structure Noted = Hooks(type arg = noted type state = local_theory);
 
 (*the consumes of a rule counts premises from the front, the concept premises among them: with n
   premises put in front, a count that is there grows by n*)
@@ -916,14 +1143,17 @@ fun redeclared ({whose, ...}: block) lthy =
 
 (*a theorem to its local and its global form: the stock export makes each assumption of the
   context a premise; a theorem stored as it is takes the same export with the assumptions put
-  aside, which only makes the fixed variables schematic.  A result just proved has all the
+  aside, which only makes the fixed variables schematic, and keeps its name, which a fact
+  declared again without a name has no other (declare).  A result just proved has all the
   assumptions as hyps or only those it uses, as its proof was forked or not*)
 fun export redeclared (name_pos, th) lthy =
   (case redeclared th of
     SOME th' =>
       Local_Theory.global_form_result (Generic_Target.thm_definition (name_pos, th')) lthy
       |>> (fn (_, global) =>
-        (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th, Rule_Cases.save th' global))
+        (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th,
+          Rule_Cases.save th' global
+          |> Thm.has_name_hint th ? Thm.put_name_hint (Thm.get_name_hint th)))
   | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
 
 (*the standard morphism from the working context to a target context, the theory or a level of
@@ -952,18 +1182,6 @@ fun block_morphism block lthy =
         end
     end
   else Local_Theory.standard_morphism lthy;
-
-(*the entries that partial evaluation makes of each fact, in order: the declarations that it
-  splits off, if any, then the entry with the binding of the fact*)
-fun regroup facts evaluated =
-  let
-    fun close entry (pending, groups) =
-      if Binding.is_empty (#1 (#1 entry)) then (entry :: pending, groups)
-      else ([], rev (entry :: pending) :: groups);
-    val ([], groups) = fold close evaluated ([], []);
-    fun rebind ((b, _), _) group =
-      let val (decls, (_, fact)) = split_last group in decls @ [((b, []), fact)] end;
-  in map2 rebind facts (rev groups) end;
 
 (*the facts that the declaration of a concept made, each with whether the system chose its
   name: equality and the rules of the parents; the user wrote the names of the assumptions*)
@@ -1014,13 +1232,8 @@ fun notes (block as {whose, path, ...}: block) kind facts lthy =
       | Instance_Context _ => ());
     val thy = Proof_Context.theory_of lthy;
     (*the attributes once, in the block: those that change a theorem act on the statement as it
-      is handed in; the others stay, for the theorem that is stored*)
-    val groups =
-      facts
-      |> Attrib.map_thms (Goal.norm_result lthy)
-      |> map (apfst (apfst (fn b => if Binding.is_empty b then unnamed else b)))
-      |> Attrib.partial_evaluation lthy
-      |> regroup facts;
+      is handed in*)
+    val groups = facts |> Attrib.map_thms (Goal.norm_result lthy) |> evaluate lthy;
     val export = export (redeclared block lthy);
     val (exported, lthy1) =
       (flat groups, lthy) |-> fold_map (fn (a, thms) => fn lthy' =>
@@ -1044,7 +1257,7 @@ fun notes (block as {whose, path, ...}: block) kind facts lthy =
       stored*)
     val (stored, lthy2) =
       lthy1
-      |> Local_Theory.background_theory_result (Attrib.global_notes kind global_facts)
+      |> Local_Theory.background_theory_result (storing (Attrib.global_notes kind global_facts))
       ||> Local_Theory.raw_theory (record_prefix (whose_name whose) path);
     (*what the remaining attributes declare, at every level, for the theorems that are stored*)
     val lthy3 =
@@ -1053,7 +1266,12 @@ fun notes (block as {whose, path, ...}: block) kind facts lthy =
     val results =
       unflat groups (map2 (fn (a, _) => fn (_, ths) => (a, ths)) stored local_results)
       |> map List.last;
-  in (results, lthy3) end;
+  in
+    (results,
+      lthy3 |> registered block (fn concept => fn lthy' =>
+        Noted.invoke (Context.Proof lthy')
+          {concept = concept, kind = kind, facts = as_stored global_facts stored} lthy'))
+  end;
 
 
 (* declaration *)
@@ -1105,10 +1323,6 @@ fun check_constant name b lthy =
           Binding.name_of b)
       else lthy
   | NONE => lthy);
-
-(*f with the concept, for the block of a concept*)
-fun registered ({whose, ...}: block) f =
-  (case whose of Concept_Block {concept, ...} => f concept | Instance_Context _ => I);
 
 (*the constant of the theory as in a theory target, but the levels of the block get no
   abbreviation for its short name, and the theory no mixfix: both are left to those that listen.

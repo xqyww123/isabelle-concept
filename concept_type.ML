@@ -41,14 +41,18 @@ sig
   val is_field: theory -> string -> bool
   val apply_views: theory -> string list -> term -> term
   val has_node_equation: theory -> string -> bool
+  val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
   val strip_major_views: theory -> term -> string list * term
   val below_major_views: theory -> term -> term
   val concept_below_views: Proof.context -> term -> thm
+  val concept_at: Proof.context -> term -> thm -> thm
   val dest_view: theory -> term -> term option
   val instantiation: Type.tyenv * Envir.tenv -> typ TVars.table * term Vars.table
   val certify: Proof.context -> typ TVars.table * term Vars.table ->
     ctyp TVars.table * cterm Vars.table
+  val match_at: theory -> (term -> term) -> term -> thm ->
+    ((Type.tyenv * Envir.tenv) * thm) option
   type fixing =
    {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
     thawT: typ -> typ, thaw_thm: thm -> thm}
@@ -1287,7 +1291,9 @@ fun hidden_field thy u =
 fun hidden_at ctxt u = instantiate_at ctxt hidden_structure u;
 
 (*concept t, when the hidden field of t is True: t an instance or a view with a qualifier,
-  under views of major parents, which keep it*)
+  under views of major parents, which keep it.  The variables of t stay as they are: eqTrueE is
+  instantiated, not resolved with; the hidden field is True modulo beta, as hidden_field reads
+  it*)
 fun concept_holds ctxt t =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -1295,11 +1301,19 @@ fun concept_holds ctxt t =
   in
     (case hidden_field thy u of
       SOME (th, \<^Const_>\<open>True\<close>) =>
-        SOME
-          (Thm.equal_elim
-            (Thm.symmetric
-              (Drule.arg_cong_rule \<^cterm>\<open>Trueprop\<close> (concept_below_views ctxt t)))
-            (hidden_at ctxt u th RS @{thm eqTrueE}))
+        let
+          val hidden =
+            hidden_at ctxt u th
+            |> Conv.fconv_rule
+                (HOLogic.Trueprop_conv (Conv.arg_conv (Thm.beta_conversion true)));
+          val concept_u = Thm.dest_arg1 (Thm.dest_arg (Thm.cprop_of hidden));
+        in
+          SOME
+            (Thm.equal_elim
+              (Thm.symmetric
+                (Drule.arg_cong_rule \<^cterm>\<open>Trueprop\<close> (concept_below_views ctxt t)))
+              (Thm.implies_elim (Thm.instantiate' [] [SOME concept_u] @{thm eqTrueE}) hidden))
+        end
     | _ => NONE)
   end;
 

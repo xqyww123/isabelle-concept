@@ -141,10 +141,7 @@ fun map_entry_rule f ({concept, rule, user, safety, pos}: entry) : entry =
 
 (** concept facts **)
 
-(*the concept of a proposition C t, the constant of its predicate, and t*)
-fun dest_fact thy (\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ t\<close>\<close>) =
-      Concept.concept_of_predicate thy c |> Option.map (fn C => (C, c, t))
-  | dest_fact _ _ = NONE;
+val dest_fact = Concept_Package.dest_fact;
 
 (*A premise !!xs. H1 ==> ... ==> Hn ==> C t is a concept premise unless some Hi concludes a
   concept fact in turn (4.1 of the search plan)*)
