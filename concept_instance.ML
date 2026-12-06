@@ -544,6 +544,9 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
         (SOME (C, _), _) => Binding.qualify true (Long_Name.base_name C) b
       | (NONE, SOME a) => Binding.qualify true a (Binding.make (Long_Name.base_name D, pos))
       | (NONE, NONE) => b);
+    (*an instance in a concept is a constant under the name of the concept: the approved text
+      where that name is the view of the major parent or a composite name*)
+    val _ = Option.app (fn (C, _) => Concept_Package.check_constant C b lthy) host;
     val continued =
       (case Option.map (fn a => place thy a pos D) family of
         SOME (Continues {layer, member}) =>
