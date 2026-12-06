@@ -215,7 +215,10 @@ fun declare_family b thy =
               [another]));
   in
     if is_family thy a then thy
-    else (clash (plain_instances thy a); Families.map (Symset.insert a) thy)
+    else
+      (Concept_Package.check_family_name b (Proof_Context.init_global thy);
+       clash (plain_instances thy a);
+       Families.map (Symset.insert a) thy)
   end;
 
 val _ =
@@ -544,9 +547,13 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
         (SOME (C, _), _) => Binding.qualify true (Long_Name.base_name C) b
       | (NONE, SOME a) => Binding.qualify true a (Binding.make (Long_Name.base_name D, pos))
       | (NONE, NONE) => b);
-    (*an instance in a concept is a constant under the name of the concept: the approved text
-      where that name is the view of the major parent or a composite name*)
-    val _ = Option.app (fn (C, _) => Concept_Package.check_constant C b lthy) host;
+    (*the checks of names (A plan 2.6), on the name as written: an instance that is no member
+      of a family has no name of a concept; one in a concept is a constant and a fact under the
+      name of the concept*)
+    val _ = if is_none family then Concept_Package.check_instance_name b lthy else ();
+    val _ =
+      host |> Option.app (fn (C, _) =>
+        (Concept_Package.check_constant C b lthy; Concept_Package.check_fact_name C b lthy));
     val continued =
       (case Option.map (fn a => place thy a pos D) family of
         SOME (Continues {layer, member}) =>
@@ -932,6 +939,9 @@ fun args_conv conv ct =
   left once.
   A call of the selector Simpset that reaches its bound leaves the subgoal as it is, and the
   subgoal is taken apart as it stands.
+  The goal D x at the top, where x has a source s of its own type and a rule can be used on
+  D s, is closed from D s where concept_fact proves D s without conditions, and else taken
+  apart: for an alias of a structure that is known to be a D, the user proves nothing again.
   concept_x: concept x, as the context of the obligation has it.
   Declared: x is the instance that is declared.  replaced: x == s for a declaration by named
   clauses, s being the term of the first of them under views: the goal is then said of s, a
@@ -954,6 +964,35 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
     (*x = s for the source s of the type of x itself, under the premise concept s unless the
       hidden field of s is True: a rule of one call of the selector Simpset*)
     val to_source = Option.map (discharge_some ctxt [concept_x]) source;
+    (*x = s with D s, for the source s of the type of x itself*)
+    val source_statement =
+      source |> Option.map (fn eq =>
+        (eq, HOLogic.mk_Trueprop (Concept_Package.holds D
+          (#2 (HOLogic.dest_eq (HOLogic.dest_Trueprop (Thm.concl_of eq)))))));
+    (*D s ==> D x from x = s, with concept x and concept u closed, u being s below the views of
+      major parents, which D s gives*)
+    fun from_source eq ds =
+      let
+        val cds = Thm.cterm_of ctxt ds;
+        val head = Thm.cterm_of ctxt (Term.head_of (Concept_Package.holds D x));
+      in
+        discharge ctxt [concept_x, concept_below ctxt (Thm.assume cds)] eq
+        |> Option.map (fn xs =>
+          Thm.implies_intr cds
+            (Thm.equal_elim
+              (Thm.symmetric
+                (Drule.arg_cong_rule \<^cterm>\<open>Trueprop\<close>
+                  (Drule.arg_cong_rule head (mk_meta_eq xs))))
+              (Thm.assume cds)))
+      end;
+    (*the goal closed by a rule whose premise concept_fact proves without conditions*)
+    fun close_by rule =
+      resolve_tac ctxt [rule] THEN'
+        SOLVED'
+          (Concept_Fact.concept_fact_tac
+            {instantiate = false, conditions = false, max_distance = NONE,
+             warn_goal_limit = true}
+            ctxt);
     (*path: the goals that are being taken apart, from the goal at the top down to this one*)
     fun construct path P i =
       (resolve_tac ctxt [#construction (Concept_Package.the_concept thy P)]
@@ -986,20 +1025,19 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
             else construct (prop :: path) P i
         | _ => all_tac)) i;
     val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
-    (*the same statement of the source of the type of x is a goal under construction with
-      D x, unless a rule can be used on it*)
-    val ds =
-      source |> Option.mapPartial (fn eq =>
-        let
-          val s = #2 (HOLogic.dest_eq (HOLogic.dest_Trueprop (Thm.concl_of eq)));
-          val ds = HOLogic.mk_Trueprop (Concept_Package.holds D s);
-        in if Concept_Search.has_applicable_rule ctxt [dx] ds then NONE else SOME ds end);
     fun on_source eq =
       CONVERSION (Conv.concl_conv ~1 (HOLogic.Trueprop_conv (Conv.arg_conv (Conv.rewr_conv eq))));
   in
-    (case replaced of
-      SOME eq => on_source eq 1 THEN other [] 1
-    | NONE => construct (dx :: the_list ds) D 1) THEN distinct_subgoals_tac
+    (case (replaced, source_statement) of
+      (SOME eq, _) => on_source eq 1 THEN other [] 1
+    | (NONE, SOME (eq, ds)) =>
+        (*the goal at the top closed from D s where a rule can be used on it; else D s is a
+          goal under construction with D x*)
+        if Concept_Search.has_applicable_rule ctxt [dx] ds then
+          (case from_source eq ds of SOME rule => close_by rule 1 | NONE => no_tac)
+            ORELSE construct [dx] D 1
+        else construct [dx, ds] D 1
+    | (NONE, NONE) => construct [dx] D 1) THEN distinct_subgoals_tac
   end;
 
 
@@ -1083,8 +1121,8 @@ fun declare_everywhere declaration =
   the reasoner, in the selector Simpset, with the entries of the theory completed by them.
   conditioned: they have the premise concept t of their instance in front.  stored: the
   equations, for the theory that has what the declaration gives before them*)
-fun note_rewrites b {names: Attrib.binding list, conditioned} stored lthy =
-  if null names then lthy
+fun note_rewrites b {bindings: Attrib.binding list, conditioned} stored lthy =
+  if null bindings then lthy
   else
     let
       val thy = Proof_Context.theory_of lthy;
@@ -1093,7 +1131,7 @@ fun note_rewrites b {names: Attrib.binding list, conditioned} stored lthy =
           (map2 (fn (a, atts) => fn th =>
             ((if Binding.is_empty a then a else Binding.qualify_name true b (Binding.name_of a),
               map (Attrib.attribute_cmd_global thy) atts @ [Simplifier.simp_add]),
-             [([th], [])])) names (stored thy));
+             [([th], [])])) bindings (stored thy));
       val rules = maps #2 noted;
     in
       lthy'
@@ -1118,19 +1156,27 @@ fun stored_equation ctxt dt th =
   3).  binding: the name of the instance, under that of the host; x: the instance on its
   parameters; conditional: the declaration has a condition, from an if clause or from a named
   clause; eq: concept x = the hidden field; concept_x: concept x from the premises of the
-  table, which the context of the obligation assumes; implications: what the type layer gets
-  once the proof is finished*)
+  table, which the context of the obligation assumes; bindings: the name and the attributes of
+  each equation of rewrites that is kept; implications: what the type layer gets once the
+  proof is finished*)
 type obligation =
  {binding: binding, concept: string, instance: Concept_Type.instance, x: term,
   premises: premises, conditional: bool, eq: thm, concept_x: thm,
-  equations: Attrib.binding list, implications: implication list};
+  bindings: Attrib.binding list, implications: implication list};
+
+(*the host of an instance in a concept: the concept of the conclusion of its destruction lemma
+  ambient*)
+fun host_concept thy x =
+  Concept_Package.instance_facts thy x
+  |> Option.mapPartial (fn {destructions, ...} => AList.lookup (op =) destructions "ambient")
+  |> Option.map (dest_Const_name o Term.head_of o HOLogic.dest_Trueprop o Thm.concl_of);
 
 (*leading: D x, or the two A ==> D x and A where the declaration states of the member that is
   continued that its concept holds of it; proved_equations: for each equation of rewrites
   that is kept, D x ==> the equation; all in the context of the obligation*)
 fun finish lthy
     ({binding = b, concept = D, instance = {name = c, ...}, x, premises, conditional, eq,
-      concept_x, equations, implications}: obligation) (leading, proved_equations) ctxt =
+      concept_x, bindings, implications}: obligation) (leading, proved_equations) ctxt =
   let
     val (dx, ancestor_holds) =
       (case leading of
@@ -1213,7 +1259,13 @@ fun finish lthy
              (*the rule has no name*)
              ((Binding.empty, []), [([export rule], [intro])])])
       |> #2
-      |> note_rewrites b {names = equations, conditioned = not (null table)} (fn thy2 =>
+      (*the facts of an instance in a concept are under the name of its host: the lookup chain
+        of the blocks of the host has their prefix in this theory, as for a lemma of a block*)
+      |> Local_Theory.raw_theory (fn thy =>
+          (case host_concept thy c of
+            SOME C => Concept_Package.record_prefix C [Long_Name.base_name C] thy
+          | NONE => thy))
+      |> note_rewrites b {bindings = bindings, conditioned = not (null table)} (fn thy2 =>
           map (equation (Proof_Context.transfer thy2 ctxt)) proved_equations)
       (*the rule goes into the intro table, and the fact is activated*)
       |> declared (export rule) {name = c, binding = b, theorem = of_concept};
@@ -1226,17 +1278,18 @@ fun finish lthy
 (*A member that defines no constant (5.6), with what its obligation is stated from.  binding:
   its name, by its family and its concept; continued: the constant of the member that it
   continues; assumed: concept s, for that member s on the parameters, as the context of the
-  obligation assumes it; none where the hidden field of s is True*)
+  obligation assumes it; none where the hidden field of s is True; bindings: as for an
+  instance whose constant is defined*)
 type member_obligation =
  {binding: binding, family: string, concept: string, continued: string, assumed: thm option,
-  equations: Attrib.binding list};
+  bindings: Attrib.binding list};
 
 (*leading: D s; proved_equations: for each equation of rewrites that is kept, D s ==> the
   equation; in the context of the obligation.  The fact, under the premise concept s where
   that is assumed, is bound by the name of the member; of_concept and destruction lemmas
   there are none*)
 fun finish_member lthy
-    ({binding = b, family, concept = D, continued, assumed, equations}: member_obligation)
+    ({binding = b, family, concept = D, continued, assumed, bindings}: member_obligation)
     (leading, proved_equations) ctxt =
   let
     val ds = the_single leading;
@@ -1253,7 +1306,7 @@ fun finish_member lthy
       lthy
       |> note_facts [((b, []), [([fact], [Classical.safe_intro NONE])])]
       |> #2
-      |> note_rewrites b {names = equations, conditioned = is_some assumed} (fn thy' =>
+      |> note_rewrites b {bindings = bindings, conditioned = is_some assumed} (fn thy' =>
           map (equation (Proof_Context.transfer thy' ctxt)) proved_equations)
       (*the fact is the rule of the member, and it is what is activated*)
       |> declared fact {name = name, binding = b, theorem = fact};
@@ -1276,6 +1329,27 @@ fun enter_member ({concept = (_, D), binding = b, member, ...}: reading) head =
         {family = a, concept = D, head = head, pos = Binding.pos_of b, supers = supers}))
   | NONE => I);
 
+(*the approved text where premises of the equation s of rewrites, read as prop, have concept
+  facts inside a conjunction (5.2): a warning, an error in strict mode*)
+fun check_conjoined ctxt s prop =
+  (case
+    distinct (op aconv)
+      (maps (Concept_Package.conjoined_concept_facts ctxt) (Logic.strip_imp_prems prop))
+   of
+    [] => ()
+  | facts =>
+      let
+        val strict = Config.get ctxt Concept_Package.strict_mode;
+        val (noun, pronoun) =
+          (case facts of [_] => ("concept fact", "it") | _ => ("concept facts", "each"));
+      in
+        (if strict then error else warning)
+          ("The rewriting " ^ quoted s ^ (if strict then " cannot" else " should not") ^
+            " have the " ^ noun ^ " " ^
+            Concept_Type.commas_and (map (quote o Syntax.string_of_term ctxt) facts) ^
+            " inside a conjunction. Please write " ^ pronoun ^ " as a premise of its own")
+      end);
+
 (*The equations of rewrites that are kept (step 3), of the instance with the structure term t.
   An equation is read in the context of the obligation, where the constant at the head of t,
   below views of major parents, has the type that it has in t: else, on an instance with a
@@ -1295,6 +1369,7 @@ fun read_rewrites ctxt t judging rewrites =
     rewrites |> map_filter (fn (binding: Attrib.binding, s) =>
       let
         val prop = Syntax.read_prop reading s;
+        val _ = check_conjoined reading s prop;
         val redundant =
           (case try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl) prop of
             SOME (lhs, rhs) => normal lhs aconv normal rhs
@@ -1378,7 +1453,7 @@ fun member_cmd rewrites
       stage = {concept = D, x = s, concept_x = concept_s, role = On_Continued}}
      (finish_member lthy'
        {binding = b', family = a, concept = D, continued = c_P, assumed = assumed,
-        equations = map #1 equations})
+        bindings = map #1 equations})
   end;
 
 fun defined_cmd rewrites
@@ -1469,7 +1544,7 @@ fun defined_cmd rewrites
      (finish lthy'
        {binding = b', concept = D, instance = instance, x = x, premises = premises,
         conditional = not (null conditions), eq = eq, concept_x = concept_x,
-        equations = map #1 equations, implications = implications})
+        bindings = map #1 equations, implications = implications})
   end;
 
 fun instance_cmd (spec as {rewrites, ...}: spec) lthy : Proof.state =
@@ -1522,13 +1597,6 @@ fun instance_elements thy x =
      axiom = Binding.name (List.last segments ^ "_axiom")}
   end;
 
-(*the host of an instance in a concept: the concept of the conclusion of its destruction lemma
-  ambient*)
-fun host_concept thy x =
-  Concept_Package.instance_facts thy x
-  |> Option.mapPartial (fn {destructions, ...} => AList.lookup (op =) destructions "ambient")
-  |> Option.map (dest_Const_name o Term.head_of o HOLogic.dest_Trueprop o Thm.concl_of);
-
 (*the concept of an instance that is a member of a family*)
 fun member_concept thy x =
   (case Concept_Type.get_instance thy x of
@@ -1539,8 +1607,9 @@ fun member_concept thy x =
 (*The lookup chain of the context of an instance after its own prefixes: for an instance in a
   concept the prefixes of its host and of the host's parent chain; for a member of a family
   those of the members with the same constant at the head of their structure terms, whose
-  concepts are on the parent chain of its own, the nearer first.  The structure terms are not
-  compared: members declared on different types count too (the owner, 2026-12-05).
+  concepts are on the parent chain of its own, in its order (a concept before every concept that
+  it reaches).  The structure terms are not compared: members declared on different types count
+  too (the owner, 2026-12-05).
   TEMPORARY: for a global instance in no family the plan names no chain (zone B)*)
 fun instance_chain thy x =
   (case (host_concept thy x, member_concept thy x) of
@@ -1584,10 +1653,18 @@ fun instance_block thy x : Concept_Package.block =
   end;
 
 (*a name that a user writes for a target, which is not that of a concept, is tried as the name
-  of an instance*)
+  of an instance; reported at the name as the constant of the instance, as a locale is (a
+  member that defines no constant has none)*)
 val _ =
-  Theory.setup (Context.theory_map (Named_Target.Other_Target.add 1 (fn (thy, (xname, _)) =>
-    fn NONE => Option.map (Concept_Package.target o instance_block thy) (instance_named thy xname)
+  Theory.setup (Context.theory_map (Named_Target.Other_Target.add 1 (fn (thy, (xname, pos)) =>
+    fn NONE =>
+        instance_named thy xname |> Option.map (fn x =>
+          (if Sign.declared_const thy x
+           then
+             Context_Position.reports_global thy
+               (map (pair pos) (Name_Space.markups (Sign.const_space thy) x))
+           else ();
+           Concept_Package.target (instance_block thy x)))
      | some => some)));
 
 
