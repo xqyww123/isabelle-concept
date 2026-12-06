@@ -20,6 +20,7 @@ sig
   val bad_syntax: string -> string list -> Position.T -> string
   val cut_with: (Position.T -> string) -> 'a parser -> 'a parser
   val check_assumption_names: (binding * string list) list -> unit
+  val conjoined_concept_facts: Proof.context -> term -> term list
   datatype kind =
     Major of string | View of string * string | Edge of string * string list | Plain
   type component = {kind: kind, name: Thm_Name.T option, rule: thm}
@@ -235,6 +236,14 @@ fun check_assumption_names (named: (binding * string list) list) =
       (case AList.lookup (op =) seen (Binding.name_of a) of
         SOME (first, props') => name_used_twice a first props'
       | NONE => (Binding.name_of a, (a, props)) :: seen)) named []);
+
+(*the conjuncts of a premise that is a conjunction, nested ones flattened, that are each a
+  concept predicate applied to a term, in their order; none for any other premise.  Nothing
+  under a quantifier or an implication is looked at*)
+fun conjoined_concept_facts ctxt prem =
+  (case HOLogic.conjuncts (Object_Logic.drop_judgment ctxt prem) of
+    [_] => []
+  | conjuncts => filter (Concept.is_concept_prop ctxt) conjuncts);
 
 (*the assumptions as closed propositions over the structure S alone, with S.  They are read
   where S, the fields and the parents with a qualifier are variables: each is parsed and closed
