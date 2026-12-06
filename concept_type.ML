@@ -43,6 +43,8 @@ sig
   val has_node_equation: theory -> string -> bool
   val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
+  val reserved_view_names: theory -> string -> string list
+  val is_composite_name: theory -> string -> bool
   val strip_major_views: theory -> term -> string list * term
   val below_major_views: theory -> term -> term
   val concept_below_views: Proof.context -> term -> thm
@@ -442,6 +444,7 @@ datatype const_kind =
 | Constructor of string  (*the constructor of the layer of this concept*)
 | View_Const of {concept: string, major: bool}
     (*a view declared by this concept: that of its major parent, or one with a qualifier*)
+| Composite_Name  (*an abbreviation of a chain of two or more views up the major chain*)
 | Predicate;  (*the predicate concept*)
 
 structure Kinds = Theory_Data
@@ -460,6 +463,9 @@ fun view_concept thy c =
 (*a constant that selects a leaf of a structure, named or anonymous*)
 fun is_field thy c =
   (case get_kind thy c of SOME (Leaf_Sel _) => true | SOME (Anon_Sel _) => true | _ => false);
+
+fun is_composite_name thy c =
+  (case get_kind thy c of SOME Composite_Name => true | _ => false);
 
 (*the concept that declares a constant as the view of its major parent*)
 fun major_view thy c =
@@ -520,6 +526,37 @@ fun major_step thy t =
         {parent = SOME _, layer = SOME {first, ...}, ...} => SOME (app thy first t)
       | _ => NONE)
   | NONE => NONE);
+
+(*t under one view of a major parent, under two, and so on up to the root*)
+fun up_major_chain thy t =
+  (case major_step thy t of
+    NONE => []
+  | SOME u => u :: up_major_chain thy u);
+
+(*the name of the chain of views at the head of t: that of its outermost view*)
+val chain_name = Long_Name.base_name o dest_Const_name o Term.head_of;
+
+(*the chains of views up the major chain above u that have a composite name, where u is of the
+  type of the major parent and the view to that parent is named first: each is named as its
+  outermost view, unless another view on the chain has that name too*)
+fun composite_chains thy first u =
+  let
+    val farther = up_major_chain thy u;
+    val names = first :: map chain_name farther;
+  in filter (fn w => length (filter (equal (chain_name w)) names) = 1) farther end;
+
+(*the names that a concept owning its type has along its major chain: that of the view of its
+  major parent, then its composite names*)
+fun reserved_view_names thy name =
+  (case the_entry thy name of
+    {owner, scheme, ...} =>
+      if owner <> name then []
+      else
+        (case major_step thy (Free ("s", scheme)) of
+          NONE => []
+        | SOME u =>
+            let val first = chain_name u
+            in first :: map chain_name (composite_chains thy first u) end));
 
 (*t under the views of major parents that lead to the type owned by a concept; none where that
   concept is not on the major chain of the type of t, or t is no value of a concept*)
@@ -776,9 +813,9 @@ fun fields_line thy p =
       | NONE => "");
   in
     (case fields of
-      [] => "It has no fields"
-    | [x] => "Its field is " ^ quote x
-    | _ => "Its fields are " ^ commas_quote fields) ^ super
+      [] => "It has no components"
+    | [x] => "Its component is " ^ quote x
+    | _ => "Its components are " ^ commas_quote fields) ^ super
   end;
 
 (*the parent named by the path prefix @ walked of concept cname, or cname itself when that path
@@ -789,12 +826,25 @@ fun no_field_error thy cname prefix (walked, p, seg, pos) =
     val head =
       if null path then "The concept " ^ quote cname
       else
-        "The field " ^ implode_path path ^ ": " ^ quote (pretty_parent thy p) ^ " of concept " ^
-          quote cname;
+        "The component " ^ implode_path path ^ ": " ^ quote (pretty_parent thy p) ^
+          " of concept " ^ quote cname;
   in
-    error (head ^ " has no field named " ^ quote seg ^ Position.here pos ^ "\n" ^
+    error (head ^ " has no component named " ^ quote seg ^ Position.here pos ^ "\n" ^
       fields_line thy p)
   end;
+
+(*Whose components the where clauses of a parent give, as the user named it.  In a header: the
+  qualifier of the parent, which the paths of a complaint follow as one path from the new
+  concept.  Of an instance: its name, which a complaint puts after the path, as the name has
+  dots of its own*)
+datatype owner = In_Header of string | Of_Instance of string;
+
+(*the component at a path of the owner as a complaint names it: quoted, with the position after
+  the quote*)
+fun component_at owner path pos =
+  (case owner of
+    In_Header q => quote (implode_path (q :: path)) ^ Position.here pos
+  | Of_Instance x => quote (implode_path path) ^ Position.here pos ^ " of " ^ quote x);
 
 
 (** where clauses **)
@@ -808,8 +858,8 @@ datatype given = Given_Leaf of int | Given_Node of parent * (int * int) list * s
 fun given_leaves _ (Given_Leaf j) = [(j, [])]
   | given_leaves thy (Given_Node (p', jks, _)) = map (fn (j, k) => (j, leaf_path thy p' k)) jks;
 
-(*no leaf of p given twice in a header; owner names p as the user named it*)
-fun check_twice thy p owner entries =
+(*no leaf of p given twice in a header; q: the qualifier of p, which the paths follow*)
+fun check_twice thy p q entries =
   let
     (*a leaf with the clause giving it: its index, its path, the leaf's path below it*)
     val assigned =
@@ -821,13 +871,14 @@ fun check_twice thy p owner entries =
         (_, (i0, path0, sub0)) :: (_, (i2, path2, sub2)) :: _ =>
           let
             (*two leaves of one clause are told apart by their paths below it*)
-            fun shown path sub = implode_path (map #1 path @ (if i0 = i2 then sub else []));
+            fun shown path sub =
+              quote (implode_path (q :: map #1 path @ (if i0 = i2 then sub else [])));
             val p0 = shown path0 sub0 and p2 = shown path2 sub2;
+            val here = Position.here (#2 (List.last path2));
           in
-            error ("The field " ^ quote (implode_path (leaf_path thy p j)) ^ " of " ^ quote owner ^
-              " is specified twice" ^
-              (if p0 = p2 then "" else ": by " ^ quote p0 ^ " and by " ^ quote p2) ^
-              Position.here (#2 (List.last path2)))
+            error ("The component " ^ quote (implode_path (q :: leaf_path thy p j)) ^
+              (if p0 = p2 then here ^ " is specified twice"
+               else " is specified twice: by " ^ p0 ^ " and by " ^ p2 ^ here))
           end
       | _ => ()))
   end;
@@ -871,14 +922,13 @@ fun others_types thy p T =
   same_paths thy p (Free ("t", T)) |> map (fn (j, v) =>
     (#typ (nth (flat_leaves thy p) j), fastype_of v));
 
-(*resolve the where clauses in the node of p; owner names the node as the user named it; a
-  clause may not reach a leaf that the parent's where clause already gave, directly or through
-  a node*)
+(*resolve the where clauses in the node of p, of this owner; a clause may not reach a leaf that
+  the parent's where clause already gave, directly or through a node*)
 fun resolve_entries thy p no_field owner where_ =
   let
     val ident = own_slots thy p;
     fun already_given path pos (d, t) =
-      error ("The field " ^ quote (implode_path path) ^ Position.here pos ^ " of " ^ quote owner ^
+      error ("The component " ^ component_at owner path pos ^
         " is already specified by " ^ quote (Long_Name.base_name d) ^ " itself as " ^
         quote (Syntax.string_of_term_global thy t) ^ "; it cannot be specified again");
     fun entry (path, rhs) =
@@ -902,27 +952,26 @@ fun value_with_type ctxt u =
   quote (Syntax.string_of_term ctxt u) ^ " has type " ^
     quote (Syntax.string_of_typ ctxt (fastype_of u));
 
-(*the field of this name, at this position, of owner expects the type T, which the value u given
-  for it does not have*)
-fun wrong_type ctxt (name, pos) owner T u =
-  error ("The field " ^ quote name ^ Position.here pos ^ " of " ^ quote owner ^ " expects type " ^
+(*the component at this path, written at this position, of the owner expects the type T, which
+  the value u assigned to it does not have*)
+fun wrong_type ctxt (path, pos) owner T u =
+  error ("The component " ^ component_at owner path pos ^ " expects type " ^
     quote (Syntax.string_of_typ ctxt T) ^ ", but the assigned value " ^ value_with_type ctxt u);
 
-(*the right-hand side rhs of the where clause at path does not fit the type T; part: the concept
-  whose part the clause stands for, when its path ends in super; owner names the node as the
-  user named it*)
+(*the right-hand side rhs of the where clause at path, of the owner, does not fit the type T;
+  part: the concept whose part the clause stands for, when its path ends in super*)
 fun misfit ctxt owner path T part rhs msg =
   let
     val u = Syntax.read_term ctxt rhs handle ERROR _ => error msg;
-    val name = implode_path (map #1 path);
+    val names = map #1 path;
     val pos = #2 (List.last path);
   in
     (case part of
       SOME q =>
-        error (quote name ^ Position.here pos ^ " of " ^ quote owner ^ " stands for its " ^
+        error (component_at owner names pos ^ " stands for its " ^
           Long_Name.base_name q ^ " part, of type " ^ quote (Syntax.string_of_typ ctxt T) ^
           ", but the assigned value " ^ value_with_type ctxt u)
-    | NONE => wrong_type ctxt (name, pos) owner T u)
+    | NONE => wrong_type ctxt (names, pos) owner T u)
   end;
 
 (*read the right-hand side of a where clause in the node of p against the type of what it
@@ -952,8 +1001,8 @@ fun read_given thy ctxt p owner (path, rhs, given) =
         in read_at T handle ERROR msg => lifted msg end)
   end;
 
-(*how a complaint names the where clause of a field, which is quoted with its position*)
-fun assignment_of field = "The assignment of the field " ^ field;
+(*how a complaint names the where clause of a component, which is quoted with its position*)
+fun assignment_of component = "The assignment of the component " ^ component;
 
 (*the right-hand side of a clause, named as a complaint names it, uses x, which nothing defines*)
 fun undefined_constant clause x = error (clause ^ " uses undefined constant " ^ quote x);
@@ -2603,6 +2652,21 @@ fun add_type b args parent bleaves thy0 =
               (lambda r (hd projs))
           |>> SOME
           ||> Sign.restore_naming thy2);
+    (*the composite names: for each chain of two or more views up the major chain, named as its
+      outermost view (none for a name that two views on the chain have), an abbreviation that
+      reading expands in every mode, that of an abbreviation too, and printing never folds*)
+    val thy3 =
+      (case (parent, view) of
+        (SOME (_, P), SOME (v, _)) =>
+          thy3
+          |> qualified
+          |> fold (fn u =>
+              Sign.add_abbrev Print_Mode.internal
+                (Binding.name (chain_name u), Logic.varify_types_global (lambda r u))
+              #-> (fn (c, _) => register (dest_Const_name c) Composite_Name))
+            (composite_chains thy3 (Long_Name.base_name P) (v $ r))
+          |> Sign.restore_naming thy3
+      | _ => thy3);
     val bindings =
       map_index (fn (i, (x, _)) =>
         if Binding.is_empty x then hidden (inside ("leaf" ^ string_of_int i)) else x) bleaves;
@@ -2851,21 +2915,30 @@ fun check_declaration thy b args parent items =
     val _ = names |> List.app (fn x =>
       if not (member (op =) ["super", "others", "\<S>"] (Binding.name_of x)) then ()
       else
-        error ("Illegal field name " ^ quote (Binding.name_of x) ^ " in concept " ^ quote cname ^
-          ": this name is reserved"));
-    (*the name of the major parent is that of its view*)
-    val _ = parent |> Option.app (fn (_, P) =>
-      let val pname = Long_Name.base_name P in
+        error ("Illegal component name " ^ quote (Binding.name_of x) ^ " in concept " ^
+          quote cname ^ ": this name is reserved"));
+    (*the name of the major parent is that of its view; the names of the views farther up the
+      major chain are the composite names*)
+    val _ = parent |> Option.app (fn p as (_, P) =>
+      let
+        val pname = Long_Name.base_name P;
+        val farther =
+          map chain_name (composite_chains thy pname (Free ("s", value_type thy p)));
+        (*what the name of x is reserved for*)
+        fun refused x what =
+          error ("You cannot name a component as " ^ quote (Binding.name_of x) ^
+            Position.here (Binding.pos_of x) ^ " as it is reserved for the " ^ what ^
+            " of the concept " ^ quote cname);
+      in
         names |> List.app (fn x =>
-          if Binding.name_of x <> pname then ()
-          else
-            error ("You cannot name a field as " ^ quote pname ^
-              Position.here (Binding.pos_of x) ^ " as the name " ^ quote pname ^
-              " is reserved for the base of the concept " ^ quote cname))
+          if Binding.name_of x = pname then refused x "base"
+          else if member (op =) farther (Binding.name_of x)
+          then refused x (Binding.name_of x ^ " part")
+          else ())
       end);
     val dups = duplicates (op =) (map Binding.name_of names);
     val _ = null dups orelse
-      error ("Duplicate " ^ plural dups "field" ^ " " ^ commas_quote dups ^ " in concept " ^
+      error ("Duplicate " ^ plural dups "component" ^ " " ^ commas_quote dups ^ " in concept " ^
         quote cname);
     (*no name inherited along the major chain*)
     val inherited = (case parent of NONE => [] | SOME p => children thy p);
@@ -2904,7 +2977,7 @@ fun check_used cname args parent views bleaves =
         quote cname;
     val nowhere_line =
       if null nowhere then []
-      else [head nowhere ^ ": a type parameter must occur in the type of a field"];
+      else [head nowhere ^ ": a type parameter must occur in the type of a component"];
     val in_views_line =
       if null in_views then []
       else
@@ -2914,8 +2987,10 @@ fun check_used cname args parent views bleaves =
         in
           [head in_views ^ ". Although " ^ commas (map #1 in_views) ^
             (if one then " occurs in " else " occur in ") ^
-            (case qs of [_] => "the type of the field " | _ => "the types of the fields ") ^
-            commas_quote qs ^ ", every field of " ^ commas_quote qs ^ " that uses " ^
+            (case qs of
+              [_] => "the type of the component "
+            | _ => "the types of the components ") ^
+            commas_quote qs ^ ", every component of " ^ commas_quote qs ^ " that uses " ^
             (if one then "it" else "them") ^ " is assigned by \"where\""]
         end;
     val lines = nowhere_line @ in_views_line;
@@ -3005,7 +3080,8 @@ fun declare {name = b, args, parent, items} thy0 =
     val entriess = views |> map (fn {qualifier, parent = p, where_} =>
       let
         val q = Binding.name_of qualifier;
-        val entries = resolve_entries thy0 p (no_field_error thy0 cname [q]) q where_;
+        val entries =
+          resolve_entries thy0 p (no_field_error thy0 cname [q]) (In_Header q) where_;
         val _ = check_twice thy0 p q entries;
       in entries end);
     val storeds = (views ~~ entriess) |> map (fn ({parent = p, ...}, entries) =>
@@ -3043,8 +3119,9 @@ fun declare {name = b, args, parent, items} thy0 =
       let
         val pos = #2 (List.last path);
         val {parent = p_R, ...} = nth views idx;
-        val t = read_given thy1 ctxt p_R qname entry;
-        val field = quote (qname ^ "." ^ implode_path (map #1 path)) ^ Position.here pos;
+        val owner = In_Header qname;
+        val t = read_given thy1 ctxt p_R owner entry;
+        val field = component_at owner (map #1 path) pos;
         val _ = Term.add_frees t [] |> List.app (fn (x, _) =>
           (case find_index (fn v => v = x) view_names of
             ~1 =>
@@ -3227,10 +3304,11 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val _ =
       (case others of
         _ :: ([(_, pos)], _) :: _ =>
-          error ("The field \"others\" of " ^ quote xname ^ " is specified twice" ^
+          error ("The component \"others\" of " ^ quote xname ^ " is specified twice" ^
             Position.here pos)
       | _ => ());
-    val entries = resolve_entries thy p_D (no_field_error thy dname []) xname clauses;
+    val entries =
+      resolve_entries thy p_D (no_field_error thy dname []) (Of_Instance xname) clauses;
     val param_names = map (#1 o dest_Free) params;
     val paramTs = map fastype_of params;
     val print = Syntax.string_of_term ctxt;
@@ -3261,7 +3339,8 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val named_terms = map (at_node o #2) named;
     val read =
       map (fn entry as (path, _, _) =>
-        (entry, checked (of_field path) (read_given thy ctxt p_D xname entry))) entries @
+        (entry, checked (of_field path) (read_given thy ctxt p_D (Of_Instance xname) entry)))
+        entries @
       map2 (fn clause as (name, _) => fn t =>
         (([name], "", whole_node), checked (of_named clause) t)) named named_terms;
     (*the values that the clauses give the leaves, in the order written*)
@@ -3348,7 +3427,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
             fun fitting (j, v) =
               let val {typ, ...} = nth leaves_D j in
                 if fastype_of v = typ then (j, v)
-                else wrong_type ctxt (implode_path (leaf_path thy p_D j), pos) xname typ v
+                else wrong_type ctxt (leaf_path thy p_D j, pos) (Of_Instance xname) typ v
               end;
           in map fitting (filter_out (is_some o stored o #1) (same_paths thy p_D t)) end);
     fun stored_term j =
@@ -3393,16 +3472,16 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       in
         (case (stored j, differing, undecided) of
           (SOME (Inherited _), (v, (t, u)) :: _, _) =>
-            ("The field " ^ field ^ " has been defined as " ^ quote (print t) ^
+            ("The component " ^ field ^ " has been defined as " ^ quote (print t) ^
               ", but here you specified a different value " ^ quote (as_compared (v, u))) ::
             comes_from j v
         | (SOME (Written v), (_, (t, _)) :: _, _) =>
-            ["The same field " ^ field ^ " is given different values"] @
+            ["The same component " ^ field ^ " is given different values"] @
             map line_compared ((v, t) :: map (apsnd #2) differing) @
             ["The specifications must be identical in term"]
         | (SOME s, [], _ :: _) =>
             ("Cannot tell whether the " ^ (if length undecided = 1 then "two " else "") ^
-              "values of the field " ^ field ^ " are the same") ::
+              "values of the component " ^ field ^ " are the same") ::
             (case s of
               Inherited u => "  " ^ implode_path (leaf_path thy p_D j) ^ " = " ^ print u
             | Written v => line_written v) ::
@@ -3427,7 +3506,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           "  " ^ implode_path (leaf_path thy p_D j) ^ " :: " ^
             quote (Syntax.string_of_typ ctxt typ);
       in
-        error ((if one then "This field of " else "These fields of ") ^ quote xname ^
+        error ((if one then "This component of " else "These components of ") ^ quote xname ^
           Position.here (Binding.pos_of b) ^ (if one then " is" else " are") ^
           " not specified:\n" ^ cat_lines (map line missing))
       end;

@@ -81,6 +81,7 @@ sig
    {whose: whose, path: string list, name: string, fixes: (string * typ) list,
     chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}}
   val target: block -> Named_Target.other_target
+  val check_constant: string -> binding -> Proof.context -> unit
   val block_of: Proof.context -> string option
   val pretty_constant: theory -> string -> Pretty.T
   val pretty_constants: theory -> header -> Pretty.T
@@ -123,7 +124,7 @@ val concept_syntax =
     "    + ord: \"'a order\" where carrier = carrier",
     "    + norm :: \"'a \<Rightarrow> real\"",
     "    + assumes mono: \"x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z\"",
-    "The parent has no name; every field and every assumption has one"];
+    "The parent has no name; every component and every assumption has one"];
 
 fun cut parser = cut_with concept_syntax parser;
 
@@ -994,8 +995,8 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
           if q = "equality" andalso owns_type thy1 name andalso
             exists (fn {qualifier, ...} => qualifier = SOME q) views
           then
-            error ("You cannot name a field as " ^ quote q ^ Position.here (Binding.pos_of x) ^
-              " as the name " ^ quote q ^ " is reserved for a fact of the concept " ^
+            error ("You cannot name a component as " ^ quote q ^
+              Position.here (Binding.pos_of x) ^ " as it is reserved for a fact of the concept " ^
               quote (Binding.name_of b))
           else ()
         end);
@@ -1313,27 +1314,27 @@ fun major_view thy name =
     {name = c, qualifier = NONE, ...} :: _ => SOME c
   | _ => NONE);
 
-(*a constant of the block with the name of that view*)
-fun check_constant name b lthy =
-  (case major_view (Proof_Context.theory_of lthy) name of
-    SOME c =>
-      if Binding.name_of b = Long_Name.base_name c then
-        error ("The constant name " ^ quote (Binding.name_of b) ^
-          " is already bound to the constant " ^ Long_Name.base_name name ^ "." ^
-          Binding.name_of b)
-      else lthy
-  | NONE => lthy);
+(*a constant under the name of the concept with the name of that view, or with a composite
+  name: a constant of the block, or an instance declared in the concept*)
+fun check_constant name b ctxt =
+  let val x = Binding.name_of b in
+    if member (op =) (Concept_Type.reserved_view_names (Proof_Context.theory_of ctxt) name) x
+    then
+      error ("The constant name " ^ quote x ^ " is already bound to the constant " ^
+        Long_Name.base_name name ^ "." ^ x)
+    else ()
+  end;
 
 (*the constant of the theory as in a theory target, but the levels of the block get no
   abbreviation for its short name, and the theory no mixfix: both are left to those that listen.
   The local name that the stock lifting binds lasts until the end of the command*)
 fun foundation block (((b, U), mx), (b_def, rhs)) params =
-  registered block (fn name => check_constant name b)
+  registered block (fn name => tap (check_constant name b))
   #> Generic_Target.background_foundation (((b, U), NoSyn), (b_def, rhs)) params
   #-> (fn (lhs, def) => registered block (fn name => defined name (b, mx) lhs) #> pair (lhs, def));
 
 fun target_abbrev block prmode (b, mx) global_rhs (_, term_params) =
-  registered block (fn name => check_constant name b)
+  registered block (fn name => tap (check_constant name b))
   #> Local_Theory.background_theory_result (Sign.add_abbrev (#1 prmode) (b, global_rhs))
   #-> (fn (lhs, _) =>
     registered block (fn name =>
