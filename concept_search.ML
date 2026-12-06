@@ -74,7 +74,7 @@ sig
    {max_search_distance: int, max_leaps: int, max_solution_number: int, unconditional: bool}
   val count: ('w, 's) literal list -> int
   val conditions: ('g, 'w, 's) reading -> ('g, 'r, 's) derivation -> ('w, 's) literal list
-  datatype failure = No_Plan | Stopped
+  datatype failure = No_Plan of int option | Stopped
   datatype ('g, 'w, 'r, 's) result =
       Found of
        {derivation: ('g, 'r, 's) derivation, conditions: ('w, 's) literal list, distance: int,
@@ -291,8 +291,9 @@ fun conditions (reading: ('g, 'w, 's) reading) derivation =
         map (map_premise left I) premises));
   in clean reading (left derivation) end;
 
-(*Stopped: STOP ended the search before its first solution*)
-datatype failure = No_Plan | Stopped;
+(*No_Plan: no solution, with the least effective distance of a branch that max_leaps cut, if
+  one was; Stopped: STOP ended the search before its first solution*)
+datatype failure = No_Plan of int option | Stopped;
 
 (*cut_short: STOP ended the search after its first solution*)
 datatype ('g, 'w, 'r, 's) result =
@@ -500,6 +501,9 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     val pending = Unsynchronized.ref ([]: ((int * int) * int) list);
     (*the effective distance of the first solution of the top goal*)
     val first = Unsynchronized.ref (NONE: int option);
+    (*the least effective distance of a branch that max_leaps cut*)
+    val least_cut = Unsynchronized.ref (NONE: int option);
+    fun cut d = least_cut := SOME (case ! least_cut of SOME d' => Int.min (d, d') | NONE => d);
     (*nothing more is to enter the result*)
     val stopped = Unsynchronized.ref false;
 
@@ -727,7 +731,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                         {eff = eff + eff1, ncond = ncond + ncond1, nrules = nrules + nrules1,
                          items = items', frames = close (goal, key) frames};
                     in
-                      if eff + eff1 >= max_leaps then ()
+                      if eff + eff1 >= max_leaps then cut (eff + eff1)
                       (*dearer now: other branches may come first*)
                       else if eff1 > 0 orelse ncond1 > 0 then push b'
                       else run b'
@@ -763,7 +767,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
           in
             if unconditional andalso conditional then ()
             else if not (null goals) andalso steps + dist >= max_search_distance then ()
-            else if eff' >= max_leaps then ()
+            else if eff' >= max_leaps then cut eff'
             else
               push
                {eff = eff', ncond = if conditional then ncond + 1 else ncond,
@@ -802,7 +806,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       handle STOP => true;
   in
     (case ! first of
-      NONE => Failed (if cut_short then Stopped else No_Plan)
+      NONE => Failed (if cut_short then Stopped else No_Plan (! least_cut))
     | SOME distance =>
         let
           (*the result as it was last evaluated; none where reading the conditions of the
@@ -829,7 +833,7 @@ fun search (problem as {key, ...}: ('g, 'w, 'r, 'c, 's) problem) limits
       handle STOP => NONE
    of
     SOME (SOME id) => search_told problem limits start id
-  | SOME NONE => Failed No_Plan
+  | SOME NONE => Failed (No_Plan NONE)
   | NONE => Failed Stopped);
 
 end;
@@ -863,6 +867,8 @@ sig
   val rewriting_and_lookup: simpset option -> int option -> closing
   val simplifier: int option -> closing
   val with_premises: thm list -> Proof.context -> Proof.context
+  exception Search_Needed
+  val with_search_counter: int Unsynchronized.ref -> Proof.context -> Proof.context
   val distinct_states: thm Seq.seq -> thm Seq.seq
   type found = {derivation: Concept_Reasoner.derivation, closed: thm list}
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
@@ -2873,7 +2879,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         in force here, with no wrapper of its own*)
       val found =
         if is_some around andalso start_dist + start_steps >= distance_bound then
-          Kernel.Failed Kernel.No_Plan
+          Kernel.Failed (Kernel.No_Plan NONE)
         else
           Kernel.search
            {key = key,
@@ -2982,14 +2988,39 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                   out_of_goals () andalso not (null conditions) andalso max_solutions > 1}
               |> exists (is_none o #1) at_end ? unless_untold
             end
-        | Kernel.Failed _ =>
+        | Kernel.Failed failure =>
             if out_of_goals () then Intro.Failed Intro.Stopped
-            else unless_untold (Intro.Failed Intro.No_Plan));
+            else
+              ((*with concept_fact_trace, at the outermost search with conditions: the nearest
+                 branch that the limit of distance cut*)
+               (case failure of
+                 Kernel.No_Plan (SOME d) =>
+                   if is_none around andalso not unconditional then
+                     trace_goal ctxt prop (fn _ =>
+                       " has no solution up to distance " ^ string_of_int (leaps - 1) ^
+                       ". The nearest branch cut by this limit is at distance " ^
+                       string_of_int d ^ " (please try \"concept_fact (distance: " ^
+                       string_of_int d ^ ")\")")
+                   else ()
+               | _ => ());
+               unless_untold (Intro.Failed Intro.No_Plan)));
     in
       (result,
         {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
          way = if out_of_goals () then ! counted else []})
     end;
+
+(*a counter of the searches that a context would start: where one is put, no search is made;
+  the counter goes up and Search_Needed is raised (for zone E, whether a making needs one)*)
+exception Search_Needed;
+
+structure Search_Counter = Proof_Data
+(
+  type T = int Unsynchronized.ref option;
+  fun init _ = NONE;
+);
+
+fun with_search_counter counter = Search_Counter.put (SOME counter);
 
 (*A search in a context without Around is the outermost search of a call: the goals of the call
   count on a counter of its own, within concept_fact_goal_limit, and on no counter of its
@@ -2997,11 +3028,15 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
 fun run args ctxt0 prop =
   if is_none (Intro.dest_fact (Proof_Context.theory_of ctxt0) prop) then
     (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []})
-  else if is_some (Around.get ctxt0) then searched args ctxt0 prop
   else
-    Goal_Count.counting_alone (Config.get ctxt0 goal_limit) (fn ctxt => searched args ctxt prop)
-      ctxt0
-    |> #1 |> Exn.release;
+    (case Search_Counter.get ctxt0 of
+      SOME counter => (Unsynchronized.inc counter; raise Search_Needed)
+    | NONE =>
+        if is_some (Around.get ctxt0) then searched args ctxt0 prop
+        else
+          Goal_Count.counting_alone (Config.get ctxt0 goal_limit)
+            (fn ctxt => searched args ctxt prop) ctxt0
+          |> #1 |> Exn.release);
 
 (*max_distance: the greatest effective distance of a solution; else that of the option
   concept_fact_max_leaps, which is the least one not allowed.  closing: how the conditions are
