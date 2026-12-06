@@ -306,7 +306,8 @@ fun base_fact ctxt (fact as Fact {thm, conclusion = Form {concept = C, ...}}) =
   end;
 
 (*... ==> D u for a fact of which ... ==> concept u is the base fact, u being made by an instance
-  with the theorem of_concept: concept (c ?xs) ==> D (c ?xs); u is in its form*)
+  with the theorem of_concept: concept (c ?xs) ==> D (c ?xs); u is as the fact has it, which is
+  its form unless the step bound of the selector Simpset stopped the simplification of the fact*)
 fun companion ctxt of_concept fact =
   try (fn th => th RS of_concept) (thm_of (base_fact ctxt fact))
   |> Option.map (formed ctxt o Conv.fconv_rule Drule.beta_eta_conversion);
@@ -2107,19 +2108,24 @@ fun once f =
   on the context*)
 type recorded = {form: unit -> term, dependent: unit -> bool};
 
-(*whether an activation may pass over an item at all, by the fast step or by the gate: the item
-  has a mark and mentions no instance constant*)
-fun may_pass_over ({mark, instance, ...}: item) = is_some mark andalso not instance;
-
-(*The gate of an activation on an item that may be passed over, the fact being about a
-  structure that mentions no instance constant (where it mentions one, the gate cannot pass the
-  item over, and it is formed: fate).  views: those of the mark of the item.  recorded: what the
-  activation has recorded for the term that the premise of the rule of the mark speaks about.
-  The item is passed over where the activation can tell without forming the item that its form
-  is what the rule of the mark gives on the form u recorded: nothing that the selector Simpset
-  makes of u depends on the context, so, as argued, u stays the form of that term through the
-  activation (not covered: a rewrite with conditions that failed on the way to u and left no
-  trace in it); and no entry of the selector Simpset rewrites at a view of the mark over u*)
+(*The gate of an activation on an item with a mark.  views: those of the mark of the item.
+  recorded: what the activation has recorded for the term that the premise of the rule of the
+  mark speaks about.  The item is passed over where the activation can tell without forming the
+  item that its form is what the rule of the mark gives on the form u recorded: nothing that
+  the selector Simpset makes of u depends on the context, so, as argued, u stays the form of
+  that term through the activation; and no entry of the selector Simpset rewrites at a view of
+  the mark over u.
+  Not covered, and accepted (2026-12-06): in the context where the item would be formed, the
+  selector Simpset takes that term to another result than u.  Where u is what this selector
+  Simpset made of that term within its step bound, that needs two rewrites on one term, one of
+  them with a condition: the one with the condition fails on the way to u, the other takes its
+  redex away, so that u has no trace of it, and the condition closes later in the activation.
+  u is not such a form on a companion whose fact the step bound stopped, nor on a supplement of
+  stopped work that a later traversal continues after the selector Simpset of the context has
+  changed.
+  An instance constant that the item or the structure of the fact mentions is below the views
+  of the mark, in that term: where it is still in u, what it brings is asked of u; where a
+  rewrite took it out on the way to u, the item can meet the case not covered*)
 fun gate ctxt views ({form, dependent}: recorded) =
   not (dependent ()) andalso
   let
@@ -2131,15 +2137,15 @@ fun gate ctxt views ({form, dependent}: recorded) =
   in quiet views (form ()) end;
 
 (*The fast step in front of the gate: whether an activation of a fact of the concept C may pass
-  over every item that may be passed over at all (may_pass_over), with no work on the item.
+  over every item that has a mark and mentions no instance constant, with no work on the item.
   recorded: of the structure t of the fact.  The list was made at the declaration over a free
   variable, and an item has its mark where the rule of the mark reached it there; the selector
   simprocs read a structure only through its skeleton where it holds no instance constant; what
-  reads more needs one, which the conditions here and the item's own test exclude.  So the mark
-  of the declaration is the answer on t where the skeleton of t is a variable, nothing that the
-  selector Simpset makes of t depends on the context, and no entry of the selector Simpset
-  other than the selector simprocs has every constant of its left side among those of the list
-  and of t*)
+  reads more needs one, which the conditions here exclude and these items do not mention.  So
+  the mark of the declaration is the answer on t where the skeleton of t is a variable, nothing
+  that the selector Simpset makes of t depends on the context, and no entry of the selector
+  Simpset other than the selector simprocs has every constant of its left side among those of
+  the list and of t*)
 fun fast_step ctxt C ({form, dependent}: recorded) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2157,9 +2163,8 @@ fun fast_step ctxt C ({form, dependent}: recorded) =
   end;
 
 (*What is settled of an item before the activation: the fast step passes it over; it is formed,
-  for it is not one that may be passed over, a list is being declared, or the structure of the
-  fact mentions an instance constant, so that the gate cannot pass it over; or the gate decides
-  on the activation*)
+  for it has no mark or a list is being declared; or the gate decides on the activation.  The
+  fast step never passes over an item that mentions an instance constant*)
 datatype fate = Passed | Formed | By_Gate;
 
 
@@ -2561,14 +2566,11 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           SOME settled => settled
         | NONE =>
             let
-              val t = Form.structure_term form;
-              val record = of_term t;
+              val record = of_term (Form.structure_term form);
               val fast = once (fn () => fast_step ctxt0 (Form.concept form) record);
-              val with_instance = once (fn () => mentions_instance thy t);
-              fun fate item =
-                if declaring orelse not (may_pass_over item) then Formed
-                else if fast () then Passed
-                else if with_instance () then Formed
+              fun fate ({mark, instance, ...}: item) =
+                if declaring orelse is_none mark then Formed
+                else if not instance andalso fast () then Passed
                 else By_Gate;
               val settled = (record, fate);
             in Unsynchronized.change fates (Termtab.update (Form.prop form, settled)); settled end)
@@ -2907,14 +2909,16 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
             (fn c => fn SOME (Const (c', _) $ v) => if c = c' then SOME v else NONE | _ => NONE)
             views (SOME u);
 
-        (*What is recorded.  For the fact: its structure term, which is in its form.  For an
-          item, by its place: where it is formed, the form of its structure term; where the gate
-          passes it over, the views of its mark on the form recorded for the term of its premise.
+        (*What is recorded.  For the fact: its structure term, which is in its form but in the
+          two cases of a companion that gate names.  For an item, by its place: where it is
+          formed, the form of its structure term; where the gate passes it over, the views of
+          its mark on the form recorded for the term of its premise.
           An item that the fast step passes over has no record, and no item asks for one: where
-          the fast step is on, an item with a mark that is formed mentions an instance constant,
-          so the item that gives its premise does too, and that one is formed, earlier in the
-          list.  An item of the predicate concept, whose form is below views, has no record; nor
-          has an item that supplement_items has left out*)
+          the fast step is on, an item with a mark that it does not pass over mentions an
+          instance constant, so the item that gives its premise does too, and the fast step has
+          not passed that one over either; it is earlier in the list.  An item of the predicate
+          concept, whose form is below views, has no record; nor has an item that
+          supplement_items has left out*)
         val (of_fact, fate) = fate_of fact;
         (*the premise's dependent carries over: the gate has refused every entry of the selector
           Simpset other than the selector simprocs at these views*)
