@@ -34,8 +34,7 @@ sig
   (*the term is a structure term*)
   val entries_without_premises: Proof.context -> term -> entry list
   type matched = {premises: term list, rule: thm lazy, concept_distance: int lazy}
-  type context_fact = {written: thm, form: thm}
-  val context_facts: Proof.context -> string -> context_fact list
+  val context_facts: Proof.context -> string -> thm list
   val match_rule: Proof.context -> term -> entry -> matched option
   val fresh_index: int -> int
   val instantiate_matched: Proof.context -> typ TVars.table * term Vars.table -> matched ->
@@ -453,8 +452,7 @@ fun entries_of tab key = the_default Termtab.empty (Symtab.lookup tab key);
 type registration =
  {fact: Form.fact, user: bool, safety: safety, mask: (Proof.context -> bool) option,
   pos: Position.T,
-  base: bool,   (*a base fact, which strengthening made of another entry*)
-  written: thm option};   (*the theorem as it came in, before its form*)
+  base: bool};   (*a base fact, which strengthening made of another entry*)
 
 (*the proposition by which the table tells the entry of a fact from its other entries*)
 fun entry_prop fact = canonical (Thm.prop_of (Form.thm_of fact));
@@ -500,22 +498,23 @@ fun join_with_sources ((e, srcs), (e', srcs')) =
         (AList.join eq_source (K join_entries)
           (source_rows (e, srcs), source_rows (e', srcs')))));
 
-(*A concept fact without premises that has come into a context, for the instantiation of the
-  schematic variables of a goal (concept_fact.ML): the theorem as it came in, and that of its
-  form*)
-type context_fact = {written: thm, form: thm};
+structure Term2tab =
+  Table(type key = term * term val ord = prod_ord Term_Ord.fast_term_ord Term_Ord.fast_term_ord);
 
-(*The concept facts of a context, by the proposition of the form; and under the concept of each,
-  their propositions, newest first, each with its number in the order of arrival; next: the
-  number of the next one*)
+(*The concept facts without premises that have come into a context, for the instantiation of
+  the schematic variables of a goal (concept_fact.ML).  A row offers one theorem: the form of a
+  fact, or the fact as it came in where that is another proposition.  Its key: the proposition
+  of the form with that of the theorem offered, so the row of a form has the form twice.  Under
+  the concept of each fact, the keys, newest first, each with its number in the order of
+  arrival; next: the number of the next one*)
 type context_facts =
- {facts: context_fact masked Termtab.table, by_concept: (int * term) list Symtab.table,
+ {facts: thm masked Term2tab.table, by_concept: (int * (term * term)) list Symtab.table,
   next: int};
 
-(*what work on a context wrote into its concept facts: the facts that it changed, and the
-  propositions that came in with their concepts, in the order of arrival*)
+(*what work on a context wrote into its concept facts: the rows that it changed, and the keys
+  that came in with their concepts, in the order of arrival*)
 type context_rows =
- {facts: (term * context_fact masked) list, arrivals: (string * term) list};
+ {facts: ((term * term) * thm masked) list, arrivals: (string * (term * term)) list};
 
 (*An equation of rewrites, [concept (c ?xs) ==>] P ==> l = r, as the package has handed it over
   (2.5 of the plan of fact entries).  conditioned: the command left the premise concept (c ?xs)
@@ -570,35 +569,13 @@ structure Contextual = Proof_Data
   fun init _ = Symtab.empty;
 );
 
-(*beside the contextual part, written with it*)
+(*beside the contextual part: filed where assumption destruction looks at a concept fact, where a
+  premise in force is put, and where an entry enters the contextual part*)
 structure Context_Facts = Proof_Data
 (
   type T = context_facts;
-  fun init _ = {facts = Termtab.empty, by_concept = Symtab.empty, next = 0};
+  fun init _ = {facts = Term2tab.empty, by_concept = Symtab.empty, next = 0};
 );
-
-(*the fact of a registration without premises, unless one that serves the call is there*)
-fun add_context_fact ({fact, mask, written, ...}: registration) ctxt =
-  let
-    val form = Form.thm_of fact;
-    val prop = entry_prop fact;
-    val {facts, by_concept, next} = Context_Facts.get ctxt;
-    val there = Termtab.lookup facts prop;
-    fun put by_concept' next' =
-      Context_Facts.put
-       {facts =
-          Termtab.update (prop,
-            add_masked (mask, {written = the_default form written, form = form}) there) facts,
-        by_concept = by_concept', next = next'}
-        ctxt;
-  in
-    if not (Thm.no_prems form) orelse is_some (Option.mapPartial (serving ctxt mask) there)
-    then ctxt
-    else if is_some there then put by_concept next
-    else
-      put (Symtab.cons_list (Form.concept (Form.conclusion fact), (next, prop)) by_concept)
-        (next + 1)
-  end;
 
 (*the entry of a registration; equations: those of the completion that stores it, none for a
   registration in its own right*)
@@ -770,13 +747,49 @@ fun completed_against eqs =
     {entries = entries, recorded = recorded,
      completed = fold Termtab.insert_set eqs completed});
 
+(*A fact without premises is filed: the row of its form, then, where written is given and is
+  another proposition, the row of the fact as it came in.  So a fact as it came in is newer
+  than its form, and a form that is filed again never comes before it.  A row that serves the
+  call stays as it is*)
+fun add_context_fact mask fact written ctxt =
+  let
+    val form = Form.thm_of fact;
+    fun file key th ctxt' =
+      let
+        val {facts, by_concept, next} = Context_Facts.get ctxt';
+        val there = Term2tab.lookup facts key;
+        fun put by_concept' next' =
+          Context_Facts.put
+           {facts = Term2tab.update (key, add_masked (mask, th) there) facts,
+            by_concept = by_concept', next = next'}
+            ctxt';
+      in
+        if is_some (Option.mapPartial (serving ctxt' mask) there) then ctxt'
+        else if is_some there then put by_concept next
+        else
+          put (Symtab.cons_list (Form.concept (Form.conclusion fact), (next, key)) by_concept)
+            (next + 1)
+      end;
+  in
+    if not (Thm.no_prems form) then ctxt
+    else
+      let val F = entry_prop fact in
+        ctxt |> file (F, F) form
+        |> (case written of
+            SOME th =>
+              let val W = canonical (Thm.prop_of th)
+              in if W aconv F then I else file (F, W) th end
+          | NONE => I)
+      end
+  end;
+
 (*whether the proposition is new to the table.  Nothing is written where the static part has
   the entry with a mark at least as strong: the contextual part stays small.  Where an entry
   serves the call, a masked registration only gives it its mark.  The concept facts of the
   context get the fact either way*)
 fun add_contextual (r: registration) ctxt0 =
   let
-    val ctxt = add_context_fact r ctxt0;
+    val ctxt = add_context_fact (#mask r) (#fact r) NONE ctxt0;
     val thy = Proof_Context.theory_of ctxt;
     val (key, prop) = place r;
     val static = theory_entry thy (key, prop);
@@ -821,38 +834,38 @@ val put_context_facts_part = Context_Facts.put;
 fun changed_context_facts ({facts = facts0, next = next0, ...}: context_facts)
     ({facts, by_concept, ...}: context_facts) : context_rows =
   {facts =
-    Termtab.fold (fn (prop, m) =>
-      (case Termtab.lookup facts0 prop of
-        SOME m' => if pointer_eq (m, m') then I else cons (prop, m)
-      | NONE => cons (prop, m))) facts [],
+    Term2tab.fold (fn (key, m) =>
+      (case Term2tab.lookup facts0 key of
+        SOME m' => if pointer_eq (m, m') then I else cons (key, m)
+      | NONE => cons (key, m))) facts [],
    arrivals =
     Symtab.fold (fn (C, entries) =>
-      fold (fn (n, prop) => n >= next0 ? cons (n, (C, prop))) entries) by_concept []
+      fold (fn (n, key) => n >= next0 ? cons (n, (C, key))) entries) by_concept []
     |> sort (int_ord o apply2 #1) |> map #2};
 
-(*such rows merged: a theorem that a fact has, hypotheses included, is not added again; the
-  propositions new to the facts come in under their concepts in their order of arrival, as a
-  run that does the work itself has them*)
+(*such rows merged: a theorem that a row has, hypotheses included, is not added again; the
+  keys new to the facts come in under their concepts in their order of arrival, as a run that
+  does the work itself has them*)
 fun merge_context_rows ({facts = rows, arrivals}: context_rows)
     ({facts, by_concept, next}: context_facts) : context_facts =
   let
-    fun eq (a: context_fact, b: context_fact) = Thm.eq_thm (#written a, #written b);
-    fun merge (Masked alts, Masked alts') = Masked (append_masked eq (alts, alts'))
+    fun merge (Masked alts, Masked alts') = Masked (append_masked Thm.eq_thm (alts, alts'))
       | merge (m as Unmasked _, _) = m
       | merge (_, m) = m;
-    fun row (prop, m) tab =
-      Termtab.update (prop,
-        (case Termtab.lookup tab prop of SOME m' => merge (m', m) | NONE => m)) tab;
+    fun row (key, m) tab =
+      Term2tab.update (key,
+        (case Term2tab.lookup tab key of SOME m' => merge (m', m) | NONE => m)) tab;
     val (by_concept', next') =
-      fold (fn (C, prop) => fn (tab, n) =>
-          if Termtab.defined facts prop then (tab, n)
-          else (Symtab.cons_list (C, (n, prop)) tab, n + 1))
+      fold (fn (C, key) => fn (tab, n) =>
+          if Term2tab.defined facts key then (tab, n)
+          else (Symtab.cons_list (C, (n, key)) tab, n + 1))
         arrivals (by_concept, next);
   in {facts = fold row rows facts, by_concept = by_concept', next = next'} end;
 
 (*the concept facts of the context that a fact of the concept C may follow from along parent
-  edges and views (Concept_Package.concepts_given), newest first, each where its mask holds.
-  Looked up at the goal: a fact that comes in is filed under its own concept alone*)
+  edges and views (Concept_Package.concepts_given), newest first, each where its mask holds: a
+  fact as it came in before its form.  Looked up at the goal: a fact that comes in is filed
+  under its own concept alone*)
 fun context_facts ctxt C =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -861,10 +874,9 @@ fun context_facts ctxt C =
     Symtab.fold (fn (D, entries) =>
       member (op =) (Concept_Package.concepts_given thy D) C ? append entries) by_concept []
     |> sort (rev_order o int_ord o apply2 #1)
-    |> map_filter (fn (_, prop) =>
-      Option.mapPartial (usable ctxt) (Termtab.lookup facts prop)
-      |> Option.map (fn {written, form} =>
-          {written = Thm.transfer' ctxt written, form = Thm.transfer' ctxt form}))
+    |> map_filter (fn (_, key) =>
+      Option.mapPartial (usable ctxt) (Term2tab.lookup facts key)
+      |> Option.map (Thm.transfer' ctxt))
   end;
 
 (*those under key whose propositions select accepts; an entry that premises of the simplifier
@@ -1612,16 +1624,13 @@ fun strengthen {keep} ctxt (fact, safety): strengthened list =
 val strengthened = strengthen {keep = false};
 
 (*a fact goes into the table of a context, with a mask or none: it is strengthened, and each
-  entry is put unless the table has what serves; each registration with whether it is new.
-  written: the theorem of the fact as it came in, where it is known*)
-fun put_strengthened keep mask written fact ctxt =
+  entry is put unless the table has what serves; each registration with whether it is new*)
+fun put_strengthened keep mask fact ctxt =
   fold_map (fn {fact = fact', safety, base} => fn ctxt' =>
       let
         val registration: registration =
           {fact = fact', user = false, safety = safety, mask = mask, pos = Position.none,
-           base = base,
-           written =
-            if Thm.eq_thm_prop (Form.thm_of fact', Form.thm_of fact) then written else NONE};
+           base = base};
         val (new, ctxt'') = add_contextual registration ctxt';
       in ((registration, new), ctxt'') end)
     (strengthen keep ctxt (fact, put_safety fact)) ctxt;
@@ -1641,16 +1650,19 @@ fun leaf_of ctxt th =
       | _ => Nothing))
 
 (*A premise in force for one simplification: one that the simplifier assumes inside the selector
-  Simpset (4A.6), or one held while a fact is brought into its form.  A concept fact is
-  strengthened and put with the mask of its premise, where the premise is in force; nothing is
-  taken apart or activated, and a premise of another kind gives nothing*)
+  Simpset (4A.6), or one held while a fact is brought into its form.  A concept fact is filed as
+  it came in, then strengthened and put, with the mask of its premise, where the premise is in
+  force; nothing is taken apart or activated, and a premise of another kind gives nothing*)
 and put_premise th0 =
   #2 o with_premise th0 (fn ctxt =>
     let val th = normal ctxt th0 in
       ((),
        (case leaf_of ctxt th of
          Concept_Fact fact =>
-           #2 (put_strengthened {keep = false} (SOME (mask_of th0)) (SOME th) fact ctxt)
+           let val mask = SOME (mask_of th0) in
+             ctxt |> add_context_fact mask fact (SOME th)
+             |> put_strengthened {keep = false} mask fact |> #2
+           end
        | _ => ctxt))
     end)
 
@@ -2698,7 +2710,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           else
             (appear nd;
              ignore (Unsynchronized.inc count);
-             #1 (put_strengthened {keep = declaring} mask NONE fact (! context))
+             #1 (put_strengthened {keep = declaring} mask fact (! context))
              |> List.app (fn ({fact = fact', ...}: registration, new) =>
                  let val prop = entry_prop fact' in
                    if not new orelse on_own_variable fact' orelse
@@ -2734,10 +2746,10 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       theory every entry is recorded, also one that is not new: the table of the theory keeps
       it as given by this fact too, and for an activation list a fact that went in as a base
       fact and is then stated is recorded again, as an item.  Nothing is activated below an
-      entry that is not new, here as in a proof.  written: the theorem of the node of the fact*)
-    fun put_entries written fact =
+      entry that is not new, here as in a proof*)
+    fun put_entries fact =
       let
-        val (results, ctxt) = put_strengthened {keep = declaring} mask written fact (! context)
+        val (results, ctxt) = put_strengthened {keep = declaring} mask fact (! context)
       in
         context := ctxt;
         results |> List.app (fn (registration, new) =>
@@ -2767,7 +2779,8 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       (set_taken nd First; parts nd fact (entries_at nd @ #chain nd));
 
     fun visit_fact (nd: node) fact =
-      (case if #root nd then NONE else status_of (! context) mask fact of
+     (context := add_context_fact mask fact (SOME (#thm nd)) (! context);
+      case if #root nd then NONE else status_of (! context) mask fact of
         SOME (Capped _) =>
           (*passed over, but it meets its entries*)
           let val own = entries_of (! context) fact in
@@ -2780,7 +2793,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           let
             val instance =
               not (null (instance_destructions thy (Form.inner (Form.conclusion fact))));
-            val results = put_entries (SOME (#thm nd)) fact;
+            val results = put_entries fact;
             val _ = set_entries nd (map #1 results);
             val chain = entries_at nd @ #chain nd;
             val _ = results |> List.app (fn (fact', new) =>
@@ -2869,7 +2882,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       gives it, before the selector Simpset*)
     fun store rn result s =
       let
-        val results = put_entries NONE result;
+        val results = put_entries result;
         val _ = set_entries rn (map #1 results);
         val _ = results |> List.app (fn (fact', new) =>
           if new then let_go_at (entry_prop fact') else meet rn (entry_prop fact'));
@@ -3276,6 +3289,11 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
       | Internal_Call => Config.get ctxt extraction_limit_in_nested
       | _ => Config.get ctxt extraction_limit);
     val mask = if masked_entries then SOME (mask_of th0) else NONE;
+    (*a concept fact is filed as it came in, whether it is taken apart or passed over*)
+    val ctxt =
+      (case leaf of
+        Concept_Fact fact => add_context_fact mask fact (SOME th) ctxt
+      | _ => ctxt);
     fun traversal safe =
       traverse
        {limit = limit, safe_intro = safe, mask = mask, recorder = key,
@@ -3716,7 +3734,7 @@ fun destruction_entries {own = with_own} pos thy th =
     |> map_filter (Form.of_thm outer o Drule.zero_var_indexes)
     |> map (fn f =>
         {fact = f, user = false, safety = stored_safety (Form.thm_of f), mask = NONE,
-         pos = pos, base = false, written = NONE}: registration)
+         pos = pos, base = false}: registration)
   end;
 
 (*what goes into the table of the theory with th beside the entries of th itself, which its
@@ -3729,8 +3747,7 @@ type marks = {user: bool, safety: safety, pos: Position.T};
 fun own_entries ctxt ({user, safety, pos}: marks) fact =
   strengthened ctxt (fact, safety)
   |> map (fn {fact = f, safety = s, base} =>
-      {fact = f, user = user, safety = s, mask = NONE, pos = pos, base = base, written = NONE}:
-        registration);
+      {fact = f, user = user, safety = s, mask = NONE, pos = pos, base = base}: registration);
 
 (*a rule in a theory: its own entries, which the rule puts, and what it gives when it is taken
   apart; all computed on the theory that does not have the rule*)

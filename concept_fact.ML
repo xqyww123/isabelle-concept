@@ -343,9 +343,7 @@ fun instantiations ctxt i st
     val (C, _, t) = the (Intro.dest_fact thy goal);
     val sources =
       [fn () => prems, fn () => Simplifier.prems_of ctxt,
-       fn () =>
-        Intro.context_facts ctxt' C |> maps (fn {written, form} =>
-          if Thm.prop_of written aconv Thm.prop_of form then [written] else [written, form])]
+       fn () => Intro.context_facts ctxt' C]
       |> map (fn source => Lazy.lazy (candidates thy C o source));
     val facts = Seq.of_list sources |> Seq.maps (Seq.of_list o Lazy.force);
     (*carried through the compositions for the trace alone*)
