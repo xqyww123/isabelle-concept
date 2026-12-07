@@ -139,7 +139,7 @@ fun unconditional_tac ({closing, assume}: how) ctxt =
       if Term.exists_subterm is_Var concl then no_tac
       else if is_some (Intro.dest_fact thy goal) then solve_fact_tac (closing ctxt) ctxt goal i
       else if is_some (Intro.dest_fact thy concl) then
-        Subgoal.FOCUS_PREMS (fn {context = ctxt', asms, concl, ...} =>
+        Concept_Type.FOCUS_PREMS (fn {context = ctxt', asms, concl, ...} =>
           let val ctxt'' = #2 (assume asms ctxt')
           in solve_fact_tac (closing ctxt'') ctxt'' (Thm.term_of concl) 1 end) ctxt i
       else no_tac
@@ -162,7 +162,9 @@ fun subgoal_context assume ctxt subgoal : subgoal_context =
   let
     val {context = ctxt1, fix, thaw, thaw_thm, ...} = Concept_Type.fix_schematics ctxt [subgoal];
     val ((params, body), ctxt2) =
-      Variable.focus_cterm NONE (Thm.cterm_of ctxt1 (fix subgoal)) ctxt1;
+      Variable.focus_cterm NONE (Thm.cterm_of ctxt1 (fix subgoal))
+        (Variable.set_bound_focus true ctxt1)
+      ||> Variable.restore_bound_focus ctxt1;
     val asms = Drule.strip_imp_prems body;
     val (prems, ctxt3) = assume asms ctxt2;
   in
@@ -189,7 +191,7 @@ fun lift_to_subgoal maxidx
   in
     th'''
     |> Drule.implies_intr_list asms
-    |> Drule.forall_intr_list ps
+    |> fold_rev Thm.forall_intr_name params
     |> Drule.implies_intr_list conditions
     |> fold_rev (Thm.forall_intr o #1) rule_inst
     |> fold (Thm.forall_elim o #2) rule_inst

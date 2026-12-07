@@ -1601,7 +1601,7 @@ val simplifier_solver =
   the context of a solver: no hypothesis in force, the simpset of the context*)
 fun rewriting_tac given ctxt =
   Simplifier.solver ctxt lookup_solver ORELSE'
-    Subgoal.FOCUS_PREMS (fn {context = ctxt', prems, asms, concl, ...} =>
+    Concept_Type.FOCUS_PREMS (fn {context = ctxt', prems, asms, concl, ...} =>
       let
         val in_force = (case Solver_Context.get ctxt' of SOME {in_force} => in_force | NONE => 0);
         (*the hypotheses in force, each assumed as it stands (the focus has them in HHF normal

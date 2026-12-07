@@ -64,6 +64,7 @@ sig
   val fix_schematics: Proof.context -> term list -> fixing
   val fixing: Proof.context -> term list ->
     (Proof.context -> (thm -> thm) -> (term -> term) -> thm) -> thm
+  val FOCUS_PREMS: (Subgoal.focus -> tactic) -> Proof.context -> int -> tactic
   val concept_holds: Proof.context -> term -> thm option
   val selector_equation: Proof.context -> term -> thm option
   val source_equation: Proof.context -> term -> thm option
@@ -1281,22 +1282,55 @@ fun instantiate_at ctxt select obj th =
 (** fixing schematic variables **)
 
 (*A context that fixes the schematic variables of the terms, with the ways there, for terms and
-  theorems, and back, for terms, types and theorems.  The terms are declared first, so that no
-  name that the context invents is one of theirs*)
+  theorems, and back, for terms, types and theorems*)
 type fixing =
  {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
   thawT: typ -> typ, thaw_thm: thm -> thm};
 
+(*how many type variables have been fixed along a context*)
+structure Fixed_Types = Proof_Data
+(
+  type T = int;
+  fun init _ = 0;
+);
+
+(*free type variables of these sorts, named by that number, declared as Variable.invent_types
+  declares its own*)
+fun fix_types Ss ctxt =
+  let
+    val n = Fixed_Types.get ctxt;
+    val tfrees = map_index (fn (i, S) => ("'" ^ Name.bound (n + i), S)) Ss;
+  in
+    (tfrees,
+      ctxt |> Fixed_Types.put (n + length Ss)
+      |> fold (Variable.declare_constraints o Logic.mk_type o TFree) tfrees)
+  end;
+
 (*all but these type and term variables, which stay schematic; none of the others has one of
-  these type variables in its type.  The variables are read as import_inst reads those of ts,
-  so that, where none is kept, each gets the name that it invents for it there*)
+  these type variables in its type.  The variables are numbered in the order in which
+  import_inst reads those of ts.  No name is a variant among the names that the context has
+  taken, which vary from place to place: a term variable is fixed as a focus under bound_focus
+  fixes a parameter, by the counter of bounds of the context, as the simplifier names the
+  variable of a binder; a type variable by Fixed_Types.  Where the counters of two contexts
+  differ, these names still stand in one order to each other and to every other name, so what
+  reads the order of terms does the same in both.  That needs each counter above every such
+  name in the terms met there, as it is in a context made from the one that made them, and
+  both counters below 1000, where the names get longer (4.14 of the plan of the cache)*)
 fun fix_schematics_except (keptT, kept) ctxt ts : fixing =
   let
-    val fixed =
-      map (Logic.mk_type o TVar)
-        (subtract (op =) keptT (TVars.list_set (TVars.build (fold TVars.add_tvars ts)))) @
-      map Var (subtract (op =) kept (Vars.list_set (Vars.build (fold Vars.add_vars ts))));
-    val (inst, ctxt') = Variable.import_inst true fixed (fold Variable.declare_term ts ctxt);
+    val tvars = subtract (op =) keptT (TVars.list_set (TVars.build (fold TVars.add_tvars ts)));
+    val vars = subtract (op =) kept (Vars.list_set (Vars.build (fold Vars.add_vars ts)));
+    val (tfrees, ctxt1) = fix_types (map #2 tvars) (fold Variable.declare_term ts ctxt);
+    val instT = TVars.make (tvars ~~ map TFree tfrees);
+    val vars' = map (apsnd (Term_Subst.instantiateT instT)) vars;
+    val (frees, ctxt') =
+      if null vars' then ([], ctxt1)
+      else
+        Variable.focus_params NONE
+          (Logic.list_all (map (fn ((x, _), T) => (Name.clean x, T)) vars', Term.dummy_prop))
+          (Variable.set_bound_focus true ctxt1)
+        |>> #2 ||> Variable.restore_bound_focus ctxt1;
+    val inst = (instT, Vars.make (vars' ~~ map Free frees));
     val (revertT, revert) = Variable.import_inst_revert inst;
   in
     {context = ctxt',
@@ -1317,6 +1351,30 @@ val fix_schematics = fix_schematics_except ([], []);
 fun fixing ctxt ts f =
   let val {context, fix, freeze, thaw_thm, ...} = fix_schematics ctxt ts
   in thaw_thm (f context freeze fix) end;
+
+(*Subgoal.FOCUS_PREMS after fix_schematics_except has fixed what the focus would import, the
+  type variables of the state and the variables of the premises of the subgoal, so that the
+  focus invents no name for them*)
+fun FOCUS_PREMS tac ctxt i st =
+  if Thm.nprems_of st < i then Seq.empty
+  else
+    let
+      val st' = Thm.transfer' ctxt st;
+      val prop = Thm.full_prop_of st';
+      val premises =
+        Logic.strip_assums_hyp (Thm.prem_of (Raw_Simplifier.norm_hhf_protect ctxt st') i);
+      val imported = Vars.build (fold Vars.add_vars premises);
+    in
+      if Vars.is_empty imported andalso not (Term.exists_type (Term.exists_subtype is_TVar) prop)
+      then Subgoal.FOCUS_PREMS tac ctxt i st
+      else
+        let
+          val kept = filter_out (Vars.defined imported) (Term.add_vars prop []);
+          val {context, freeze, thaw_thm, ...} = fix_schematics_except ([], kept) ctxt [prop];
+          (*the focus numbers the variables that tac leaves from the maxidx of its state*)
+          val frozen = Thm.adjust_maxidx_thm (Thm.maxidx_of st') (freeze st');
+        in Seq.map thaw_thm (Subgoal.FOCUS_PREMS tac context i frozen) end
+    end;
 
 
 (** the hidden field **)
