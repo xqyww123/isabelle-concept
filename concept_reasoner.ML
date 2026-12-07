@@ -35,7 +35,7 @@ sig
   val entries_without_premises: Proof.context -> term -> entry list
   type matched = {premises: term list, rule: thm lazy, concept_distance: int lazy}
   val context_facts: {stated: bool} -> Proof.context -> string -> thm list
-  val match_rule: Proof.context -> term -> entry -> matched option
+  val match_rule: Proof.context -> {trace: bool} -> term -> entry -> matched option
   val fresh_index: int -> int
   val instantiate_matched: Proof.context -> typ TVars.table * term Vars.table -> matched ->
     matched
@@ -1250,8 +1250,8 @@ fun instance_of ctxt env = instance_at ctxt (Concept_Type.instantiation env);
   and nothing else (3 of the search plan).  The schematic variables of the goal stay.  Those of
   the rule have index 0; the ones that the match leaves get an index that no other call gives.
   The goal is given once for all entries tried on it: what the distance reads of it is computed
-  at most once*)
-fun match_rule ctxt goal =
+  at most once.  trace: whether a rule that does not apply says why, which the caller decides*)
+fun match_rule ctxt {trace} goal =
   let
     val thy = Proof_Context.theory_of ctxt;
     val (C, _, t) = the (dest_fact thy goal);
@@ -1267,10 +1267,10 @@ fun match_rule ctxt goal =
         val shift = Logic.incr_indexes ([], i);
         val (_, _, s) = the (dest_fact thy (shift (Thm.concl_of rule)));
 
-        (*under the trace, a rule of a concept that gives that of the goal says why it does not
+        (*under trace, a rule of a concept that gives that of the goal says why it does not
           apply; a rule of another concept is passed over in silence*)
         fun dropped reason =
-          (if Config.get ctxt Concept_Type.trace then
+          (if trace then
             tracing ("concept_fact: the rule " ^ Thm.string_of_thm ctxt rule ^ Position.here pos ^
               " does not apply to " ^ Syntax.string_of_term ctxt goal ^ ": " ^ reason)
            else ();

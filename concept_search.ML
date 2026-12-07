@@ -69,17 +69,20 @@ sig
    {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
     solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
     simplify: 'g situation -> 'c -> 's, as_written: 'c -> 's,
-    reading: ('g, 'w, 's) reading}
+    reading: ('g, 'w, 's) reading, trace: bool}
   type limits =
    {max_search_distance: int, max_leaps: int, max_solution_number: int, unconditional: bool}
   val count: ('w, 's) literal list -> int
   val conditions: ('g, 'w, 's) reading -> ('g, 'r, 's) derivation -> ('w, 's) literal list
-  datatype failure = No_Plan of int option | Stopped
+  type ('g, 'r) unproved = {goal: 'g, needs: {rule: 'r, premise: 'g} list}
+  datatype ('g, 'r) failure =
+      No_Plan of {cut: int option, unproved: ('g, 'r) unproved list}
+    | Stopped
   datatype ('g, 'w, 'r, 's) result =
       Found of
        {derivation: ('g, 'r, 's) derivation, conditions: ('w, 's) literal list, distance: int,
         count: int, cut_short: bool}
-    | Failed of failure
+    | Failed of ('g, 'r) failure
   val search: ('g, 'w, 'r, 'c, 's) problem -> limits -> {goal: 'g, dist: int, steps: int} ->
     ('g, 'w, 'r, 's) result
 end;
@@ -147,13 +150,14 @@ exception ASIDE;
   the order in which they are tried; solved: called when a goal is first solved without
   conditions, with what gives its solutions then and later;
   simplify: of a condition as a rule leaves it, the condition as it is given to the user;
-  as_written: the same without any work.  key, steps and simplify are told the situation.  A
-  step leaves a condition where it has one that does not hold as written*)
+  as_written: the same without any work; trace: whether a search that finds no plan hands out
+  the goals that stayed unproved.  key, steps and simplify are told the situation.  A step
+  leaves a condition where it has one that does not hold as written*)
 type ('g, 'w, 'r, 'c, 's) problem =
  {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
   solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
   simplify: 'g situation -> 'c -> 's, as_written: 'c -> 's,
-  reading: ('g, 'w, 's) reading};
+  reading: ('g, 'w, 's) reading, trace: bool};
 
 (*max_search_distance: no step with premises on a goal whose distance and number of steps add
   up to it; max_leaps: no branch of this effective distance; max_solution_number: of the
@@ -291,16 +295,25 @@ fun conditions (reading: ('g, 'w, 's) reading) derivation =
         map (map_premise left I) premises));
   in clean reading (left derivation) end;
 
-(*No_Plan: no solution, with the least effective distance of a branch that max_leaps cut, if
-  one was; Stopped: STOP ended the search before its first solution*)
-datatype failure = No_Plan of int option | Stopped;
+(*An entry that a search without a plan reached, from the top goal down along the proposals of
+  entries that stayed unsolved: its goal, and the premises that steps on it proposed, each with
+  the rule of its step, where the entry that the proposal points to (the premise's own, or the
+  one its branch waits in) has a goal solved at no distance*)
+type ('g, 'r) unproved = {goal: 'g, needs: {rule: 'r, premise: 'g} list};
+
+(*No_Plan: no solution; cut, the least effective distance of a branch that max_leaps cut, if
+  one was; unproved, where the problem asks for them, the entries reached, in preorder.
+  Stopped: STOP ended the search before its first solution*)
+datatype ('g, 'r) failure =
+    No_Plan of {cut: int option, unproved: ('g, 'r) unproved list}
+  | Stopped;
 
 (*cut_short: STOP ended the search after its first solution*)
 datatype ('g, 'w, 'r, 's) result =
     Found of
      {derivation: ('g, 'r, 's) derivation, conditions: ('w, 's) literal list, distance: int,
       count: int, cut_short: bool}
-  | Failed of failure;
+  | Failed of ('g, 'r) failure;
 
 (*the key of a goal with its distance*)
 structure Keytab = Table(type key = int * int val ord = prod_ord int_ord int_ord);
@@ -348,8 +361,8 @@ type ('g, 'r, 'c, 's) entry =
 fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     {goal = top, dist = top_dist, steps = top_steps} top_id =
   let
-    val {key = key_of, steps = steps_of, solved = on_solved, simplify, as_written, reading} =
-      problem;
+    val {key = key_of, steps = steps_of, solved = on_solved, simplify, as_written, reading,
+      trace} = problem;
     val trivial = #trivial reading;
     val {max_search_distance, max_leaps, max_solution_number, unconditional} = limits;
     val top_key = (top_id, top_dist);
@@ -389,9 +402,33 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
          (Unsynchronized.change aside (Keytab.delete key);
           rev cells |> List.app (fn (b, back) => if ! back then () else (back := true; push b)))
       | NONE => ());
+
+    (*the step of a branch whose first goal is a premise of it: the entry of the goal that the
+      step solves (its first Done), the rule, and the premise.  None for the branch of the top
+      goal*)
+    fun proposal ({items, frames, ...}: ('g, 'r, 'c) branch) =
+      (case (items, frames) of
+        (Todo {goal, ...} :: items', {rule, ...} :: _) =>
+          items' |> get_first
+            (fn Done {key, ...} => SOME (key, {rule = rule, premise = goal}) | Todo _ => NONE)
+      | _ => NONE);
+
+    (*where the problem asks for the goals that stay unproved: each entry with its goal, and
+      each proposal with the entry it points to, as a branch makes an entry or begins to wait
+      in one; the latest first*)
+    val entered = Unsynchronized.ref ([]: ((int * int) * 'g) list);
+    val proposed =
+      Unsynchronized.ref ([]: ((int * int) * ({rule: 'r, premise: 'g} * (int * int))) list);
+    fun propose target b =
+      if trace then
+        Option.app (fn (from, need) => Unsynchronized.change proposed (cons (from, (need, target))))
+          (proposal b)
+      else ();
+
     (*every wait goes through here: no branch waits for a goal whose branches are set aside*)
     fun wait key b =
-     (map_entry key (fn {solved, alts, waiting} =>
+     (propose key b;
+      map_entry key (fn {solved, alts, waiting} =>
         {solved = solved, alts = alts, waiting = b :: waiting});
       put_back key);
     fun alt_of ({rule, premises, closed, dist, steps}: ('g, 'r, 'c) frame) =
@@ -751,12 +788,14 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
             else unless_contained (fn () => Option.app take_up (told ()))
           end)
 
-    and expand ({eff, ncond, nrules, frames, ...}: ('g, 'r, 'c) branch) key goal dist steps
-        items' =
+    and expand (b as {eff, ncond, nrules, frames, ...}: ('g, 'r, 'c) branch) key goal dist
+        steps items' =
       let
         val _ =
           Unsynchronized.change table
             (Keytab.update (key, {solved = NONE, alts = [], waiting = []}));
+        val _ =
+          if trace then (Unsynchronized.change entered (cons (key, goal)); propose key b) else ();
         val done = Done {key = key, goal = goal, eff = eff, ncond = ncond, nrules = nrules};
         fun apply ({rule, premises, leap}: ('g, 'r, 'c) step) =
           let
@@ -797,6 +836,33 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
             if (case ! first of SOME distance => hd key > distance | NONE => false) then ()
             else (Unsynchronized.change queue (Queue.delete key); run b; work ()));
 
+
+    (* the goals that stay unproved *)
+
+    (*The entries reached from that of the top goal along proposals, each once, in preorder
+      (section 3 of the trace design).  A branch that made an entry proposes it; one that waits
+      in an entry proposes that one.  At an entry, the proposals that it makes, in the order in
+      which they were made.  A proposal of an entry whose goal is solved at some distance is
+      neither listed nor followed*)
+    fun unproved () =
+      let
+        val solved_ids =
+          Keytab.fold (fn ((id, _), {solved, ...}) => is_some solved ? Inttab.update (id, ()))
+            (! table) Inttab.empty;
+        val goals = Keytab.make (! entered);
+        val proposals =
+          Keytab.make_list
+            (filter_out (fn (_, (_, (id, _))) => Inttab.defined solved_ids id) (rev (! proposed)));
+        fun walk key (visited, reached) =
+          if Keytab.defined visited key then (visited, reached)
+          else
+            let val listed = Keytab.lookup_list proposals key in
+              fold (walk o #2) listed
+                (Keytab.update (key, ()) visited,
+                 {goal = the (Keytab.lookup goals key), needs = map #1 listed} :: reached)
+            end;
+      in rev (#2 (walk top_key (Keytab.empty, []))) end;
+
     val cut_short =
       (push
         {eff = 0, ncond = 0, nrules = 0,
@@ -806,7 +872,10 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       handle STOP => true;
   in
     (case ! first of
-      NONE => Failed (if cut_short then Stopped else No_Plan (! least_cut))
+      NONE =>
+        Failed
+          (if cut_short then Stopped
+           else No_Plan {cut = ! least_cut, unproved = if trace then unproved () else []})
     | SOME distance =>
         let
           (*the result as it was last evaluated; none where reading the conditions of the
@@ -833,7 +902,7 @@ fun search (problem as {key, ...}: ('g, 'w, 'r, 'c, 's) problem) limits
       handle STOP => NONE
    of
     SOME (SOME id) => search_told problem limits start id
-  | SOME NONE => Failed (No_Plan NONE)
+  | SOME NONE => Failed (No_Plan {cut = NONE, unproved = []})
   | NONE => Failed Stopped);
 
 end;
@@ -1167,10 +1236,10 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at
     end
   else ();
 
-(*with concept_fact_trace: how a goal stands to its form (section 6 of the search plan); text
-  makes what follows the goal*)
-fun trace_goal ctxt prop text =
-  if Config.get ctxt Concept_Type.trace then
+(*where a search traces (trace): a line on the goal prop, such as how it stands to its form
+  (section 6 of the search plan); text makes what follows the goal*)
+fun trace_goal trace ctxt prop text =
+  if trace then
     let val show = quote o Syntax.string_of_term ctxt
     in tracing ("concept_fact: the goal " ^ show prop ^ text show) end
   else ();
@@ -1582,8 +1651,8 @@ fun simplifier bound : closing = {solver = simplifier_solver, bound = bound};
 
 (*the entries whose rules give the proposition of a goal, literally: the goal is given once, for
   what is made of it to serve every entry*)
-fun match ctxt prop =
-  let val rule = Intro.match_rule ctxt prop
+fun match ctxt trace prop =
+  let val rule = Intro.match_rule ctxt {trace = trace} prop
   in fn entry => Option.map (pair entry) (rule entry) end;
 
 (*Whether a rule can be used on a goal: one that gives the goal as it is written, or its form,
@@ -1603,7 +1672,7 @@ fun has_applicable_rule ctxt under_construction goal =
             (case form_of fact of SOME form => member (op aconv) forms form | NONE => false)
         end;
     fun usable prop =
-      map_filter (match ctxt prop) (Intro.entries_for ctxt prop)
+      map_filter (match ctxt false prop) (Intro.entries_for ctxt prop)
       |> exists (fn (_, {premises, ...}) => not (exists circular premises));
   in
     (*no form: no concept fact*)
@@ -1703,15 +1772,15 @@ type set_values = {solutions: valued list, stopped: cond -> cond};
 fun discharging ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val quiet = Config.put Concept_Type.trace false ctxt;
     fun in_hand prem =
       (case Intro.dest_fact thy prem of
         SOME (C', _, t') =>
           if no_variables (variables_of [prem]) then
             Concept_Package.below_views thy t' |> get_first (fn w =>
-              Intro.entries_without_premises quiet w |> get_first (fn entry =>
+              Intro.entries_without_premises ctxt w |> get_first (fn entry =>
                 let val (X, c, _) = the (Intro.dest_fact thy (Thm.concl_of (#rule entry))) in
-                  Intro.match_rule quiet (HOLogic.mk_Trueprop (Concept_Package.holds c w)) entry
+                  Intro.match_rule ctxt {trace = false}
+                    (HOLogic.mk_Trueprop (Concept_Package.holds c w)) entry
                   |> Option.mapPartial (fn {rule, ...}: Intro.matched =>
                     Concept_Package.steps_in_search thy (X, w) t'
                     |> find_first (fn (D, _) => D = C')
@@ -1770,7 +1839,7 @@ fun closes_at_once ({premises, ...}: ('g, 'r, cond) Kernel.step) =
   discharged takes the premises that facts in hand give off a matched rule (discharging).  A
   step that closes the goal at once comes before the others: whether a goal of a sibling is
   told before it then does not rest on the order of the entries*)
-fun steps {close, values, made, discharged} ctxt names situation
+fun steps {close, values, made, discharged, trace} ctxt names situation
     (goal as {prop, ...}: goal) =
   (case told_of goal of
     {source = Taken th, ...} => [{rule = Theorem th, premises = [], leap = 0}]
@@ -1912,7 +1981,7 @@ fun steps {close, values, made, discharged} ctxt names situation
         | _ =>
             let
               val (at_once, others) =
-                map_filter (match ctxt prop) (Intro.entries_for ctxt prop)
+                map_filter (match ctxt trace prop) (Intro.entries_for ctxt prop)
                 |> maps rule_steps |> filter taken |> List.partition closes_at_once;
             in at_once @ others @ through_form end)
       end);
@@ -2534,6 +2603,34 @@ fun uses hyps (solutions: (goal, rule, cond) Kernel.solution list) =
   |> filter (member (op aconv) hyps)
   |> distinct (op aconv);
 
+(*Where a search traces (trace) and finds no plan: the nearest branch that the limit of distance
+  cut, where one was, else that the goal has no solution; then each premise that a rule on an
+  entry that the kernel reached proposed and that stayed unproved, in the kernel's order, each
+  line once (section 6 of the trace design).  The kernel hands out none where the search does
+  not trace.  The step from the form of a goal to the goal as written is no rule: it gives no
+  line, and the entry of the form comes after it*)
+fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unproved list) =
+  let
+    val show = quote o Syntax.string_of_term ctxt;
+    fun line ({prop = G, ...}: goal) {rule = Rule {entry, ...}, premise = P: goal} =
+          SOME ("concept_fact: a rule" ^ Position.here (#pos entry) ^ " for " ^ show G ^
+            " needs " ^ show (Intro.under (#wrapper P) (#prop P)) ^
+            ", which was not proved automatically")
+      | line _ {rule = Theorem _, ...} = NONE;
+  in
+    trace_goal trace ctxt prop (fn _ =>
+      (case cut of
+        SOME d =>
+          " has no solution up to distance " ^ string_of_int (leaps - 1) ^
+          ". The nearest branch cut by this limit is at distance " ^ string_of_int d ^
+          " (please try \"concept_fact (distance: " ^ string_of_int d ^ ")\")"
+      | NONE => " has no solution"));
+    unproved
+    |> maps (fn {goal, needs} => map_filter (line goal) needs)
+    |> distinct (op =)
+    |> List.app tracing
+  end;
+
 (*The search for a concept fact in a context that has the counters of goals of its call.
   max_leaps: no solution of this effective distance; unconditional: no rule that leaves a
   condition.  Every goal told counts on the counters of goals open in the context.  Whether a
@@ -2573,6 +2670,11 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         |> is_none around ? Concept_Type.restoring (fn () =>
             let val tab = ! proved in fn SOME (GIVE_UP _) => () | _ => proved := tab end);
       val thy = Proof_Context.theory_of ctxt;
+      (*whether this search traces: only the outermost search with conditions, the one of a
+        concept_fact method, attribute or instance proof, not one of simp or of a closing; the
+        option is read once, here*)
+      val trace =
+        is_none around andalso not unconditional andalso Config.get ctxt0 Concept_Type.trace;
       (*whether a counter of goals open here has reached its bound: that of the call, or that
         of a closing around this search*)
       fun out_of_goals () = (case Goal_Count.room ctxt of SOME n => n < 0 | NONE => false);
@@ -2839,7 +2941,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                             | Taken _ => NONE));
                       val _ =
                         if is_some equation andalso is_none same_form then
-                          trace_goal ctxt prop (fn show =>
+                          trace_goal trace ctxt prop (fn show =>
                             " is also tried in its simplified form " ^ show form_prop)
                         else ();
                     in formed (is_some same_form) end);
@@ -2944,7 +3046,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         in force here, with no wrapper of its own*)
       val found =
         if is_some around andalso start_dist + start_steps >= distance_bound then
-          Kernel.Failed (Kernel.No_Plan NONE)
+          Kernel.Failed (Kernel.No_Plan {cut = NONE, unproved = []})
         else
           Kernel.search
            {key = key,
@@ -2955,9 +3057,9 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                 values = if instantiate then SOME values else NONE,
                 (*a step with values counts as one goal of the call, as a goal told does*)
                 made = fn way => fn n => (counted := way; Goal_Count.charge n ctxt),
-                discharged = discharging ctxt}
+                discharged = discharging ctxt, trace = trace}
                ctxt names,
-            solved = solved, simplify = read, as_written = I,
+            solved = solved, simplify = read, as_written = I, trace = trace,
             (*the wrapper of a goal with its hypotheses as they are shown*)
             reading =
               reading (fn {wrapper = {params, hyps}, ...}: goal =>
@@ -3056,19 +3158,10 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         | Kernel.Failed failure =>
             if out_of_goals () then Intro.Failed Intro.Stopped
             else
-              ((*with concept_fact_trace, at the outermost search with conditions: the nearest
-                 branch that the limit of distance cut*)
-               (case failure of
-                 Kernel.No_Plan (SOME d) =>
-                   if is_none around andalso not unconditional then
-                     trace_goal ctxt prop (fn _ =>
-                       " has no solution up to distance " ^ string_of_int (leaps - 1) ^
-                       ". The nearest branch cut by this limit is at distance " ^
-                       string_of_int d ^ " (please try \"concept_fact (distance: " ^
-                       string_of_int d ^ ")\")")
-                   else ()
-               | _ => ());
-               unless_untold (Intro.Failed Intro.No_Plan)));
+             ((case failure of
+                Kernel.No_Plan {cut, unproved} => trace_unproved trace ctxt prop leaps cut unproved
+              | Kernel.Stopped => ());
+              unless_untold (Intro.Failed Intro.No_Plan)));
     in
       (result,
         {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
