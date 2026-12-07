@@ -946,7 +946,7 @@ sig
     term ->
     found Concept_Reasoner.result * {keys: int, goals: int, way: Concept_Reasoner.entry list}
   val search_with_way: {max_distance: int option, closing: closing} -> Proof.context -> term ->
-    found Concept_Reasoner.result * Concept_Reasoner.entry list
+    found Concept_Reasoner.result * Concept_Reasoner.entry list * ((term -> term) -> unit)
   val may_loop: Proof.context -> Concept_Reasoner.entry list -> string
   val search_unconditional: closing -> Proof.context -> term -> found option
   val closing_run_for_tests: closing -> Proof.context -> term -> term * thm option option
@@ -1237,12 +1237,15 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at
   else ();
 
 (*where a search traces (trace): a line on the goal prop, such as how it stands to its form
-  (section 6 of the search plan); text makes what follows the goal*)
-fun trace_goal trace ctxt prop text =
+  (section 6 of the search plan); text makes what follows the goal.  shown: a term as the line
+  shows it*)
+fun trace_goal_as shown trace ctxt prop text =
   if trace then
-    let val show = quote o Syntax.string_of_term ctxt
+    let val show = quote o Syntax.string_of_term ctxt o shown
     in tracing ("concept_fact: the goal " ^ show prop ^ text show) end
   else ();
+
+val trace_goal = trace_goal_as I;
 
 
 
@@ -2608,17 +2611,20 @@ fun uses hyps (solutions: (goal, rule, cond) Kernel.solution list) =
   entry that the kernel reached proposed and that stayed unproved, in the kernel's order, each
   line once (section 6 of the trace design).  The kernel hands out none where the search does
   not trace.  The step from the form of a goal to the goal as written is no rule: it gives no
-  line, and the entry of the form comes after it*)
-fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unproved list) =
+  line, and the entry of the form comes after it.  The search does not say these lines: it
+  hands them out (searched), for a caller that goes on after it to say where its call as a
+  whole has failed (search_with_way).  shown: a term as the lines show it, such as the goal with
+  the schematic variables that the caller had fixed*)
+fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unproved list) shown =
   let
-    val show = quote o Syntax.string_of_term ctxt;
+    val show = quote o Syntax.string_of_term ctxt o shown;
     fun line ({prop = G, ...}: goal) {rule = Rule {entry, ...}, premise = P: goal} =
           SOME ("concept_fact: a rule" ^ Position.here (#pos entry) ^ " for " ^ show G ^
             " needs " ^ show (Intro.under (#wrapper P) (#prop P)) ^
             ", which was not proved automatically")
       | line _ {rule = Theorem _, ...} = NONE;
   in
-    trace_goal trace ctxt prop (fn _ =>
+    trace_goal_as shown trace ctxt prop (fn _ =>
       (case cut of
         SOME d =>
           " has no solution up to distance " ^ string_of_int (leaps - 1) ^
@@ -2640,7 +2646,8 @@ fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unpr
   starts from add up to concept_fact_max_search_distance.  With the result: the keys that the
   search has made, the goals that it and the searches inside it have told, and, where a
   counter of goals has stopped it, the way of what the call counted last, where the counter
-  stopped it*)
+  stopped it; and what it has to say of finding no plan (trace_unproved), which does nothing
+  where it found one, was stopped or does not trace*)
 fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
     let
       val id = serial ();
@@ -3135,7 +3142,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         whether a search gives up may depend on the order of the steps of a goal*)
       fun unless_untold result =
         (case outer_marks () of [] => result | marks => raise GIVE_UP marks);
-      val result =
+      val (result, no_plan) =
         (case unless_stopped found of
           Kernel.Found {derivation, conditions, ...} =>
             let
@@ -3154,18 +3161,21 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                 cut_short =
                   out_of_goals () andalso not (null conditions) andalso max_solutions > 1}
               |> exists (is_none o #1) at_end ? unless_untold
+              |> rpair (K ())
             end
         | Kernel.Failed failure =>
-            if out_of_goals () then Intro.Failed Intro.Stopped
+            if out_of_goals () then (Intro.Failed Intro.Stopped, K ())
             else
-             ((case failure of
-                Kernel.No_Plan {cut, unproved} => trace_unproved trace ctxt prop leaps cut unproved
-              | Kernel.Stopped => ());
-              unless_untold (Intro.Failed Intro.No_Plan)));
+              (unless_untold (Intro.Failed Intro.No_Plan),
+                (case failure of
+                  Kernel.No_Plan {cut, unproved} =>
+                    trace_unproved trace ctxt prop leaps cut unproved
+                | Kernel.Stopped => K ())));
     in
       (result,
         {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
-         way = if out_of_goals () then ! counted else []})
+         way = if out_of_goals () then ! counted else []},
+        no_plan)
     end;
 
 (*a counter of the searches that a context would start: where one is put, no search is made;
@@ -3185,7 +3195,7 @@ fun with_search_counter counter = Search_Counter.put (SOME counter);
   context; a search inside the call counts on the counters of its context*)
 fun run args ctxt0 prop =
   if is_none (Intro.dest_fact (Proof_Context.theory_of ctxt0) prop) then
-    (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []})
+    (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []}, K ())
   else
     (case Search_Counter.get ctxt0 of
       SOME counter => (Unsynchronized.inc counter; raise Search_Needed)
@@ -3199,17 +3209,24 @@ fun run args ctxt0 prop =
 (*max_distance: the greatest effective distance of a solution; else that of the option
   concept_fact_max_leaps, which is the least one not allowed.  closing: how the conditions are
   closed, unless the search is inside another one, whose closing it follows*)
-fun search_with_counts {max_distance, closing} ctxt prop =
+fun with_conditions {max_distance, closing} ctxt prop =
   run
    {max_leaps = (case max_distance of SOME n => n + 1 | NONE => Config.get ctxt max_leaps),
     unconditional = false, closing = closing} ctxt prop;
 
+(*the search itself is the call: what it has to say of finding no plan is said at once*)
+fun search_with_counts args ctxt prop =
+  let val (result, counts, no_plan) = with_conditions args ctxt prop
+  in no_plan I; (result, counts) end;
+
 fun search args ctxt prop = #1 (search_with_counts args ctxt prop);
 
-(*the result, and where a counter of goals has stopped the search, the way of what the call
-  counted last; else none*)
+(*The result; where a counter of goals has stopped the search, the way of what the call counted
+  last, else none; and what the search has to say of finding no plan, for a caller that goes on
+  after it: said by applying it to how a term is shown, where the call as a whole has failed*)
 fun search_with_way args ctxt prop =
-  let val (result, {way, ...}) = search_with_counts args ctxt prop in (result, way) end;
+  let val (result, {way, ...}, no_plan) = with_conditions args ctxt prop
+  in (result, way, no_plan) end;
 
 (*The lines that follow what a user is told where the counter of goals has stopped a search:
   they name the rules that may loop.  way: as search_with_way gives it.  Named are the rules

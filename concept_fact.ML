@@ -201,11 +201,14 @@ fun lift_to_subgoal maxidx
   end;
 
 (*the rule of a search in the context of a subgoal, lifted to the subgoal; closing: of the
-  conditions, in that context.  With the way that Concept_Search.search_with_way gives*)
+  conditions, in that context.  With the way that Concept_Search.search_with_way gives, and
+  report, which says what the search has to say of finding no plan, the subgoal as it was
+  written: the caller says it where the call as a whole has failed*)
 fun proved_in {max_distance, maxidx} closing
-    (sc as {context = ctxt3, concl, ...}: subgoal_context) : thm Intro.result * Intro.entry list =
+    (sc as {context = ctxt3, concl, thaw, ...}: subgoal_context)
+    : thm Intro.result * Intro.entry list * (unit -> unit) =
   let
-    val (result, way) =
+    val (result, way, no_plan) =
       Concept_Search.search_with_way {max_distance = max_distance, closing = closing ctxt3}
         ctxt3 concl;
   in
@@ -214,7 +217,7 @@ fun proved_in {max_distance, maxidx} closing
     | Intro.Found {value = found, cut_short} =>
         Intro.Found
          {value = lift_to_subgoal maxidx sc (prove ctxt3 found), cut_short = cut_short}),
-      way)
+      way, fn () => no_plan thaw)
   end;
 
 (*the conditions closed by the simplifier within its bound, the premises assumed as the method
@@ -420,7 +423,9 @@ fun normal_state ctxt st =
   and then, where conditions may be left, the result of that search: its conditions become
   subgoals, under the parameters and premises of the subgoal.  Without instantiate the search on
   the goal as it stands is all, as HOL's safe solver proves by matching.  instantiate is given
-  only for a conclusion that is a concept fact (fact_tac)*)
+  only for a conclusion that is a concept fact (fact_tac).  What the search on the goal as it
+  stands has to say of finding no plan is said only where no instantiation proves the subgoal
+  either, when the call has failed*)
 fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
     ({closing, assume}: how) ctxt i raw_st =
   let val st = normal_state ctxt raw_st in
@@ -430,13 +435,15 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
         val subgoal = Thm.term_of (Thm.cprem_of st i);
         val maxidx = Thm.maxidx_of st;
         val sc as {context = ctxt', concl, ...} = subgoal_context assume ctxt subgoal;
-        val as_it_stands =
+        val (as_it_stands, report) =
           if conditions then
-            told {warn_goal_limit = warn_goal_limit} ctxt
-              (proved_in {max_distance = max_distance, maxidx = maxidx} closing sc)
+            let
+              val (result, way, report) =
+                proved_in {max_distance = max_distance, maxidx = maxidx} closing sc;
+            in (told {warn_goal_limit = warn_goal_limit} ctxt (result, way), report) end
           else
-            Concept_Search.search_unconditional (closing ctxt') ctxt' concl
-            |> Option.map (lift_to_subgoal maxidx sc o prove ctxt');
+            (Concept_Search.search_unconditional (closing ctxt') ctxt' concl
+              |> Option.map (lift_to_subgoal maxidx sc o prove ctxt'), K ());
         fun instantiated () = if instantiate then instantiations ctxt i st sc else Seq.empty;
       in
         (case as_it_stands of
@@ -444,7 +451,11 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
             if Thm.nprems_of rule = Logic.count_prems subgoal
             then compose ctxt true subgoal rule i st
             else Seq.append (instantiated ()) (compose ctxt true subgoal rule i st)
-        | NONE => instantiated ())
+        | NONE =>
+            Seq.make (fn () =>
+              (case Seq.pull (instantiated ()) of
+                NONE => (report (); NONE)
+              | some => some)))
       end
   end;
 
@@ -575,7 +586,7 @@ fun prove_proposition ctxt (text, pos) =
     (*P == its HHF normal form, which is what the proof method would get as a subgoal*)
     val hhf = Raw_Simplifier.rewrite_wrt ctxt true Drule.norm_hhf_eqs (Thm.cterm_of ctxt prop);
     val subgoal = Thm.term_of (Thm.rhs_of hhf);
-    val (result, way) =
+    val (result, way, report) =
       prove_subgoal {max_distance = NONE, maxidx = Term.maxidx_of_term prop} ctxt subgoal;
     fun may_loop () = Concept_Search.may_loop ctxt way;
   in
@@ -590,7 +601,7 @@ fun prove_proposition ctxt (text, pos) =
          Conv.fconv_rule
            (Conv.concl_conv (Thm.nprems_of value - Logic.count_prems subgoal)
              (K (Thm.symmetric hhf))) value)
-    | Intro.Failed Intro.No_Plan => fail ""
+    | Intro.Failed Intro.No_Plan => (report (); fail "")
     | Intro.Failed Intro.Stopped => fail (": it " ^ gave_up ctxt ^ may_loop ())
     | Intro.Failed Intro.Not_Concept_Goal =>
         fail
