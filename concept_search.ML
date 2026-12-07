@@ -1993,19 +1993,48 @@ fun in_force prop th =
   The theorem is built along the derivation, with what holds at each place: the literals of the
   conditions, each with the theorem of its formula.  Under a wrapper, what the conditions have
   under a wrapper that says the same holds too.  A goal is then proved by its first alternative
-  all of whose premises hold.
-  - A disjunction among the literals is taken apart where it first holds, and not where a
-    branch of it holds already; what follows is done under each of its branches, up to the
-    first under which it fails.  The disjunctions of the conditions at their own openings so
-    give at most 2^(n - 1) walks of the derivation where the conditions show n solutions,
-    which concept_fact_max_solution_number bounds.
-  - A disjunction read at another opening of a wrapper of its shape is taken apart only where
-    the goal under the wrapper is not proved without it, and that goal is then walked again
-    under its branches.
-  - That repeats at each such wrapper one in the other: with d of them, the innermost goal is
-    walked up to about 3^d times where such a disjunction is needed at each of them, and
-    about 2^(d + 1) times where an alternative below them is not proved anyway.  Nothing
-    but the search distance bounds d*)
+  all of whose premises hold.  The walk follows three rules.
+
+  1. Taking a disjunction apart.  A disjunction among the literals is taken apart where it
+     first holds: at the top, or at the wrapper of its own opening.  It is not taken apart
+     where a branch of it holds already, for under that branch nothing would be new.  What
+     follows is done under each of its branches, and the theorems are joined by disjE.  That
+     stops at the first branch under which the walk fails, and at the first whose theorem does
+     not have the branch among its hypotheses: that theorem holds whichever branch holds.  The
+     disjunctions of the conditions at their own openings so give at most 2^(n - 1) walks of
+     the derivation where the conditions show n solutions, which
+     concept_fact_max_solution_number bounds.
+
+  2. A disjunction read at another opening of a wrapper of its shape is not taken apart at the
+     wrapper, where each would double the walk at every wrapper of its shape: it is kept for the
+     goals below.  Where a goal with alternatives has none of them proved, every disjunction so
+     kept that adds something is taken apart as in rule 1, and that goal alone is walked again
+     under their branches.  No other goal is walked again because of a kept disjunction.
+     Why this finds what the cleaning dropped.  The cleaning uses a kept disjunction only
+     whole, to drop a disjunction of the conditions below its opening that it implies.  Only a
+     goal with alternatives leaves a disjunction, so the dropped one was left by such a goal,
+     and taking the kept one apart around that goal gives each alternative what it needs.  A
+     goal with one alternative never needs this itself, only the goals below it may: a
+     condition it looks up that holds under every branch of a kept disjunction would be a
+     literal that all the branches have, and no disjunction of the conditions has one.
+
+  3. A premise under a wrapper, once proved, is stored with its theorem until the theorem of
+     tidy is made.  Where the same premise comes again, it is not walked again if every
+     hypothesis of the stored theorem is one of a fact in hand (a literal that holds, or a kept
+     disjunction): there it holds as it is, its hypotheses discharged where those of the facts
+     are.  A theorem made under a branch that is no longer in hand is not taken.
+
+  Rules 1 and 2 only take disjunctions apart and join what holds under their branches, and
+  rule 3 takes only a theorem all of whose hypotheses hold where it is taken: what is made is
+  still the theorem above, with no hypothesis left but the premises in force that the theorem
+  of a closed condition assumes.  Only the search distance bounds the following.  A goal that
+  needs e kept disjunctions of b branches each together is walked up to b^e + 1 times.  A
+  premise under a wrapper that is not proved is not stored, and is walked again under the
+  first branch wherever rule 2 walks again a goal above it: where at each of d nested openings
+  of one shape a goal with alternatives that is not proved holds the next opening, that makes
+  about 3 * 2^d walks.  And every goal with alternatives that is not proved, below an opening
+  where a kept disjunction adds something, is walked once more with its subtree: in all at most
+  the size of the derivation times its depth*)
 fun tidy ctxt ({derivation, closed}: found) =
   let
     val read = reading I;
@@ -2051,7 +2080,9 @@ fun tidy ctxt ({derivation, closed}: found) =
               | opened _ _ = [];
 
             (*the same theorem under each branch of the disjunction th, if go_on gives one under
-              each: then that theorem; the first branch under which it gives none ends it*)
+              each: then that theorem.  The first branch under which it gives none ends it, and
+              so does one under which it gives a theorem without the branch among its
+              hypotheses: that one holds whichever branch holds (rule 1)*)
             fun cases th branches go_on =
               (case branches of
                 branch :: (rest as _ :: _) =>
@@ -2060,8 +2091,10 @@ fun tidy ctxt ({derivation, closed}: found) =
                     val (cP, cQ) = apply2 (cert o HOLogic.mk_Trueprop) (P, Q);
                   in
                     go_on (branch, Thm.assume cP) |> Option.mapPartial (fn th1 =>
-                      cases (Thm.assume cQ) rest go_on |> Option.map (fn th2 =>
-                        Intro.disj_elim th (Thm.implies_intr cP th1) (Thm.implies_intr cQ th2)))
+                      if not (member (op aconv) (Thm.hyps_of th1) (Thm.term_of cP)) then SOME th1
+                      else
+                        cases (Thm.assume cQ) rest go_on |> Option.map (fn th2 =>
+                          Intro.disj_elim th (Thm.implies_intr cP th1) (Thm.implies_intr cQ th2)))
                   end
               | _ => go_on (the_single branches, th));
 
@@ -2073,54 +2106,82 @@ fun tidy ctxt ({derivation, closed}: found) =
                 at_wrapper = fn (w, (w', lit)) => if same_opening (w, w') then SOME lit else NONE};
             fun holds_already known lit = exists (fn (lit', _) => same_written (lit', lit)) known;
 
-            (*go_on with more literals that hold.  One that holds already, as it is written, is
-              not added again.  A disjunction among them is taken apart, but not where every
-              literal of one of its branches holds already: under that branch nothing would
-              be new*)
+            (*a literal that adds nothing to what holds: as it is written it holds already, or it
+              is a disjunction every literal of one of whose branches does, so that under that
+              branch nothing would be new*)
+            fun nothing_new known lit =
+              holds_already known lit orelse
+                (case lit of
+                  Kernel.Or branches => exists (forall (holds_already known)) branches
+                | _ => false);
+
+            (*go_on with more literals that hold; one that adds nothing is left out, and a
+              disjunction is taken apart*)
             fun with_facts [] known go_on = go_on known
               | with_facts ((held as (lit, th)) :: more) known go_on =
-                  if holds_already known lit then with_facts more known go_on
+                  if nothing_new known lit then with_facts more known go_on
                   else
                     (case lit of
                       Kernel.Or branches =>
-                        if exists (forall (holds_already known)) branches
-                        then with_facts more known go_on
-                        else
-                          cases th branches (fn (branch, th') =>
-                            with_facts
-                              ((branch ~~ Concept_Package.conjuncts (length branch) th') @ more)
-                              known go_on)
+                        cases th branches (fn (branch, th') =>
+                          with_facts
+                            ((branch ~~ Concept_Package.conjuncts (length branch) th') @ more)
+                            known go_on)
                     | _ => with_facts more (held :: known) go_on);
 
             fun disj_intro rule (P, Q) th =
               Thm.implies_elim
                 (Drule.infer_instantiate ctxt' [(("P", 0), cert P), (("Q", 0), cert Q)] rule) th;
 
-            (*the theorem of what a derivation leaves, from the literals that hold*)
-            fun goal known (Intro.Goal {goal = g, solutions}) =
+            (*the premises under a wrapper that the walk has proved, each with its theorem
+              (rule 3)*)
+            val proved_premises = Unsynchronized.ref ([]: (Intro.premise * thm) list);
+            fun proved_before facts p =
+              ! proved_premises |> get_first (fn (p', th) =>
+                if pointer_eq (p, p') andalso
+                  Thm.hyps_of th |> forall (fn h =>
+                    facts |> exists (fn (_, th') => member (op aconv) (Thm.hyps_of th') h))
+                then SOME th else NONE);
+
+            (*the theorem of what a derivation leaves, from the literals that hold (known) and
+              the disjunctions read at another opening of a wrapper above (kept, rule 2)*)
+            fun goal known kept (Intro.Goal {goal = g, solutions}) =
               let
                 fun alone solution =
                   Intro.conditions_of (Intro.Goal {goal = g, solutions = [solution]});
-                fun all [] = SOME []
-                  | all (p :: ps) =
-                      (case premise known p of
-                        SOME th => Option.map (cons th) (all ps)
-                      | NONE => NONE);
-                fun solved (Intro.Solution {premises, ...}) =
-                  all premises |> Option.map (fn [] => @{thm TrueI} | ths => conj_intro ths);
-                fun first [] = NONE
-                  | first [solution] = solved solution
-                  | first (solution :: more) =
-                      let
-                        val alternatives =
-                          (alone solution, foldr1 HOLogic.mk_disj (map alone more));
-                      in
-                        (case solved solution of
-                          SOME th => SOME (disj_intro @{thm disjI1} alternatives th)
-                        | NONE => Option.map (disj_intro @{thm disjI2} alternatives) (first more))
-                      end;
-              in first solutions end
-            and premise known (Intro.Remaining c0) =
+                fun walk known kept =
+                  let
+                    fun all [] = SOME []
+                      | all (p :: ps) =
+                          (case premise known kept p of
+                            SOME th => Option.map (cons th) (all ps)
+                          | NONE => NONE);
+                    fun solved (Intro.Solution {premises, ...}) =
+                      all premises |> Option.map (fn [] => @{thm TrueI} | ths => conj_intro ths);
+                    fun first [] = NONE
+                      | first [solution] = solved solution
+                      | first (solution :: more) =
+                          let
+                            val alternatives =
+                              (alone solution, foldr1 HOLogic.mk_disj (map alone more));
+                          in
+                            (case solved solution of
+                              SOME th => SOME (disj_intro @{thm disjI1} alternatives th)
+                            | NONE =>
+                                Option.map (disj_intro @{thm disjI2} alternatives) (first more))
+                          end;
+                  in first solutions end;
+              in
+                (case (walk known kept, solutions) of
+                  (NONE, _ :: _ :: _) =>
+                    (*every kept disjunction that adds something is taken apart here; the
+                      others never will add anything below*)
+                    (case filter_out (nothing_new known o #1) kept of
+                      [] => NONE
+                    | taken => with_facts taken known (fn known' => walk known' []))
+                | (result, _) => result)
+              end
+            and premise known _ (Intro.Remaining c0) =
                   let val c = of_intro c0 in
                     if #trivial read c then SOME @{thm TrueI}
                     else
@@ -2128,28 +2189,29 @@ fun tidy ctxt ({derivation, closed}: found) =
                         (fn (Kernel.Cond c', th) => if #same read (c, c') then SOME th else NONE
                           | _ => NONE)
                   end
-              | premise known (Intro.Concept {params, hyps, derivation = d}) =
+              | premise known kept (p as Intro.Concept {params, hyps, derivation = d}) =
                   (case #wrapper read {params = params, hyps = map Intro.shown_hypothesis hyps} of
-                    NONE => goal known d
+                    NONE => goal known kept d
                   | SOME w =>
-                      let
-                        (*a disjunction that holds under another opening of a wrapper that
-                          says the same is taken apart only where the goal is not proved
-                          without it: taken apart at once, each would double the walk at
-                          every wrapper of its shape*)
-                        fun later ((Kernel.Under (w', _), _), (Kernel.Or _, _)) =
-                              not (same_opening (w, w'))
-                          | later _ = false;
-                        val (deferred, at_once) =
-                          known |> maps (fn held => map (pair held) (opened w held))
-                          |> List.partition later |> apply2 (map #2);
-                        fun under_w facts = with_facts facts known (fn known' => goal known' d);
-                      in
-                        (case under_w at_once of
-                          NONE => if null deferred then NONE else under_w (at_once @ deferred)
-                        | proved => proved)
-                        |> Option.map (Conv.fconv_rule formula_conv o generalize w)
-                      end);
+                      (case proved_before (known @ kept) p of
+                        NONE =>
+                          let
+                            (*a disjunction that holds under another opening of a wrapper that
+                              says the same is kept for the goals below (rule 2)*)
+                            fun later ((Kernel.Under (w', _), _), (Kernel.Or _, _)) =
+                                  not (same_opening (w, w'))
+                              | later _ = false;
+                            val (read_elsewhere, at_once) =
+                              known |> maps (fn held => map (pair held) (opened w held))
+                              |> List.partition later |> apply2 (map #2);
+                          in
+                            with_facts at_once known (fn known' =>
+                              goal known' (kept @ read_elsewhere) d)
+                            |> Option.map (Conv.fconv_rule formula_conv o generalize w)
+                            |> tap (Option.app (fn th =>
+                                Unsynchronized.change proved_premises (cons (p, th))))
+                          end
+                      | stored => stored));
 
             (*a literal holds by the theorem of its closing, else by assumption*)
             fun held lit =
@@ -2158,7 +2220,7 @@ fun tidy ctxt ({derivation, closed}: found) =
               | NONE => Thm.assume (cert (prop lit)));
           in
             with_facts (map (fn lit => (lit, fact lit (held lit))) conj) []
-              (fn known => goal known derivation)
+              (fn known => goal known [] derivation)
             |> the |> fold_rev (Thm.implies_intr o cert) conditions
           end);
   in {conditions = conditions, proof = Lazy.lazy prove} end;
