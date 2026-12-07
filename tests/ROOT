@@ -23,3 +23,23 @@ session Concept_Import_Test in "Import" = Concept +
     Merge3_C2
     Merge4_C
     Merge4_D
+
+session Concept_Instance_Test in "Instance" = Concept +
+  description "
+    Zone C: the commands concept_instance and concept_family, the names of instances, the where
+    forms and the context of an instance (ai-artifacts/CONCEPT_C_INSTANCE_PLAN.md,
+    CONCEPT_INSTANCE_WHERE_PLAN.md, CONCEPT_INSTANCE_CONTEXT_PLAN.md).  Each check is an
+    assertion, which fails the build; no NAME.out is written.
+  "
+  theories
+    Core_Test
+    Core_Test2
+    Core_Test3
+    Core_Test_Family
+    Core_Test_Merge
+    Core_Test_Reasoner
+    Core_Test_Context
+    Core_Test_Context2
+    Core_Test_Path
+    Core_Test_Path2
+    Core_Test_View_Source

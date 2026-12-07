@@ -1,0 +1,704 @@
+(*tests of the members of families in the core of concept_instance*)
+theory Core_Test3
+  imports Core_Test2
+begin
+
+concept 'a comm_monoid = "'a monoid"
+  + assumes mcomm: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y = mult y x"
+concept 'a marked = "'a group" + mark :: 'a
+concept 'a tagged = "'a monoid" + tag :: nat
+text \<open>a refinement of a refinement, and a concept whose major parent is a refinement\<close>
+concept 'a acg = "'a comm_group" + assumes unit_in: "one \<in> carrier"
+concept 'a cmark = "'a comm_group" + cm :: 'a
+
+ML \<open>
+  fun members thy a = sort_strings (Concept_Instance.members_of_family thy a);
+  fun sources thy c = #sources (the (Concept_Type.get_instance thy c));
+  (*a subgoal is this proposition, or has it as its conclusion or as a premise*)
+  fun mentions ctxt s st =
+    if Thm.prop_of st aconv Thm.prop_of (Goal.protect 0 Drule.dummy_thm) then all_tac st
+    else
+      let val t = Syntax.read_prop ctxt s in
+        if Thm.prems_of st |> exists (fn goal =>
+          goal aconv t orelse Logic.strip_assums_concl goal aconv t orelse
+            member (op aconv) (Logic.strip_assums_hyp goal) t)
+        then all_tac st
+        else error ("No subgoal says " ^ s)
+      end;
+\<close>
+
+
+section \<open>Members without parameters\<close>
+
+concept_family z
+
+text \<open>The first member stands apart from every other: it is declared as any instance, by the
+  name of the family and of the concept.\<close>
+
+concept_instance z: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>z.monoid\<close> = \<^typ>\<open>int monoid\<close>);
+  val _ = \<^assert> (members thy "z" = ["z.monoid"]);
+\<close>
+
+lemma "monoid z.monoid" by (rule z.monoid)
+
+text \<open>A member continues the member that provides the nearest node of its major chain: the
+  fields of that node are not written, and the type argument of the concept comes from that
+  member.  What is said of the part is said of that member, which the second stage proves by
+  the fact of that member; the user gets the two axioms of a group.\<close>
+
+concept_instance z: group
+  where inv = "uminus"
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>without "Core_Test3.z.group"\<close>)
+  by auto
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>z.group\<close> = \<^typ>\<open>int group\<close>);
+  val [{path, term, ...}] = sources thy \<^const_name>\<open>z.group\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>group.monoid\<close>] andalso term aconv \<^term>\<open>z.monoid\<close>);
+\<close>
+
+lemma "group z.group" by (rule z.group)
+lemma "group.monoid z.group = z.monoid" by simp
+lemma "monoid.mult (group.monoid z.group) = (+)" by simp
+
+text \<open>A member of a refinement without a condition defines no constant: its name is that of
+  the fact, which is said of the member of its type.\<close>
+
+concept_instance z: comm_group
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by auto
+
+lemma "comm_group z.group" by (rule z.comm_group)
+lemma "comm_group z.group" by safe
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (not (Sign.declared_const thy "Core_Test3.z.comm_group"));
+  val _ = \<^assert> (members thy "z" = ["z.comm_group", "z.group", "z.monoid"]);
+  val _ =
+    check
+      (Protocol_Message.clean_output (Pretty.string_of
+        (Concept_Instance.pretty_member thy
+          {family = "z", concept = \<^const_name>\<open>comm_group\<close>,
+           continued = \<^const_name>\<open>z.group\<close>} @{thm z.comm_group})))
+      (cat_lines
+        ["Defined no new constant: comm_group has no components beyond those of group, " ^
+          "so the existing z.group is used.",
+         "Proved the concept fact", "  z.comm_group: comm_group z.group"]);
+\<close>
+
+text \<open>A clause on super that gives the constant of the node says nothing: the member
+  continues that member as without it.\<close>
+
+concept_instance z: "int pointed"
+  where super = z.monoid  pt = "0"
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by auto
+
+ML \<open>
+  val thy = \<^theory>;
+  val [{path, term, ...}] = sources thy \<^const_name>\<open>z.pointed\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>pointed.monoid\<close>] andalso term aconv \<^term>\<open>z.monoid\<close>);
+\<close>
+
+text \<open>A deeper member continues the nearest member.\<close>
+
+concept_instance z: marked
+  where mark = "1"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+lemma "marked.group z.marked = z.group" by simp
+lemma "monoid.one (group.monoid (marked.group z.marked)) = 0" by simp
+
+text \<open>A refinement of a refinement defines no constant either, and is said of the member of
+  its type.  A concept whose major parent is a refinement continues the member of the type
+  of that parent.\<close>
+
+concept_instance z: acg
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by auto
+
+lemma "acg z.group" by (rule z.acg)
+
+concept_instance z: cmark
+  where cm = "0"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>z.cmark\<close> = \<^typ>\<open>int cmark\<close>);
+  val [{term, ...}] = sources thy \<^const_name>\<open>z.cmark\<close>;
+  val _ = \<^assert> (term aconv \<^term>\<open>z.group\<close>);
+  (*what is printed of a family: its members by their names, those that define no constant
+    among them; and of a concept: the instances that are declared of it*)
+  val names = ["z.acg", "z.cmark", "z.comm_group", "z.group", "z.marked", "z.monoid", "z.pointed"];
+  val _ = \<^assert> (Concept_Instance.names_of_family \<^context> "z" = names);
+  val (_, printed) = capturing "z." (complaint thy) "print_instances_of_family z";
+  val _ = \<^assert> (printed = [cat_lines names]);
+  val _ =
+    \<^assert> (Concept_Instance.names_of_concept \<^context> \<^const_name>\<open>comm_group\<close> =
+      ["zadd", "zc2"]);
+  val (msg, printed) = capturing "z" (complaint thy) "print_instances_of_concept comm_group";
+  val _ = \<^assert> (msg = "no error" andalso printed = [cat_lines ["zadd", "zc2"]]);
+\<close>
+
+text \<open>A member by a named clause continues the member of its family all the same: the
+  values of the term are compared with those of that member.  The goal is said of the term,
+  and the condition of the clause closes it.\<close>
+
+concept_family k
+
+concept_instance k: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance k: group
+  where g: zg
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>k.group\<close> = \<^typ>\<open>int group\<close>);
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>k.group\<close> = ["g"]);
+  val [{path, term, ...}] = sources thy \<^const_name>\<open>k.group\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>group.monoid\<close>] andalso term aconv \<^term>\<open>k.monoid\<close>);
+\<close>
+
+lemma "group k.group \<longleftrightarrow> group zg" by (rule k.group)
+lemma "group.inv k.group = uminus" by simp
+
+text \<open>A clause on a longer path of super that gives the constant of the node it names says
+  nothing either: the member continues the nearest member.  That member has a condition, so
+  the command states that its concept holds of it; the second stage proves that by the rule
+  of that member, whose condition is the fact of zg.\<close>
+
+concept_instance k: "int marked"
+  where super.super = k.monoid  mark = "1"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val [{path, term, ...}] = sources thy \<^const_name>\<open>k.marked\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>marked.group\<close>] andalso term aconv \<^term>\<open>k.group\<close>);
+\<close>
+
+
+section \<open>Members with parameters\<close>
+
+concept_family s
+
+concept_instance s: monoid
+  where carrier = "H"  mult = "monoid.mult G"  one = "monoid.one G"
+  if G: "'a monoid"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
+    and one_in: "monoid.one G \<in> H"
+    and subset: "H \<subseteq> monoid.carrier G"
+  for H :: "'a set"
+  by (simp_all add: closed one_in subsetD[OF subset] monoid.assoc[OF G] monoid.unit[OF G])
+
+text \<open>The member that is continued has conditions: that its concept holds of it is stated
+  after the goal, which has it as a premise.  The part of the major parent is that member
+  under this premise, so the user gets the two axioms of a group.  The statement is proved
+  by the rule of that member in the second stage: of its conditions, the one that the
+  simplifier does not close is left, after the axioms.
+  The type of H is not written: it comes from the member that is continued, which takes the
+  structure under the view of the major parent.\<close>
+
+concept_instance s: group
+  where inv = "group.inv G"
+  if G: "'a group"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid G) x y \<in> H"
+    and one_in: "monoid.one (group.monoid G) \<in> H"
+    and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv G x \<in> H"
+    and subset: "H \<subseteq> monoid.carrier (group.monoid G)"
+  for H
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
+  apply (tactic \<open>under 2 \<^context>\<close>)
+    apply (simp add: inv_in)
+   apply (simp add: subsetD[OF subset] group.l_inv[OF G])
+  by (simp add: closed)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>s.group\<close> = \<^typ>\<open>'a group \<Rightarrow> 'a set \<Rightarrow> 'a group\<close>);
+  val [{path, term, forward, ...}] = sources thy \<^const_name>\<open>s.group\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>group.monoid\<close>]);
+  (*the type layer has the implication from the instance to the member that it continues*)
+  val _ = \<^assert> (is_some forward);
+\<close>
+
+lemma "concept (s.group G H) \<Longrightarrow> group.monoid (s.group G H) = s.monoid (group.monoid G) H"
+  by simp
+lemma "concept (s.group G H) \<Longrightarrow> group G" by (rule s.group.G)
+lemma "group.inv (s.group G H) = group.inv G" by simp
+lemma "monoid.carrier (group.monoid (s.group G H)) = H" by simp
+
+text \<open>A member of a refinement with a condition defines its constant, of the type of the
+  member that it continues.  What its concept says of its parent is said of that member,
+  which is the premise.\<close>
+
+concept_instance s: comm_group
+  if G: "'a comm_group"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid G) x y \<in> H"
+    and one_in: "monoid.one (group.monoid G) \<in> H"
+    and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv G x \<in> H"
+    and subset: "H \<subseteq> monoid.carrier (group.monoid G)"
+  for H
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
+  apply (tactic \<open>under 1 \<^context>\<close>)
+    apply (simp add: subsetD[OF subset] comm_group.comm[OF G])
+   apply (simp add: closed)
+  by (simp add: inv_in)
+
+text \<open>The concept of this member has a refinement as its major parent, and the member
+  continues the member of its type, s.group.  What the concept says of its parent, comm_group,
+  is said of that member under the premise.  No rule on s.group G H gives comm_group (the parent
+  rule of a refinement, acg ?S ==> comm_group ?S, is no rule on a particular structure).  So it
+  is taken apart: commutativity is left, and no subgoal on a concept.\<close>
+
+ML \<open>\<^assert> (not (Concept_Search.has_applicable_rule \<^context> []
+  \<^prop>\<open>comm_group (s.group G H)\<close>))\<close>
+
+concept_instance s: acg
+  if G: "'a comm_group"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid G) x y \<in> H"
+    and one_in: "monoid.one (group.monoid G) \<in> H"
+    and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv G x \<in> H"
+    and subset: "H \<subseteq> monoid.carrier (group.monoid G)"
+  for H
+  apply (tactic \<open>left (4, 0) \<^context>\<close>)
+  oops
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>s.comm_group\<close> =
+      \<^typ>\<open>'a group \<Rightarrow> 'a set \<Rightarrow> 'a group\<close>);
+  val [{path = [], forward, ...}] = sources thy \<^const_name>\<open>s.comm_group\<close>;
+  val _ = \<^assert> (is_some forward);
+\<close>
+
+lemma "concept (s.comm_group G H) \<Longrightarrow> comm_group (s.comm_group G H)"
+  by (rule s.comm_group.of_concept)
+
+text \<open>A clause on super that gives the constant of the node on the parameters says nothing;
+  the structure is written without the view of the major parent.  The concept has no axiom
+  of its own, and its part is the member under the premise: only the statement on that
+  member is left.\<close>
+
+concept_instance s: "'a marked"
+  where super = "s.group G H"  mark = "monoid.one (group.monoid G)"
+  if G: "'a group" and sub: "group (s.group G H)"
+  for H
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val [{path, ...}] = sources thy \<^const_name>\<open>s.marked\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>marked.group\<close>]);
+\<close>
+
+text \<open>In the term of such a clause a structure stands with the view of the major parent
+  under which the member that is continued takes it, or without it.\<close>
+
+concept_instance s: "'a tagged"
+  where super = "s.monoid (group.monoid G) H"  tag = "0"
+  if G: "'a group" and sub: "monoid (s.monoid (group.monoid G) H)"
+  for H
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>s.tagged\<close> = \<^typ>\<open>'a group \<Rightarrow> 'a set \<Rightarrow> 'a tagged\<close>);
+\<close>
+
+text \<open>The type of a for variable comes from the member that is continued alone, which takes
+  the structure under the view.  The proofs are not finished here.\<close>
+
+concept_instance s: "'a pointed"
+  where super = "s.monoid G H"  pt = "monoid.one (group.monoid G)"
+  if G: "'a group"
+  for H
+  apply (tactic \<open>mentions \<^context> "monoid (s.monoid (group.monoid G) H)"\<close>)
+  oops
+
+text \<open>A member that defines no constant, on a member with a condition: the context assumes
+  concept of that member, by which the second stage proves what the concept says of its
+  parent; the axiom of the refinement is left.\<close>
+
+concept_instance s: comm_monoid
+  for G :: "'a group" and H
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
+text \<open>A member by a named clause on a member with a condition: the goal is said of the term
+  under the premise on that member.  No rule gives it, so it is taken apart: what it says of
+  its parent is the condition, which the second stage proves, as it proves the statement on
+  that member; the axiom of the refinement is left, under the premise.\<close>
+
+concept_instance s: comm_monoid
+  where m: "s.monoid G H"
+  for G H
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  apply (tactic \<open>without "Core_Test3.s.comm_monoid"\<close>)
+  apply (tactic \<open>mentions \<^context> "monoid (s.monoid G H)"\<close>)
+  oops
+
+
+section \<open>A member without a condition on a member with one\<close>
+
+concept_family t
+
+concept_instance t: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  if pos: "(0::int) \<le> 1"
+  by (auto simp: algebra_simps)
+
+text \<open>The statement on the member that is continued is proved in the second stage by the
+  rule of that member, whose condition the simplifier closes.  The two axioms are left, and
+  after them the equation of rewrites that is kept.  The other equation is redundant: the context
+  that judges it has the implication from the instance to that member.  The equation that
+  is kept is stored on that member.\<close>
+
+concept_instance t: group
+  where inv = "uminus"
+  rewrites d: "dbl (group.monoid t.group) x = 2 * x"
+    and "monoid.one (group.monoid t.group) = monoid.one t.monoid"
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
+  apply (tactic \<open>under 3 \<^context>\<close>)
+  by (auto simp: dbl_def)
+
+lemma "dbl t.monoid y = 2 * y" by (rule t.group.d)
+text \<open>the instance has no condition, and the type layer has the implication: the equation
+  of its part has no premise\<close>
+lemma "group.monoid t.group = t.monoid" by simp
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (length (Global_Theory.get_thms thy "Core_Test3.t.group.rewrites") = 1);
+  val [{forward, ...}] = sources thy \<^const_name>\<open>t.group\<close>;
+  val _ = \<^assert> (is_some forward);
+\<close>
+
+
+section \<open>A member that defines no constant, on a member with a condition\<close>
+
+concept_family c
+
+concept_instance c: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  using nonneg by (auto simp: max_def)
+
+definition top :: "int monoid \<Rightarrow> int"
+  where "top M = (if 0 \<in> monoid.carrier M then 1 else 0)"
+
+text \<open>The obligation is under the premise that the member holds, and so are the fact and
+  the equation of rewrites.  What the concept says of its parent is proved in the second
+  stage from that premise.\<close>
+
+concept_instance c: comm_monoid
+  rewrites top: "top (c.monoid n) = 1"
+  for n
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+   apply (simp add: max.commute)
+  using c.monoid.nonneg[OF \<open>concept (c.monoid n)\<close>] by (simp add: top_def)
+
+lemma "concept (c.monoid m) \<Longrightarrow> comm_monoid (c.monoid m)" by (rule c.comm_monoid)
+lemma "concept (c.monoid m) \<Longrightarrow> top (c.monoid m) = 1" by (rule c.comm_monoid.top)
+lemma "concept (c.monoid 5) \<Longrightarrow> top (c.monoid 5) = 1" by simp
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (not (Sign.declared_const thy "Core_Test3.c.comm_monoid"));
+  val _ = \<^assert> (Thm.nprems_of @{thm c.comm_monoid} = 1);
+  val _ = \<^assert> (forall (null o Thm.hyps_of) @{thms c.comm_monoid c.comm_monoid.top});
+  val _ = \<^assert> (length (Global_Theory.get_thms thy "Core_Test3.c.comm_monoid.rewrites") = 1);
+\<close>
+
+
+section \<open>The complaints\<close>
+
+concept_family y
+concept_family v
+concept_family w
+concept_family u
+concept_family q
+
+concept_instance y: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+text \<open>the part of the major parent from elsewhere\<close>
+concept_instance v: "int group"
+  where super = zint  inv = "uminus"
+  by (auto simp: zint)
+
+concept_instance u: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance natm: monoid
+  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+text \<open>the node of monoid from elsewhere, that of group by values of its own\<close>
+concept_instance q: "int marked"
+  where super.super = zint  inv = "uminus"  mark = "0"
+  by (auto simp: zint)
+
+ML \<open>
+  val thy = \<^theory>;
+  fun error_in opening s = complaint thy (opening ^ "\nconcept_instance " ^ s);
+  fun error_of s = complaint thy ("concept_instance " ^ s);
+
+  (*a member is declared once, also one that defines no constant*)
+  val _ = check (error_of "z: group where inv = \"uminus\"")
+    "Cannot define \"z.group\"⌂ because it has already been defined";
+  val _ = check (error_of "z: comm_group")
+    "Cannot define \"z.comm_group\"⌂ because it has already been defined";
+
+  (*no member below a member that provides its node*)
+  val _ = check (error_of ("y: monoid" ^ fields))
+    "Cannot define \"y.monoid\"⌂ because \"y.group\" has already provided \"monoid\"";
+
+  (*a node that only a deeper member provides: a second branch from it, and a refinement on
+    it*)
+  val _ = check (error_of "y: pointed where pt = \"0\"")
+    ("Cannot define \"y.pointed\"⌂. You must define \"y.monoid\" before \"y.group\" to serve " ^
+      "as the common base of \"y.pointed\" and \"y.group\"");
+  val _ = check (error_of "y: comm_monoid")
+    ("Cannot define \"y.comm_monoid\"⌂. You must define \"y.monoid\" before \"y.group\" to " ^
+      "serve as the common base of \"y.comm_monoid\" and \"y.group\"");
+
+  (*a refinement in a family without the member of its type*)
+  val _ = check (error_of "w: comm_group")
+    ("Cannot define \"w.comm_group\"⌂ because the family \"w\" has no \"w.group\" yet. " ^
+      "Please define \"w.group\" first");
+
+  (*a node that a member has from elsewhere by a clause on super*)
+  val _ = check (error_of "v: pointed where pt = \"0\"")
+    ("Cannot define \"v.pointed\"⌂ because \"v.group\"⌂ takes its monoid part from \"zint\", " ^
+      "but the monoid part must be \"v.monoid\" so that \"v.pointed\" can share it\n" ^
+      "You must define \"v.monoid\" first, and then define \"v.group\" without " ^
+      "\"super = zint\": \"v.group\" will then take its monoid part from \"v.monoid\"");
+
+  (*the marks: at the new member, and at the member that has the node from elsewhere*)
+  val _ =
+    \<^assert> (places_of (error_of "v: pointed where pt = \"0\"") =
+      ["1"] @ defined_at thy \<^const_name>\<open>v.group\<close>);
+  val _ =
+    \<^assert> (places_of (error_of "q: pointed where pt = \"0\"") =
+      ["1"] @ defined_at thy \<^const_name>\<open>q.marked\<close>);
+  (*the same on a longer path; a node above the one given so is the member's own*)
+  val _ = check (error_of "q: pointed where pt = \"0\"")
+    ("Cannot define \"q.pointed\"⌂ because \"q.marked\"⌂ takes its monoid part from \"zint\", " ^
+      "but the monoid part must be \"q.monoid\" so that \"q.pointed\" can share it\n" ^
+      "You must define \"q.monoid\" first, and then define \"q.marked\" without " ^
+      "\"super.super = zint\": \"q.marked\" will then take its monoid part from \"q.monoid\"");
+  val _ = check (error_of "q: comm_group")
+    ("Cannot define \"q.comm_group\"⌂. You must define \"q.group\" before \"q.marked\" to " ^
+      "serve as the common base of \"q.comm_group\" and \"q.marked\"");
+
+  (*the parameters are those of the member that is continued*)
+  val _ = check (error_of "s: \"'a pointed\" where pt = \"monoid.one G\" for G H K")
+    ("Cannot define \"s.pointed\"⌂: it must take its monoid part from \"s.monoid\", so it " ^
+      "must have the same parameters in the same order\n" ^
+      "  \"s.monoid\" has the parameters \"G\", \"H\"\n" ^
+      "  \"s.pointed\" has the parameters \"G\", \"H\", \"K\"");
+  val _ = check (error_of "s: \"'a pointed\" where pt = \"monoid.one G\" for H G")
+    ("Cannot define \"s.pointed\"⌂: it must take its monoid part from \"s.monoid\", so it " ^
+      "must have the same parameters in the same order\n" ^
+      "  \"s.monoid\" has the parameters \"G\", \"H\"\n" ^
+      "  \"s.pointed\" has the parameters \"H\", \"G\"");
+  val _ = check (error_of "c: \"int pointed\" where pt = \"0\" for m")
+    ("Cannot define \"c.pointed\"⌂: it must take its monoid part from \"c.monoid\", so it " ^
+      "must have the same parameter\n" ^
+      "  \"c.monoid\" has the parameter \"n\"\n" ^
+      "  \"c.pointed\" has the parameter \"m\"");
+  val _ = check (error_of "u: \"int pointed\" where pt = \"0\" for n :: nat")
+    ("Cannot define \"u.pointed\"⌂: it must take its monoid part from \"u.monoid\", so it " ^
+      "must have no parameters\n" ^
+      "  \"u.monoid\" has no parameters\n" ^
+      "  \"u.pointed\" has the parameter \"n\"");
+  val _ = check (error_of "c: \"int pointed\" where pt = \"0\"")
+    ("Cannot define \"c.pointed\"⌂: it must take its monoid part from \"c.monoid\", so it " ^
+      "must have the same parameter\n" ^
+      "  \"c.monoid\" has the parameter \"n\"\n" ^
+      "  \"c.pointed\" has no parameters");
+
+  (*the parameters are judged before a clause on super*)
+  val _ =
+    check
+      (error_of
+        ("s: \"'a pointed\" where super = \"s.monoid G H\"  pt = \"monoid.one G\" " ^
+          "if G: \"'a monoid\" for K :: \"'a set\""))
+      ("Cannot define \"s.pointed\"⌂: it must take its monoid part from \"s.monoid\", so it " ^
+        "must have the same parameters in the same order\n" ^
+        "  \"s.monoid\" has the parameters \"G\", \"H\"\n" ^
+        "  \"s.pointed\" has the parameters \"G\", \"K\"");
+
+  (*a clause on super that gives the node anything but its constant on the parameters*)
+  val _ = check (error_of "u: \"int pointed\" where super = zint  pt = \"0\"")
+    ("Cannot define \"u.pointed\"⌂ with \"super = zint\". The monoid part of \"u.pointed\" " ^
+      "must be \"u.monoid\"");
+  val _ =
+    check
+      (error_of
+        ("s: \"'a pointed\" where super = \"s.monoid G UNIV\"  pt = \"monoid.one G\" " ^
+          "if G: \"'a monoid\" for H :: \"'a set\""))
+      ("Cannot define \"s.pointed\"⌂ with \"super = s.monoid G UNIV\". The monoid part of " ^
+        "\"s.pointed\" must be \"s.monoid G H\"");
+  (*the node that the path names has no constant of its own: the member that is continued is
+    named*)
+  val _ = check (error_of "u: \"int marked\" where super = zg  mark = \"0\"")
+    ("Cannot define \"u.marked\"⌂ with \"super = zg\". The monoid part of \"u.marked\" " ^
+      "must be \"u.monoid\"");
+
+  (*a longer path: the member that is continued is named, not the node of the path*)
+  val _ = check (error_of "y: \"int marked\" where super.super = zint  mark = \"0\"")
+    ("Cannot define \"y.marked\"⌂ with \"super.super = zint\". The group part of " ^
+      "\"y.marked\" must be \"y.group\"");
+  (*what names no constant is not read as a term: the error of Isabelle, which comes out of
+    the parallel reading of the term*)
+  val _ = check (error_of "u: \"int pointed\" where super = z.comm_group  pt = \"0\"")
+    "Undefined constant: \"z.comm_group\"";
+
+  (*the types of the member that is continued do not fit: the text of the type layer*)
+  val _ = check (error_of "u: \"nat group\" where inv = \"\<lambda>x. x\"")
+    (cat_lines
+      ["Cannot define \"u.group\"⌂: its monoid part must equal u.monoid, but:",
+       "  u.monoid :: \"int monoid\"", "  the monoid part of u.group :: \"nat monoid\"",
+       "Please check your type declarations"]);
+  (*the same where a type is left open, before a clause on super is judged; and for a member
+    that defines no constant*)
+  val _ = check (error_of "u: group where super = zint  inv = \"\<lambda>x::nat. x\"")
+    (cat_lines
+      ["Cannot define \"u.group\"⌂: its monoid part must equal u.monoid, but:",
+       "  u.monoid :: \"int monoid\"", "  the monoid part of u.group :: \"nat monoid\"",
+       "Please check your type declarations"]);
+  val _ = check (error_of "u: \"nat comm_monoid\"")
+    (cat_lines
+      ["Cannot define \"u.comm_monoid\"⌂: its monoid part must equal u.monoid, but:",
+       "  u.monoid :: \"int monoid\"", "  the monoid part of u.comm_monoid :: \"nat monoid\"",
+       "Please check your type declarations"]);
+  (*the types of the parameters do not fit: no clause on super is blamed*)
+  val _ =
+    check
+      (error_of
+        ("s: \"'a pointed\" where super = \"s.monoid G H\"  pt = \"monoid.one G\" " ^
+          "if G: \"'a monoid\" for H :: \"'a list\""))
+      (cat_lines
+        ["Cannot define \"s.pointed\"⌂: its monoid part must equal s.monoid, but:",
+         "  s.monoid :: \"'a monoid \<Rightarrow> 'a set \<Rightarrow> 'a monoid\"",
+         "  the monoid part of s.pointed :: \"'a monoid \<Rightarrow> 'a list \<Rightarrow> 'a monoid\"",
+         "Please check your type declarations"]);
+
+  (*a value that differs from that of the member that is continued; also for a member that
+    defines no constant*)
+  val _ = check (error_of "u: group where one = \"1\"  inv = \"uminus\"")
+    ("The component \"one\" of \"u.group\" has been defined as \"0\", but here you specified " ^
+      "a different value \"1\"");
+  val _ = check (error_of "u: comm_monoid where one = \"1\"")
+    ("The component \"one\" of \"u.comm_monoid\" has been defined as \"0\", but here you " ^
+      "specified a different value \"1\"");
+
+  (*others = t whose leaf at a path of the concept has another type: the declaration is read
+    without what the paths say of the types, and the type layer reports the leaf*)
+  val _ = check (error_of "e: group where inv = \"uminus :: int \<Rightarrow> int\"  others = natle")
+    ("The component \"carrier\"⌂ of \"e\" expects type \"int set\", but the assigned value " ^
+      "\"two_orders.carrier natle\" has type \"nat set\"");
+
+  (*a member by = t, where t is of another type than the member that is continued and gives
+    no field that this member does not: t is as if it were not written*)
+  val _ = check (error_of "u: comm_monoid = natm") "no error";
+  (*nothing is printed of a family without members*)
+  val _ = \<^assert> (null (Concept_Instance.names_of_family \<^context> "w"));
+  (*what a finished declaration of a member that defines no constant prints, through the
+    command*)
+  val (msg, printed) =
+    capturing "Defined" (complaint thy)
+      ("declare [[show_results]]\nconcept_instance u: comm_monoid\n" ^
+        "  by (auto simp: u.monoid algebra_simps)");
+  val _ = check msg "no error";
+  val _ = check (cat_lines printed) (cat_lines
+      ["Defined no new constant: comm_monoid has no components beyond those of monoid, so the existing u.monoid is used.",
+       "Proved the concept fact",
+       "  u.comm_monoid: Core_Test3.comm_monoid u.monoid"]);
+
+  (*an instance in a concept by the name of a family is no member of it*)
+  val _ =
+    check (error_in "context group begin" ("z: monoid" ^ fields))
+      "no error";
+\<close>
+
+section \<open>The names of instances and families\<close>
+
+text \<open>An instance that is no member of a family has no name of a concept, in a concept or not,
+  whether the concept is related to it or not (the theory of the concept marked).  So the name of
+  the view of a major parent or a composite name, which an instance in a concept would take as a
+  constant under the name of the concept, is refused before Concept_Package.check_constant; that
+  check refuses the name of a component of the concept, here the view part of holder.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  fun error_of s = complaint thy ("concept_instance " ^ s);
+  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+  val _ = check (error_of ("(in marked) group: monoid" ^ fields))
+    "You cannot name an instance as \"group\"⌂ as it is the name of a concept";
+  val _ = check (error_of ("(in marked) monoid: monoid" ^ fields))
+    "You cannot name an instance as \"monoid\"⌂ as it is the name of a concept";
+  val _ = check (error_of ("(in marked) marked: monoid" ^ fields))
+    "You cannot name an instance as \"marked\"⌂ as it is the name of a concept";
+  val _ = check (error_of ("tagged: monoid" ^ fields))
+    "You cannot name an instance as \"tagged\"⌂ as it is the name of a concept";
+  val _ = check (error_of ("(in holder) part: monoid" ^ fields))
+    "The constant name \"part\" is already bound to the constant holder.part";
+  val _ = check (error_of ("(in marked) free: monoid" ^ fields)) "no error";
+  val _ = check (complaint thy "concept_family monoid")
+    "You cannot name a family as \"monoid\"⌂ as it is the name of a concept";
+  val _ = check (complaint thy "concept_family zfree") "no error";
+\<close>
+
+
+section \<open>private and qualified\<close>
+
+text \<open>Neither is ever ignored: the theory and the block of a concept have no local scope, as the
+  block of a locale has none, and Isabelle complains; an unnamed context has one, where the
+  command is refused, also inside the block of a concept.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+  val no_scope = "Missing local scope -- cannot restrict name space accesses\226\140\130";
+  val _ = check (complaint thy ("private concept_instance p1: monoid" ^ fields)) no_scope;
+  val _ = check (complaint thy ("qualified concept_instance p2: monoid" ^ fields)) no_scope;
+  val _ = check (complaint thy "private concept_instance (in group) p3: group = \"\<S>\"") no_scope;
+  val _ =
+    check (complaint thy "context group begin\nqualified concept_instance p4: group = \"\<S>\"")
+      no_scope;
+  val _ =
+    check
+      (complaint thy
+        "context group begin\ncontext begin\nprivate concept_instance p5: group = \"\<S>\"")
+      "concept_instance\226\140\130 cannot be used inside an unnamed context";
+\<close>
+
+end

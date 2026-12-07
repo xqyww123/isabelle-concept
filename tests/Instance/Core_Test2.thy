@@ -1,0 +1,621 @@
+(*tests of what is added to the first increment of the core of concept_instance*)
+theory Core_Test2
+  imports Core_Test
+begin
+
+concept 'a comm_group = "'a group"
+  + assumes comm: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y = mult y x"
+
+
+section \<open>The term after =\<close>
+
+text \<open>All fields from a structure of the same type, and the type argument of the concept from
+  it.  The concept is a refinement: what it says of its parent is said of the source, group zg,
+  which the second stage proves by the fact of zg; the user gets the axiom of the refinement
+  itself.\<close>
+
+concept_instance zadd: comm_group = zg
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  apply (tactic \<open>without "Core_Test2.zadd"\<close>)
+  by (auto simp: algebra_simps)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>zadd\<close> = \<^typ>\<open>int group\<close>);
+\<close>
+
+lemma "comm_group zadd" by (rule zadd)
+lemma "group.inv zadd = uminus" by simp
+lemma "monoid.carrier (group.monoid zadd) = UNIV" by simp
+
+text \<open>The same on a concept that owns its type, where the source is known to be a group: the
+  goal at the top is closed from group zg, and nothing is left.\<close>
+
+concept_instance zg3: group = zg
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+lemma "group zg3" by (rule zg3)
+lemma "group.inv zg3 = uminus" by simp
+
+text \<open>A term of the type of the major parent, with a clause for the field that it lacks.\<close>
+
+concept_instance zg4: group = zint
+  where inv = "uminus"
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  by simp_all
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>zg4\<close> = \<^typ>\<open>int group\<close>);
+\<close>
+
+lemma "group zg4" by (rule zg4)
+lemma "group.monoid zg4 = zint" by simp
+
+text \<open>The same written as the clause others.\<close>
+
+concept_instance zg5: group
+  where others = zint  inv = "uminus"
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  by simp_all
+
+lemma "group.monoid zg5 = zint" by simp
+
+text \<open>A term of the type of a concept below: its fields of the same paths.  The source is
+  group.monoid zg, a monoid by the rule of the view: nothing is left.\<close>
+
+concept_instance zm2: monoid = zg
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>zm2\<close> = \<^typ>\<open>int monoid\<close>);
+\<close>
+
+lemma "monoid.mult zm2 = (+)" by simp
+
+text \<open>With a parameter whose type the term gives.  The goal at the top is closed from group G,
+  which the condition gives: nothing is left.\<close>
+
+concept_instance copy: group = G
+  if G: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>copy\<close> = \<^typ>\<open>'a group \<Rightarrow> 'a group\<close>);
+\<close>
+
+lemma "group (copy G) \<longleftrightarrow> group G" by (rule copy)
+
+
+section \<open>A part taken from an instance, by an instance with a condition\<close>
+
+text \<open>The equation of the part with its source has the premise concept (cond b), which the
+  context of the obligation proves: the part is said of the source.\<close>
+
+concept_instance cond: "int group"
+  where super = zint  inv = "uminus"
+  if c: "b \<or> \<not> b"
+  for b :: bool
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  by simp_all
+
+lemma "concept (cond b) \<Longrightarrow> group.monoid (cond b) = zint" by simp
+
+
+section \<open>Named clauses\<close>
+
+text \<open>All fields from the term of the clause, whose concept fact is a condition by the name
+  of the clause.  The goal is said of the term, and the context assumes just that: nothing is
+  left.\<close>
+
+concept_instance (in group) part: group
+  where subgroup: "group.sub \<S> H"
+  if extra: "H \<noteq> {}"
+  for H :: "'a set"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>group.part\<close> =
+      \<^typ>\<open>'a group \<Rightarrow> 'a set \<Rightarrow> 'a group\<close>);
+  val _ =
+    \<^assert> (destruction_names thy \<^const_name>\<open>group.part\<close> =
+      ["ambient", "subgroup", "extra"]);
+  (*the instance equals the term, under the one premise that it holds: the type layer has
+    the implication from the instance to the term*)
+  val whole = the (Concept_Type.source_equation \<^context> \<^term>\<open>group.part G H\<close>);
+  val _ = \<^assert> (Thm.nprems_of whole = 1);
+\<close>
+
+lemma "concept (group.part G H) \<Longrightarrow> group (group.sub G H)" by (rule group.part.subgroup)
+lemma "concept (group.part G H) \<Longrightarrow> H \<noteq> {}" by (rule group.part.extra)
+text \<open>The condition of the named clause gives the predicate of the host, by the fact of
+  group.sub: the table of premises is without the host, and so are the equivalence and the
+  rule.  The destruction lemma ambient is there as ever.\<close>
+lemma "group (group.part G H) \<longleftrightarrow> group (group.sub G H) \<and> H \<noteq> {}"
+  by (rule group.part)
+lemma "concept (group.part G H) \<Longrightarrow> group G" by (rule group.part.ambient)
+lemma "monoid.carrier (group.monoid (group.part G H)) = H" by simp
+
+text \<open>A global instance without parameters, the type argument of the concept from the term.\<close>
+
+concept_instance zalias: group
+  where g: zg
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>zalias\<close> = \<^typ>\<open>int group\<close>);
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>zalias\<close> = ["g"]);
+\<close>
+
+lemma "group zalias \<longleftrightarrow> group zg" by (rule zalias)
+lemma "group.inv zalias = uminus" by simp
+
+text \<open>The condition is read of the head of the term: zadd is declared of comm_group, though
+  its type is that of a group.\<close>
+
+concept_instance zc2: comm_group
+  where g: zadd
+  .
+
+lemma "comm_group zc2 \<longleftrightarrow> comm_group zadd" by (rule zc2)
+
+text \<open>A term of the type of a concept below: the instance is the term under the view.  What
+  is said of that has the rule of the view, whose premise is the condition: the second stage
+  proves it, and nothing is left.\<close>
+
+concept_instance under: monoid
+  where h: "group.sub G H"
+  for G H
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>under\<close> =
+      \<^typ>\<open>'a group \<Rightarrow> 'a set \<Rightarrow> 'a monoid\<close>);
+  val whole = the (Concept_Type.source_equation \<^context> \<^term>\<open>under G H\<close>);
+  val _ = \<^assert> (Thm.nprems_of whole = 1);
+\<close>
+
+lemma "monoid (under G H) \<longleftrightarrow> group (group.sub G H)" by (rule under)
+lemma "monoid.carrier (under G H) = H" by simp
+
+text \<open>Two named clauses whose terms have the same fields: each brings its condition.\<close>
+
+concept_instance twice: monoid
+  where a: zint  b: "group.monoid zg"
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>twice\<close> = ["a", "b"]);
+\<close>
+
+lemma "monoid twice \<longleftrightarrow> monoid zint \<and> monoid (group.monoid zg)" by (rule twice)
+
+
+section \<open>More shapes of a declaration\<close>
+
+text \<open>A for variable without a type: the clauses and the condition give it.\<close>
+
+concept_instance capped2: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0 :: int"
+  if nonneg: "0 \<le> n"
+  for n
+  using nonneg by (auto simp: max_def)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>capped2\<close> = \<^typ>\<open>int \<Rightarrow> int monoid\<close>);
+\<close>
+
+text \<open>A parameter and no condition: on the name is the fact itself, a safe introduction
+  rule.\<close>
+
+concept_instance shifted: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  for k :: nat
+  by (auto simp: algebra_simps)
+
+lemma "monoid (shifted k)" by (rule shifted)
+lemma "monoid (shifted k)" by safe
+
+text \<open>A condition and no parameter.\<close>
+
+concept_instance trivially: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  if c: "True"
+  by (auto simp: algebra_simps)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>trivially\<close> = ["c"]);
+\<close>
+
+lemma "monoid trivially \<longleftrightarrow> True" by (rule trivially)
+
+text \<open>In a concept, a structure by an if clause: the host, then that structure, then the
+  for variable.\<close>
+
+concept_instance (in group) other: monoid
+  where carrier = "monoid.carrier K"  mult = "monoid.mult K"  one = "monoid.one K"
+  if K: "'a monoid"
+  for tag :: nat
+  using K by (auto simp: monoid.closed monoid.assoc)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>group.other\<close> =
+      \<^typ>\<open>'a group \<Rightarrow> 'a monoid \<Rightarrow> nat \<Rightarrow> 'a monoid\<close>);
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>group.other\<close> = ["ambient", "K"]);
+\<close>
+
+text \<open>The rule of an instance in a concept with conditions is not a safe introduction rule:
+  safe steps do nothing on its conclusion; on that of an instance without a condition they
+  do.\<close>
+
+ML \<open>
+  fun safe_steps ctxt prop = is_some (Seq.pull (safe_tac ctxt (Goal.init (Thm.cterm_of ctxt prop))));
+  val _ = \<^assert> (not (safe_steps \<^context> \<^prop>\<open>group (group.sub G H)\<close>));
+  val _ = \<^assert> (safe_steps \<^context> \<^prop>\<open>group (group.same G)\<close>);
+  (*a condition from a named clause counts as one from an if clause*)
+  val _ = \<^assert> (not (safe_steps \<^context> \<^prop>\<open>group zalias\<close>));
+\<close>
+
+text \<open>A part taken from a parameter of which an if clause says a concept: the type layer
+  has the implication from the instance to the parameter.\<close>
+
+concept 'a pointed = "'a monoid" + pt :: 'a + assumes pt_in: "pt \<in> carrier"
+
+concept_instance at_one: "'a pointed"
+  where super = K  pt = "monoid.one K"
+  if K: "'a monoid"
+  using K by (auto simp: monoid.closed monoid.assoc)
+
+ML \<open>
+  val thy = \<^theory>;
+  val {sources, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>at_one\<close>);
+  val _ = \<^assert> (exists (is_some o #forward) sources);
+\<close>
+
+lemma "concept (at_one K) \<Longrightarrow> pointed.monoid (at_one K) = K" by simp
+
+text \<open>A value of the type of a concept below, where the declaration leaves a type open: the
+  type layer puts it under the view.\<close>
+
+concept 'a holder = carrier :: "'a set" + part: "'a monoid" where carrier = carrier
+
+concept_instance held: holder
+  where carrier = "UNIV :: int set"  part = zg
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>held\<close> = \<^typ>\<open>int holder\<close>);
+\<close>
+
+
+section \<open>Equations of rewrites\<close>
+
+definition dbl :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a"
+  where "dbl M x = monoid.mult M x x"
+
+ML \<open>
+  (*n subgoals have the premise that a concept holds of a structure*)
+  fun under n ctxt st =
+    let
+      val thy = Proof_Context.theory_of ctxt;
+      fun concept_premise goal =
+        Logic.strip_assums_hyp goal |> exists (fn prem =>
+          (case try HOLogic.dest_Trueprop prem of
+            SOME (Const (c, _) $ _) => is_some (Concept_Package.get_concept thy c)
+          | _ => false));
+    in
+      if Thm.prop_of st aconv Thm.prop_of (Goal.protect 0 Drule.dummy_thm) then all_tac st
+      else if length (filter concept_premise (Thm.prems_of st)) = n then all_tac st
+      else error "Unexpected premises"
+    end;
+\<close>
+
+text \<open>After the axioms, each equation under the fact of the instance.  The equations are
+  stored without a premise for an instance without a condition, as rewrite rules of simp and
+  of the selector Simpset, by their own names and together by the name rewrites.\<close>
+
+concept_instance zr: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites d: "dbl zr x = 2 * x" and "dbl zr 0 = 0"
+  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  apply (tactic \<open>under 2 \<^context>\<close>)
+  by (auto simp: algebra_simps dbl_def)
+
+lemma "dbl zr y = 2 * y" by (rule zr.d)
+lemma "dbl zr 5 = 10" by simp
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (length (Global_Theory.get_thms thy "Core_Test2.zr.rewrites") = 2);
+  val _ =
+    \<^assert> (Thm.term_of (Thm.rhs_of (Concept_Type.selector_conv \<^context> \<^cterm>\<open>dbl zr 5\<close>))
+      aconv \<^term>\<open>2 * (5 :: int)\<close>);
+\<close>
+
+text \<open>For an instance with a condition the stored equation has the premise that the
+  instance holds.\<close>
+
+concept_instance capr: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0"
+  rewrites d: "dbl (capr n) x = x"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  using nonneg by (auto simp: max_def dbl_def)
+
+lemma "concept (capr n) \<Longrightarrow> dbl (capr n) y = y" by (rule capr.d)
+
+text \<open>An equation whose two sides are the same once the part is said of its source is
+  left out: no obligation, no name.\<close>
+
+concept_instance zg7: "int group"
+  where super = zr  inv = "uminus"
+  rewrites r: "dbl (group.monoid zg7) x = dbl zr x"
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  by simp_all
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (is_none (try (Global_Theory.get_thms thy) "Core_Test2.zg7.r"));
+  val _ = \<^assert> (is_none (try (Global_Theory.get_thms thy) "Core_Test2.zg7.rewrites"));
+\<close>
+
+text \<open>The same where the equation of the part with its source needs the implication from
+  the instance to a parameter, which the type layer gets only after the proof: it is assumed
+  while the equations are read.  In the obligation the part is said of K, which the second
+  stage proves by the condition; the user gets that the point is in the carrier.\<close>
+
+concept_instance at_one2: "'a pointed"
+  where super = K  pt = "monoid.one K"
+  rewrites r: "dbl (pointed.monoid (at_one2 K)) x = dbl K x"
+  if K: "'a monoid"
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  using K by simp
+
+text \<open>The left side of a stored equation has the part said of its source: there the
+  equation meets what simp makes of a term.\<close>
+
+concept_instance zg8: "int group"
+  where super = zint  inv = "uminus"
+  rewrites k: "dbl (group.monoid zg8) x = 2 * x"
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
+  by (simp_all add: dbl_def)
+
+lemma "dbl zint y = 2 * y" by (rule zg8.k)
+lemma "dbl (group.monoid zg8) 3 = 6" by simp
+
+
+text \<open>An instance with a type variable that no parameter has: an equation is read with the
+  constant at the type that it has in the obligation, so the condition proves it, and the
+  stored equation speaks of one type.\<close>
+
+definition fin_car :: "'a monoid \<Rightarrow> bool"
+  where "fin_car M \<longleftrightarrow> finite (monoid.carrier M)"
+
+concept_instance fin: "'a set monoid"
+  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  rewrites c: "fin_car fin = True"
+  if f: "finite (UNIV :: 'a set)"
+  using f by (auto simp: fin_car_def Finite_Set.finite_set)
+
+ML \<open>
+  val _ = \<^assert> (length (Term.add_tvars (Thm.prop_of @{thm fin.c}) []) = 1);
+\<close>
+
+text \<open>Attributes written on an equation are applied to it.\<close>
+
+named_theorems eqs
+
+concept_instance zr3: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites d [eqs]: "dbl zr3 x = 2 * x" and e [simp]: "dbl zr3 0 = 0"
+  by (auto simp: algebra_simps dbl_def)
+
+ML \<open>
+  val _ =
+    \<^assert> (map Thm.prop_of (Named_Theorems.get \<^context> \<^named_theorems>\<open>eqs\<close>) =
+      [Thm.prop_of @{thm zr3.d}]);
+  val _ = \<^assert> (length @{thms zr3.rewrites} = 2);
+\<close>
+
+text \<open>In the block of a concept, the rest of the block has what the instance declares: its
+  rule, and its equations in the selector Simpset.\<close>
+
+definition tw :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a"
+  where "tw M x = monoid.mult M x x"
+
+context group begin
+ML \<open>val _ = \<^assert> (not (Concept_Type.may_rewrite \<^context> \<^term>\<open>tw\<close>))\<close>
+concept_instance same2: "'a group"
+  where super = "\<S>"  inv = "group.inv \<S>"
+  rewrites t: "tw (group.monoid (group.same2 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
+  by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
+    group.monoid[OF group_axiom] tw_def)
+lemma "group (group.same2 \<S>)" by safe
+ML \<open>val _ = \<^assert> (Concept_Type.may_rewrite \<^context> \<^term>\<open>tw\<close>)\<close>
+end
+
+text \<open>The stored equation has the one premise concept of the instance, though the part on
+  its left side is said of its source under what the block assumes.\<close>
+ML \<open>
+  val _ = \<^assert> (Thm.nprems_of @{thm group.same2.t} = 1);
+  val _ = \<^assert> (null (Thm.hyps_of @{thm group.same2.t}));
+\<close>
+lemma "concept (group.same2 G) \<Longrightarrow> tw (group.monoid G) x = monoid.mult (group.monoid G) x x"
+  by (rule group.same2.t)
+
+text \<open>A part given by a structure of a concept further down the major chain, where the type
+  argument of the concept is not written: it comes from that structure.\<close>
+
+concept_instance zp: pointed
+  where super = zg  pt = "0"
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by simp
+
+ML \<open>
+  val _ = \<^assert> (const_type \<^theory> \<^const_name>\<open>zp\<close> = \<^typ>\<open>int pointed\<close>);
+\<close>
+
+typedecl tt
+
+
+section \<open>The complaints\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  (*the complaint of a declaration after the commands of a text, which open a context*)
+  fun error_in opening s = complaint thy (opening ^ "\nconcept_instance " ^ s);
+  fun error_of s = complaint thy ("concept_instance " ^ s);
+  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+
+  (*others twice: the term after = is the first*)
+  val _ = check (error_of "e: group = zint where others = zint  inv = \"uminus\"")
+    "The component \"others\" of \"e\" is specified twice⌂";
+  val _ = check (error_of "e: group where others = zint  others = zg")
+    "The component \"others\" of \"e\" is specified twice⌂";
+
+  (*a name that nothing defines is said so, not that fields are missing*)
+  val _ = check (error_of "e: group = foo")
+    "The assignment of the component \"others\"⌂ uses undefined constant \"foo\"";
+
+  (*a named clause with a clause path = term: the approved text*)
+  val _ = check (error_of "e: group where g: zg  inv = \"uminus\"")
+    "Cannot specify \"inv\"⌂ because g: \"zg\"⌂ already specifies every component of \"e\"";
+  val _ = check (error_of "e: group where g: zg  inv = \"uminus\"  super.one = \"0\"")
+    ("Cannot specify \"inv\"⌂ and \"super.one\"⌂ because g: \"zg\"⌂ already specifies every " ^
+      "component of \"e\"");
+  val _ = check (error_of "e: group = zg where g: \"group.sub zg UNIV\"")
+    ("Cannot specify \"others\"⌂ because g: \"group.sub zg UNIV\"⌂ already specifies every " ^
+      "component of \"e\"");
+
+  (*the names of named clauses and of if clauses are distinct, and none is reserved*)
+  val _ = check (error_of "e: group where g: zg if g: \"True\"")
+    "The name \"g\"⌂ is already used by another assumption⌂: \"zg\"";
+  val _ = check (error_of "e: group where ambient: zg")
+    "The name \"ambient\" is reserved and cannot be used as the name of an assumption";
+
+  (*a term whose head no declaration of an instance defines: the type error of Isabelle*)
+  val _ =
+    if String.isPrefix "Type unification failed"
+      (error_of "e: group where g: \"x\" for x :: \"int group\"") then ()
+    else error "Unexpected text";
+
+  (*a condition that is no formula of HOL; a structure named like a for variable*)
+  val _ = check (error_of ("e: monoid" ^ fields ^ " if c: \"PROP P\""))
+    "The assumption \"c\"⌂ is not a formula of HOL: \"PROP P\"";
+  val _ =
+    if String.isPrefix "Duplicate fixed variable(s)"
+      (error_of "e: \"'a monoid\" where others = K if K: \"'a monoid\" for K") then ()
+    else error "Unexpected text";
+
+  (*what a finished declaration in a concept prints: the name under that of the host*)
+  val _ =
+    (case take 4 (split_lines (shown \<^const_name>\<open>group.sub\<close> @{thm group.sub})) of
+      ["Defined the new constant",
+       "  group.sub :: \"'a group \<Rightarrow> 'a set \<Rightarrow> 'a group\"", "Proved the concept fact", fact] =>
+        if String.isPrefix "  group.sub: " fact then () else error ("Unexpected text:\n" ^ fact)
+    | lines => error ("Unexpected text:\n" ^ cat_lines lines));
+
+  (*the same through the command, for an instance with a condition*)
+  val (msg, printed) =
+    capturing "Defined" (complaint thy)
+      ("declare [[show_results]]\n" ^
+       "concept_instance capm: monoid where carrier = \"{0..n}\"  mult = \"max\"  one = \"0\"\n" ^
+       "  if nonneg: \"0 \<le> n\" for n :: int\n" ^
+       "  using nonneg by (auto simp: max_def)");
+  val _ = check msg "no error";
+  val _ = check (cat_lines printed)
+    (cat_lines
+      ["Defined the new constant", "  capm :: \"int \<Rightarrow> int monoid\"",
+       "Proved the concept fact", "  capm: Core_Test.monoid (capm ?n) = (0 \<le> ?n)"]);
+
+  (*an equation of rewrites that is redundant: the approved warning, one for each, at the
+    equation; none is an error*)
+  val (msg, warnings) =
+    capturing "The rewriting" error_of
+      ("zw: \"int group\" where super = zr  inv = \"uminus\"\n" ^
+       "  rewrites \"dbl (group.monoid zw) x = dbl zr x\"\n" ^
+       "    and \"monoid.one (group.monoid zw) = monoid.one zr\"");
+  val _ = check msg "no error";
+  val _ = check (cat_lines warnings)
+    (cat_lines
+      ["The rewriting \"dbl (group.monoid zw) x = dbl zr x\"⌂ is redundant and thus ignored",
+       "The rewriting \"monoid.one (group.monoid zw) = monoid.one zr\"⌂ is redundant and thus ignored"]);
+  (*each warning is at its equation: the second and the third line of the command*)
+  val _ = \<^assert> (maps places_of warnings = ["2", "3"]);
+
+  (*the term of a named clause that is no structure: the type error of Isabelle*)
+  fun type_error s =
+    if String.isPrefix "Type unification failed" (error_of s) then ()
+    else error ("Unexpected text:\n" ^ error_of s);
+  val _ = type_error "e: group where g: \"True\"";
+  val _ = type_error "e: monoid where g: \"group.sub zg\"";
+
+  (*two clauses that give one type argument two types, where it is not written: the type
+    layer reports the field, as it does where the type is written*)
+  val _ =
+    check
+      (error_of
+        ("e: monoid where carrier = \"UNIV :: int set\"  " ^
+          "mult = \"(+) :: nat \<Rightarrow> nat \<Rightarrow> nat\"  one = \"0\""))
+      "The component \"mult\"⌂ of \"e\" expects type \"int \<Rightarrow> int \<Rightarrow> int\", but the assigned value \"(+)\" has type \"nat \<Rightarrow> nat \<Rightarrow> nat\"";
+
+  (*a family by the name of an instance that is imported, and of two instances*)
+  (*the marks: at the name of the family, and where each instance is defined*)
+  val _ =
+    \<^assert> (places_of (complaint thy "concept_family zint") =
+      ["1"] @ defined_at thy \<^const_name>\<open>zint\<close>);
+  val _ =
+    \<^assert> (places_of (complaint thy
+        ("concept_instance zint: monoid" ^ fields ^ "\n  by (auto simp: algebra_simps)\n" ^
+          "concept_family zint")) =
+      ["3"] @ defined_at thy \<^const_name>\<open>zint\<close> @ ["1"]);
+  val _ = check (complaint thy "concept_family zint") (cat_lines
+      ["Cannot declare the family \"zint\"⌂ because \"zint\"⌂ is already an instance of \"monoid\", defined in \"Core_Test\"",
+       "Please use another name for the family"]);
+  val _ =
+    check
+      (complaint thy
+        ("concept_instance zint: monoid" ^ fields ^ "\n  by (auto simp: algebra_simps)\n" ^
+          "concept_family zint"))
+      (cat_lines
+      ["Cannot declare the family \"zint\"⌂ because 2 instances are already named \"zint\":",
+       "  \"zint\"⌂ defined in \"Core_Test\" as an instance of \"monoid\"",
+       "  \"zint\"⌂ defined in \"Core_Test2\" as an instance of \"monoid\"",
+       "Please use another name for the family"]);
+
+  (*where the command cannot stand: the approved texts*)
+  val _ = check (error_in "context semigroup begin" ("e: monoid" ^ fields))
+    "concept_instance⌂ cannot be used inside the locale \"semigroup\"";
+  val _ = check (error_in "context ord begin" ("e: monoid" ^ fields))
+    "concept_instance⌂ cannot be used inside the class \"ord\"";
+  val _ =
+    check (error_in "context begin" ("e: monoid" ^ fields))
+      "concept_instance⌂ cannot be used inside an unnamed context";
+  val _ =
+    check
+      (error_in "context group begin context begin" ("e: monoid" ^ fields))
+      "concept_instance⌂ cannot be used inside an unnamed context";
+  val _ = check (error_in "instantiation tt :: ord begin" ("e: monoid" ^ fields))
+    "concept_instance⌂ cannot be used in this context";
+\<close>
+
+end

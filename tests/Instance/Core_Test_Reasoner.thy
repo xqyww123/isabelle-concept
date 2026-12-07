@@ -1,0 +1,585 @@
+(*tests of the command concept_instance on the reasoner: what concept_fact knows of an instance
+  that the command declares*)
+theory Core_Test_Reasoner
+  imports Core_Test3
+begin
+
+section \<open>The rule of an instance is in the intro table\<close>
+
+text \<open>An instance without parameters and without conditions: its fact.\<close>
+
+lemma "monoid zint" by concept_fact
+lemma "group zg" by concept_fact
+lemma "comm_group zadd" by concept_fact
+
+text \<open>With the rules of the concepts: the part of a major parent, and the parent of a
+  refinement.\<close>
+
+lemma "monoid (group.monoid zg)" by concept_fact
+lemma "group zadd" by concept_fact
+
+text \<open>An instance with a condition: the rule from its condition.\<close>
+
+lemma "monoid (capped 3)" by concept_fact
+lemma "0 \<le> n \<Longrightarrow> monoid (capped n)" by concept_fact
+
+text \<open>An instance in a concept: the rule from the predicate of the host and the conditions.\<close>
+
+lemma "concept (group.sub G H) \<Longrightarrow> group (group.sub G H)" by concept_fact
+
+text \<open>A member that defines no constant: its fact.\<close>
+
+lemma "comm_group z.group" by concept_fact
+
+
+section \<open>The facts of an instance\<close>
+
+text \<open>From concept x as a premise of the goal: the declared concept, and the predicate of the
+  host, by ambient.\<close>
+
+lemma "concept (capped n) \<Longrightarrow> monoid (capped n)" by concept_fact
+lemma "concept (group.sub G H) \<Longrightarrow> group G" by concept_fact
+
+
+section \<open>The theorem of an instance is activated\<close>
+
+text \<open>The theorem from concept x to the declared concept is taken apart, and what that gives
+  is in the table under the premise concept x: for the instance cond, whose part is zint,
+  the statement monoid zint.\<close>
+
+ML \<open>
+  val entries = Concept_Reasoner.entries_for \<^context> \<^prop>\<open>monoid zint\<close>;
+  val _ = \<^assert> (entries |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
+    (case Thm.prems_of rule of
+      [prem] =>
+        (case try HOLogic.dest_Trueprop prem of
+          SOME (Const (c, _) $ (Const (x, _) $ _)) =>
+            c = \<^const_name>\<open>concept\<close> andalso x = \<^const_name>\<open>cond\<close>
+        | _ => false)
+    | _ => false)));
+\<close>
+
+
+section \<open>The two stages of the command\<close>
+
+text \<open>A rule one of whose premises is a goal under construction is not used.  The concept
+  assumes a concept of the part of its major parent, so the intro table has the rule
+  cgrp ?S ==> comm_monoid (group.monoid ?S).  The instance has all its fields from zg, of its
+  own type: the statement cgrp zg has no rule, so it is under construction with the goal.
+  What the concept says of the part, comm_monoid (group.monoid zg), has that rule alone, whose
+  premise is cgrp zg: it is taken apart, and the user gets commutativity.  What it says of
+  its parent, group zg, and what comm_monoid says of its parent have rules that can be used:
+  the second stage proves them.\<close>
+
+concept 'a cgrp = "'a group" + assumes cm: "comm_monoid (group.monoid \<S>)"
+
+concept_instance zcg: cgrp = zg
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+lemma "cgrp zcg" by concept_fact
+lemma "comm_monoid (group.monoid zcg)" by concept_fact
+
+section \<open>A source of the type of the instance\<close>
+
+text \<open>All fields from a parameter of the same type, which the condition says is a monoid: what
+  the concept says of its parent is said of the parameter, where the selector Simpset closes
+  concept K by the condition; the second stage proves it.  The axiom of the refinement is
+  left.\<close>
+
+concept_instance ck: comm_monoid = K
+  if K: "'a monoid"
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
+text \<open>The part of the major parent, which has the type of the instance, from a term.  A
+  condition says that the term is a group: what the concept says of its parent is said of the
+  term, and the condition proves it.  What the concept assumes of the part has no rule that
+  can be used, and is taken apart: its parent has the rule of the view, and commutativity is
+  left.\<close>
+
+concept_instance (in group) subcg: cgrp
+  where super = "group.sub \<S> H"
+  if subgroup: "group (group.sub \<S> H)"
+  for H
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
+text \<open>Without that condition nothing says that the term is a structure: the equation of the
+  instance with it does not hold in the obligation, and everything is taken apart into the
+  axioms on the fields: five of a monoid, two of a group, and commutativity.\<close>
+
+concept_instance (in group) subcg: cgrp
+  where super = "group.sub \<S> H"
+  for H
+  apply (tactic \<open>left (8, 0) \<^context>\<close>)
+  oops
+
+text \<open>A subgoal that has a rule which the second stage cannot use to the end stays as it is.
+  Another concept assumes the same of the part, so comm_monoid (group.monoid zh) has a second
+  rule, cgrp2 ?S ==> comm_monoid (group.monoid ?S), whose premise cgrp2 zh is no goal under
+  construction: the rule can be used, the subgoal is left to the second stage, which does
+  not prove it.\<close>
+
+concept 'a cgrp2 = "'a group" + assumes cm2: "comm_monoid (group.monoid \<S>)"
+
+concept_instance zh: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+concept_instance zcg2: cgrp = zh
+  apply (tactic \<open>left (1, 1) \<^context>\<close>)
+  apply (tactic \<open>mentions \<^context> "comm_monoid (group.monoid zh)"\<close>)
+  oops
+
+text \<open>On zg the same declaration leaves nothing: the instance zcg above has zg as its source,
+  and what its fact gives of its part is known of that part of zg.\<close>
+
+concept_instance zcg3: cgrp = zg
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+section \<open>The host premise of an instance in a concept\<close>
+
+text \<open>The rule of an instance whose conditions give the predicate of the host is in the intro
+  table.  That it is without the premise on the host is told by the equivalence of group.part
+  in Core_Test2 and by the number of premises below.\<close>
+
+lemma "group (group.sub G H) \<Longrightarrow> H \<noteq> {} \<Longrightarrow> group (group.part G H)" by concept_fact
+
+text \<open>The part of the major parent from the host, and a condition that gives the predicate of
+  the host: the table of premises is without the host, and the type layer still gets the
+  implication from the instance to the host, by ambient.\<close>
+
+context group begin
+concept_instance at_sub: "'a pointed"
+  where super = "\<S>"  pt = "monoid.one (group.monoid \<S>)"
+  if s: "group (group.sub \<S> H)"
+  for H
+  using group_axiom by (simp add: group.monoid monoid.unit)
+end
+
+ML \<open>
+  val thy = \<^theory>;
+  val {premises, sources, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.at_sub\<close>);
+  val _ = \<^assert> (length premises = 1);
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>group.at_sub\<close> = ["ambient", "s"]);
+  val _ = \<^assert> (exists (is_some o #forward) sources);
+\<close>
+
+text \<open>The user writes the predicate of the host as a condition: the table has that condition
+  alone, and both destruction lemmas are there.\<close>
+
+concept_instance (in group) own: "'a group"
+  where super = "\<S>"  inv = "group.inv \<S>"
+  if g: "group \<S>"
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  by (simp_all add: group.inv_closed group.l_inv g)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (destruction_names thy \<^const_name>\<open>group.own\<close> = ["ambient", "g"]);
+\<close>
+
+lemma "group (group.own G) \<longleftrightarrow> group G" by (rule group.own)
+lemma "concept (group.own G) \<Longrightarrow> group G" by (rule group.own.ambient)
+lemma "concept (group.own G) \<Longrightarrow> group G" by (rule group.own.g)
+
+text \<open>Conditions that are no concept facts do not give it: the table has the host.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (hd (destruction_names thy \<^const_name>\<open>group.sub\<close>) = "ambient");
+  val {premises, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.sub\<close>);
+  val _ = \<^assert> (length premises = 5);
+  val {premises, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.part\<close>);
+  val _ = \<^assert> (length premises = 2);
+  val {premises, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.own\<close>);
+  val _ = \<^assert> (length premises = 1);
+\<close>
+
+
+section \<open>A part without a structure\<close>
+
+text \<open>A part given by a term of which nothing says that it is a structure: the equation of
+  the part with its source does not hold in the obligation, and the part is taken apart into
+  the axioms on the fields.\<close>
+
+concept_instance loose: "'a marked"
+  where super = "group.sub G H"  mark = "monoid.one (group.monoid G)"
+  for G H
+  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  oops
+
+
+section \<open>The equations of rewrites complete the intro table\<close>
+
+text \<open>A rule of the user says a concept of a term with the constant wrap at its head.  An
+  instance declares an equation whose left side is such a term on the instance.  The rule at
+  that term is stored once more as the equation writes it, so that a goal written with the
+  right side finds it: nothing else gives that goal.\<close>
+
+definition wrap :: "int monoid \<Rightarrow> nat \<Rightarrow> int monoid" where "wrap M n = M"
+definition wrap2 :: "int monoid \<Rightarrow> int monoid" where "wrap2 M = M"
+
+lemma wrap_monoid [concept_intro]: "monoid M \<Longrightarrow> monoid (wrap M n)" by (simp add: wrap_def)
+
+concept_instance zw: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "wrap zw 1 = wrap2 zw"
+  by (auto simp: algebra_simps wrap_def wrap2_def)
+
+lemma "monoid (wrap2 zw)" by concept_fact
+
+text \<open>An instance with a condition: its stored equation has concept of the instance in front,
+  and so has what the rule gives through it.\<close>
+
+concept_instance cw: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0"
+  rewrites e: "wrap (cw n) 1 = wrap2 (cw n)"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  using nonneg by (auto simp: max_def wrap_def wrap2_def)
+
+lemma "concept (cw n) \<Longrightarrow> monoid (wrap2 (cw n))" by concept_fact
+
+ML \<open>
+  val entries = Concept_Reasoner.entries_for \<^context> \<^prop>\<open>monoid (wrap2 (cw n))\<close>;
+  val _ = \<^assert> (entries |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
+    (case Thm.prems_of rule of
+      first :: _ :: _ =>
+        (case try HOLogic.dest_Trueprop first of
+          SOME (Const (c, _) $ (Const (x, _) $ _)) =>
+            c = \<^const_name>\<open>concept\<close> andalso x = \<^const_name>\<open>cw\<close>
+        | _ => false)
+    | _ => false)));
+\<close>
+
+text \<open>The same for a member that defines no constant.  On a member without a condition its
+  stored equation has no premise: the rule at wrap wa.monoid 1 is stored as it is.  On a member
+  with a condition its stored equation has concept of that member in front, and so has what the
+  rule gives through it.\<close>
+
+concept_family wa
+
+concept_instance wa: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance wa: comm_monoid
+  rewrites e: "wrap wa.monoid 1 = wrap2 wa.monoid"
+  by (auto simp: algebra_simps wrap_def wrap2_def)
+
+lemma "monoid (wrap2 wa.monoid)" by concept_fact
+ML \<open>\<^assert> (Thm.no_prems @{thm wa.comm_monoid.e})\<close>
+
+concept_family wb
+
+concept_instance wb: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  using nonneg by (auto simp: max_def)
+
+concept_instance wb: comm_monoid
+  rewrites e: "wrap (wb.monoid n) 1 = wrap2 (wb.monoid n)"
+  for n
+  by (auto simp: max.commute wrap_def wrap2_def)
+
+lemma "concept (wb.monoid n) \<Longrightarrow> monoid (wrap2 (wb.monoid n))" by concept_fact
+
+ML \<open>
+  val entries = Concept_Reasoner.entries_for \<^context> \<^prop>\<open>monoid (wrap2 (wb.monoid n))\<close>;
+  val _ = \<^assert> (entries |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
+    (case Thm.prems_of rule of
+      first :: _ :: _ =>
+        (case try HOLogic.dest_Trueprop first of
+          SOME (Const (c, _) $ (Const (x, _) $ _)) =>
+            c = \<^const_name>\<open>concept\<close> andalso x = \<^const_name>\<open>wb.monoid\<close>
+        | _ => false)
+    | _ => false)));
+\<close>
+
+section \<open>The hook Concept_Instance.Declared: called for each instance, a member too\<close>
+
+text \<open>The hook gets the whole name of the instance (a.D for a member that defines no
+  constant), the binding of its facts, and the theorem that gives its concept fact.  It runs
+  after the equations of the rewrites of the instance are stored: the copies of the import use
+  them.\<close>
+
+ML \<open>
+structure Declared_Log = Theory_Data
+  (type T = (string * string * bool * thm) list val empty = [] val merge = #1);
+\<close>
+
+setup \<open>
+  Context.theory_map (Concept_Instance.Declared.add 0 (fn {name, binding, theorem} => fn lthy =>
+    let
+      val thy = Proof_Context.theory_of lthy;
+      val rewrites =
+        Global_Theory.defined_fact thy
+          (Sign.full_name thy (Binding.qualify_name true binding "rewrites"));
+    in
+      lthy |> Local_Theory.raw_theory
+        (Declared_Log.map (cons (name, Binding.long_name_of binding, rewrites, theorem)))
+    end))
+\<close>
+
+concept_family wc
+
+concept_instance wc: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "wrap wc.monoid 1 = wrap2 wc.monoid"
+  by (auto simp: algebra_simps wrap_def wrap2_def)
+
+concept_instance wc: comm_monoid
+  by (auto simp: algebra_simps)
+
+concept_family wd
+
+concept_instance wd: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  using nonneg by (auto simp: max_def)
+
+concept_instance wd: comm_monoid
+  rewrites e: "wrap (wd.monoid n) 1 = wrap2 (wd.monoid n)"
+  for n
+  by (auto simp: max.commute wrap_def wrap2_def)
+
+ML \<open>
+  (*premises and conclusion of a theorem: concept names and the head of the structure term*)
+  fun shape th =
+    let
+      fun dest t =
+        (case HOLogic.dest_Trueprop t of
+          Const (c, _) $ x => (c, #1 (dest_Const (head_of x))))
+    in (map dest (Thm.prems_of th), dest (Thm.concl_of th)) end;
+  val log = rev (Declared_Log.get \<^theory>);
+  val concept = \<^const_name>\<open>concept\<close>;
+  val _ = \<^assert> (map (fn (name, b, rewrites, th) => (name, b, rewrites, shape th)) log =
+    [(\<^const_name>\<open>wc.monoid\<close>, "wc.monoid", true,
+       ([(concept, \<^const_name>\<open>wc.monoid\<close>)], (\<^const_name>\<open>monoid\<close>, \<^const_name>\<open>wc.monoid\<close>))),
+     ("wc.comm_monoid", "wc.comm_monoid", false,
+       ([], (\<^const_name>\<open>comm_monoid\<close>, \<^const_name>\<open>wc.monoid\<close>))),
+     (\<^const_name>\<open>wd.monoid\<close>, "wd.monoid", false,
+       ([(concept, \<^const_name>\<open>wd.monoid\<close>)], (\<^const_name>\<open>monoid\<close>, \<^const_name>\<open>wd.monoid\<close>))),
+     ("wd.comm_monoid", "wd.comm_monoid", true,
+       ([(concept, \<^const_name>\<open>wd.monoid\<close>)],
+        (\<^const_name>\<open>comm_monoid\<close>, \<^const_name>\<open>wd.monoid\<close>)))]);
+\<close>
+
+section \<open>The names of instances in a concept\<close>
+
+text \<open>The same checks of names in a later theory than that of the concept.  The fact of an
+  instance in a concept is under the name of the concept: with the name of a fact that the
+  declaration of the concept made, the approved error in the theory of the concept; in a later
+  theory the approved warning, an error in strict mode.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  fun error_of s = complaint thy ("concept_instance " ^ s);
+  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+  val _ = check (error_of ("(in marked) group: monoid" ^ fields))
+    "You cannot name an instance as \"group\"⌂ as it is the name of a concept";
+  val _ = check (error_of ("(in holder) part: monoid" ^ fields))
+    "The constant name \"part\" is already bound to the constant holder.part";
+  val _ = check (error_of ("(in marked) free: monoid" ^ fields)) "no error";
+
+  val (msg, warnings) =
+    capturing "The theorem name" error_of ("(in group) equality: monoid" ^ fields);
+  val _ = check msg "no error";
+  val _ = check (cat_lines warnings)
+    "The theorem name \"equality\"⌂ hides the existing fact group.equality⌂";
+  val strict =
+    complaint thy ("declare [[concept_strict_mode]]\nconcept_instance (in group) equality: monoid" ^ fields);
+  val _ = check strict
+    ("The theorem name \"equality\"⌂ hides the existing fact group.equality⌂\n" ^
+      "Please use a different name");
+\<close>
+
+concept 'a pk = "'a monoid" + pk_mark :: 'a
+
+ML \<open>
+  val thy = \<^theory>;
+  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+  val msg = complaint thy ("concept_instance (in pk) equality: monoid" ^ fields);
+  val _ =
+    if String.isPrefix "The name \"equality\"" (#1 (marks msg)) then ()
+    else error ("Unexpected text:\n" ^ msg);
+\<close>
+
+section \<open>The goal at the top of an instance taken whole from a source of its own type\<close>
+
+text \<open>It is closed from the source where concept_fact proves the same concept of the source
+  without conditions, and taken apart as before where it does not.\<close>
+
+text \<open>The plain aliases are zg3 and zm2 (Core_Test2).  A source whose equation has the premise
+  concept u for u not the source: group.monoid (cond b), with u = cond b, whose hidden field is
+  not True.\<close>
+
+concept_instance cm: monoid = "cond b"
+  for b
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>\<^assert> (member (op aconv)
+  (Thm.prems_of (the (Concept_Type.source_equation \<^context> \<^term>\<open>cm b\<close>)))
+  \<^prop>\<open>concept (cond b)\<close>)\<close>
+
+concept_family m
+
+concept_instance m: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance m: comm_monoid
+  by (auto simp: algebra_simps)
+
+concept_instance zcm: comm_monoid where super = m.monoid
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance zcm2: comm_monoid = m.monoid
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+text \<open>The condition of the rule of the source is closed by the simplifier: nothing is left.
+  A condition that it does not close: the step is tried and fails, and the user gets the axioms
+  on the values.\<close>
+
+concept_instance cc: monoid = "capped 3"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+consts qcond :: "int \<Rightarrow> bool"
+
+concept_instance capq: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  if q: "qcond n"
+  for n :: int
+  by (auto simp: algebra_simps)
+
+ML \<open>\<^assert> (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>monoid (capq n)\<close>)\<close>
+
+concept_instance cc2: monoid = "capq n"
+  for n
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+text \<open>comm_group zg has no rule that can be used on it (a rule of a refinement such as
+  acg ?S \<Longrightarrow> comm_group ?S is not one on zg): the step is not tried, comm_group zg is a goal under
+  construction, and the user gets commutativity.\<close>
+
+ML \<open>\<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>comm_group zg\<close>))\<close>
+
+concept_instance zadd3: comm_group = zg
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+text \<open>A member of a family whose obligation has the premise that the member it continues holds:
+  the goal at the top is closed under that premise from a condition that says the same of the
+  source; the statement on the continued member is proved by the second stage as before.  The
+  same member without that condition (family sr): the user gets commutativity, and the condition
+  closed of the statement on the continued member.\<close>
+
+concept_family sq
+
+concept_instance sq: monoid
+  where carrier = "H"  mult = "monoid.mult G"  one = "monoid.one G"
+  if G: "'a monoid"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
+    and one_in: "monoid.one G \<in> H"
+    and subset: "H \<subseteq> monoid.carrier G"
+  for H :: "'a set"
+  by (simp_all add: closed one_in subsetD[OF subset] monoid.assoc[OF G] monoid.unit[OF G])
+
+concept_instance sq: comm_monoid
+  if G: "'a comm_monoid"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
+    and one_in: "monoid.one G \<in> H"
+    and subset: "H \<subseteq> monoid.carrier G"
+    and c: "comm_monoid (sq.monoid G H)"
+  for H
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_family sr
+
+concept_instance sr: monoid
+  where carrier = "H"  mult = "monoid.mult G"  one = "monoid.one G"
+  if G: "'a monoid"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
+    and one_in: "monoid.one G \<in> H"
+    and subset: "H \<subseteq> monoid.carrier G"
+  for H :: "'a set"
+  by (simp_all add: closed one_in subsetD[OF subset] monoid.assoc[OF G] monoid.unit[OF G])
+
+concept_instance sr: comm_monoid
+  if G: "'a comm_monoid"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
+    and one_in: "monoid.one G \<in> H"
+    and subset: "H \<subseteq> monoid.carrier G"
+  for H
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+   apply (simp add: subsetD[OF subset] comm_monoid.mcomm[OF G])
+  by (simp add: closed)
+
+section \<open>A concept fact inside a conjunction of a premise of an equation of rewrites\<close>
+
+text \<open>The approved warning, at the equation; in strict mode the same text with cannot, as an
+  error.  A premise that is a concept fact as a whole, a
+  conjunction without one, and a concept fact under an implication get nothing.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+  fun declared name equation =
+    "concept_instance " ^ name ^ ": monoid" ^ fields ^ "\n  rewrites \"" ^ equation ^ "\"";
+  fun warnings_of text = capturing "The rewriting" (complaint thy) text;
+
+  val (msg, warnings) =
+    warnings_of (declared "zj1" "comm_group K \<and> 0 < n \<Longrightarrow> wrap zj1 n = wrap2 zj1");
+  val _ = check msg "no error";
+  val _ = check (cat_lines warnings)
+    ("The rewriting \"comm_group K \<and> 0 < n \<Longrightarrow> wrap zj1 n = wrap2 zj1\"⌂ should not have " ^
+      "the concept fact \"comm_group K\" inside a conjunction. Please write it as a premise of its own");
+  val _ = \<^assert> (maps places_of warnings = ["2"]);
+
+  val (msg, warnings) =
+    warnings_of
+      (declared "zj2" "comm_group K \<and> (concept zint \<and> 0 < n) \<Longrightarrow> wrap zj2 n = wrap2 zj2");
+  val _ = check msg "no error";
+  val _ = check (cat_lines warnings)
+    ("The rewriting \"comm_group K \<and> (concept zint \<and> 0 < n) \<Longrightarrow> wrap zj2 n = wrap2 zj2\"⌂ " ^
+      "should not have the concept facts \"comm_group K\" and \"concept zint\" inside a " ^
+      "conjunction. Please write each as a premise of its own");
+
+  val _ =
+    check
+      (complaint thy
+        ("declare [[concept_strict_mode]]\n" ^
+          declared "zj3" "comm_group K \<and> 0 < n \<Longrightarrow> wrap zj3 n = wrap2 zj3"))
+      ("The rewriting \"comm_group K \<and> 0 < n \<Longrightarrow> wrap zj3 n = wrap2 zj3\"⌂ cannot have " ^
+        "the concept fact \"comm_group K\" inside a conjunction. Please write it as a premise of its own");
+
+  (*the same concept fact in two premises is named once*)
+  val (msg, warnings) =
+    warnings_of
+      (declared "zj5" "comm_group K \<and> 0 < n \<Longrightarrow> comm_group K \<and> n < 5 \<Longrightarrow> wrap zj5 n = wrap2 zj5");
+  val _ = check msg "no error";
+  val _ = check (cat_lines warnings)
+    ("The rewriting \"comm_group K \<and> 0 < n \<Longrightarrow> comm_group K \<and> n < 5 \<Longrightarrow> wrap zj5 n = wrap2 zj5\"⌂ " ^
+      "should not have the concept fact \"comm_group K\" inside a conjunction. Please write it as a " ^
+      "premise of its own");
+
+  val (msg, warnings) =
+    warnings_of
+      (declared "zj4"
+        "comm_group K \<Longrightarrow> 0 < n \<and> n < 5 \<Longrightarrow> (comm_group K \<longrightarrow> 0 < n) \<and> n < 5 \<Longrightarrow> wrap zj4 n = wrap2 zj4");
+  val _ = check msg "no error";
+  val _ = check (cat_lines warnings) "";
+\<close>
+
+end
