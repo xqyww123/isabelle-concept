@@ -1605,11 +1605,47 @@ val _ = Theory.setup (Context.theory_map (Concept_Package.Declared.add 10 concep
 
 (* a concept notes facts *)
 
+(*A deletion on an assumption of the header is one of the rule that the package has added for
+  that assumption too, where the simplifier makes this rule of the assumption and so knows the
+  two as one: a row of the rule of the package with the deletion, which reaches its copies*)
+fun header_deletions thy (rows: (string * row) list) =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val attribute = #1 o Token.name_of_src;
+  in
+    rows |> maps (fn (C, {rule, sources, ...}) =>
+      (case filter is_deletion sources of
+        [] => []
+      | deletions =>
+          let
+            val made =
+              map Concept_Reasoner.rule_prop (Simplifier.mksimps ctxt (Thm.transfer thy rule));
+          in
+            rows_of thy C |> map_filter (fn {rule = r, sources = declared, header, origin, ...} =>
+              (case filter (member (op =) (map attribute declared) o attribute) deletions of
+                [] => NONE
+              | meant =>
+                  if header andalso is_none origin andalso
+                    member (op aconv) made (Concept_Reasoner.rule_prop r)
+                  then
+                    SOME (C,
+                      trim_row
+                       {id = Own (serial ()), rule = r, sources = meant, header = true,
+                        through_body = false, export = NONE, origin = NONE})
+                  else NONE))
+          end))
+  end;
+
 (*the rows of the note, then every open site is completed, in the same command*)
 fun noted ({facts, ...}: Concept_Package.noted) lthy =
-  (case rows_of_facts (Proof_Context.theory_of lthy) false facts of
-    [] => lthy
-  | rows => lthy |> Local_Theory.background_theory (add_rows rows) |> complete);
+  let val thy = Proof_Context.theory_of lthy in
+    (case rows_of_facts thy false facts of
+      [] => lthy
+    | rows =>
+        lthy
+        |> Local_Theory.background_theory (add_rows (rows @ header_deletions thy rows))
+        |> complete)
+  end;
 
 val _ = Theory.setup (Context.theory_map (Concept_Package.Noted.add 0 noted));
 

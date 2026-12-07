@@ -125,6 +125,13 @@ fun provable ctxt text =
           context 1)) ()
   end;
 
+(*simp proves the proposition*)
+fun by_simp ctxt text =
+  let val prop = Syntax.read_prop ctxt text in
+    can (fn () =>
+      Goal.prove ctxt [] [] prop (fn {context, ...} => asm_full_simp_tac context 1)) ()
+  end;
+
 (*what the commands of a text say, run in the theory: the first error, without markup*)
 fun error_of thy text =
   let
@@ -536,6 +543,95 @@ val _ = Test.check "pn: the rule for inside" (Test.has \<^context> "pn" "3 \<in>
 val _ = Test.check "pc: opened" (Test.is_open \<^context> "pc");
 val _ = Test.check "pc: no copy under the premise without the instance on the left"
   (null (Test.copies \<^context> "pc"));
+\<close>
+
+text \<open>what these rows are for: an assumption of a header on a relation that simp knows nothing
+  of is proved by simp on the writing of an instance, by the copy alone\<close>
+
+consts good :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+concept 'a marked = carrier :: "'a set" + point :: 'a
+  + assumes ok: "good carrier point"
+
+concept_instance m5: marked
+  where carrier = "{0::nat..5}"  point = "0"
+  sorry
+
+ML \<open>
+val _ = Test.check "m5: the rule for ok" (Test.has \<^context> "m5" "good {0..5} 0");
+val _ = Test.check "m5: simp proves ok on the fields of the instance"
+  (Test.by_simp \<^context> "good (marked.carrier m5) (marked.point m5)");
+val _ = Test.check "m5: simp proves ok on the writing of the instance"
+  (Test.by_simp \<^context> "good {0..5} (0::nat)");
+val _ = Test.check "simp proves nothing of good elsewhere"
+  (not (Test.by_simp \<^context> "good {0..6} (0::nat)"));
+\<close>
+
+text \<open>at a view: the copy under the premise of the concept of the view is a simp rule, as its
+  left-hand side shows the structure; the row made of it is a row for a header too, and reaches
+  the instances of that concept\<close>
+
+concept 'a twin = carrier :: "'a set" + p :: 'a + q :: 'a
+  + vq: "'a marked" where carrier = carrier  point = q
+
+concept_instance t5: twin
+  where carrier = "{0::nat..5}"  p = "1"  q = "2"
+  sorry
+
+ML \<open>
+val _ = Test.check "twin.vq: the rule for ok under the premise of twin"
+  (Test.has \<^context> "twin.vq" "twin ?\<S> \<Longrightarrow> good (twin.carrier ?\<S>) (twin.q ?\<S>)");
+val _ = Test.check "twin.vq: it is a simp rule"
+  (length (Test.simp_rules \<^context> "good (twin.carrier ?\<S>) (twin.q ?\<S>)") = 1);
+val _ = Test.check "twin: the row made at the view is a row for a header"
+  (exists (fn {rule, header, ...} =>
+    header andalso String.isSubstring "good (twin.carrier" (Test.shown \<^context> rule))
+    (Test.rows \<^context> "twin"));
+val _ = Test.check "t5: the rule for ok through the view" (Test.has \<^context> "t5" "good {0..5} 2");
+val _ = Test.check "t5: simp proves it" (Test.by_simp \<^context> "good {0..5} (2::nat)");
+\<close>
+
+text \<open>a condition and no parameter: the premise of the copy has no variable, so that the copy
+  is a simp rule though its left-hand side does not show the instance\<close>
+
+concept_instance mc: marked
+  where carrier = "{0::nat..7}"  point = "0"
+  if c: "(2::nat) < 3"
+  sorry
+
+ML \<open>
+val _ = Test.check "mc: the rule for ok under its premise"
+  (Test.has \<^context> "mc" "concept mc \<Longrightarrow> good {0..7} 0");
+val _ = Test.check "mc: it is a simp rule"
+  (length (Test.simp_rules \<^context> "good {0..7} 0") = 1);
+\<close>
+
+text \<open>a deletion on the assumption of the header takes the rule of the package and its
+  copies at every site\<close>
+
+ML \<open>
+val _ = Test.check "before the deletion: the rule of the package and three copies are simp rules"
+  (length (Test.simp_rules \<^context> "good (marked.carrier ?\<S>) (marked.point ?\<S>)") = 1 andalso
+   length (Test.simp_rules \<^context> "good {0..5} 0") = 1 andalso
+   length (Test.simp_rules \<^context> "good {0..5} 2") = 1 andalso
+   length (Test.simp_rules \<^context> "good (twin.carrier ?\<S>) (twin.q ?\<S>)") = 1);
+\<close>
+
+declare (in marked) ok [simp del]
+
+ML \<open>
+val _ = Test.check "after the deletion: the rule of the package is no simp rule"
+  (null (Test.simp_rules \<^context> "good (marked.carrier ?\<S>) (marked.point ?\<S>)"));
+val _ = Test.check "after the deletion: the copy at m5 is none"
+  (null (Test.simp_rules \<^context> "good {0..5} 0"));
+val _ = Test.check "after the deletion: the copy at the view is none"
+  (null (Test.simp_rules \<^context> "good (twin.carrier ?\<S>) (twin.q ?\<S>)"));
+val _ = Test.check "after the deletion: the copy at t5 is none"
+  (null (Test.simp_rules \<^context> "good {0..5} 2"));
+val _ = Test.check "after the deletion: the copy at mc is none"
+  (null (Test.simp_rules \<^context> "good {0..7} 0"));
+val _ = Test.check "after the deletion: simp does not prove ok on the writing of m5"
+  (not (Test.by_simp \<^context> "good {0..5} (0::nat)"));
 \<close>
 
 
