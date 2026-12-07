@@ -28,6 +28,7 @@ sig
   val names_of_family: Proof.context -> string -> string list
   val instance_named: theory -> xstring -> string option
   val host_of: string -> local_theory -> (string * term) option
+  val host_concept: theory -> string -> string option
   val instance_elements: theory -> string ->
     {segments: string list, fixes: (string * typ) list, term: term, rule: thm, axiom: binding}
   type declared = {name: string, binding: binding, theorem: thm}
