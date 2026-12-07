@@ -1,0 +1,54 @@
+(*merged after a theory whose way is the other one: the way of the first stays, and the row
+  that the view has passed under the record of its own theory is judged again, so the rule
+  comes by the way that stays*)
+theory Merge2_U
+  imports Merge2_A Merge2_T
+begin
+
+concept_instance wu: w
+  where carrier = "{2::nat}"
+  by -
+
+ML \<open>
+local
+
+val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "merge2u_test.out");
+val lines = Unsynchronized.ref ([]: string list);
+val failures = Unsynchronized.ref ([]: string list);
+fun out s =
+  (Unsynchronized.change lines (cons s); File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
+val thy = \<^theory>;
+val ctxt = \<^context>;
+fun shown th =
+  XML.content_of (YXML.parse_body
+    (Syntax.string_of_term (Config.put show_types false ctxt) (Thm.prop_of th)));
+fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
+  if ok then () else Unsynchronized.change failures (cons label));
+val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w");
+fun at_part text =
+  filter (fn {rule, ...} =>
+    String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
+      String.isSubstring text (shown rule)) rows;
+fun ends s name = String.isSuffix ("." ^ s) name;
+fun has name parts =
+  Concept_Import.copies_at thy name
+  |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
+
+in
+
+val _ = List.app (fn {rule, ...} => out ("  row of w: " ^ shown rule)) rows;
+val _ = check "the rule that the view passed in its theory comes by the way that stays"
+  (at_part "\<or> ?x = id ?x" |> exists (fn {id, ...} =>
+    (case id of
+      Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)) =>
+        ends "w.v" n1 andalso ends "m0.part" n2
+    | _ => false)));
+val _ = check "a site declared after the merge has that rule"
+  (has "Merge2_U.wu" ["concept (m0.part (w.v wu) ?A)", "\<or> ?x = id ?x"]);
+val _ = out ("failures: " ^ string_of_int (length (! failures)));
+val _ = if null (! failures) then () else error ("merge2u_test: " ^ commas (rev (! failures)));
+
+end
+\<close>
+
+end

@@ -85,6 +85,7 @@ sig
     Context.generic
   structure Intro_Rule_Changed: HOOKS
     where type arg = Position.T * {rule: thm, safe: bool, delete: bool} and type state = theory
+  val rule_prop: thm -> term
   val has_work: theory -> term -> bool  (*for tests*)
   val premises_given: theory -> thm -> bool  (*for tests*)
   val entry_note: theory -> term -> term list option  (*for tests*)

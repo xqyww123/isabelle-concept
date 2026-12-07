@@ -1,0 +1,25 @@
+(* The test sessions of concept, one for each zone, kept out of the component's own ROOT: build
+   them with an extra "-d contrib/concept/tests".  Each session has its own directory.  A test
+   writes what it checks to a file NAME.out next to its theory; a failed check fails the build. *)
+
+session Concept_Import_Test in "Import" = Concept +
+  description "
+    Zone E: the import of the rules of a concept (ai-artifacts/CONCEPT_E_IMPORT_PLAN.md, 5.3).
+    The rules of the test concepts are stated with sorry.  The proofs are checked in place, so
+    that the checks in them run before the last count of their theory.
+  "
+  options [quick_and_dirty, parallel_proofs = 0]
+  theories
+    Import_Test
+    Intro_Rows_Test
+    Exclusion_Test
+    Merge_C
+    Merge2_C
+    Merge2_D
+    Merge2_U
+    Merge2_E
+    Merge2_H
+    Merge3_C
+    Merge3_C2
+    Merge4_C
+    Merge4_D

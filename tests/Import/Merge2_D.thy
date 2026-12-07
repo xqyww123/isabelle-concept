@@ -1,0 +1,71 @@
+(*the two sides merged in the other order: the way of the theory that comes first, now the one
+  through the block of w, stays*)
+theory Merge2_D
+  imports Merge2_B Merge2_A
+begin
+
+lemma (in m0) r_d [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x \<in> m0.carrier \<S> \<or> x = x \<or> x = x"
+  sorry
+
+concept_instance wn3: w
+  where carrier = "{9::nat}"
+  by -
+
+ML \<open>
+local
+
+val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "merge2d_test.out");
+val lines = Unsynchronized.ref ([]: string list);
+val failures = Unsynchronized.ref ([]: string list);
+fun out s =
+  (Unsynchronized.change lines (cons s); File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
+val thy = \<^theory>;
+val ctxt = \<^context>;
+fun shown th =
+  XML.content_of (YXML.parse_body
+    (Syntax.string_of_term (Config.put show_types false ctxt) (Thm.prop_of th)));
+fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
+  if ok then () else Unsynchronized.change failures (cons label));
+val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w");
+fun at_part text =
+  filter (fn {rule, ...} =>
+    String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
+      String.isSubstring text (shown rule)) rows;
+fun ends s name = String.isSuffix ("." ^ s) name;
+fun has name parts =
+  Concept_Import.copies_at thy name
+  |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
+(*the names of the facts below a site that are one theorem with every part*)
+fun names site parts =
+  Facts.dest_static false [] (Global_Theory.facts_of thy)
+  |> map_filter (fn (name, ths) =>
+      (case ths of
+        [th] =>
+          if String.isSubstring ("." ^ site ^ ".") name andalso
+            forall (fn part => String.isSubstring part (shown th)) parts
+          then SOME name else NONE
+      | _ => NONE));
+
+in
+
+val _ = List.app (fn {rule, ...} => out ("  row of w: " ^ shown rule)) rows;
+val _ = check "the rule after the merge comes by one way, that of the theory that comes first"
+  (case at_part "\<or> ?x = ?x \<or> ?x = ?x" of
+    [{id = Concept_Import.Made (n1, Concept_Import.Own _), ...}] => ends "w.v.part" n1
+  | _ => false);
+val _ = check "a global instance of the first theory has it"
+  (has "Merge2_B.wj" ["concept (m0.part (w.v wj) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
+val _ = check "a site declared after the merge has it"
+  (has "Merge2_D.wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
+(*the row that the view has made by the other way is not valid: its record is found*)
+val _ = check "a site declared after the merge has one name for a rule from before it, by the way that stays"
+  (case names "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> False"] of
+    [name] => (out ("  name at wn3: " ^ name); String.isSubstring ".w.v.part." name)
+  | found => (out ("  names at wn3: " ^ commas found); false));
+val _ = out ("failures: " ^ string_of_int (length (! failures)));
+val _ = if null (! failures) then () else error ("merge2d_test: " ^ commas (rev (! failures)));
+
+end
+\<close>
+
+end

@@ -1,0 +1,48 @@
+(*the two sides merged (5.3, "kept complete"): the group on m4x.kp4 zm4 ?H has the way of the
+  theory that comes first, the block's; what each side has declared stays; a rule that comes
+  later reaches that group once, by that way*)
+theory Merge4_C
+  imports Merge4_A Merge4_B
+begin
+
+lemma (in m4x) k_two [simp, concept_export]: "tag_k2 (m4x.carrier \<S>) = True"
+  sorry
+
+ML \<open>
+local
+
+val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "merge4_test.out");
+val lines = Unsynchronized.ref ([]: string list);
+val failures = Unsynchronized.ref ([]: string list);
+fun out s =
+  (Unsynchronized.change lines (cons s); File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
+fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
+  if ok then () else Unsynchronized.change failures (cons label));
+
+val thy = \<^theory>;
+val ctxt = \<^context>;
+fun shown th =
+  XML.content_of (YXML.parse_body
+    (Syntax.string_of_term (Config.put show_types false ctxt) (Thm.prop_of th)));
+fun copies name =
+  let val cs = map (shown o #copy) (Concept_Import.copies_at thy name)
+  in out ("  copies at " ^ name ^ ":"); List.app (fn c => out ("    " ^ c)) cs; cs end;
+fun on_kp4 tag cs = filter (fn c => String.isSubstring tag c andalso String.isSubstring "kp4" c) cs;
+
+val zm4 = Sign.intern_const thy "zm4";
+val at_zm4 = copies zm4;
+val at_context = copies (zm4 ^ "|kp4");
+
+in
+
+val _ = check "both sides' copies of k_one on kp4 stay"
+  (length (on_kp4 "tag_k1" at_zm4) = 1 andalso length (on_kp4 "tag_k1" at_context) = 1);
+val _ = check "the later rule reaches the group once, by the way of the first theory (zm4)"
+  (length (on_kp4 "tag_k2" at_zm4) = 1 andalso null (on_kp4 "tag_k2" at_context));
+val _ = out ("failures: " ^ string_of_int (length (! failures)));
+val _ = if null (! failures) then () else error ("merge4_test: " ^ commas (rev (! failures)));
+
+end
+\<close>
+
+end

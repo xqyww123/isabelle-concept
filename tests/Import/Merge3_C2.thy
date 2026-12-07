@@ -1,0 +1,49 @@
+(*merged with the side that opens the way through the block of w3, this side first: its way
+  stays*)
+theory Merge3_C2
+  imports Merge3_A2 Merge3_B
+begin
+
+lemma (in m3) r3 [concept_export]: "x \<in> m3.carrier \<S> \<Longrightarrow> x \<in> m3.carrier \<S> \<or> x = x"
+  sorry
+
+ML \<open>
+local
+
+val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "merge3c2_test.out");
+val lines = Unsynchronized.ref ([]: string list);
+val failures = Unsynchronized.ref ([]: string list);
+fun out s =
+  (Unsynchronized.change lines (cons s); File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
+val thy = \<^theory>;
+val ctxt = \<^context>;
+fun shown th =
+  XML.content_of (YXML.parse_body
+    (Syntax.string_of_term (Config.put show_types false ctxt) (Thm.prop_of th)));
+fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
+  if ok then () else Unsynchronized.change failures (cons label));
+val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w3");
+fun at_part text =
+  filter (fn {rule, ...} =>
+    String.isSubstring "concept (m3.part (w3.v" (shown rule) andalso
+      String.isSubstring text (shown rule)) rows;
+fun ends s name = String.isSuffix ("." ^ s) name;
+fun has name parts =
+  Concept_Import.copies_at thy name
+  |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
+
+in
+
+val _ = List.app (fn {rule, ...} => out ("  row of w3: " ^ shown rule)) rows;
+val _ = check "the rule comes by the view, the way of the theory that ended after the opening"
+  (case at_part "\<or> ?x = ?x" of
+    [{id = Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)), ...}] =>
+      ends "w3.v" n1 andalso ends "m3.part" n2
+  | _ => false);
+val _ = out ("failures: " ^ string_of_int (length (! failures)));
+val _ = if null (! failures) then () else error ("merge3c2_test: " ^ commas (rev (! failures)));
+
+end
+\<close>
+
+end
