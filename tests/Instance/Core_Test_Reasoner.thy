@@ -80,6 +80,120 @@ concept_instance zcg: cgrp = zg
 lemma "cgrp zcg" by concept_fact
 lemma "comm_monoid (group.monoid zcg)" by concept_fact
 
+
+section \<open>A rule whose premise is a goal under construction, on groups and rings\<close>
+
+text \<open>The examples of the plan of zone C (5.1, step 4): the obligation on the commutative monoid
+  has a rule whose premise is a goal under construction, which cannot be used; it is
+  constructed, its monoid is closed by the rule of the view, and the user proves only
+  commutativity.  That goal is the goal at the top in ic, rs and csub; in rs2 it is the
+  statement on the source, which has no rule.  ic, rs and rs2 first assert that the rule is
+  there and that this goal alone blocks it; csub uses the rule asserted for rs.  They come before
+  cgrp2 below: its rule can be used on comm_monoid (group.monoid ic.group), which would then be
+  left as it is (zcg2).  rgm is the ringm of Core_Test_View_Source, which this theory does not
+  import: a ring whose major parent is the multiplicative monoid, the additive group a view.\<close>
+
+concept 'a rgm = "'a monoid" + add: "'a comm_group" where carrier = carrier
+concept 'a crgm = "'a rgm" + assumes rcm: "comm_monoid (rgm.monoid \<S>)"
+
+text \<open>int: group, then int: comm_group, with no member of the monoid in the family.\<close>
+
+concept_family ic
+
+concept_instance ic: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+ML \<open>
+  val _ =
+    \<^assert> (Concept_Search.has_applicable_rule \<^context> []
+      \<^prop>\<open>comm_monoid (group.monoid ic.group)\<close>);
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [\<^prop>\<open>cgrp ic.group\<close>]
+      \<^prop>\<open>comm_monoid (group.monoid ic.group)\<close>));
+\<close>
+
+concept_instance ic: cgrp
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+text \<open>The same on rings: int: cring after int.ring, with no int.monoid.\<close>
+
+concept_family rs
+
+concept_instance rs: rgm
+  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+    add.mult = "(+)"  add.one = "0"  add.inv = "uminus"
+  by (auto simp: algebra_simps)
+
+ML \<open>
+  val _ =
+    \<^assert> (Concept_Search.has_applicable_rule \<^context> []
+      \<^prop>\<open>comm_monoid (rgm.monoid rs.rgm)\<close>);
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [\<^prop>\<open>crgm rs.rgm\<close>]
+      \<^prop>\<open>comm_monoid (rgm.monoid rs.rgm)\<close>));
+\<close>
+
+concept_instance rs: crgm
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+text \<open>A family whose members have a parameter and a condition, as the family sub of the plan:
+  sub: cring continues sub.ring.  The member defines a constant, and the member that it
+  continues is its source.  The view equation, whose conditions hold, first says the obligation
+  of the source, comm_monoid (rgm.monoid (rs2.rgm n)); its rule has the premise crgm (rs2.rgm n),
+  the statement on the source, which has no rule and so is under construction.\<close>
+
+consts qcond :: "int \<Rightarrow> bool"
+
+concept_family rs2
+
+concept_instance rs2: rgm
+  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+    add.mult = "(+)"  add.one = "0"  add.inv = "uminus"
+  if q: "qcond n"
+  for n :: int
+  by (auto simp: algebra_simps)
+
+ML \<open>
+  val _ =
+    \<^assert> (Concept_Search.has_applicable_rule \<^context> []
+      \<^prop>\<open>comm_monoid (rgm.monoid (rs2.rgm n))\<close>);
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [\<^prop>\<open>crgm (rs2.rgm n)\<close>]
+      \<^prop>\<open>comm_monoid (rgm.monoid (rs2.rgm n))\<close>));
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>crgm (rs2.rgm n)\<close>));
+\<close>
+
+concept_instance rs2: crgm
+  if q: "qcond n"
+  for n
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+text \<open>An instance in the commutative ring by a named clause, on the opposite ring of the host, an
+  instance in the ring that stands for the subring of the plan.  The goal at the top is said of
+  the term; the ring is the condition r, which alone gives the condition of the opposite ring;
+  the axioms of its monoid are not proved again.  The opposite ring takes its additive group
+  from the host by its values, so the user proves only the five axioms of its monoid.\<close>
+
+consts qc :: "'a rgm \<Rightarrow> bool"
+
+concept_instance (in rgm) opp: rgm
+  where mult = "\<lambda>x y. monoid.mult (rgm.monoid \<S>) y x"  others = "\<S>"
+  if q: "qc \<S>"
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  using monoid.closed[of_concept _] monoid.assoc[of_concept _] monoid.unit[of_concept _]
+  by auto
+
+concept_instance (in crgm) csub: crgm
+  where r: "rgm.opp \<S>"
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
+
 section \<open>A source of the type of the instance\<close>
 
 text \<open>All fields from a parameter of the same type, which the condition says is a monoid: what
@@ -452,8 +566,6 @@ text \<open>The condition of the rule of the source is closed by the simplifier:
 concept_instance cc: monoid = "capped 3"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
-
-consts qcond :: "int \<Rightarrow> bool"
 
 concept_instance capq: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"

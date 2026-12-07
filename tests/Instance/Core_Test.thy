@@ -400,14 +400,22 @@ ML \<open>
     "The name \"rewrites\" is reserved and cannot be used as the name of a rewrite equation";
 
   (*the syntax of the four commands: the approved texts, at the token that does not fit*)
-  val _ = check (complaint thy "concept_instance e monoid") (cat_lines
+  val instance_syntax = cat_lines
       ["Bad syntax⌂. The correct syntax of concept_instance is:",
        "  concept_instance int: group where carrier = \"UNIV\"  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"",
        "  concept_instance (in group) sub: group",
        "    where carrier = H  mult = mult  one = one  inv = inv",
        "    if closed: \"\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> x * y \<in> H\" and one_in: \"\<one> \<in> H\"",
        "    for H :: \"'a set\"",
-       "Every if clause has a name"]);
+       "Every if clause has a name"];
+  val _ = check (complaint thy "concept_instance e monoid") instance_syntax;
+  (*after an if clause only (structure) is syntax: (is ...), other text in parentheses and
+    (structure) left open get the approved text at the parenthesis, on the second line; after
+    (structure), at (structure)*)
+  val _ =
+    ["(is ?P)", "(foo)", "(structure", "(structure) (is ?P)"] |> List.app (fn after =>
+      let val msg = complaint thy ("concept_instance e: monoid" ^ fields ^ " if c: \"True\"\n" ^ after)
+      in check msg instance_syntax; \<^assert> (places_of msg = ["2"]) end);
   val _ = check (complaint thy "concept_family a b") (cat_lines
       ["Bad syntax⌂. The correct syntax of concept_family is:",
        "  concept_family int"]);

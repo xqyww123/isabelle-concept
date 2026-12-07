@@ -91,7 +91,13 @@ val where_clause =
 
 val rewrite = Parse_Spec.opt_thm_name ":" -- cut Parse.prop;
 
-val if_clause = cut Concept_Package.name --| cut (Parse.$$$ ":") -- cut Parse.prop;
+(*a proposition or a type, with (structure) after it or not.  Anything else in parentheses
+  after it, (is ...) among it, is left to the end of the command, where it is no syntax of the
+  command; after (structure) that is left too, and the error is at (structure)*)
+val if_prop =
+  Scan.permissive Parse.propp :|-- (fn (s, []) => Scan.succeed s | _ => Scan.fail) || Parse.prop;
+
+val if_clause = cut Concept_Package.name --| cut (Parse.$$$ ":") -- cut if_prop;
 
 in
 
@@ -460,7 +466,8 @@ fun read_concept ctxt b s : Concept_Type.parent =
   end;
 
 (*what an if clause says: a structure of this type of which this concept holds, the name of the
-  clause being that of the structure; or a proposition, as it is written*)
+  clause being that of the structure, the type as it is written; or a proposition, as it is
+  written*)
 datatype condition = Structure of typ * string | Stated of string;
 
 (*an if clause is read as a type first, and as a proposition where it is none.  The type names
@@ -474,7 +481,7 @@ fun read_if ctxt (a, s) =
       NONE => Stated s
     | SOME T =>
         (case Concept_Package.dest_written thy T of
-          SOME (_, C) => Structure (Proof_Context.cert_typ ctxt T, C)
+          SOME (_, C) => Structure (T, C)
         | NONE =>
             (case abbreviation_of ctxt T of
               SOME (c, _, T') => no_concept_named clause c (Syntax.string_of_typ ctxt T')
@@ -527,7 +534,8 @@ type membership =
   concept, with its structure; params: the structure of the host, then the structures of the
   if clauses in the order written, then the for variables; conditions: those of the named
   clauses, then the if clauses as propositions, each in the order written; named: the names
-  of the named clauses*)
+  of the named clauses.  The context holds the marks of the declaration: every later reading
+  of it is made from this context*)
 type reading =
  {context: Proof.context, binding: binding, host: (string * term) option,
   concept: Concept_Type.parent, params: term list, conditions: (binding * term) list,
@@ -581,7 +589,8 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
 
     (* the parameters *)
 
-    val (for_names, ctxt1) = Proof_Context.add_fixes_cmd for_ lthy;
+    val (for_plain, for_marked) = Proof_Context.take_structure_vars lthy for_;
+    val (for_names, ctxt1) = Proof_Context.add_fixes_cmd for_plain lthy;
     val ifs = map (fn (a, s) => (a, read_if ctxt1 (a, s))) if_;
     val _ =
       Concept_Package.check_assumption_names
@@ -589,10 +598,21 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
           (ifs |> map (fn (a, Structure (_, C)) =>
               (a, [Long_Name.base_name C ^ " " ^ Binding.name_of a])
             | (a, Stated s) => (a, [as_written s]))));
-    val structures = map_filter (fn (a, Structure (T, _)) => SOME (a, T) | _ => NONE) ifs;
+    val structures =
+      map_filter (fn (a, Structure (T, _)) => SOME (a, Proof_Context.cert_typ ctxt1 T) | _ => NONE)
+        ifs;
     val (structure_names, ctxt2) =
       Proof_Context.add_fixes (map (fn (a, T) => (a, SOME T, NoSyn)) structures) ctxt1;
     val Ks = map2 (fn x => fn (_, T) => Free (x, T)) structure_names structures;
+    (*the marks on the parameters, in the order of reading (marks plan 4.1): the structures of
+      the if clauses with (structure), then the for variables with it; each of the concept that
+      its type names as written, as the condition is*)
+    val param_marks =
+      map_filter (fn ((a, s), (_, Structure (T, _))) =>
+          Syntax.structure_mark_of s |> Option.map (fn pos =>
+            Proof_Context.structure_var_mark ctxt2 (Binding.name_of a, (T, pos)))
+        | _ => NONE) (if_ ~~ ifs) @
+      map (Proof_Context.structure_var_mark ctxt2) for_marked;
     val K_of =
       the o AList.lookup (op =) (map (Binding.name_of o #1) structures ~~ Ks) o Binding.name_of;
     val _ =
@@ -612,13 +632,30 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
       ifs |> map (fn (a, Structure (_, C)) =>
           HOLogic.mk_Trueprop (Concept_Package.holds C (K_of a))
         | (_, Stated s) => Syntax.parse_prop ctxt2 s);
+    (*the context in which a value is read alone: with the marks on the parameters and in the
+      if clauses, which every reading of the declaration sees (marks plan 3.5).  Where the if
+      clauses do not read alone, with those on the parameters only: the last reading reports
+      what is wrong*)
+    val value_ctxt =
+      let
+        fun with_marks ts =
+          ctxt2 |> Proof_Context.add_marks (#2 (Syntax.check_terms_marks ctxt2 ts))
+          |> Proof_Context.merge_marks;
+        val marked =
+          filter (Term.exists_Const (fn (c, _) => c = Proof_Context.implicit_structureN))
+            raw_conditions;
+      in
+        (case try with_marks (param_marks @ marked) of
+          SOME ctxt => ctxt
+        | NONE => with_marks param_marks)
+      end;
     val open_types = exists Type_Infer.is_paramT args_D orelse exists (is_none o #2) for_;
     val p_D = (args_D, D);
     (*a value for type inference: the term held to its type, which is that of its own concept
       at type arguments of its own where the term is of the type of a concept, and else a
       parameter of type inference; with that concept and that type*)
     fun value t i =
-      (case own_concept ctxt2 t i of
+      (case own_concept value_ctxt t i of
         (SOME p, i') =>
           let val T = Concept_Type.value_type thy p
           in ((Type.constraint T t, SOME p, T), i') end
@@ -635,11 +672,12 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
         |-> fold_map (fn (path, rhs) => value (Syntax.parse_term ctxt2 rhs) #>> pair path)
       else ([], length args_D);
     val (named_values, _) = fold_map (fn (_, s) => value (Syntax.parse_term ctxt2 s)) named i;
-    (*what must read together: the type arguments of D and the for variables, which take part
-      as terms, the if clauses, and the values*)
+    (*what must read together, in the order of reading (marks plan 4.1): the type arguments of
+      D and the for variables, which take part as terms, the marks on the parameters, the terms
+      of the named clauses, the if clauses, and the values*)
     val base =
-      map Logic.mk_type args_D @ map (fn x => Free (x, dummyT)) for_names @ raw_conditions @
-        map #1 named_values @ map (#1 o #2) clause_values;
+      map Logic.mk_type args_D @ map (fn x => Free (x, dummyT)) for_names @ param_marks @
+        map #1 named_values @ raw_conditions @ map (#1 o #2) clause_values;
     (*What may tell more of the types are links: terms added to the reading, each kept only
       where the declaration still reads with it, in this order.  A link that is dropped leaves
       the fault to the type layer, which reads the clauses again and reports it.
@@ -692,11 +730,12 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
         (case own of
           SOME _ => map (single o single o same_type) (Concept_Type.others_types thy p_D T)
         | NONE => []));
-    val checked = Syntax.check_terms ctxt2 (base @ fold keep by_paths kept2);
+    (*the marks of the declaration, which hold for all of it (marks plan 3.5, 7.1)*)
+    val (checked, marks) = Syntax.check_terms_marks ctxt2 (base @ fold keep by_paths kept2);
     val (args_D', checked1) = chop (length args_D) checked |>> map Logic.dest_type;
     val (for_vars, checked2) = chop (length for_names) checked1;
-    val (if_conditions, checked3) = chop (length ifs) checked2;
-    val named_terms = take (length named) checked3;
+    val (named_terms, checked3) = chop (length named) (drop (length param_marks) checked2);
+    val if_conditions = take (length ifs) checked3;
     (*the condition of a named clause: its term read as a proposition.  A term whose head
       names a concept says that this concept holds of it; any other term stands as it is.
       What is no proposition so gets the type error of Isabelle*)
@@ -708,7 +747,8 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     val conditions = (map #1 named ~~ named_conditions) @ (map #1 ifs ~~ if_conditions);
     val params = the_list (Option.map #2 host) @ Ks @ for_vars;
     val context =
-      ctxt2 |> fold Variable.declare_term (params @ map #2 conditions)
+      ctxt2 |> Proof_Context.add_marks marks |> Proof_Context.merge_marks
+      |> fold Variable.declare_term (params @ map #2 conditions)
       |> fold Variable.declare_typ args_D';
 
     (* the clauses that name a part by super alone, in a family *)
