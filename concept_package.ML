@@ -63,8 +63,6 @@ sig
   val shift_consumes: int -> thm -> thm
   type noted = {concept: string, kind: string, facts: Attrib.fact list}
   structure Noted: HOOKS where type arg = noted and type state = local_theory
-  type defined = {concept: string, binding: binding, mixfix: mixfix, lhs: term}
-  structure Defined: HOOKS where type arg = defined and type state = local_theory
   val auto_extraction: bool Config.T
   val declare: header -> theory -> concept * theory
   datatype place = In_Concept of string | In_Instance of string | Outside
@@ -79,6 +77,8 @@ sig
   type block =
    {whose: whose, path: string list, name: string, fixes: (string * typ) list,
     chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}}
+  type defined = {whose: whose, binding: binding, mixfix: mixfix, lhs: term}
+  structure Defined: HOOKS where type arg = defined and type state = local_theory
   val target: block -> Named_Target.other_target
   val check_constant: string -> binding -> Proof.context -> unit
   val strict_mode: bool Config.T
@@ -1090,8 +1090,8 @@ fun assumption_prop (Concept_Block {prop, ...}) = SOME prop
   shown; fixes: the variables at the bottom of its context, in order; chain: the prefixes that
   resolve a short name after those of the block itself, in a theory; errors: of
   global_interpretation and sublocale in it.  The block of a concept checks the names of its
-  facts and constants against those of the concept and tells of its constants (Defined); the
-  context of an instance does neither*)
+  facts and constants against those of the concept, the context of an instance does not; both
+  tell of their constants (Defined)*)
 type block =
  {whose: whose, path: string list, name: string, fixes: (string * typ) list,
   chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}};
@@ -1335,19 +1335,19 @@ fun declaration block (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl
 
 (* define and abbrev *)
 
-type defined = {concept: string, binding: binding, mixfix: mixfix, lhs: term};
+type defined = {whose: whose, binding: binding, mixfix: mixfix, lhs: term};
 
-(*a constant that a block has defined or abbreviated: the concept, the binding and the mixfix as
-  written, the constant applied to its parameters.  For those that give it a short name in the
-  block and a dot access; without them the constant has its long name only*)
+(*a constant that a block has defined or abbreviated: whose block it is, the binding and the
+  mixfix as written, the constant applied to its parameters.  For those that give it a short
+  name in the block and a dot access; without them the constant has its long name only*)
 structure Defined = Hooks(type arg = defined type state = local_theory);
 
 (*a concealed constant is internal to the package that defined it*)
-fun defined name (b, mx) lhs lthy =
+fun defined ({whose, ...}: block) (b, mx) lhs lthy =
   if Name_Space.is_concealed (Proof_Context.const_space lthy) (#1 (dest_Const (head_of lhs)))
   then lthy
   else
-    Defined.invoke (Context.Proof lthy) {concept = name, binding = b, mixfix = mx, lhs = lhs} lthy;
+    Defined.invoke (Context.Proof lthy) {whose = whose, binding = b, mixfix = mx, lhs = lhs} lthy;
 
 (*a constant under the name of the concept, of the block or an instance declared in the
   concept, with the name of one that the type layer made for it: a field, a view (of its major
@@ -1372,14 +1372,13 @@ fun check_constant name b ctxt =
 fun foundation block (((b, U), mx), (b_def, rhs)) params =
   registered block (fn name => tap (check_constant name b))
   #> Generic_Target.background_foundation (((b, U), NoSyn), (b_def, rhs)) params
-  #-> (fn (lhs, def) => registered block (fn name => defined name (b, mx) lhs) #> pair (lhs, def));
+  #-> (fn (lhs, def) => defined block (b, mx) lhs #> pair (lhs, def));
 
 fun target_abbrev block prmode (b, mx) global_rhs (_, term_params) =
   registered block (fn name => tap (check_constant name b))
   #> Local_Theory.background_theory_result (Sign.add_abbrev (#1 prmode) (b, global_rhs))
   #-> (fn (lhs, _) =>
-    registered block (fn name =>
-      defined name (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params))));
+    defined block (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params)));
 
 
 (* the target *)
