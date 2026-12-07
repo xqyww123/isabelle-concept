@@ -285,8 +285,7 @@ concept_instance at_one: "'a pointed"
 
 ML \<open>
   val thy = \<^theory>;
-  val {sources, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>at_one\<close>);
-  val _ = \<^assert> (exists (is_some o #forward) sources);
+  val _ = \<^assert> (exists (is_some o #forward) (sources thy \<^const_name>\<open>at_one\<close>));
 \<close>
 
 lemma "concept (at_one K) \<Longrightarrow> pointed.monoid (at_one K) = K" by simp
@@ -304,6 +303,12 @@ concept_instance held: holder
 ML \<open>
   val thy = \<^theory>;
   val _ = \<^assert> (const_type thy \<^const_name>\<open>held\<close> = \<^typ>\<open>int holder\<close>);
+  (*an instance in holder by the name of its view part, in the theory of the concept, where the
+    full names would be the same: refused before Isabelle complains of the second constant*)
+  val _ =
+    check
+      (complaint thy ("concept_instance (in holder) part: monoid" ^ fields))
+      "The constant name \"part\" is already bound to the constant holder.part";
 \<close>
 
 

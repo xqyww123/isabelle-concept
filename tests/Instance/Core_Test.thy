@@ -75,10 +75,11 @@ ML \<open>
     let
       val seen = Synchronized.var "seen" ([]: string list);
       (*the output functions are shared by the theories that run at the same time: only this
-        thread's messages*)
+        thread's messages.  Two captures must not overlap in time, as each puts back the
+        functions that it found; they do not, as only theories of one chain of imports capture*)
       val me = Isabelle_Thread.self ();
       fun also old ss =
-        (if Isabelle_Thread.equal (Isabelle_Thread.self (), me)
+        (if Isabelle_Thread.is_self me
          then Synchronized.change seen (fn msgs => msgs @ [shown_text (implode ss)]) else ();
          old ss);
       val warn = ! Private_Output.warning_fn and write = ! Private_Output.writeln_fn;
@@ -87,6 +88,11 @@ ML \<open>
           (Unsynchronized.setmp Private_Output.writeln_fn (also write) f) x;
     in (result, filter (String.isPrefix prefix) (Synchronized.value seen)) end;
   fun destruction_names thy c = map #1 (#destructions (the (Concept_Package.instance_facts thy c)));
+  fun sources thy c = #sources (the (Concept_Type.get_instance thy c));
+  (*the terms of the sources of c at a path*)
+  fun sources_at thy c path =
+    map_filter (fn {path = path', term, ...} => if path' = path then SOME term else NONE)
+      (sources thy c);
 \<close>
 
 
@@ -279,8 +285,7 @@ text \<open>the instance holds only where its host does: the type layer has that
   the source of the instance\<close>
 ML \<open>
   val thy = \<^theory>;
-  val {sources, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.same\<close>);
-  val _ = \<^assert> (exists (is_some o #forward) sources);
+  val _ = \<^assert> (exists (is_some o #forward) (sources thy \<^const_name>\<open>group.same\<close>));
   val _ = \<^assert> (destruction_names thy \<^const_name>\<open>group.same\<close> = ["ambient"]);
 \<close>
 

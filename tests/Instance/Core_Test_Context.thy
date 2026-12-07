@@ -399,6 +399,10 @@ ML \<open>
   val _ = \<^assert> (Thm.eq_thm_prop (made, @{thm group.l_inv[of_concept]}));
   val _ = \<^assert> (not (exists (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of made)));
   val _ = \<^assert> (Thm.hyps_of made = [Thm.prop_of assumed]);
+  (*on the term of the instance, not on that of the host, which is a group too*)
+  val _ =
+    \<^assert>
+      (Thm.eq_thm_prop (made, @{thm group.l_inv[of_concept "group (group.sub \<S> H)"]}));
 \<close>
 end
 
@@ -420,6 +424,39 @@ ML \<open>
   val _ = \<^assert> (exists (fn copy => Thm.eq_thm_prop (copy, th)) held);
   val _ = \<^assert> (Thm.eq_thm_prop (th, @{thm group.l_inv_s[of_concept]}));
   val _ = \<^assert> (null (Thm.hyps_of th));
+\<close>
+end
+
+text \<open>The import gains a rule after the copy is stored, so that a copy made now differs from
+  the stored one: of_concept _ still gives the stored one.\<close>
+
+definition tick :: "'a \<Rightarrow> 'a" where "tick x = x"
+
+lemma (in group) l_inv_t [simp]:
+  "x \<in> monoid.carrier (group.monoid \<S>) \<Longrightarrow>
+    tick (monoid.mult (group.monoid \<S>) (group.inv \<S> x) x) = monoid.one (group.monoid \<S>)"
+  unfolding tick_def by (rule l_inv[of_concept _])
+
+declare tick_def [concept_import_simp]
+
+context zg begin
+ML \<open>
+  val thy = \<^theory>;
+  val site =
+    the (find_first (fn name => Long_Name.base_name name = "zg") (Concept_Import.site_names thy));
+  fun has_tick th = exists_Const (fn (c, _) => c = \<^const_name>\<open>tick\<close>) (Thm.prop_of th);
+  val th = @{thm group.l_inv_t[of_concept _]};
+  val _ =
+    \<^assert>
+      (exists (fn {copy, ...} => Thm.eq_thm_prop (copy, th)) (Concept_Import.copies_at thy site));
+  val _ = \<^assert> (has_tick th);
+\<close>
+end
+
+context group.sub begin
+ML \<open>
+  (*a copy made now: the import has taken tick away*)
+  val _ = \<^assert> (not (has_tick @{thm group.l_inv_t[of_concept _]}));
 \<close>
 end
 

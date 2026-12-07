@@ -13,7 +13,6 @@ concept 'a cmark = "'a comm_group" + cm :: 'a
 
 ML \<open>
   fun members thy a = sort_strings (Concept_Instance.members_of_family thy a);
-  fun sources thy c = #sources (the (Concept_Type.get_instance thy c));
   (*a subgoal is this proposition, or has it as its conclusion or as a premise*)
   fun mentions ctxt s st =
     if Thm.prop_of st aconv Thm.prop_of (Goal.protect 0 Drule.dummy_thm) then all_tac st
@@ -654,8 +653,8 @@ section \<open>The names of instances and families\<close>
 text \<open>An instance that is no member of a family has no name of a concept, in a concept or not,
   whether the concept is related to it or not (the theory of the concept marked).  So the name of
   the view of a major parent or a composite name, which an instance in a concept would take as a
-  constant under the name of the concept, is refused before Concept_Package.check_constant; that
-  check refuses the name of a component of the concept, here the view part of holder.\<close>
+  constant under the name of the concept, is refused before Concept_Package.check_constant, which
+  refuses the name of a component of the concept (Core_Test2, Core_Test_Reasoner).\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -669,8 +668,6 @@ ML \<open>
     "You cannot name an instance as \"marked\"⌂ as it is the name of a concept";
   val _ = check (error_of ("tagged: monoid" ^ fields))
     "You cannot name an instance as \"tagged\"⌂ as it is the name of a concept";
-  val _ = check (error_of ("(in holder) part: monoid" ^ fields))
-    "The constant name \"part\" is already bound to the constant holder.part";
   val _ = check (error_of ("(in marked) free: monoid" ^ fields)) "no error";
   val _ = check (complaint thy "concept_family monoid")
     "You cannot name a family as \"monoid\"⌂ as it is the name of a concept";

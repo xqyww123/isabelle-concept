@@ -37,6 +37,13 @@ concept_instance r2: ring
   apply (tactic \<open>left (8, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r2\<close> [\<^const_name>\<open>ring.mul\<close>], [\<^term>\<open>ring.mul int_r\<close>]));
+\<close>
+
 text \<open>The opposite ring: the additive group, a view, is taken from int_rm; the user proves the
   monoid of the multiplication alone, on a parameter too.\<close>
 
@@ -45,10 +52,28 @@ concept_instance rop: ringm
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>rop\<close> [\<^const_name>\<open>ringm.add\<close>],
+        [\<^term>\<open>ringm.add int_rm\<close>]));
+\<close>
+
 concept_instance rop2: ringm
   where mult = "\<lambda>x y. monoid.mult (ringm.monoid R) y x"  others = R
   if R: "'a ringm"
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  oops
+
+text \<open>The equation of the view and its source has no condition: without the condition on R, the
+  user is left with the goal comm_group (ringm.add R), not the eight axioms of the additive
+  group.\<close>
+
+concept_instance rop3: ringm
+  where mult = "\<lambda>x y. monoid.mult (ringm.monoid R) y x"  others = R
+  for R :: "'a ringm"
+  apply (tactic \<open>left (6, 1) \<^context>\<close>)
   oops
 
 text \<open>A field of its own changed: the source of the major chain is the group node, and the
@@ -60,6 +85,17 @@ concept_instance r6: pring
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r6\<close> [\<^const_name>\<open>pring.comm_group\<close>],
+        [\<^term>\<open>pring.comm_group int_pr\<close>]));
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r6\<close> [\<^const_name>\<open>pring.mul\<close>], [\<^term>\<open>pring.mul int_pr\<close>]));
+\<close>
+
 lemma "pring.mul r6 = pring.mul int_pr" by simp
 
 concept_instance r7: pring
@@ -68,6 +104,13 @@ concept_instance r7: pring
   for p :: 'a
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r7\<close> [\<^const_name>\<open>pring.mul\<close>], [\<^term>\<open>pring.mul (R :: 'a pring)\<close>]));
+\<close>
 
 text \<open>The whole structure from a parameter of which only the two views are known: the source
   of the whole does not cover the view, which is taken from R.\<close>
@@ -78,6 +121,14 @@ concept_instance r5: ring = R
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (length (sources_at thy \<^const_name>\<open>r5\<close> []) = 1);
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r5\<close> [\<^const_name>\<open>ring.mul\<close>], [\<^term>\<open>ring.mul (R :: 'a ring)\<close>]));
+\<close>
+
 text \<open>Beside a source of the major chain given by super.\<close>
 
 concept_instance r11: ring
@@ -85,15 +136,88 @@ concept_instance r11: ring
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r11\<close> [\<^const_name>\<open>ring.comm_group\<close>],
+        [\<^term>\<open>ring.comm_group int_r\<close>]));
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r11\<close> [\<^const_name>\<open>ring.mul\<close>], [\<^term>\<open>ring.mul int_r\<close>]));
+\<close>
+
+text \<open>Beside a source of the major chain given by the member of a family that the instance
+  continues.\<close>
+
+concept_family fr
+
+concept_instance fr: group = "ring.comm_group int_r"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance fr: comm_group
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+concept_instance fr: ring
+  where others = int_r
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>fr.ring\<close> [\<^const_name>\<open>ring.comm_group\<close>],
+        [\<^term>\<open>fr.group\<close>]));
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>fr.ring\<close> [\<^const_name>\<open>ring.mul\<close>],
+        [\<^term>\<open>ring.mul int_r\<close>]));
+\<close>
+
 
 section \<open>Not recognised\<close>
 
-text \<open>The view given whole by a clause: its source is that term.\<close>
+text \<open>The view given whole by a clause: its source is that term, once.\<close>
 
 concept_instance r3: ring
   where mult = "\<lambda>x y. y + x"  mul = "ring.mul int_r"  others = int_r
   apply (tactic \<open>left (8, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>r3\<close> [\<^const_name>\<open>ring.mul\<close>], [\<^term>\<open>ring.mul int_r\<close>]));
+\<close>
+
+text \<open>A view of the major parent, covered by the source of that parent: it has no source of its
+  own.\<close>
+
+concept 'a pring2 = "'a ring" + pt :: 'a
+
+concept_instance int_p2: pring2
+  where super = int_r  pt = "0"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance p2: pring2
+  where pt = "1"  others = int_p2
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>p2\<close> [\<^const_name>\<open>pring2.ring\<close>], [\<^term>\<open>pring2.ring int_p2\<close>]));
+  val _ =
+    \<^assert>
+      (null (sources_at thy \<^const_name>\<open>p2\<close> [\<^const_name>\<open>pring2.ring\<close>, \<^const_name>\<open>ring.mul\<close>]));
+\<close>
 
 text \<open>A leaf of the view changed.\<close>
 
@@ -101,6 +225,8 @@ concept_instance r4: ring
   where mul.mult = "\<lambda>x y. y * x"  others = int_r
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
+
+ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>r4\<close> [\<^const_name>\<open>ring.mul\<close>]))\<close>
 
 text \<open>Every leaf of the view written, the shared carrier too: others gave none of them, so the
   user proves the monoid of the view.\<close>
@@ -114,6 +240,8 @@ concept_instance r7w: pring
   using R monoid.closed[of "pring.mul R"] monoid.assoc[of "pring.mul R"]
     monoid.unit[of "pring.mul R"]
   by auto
+
+ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>r7w\<close> [\<^const_name>\<open>pring.mul\<close>]))\<close>
 
 text \<open>The carrier that the view shares comes from G by super, not from int_r: not every leaf
   of the view agrees with ring.mul int_r.\<close>
@@ -139,5 +267,7 @@ concept_instance u2: uring
   where mult = "\<lambda>x y. y + x"  others = int_u
   apply (tactic \<open>left (13, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
+
+ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>u2\<close> [\<^const_name>\<open>uring.mul\<close>]))\<close>
 
 end

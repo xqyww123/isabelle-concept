@@ -161,10 +161,10 @@ end
 
 ML \<open>
   val thy = \<^theory>;
-  val {premises, sources, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.at_sub\<close>);
+  val {premises, ...} = the (Concept_Type.get_instance thy \<^const_name>\<open>group.at_sub\<close>);
   val _ = \<^assert> (length premises = 1);
   val _ = \<^assert> (destruction_names thy \<^const_name>\<open>group.at_sub\<close> = ["ambient", "s"]);
-  val _ = \<^assert> (exists (is_some o #forward) sources);
+  val _ = \<^assert> (exists (is_some o #forward) (sources thy \<^const_name>\<open>group.at_sub\<close>));
 \<close>
 
 text \<open>The user writes the predicate of the host as a condition: the table has that condition
