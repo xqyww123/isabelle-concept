@@ -91,6 +91,12 @@ sig
   val entry_sources: theory -> term ->
     {rules: term list, given: bool, completions_of: term list} option  (*for tests*)
   val sources_agree: theory -> bool  (*for tests*)
+  val stored_work: theory ->
+    {pieces:
+      {kind: int, key: term, names: term list, size: int, held: (int * (string * int)) list} list,
+     begun: (int * term) list}  (*for tests*)
+  val taken_pieces: Proof.context -> (int * term) list  (*for tests*)
+  val theory_propositions: theory -> term list  (*for tests*)
   val masked_theorem_counts: Proof.context -> int list  (*for tests*)
   val premise_registrations: Proof.context -> (term * string) list  (*for tests*)
   val auto_extraction: bool Config.T
@@ -115,6 +121,9 @@ sig
   (*the first argument holds the premises of the theorem as true in the context where the
     selector Simpset rewrites its conclusion*)
   val of_thm: (thm list -> Proof.context -> Proof.context) -> Proof.context -> thm -> fact option
+  (*a theorem whose premises and conclusion are in their forms already, as a piece of work that
+    a theory keeps has it*)
+  val formed: Proof.context -> thm -> fact
   val thm_of: fact -> thm
   val conclusion: fact -> form
   val base_fact: Proof.context -> fact -> fact
@@ -549,6 +558,155 @@ fun left_side ({equation, ...}: rewrite) =
 (*the constant at the head of the left side; no constant has the empty name*)
 fun left_head rewrite = (case Term.head_of (left_side rewrite) of Const (c, _) => c | _ => "");
 
+
+(* the work that the limit has stopped *)
+
+(*What an activation result needs beyond the list that gave it (4A.3).  changed: the selector
+  Simpset has changed the head of its structure; apart: into an instance, whose term is to be
+  taken apart; supplements: the new entries that strengthening gave it in another concept, each
+  with a list still to activate*)
+type 'fact further = {fact: 'fact, changed: bool, apart: bool, supplements: 'fact list};
+
+(*A step that the limit has refused a node (4A.5).  In a context its concept facts are in their
+  forms and it has its chain (stopped_step); kept in a theory it has theorems without context
+  and no chain (kept_step)*)
+datatype ('fact, 'chain) step =
+  Apply_Rules of thm * (int * (string * int)) list * 'chain
+    (*to a relation fact; the keys of the rules that the detection has withheld there, and the
+      chain of steps by extraction rules that led to the node: the continuation leaves those
+      rules out and goes on with the chain*)
+| Take_Apart of 'fact    (*a concept fact of the first stage*)
+| Further_Work of 'fact further;   (*of an activation result in the table*)
+
+(*the kind of a step*)
+fun step_kind (Apply_Rules _) = 0
+  | step_kind (Take_Apart _) = 1
+  | step_kind (Further_Work _) = 2;
+
+(*the theorem that a step is applied to, of a fact by thm_of*)
+fun step_thm _ (Apply_Rules (th, _, _)) = th
+  | step_thm thm_of (Take_Apart fact) = thm_of fact
+  | step_thm thm_of (Further_Work {fact, ...}) = thm_of fact;
+
+(*a step with its theorem of rules, its facts and its chain mapped; the chain with the theorem
+  mapped*)
+fun map_step on_thm _ on_chain (Apply_Rules (th, held, chain)) =
+      let val th' = on_thm th in Apply_Rules (th', held, on_chain th' chain) end
+  | map_step _ on_fact _ (Take_Apart fact) = Take_Apart (on_fact fact)
+  | map_step _ on_fact _ (Further_Work {fact, changed, apart, supplements}) =
+      Further_Work
+       {fact = on_fact fact, changed = changed, apart = apart,
+        supplements = map on_fact supplements};
+
+(*A piece of work that the limit refused a declaration of a theory, as the theory keeps it: its
+  step; size, by which the work is bounded (as stopped has it); names: entries of the theory, under
+  which it is named.  Its identity: the kind of its step and the key of its node, the proposition
+  that the step is applied to with canonical variables.  The theory has one piece of an identity,
+  whichever declarations left it*)
+type kept_step = (thm, unit) step;
+type kept_piece = {step: kept_step, size: int, names: Termset.T};
+
+structure Piece_Ids =
+  Table(type key = int * term val ord = prod_ord int_ord Term_Ord.fast_term_ord);
+
+fun kept_id (step: kept_step) = (step_kind step, canonical (Thm.prop_of (step_thm I step)));
+
+(*the step a does at least what the step b of the same identity does: it withholds no rule that
+  b applies, takes the instance term apart where b does, and makes the supplementary
+  activations of b*)
+fun covers (a: kept_step, b: kept_step) =
+  (case (a, b) of
+    (Apply_Rules (_, held, ()), Apply_Rules (_, held', ())) => subset (op =) (held, held')
+  | (Take_Apart _, Take_Apart _) => true
+  | (Further_Work w, Further_Work w') =>
+      (#apart w orelse not (#apart w')) andalso
+      subset (op aconv) (apply2 (map (canonical o Thm.prop_of) o #supplements) (w', w))
+  | _ => false);
+
+(*the piece a does at least what the piece b of the same identity does: its step does (covers),
+  within a size bound no smaller, and it is named under every name of b*)
+fun does_at_least (a: kept_piece, b: kept_piece) =
+  covers (#step a, #step b) andalso #size b <= #size a andalso Termset.subset (#names b, #names a);
+
+(*Two bodies of one piece joined: the step that does what each of them does, the larger size, the
+  names of both.  Their theorems state one proposition up to the names of its variables; the
+  lesser stays.  Where the first does at least what the second does, it stays as it is (SAME)*)
+fun join_kept (a: kept_piece, b: kept_piece) : kept_piece =
+  if does_at_least (a, b) then raise Piece_Ids.SAME
+  else
+    let
+      fun lesser (th, th') = if Thm.thm_ord (th, th') = GREATER then th' else th;
+      val step =
+        (case (#step a, #step b) of
+          (Apply_Rules (th, held, ()), Apply_Rules (th', held', ())) =>
+            Apply_Rules (lesser (th, th'), inter (op =) held' held, ())
+        | (Take_Apart th, Take_Apart th') => Take_Apart (lesser (th, th'))
+        | (Further_Work w, Further_Work w') =>
+            Further_Work
+             {fact = lesser (#fact w, #fact w'), changed = #changed w orelse #changed w',
+              apart = #apart w orelse #apart w',
+              supplements =
+                sort_distinct (Term_Ord.fast_term_ord o apply2 (canonical o Thm.prop_of))
+                  (#supplements w @ #supplements w')}
+        | (step, _) => step);
+    in
+      {step = step, size = Int.max (#size a, #size b), names = Termset.merge (#names a, #names b)}
+    end;
+
+(*The work that the limit has stopped at the declarations of a theory.  pieces: by identity;
+  named: under each entry, the pieces named under it, exactly those that have it among their
+  names; begun: for a piece whose work is in the theory, the body that was begun, which does at
+  least what the piece does.  Nothing takes such a piece in again; one whose body has grown since
+  it was begun is begun no more*)
+type kept_work =
+ {pieces: kept_piece Piece_Ids.table, named: Piece_Ids.set Termtab.table,
+  begun: kept_piece Piece_Ids.table};
+
+val no_work: kept_work =
+  {pieces = Piece_Ids.empty, named = Termtab.empty, begun = Piece_Ids.empty};
+
+(*the begun body of an identity, kept only where it does at least what the piece does*)
+fun begun_at pieces id begun =
+  (case (Piece_Ids.lookup begun id, Piece_Ids.lookup pieces id) of
+    (SOME body, SOME piece) =>
+      if does_at_least (body, piece) then begun else Piece_Ids.delete id begun
+  | _ => begun);
+
+(*a piece of an identity joined into the work, and named under its names*)
+fun keep_piece (id, piece: kept_piece) ({pieces, named, begun}: kept_work) : kept_work =
+  let val pieces' = Piece_Ids.join (K join_kept) (pieces, Piece_Ids.make [(id, piece)]) in
+    {pieces = pieces',
+     named =
+       Termset.fold (fn name =>
+           Termtab.map_default (name, Piece_Ids.empty) (Piece_Ids.insert_set id))
+         (#names piece) named,
+     begun = begun_at pieces' id begun}
+  end;
+
+(*a piece begun with this body*)
+fun begin_piece (id, body: kept_piece) ({pieces, named, begun}: kept_work) : kept_work =
+  {pieces = pieces, named = named,
+   begun = begun_at pieces id (Piece_Ids.join (K join_kept) (begun, Piece_Ids.make [(id, body)]))};
+
+(*the work of two theories joined: the pieces of both, and the bodies that either has begun,
+  joined, where they do at least what the joined pieces do*)
+fun join_work (a: kept_work, b: kept_work) : kept_work =
+  let
+    fun join_ids (ids, ids') =
+      let val ids'' = Piece_Ids.merge (K true) (ids, ids')
+      in if pointer_eq (ids'', ids) then raise Termtab.SAME else ids'' end;
+    val pieces = Piece_Ids.join (K join_kept) (#pieces a, #pieces b);
+    val begun = Piece_Ids.join (K join_kept) (#begun a, #begun b);
+  in
+    {pieces = pieces, named = Termtab.join (K join_ids) (#named a, #named b),
+     begun = Piece_Ids.fold (fn (id, _) => begun_at pieces id) begun begun}
+  end;
+
+(*What the traversals of a writing leave of the work that the limit has stopped: pieces, each
+  with the names that it is to have, and the pieces begun, each with the body that was begun*)
+type work_delta =
+ {pieces: (Piece_Ids.key * kept_piece) list, begun: (Piece_Ids.key * kept_piece) list};
+
 local
 
 (*the two parts of the table: nothing outside this block writes them.  The part of the theory
@@ -560,13 +718,16 @@ local
   sources of an entry are those of both parents, and an equation stays completed only where
   every parent has completed against it; the step at the beginning of a theory makes up for
   the others.  All are one value: a parent that holds entries then holds these too, so the
-  merge sees where it has not completed against an equation of another parent*)
+  merge sees where it has not completed against an equation of another parent.  work: what
+  the limit has stopped at declarations, named under entries of this part; a merge joins the
+  work of both parents*)
 structure Static = Theory_Data
 (
   type T =
    {entries: (stored * sources) Termtab.table Symtab.table,
-    recorded: rewrite Termtab.table Symtab.table, completed: Termtab.set};
-  val empty: T = {entries = Symtab.empty, recorded = Symtab.empty, completed = Termtab.empty};
+    recorded: rewrite Termtab.table Symtab.table, completed: Termtab.set, work: kept_work};
+  val empty: T =
+    {entries = Symtab.empty, recorded = Symtab.empty, completed = Termtab.empty, work = no_work};
   (*an entry that both parents have from one ancestor, unchanged, is one object*)
   fun merge_entry (e, e') =
     if pointer_eq (e, e') then raise Termtab.SAME else join_with_sources (e, e');
@@ -575,7 +736,8 @@ structure Static = Theory_Data
      recorded = Symtab.join (K (Termtab.merge (K true))) (#recorded a, #recorded b),
      completed =
        Termtab.fold (fn (eq, ()) => not (Termtab.defined (#completed b) eq) ? Termtab.delete eq)
-         (#completed a) (#completed a)};
+         (#completed a) (#completed a),
+     work = join_work (#work a, #work b)};
 );
 
 (*the entries of a theory, each with its sources*)
@@ -618,6 +780,40 @@ fun insert_by join (key, prop) e tab =
 
 val insert = insert_by join_entries;
 
+(*What the traversals of a writing left, joined into the work where the entries of the writing
+  are in: a piece is named under entries of the part alone, and one without such a name is not
+  kept*)
+fun add_delta thy entries (delta: work_delta) work =
+  let
+    fun is_entry prop =
+      (case dest_fact thy (Logic.strip_imp_concl prop) of
+        SOME (_, _, t) => Termtab.defined (entries_of entries (key_of t)) prop
+      | NONE => false);
+    fun add (id, {step, size, names}: kept_piece) =
+      let val names' = Termset.restrict is_entry names in
+        if Termset.is_empty names' then I
+        else keep_piece (id, {step = step, size = size, names = names'})
+      end;
+  in work |> fold add (#pieces delta) |> fold begin_piece (#begun delta) end;
+
+(*entries that leave the part leave the names of the pieces; a piece left without a name
+  leaves the work*)
+fun forget_names props (work: kept_work) : kept_work =
+  fold (fn prop => fn (work' as {pieces, named, begun}: kept_work) =>
+    (case Termtab.lookup named prop of
+      NONE => work'
+    | SOME ids =>
+        {pieces =
+           Piece_Ids.fold (fn (id, ()) => fn pieces' =>
+             (case Piece_Ids.lookup pieces' id of
+               SOME {step, size, names} =>
+                 let val names' = Termset.remove prop names in
+                   if Termset.is_empty names' then Piece_Ids.delete id pieces'
+                   else Piece_Ids.update (id, {step = step, size = size, names = names'}) pieces'
+                 end
+             | NONE => pieces')) ids pieces,
+         named = Termtab.delete prop named, begun = begun})) props work;
+
 in
 
 (*the rows of registrations under one source; equations: the note of each entry, those of the
@@ -633,14 +829,19 @@ fun put_rows (rows: row list) = fold (fn (place, (_, s)) => insert place s) rows
 (*The only writer of the part of the theory that adds.  made gets the theory before anything
   of this registration is in it; what it gives goes in at once, so no entry of a registration
   can hide the activation of another.  Each row goes in as the entry of its one source, joined
-  with the entry that is there and its sources*)
-fun write_theory (made: theory -> row list) thy =
-  let val rows = made thy in
-    thy |> Static.map (fn {entries, recorded, completed} =>
-      {entries =
-         fold (fn (place, (source, s)) => insert_by join_with_sources place (s, One source))
-           rows entries,
-       recorded = recorded, completed = completed})
+  with the entry that is there and its sources; then what the traversals of the writing left of
+  the work that the limit stopped goes into the work*)
+fun write_theory (made: theory -> row list * work_delta list) thy =
+  let val (rows, deltas) = made thy in
+    thy |> Static.map (fn {entries, recorded, completed, work} =>
+      let
+        val entries' =
+          fold (fn (place, (source, s)) => insert_by join_with_sources place (s, One source))
+            rows entries;
+      in
+        {entries = entries', recorded = recorded, completed = completed,
+         work = fold (add_delta thy entries') deltas work}
+      end)
   end;
 
 (*the entry that the theory has at this key of this proposition*)
@@ -660,10 +861,11 @@ fun table_entries tab =
   rows that sources which stay put at the candidates: the declaration of another rule, what was
   given, the completion of an entry that is no candidate.  These are to be registered again
   (delete_rule).  by_user: whether a user declared the rule.  None where no entry has the rule
-  among its sources.  A merge with a theory that still has the rule brings it back*)
+  among its sources.  A merge with a theory that still has the rule brings it back.  A candidate
+  that no source which stays puts leaves the names of the work*)
 fun unregister_theory rule thy =
   let
-    val {entries, recorded, completed} = Static.get thy;
+    val {entries, recorded, completed, work} = Static.get thy;
     fun deleted (Rule p) = p aconv rule
       | deleted _ = false;
     (*the entries that the rule put, each with what the rule put there*)
@@ -698,12 +900,16 @@ fun unregister_theory rule thy =
             (case Termtab.lookup (entries_of entries key) prop of
               SOME e => append (map (pair place) (filter (stays o #1) (source_rows e)))
             | NONE => I)) candidates [];
+        val staying = Termtab.make_set (map (#2 o #1) put_back);
+        val leaving =
+          Termtab.fold (fn (prop, _) => not (Termtab.defined staying prop) ? cons prop)
+            candidates [];
         fun delete (_, (key, prop)) = Symtab.map_entry key (Termtab.delete_safe prop);
       in
         SOME ({put_back = put_back, by_user = by_user},
           Static.put
            {entries = Termtab.fold delete candidates entries, recorded = recorded,
-            completed = completed} thy)
+            completed = completed, work = forget_names leaving work} thy)
       end
   end;
 
@@ -738,6 +944,9 @@ fun sources_agree thy =
 (*the entries of a theory, each with its key and its proposition*)
 fun theory_entries thy = map (apsnd #1) (table_entries (theory_part thy));
 
+(*for tests: the propositions of the entries of a theory*)
+fun theory_propositions thy = map (#2 o #1) (theory_entries thy);
+
 (*the recorded equations whose left sides have the constant c at their heads, each with its
   proposition*)
 fun rewrites_at thy c =
@@ -753,20 +962,36 @@ fun pending_rewrites thy =
   end;
 
 fun record_rewrite ({equation, conditioned}: rewrite) =
-  Static.map (fn {entries, recorded, completed} =>
+  Static.map (fn {entries, recorded, completed, work} =>
     let val rewrite = {equation = Thm.trim_context equation, conditioned = conditioned} in
       {entries = entries,
        recorded =
          Symtab.map_default (left_head rewrite, Termtab.empty)
            (Termtab.update (rewrite_prop rewrite, rewrite)) recorded,
-       completed = completed}
+       completed = completed, work = work}
     end);
 
 (*every entry is now completed against these equations*)
 fun completed_against eqs =
-  Static.map (fn {entries, recorded, completed} =>
+  Static.map (fn {entries, recorded, completed, work} =>
     {entries = entries, recorded = recorded,
-     completed = fold Termtab.insert_set eqs completed});
+     completed = fold Termtab.insert_set eqs completed, work = work});
+
+(*the work that the limit has stopped at declarations of the theory*)
+val theory_work = #work o Static.get;
+
+(*for tests: the pieces of the work, each by its identity with its names, its size and the rules
+  that it withholds; the pieces begun*)
+fun stored_work thy =
+  let val {pieces, begun, ...} = theory_work thy in
+    {pieces =
+       Piece_Ids.fold_rev (fn ((kind, key), {step, size, names}) =>
+           cons
+            {kind = kind, key = key, names = Termset.dest names, size = size,
+             held = (case step of Apply_Rules (_, held, ()) => held | _ => [])})
+         pieces [],
+     begun = Piece_Ids.keys begun}
+  end;
 
 (*A fact without premises is filed: the row of its form, then, where written is given and is
   another proposition, the row of the fact as it came in.  So a fact as it came in is newer
@@ -2224,47 +2449,50 @@ datatype fate = Passed | Formed | By_Gate;
 
 (* what a context keeps beside its entries *)
 
-(*What an activation result needs beyond the list that gave it (4A.3).  changed: the selector
-  Simpset has changed the head of its structure; apart: into an instance, whose term is to be
-  taken apart; supplements: the new entries that strengthening gave it in another concept, each
-  with a list still to activate*)
-type further = {fact: Form.fact, changed: bool, apart: bool, supplements: Form.fact list};
-
 (*A piece of work that the limit has stopped (4A.5): a node with the step that the limit
   refused it.  key: that of the node.  size: that of the fact that first recorded the work,
   kept through continuations, by which the work is as large as that fact allows, whoever
   continues it.  recorder: the key of the fact that came in for the traversal which recorded
-  the piece.  names: the entries under which the piece is named; a node that meets one of them
+  the piece; or a declaration of the theory, which left the piece that the context has taken
+  in.  names: the entries under which the piece is named; a node that meets one of them
   continues the piece.  Only a call without a mask leaves pieces*)
-datatype stopped_step =
-  Apply_Rules of thm * (int * (string * int)) list * Loop.chain
-    (*to a relation fact; the keys of the rules that the detection has withheld there, and the
-      chain of steps by extraction rules that led to the node: the continuation leaves those
-      rules out and goes on with the chain*)
-| Take_Apart of Form.fact    (*a concept fact of the first stage*)
-| Further_Work of further;   (*of an activation result in the table*)
+type stopped_step = (Form.fact, Loop.chain) step;
+
+datatype recorder = By_Fact of term | By_Declaration;
+
+fun eq_recorder (By_Fact t, By_Fact t') = t aconv t'
+  | eq_recorder (By_Declaration, By_Declaration) = true
+  | eq_recorder _ = false;
 
 type stopped =
- {key: term, step: stopped_step, size: int, recorder: term, names: Termset.T};
-
-(*the theorem that a step is applied to*)
-fun step_thm (Apply_Rules (th, _, _)) = th
-  | step_thm (Take_Apart fact) = Form.thm_of fact
-  | step_thm (Further_Work {fact, ...}) = Form.thm_of fact;
-
-(*the kind of a step*)
-fun step_kind (Apply_Rules _) = 0
-  | step_kind (Take_Apart _) = 1
-  | step_kind (Further_Work _) = 2;
+ {key: term, step: stopped_step, size: int, recorder: recorder, names: Termset.T};
 
 (*one piece: the same step on the same proposition, the same recorder*)
 fun same_stopped (piece: stopped, piece': stopped) =
   step_kind (#step piece) = step_kind (#step piece') andalso
-  #key piece aconv #key piece' andalso #recorder piece aconv #recorder piece';
+  #key piece aconv #key piece' andalso eq_recorder (#recorder piece, #recorder piece');
+
+(*the identity of a piece, as the theory keeps pieces*)
+fun piece_id ({step, key, ...}: stopped) = (step_kind step, key);
+
+val eq_id = eq_pair (op =) (op aconv);
+
+(*a piece that a declaration of the theory left*)
+fun of_theory ({recorder, ...}: stopped) = eq_recorder (recorder, By_Declaration);
 
 fun add_names names ({key, step, size, recorder, names = names'}: stopped) : stopped =
   {key = key, step = step, size = size, recorder = recorder,
    names = Termset.merge (names', names)};
+
+(*a step in the shape that the theory keeps, with the theorems that it has: for covers*)
+fun kept_shape (step: stopped_step) : kept_step = map_step I Form.thm_of (K (K ())) step;
+
+(*a step that the theory keeps as a context has it: its theorems transferred to thy, its facts in
+  the forms that they were kept in.  The theory keeps no chain of the loop detection: a kept step
+  of rules starts a new chain*)
+fun context_step thy ctxt (step: kept_step) : stopped_step =
+  map_step (Thm.transfer thy) (Form.formed ctxt o Thm.transfer thy)
+    (fn th => K (Loop.start (Thm.prop_of th))) step;
 
 (*The propositions that have gone through the first stage in a context (4A.4), by their keys:
   that of a concept fact, any other proposition in beta-eta normal form with canonical
@@ -2275,17 +2503,39 @@ fun add_names names ({key, step, size, recorder, names = names'}: stopped) : sto
 datatype status =
   Not_Capped
 | Capped of
-   {limit: int, entries: table, seen: status masked Termtab.table, stopped: stopped list};
+   {limit: int, entries: table, seen: status masked Termtab.table, stopped: stopped list,
+    taken_in: Piece_Ids.set};
 
-(*stopped: in the order in which the pieces were recorded*)
+(*stopped: in the order in which the pieces were recorded.  taken_in: the pieces of the theory
+  that have come into the context, each once: taken in where a node met an entry under which the
+  piece is named, or begun where the step of a node was its step.  One that the context has
+  taken in and no longer keeps is begun*)
 structure Destruction = Proof_Data
 (
-  type T = {seen: status masked Termtab.table, stopped: stopped list};
-  fun init _ = {seen = Termtab.empty, stopped = []};
+  type T = {seen: status masked Termtab.table, stopped: stopped list, taken_in: Piece_Ids.set};
+  fun init _ = {seen = Termtab.empty, stopped = [], taken_in = Piece_Ids.empty};
 );
 
-fun map_seen f = Destruction.map (fn {seen, stopped} => {seen = f seen, stopped = stopped});
-fun map_stopped f = Destruction.map (fn {seen, stopped} => {seen = seen, stopped = f stopped});
+fun map_seen f =
+  Destruction.map (fn {seen, stopped, taken_in} =>
+    {seen = f seen, stopped = stopped, taken_in = taken_in});
+fun map_stopped f =
+  Destruction.map (fn {seen, stopped, taken_in} =>
+    {seen = seen, stopped = f stopped, taken_in = taken_in});
+fun map_taken_in f =
+  Destruction.map (fn {seen, stopped, taken_in} =>
+    {seen = seen, stopped = stopped, taken_in = f taken_in});
+
+(*the work of a context, which an internal call starts without and gives back: the pieces that it
+  keeps, and the pieces of the theory that it has taken in*)
+fun stopped_work ctxt =
+  let val {stopped, taken_in, ...} = Destruction.get ctxt in (stopped, taken_in) end;
+fun put_stopped_work (stopped, taken_in) =
+  Destruction.map (fn {seen, ...} => {seen = seen, stopped = stopped, taken_in = taken_in});
+val no_stopped_work = ([]: stopped list, Piece_Ids.empty);
+
+(*for tests: the pieces of the theory that the context has taken in*)
+fun taken_pieces ctxt = Piece_Ids.keys (#taken_in (Destruction.get ctxt));
 
 (*what the set says of a key to a call with this mask*)
 fun noted ctxt mask seen key = Option.mapPartial (serving ctxt mask) (Termtab.lookup seen key);
@@ -2313,7 +2563,7 @@ fun merge_note (key, note) seen =
 (*for tests: the keys of the facts that are capped, each with its limit; the stopped work,
   each piece by the key of its proposition with the entries under which it is named*)
 fun destruction_state ctxt =
-  let val {seen, stopped} = Destruction.get ctxt in
+  let val {seen, stopped, ...} = Destruction.get ctxt in
     {capped =
        Termtab.fold (fn (key, note) =>
          (case usable ctxt note of SOME (Capped {limit, ...}) => cons (key, limit) | _ => I)) seen [],
@@ -2530,11 +2780,17 @@ fun size_of th = Term.size_of_term (Thm.prop_of th);
   activation result whose head the simplification has changed; one whose head it has left*)
 datatype class = First | Changed | Unchanged;
 
-fun class_of ({changed, ...}: further) = if changed then Changed else Unchanged;
+fun class_of ({changed, ...}: 'fact further) = if changed then Changed else Unchanged;
+
+(*the class under which a step marks its proposition as taken apart*)
+fun step_class (Further_Work work) = class_of work
+  | step_class _ = First;
 
 type node =
  {id: int,
-  parent: int option,    (*the node of the step that gave it: a rule or an instance*)
+  parent: int option,
+    (*the node above it, which a refusal below it caps too (above): the node whose rule or
+      instance gave it, the fact of which it is a part, or the node whose step it goes on from*)
   thm: thm, leaf: leaf, key: term,
   chain: term list,      (*the entries of the concept facts on its chain, across activations*)
   inherited: Termset.T,  (*the names of the piece to whose continuation it belongs*)
@@ -2546,7 +2802,7 @@ type node =
 (*what waits for the end of a round*)
 datatype scheduled =
   (*an activation result that needs more than its list*)
-  Result of {node: node, work: further}
+  Result of {node: node, work: Form.fact further}
   (*a node has met an entry: the pieces named under the entry are to be continued*)
 | Continue of {pieces: stopped list, at: node, entry: term};
 
@@ -2559,12 +2815,15 @@ datatype scheduled =
   lists that it uses is put, and strengthening replaces nothing.  record_met: the traversal is
   at the level of a theory (at_theory_level); an entry that it reaches is recorded as put also
   where the table has it already, so that the theory knows all that the fact gives (the sources
-  of an entry, 2.3 of the entry plan); inside a proof such an entry is left out.  It gives the
-  new context, the entries put, what rules and instances have given of the fact, whether the
-  limit has left work below the fact (4A.4), and the loops that were stopped*)
-fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, record_met} root ctxt0 =
+  of an entry, 2.3 of the entry plan); inside a proof such an entry is left out.  stored: the
+  traversal comes to the work that the limit has stopped at declarations of the theory.  It
+  gives the new context, the entries put, what rules and instances have given of the fact,
+  whether the limit has left work below the fact (4A.4), and the loops that were stopped*)
+fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, record_met, stored}
+    root ctxt0 =
   let
     val thy = Proof_Context.theory_of ctxt0;
+    val kept = if stored then theory_work thy else no_work;
     fun on_own_variable fact =
       (case Term.head_of (Form.structure_term (Form.conclusion fact)) of
         Free (x, _) => member (op =) own_variables x
@@ -2597,14 +2856,17 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           (Unsynchronized.change to_form_by_entry (Termtab.delete prop); to_form := ! to_form - n)
       | NONE => ());
     fun full () = ! count + ! to_form >= limit;
-    (*by table of propositions taken apart, the size of its fact: that of the root, or the size
-      of the piece that the table continues*)
+    (*by table of propositions taken apart, the size of its fact: that of the root, or, for a
+      table of its own (new_table), the size it was made with: in a piece's continuation the
+      piece's size; where a node's step is that continuation, the larger of the node's size and
+      the piece's*)
     val fact_sizes = Unsynchronized.ref (Inttab.make [(0, size_of root)]);
     fun fact_size ({table, ...}: node) = the (Inttab.lookup (! fact_sizes) table);
     (*a step may begin: the count, with the items of the lists of new entries that the fast step
       does not pass over (to_form), is below the limit, and the theorem that the step is applied
       to is not more than the limit larger than its fact, whose size is given*)
-    fun may_begin size step = not (full ()) andalso size_of (step_thm step) <= size + limit;
+    fun may_begin size step =
+      not (full ()) andalso size_of (step_thm Form.thm_of step) <= size + limit;
 
     (*what the records of an activation start from: a term, which is its form, and whether what
       the selector Simpset makes of it may depend on the context*)
@@ -2676,6 +2938,11 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       end;
 
     val ids = Unsynchronized.ref 0;    (*of nodes and of tables*)
+
+    (*a table of its own, with the size given*)
+    fun new_table size =
+      let val table = Unsynchronized.inc ids
+      in Unsynchronized.change fact_sizes (Inttab.update (table, size)); table end;
 
     (*by table: the propositions taken apart with the node that took each, and the concept
       facts that have appeared, of which only a first appearance counts (4A.3)*)
@@ -2766,12 +3033,93 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
     fun refuse nd step = Unsynchronized.change refusals (cons (nd, step));
 
 
+    (* the work that the limit has stopped at declarations of the theory *)
+
+    (*The pieces that the theory keeps under an entry that a node meets, that no declaration
+      has begun and that the context has not taken in: they come into the work of the context,
+      each as a context keeps a piece, and are continued as its own pieces are*)
+    fun take_in_kept entry =
+      (case Termtab.lookup (#named kept) entry of
+        NONE => ()
+      | SOME ids =>
+          let
+            val taken_in = #taken_in (Destruction.get (! context));
+            val coming =
+              Piece_Ids.fold_rev (fn (id, ()) =>
+                  if Piece_Ids.defined (#begun kept) id orelse Piece_Ids.defined taken_in id then I
+                  else
+                    (case Piece_Ids.lookup (#pieces kept) id of
+                      SOME {step, size, names} =>
+                        cons (id,
+                          {key = #2 id, step = context_step thy (! context) step, size = size,
+                           recorder = By_Declaration, names = names}: stopped)
+                    | NONE => I))
+                ids [];
+          in
+            if null coming then ()
+            else
+              context :=
+                (! context
+                  |> map_stopped (fn pieces => pieces @ map #2 coming)
+                  |> map_taken_in (fold (Piece_Ids.insert_set o #1) coming))
+          end);
+
+    (*the nodes whose steps were the continuations of pieces of the theory, the latest first*)
+    val continued = Unsynchronized.ref ([]: node list);
+
+    (*The step that a node is about to do, where the theory keeps a piece of its identity that no
+      declaration has begun and whose step does no more (covers): the step is the continuation of
+      the piece.  It counts as the node's own step, and the piece counts nothing.  It goes on as
+      the piece's continuation would: from a node of a table of its own, bounded by the larger
+      size of the two, with a chain of the loop detection begun there, and with the names of the
+      piece; the node's own table has the proposition as taken apart.  The piece is begun: it
+      comes into the context's taken_in set, or, taken in already, it leaves the work of the
+      context and is dropped where its continuation comes up.  It gives the node that goes on*)
+    fun continuing (nd: node) step =
+      let val id = (step_kind step, #key nd) in
+        (case Piece_Ids.lookup (#pieces kept) id of
+          NONE => nd
+        | SOME piece =>
+            let
+              val {stopped, taken_in, ...} = Destruction.get (! context);
+              val (here, others) =
+                List.partition (fn piece' => of_theory piece' andalso eq_id (piece_id piece', id))
+                  stopped;
+            in
+              if Piece_Ids.defined (#begun kept) id orelse
+                (Piece_Ids.defined taken_in id andalso null here) orelse
+                not (covers (kept_shape step, #step piece))
+              then nd
+              else
+                let
+                  val names = (case here of piece' :: _ => #names piece' | [] => #names piece);
+                  val table = new_table (Int.max (fact_size nd, #size piece));
+                  val c =
+                    make
+                     {parent = SOME (#id nd), chain = #chain nd,
+                      inherited = Termset.merge (#inherited nd, names), table = table,
+                      derived = false, stated = false, root = false} (#thm nd, #leaf nd);
+                in
+                  context :=
+                    (! context |> map_stopped (K others) |> map_taken_in (Piece_Ids.insert_set id));
+                  set_taken nd (step_class step);
+                  Unsynchronized.change entries (Inttab.update (#id c, entries_at nd));
+                  appear c;
+                  Unsynchronized.change continued (cons c);
+                  c
+                end
+            end)
+      end;
+
+
     (* the table *)
 
-    (*a node meets an entry (4A.5): the pieces named under the entry are to be continued, a
-      piece once in a traversal*)
+    (*a node meets an entry (4A.5): the pieces that the theory keeps under the entry come in
+      (take_in_kept); the pieces named under the entry are to be continued, a piece once in a
+      traversal*)
     fun meet (nd: node) entry =
       let
+        val _ = take_in_kept entry;
         val pieces =
           #stopped (Destruction.get (! context)) |> filter (fn piece =>
             Termset.member (#names piece) entry andalso not (member same_stopped (! met) piece));
@@ -2816,9 +3164,11 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           |> map (fn th => child nd chain (th, step_leaf ctxt th));
       in List.app count_fact children; children end;
 
-    (*the instance term of a fact of the first stage is taken apart*)
-    fun take_apart (nd: node) fact =
-      (set_taken nd First; parts nd fact (entries_at nd @ #chain nd));
+    (*the instance term of a fact of the first stage is taken apart, as the continuation of a
+      piece of the theory where it is one (continuing)*)
+    fun take_apart (nd0: node) fact =
+      let val nd = continuing nd0 (Take_Apart fact)
+      in set_taken nd First; parts nd fact (entries_at nd @ #chain nd) end;
 
     fun visit_fact (nd: node) fact =
      (context := add_context_fact {stated = #stated nd} mask fact (SOME (#thm nd)) (! context);
@@ -2860,9 +3210,16 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                   else (refuse nd (Take_Apart fact); []))
           end);
 
-    (*the extraction rules on a relation fact, all of them in one step*)
-    fun apply_rules (nd: node) (rules: extraction list) =
+    (*the rules but for those whose keys are withheld*)
+    fun without held =
+      filter_out (fn {key, ...}: extraction => member (op =) held key);
+
+    (*the extraction rules on a relation fact, all of them in one step but for the rules whose
+      keys are withheld; as the continuation of a piece of the theory where it is one
+      (continuing)*)
+    fun apply_rules (nd0: node) held (rules: extraction list) =
       let
+        val nd = continuing nd0 (Apply_Rules (#thm nd0, held, chain_of nd0));
         val ctxt = ! context;
         val _ = set_taken nd First;
         val chain = chain_of nd;
@@ -2891,15 +3248,14 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                 (*the keys of the rules withheld; asked: the rules that can make a fact deeper*)
                 val held =
                   rules |> filter (fn rule => #deepens rule andalso looping nd rule) |> map #key;
-                val rules' =
-                  filter_out (fn {key, ...}: extraction => member (op =) held key) rules;
+                val rules' = without held rules;
               in
-                if null rules' then apply_rules nd []
+                if null rules' then apply_rules nd held []
                 else
                   let val step = Apply_Rules (#thm nd, held, chain_of nd) in
                     if may_begin (fact_size nd) step then
                       (if #derived nd then ignore (Unsynchronized.inc count) else ();
-                       apply_rules nd rules')
+                       apply_rules nd held rules')
                     else (refuse nd step; [])
                   end
               end));
@@ -2938,7 +3294,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
         fun supplementary fact' =
           let val C = Form.concept (Form.conclusion fact')
           in C <> Form.concept form andalso C <> Concept_Type.base_name thy end;
-        val work: further =
+        val work: Form.fact further =
          {fact = result, changed = changed,
           apart = changed andalso not (null (instance_destructions thy (Form.inner form))),
           supplements = filter supplementary new};
@@ -3062,8 +3418,9 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       term, for the first stage of the coming round, and its supplementary activations, still
       to be made, each on the items that supplement_items gives here; those that the fast step
       does not pass over wait (to_form)*)
-    fun further_work (nd: node) (work as {fact, apart, supplements, ...}: further) =
+    fun further_work (nd0: node) (work as {fact, apart, supplements, ...}: Form.fact further) =
       let
+        val nd = continuing nd0 (Further_Work work);
         val _ = set_taken nd (class_of work);
         val activations = map (fn fact' => (fact', supplement_items fact fact')) supplements;
         val _ =
@@ -3078,7 +3435,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
 
     (*The further work of an activation result begins (4A.3): where it may not begin it
       becomes stopped work; else it counts, every time it begins, and is done*)
-    fun begin_result {node = rn: node, work: further} =
+    fun begin_result {node = rn: node, work: Form.fact further} =
       (case taken_by rn (class_of work) of
         SOME taker => (skip rn taker; ([], []))
       | NONE =>
@@ -3095,8 +3452,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
         fun redo ({step, size, names, ...}: stopped) =
           let
             val ctxt = ! context;
-            val table = Unsynchronized.inc ids;
-            val _ = Unsynchronized.change fact_sizes (Inttab.update (table, size));
+            val table = new_table size;
             fun node part =
               make
                {parent = NONE, chain = entry :: #chain nd, inherited = names, table = table,
@@ -3113,23 +3469,24 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
               Apply_Rules (th, held, chain) =>
                 let val c = node (th, Relation (HOLogic.dest_Trueprop (Thm.concl_of th))) in
                   Unsynchronized.change chains (Inttab.update (#id c, chain));
-                  apply_rules c
-                    (extractions_for thy (Thm.concl_of th)
-                      |> filter_out (fn {key, ...}: extraction => member (op =) held key))
+                  apply_rules c held (without held (extractions_for thy (Thm.concl_of th)))
                 end
             | Take_Apart fact => take_apart (fact_node fact) fact
             | Further_Work work =>
                 let val (children, supplements) = further_work (fact_node (#fact work)) work
                 in List.app (fn run => run ()) supplements; children end)
           end;
-        (*whether the piece is begun, with the nodes that it gives*)
+        (*whether the piece is begun, with the nodes that it gives; nothing where the step of a
+          node has been its continuation since it was scheduled (continuing), and the context
+          keeps it no more*)
         fun one (piece: stopped) =
-          if not (may_begin (#size piece) (#step piece)) then (false, [])
+          if not (member same_stopped (#stopped (Destruction.get (! context))) piece) then NONE
+          else if not (may_begin (#size piece) (#step piece)) then SOME (false, [])
           else
             (context := map_stopped (remove same_stopped piece) (! context);
              ignore (Unsynchronized.inc count);
-             (true, redo piece));
-        val outcomes = map one pieces;
+             SOME (true, redo piece));
+        val outcomes = map_filter one pieces;
         val begun = length (filter #1 outcomes);
         val left = length outcomes - begun;
         val show = Syntax.string_of_term (! context);
@@ -3138,7 +3495,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           else
             trace (! context) (fn () =>
               ["concept extraction continued " ^ pieces_of_work begun ^
-                " that the limit had stopped.",
+                " that the limit had stopped",
                "  entry: " ^ show entry, "  counted for: " ^ show (Thm.prop_of root)]);
         val _ =
           if left = 0 then ()
@@ -3239,7 +3596,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       end;
     val stopped =
       refused |> map (fn (nd: node, step) =>
-        {key = #key nd, step = step, size = fact_size nd, recorder = recorder,
+        {key = #key nd, step = step, size = fact_size nd, recorder = By_Fact recorder,
          names = Termset.merge (Termset.make (entries_at nd @ #chain nd), #inherited nd)}: stopped)
       |> (fn pieces => fold record_piece pieces (#stopped (Destruction.get ctxt1)))
       |> close;
@@ -3274,13 +3631,13 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       (#stated nd orelse (case #leaf nd of Concept_Fact _ => true | _ => false)) andalso
       not (Inttab.defined incomplete (#id nd)) andalso not (Inttab.defined passed_over (#id nd));
     val ctxt2 =
-      ctxt1 |> Destruction.map (fn {seen, ...} =>
+      ctxt1 |> Destruction.map (fn {seen, taken_in, ...} =>
         {seen =
            fold (fn nd: node => fn seen' =>
                if is_some (noted ctxt1 mask seen' (#key nd)) then seen'
                else add_note mask (#key nd, Not_Capped) seen')
              (filter complete all_nodes) seen,
-         stopped = filter_out (Termset.is_empty o #names) stopped});
+         stopped = filter_out (Termset.is_empty o #names) stopped, taken_in = taken_in});
 
     (*the trace*)
     val show = Syntax.string_of_term ctxt1;
@@ -3303,6 +3660,17 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                 SOME ("  instance not taken apart: " ^ show (prop_of nd))
               | _ => NONE) refused)
       | _ => ());
+    val _ =
+      (case rev (! continued) of
+        [] => ()
+      | nds =>
+          trace ctxt1 (fn () =>
+            ("concept extraction continued " ^ pieces_of_work (length nds) ^
+              " that the limit had stopped at " ^
+              (if length nds = 1 then "a declaration" else "declarations") ^
+              ", while taking the fact apart") ::
+            map (fn nd => "  at: " ^ show (prop_of nd)) nds @
+            ["  counted for: " ^ show (Thm.prop_of root)]));
     (*what a rule or an instance has given*)
     val products = all_nodes |> filter #derived |> map #thm;
   in
@@ -3340,7 +3708,8 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
       traverse
        {limit = limit, safe_intro = safe, mask = mask, recorder = key,
         own_variables = own_variables, declaring = (site = Activation_List),
-        record_met = at_theory_level site} th;
+        record_met = at_theory_level site,
+        stored = is_none mask andalso member (op =) [In_Context, Theory_Level] site} th;
     fun set_status status = map_seen (add_note mask (key, status));
     val nothing = {put = [], products = [], stopped = false, loops = []};
     (*the fact with the loops stopped in a traversal of it*)
@@ -3349,39 +3718,53 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
     fun first ctxt' =
       let
         val entries = contextual_part ctxt';
-        val {seen, stopped} = Destruction.get ctxt';
+        val {seen, stopped, taken_in} = Destruction.get ctxt';
         val {context = ctxt'', put, products, capped, loops} = traversal safe_intro ctxt';
         val status =
           if capped then
-            Capped {limit = limit, entries = entries, seen = seen, stopped = stopped}
+            Capped
+             {limit = limit, entries = entries, seen = seen, stopped = stopped,
+              taken_in = taken_in}
           else Not_Capped;
       in
         ({put = put, products = products, stopped = capped, loops = told loops},
          ctxt'' |> set_status status)
       end;
 
-    (*the six points of the merge, 4A.5*)
-    fun again {entries, seen, stopped} n ctxt' =
+    (*the six points of the merge, 4A.5; the pieces of the theory that the context has taken in
+      are those taken in before and those that the private run took in*)
+    fun again {entries, seen, stopped, taken_in} n ctxt' =
       let
         val {context = private, put, products, capped, loops} =
           traversal safe_intro
             (ctxt' |> Context_Position.set_visible false |> put_contextual_part entries
-              |> Destruction.put {seen = seen, stopped = stopped});
-        val stopped' = #stopped (Destruction.get private);
+              |> Destruction.put {seen = seen, stopped = stopped, taken_in = taken_in});
+        val {stopped = stopped', taken_in = taken_in', ...} = Destruction.get private;
+        val taken_in_now = #taken_in (Destruction.get ctxt');
         val recorded = filter_out (member same_stopped stopped) stopped';
+        (*a piece of the theory that the private run has taken in and begun*)
+        fun begun_there piece =
+          of_theory piece andalso Piece_Ids.defined taken_in' (piece_id piece) andalso
+          not (member same_stopped stopped' piece);
         fun merge pieces =
           pieces
           (*what this fact had recorded and has not recorded again*)
           |> filter_out (fn piece =>
-              #recorder piece aconv key andalso not (member same_stopped recorded piece))
-          (*what was there before and has been begun*)
+              eq_recorder (#recorder piece, By_Fact key) andalso
+              not (member same_stopped recorded piece))
+          (*what was there before and has been begun, and a piece of the theory that the
+            private run has begun*)
           |> filter_out (fn piece =>
-              member same_stopped stopped piece andalso not (member same_stopped stopped' piece))
+              member same_stopped stopped piece andalso not (member same_stopped stopped' piece)
+              orelse begun_there piece)
           |> fold (fn piece => fn pieces' =>
               if member same_stopped pieces' piece then
                 pieces' |> map (fn piece' =>
                   if same_stopped (piece', piece) then add_names (#names piece) piece' else piece')
               else if member same_stopped stopped piece then pieces'
+              (*a piece of the theory that the context has taken in since, and begun*)
+              else if of_theory piece andalso Piece_Ids.defined taken_in_now (piece_id piece)
+              then pieces'
               else pieces' @ [piece]) stopped';
       in
         ({put = put, products = products, stopped = capped, loops = told loops},
@@ -3393,9 +3776,12 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
          (*the introduction rules of the traversal, which meets again those that are there*)
          |> safe_intro ? Classical.put_claset (Classical.claset_of private)
          |> map_stopped merge
+         |> map_taken_in (fn now => Piece_Ids.merge (K true) (now, taken_in'))
          |> set_status
             (if capped then
-              Capped {limit = n, entries = entries, seen = seen, stopped = stopped}
+              Capped
+               {limit = n, entries = entries, seen = seen, stopped = stopped,
+                taken_in = taken_in}
              else Not_Capped))
       end;
     val status =
@@ -3405,17 +3791,18 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
   in
     (case (status, site) of
       (NONE, _) => first ctxt
-    | (SOME (Capped {limit = n, entries, seen, stopped}), In_Context) =>
+    | (SOME (Capped {limit = n, entries, seen, stopped, taken_in}), In_Context) =>
         if limit > n then
           (trace ctxt (fn () =>
             ["concept extraction takes a fact apart again: the limit stopped work below it at " ^
-              string_of_int n ^ ", and the limit is now " ^ string_of_int limit ^ ".",
+              string_of_int n ^ ", and the limit is now " ^ string_of_int limit,
              "  fact: " ^ show (Thm.prop_of th)]);
-           again {entries = entries, seen = seen, stopped = stopped} limit ctxt)
+           again {entries = entries, seen = seen, stopped = stopped, taken_in = taken_in} limit
+             ctxt)
         else
           (trace ctxt (fn () =>
             ["concept extraction did not take a fact apart again: the limit stopped work \
-              \below it at " ^ string_of_int n ^ ", and the limit is " ^ string_of_int limit ^ ".",
+              \below it at " ^ string_of_int n ^ ", and the limit is " ^ string_of_int limit,
              "  fact: " ^ show (Thm.prop_of th)]);
            (nothing, ctxt))
     | _ => (nothing, ctxt))
@@ -3429,10 +3816,10 @@ fun together
   {put = maps #put results, products = maps #products results,
    stopped = exists #stopped results, loops = maps #loops results};
 
-(*An internal call without masks starts without stopped work; the context that it gives back
-  holds what the call recorded and not the outer work, and its caller drops it.  A call with
-  masks, that of the handler of simp, takes each theorem apart where its premise is in force,
-  starting without stopped work and leaving that of the context as it was: what the limit
+(*An internal call without masks starts without stopped work (stopped_work); the context that
+  it gives back holds what the call recorded and not the outer work, and its caller drops it.  A
+  call with masks, that of the handler of simp, takes each theorem apart where its premise is in
+  force, starting without stopped work and leaving that of the context as it was: what the limit
   stops under a premise is not continued.  At the theory level the set starts empty, and that of
   the context is the same afterwards.  It gives the entries put and what rules and
   instances have given, of all the facts*)
@@ -3440,12 +3827,10 @@ fun destruct_facts own_variables (work as {masked_entries, ...}: destruct_work) 
   if masked_entries then
     let
       fun one th ctxt' =
-        let val {stopped, ...} = Destruction.get ctxt' in
-          ctxt'
-          |> map_stopped (K [])
-          |> with_premise th (destruct_fact own_variables work site th)
-          ||> map_stopped (K stopped)
-        end;
+        ctxt'
+        |> put_stopped_work no_stopped_work
+        |> with_premise th (destruct_fact own_variables work site th)
+        ||> put_stopped_work (stopped_work ctxt');
     in fold_map one ths ctxt |>> together end
   else
     let
@@ -3453,7 +3838,7 @@ fun destruct_facts own_variables (work as {masked_entries, ...}: destruct_work) 
       val apart = at_theory_level site;
       val start =
         if apart then map_seen (K Termtab.empty)
-        else if site = Internal_Call then map_stopped (K [])
+        else if site = Internal_Call then put_stopped_work no_stopped_work
         else I;
       val finish = if apart then map_seen (K (#seen outer)) else I;
     in
@@ -3805,8 +4190,15 @@ fun stored_safety thy th =
 (*What th gives to the table of a theory: every entry that it reaches when it is taken apart in
   its fact_context, each once, also one that the theory has already; with its premises on it
   as a fact of a proof has them, and with pos, where the declaration that gives it stands.
-  Left out unless own holds: what th itself puts*)
-fun destruction_entries {own = with_own} pos thy th =
+  stored_own: the entries that the theory gets for what th itself puts, where the registration
+  puts them in rows of its own (a rule, an instance, a completion); what th itself puts is then
+  left out here.  None: it is put here.  Beside them, what its traversal leaves of the work that
+  the limit has stopped: the pieces that it recorded, as the theory keeps them; the pieces of the
+  theory that it took in and did not begin, with the names that they have gained; the pieces of
+  the theory that it began.  A name that is an entry reached here is the entry that the theory has
+  for it, each entry keeping its place through the export; one that th itself puts, the stored
+  own entries; another name is an entry of the theory, and stays*)
+fun destruction_entries stored_own pos thy th =
   let
     val outer = Proof_Context.init_global thy;
     val (fact, ctxt) = fact_context outer th;
@@ -3817,22 +4209,60 @@ fun destruction_entries {own = with_own} pos thy th =
     val ({put, stopped, loops, ...}, ctxt') =
       destruct_facts variables plain Theory_Level [fact] ctxt;
     val _ = (warn_loops ctxt NONE loops; warn_stopped ctxt stopped);
-  in
-    put
-    |> map (fn {fact = f, ...}: registration => (entry_prop f, f))
-    |> distinct (op aconv o apply2 #1)
-    |> not with_own ? filter_out (member (op aconv) own o #1)
-    |> map (Form.thm_of o #2)
-    |> Proof_Context.export ctxt' outer
-    |> map_filter (Form.of_thm outer o Drule.zero_var_indexes)
-    |> map (fn f =>
+
+    val export = Proof_Context.export ctxt' outer;
+    (*facts of the traversal, as the theory has them*)
+    val outside = map (Form.of_thm outer o Drule.zero_var_indexes) o export;
+    val given =
+      put
+      |> map (fn {fact = f, ...}: registration => (entry_prop f, f))
+      |> distinct (op aconv o apply2 #1)
+      |> is_some stored_own ? filter_out (member (op aconv) own o #1);
+    val exported = outside (map (Form.thm_of o #2) given);
+    val registrations =
+      map_filter I exported |> map (fn f =>
         {fact = f, user = false, safety = stored_safety thy (Form.thm_of f), mask = NONE,
-         pos = pos, base = false}: registration)
-  end;
+         pos = pos, base = false}: registration);
+
+    val (pieces, taken_in) = stopped_work ctxt';
+    val (of_declarations, recorded) = List.partition of_theory pieces;
+    val names_out =
+      if null pieces then Termtab.empty
+      else
+        Termtab.empty
+        |> fold (fn ((prop, _), SOME f) => Termtab.default (prop, [entry_prop f]) | _ => I)
+          (given ~~ exported)
+        |> (case stored_own of
+              SOME props => fold (fn p => Termtab.default (p, props)) own
+            | NONE => I);
+    fun names_of (piece: stopped) =
+      Termset.make (maps (fn name => the_default [name] (Termtab.lookup names_out name))
+        (Termset.dest (#names piece)));
+    (*a step as the theory keeps it; the export of a concept fact is a concept fact*)
+    val as_kept: stopped_step -> kept_step =
+      map_step (Thm.trim_context o Drule.zero_var_indexes o singleton export)
+        (Thm.trim_context o Form.thm_of o the o singleton outside o Form.thm_of) (K (K ()));
+    (*the bodies of the theory before this writing*)
+    val kept_body = Piece_Ids.lookup (#pieces (theory_work thy));
+    val delta: work_delta =
+      {pieces =
+         map (fn piece =>
+             let val step = as_kept (#step piece)
+             in (kept_id step, {step = step, size = #size piece, names = names_of piece}) end)
+           recorded @
+         map_filter (fn piece =>
+             kept_body (piece_id piece) |> Option.map (fn {step, size, ...} =>
+               (piece_id piece, {step = step, size = size, names = names_of piece})))
+           of_declarations,
+       begun =
+         Piece_Ids.keys taken_in |> map_filter (fn id =>
+           if exists (fn piece => eq_id (piece_id piece, id)) of_declarations then NONE
+           else Option.map (pair id) (kept_body id))};
+  in (registrations, delta) end;
 
 (*what goes into the table of the theory with th beside the entries of th itself, which its
   declaration gives with its own marks*)
-val activation_entries = destruction_entries {own = false};
+val activation_entries = destruction_entries o SOME;
 
 type marks = {user: bool, safety: safety, pos: Position.T};
 
@@ -3842,13 +4272,16 @@ fun own_entries ctxt ({user, safety, pos}: marks) fact =
   |> map (fn {fact = f, safety = s, base} =>
       {fact = f, user = user, safety = s, mask = NONE, pos = pos, base = base}: registration);
 
-(*a rule in a theory: its own entries, which the rule puts, and what it gives when it is taken
-  apart; all computed on the theory that does not have the rule*)
-fun rule_entries (marks as {pos, ...}: marks) th thy =
-  let val ctxt = Proof_Context.init_global thy in
-    rows_of (Rule (rule_prop th)) [] (own_entries ctxt marks (the (Form.of_thm ctxt th))) @
-    rows_of Given [] (activation_entries pos thy th)
-  end;
+(*a rule in a theory: its own entries, which the rule puts, and what its theorem gives when it is
+  taken apart, with what that leaves of the work that the limit has stopped; all computed on the
+  theory that does not have the rule.  The theorem is the rule itself, or that of an instance*)
+fun rule_entries (marks as {pos, ...}: marks) {rule, theorem} thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val own = own_entries ctxt marks (the (Form.of_thm ctxt rule));
+    val (given, delta) =
+      activation_entries (map (entry_prop o #fact) own) pos thy theorem;
+  in (rows_of (Rule (rule_prop rule)) [] own @ rows_of Given [] given, [delta]) end;
 
 
 
@@ -3983,7 +4416,8 @@ fun entry_completions ctxt rewrites ((_, prop), s: stored) =
   system is: its own entries, strengthened, which the completion of that entry puts with its
   own mark and equations, at the position of that entry.  What several completions give alike
   is taken apart once, with its premises on it; what that gives has the equations that the
-  table would give the entries of all of them joined*)
+  table would give the entries of all of them joined.  Beside the rows, what the traversals
+  leave of the work that the limit has stopped*)
 fun completion_entries ctxt completions =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -3996,9 +4430,10 @@ fun completion_entries ctxt completions =
           Termtab.map_default (entry_prop fact, (eqs, (fact, pos)))
             (apfst (fn eqs' => join_notes (eqs', eqs))))
         completions Termtab.empty
-      |> Termtab.dest |> maps (fn (_, (eqs, (fact, pos))) =>
-        rows_of Given eqs (activation_entries pos thy (Form.thm_of fact)));
-  in own @ given end;
+      |> Termtab.dest |> map (fn (_, (eqs, (fact, pos))) =>
+        activation_entries (entries_of ctxt fact) pos thy (Form.thm_of fact)
+        |>> rows_of Given eqs);
+  in (own @ maps #1 given, map #2 given) end;
 
 (*What a pass stores, given the completions that begin it: these, the completions of what
   they store against the other recorded equations, and so on.  So an entry with the left sides
@@ -4014,19 +4449,18 @@ fun completion_entries ctxt completions =
 fun pass_entries ctxt seen first =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun rounds _ [] = []
+    fun rounds _ [] = ([], [])
       | rounds seen made =
           let
-            val rows = completion_entries ctxt made;
+            val (rows, deltas) = completion_entries ctxt made;
             val stored =
               table_entries (put_rows rows Symtab.empty)
               |> filter_out (fn (place as (_, prop), _) =>
                   in_theory thy place orelse Termtab.defined seen prop);
-          in
-            rows @
-            rounds (fold (Termtab.insert_set o #2 o #1) stored seen)
-              (maps (entry_completions ctxt (rewrites_at thy)) stored)
-          end;
+            val (rows', deltas') =
+              rounds (fold (Termtab.insert_set o #2 o #1) stored seen)
+                (maps (entry_completions ctxt (rewrites_at thy)) stored);
+          in (rows @ rows', deltas @ deltas') end;
   in rounds seen first end;
 
 (*One pass over the entries of the theory for equations, each given with its proposition; then
@@ -4078,11 +4512,11 @@ val _ =
   equations that its note in the theory has and the joined note has not, none where that note
   is empty; but where the registration gives it a stronger mark, as a new one, so that its
   completions get that mark*)
-fun register_theory (made: theory -> row list) =
+fun register_theory (made: theory -> row list * work_delta list) =
   write_theory (fn thy =>
     let
       val ctxt = Proof_Context.init_global thy;
-      val registered = made thy;
+      val (registered, deltas) = made thy;
       val entries =
         table_entries (put_rows registered Symtab.empty)
         |> map (fn entry as (place, _) => (entry, theory_entry thy place));
@@ -4096,9 +4530,9 @@ fun register_theory (made: theory -> row list) =
               entry_completions ctxt
                 (filter (member (op aconv) (#equations s0) o #1) o rewrites_at thy)
                 (place, join_entries (s0, s));
-    in
-      registered @ pass_entries ctxt (Termtab.make_set new) (maps completions_of entries)
-    end);
+      val (completed, deltas') =
+        pass_entries ctxt (Termtab.make_set new) (maps completions_of entries);
+    in (registered @ completed, deltas @ deltas') end);
 
 
 (* declarations *)
@@ -4107,19 +4541,15 @@ fun register_theory (made: theory -> row list) =
   one writing for all of them, at the position pos*)
 fun add_system_entries pos rules =
   register_theory (fn thy =>
-    rules |> maps (fn {rule, safety} =>
-      rule_entries {user = false, pos = pos, safety = safety} rule thy));
+    rules
+    |> map (fn {rule, safety} =>
+        rule_entries {user = false, pos = pos, safety = safety} {rule = rule, theorem = rule} thy)
+    |> split_list |>> flat ||> flat);
 
 (*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
   from concept t to the declared concept is taken apart.  pos: where the instance is declared*)
-fun add_instance_entries pos {rule, theorem} =
-  register_theory (fn thy =>
-    let val ctxt = Proof_Context.init_global thy in
-      rows_of (Rule (rule_prop rule)) []
-        (own_entries ctxt {user = false, safety = Safe_By_System, pos = pos}
-          (the (Form.of_thm ctxt rule))) @
-      rows_of Given [] (activation_entries pos thy theorem)
-    end);
+fun add_instance_entries pos instance =
+  register_theory (rule_entries {user = false, safety = Safe_By_System, pos = pos} instance);
 
 (*What the declaration of a concept C registers on views (5 of the plan of the reasoner): the rules
   of its views and of its assumptions under views of major parents, and the fact
@@ -4220,7 +4650,7 @@ fun register_rule {safe} pos th context =
       (case context of
         Context.Theory thy =>
           Context.Theory
-            (thy |> register_theory (rule_entries marks th)
+            (thy |> register_theory (rule_entries marks {rule = th, theorem = th})
               |> intro_rule_changed pos {rule = th, safe = safe, delete = false})
       | Context.Proof ctxt =>
           let
@@ -4250,7 +4680,7 @@ fun delete_rule pos th =
         (case unregister_theory prop thy of
           SOME ({put_back, by_user}, thy') =>
             (true,
-             thy' |> register_theory (K put_back)
+             thy' |> register_theory (K (put_back, []))
              |> by_user ? intro_rule_changed pos {rule = th, safe = false, delete = true})
         | NONE => (false, thy));
     in note_deletion "concept_intro" pos (prop, th) {found = found} thy' end);
@@ -4372,7 +4802,9 @@ fun extract_declaration pos th context =
     Context.Theory thy =>
       Context.Theory
         (register_theory
-          (fn thy' => rows_of Given [] (destruction_entries {own = true} pos thy' th)) thy)
+          (fn thy' =>
+            destruction_entries NONE pos thy' th
+            |> (fn (given, delta) => (rows_of Given [] given, [delta]))) thy)
   | Context.Proof ctxt =>
       if on_level context then context
       else
