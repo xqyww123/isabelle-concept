@@ -460,4 +460,27 @@ ML \<open>
 \<close>
 end
 
+section \<open>The instance term and the concept of an instance\<close>
+
+text \<open>Concept_Instance.instance_term_and_concept gives the instance term of the context and the
+  concept of its rule, without the rule: for an instance in a concept, global instances without
+  and with a condition, and a member of a family that defines no constant.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val names = ["group.sub", "zg", "capped", "z.comm_group"];
+  val xs = map (the o Concept_Instance.instance_named thy) names;
+  val pairs = map (Concept_Instance.instance_term_and_concept thy) xs;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (map #1 pairs, map (#term o Concept_Instance.instance_elements thy) xs));
+  val _ =
+    \<^assert> (map #2 pairs =
+      [\<^const_name>\<open>group\<close>, \<^const_name>\<open>group\<close>, \<^const_name>\<open>monoid\<close>,
+       \<^const_name>\<open>comm_group\<close>]);
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      ([#1 (nth pairs 2), #1 (nth pairs 3)], [\<^term>\<open>capped n\<close>, \<^term>\<open>z.group\<close>]));
+\<close>
+
 end

@@ -31,6 +31,7 @@ sig
   val host_concept: theory -> string -> string option
   val instance_elements: theory -> string ->
     {segments: string list, fixes: (string * typ) list, term: term, rule: thm, axiom: binding}
+  val instance_term_and_concept: theory -> string -> term * string
   type declared = {name: string, binding: binding, theorem: thm}
   structure Declared: HOOKS where type arg = declared and type state = local_theory
 end;
@@ -1570,6 +1571,19 @@ val _ =
 fun instance_named thy xname =
   find_first (Symtab.defined (Declarations.get thy)) [Sign.intern_const thy xname, xname];
 
+(*The theorem of the declaration of an instance, concept t ==> D t or D t, with its schematic
+  variables fixed; the instance term t and the name of D*)
+fun declaration_of thy x =
+  let
+    val {path, theorem} = the (Symtab.lookup (Declarations.get thy) x);
+    val th = Thm.unvarify_global thy (Concept_Type.stored_in thy theorem);
+    val (D, t) = Term.dest_comb (HOLogic.dest_Trueprop (Thm.concl_of th));
+  in {segments = path, theorem = th, term = t, concept = dest_Const_name D} end;
+
+(*the instance term of an instance and its concept, without the rule of its context*)
+fun instance_term_and_concept thy x =
+  let val {term, concept, ...} = declaration_of thy x in (term, concept) end;
+
 (*What the context of an instance fixes and assumes (instance-context plan, section 1), from
   the theorem from concept t to the declared concept D t: x.of_concept for an instance with a
   constant, the fact of a member that defines none.  segments: those of the binding of the
@@ -1580,9 +1594,7 @@ fun instance_named thy xname =
   destruction*)
 fun instance_elements thy x =
   let
-    val {path = segments, theorem} = the (Symtab.lookup (Declarations.get thy) x);
-    val th = Thm.unvarify_global thy (Concept_Type.stored_in thy theorem);
-    val t = Thm.concl_of th |> HOLogic.dest_Trueprop |> Term.dest_comb |> #2;
+    val {segments, theorem = th, term = t, ...} = declaration_of thy x;
     val fixes =
       (case Concept_Type.get_instance thy x of
         SOME {params, ...} => map dest_Free params
