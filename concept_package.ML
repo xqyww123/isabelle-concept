@@ -1413,8 +1413,9 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
           |> Proof_Context.add_fixes fixes' |> #2;
         (*the fact of the block is a fact of a statement, as in a context with assumes: indexed
           by its proposition.  It is taken apart whatever auto_concept_extraction says: it is the
-          package's own fact, not one that the user states.  A fact stated inside the block
-          follows the setting of the user*)
+          package's own fact, not one that the user states; so it is a safe introduction rule of
+          the block (take_in, concept_reasoner.ML).  A fact stated inside the block follows the
+          setting of the user*)
         fun as_statement f ctxt' =
           ctxt'
           |> Config.put auto_extraction true
@@ -1427,7 +1428,7 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
             Concept_Block {axiom, prop, ...} =>
               ctxt |> as_statement
                 (Proof_Context.add_assms Assumption.assume_export
-                  [((axiom, [Classical.safe_intro NONE]), [(prop, [])])] #> #2)
+                  [((axiom, []), [(prop, [])])] #> #2)
           | Instance_Context {axiom, rule, ...} =>
               let
                 val ctxt' = Variable.declare_term (Thm.prop_of rule) ctxt;

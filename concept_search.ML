@@ -1267,17 +1267,17 @@ val sym_rules = @{thms sym not_sym};
   x = x) and of the method assumption (TERM x)*)
 val logic_facts = [Drule.reflexive_thm, @{thm TrueI}, @{thm refl}, Drule.termI];
 
-(*whether Intro.fact_parts may take a proposition apart, read without inference: it has
-  parameters or premises of its own, as Goal.assume_rule_tac reads a premise, or the head of its
-  conclusion is a connective at which the simplifier of HOL takes a premise apart
-  (Simpdata.mksimps_pairs).  A premise that it does not admit is one that assume_tac uses as it
-  stands*)
 (*a proposition with premises or parameters of its own: Goal.assume_rule_tac takes such a
   premise for a rule*)
 fun non_atomic (\<^Const_>\<open>Pure.imp for _ _\<close>) = true
   | non_atomic (\<^Const_>\<open>Pure.all _ for _\<close>) = true
   | non_atomic _ = false;
 
+(*whether Intro.fact_parts may take a proposition apart, read without inference: it has
+  parameters or premises of its own, as Goal.assume_rule_tac reads a premise, or the head of its
+  conclusion is a connective at which the simplifier of HOL takes a premise apart
+  (Simpdata.mksimps_pairs).  A premise that it does not admit is one that assume_tac uses as it
+  stands*)
 fun opens (\<^Const_>\<open>Trueprop for t\<close>) =
       (case Term.head_of t of
         Const (c, _) => AList.defined (op =) Simpdata.mksimps_pairs c
@@ -1996,27 +1996,27 @@ fun in_force prop th =
   all of whose premises hold.  The walk follows three rules.
 
   1. Taking a disjunction apart.  A disjunction among the literals is taken apart where it
-     first holds: at the top, or at the wrapper of its own opening.  It is not taken apart
-     where a branch of it holds already, for under that branch nothing would be new.  What
-     follows is done under each of its branches, and the theorems are joined by disjE.  That
-     stops at the first branch under which the walk fails, and at the first whose theorem does
-     not have the branch among its hypotheses: that theorem holds whichever branch holds.  The
-     disjunctions of the conditions at their own openings so give at most 2^(n - 1) walks of
-     the derivation where the conditions show n solutions, which
-     concept_fact_max_solution_number bounds.
+     first holds: at the top, at the wrapper of its own opening, or under a branch of a
+     disjunction that has it.  It is not taken apart where a branch of it holds already, for
+     under that branch nothing would be new.  What follows is done under each of its branches,
+     and the theorems are joined by disjE.  That stops at the first branch under which the walk
+     fails, and at the first whose theorem does not have the branch among its hypotheses: that
+     theorem holds whichever branch holds.  The disjunctions of the conditions at their own
+     openings so give at most 2^(n - 1) walks of the derivation where the conditions show n
+     solutions, which concept_fact_max_solution_number bounds.
 
-  2. A disjunction read at another opening of a wrapper of its shape is not taken apart at the
-     wrapper, where each would double the walk at every wrapper of its shape: it is kept for the
+  2. A disjunction read at another opening of a wrapper that says the same is not taken apart
+     at the wrapper, where each would double the walk at every such wrapper: it is kept for the
      goals below.  Where a goal with alternatives has none of them proved, every disjunction so
-     kept that adds something is taken apart as in rule 1, and that goal alone is walked again
-     under their branches.  No other goal is walked again because of a kept disjunction.
+     kept that adds something is taken apart as in rule 1, and that goal is walked again with
+     its subtree under their branches.  No other goal takes a kept disjunction apart.
      Why this finds what the cleaning dropped.  The cleaning uses a kept disjunction only
-     whole, to drop a disjunction of the conditions below its opening that it implies.  Only a
-     goal with alternatives leaves a disjunction, so the dropped one was left by such a goal,
-     and taking the kept one apart around that goal gives each alternative what it needs.  A
-     goal with one alternative never needs this itself, only the goals below it may: a
-     condition it looks up that holds under every branch of a kept disjunction would be a
-     literal that all the branches have, and no disjunction of the conditions has one.
+     whole, to drop a disjunction that the derivation leaves below its opening and that it
+     implies.  Only a goal with alternatives leaves a disjunction, so the dropped one was left
+     by such a goal, and under each branch of the kept one, one alternative of that goal has
+     what it needs.  A goal with one alternative never needs this itself, only the goals below
+     it may: only a disjunction is dropped against a kept one, so every condition it looks up
+     is in hand without taking one apart.
 
   3. A premise under a wrapper, once proved, is stored with its theorem until the theorem of
      tidy is made.  Where the same premise comes again, it is not walked again if every
@@ -2028,13 +2028,16 @@ fun in_force prop th =
   rule 3 takes only a theorem all of whose hypotheses hold where it is taken: what is made is
   still the theorem above, with no hypothesis left but the premises in force that the theorem
   of a closed condition assumes.  Only the search distance bounds the following.  A goal that
-  needs e kept disjunctions of b branches each together is walked up to b^e + 1 times.  A
-  premise under a wrapper that is not proved is not stored, and is walked again under the
-  first branch wherever rule 2 walks again a goal above it: where at each of d nested openings
-  of one shape a goal with alternatives that is not proved holds the next opening, that makes
-  about 3 * 2^d walks.  And every goal with alternatives that is not proved, below an opening
-  where a kept disjunction adds something, is walked once more with its subtree: in all at most
-  the size of the derivation times its depth*)
+  needs e kept disjunctions of b branches each together is walked up to b^e + 1 times, whether
+  it is proved in the end or not.  Walking a goal again walks its subtree again, and a premise
+  under a wrapper that is not proved is not stored: it is walked again at every walk of a goal
+  above it, under each choice of branches tried.  Where at each of d nested openings of
+  wrappers that say the same a goal with alternatives that is not proved holds the next
+  opening, the walks double with each opening where each such goal fails under the first
+  branch, and about triple where it holds under the first and fails under the second.  Where
+  no such premise reads a disjunction at another opening, a goal with alternatives that is not
+  proved and fails under the first choice of branches is walked once more with its subtree: in
+  all at most the size of the derivation times its depth*)
 fun tidy ctxt ({derivation, closed}: found) =
   let
     val read = reading I;
