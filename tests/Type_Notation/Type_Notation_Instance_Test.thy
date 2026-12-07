@@ -1,0 +1,283 @@
+(*short names of types in the context of an instance, and types of Isabelle with the name of a
+  short name, declared in a block or older than the short name; aliases in blocks*)
+theory Type_Notation_Instance_Test
+  imports Type_Notation_Datatype_Test
+begin
+
+section \<open>The context of an instance\<close>
+
+text \<open>lm is a monoid of lists: the short names of monoid are read at its type.  The type u of
+  the theory was there before the block: the short name wins\<close>
+
+context lm begin
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = \<^assert> (Syntax.read_typ ctxt "q" = \<^typ>\<open>'a list list\<close>);
+  val _ = \<^assert> (Syntax.read_typ ctxt "(nat, bool) r" = \<^typ>\<open>'a list \<times> nat \<Rightarrow> bool\<close>);
+  val _ = \<^assert> (Syntax.read_typ ctxt "nat pair" = \<^typ>\<open>nat \<times> nat\<close>);
+  val _ = \<^assert> (Syntax.read_typ ctxt "tr" = Type (\<^type_name>\<open>monoid.tr\<close>, []));
+  val _ = \<^assert> (Syntax.read_typ ctxt "u" = Type (\<^type_name>\<open>monoid.u\<close>, []));
+\<close>
+lemma "length (xs :: q) = length xs" by simp
+end
+
+
+section \<open>A type declared in a block with the name of a short name\<close>
+
+text \<open>In the context of an instance a declared type is a type of the theory.  It is accepted,
+  its name means it from there to the end of the block, and its recursive occurrences are
+  itself; the other short names are read as before\<close>
+
+context lm begin
+datatype sq = S1 | S2 sq
+type_synonym sr = nat
+ML \<open>
+  val sq = Type (\<^type_name>\<open>lm.sq\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "sq" = sq);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>lm.S2\<close> = sq --> sq);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "sr" = \<^typ>\<open>nat\<close>);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "q" = \<^typ>\<open>'a list list\<close>);
+\<close>
+lemma "(x :: sq) = x" by simp
+end
+
+text \<open>the block entered again starts from the names of the theory\<close>
+
+context lm begin
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "sq" = \<^typ>\<open>'a list list\<close>);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "sr" = \<^typ>\<open>'a list list\<close>);
+\<close>
+end
+
+text \<open>outside the block the type is written by its long name; its short name is the name of a
+  short name that no structure provides there\<close>
+
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "lm.sq" = Type (\<^type_name>\<open>lm.sq\<close>, []));
+  val _ = check (read_error \<^context> "sq")
+    (cat_lines
+     ["Undefined type name: \"sq\"",
+      "It is a type name of concept \"monoid\", but no structure here provides it",
+      "Please write the intended type directly instead of the name",
+      "Failed to parse type"]);
+\<close>
+
+text \<open>in a nested context of the block, and in a statement with the instance as its target\<close>
+
+context lm begin
+context begin
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "q" = \<^typ>\<open>'a list list\<close>)\<close>
+datatype ov = O1 | O2 ov
+ML \<open>
+  val ov = Type (\<^type_name>\<open>lm.ov\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "ov" = ov);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>lm.O2\<close> = ov --> ov);
+\<close>
+end
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "ov" = Type (\<^type_name>\<open>lm.ov\<close>, []))\<close>
+end
+
+context lm begin
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "ov" = \<^typ>\<open>'a list list\<close>)\<close>
+end
+
+lemma (in lm) "TYPE(q) = TYPE('a list list)" by (rule refl)
+
+text \<open>An alias in the block of a concept of a name that its structure provides is refused,
+  whatever it points to\<close>
+
+ML \<open>
+  val _ = check (run_in \<^theory> "context monoid begin type_alias ov = nat end")
+    (cat_lines
+     ["The alias \"ov\" (line 1) is not allowed in concept, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"Nat.nat\" instead"]);
+\<close>
+
+text \<open>A short name that the block declares after an alias of the same name is the newer one:
+  it is read, and the recursive occurrences of the datatype are itself.  Also where the alias
+  was made in a nested context\<close>
+
+context monoid begin
+type_alias tz = nat
+datatype tz = Lz | Nz tz tz
+type_alias sz = nat
+type_synonym sz = "'a set"
+ML \<open>
+  val tz = Type (\<^type_name>\<open>monoid.tz\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "tz" = tz);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>monoid.Nz\<close> = tz --> tz --> tz);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "sz" = \<^typ>\<open>'a set\<close>);
+\<close>
+end
+
+context monoid begin
+context begin
+type_alias tn = nat
+end
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "tn" = \<^typ>\<open>nat\<close>)\<close>
+datatype tn = T1 | T2 tn
+ML \<open>
+  val tn = Type (\<^type_name>\<open>monoid.tn\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "tn" = tn);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>monoid.T2\<close> = tn --> tn);
+\<close>
+end
+
+text \<open>a short name declared in a nested context is read in the outer level after the nested
+  context ends: each level keeps what it read the name as\<close>
+
+context monoid begin
+type_alias sk = nat
+context begin
+type_synonym sk = "'a set"
+end
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "sk" = \<^typ>\<open>'a set\<close>)\<close>
+end
+
+text \<open>The other order: an alias of a short name that the block has declared is refused too;
+  in the theory it would take the long name of the datatype\<close>
+
+ML \<open>
+  val _ = check
+    (run_in \<^theory> "context monoid begin datatype tw = W1 | W2 tw type_alias tw = nat end")
+    (cat_lines
+     ["The alias \"tw\" (line 1) is not allowed in concept, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"Nat.nat\" instead"]);
+\<close>
+
+
+section \<open>A type of the theory that is older than the short name\<close>
+
+text \<open>The short name is declared and read in the block all the same, and the recursive
+  occurrences of a datatype are itself; at the theory the name is the type of the theory\<close>
+
+typedecl gq
+datatype pd = PD
+
+context monoid begin
+type_synonym gq = "'a set"
+datatype pd = E1 | E2 pd
+ML \<open>
+  val pd = Type (\<^type_name>\<open>monoid.pd\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "gq" = \<^typ>\<open>'a set\<close>);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "pd" = pd);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>monoid.E2\<close> = pd --> pd);
+\<close>
+end
+
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "gq" = Type (\<^type_name>\<open>gq\<close>, []));
+  val _ = \<^assert> (Syntax.read_typ \<^context> "pd" = Type (\<^type_name>\<open>pd\<close>, []));
+  val _ = \<^assert> (\<^type_name>\<open>pd\<close> <> \<^type_name>\<open>monoid.pd\<close>);
+\<close>
+
+text \<open>An alias of that name in a block is refused, also one to the type of the theory, which is
+  written by its long name.  In the context of an instance, so is an alias whose name is that of
+  a type already; the alias that a package gives to the type it declares is let through\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val gq = "Type_Notation_Instance_Test.gq";
+  val _ = check (run_in thy ("context monoid begin type_alias gq = " ^ gq ^ " end"))
+    (cat_lines
+     ["The alias \"gq\" (line 1) is not allowed in concept, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"" ^ gq ^ "\" instead"]);
+  val _ = check (run_in thy ("context lm begin type_alias gq = " ^ gq ^ " end"))
+    (cat_lines
+     ["The alias \"gq\" (line 1) is not allowed in instance contexts, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"" ^ gq ^ "\" instead"]);
+  (*the position is that of the name*)
+  val _ = check (run_in thy "context monoid begin\ntype_alias\ngq = nat end")
+    (cat_lines
+     ["The alias \"gq\" (line 3) is not allowed in concept, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"Nat.nat\" instead"]);
+  (*a short name that the block of a concept declared after an alias of that name*)
+  val _ = check
+    (run_in thy
+      "context monoid begin type_alias hz = nat type_synonym hz = \"'a set\" type_alias hz = nat end")
+    (cat_lines
+     ["The alias \"hz\" (line 1) is not allowed in concept, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"Nat.nat\" instead"]);
+  (*a type that the context of an instance declared: no structure provides its name there*)
+  val _ = check
+    (run_in thy ("context lm begin datatype gq = Z1 | Z2 gq type_alias gq = " ^ gq ^ " end"))
+    (cat_lines
+     ["The alias \"gq\" (line 1) is not allowed in instance contexts, because \"lm.gq\" is already a type",
+      "Please use a different name"]);
+  (*a name that no structure provides; the theory*)
+  val _ = check (run_in thy "context monoid begin type_alias bool = HOL.bool end") "no error";
+  val _ = check (run_in thy ("type_alias gq = " ^ gq)) "no error";
+\<close>
+
+
+section \<open>An instance in a concept\<close>
+
+text \<open>The instance term and the structure of the concept both provide short names.  Where they
+  read a name as the same type it is read; group has declared tr again, so tr has two readings\<close>
+
+concept_instance (in group) gm: monoid = "group.monoid \<S>"
+  done
+
+context group.gm begin
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = \<^assert> (Syntax.read_typ ctxt "q" = \<^typ>\<open>'a list\<close>);
+  val _ = check (read_error ctxt "tr")
+    (cat_lines
+     ["Ambiguous type name \"tr\"",
+      "Candidates:",
+      "  monoid.tr    (from \"monoid group.gm \<S>\")",
+      "  group.tr     (from \"group \<S>\")",
+      "Please write one of the above candidate types",
+      "Failed to parse type"]);
+\<close>
+end
+
+text \<open>a type declared there with that name: neither structure provides the name from there
+  to the end of the block\<close>
+
+context group.gm begin
+datatype tr = G1 | G2 tr
+ML \<open>
+  val tr = Type (\<^type_name>\<open>group.gm.tr\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "tr" = tr);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>group.gm.G2\<close> = tr --> tr);
+\<close>
+end
+
+context group.gm begin
+ML \<open>
+  val _ = check (read_error \<^context> "tr")
+    (cat_lines
+     ["Ambiguous type name \"tr\"",
+      "Candidates:",
+      "  monoid.tr    (from \"monoid group.gm \<S>\")",
+      "  group.tr     (from \"group \<S>\")",
+      "Please write one of the above candidate types",
+      "Failed to parse type"]);
+\<close>
+end
+
+text \<open>comm_group has no type of its own and has the tr of group: the candidate of the structure
+  of the concept is shown with comm_group, the concept of that structure\<close>
+
+concept_instance (in comm_group) cgm: monoid = "group.monoid \<S>"
+  done
+
+context comm_group.cgm begin
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = \<^assert> (Syntax.read_typ ctxt "q" = \<^typ>\<open>'a list\<close>);
+  val _ = check (read_error ctxt "tr")
+    (cat_lines
+     ["Ambiguous type name \"tr\"",
+      "Candidates:",
+      "  monoid.tr    (from \"monoid comm_group.cgm \<S>\")",
+      "  group.tr     (from \"comm_group \<S>\")",
+      "Please write one of the above candidate types",
+      "Failed to parse type"]);
+\<close>
+end
+
+end

@@ -43,3 +43,19 @@ session Concept_Instance_Test in "Instance" = Concept +
     Core_Test_Path
     Core_Test_Path2
     Core_Test_View_Source
+
+session Concept_Type_Notation_Test in "Type_Notation" = Concept +
+  description "
+    The short names of types that the blocks of concepts declare: declaring them, reading them
+    in the blocks of concepts and in the contexts of instances, the errors, and aliases in blocks
+    (ai-artifacts/CONCEPT_TYPE_WORLD_NOTATION_PLAN.md).  Each check is an assertion, which fails
+    the build; no NAME.out is written.
+  "
+  theories
+    Type_Notation_Test
+    Type_Notation_Datatype_Test
+    Type_Notation_Stock_Test
+    Type_Notation_Later_Test
+    Type_Notation_Other_Test
+    Type_Notation_Join_Test
+    Type_Notation_Instance_Test
