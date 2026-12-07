@@ -46,6 +46,15 @@ fun provable ctxt text =
           context 1)) ()
   end;
 
+(*the simp rules of the context with this text in them*)
+fun simp_rules ctxt part =
+  let
+    val found =
+      Simplifier.dest_simps (Simplifier.simpset_of ctxt) |> map (shown ctxt o #2)
+      |> filter (String.isSubstring part);
+    val _ = out ("  simp rules with " ^ part ^ ": " ^ commas found);
+  in found end;
+
 (*the safety of the entries of the intro table with this conclusion*)
 fun safety_of ctxt text =
   let val goal = Syntax.read_prop ctxt text in
@@ -183,28 +192,78 @@ ML_val \<open>
     (not (ITest.provable \<^context> "m5 (units5' (units5 zm5))"));
 \<close>
 
-text \<open>the case of the hook inside a completion (2026-12-07, review BC2): a user's rule has the
-  proposition of a declared copy at a view; when the rule upstream is deleted, the view deletes its
-  copy, the reasoner calls the hook for the user's rule, and the hook completes the theory again
-  while the outer completion declares\<close>
+text \<open>the case of the hook inside a completion (reviews of 2026-12-07, BC2, AD1, AD3): a user's
+  rule has the proposition of a copy that a view declares and holds.  When the rule upstream is
+  deleted, the view deletes its copy, the reasoner calls the hook for the user's rule, and the
+  hook completes the theory again while the outer completion declares.  The deletion inside a
+  block: what the view makes of it for its host reaches the instance zh6 of the host, at the
+  level too\<close>
 
-consts u6 :: "'a m5 \<Rightarrow> 'a m5"
+consts u6 :: "'a set \<Rightarrow> 'a m5"
 
 concept 'a h6 = carrier :: "'a set" + v: "'a m5" where carrier = carrier
+concept_instance zh6: h6 where carrier = "{1::nat}"  v.one = "0" by -
 
-lemma (in m5) up6 [concept_intro]: "m5 (u6 \<S>)"
+lemma user6 [concept_intro]: "h6 S \<Longrightarrow> m5 (u6 (h6.carrier S))"
   sorry
 
-lemma user6 [concept_intro]: "h6 S \<Longrightarrow> m5 (u6 (h6.v S))"
+lemma (in m5) up6 [concept_intro, simp]: "m5 (u6 (m5.carrier \<S>))"
   sorry
 
 ML \<open>val h6_rows = length (ITest.rows \<^context> "h6")\<close>
 
-declare (in m5) up6 [concept_intro del]
+ML_val \<open>
+  val _ = ITest.check "before: zh6 has the simp copy of up6 that comes through the view"
+    (length (ITest.simp_rules \<^context> "m5 (u6 {1})") = 1);
+\<close>
+
+context m5
+begin
+
+declare up6 [concept_intro del, simp del]
 
 ML_val \<open>
-  val _ = ITest.check "the upstream deletion with a user's rule of the same proposition: it completes"
-    (length (ITest.rows \<^context> "h6") > h6_rows);
+  val _ = ITest.check "in the block: the deletion reaches the copy at zh6 at the level"
+    (null (ITest.simp_rules \<^context> "m5 (u6 {1})"));
+\<close>
+
+end
+
+ML_val \<open>
+  val rs = ITest.rows \<^context> "h6";
+  val user6 = Thm.prop_of @{thm user6};
+  val _ = ITest.check "the hook gives a deletion of the user's rule itself"
+    (exists (fn {id = Concept_Import.Own _, rule, sources, ...} =>
+        Thm.prop_of rule aconv user6 andalso exists Concept_Import.is_deletion sources
+      | _ => false) rs);
+  val _ = ITest.check "the table of h6: two rows more, each once"
+    (length rs = h6_rows + 2 andalso
+      not (has_duplicates (op =) (map (fn {id, ...}: Concept_Import.row => id) rs)));
+  val _ = ITest.check "after the block: zh6 has no simp copy of up6"
+    (null (ITest.simp_rules \<^context> "m5 (u6 {1})"));
+\<close>
+
+text \<open>the deletion by the hook is one of the user's rule, not of a row that a view has made of
+  the same proposition: here that row is the later one in the table of h6\<close>
+
+consts u7 :: "'a set \<Rightarrow> 'a m5"
+
+lemma user7 [concept_intro]: "h6 S \<Longrightarrow> m5 (u7 (h6.carrier S))"
+  sorry
+
+lemma (in m5) up7 [concept_intro]: "m5 (u7 (m5.carrier \<S>))"
+  sorry
+
+ML_val \<open>
+  val _ = ITest.check "before: zh6 has the copy of user7"
+    (ITest.provable \<^context> "m5 (u7 {1::nat})");
+\<close>
+
+declare user7 [concept_intro del]
+
+ML_val \<open>
+  val _ = ITest.check "the user's deletion of user7 reaches its copy at zh6"
+    (not (ITest.provable \<^context> "m5 (u7 {1::nat})"));
 \<close>
 
 ML_val \<open>ITest.finish ()\<close>

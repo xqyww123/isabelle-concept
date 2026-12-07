@@ -634,6 +634,17 @@ val _ = Test.check "after the deletion: simp does not prove ok on the writing of
   (not (Test.by_simp \<^context> "good {0..5} (0::nat)"));
 \<close>
 
+text \<open>a deletion carried to the rule of the package takes effect in front of its own row, so
+  that the addition of the row comes last at m5, as in the theory (review of 2026-12-07, CC2)\<close>
+
+declare (in marked) ok [simp del, simp]
+
+ML \<open>
+val _ = Test.check "ok [simp del, simp]: the theory has the rule, and m5 its copy"
+  (length (Test.simp_rules \<^context> "good (marked.carrier ?\<S>) (marked.point ?\<S>)") = 1 andalso
+   length (Test.simp_rules \<^context> "good {0..5} 0") = 1);
+\<close>
+
 
 section \<open>of_concept\<close>
 
@@ -736,8 +747,7 @@ ML \<open>
 val _ = instance_case \<^context>
   "of_concept _ at monoid.sub, an instance in a concept: made now on the fixed term"
   @{thm monoid.r_one'[of_concept _]}
-  (fn th => Thm.nprems_of th = 1 andalso
-    not (String.isSubstring "concept" (Test.shown \<^context> th)) andalso
+  (fn th => Test.shown \<^context> th = "?x \<in> H \<Longrightarrow> monoid.mult \<S> ?x (monoid.one \<S>) = ?x" andalso
     length (Thm.hyps_of th) = 1);
 val _ = instance_case \<^context>
   "of_concept _ on a destruction lemma: the local form, by the assumption concept t"
@@ -1129,6 +1139,31 @@ ML \<open>
 val _ = Test.check "pn7: the deletion reaches the two copies"
   (null (Test.simp_rules \<^context> "tagc {..7} 3") andalso
     null (Test.simp_rules \<^context> "tagc {x. x \<le> 7} 3"));
+\<close>
+
+text \<open>which rules that the package adds for assumptions of a header a deletion reaches (review
+  of 2026-12-07, CC4): those that the simplifier makes of the deleted rule, and no other\<close>
+
+ML \<open>
+val _ = Test.check "car_simp [simp del]: the copies at pn of the rules for inside and nonempty stay"
+  (length (Test.simp_rules \<^context> "3 \<in> {0..5} \<equiv> True") = 1 andalso
+    length (Test.simp_rules \<^context> "{0..5} \<noteq> {} \<equiv> True") = 1);
+\<close>
+
+declare (in pointed) nonempty [simp del]
+
+ML \<open>
+val _ = Test.check "nonempty [simp del], a negation: the rule of the package and its copy at pn stay"
+  (length (Test.simp_rules \<^context> "pointed.carrier ?\<S> \<noteq> {} \<equiv> True") = 1 andalso
+    length (Test.simp_rules \<^context> "{0..5} \<noteq> {} \<equiv> True") = 1);
+\<close>
+
+declare (in pointed) inside [iff del]
+
+ML \<open>
+val _ = Test.check "inside [iff del]: the rule of the package and its copy at pn are gone"
+  (null (Test.simp_rules \<^context> "pointed.point ?\<S> \<in> pointed.carrier ?\<S> \<equiv> True") andalso
+    null (Test.simp_rules \<^context> "3 \<in> {0..5} \<equiv> True"));
 \<close>
 
 
@@ -1545,6 +1580,188 @@ proof -
   \<close>
   show ?thesis ..
 qed
+
+section \<open>use_concept and of_concept where a rule needs a search\<close>
+
+text \<open>(review of 2026-12-07, BD1) cqK b has the source zqK 0 at its major parent: the equation
+  of gqK.sqK (cqK b) with zqK 0 has the premise concept (cqK b), which a search proves only
+  where the fact of the call has been taken apart, as the condition qc b is not known.  So a
+  copy comes out rewritten only where the fact is taken apart once a search starts.  The source
+  has a parameter, so that the rows of sqK at cqK b are imported.  The rule that needs the
+  search is the first of sq1, in the middle of sq2, the last of sq3\<close>
+
+consts qc :: "bool \<Rightarrow> bool"
+
+concept 'a sq1 = carrier :: "'a set" + one :: 'a
+concept 'a gq1 = "'a sq1" + inv :: "'a \<Rightarrow> 'a"
+concept_instance zq1: sq1 where carrier = "UNIV :: int set"  one = "n + 1" for n :: int by -
+concept_instance cq1: "int gq1" where super = "zq1 0"  inv = "uminus" if c: "qc b" for b :: bool
+  sorry
+
+concept 'a sq2 = carrier :: "'a set" + one :: 'a
+concept 'a gq2 = "'a sq2" + inv :: "'a \<Rightarrow> 'a"
+concept_instance zq2: sq2 where carrier = "UNIV :: int set"  one = "n + 2" for n :: int by -
+concept_instance cq2: "int gq2" where super = "zq2 0"  inv = "uminus" if c: "qc b" for b :: bool
+  sorry
+
+concept 'a sq3 = carrier :: "'a set" + one :: 'a
+concept 'a gq3 = "'a sq3" + inv :: "'a \<Rightarrow> 'a"
+concept_instance zq3: sq3 where carrier = "UNIV :: int set"  one = "n + 3" for n :: int by -
+concept_instance cq3: "int gq3" where super = "zq3 0"  inv = "uminus" if c: "qc b" for b :: bool
+  sorry
+
+lemma (in sq1) a_field [simp]: "sq1.one \<S> \<in> sq1.carrier \<S> \<or> False"
+  sorry
+lemma (in sq1) a_quiet [simp]: "(0::nat) + 0 = 0 \<or> False"
+  sorry
+
+lemma (in sq2) b_quiet [simp]: "(0::nat) + 0 = 0 \<or> False"
+  sorry
+lemma (in sq2) b_field [simp]: "sq2.one \<S> \<in> sq2.carrier \<S> \<or> False"
+  sorry
+lemma (in sq2) b_quiet2 [simp]: "(1::nat) + 0 = 1 \<or> False"
+  sorry
+
+lemma (in sq3) c_quiet [simp]: "(0::nat) + 0 = 0 \<or> False"
+  sorry
+lemma (in sq3) c_field [simp]: "sq3.one \<S> \<in> sq3.carrier \<S> \<or> False"
+  sorry
+
+lemma True
+proof -
+  use_concept "gq1 (cq1 True)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept, the first rule needs a search: its copy is rewritten"
+      (length (Test.simp_rules \<^context> "0 + 1 \<in> UNIV \<or> False") = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma True
+proof -
+  use_concept "gq2 (cq2 True)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept, a rule in the middle needs a search: its copy is rewritten"
+      (length (Test.simp_rules \<^context> "0 + 2 \<in> UNIV \<or> False") = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma True
+proof -
+  use_concept "gq3 (cq3 True)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept, the last rule needs a search: its copy is rewritten"
+      (length (Test.simp_rules \<^context> "0 + 3 \<in> UNIV \<or> False") = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a concept_intro rule whose copy concept_import_simp makes without a search, while its form
+  by the selector Simpset alone needs one: that form is the copy, and the intro table has no
+  entry of the rule unrewritten\<close>
+
+concept 'a tq = carrier :: "'a set"
+consts wrapq :: "'a set \<Rightarrow> 'a tq"
+
+concept 'a sq4 = carrier :: "'a set" + one :: 'a
+concept 'a gq4 = "'a sq4" + inv :: "'a \<Rightarrow> 'a"
+concept_instance zq4: sq4 where carrier = "UNIV :: int set"  one = "n" for n :: int by -
+concept_instance cq4: "int gq4" where super = "zq4 0"  inv = "uminus" if c: "qc b" for b :: bool
+  sorry
+
+lemma cq4_source [concept_import_simp]: "gq4.sq4 (cq4 b) = zq4 0"
+  sorry
+lemma (in sq4) d_intro [concept_intro]: "tq (wrapq (sq4.carrier \<S>))"
+  sorry
+
+lemma True
+proof -
+  use_concept "gq4 (cq4 True)" sorry
+  ML_val \<open>
+    fun entries text =
+      let val goal = Syntax.read_prop \<^context> text in
+        Concept_Reasoner.entries_for \<^context> goal
+        |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal)
+      end;
+    val _ = Test.check "use_concept, concept_intro: the copy is an entry, the rule unrewritten is none"
+      (not (null (entries "tq (wrapq (UNIV :: int set))")) andalso
+        null (entries "tq (wrapq (sq4.carrier (gq4.sq4 (cq4 True))))"));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a call after a deletion\<close>
+
+declare (in sq1) a_quiet [simp del]
+
+lemma True
+proof -
+  use_concept "gq1 (cq1 False)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept after a deletion: the copy is rewritten"
+      (length (Test.simp_rules \<^context> "0 + 1 \<in> UNIV \<or> False") = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a fact with a premise is taken apart at once: its premise, which is no concept fact, is
+  among the premises of the simplifier only where the fact is taken apart, and the rewriting
+  uses it there without a search (re-review of 2026-12-07, RC1)\<close>
+
+consts mkq :: "bool \<Rightarrow> int sq1"
+
+lemma mkq_carrier [concept_import_simp]: "qc b \<Longrightarrow> sq1.carrier (mkq b) = UNIV"
+  sorry
+
+lemma True
+proof -
+  use_concept "qc True \<Longrightarrow> sq1 (mkq True)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept on a fact with a premise: the rewriting uses the premise"
+      (length (Test.simp_rules \<^context> "sq1.one (mkq True) \<in> UNIV") = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>of_concept, which proves its proposition, now that qc True is known\<close>
+
+lemma qc_True [simp]: "qc True"
+  sorry
+
+lemmas oc_cq1 = sq1.a_field[of_concept "gq1 (cq1 True)"]
+
+ML \<open>
+val _ = Test.check "of_concept where the rule needs a search: the copy is rewritten"
+  (Test.fact \<^context> "oc_cq1" "0 + 1 \<in> UNIV \<or> False");
+\<close>
+
+
+section \<open>of_concept: the copy that a site holds, and one made now\<close>
+
+text \<open>of_concept gives the copy that a site holds, not one made now: after the copy at zint is
+  stored, concept_import_simp gains a rule that a copy made now uses; cnd holds its copy under
+  its premise, so there the copy is made now (from a review by concept C, 2026-12-07)\<close>
+
+definition tick :: "'a \<Rightarrow> 'a" where "tick x = x"
+
+lemma (in monoid) tick_one [simp]: "tick (monoid.one \<S>) \<in> monoid.carrier \<S>"
+  sorry
+
+lemma tick_import [concept_import_simp]: "tick x = x"
+  by (simp add: tick_def)
+
+lemmas oc_tick_zint = monoid.tick_one[of_concept "monoid zint"]
+lemmas oc_tick_cnd = monoid.tick_one[of_concept "monoid cnd"]
+
+ML \<open>
+val _ = Test.check "of_concept at zint after concept_import_simp has changed: the copy that zint holds"
+  (Test.fact \<^context> "oc_tick_zint" "tick 0 \<in> UNIV" andalso
+    Test.holds \<^context> "zint" "tick 0 \<in> UNIV");
+val _ = Test.check "of_concept at cnd: the copy made now, by the new rule"
+  (Test.fact \<^context> "oc_tick_cnd" "0 \<in> UNIV" andalso
+    not (Test.fact \<^context> "oc_tick_cnd" "tick"));
+\<close>
 
 ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"

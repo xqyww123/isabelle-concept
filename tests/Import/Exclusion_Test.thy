@@ -219,6 +219,33 @@ ML_val \<open>
       exists (from_x o #id) rows);
 \<close>
 
+text \<open>a node whose path passes through a view with a qualifier and then further down (review of
+  2026-12-07, AD4): the view y of e9 has the node of cv.super given as zm8, where cv is a view of
+  k9 on cm9 and super is the major parent m8 of cm9.  The site of cv makes rows of k9 from the
+  tables of cm9 and of m8; at the view y the rows from m8 are not made, the row from cm9 is\<close>
+
+concept 'a k9 = carrier :: "'a set" + cv: "'a cm9" where carrier = carrier
+concept 'a e9 = carrier :: "'a set" + y: "int k9" where cv.super = zm8
+
+ML_val \<open>
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "e9.y");
+  val _ = XTest.out ("  nodes of e9.y: " ^
+    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
+  fun shown ({rule, ...}: Concept_Import.row) =
+    XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt (Thm.prop_of rule)));
+  fun through_cv (Concept_Import.Made (_, Concept_Import.Made (s, _))) = String.isSuffix "k9.cv" s
+    | through_cv _ = false;
+  val from_cv =
+    Concept_Import.rows_of thy (Sign.intern_const thy "e9") |> filter (through_cv o #id)
+    |> map shown;
+  val _ = List.app (fn s => XTest.out ("  row of e9 made at y from a row made at cv: " ^ s)) from_cv;
+  val _ = XTest.check "the view y of e9: from the rows made at cv, that of cm9, not those of m8"
+    (not (null nodes) andalso exists (String.isSubstring "tag_cm") from_cv andalso
+      not (exists (String.isSubstring "tag_m ") from_cv));
+\<close>
+
 ML_val \<open>XTest.finish ()\<close>
 
 end
