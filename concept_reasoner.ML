@@ -50,6 +50,7 @@ sig
        {params: (string * (string * typ)) list, hyps: {hyp: term, simp: equation option} list,
         derivation: derivation}
     | Remaining of {cond: term, simp: equation option, closed: thm option}
+  val fold_derivation_terms: {lazy: bool} -> (term -> 'a -> 'a) -> derivation -> 'a -> 'a
   val derivation_terms: derivation -> term list
   val shown_hypothesis: {hyp: term, simp: equation option} -> term
   val shown_condition: {cond: term, simp: equation option, closed: thm option} -> term
@@ -100,6 +101,11 @@ sig
   val theory_propositions: theory -> term list  (*for tests*)
   val masked_theorem_counts: Proof.context -> int list  (*for tests*)
   val premise_registrations: Proof.context -> (term * string) list  (*for tests*)
+  datatype handling = Taken_Apart | Registered_Only | Merged
+  type handled =
+    {prop: term, hyps: term list, how: handling, prems: term list, fresh: serial option}
+  val handled_premises: Proof.context -> handled list
+  val without_cache_where: bool -> (Proof.context -> 'a -> 'b) -> Proof.context -> 'a -> 'b
   val auto_extraction: bool Config.T
   val extract_concepts: thm list -> Proof.context -> Proof.context
   val lookup_fact: Proof.context -> term -> thm option
@@ -148,6 +154,17 @@ type entry = {concept: string, rule: thm, user: bool, safety: safety, pos: Posit
 
 fun map_entry_rule f ({concept, rule, user, safety, pos}: entry) : entry =
   {concept = concept, rule = f rule, user = user, safety = safety, pos = pos};
+
+
+
+(** without a table of the concept cache **)
+
+(*f on x without a table of the concept cache where wrap holds, else as it is; only the result
+  of f is kept (4.11 of the plan of the cache)*)
+fun without_cache_where wrap f ctxt x =
+  if wrap then
+    #1 (Concept.without_concept_cache (fn ctxt' => fn x' => (f ctxt' x', ctxt')) ctxt x)
+  else f ctxt x;
 
 
 
@@ -281,14 +298,17 @@ fun of_thm hold ctxt th0 =
             SOME (Form {equation = SOME eq, ...}) => Lazy.force eq
           | _ => Thm.reflexive ct);
         fun prem_conv ctxt' = Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv I) ctxt';
-        (*the premises are assumed, and discharged again: they stay premises*)
+        (*the premises are assumed, and discharged again: they stay premises.  Premises held
+          change the tables of the context: where there are any, the conversion runs without a
+          table of the concept cache (4.11 of the plan of the cache)*)
         fun conclusion ctxt' th1 =
           let
             val prems = Thm.cprems_of th1;
             val assumed = map Thm.assume prems;
           in
             Drule.implies_elim_list th1 assumed
-            |> Conv.fconv_rule (fact_conv (hold assumed) ctxt')
+            |> without_cache_where (not (null prems))
+                (fn ctxt'' => Conv.fconv_rule (fact_conv (hold assumed) ctxt'')) ctxt'
             |> Drule.implies_intr_list prems
           end;
       in
@@ -1349,20 +1369,26 @@ and premise =
         derivation: derivation}
   | Remaining of {cond: term, simp: equation option, closed: thm option};
 
-fun equation_props (simp: equation option) = map (Thm.prop_of o Lazy.force) (the_list simp);
+(*f on every term that a derivation speaks of, the parameters of its wrappers among them, in
+  order; lazy: also on the propositions of its lazy values, the rules and the equations, which
+  are forced, else they are left alone.  Every pattern names all fields: one added later must be
+  taken here*)
+fun fold_derivation_terms {lazy} f =
+  let
+    fun forced th = if lazy then f (Thm.prop_of (Lazy.force th)) else I;
+    fun equation (simp: equation option) = fold forced (the_list simp);
+    fun goal (Goal {goal, solutions}) = f goal #> fold solution solutions
+    and solution (Solution {entry = _, rule, premises}) = forced rule #> fold premise premises
+    and premise (Concept {params, hyps, derivation}) =
+          fold (f o Free o #2) params #> fold (fn {hyp, simp} => f hyp #> equation simp) hyps #>
+          goal derivation
+      | premise (Remaining {cond, simp, closed}) =
+          f cond #> equation simp #> fold (f o Thm.prop_of) (the_list closed);
+  in goal end;
 
 (*every term that a derivation speaks of, the parameters of its wrappers among them: with their
   schematic variables fixed, nothing in it has one*)
-fun derivation_terms (Goal {goal, solutions}) =
-  goal ::
-  maps (fn Solution {rule, premises, ...} =>
-    Thm.prop_of (Lazy.force rule) ::
-    maps
-      (fn Concept {params, hyps, derivation} =>
-            map (Free o #2) params @ maps (fn {hyp, simp} => hyp :: equation_props simp) hyps @
-              derivation_terms derivation
-        | Remaining {cond, simp, closed} =>
-            cond :: equation_props simp @ map Thm.prop_of (the_list closed)) premises) solutions;
+fun derivation_terms derivation = build_rev (fold_derivation_terms {lazy = true} cons derivation);
 
 (*a condition, and a hypothesis of a premise, as it is given to the user: what the selector Simpset
   made of it, where that is another proposition*)
@@ -1830,14 +1856,46 @@ fun enter_lookup th0 ctxt =
   under premises it is a rule whose premises are only sufficient*)
 fun put_safety fact = if Thm.no_prems (Form.thm_of fact) then Safe_By_System else Unsafe;
 
+(*The premises dealt with in a context, by the handler of simp or held while a fact is brought
+  into its form (hold_premises), the latest first: each as the theorem dealt with (its
+  proposition and hypotheses), how, and the premises of the simplifier in the context it was
+  dealt with in.  The key of the concept cache reads them (item 7 of 4.3 of the plan of the
+  cache).  fresh: where the work on it started a search inside another one (the simp runs in
+  the work of a search: a closing, or a run of the selector Simpset), a serial of its own, so
+  that it equals no other item*)
+datatype handling = Taken_Apart | Registered_Only | Merged;
+type handled =
+  {prop: term, hyps: term list, how: handling, prems: term list, fresh: serial option};
+
+structure Handled = Proof_Data
+(
+  type T = handled list;
+  fun init _ = [];
+);
+
+(*the work on th, how th is dealt with, and its item*)
+fun deal_with how th work ctxt0 =
+  let val (ctxt, searched) = Concept_Type.noting_searches work ctxt0 in
+    ctxt |> Handled.map (cons
+      {prop = Thm.prop_of th, hyps = Thm.hyps_of th, how = how,
+       prems = map Thm.prop_of (Simplifier.prems_of ctxt0),
+       fresh = if searched then SOME (serial ()) else NONE})
+  end;
+
+fun handled_premises ctxt = rev (Handled.get ctxt);
+
 (*f where the hypotheses of th0 are premises of the simplifier in force, as wherever what f
   writes for th0 is read; the simpset of the context is put back, the same value: so the
-  handler of simp never changes the simpset of the simplifier that calls it*)
-fun with_premise th0 f ctxt =
-  ctxt
-  |> Simplifier.add_prems (map Thm.assume (Thm.chyps_of th0))
-  |> f
-  ||> Simplifier.put_simpset (Simplifier.simpset_of ctxt);
+  handler of simp never changes the simpset of the simplifier that calls it.  f runs without a
+  table of the concept cache, for the intro table is half made (4.11 of the plan of the
+  cache)*)
+fun with_premise th0 f ctxt0 =
+  Concept.without_concept_cache (fn ctxt => fn () =>
+      ctxt
+      |> Simplifier.add_prems (map Thm.assume (Thm.chyps_of th0))
+      |> f
+      ||> Simplifier.put_simpset (Simplifier.simpset_of ctxt))
+    ctxt0 ();
 
 (*What goes into the table for a fact C t (6 of the plan of the reasoner).  Let u be t below the
   views of major parents at its head; these keep the hidden field.  Where u is made by an
@@ -1922,7 +1980,7 @@ fun leaf_of ctxt th =
   it came in, then strengthened and put, with the mask of its premise, where the premise is in
   force; nothing is taken apart or activated, and a premise of another kind gives nothing*)
 and put_premise th0 =
-  #2 o with_premise th0 (fn ctxt =>
+  deal_with Registered_Only th0 (#2 o with_premise th0 (fn ctxt =>
     let val th = normal ctxt th0 in
       ((),
        (case leaf_of ctxt th of
@@ -1932,7 +1990,7 @@ and put_premise th0 =
              |> put_strengthened {keep = false} mask fact |> #2
            end
        | _ => ctxt))
-    end)
+    end))
 
 (*The premises of a theorem held as true while its conclusion is brought into its form; nowhere
   else is a premise of a fact held.  The concept facts among their parts are put as a premise
@@ -4840,10 +4898,12 @@ fun simp_handler ctxt th =
         if Concept_Type.making_form ctxt then put_premise th ctxt
         else
           (case registered_work ctxt th of
-            SOME work => merge_work work ctxt
+            SOME work => deal_with Merged th (merge_work work) ctxt
           | NONE =>
-              destruct_assms {safe_intro = false, notation = false, masked_entries = true}
-                Internal_Call [th] ctxt);
+              deal_with Taken_Apart th
+                (destruct_assms {safe_intro = false, notation = false, masked_entries = true}
+                  Internal_Call [th])
+                ctxt);
     in SOME (Simplifier.get_mksimps_context ctxt' th ctxt') end;
 
 val _ =

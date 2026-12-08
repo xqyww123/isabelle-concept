@@ -77,8 +77,6 @@ sig
   val replaced_simpset: Proof.context -> simpset option
   val contextual_simpset: Proof.context -> simpset
   val trace: bool Config.T
-  val restoring: (unit -> exn option -> unit) -> Proof.context -> Proof.context
-  val with_restoring: ('a -> bool) -> (Proof.context -> 'a) -> Proof.context -> 'a
   val selector_rewrite: Proof.context -> cterm -> thm option
   val selector_conv: Proof.context -> conv
   val selector_full_conv: Proof.context -> conv
@@ -96,6 +94,10 @@ sig
   val selector_simp_step_limit: int Config.T
   exception STOP
   structure Goal_Count: BOUNDED_COUNT
+  val note_search: Proof.context -> unit
+  val noting_searches: (Proof.context -> Proof.context) -> Proof.context ->
+    Proof.context * bool
+  val outside_searches: Proof.context -> Proof.context
   val condition_solver_step_limit: int Config.T
   val put_closing_simpset: closing_simpset -> Proof.context -> Proof.context
   val closing_rewrite: Proof.context -> closing_simpset -> cterm -> thm option
@@ -1458,29 +1460,32 @@ val selector_simp_step_limit =
 exception STOP;
 structure Goal_Count = Bounded_Count(exception EXCEEDED = STOP);
 
-(*State outside the units and the closings of conditions that work inside them changes.  It is
-  put back where a unit or a closing does not give its result, so that it leaves nothing behind:
-  save is called before it; what save gives is called where it reaches its bound, with NONE,
-  and where an exception ends it, with that exception*)
-structure Restoring = Proof_Data
+(*Whether a search inside another one (a search of a call that started earlier) has started
+  under f, a change of the context: the context it gives, with the notes around as they were,
+  and whether one has.  Such a search notes itself at its entrance (note_search), also where
+  the cache of the searches gives its result; every noting_searches around it hears of it.
+  Declared here, so that the reasoner can ask*)
+structure Searches_Started = Proof_Data
 (
-  type T = (unit -> exn option -> unit) list;
+  type T = bool Unsynchronized.ref list;
   fun init _ = [];
 );
 
-fun restoring save = Restoring.map (cons save);
+fun note_search ctxt = List.app (fn started => started := true) (Searches_Started.get ctxt);
 
-(*f ctxt, a unit or a closing; reached: whether what it gives says that it reached a bound*)
-fun with_restoring reached f ctxt =
+fun noting_searches f ctxt =
   let
-    val saved = map (fn save => save ()) (Restoring.get ctxt);
-    fun restore ending = List.app (fn put_back => put_back ending) saved;
-    val result = \<^try>\<open>f ctxt catch exn => (restore (SOME exn); Exn.reraise exn)\<close>;
-  in if reached result then restore NONE else (); result end;
+    val started = Unsynchronized.ref false;
+    val ctxt' = f (Searches_Started.map (cons started) ctxt);
+  in (Searches_Started.put (Searches_Started.get ctxt) ctxt', ! started) end;
+
+(*the context of the outermost search of a call: no noting_searches around it hears of the
+  searches inside it, which are not inside a search of a call that started earlier*)
+val outside_searches = Searches_Started.put [];
 
 fun bounded simplifying f ctxt =
   let val n = Config.get ctxt selector_simp_step_limit in
-    (case with_restoring is_none (Simp_Steps.limited n f) ctxt of
+    (case Simp_Steps.limited n f ctxt of
       NONE =>
         (if Config.get ctxt trace then
           tracing ("the selector Simpset stopped: it reached its bound of " ^
@@ -1606,9 +1611,11 @@ structure Selector_Simpset = Generic_Data
 fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
 
 (*the context having ss in place of the selector Simpset as simpset, with the premises that a
-  surrounding simplification has assumed (put_simpset alone drops them)*)
+  surrounding simplification has assumed (put_simpset alone drops them).  The simpset that it
+  replaces is that of the simp call where none is noted (4.13 of the cache plan)*)
 fun put_as_selector_simpset ss ctxt =
   ctxt
+  |> Concept.note_call_simpset (Simplifier.simpset_of ctxt)
   |> Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept)
   |> Simplifier.put_simpset ss
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
@@ -1711,9 +1718,8 @@ fun put_closing_simpset (Closing_Simpset ss) ctxt =
 
 (*ct rewritten once as in asm_lr_rewrite by the closing simpset, with the premises of ctxt that it
   lacks, in beta-eta normal form, on a context in which a form is made; none where the
-  simplifier steps of concept_fact_condition_solver_step_limit do not suffice, and then what
-  restoring saved is put back, as where an exception ends it.  The steps count on that bound
-  alone, on no enclosing counter*)
+  simplifier steps of concept_fact_condition_solver_step_limit do not suffice.  The steps count
+  on that bound alone, on no enclosing counter*)
 fun closing_rewrite ctxt closing ct =
   let
     val ctxt1 = put_closing_simpset closing ctxt |> Config.put making_form_config true;
@@ -1722,9 +1728,8 @@ fun closing_rewrite ctxt closing ct =
       |> Simplifier.add_prems
           (subtract Thm.eq_thm_prop (Simplifier.prems_of ctxt1) (Simplifier.prems_of ctxt));
   in
-    with_restoring is_none
-      (Simp_Steps.limited_alone (Config.get ctxt condition_solver_step_limit)
-        (fn ctxt3 => (Simplifier.asm_lr_rewrite ctxt3 then_conv Drule.beta_eta_conversion) ct))
+    Simp_Steps.limited_alone (Config.get ctxt condition_solver_step_limit)
+      (fn ctxt3 => (Simplifier.asm_lr_rewrite ctxt3 then_conv Drule.beta_eta_conversion) ct)
       ctxt2
   end;
 

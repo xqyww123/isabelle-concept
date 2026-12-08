@@ -1,0 +1,514 @@
+(*  Title:      Goal_Bound_Test.thy
+
+The bound on the goals of one call of the search, concept_fact_goal_limit, and the bound on the
+goals that the searches inside one closing of a condition tell,
+concept_fact_condition_solver_goal_limit.
+*)
+
+theory Goal_Bound_Test
+  imports Closing_Level_Test
+begin
+
+text \<open>The rules.
+  \<^item> gs_h and gs_k: two rules without conditions on every goal m (gs _), each with a new goal:
+    the goals double at every step and none is ever closed.
+  \<^item> gl_h and gl_base: a rule that loops, and a rule that leaves a condition.
+  \<^item> pc_m and pp_m of Closing_Level_Test (P1), with pc_m2 and pq_m of the same shape: the
+    closing of each of the two conditions of a goal m (pc Z) starts a search for m (pc (pf Z)),
+    which has two such conditions again.  pp_m and pq_m are simp rules of the context of a
+    case, and their conditions are proved by the stand-in for the solver concept_fact.
+  \<^item> pt_c, whose condition runs away like that, beside pt_u, which proves the goal outright.
+  \<^item> gx_eq, an equation of the selector Simpset whose condition m (gkc G) the procedure gb_kc
+    proves by a search, which it runs inside try: what that search raises is lost.  gkc_h and
+    gkc_k make that search tell goals without end.  go_x leaves a condition that the selector
+    Simpset tries to rewrite by gx_eq; gn has no rule.
+  \<^item> gy_eq, an equation of the selector Simpset whose condition is the goal m (gt (gy G))
+    itself; the procedure gb_t proves such conditions by a search: giving that goal its form
+    starts a search for the same goal, and so on, before any goal is expanded.
+  \<^item> rc_m with rc_cond, a simp rule of the context of a case: the closing of rccond G proves
+    m (nb G) by a search inside and then runs away on pp (pf G).
+  \<^item> ca_m and cb_m, which leave the same condition ccond G at two goals, one below the other;
+    cc_cond, a simp rule of the context of a case, closes it once m (nb G) is proved.\<close>
+
+axiomatization gs :: "'a m \<Rightarrow> 'a m"
+    and gh :: "'a m \<Rightarrow> 'a m"
+    and gk :: "'a m \<Rightarrow> 'a m"
+    and gl :: "'a m \<Rightarrow> 'a m"
+    and gcond :: "'a m \<Rightarrow> bool"
+    and pq :: "'a m \<Rightarrow> bool"
+    and pt :: "'a m \<Rightarrow> 'a m"
+    and gx :: "'a m \<Rightarrow> 'a m"
+    and gkc :: "'a m \<Rightarrow> 'a m"
+    and go :: "'a m \<Rightarrow> 'a m"
+    and gn :: "'a m \<Rightarrow> 'a m"
+    and gt :: "'a m \<Rightarrow> 'a m"
+    and gy :: "'a m \<Rightarrow> 'a m"
+    and rc :: "'a m \<Rightarrow> 'a m"
+    and rccond :: "'a m \<Rightarrow> bool"
+    and ca :: "'a m \<Rightarrow> 'a m"
+    and cb :: "'a m \<Rightarrow> 'a m"
+    and ccond :: "'a m \<Rightarrow> bool"
+  where gs_h: "m (gs (gh X)) \<Longrightarrow> m (gs X)"
+    and gs_k: "m (gs (gk X)) \<Longrightarrow> m (gs X)"
+    and gl_h: "m (gl (gh X)) \<Longrightarrow> m (gl X)"
+    and gl_base: "gcond X \<Longrightarrow> m (gl X)"
+    and pc_m2: "pq (pf X) \<Longrightarrow> m (pc X)"
+    and pq_m: "m (pc Y) \<Longrightarrow> pq Y"
+    and pt_c: "pp (pf X) \<Longrightarrow> m (pt X)"
+    and pt_u: "m (pt X)"
+    and gx_eq: "m (gkc G) \<Longrightarrow> gx G = G"
+    and gkc_h: "m (gkc (gh X)) \<Longrightarrow> m (gkc X)"
+    and gkc_k: "m (gkc (gk X)) \<Longrightarrow> m (gkc X)"
+    and go_x: "gcond (gx X) \<Longrightarrow> m (go X)"
+    and gy_eq: "m (gt (gy G)) \<Longrightarrow> gy G = G"
+    and rc_m: "rccond G \<Longrightarrow> m (nb G) \<Longrightarrow> m (rc G)"
+    and rc_cond: "m (nb G) \<Longrightarrow> pp (pf G) \<Longrightarrow> rccond G"
+    and ca_m: "ccond G \<Longrightarrow> m (cb G) \<Longrightarrow> m (ca G)"
+    and cb_m: "ccond G \<Longrightarrow> m (cb G)"
+    and cc_cond: "m (nb G) \<Longrightarrow> ccond G"
+
+declare gs_h [concept_intro!] and gs_k [concept_intro!]
+declare gl_h [concept_intro] and gl_base [concept_intro]
+declare pc_m2 [concept_intro]
+declare pt_c [concept_intro] and pt_u [concept_intro]
+declare gkc_h [concept_intro!] and gkc_k [concept_intro!]
+declare go_x [concept_intro] and rc_m [concept_intro]
+declare ca_m [concept_intro] and cb_m [concept_intro]
+
+ML \<open>
+structure GBT =
+struct
+
+structure I = Concept_Reasoner;
+
+(** the output **)
+
+val out_path =
+  Path.append (Resources.master_directory \<^theory>) (Path.basic "goal_bound_test.out");
+
+val lines = Unsynchronized.ref ([]: string list);
+
+(*the file is written again after every line: a later failure loses nothing*)
+fun out s =
+  (Unsynchronized.change lines (cons s);
+   File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
+
+
+(** the procedures **)
+
+(*the stand-in for the solver concept_fact: its calls, and how deep they nest at most;
+  inner: what it does to its context before it searches*)
+val calls = Unsynchronized.ref 0;
+val depth = Unsynchronized.ref 0;
+val deepest = Unsynchronized.ref 0;
+val inner = Unsynchronized.ref (I: Proof.context -> Proof.context);
+fun reset () = (calls := 0; depth := 0; deepest := 0; inner := I);
+
+fun counted f =
+  let
+    val d = ! depth + 1;
+    val _ = (calls := ! calls + 1; depth := d; if d > ! deepest then deepest := d else ());
+  in
+    \<^try>\<open>let val result = f () in depth := d - 1; result end
+      catch exn => (depth := d - 1; Exn.reraise exn)\<close>
+  end;
+
+fun fact_proc ctxt ct =
+  counted (fn () =>
+    Concept_Fact.unconditional_fact (Concept_Search.simplifier NONE) (! inner ctxt)
+      (HOLogic.mk_Trueprop (Thm.term_of ct))
+    |> Option.map (fn th => th RS @{thm Eq_TrueI}));
+
+(*a procedure that searches with conditions, for the work only: it gives nothing.  early: the
+  searches of it that gave a value although a counter of goals around them had run out*)
+val early = Unsynchronized.ref 0;
+fun cond_proc ctxt ct =
+  let
+    val _ =
+      Concept_Search.search {max_distance = NONE, closing = Concept_Search.simplifier NONE} ctxt
+        (HOLogic.mk_Trueprop (Thm.term_of ct));
+    val _ =
+      (case Goal_Count.room ctxt of
+        SOME n => if n < 0 then early := ! early + 1 else ()
+      | NONE => ());
+  in NONE end;
+
+(*the procedure of the selector Simpset on m (gt _): how deep its calls nest at most; beyond
+  the nesting 200 it does nothing*)
+val t_depth = Unsynchronized.ref 0;
+val t_deepest = Unsynchronized.ref 0;
+fun t_proc ctxt ct =
+  let val d = ! t_depth + 1 in
+    if d > 200 then NONE
+    else
+     (t_depth := d;
+      if d > ! t_deepest then t_deepest := d else ();
+      \<^try>\<open>
+        let
+          val found =
+            Concept_Search.search_unconditional Concept_Search.no_closing ctxt
+              (HOLogic.mk_Trueprop (Thm.term_of ct));
+        in t_depth := d - 1; Option.map (fn d => Concept_Search.prove ctxt d RS @{thm Eq_TrueI}) found end
+      catch exn => (t_depth := d - 1; Exn.reraise exn)\<close>)
+  end;
+
+(*the stand-in, losing what its search raises*)
+fun lossy_fact_proc ctxt ct = Option.join (try (fact_proc ctxt) ct);
+
+(*the procedure of the selector Simpset on m (gkc _): what its search raises is lost*)
+fun kc_proc ctxt ct =
+  (case
+    try (Concept_Search.search_unconditional Concept_Search.no_closing ctxt)
+      (HOLogic.mk_Trueprop (Thm.term_of ct))
+   of
+    SOME (SOME d) => SOME (Concept_Search.prove ctxt d RS @{thm Eq_TrueI})
+  | _ => NONE);
+
+end
+\<close>
+
+simproc_setup passive gb_fact ("m G") = \<open>K GBT.fact_proc\<close>
+simproc_setup passive gb_kc ("m (gkc G)") = \<open>K GBT.kc_proc\<close>
+simproc_setup passive gb_t ("m (gt G)") = \<open>K GBT.t_proc\<close>
+simproc_setup passive gb_cond ("m G") = \<open>K GBT.cond_proc\<close>
+simproc_setup passive gb_lossy ("m G") = \<open>K GBT.lossy_fact_proc\<close>
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (fn ctxt =>
+  ctxt |> Simplifier.add_proc \<^simproc>\<open>gb_kc\<close> |> Simplifier.add_simp @{thm gx_eq}
+  |> Simplifier.add_proc \<^simproc>\<open>gb_t\<close> |> Simplifier.add_simp @{thm gy_eq}))\<close>
+
+ML \<open>
+structure GBT_Cases =
+struct
+
+structure I = Concept_Reasoner;
+
+val full = Concept_Search.simplifier (SOME 400);
+
+(*the bounds of a case: the goals of the call, the goals below one closing, the depth*)
+fun bounded {goals, closing_goals, depth} =
+  Config.put Concept_Search.goal_limit goals
+  #> Config.put Concept_Search.condition_solver_goal_limit closing_goals
+  #> Config.put Concept_Search.max_search_distance depth;
+
+fun shown ctxt (I.Found {value, cut_short}) =
+      "found" ^ (if cut_short then ", cut short" else "") ^ ", conditions [" ^
+      commas (map (S.show ctxt) (#conditions (Concept_Search.tidy ctxt value))) ^ "]"
+  | shown _ (I.Failed I.Stopped) = "stopped"
+  | shown _ (I.Failed I.No_Plan) = "no plan"
+  | shown _ (I.Failed I.Not_Concept_Goal) = "not a concept goal";
+
+(*a search for the goal s within the bounds: what it gives, the goals that the call told, and
+  where count is set the calls of the stand-in with their greatest nesting; a derivation found
+  is proved*)
+fun case_of label {count} bounds closing ctxt0 s =
+  \<^try>\<open>let
+    val ctxt = bounded bounds ctxt0;
+    val inner = ! GBT.inner;
+    val _ = (GBT.reset (); GBT.inner := inner);
+    val (r, {goals, ...}) =
+      Timeout.apply (Time.fromSeconds 20)
+        (Concept_Search.search_with_counts {max_distance = NONE, closing = closing} ctxt)
+        (S.goal ctxt s);
+    val _ =
+      (case r of
+        I.Found {value, ...} => ignore (Concept_Search.prove ctxt value)
+      | I.Failed _ => ());
+  in
+    GBT.out (label ^ ": " ^ shown ctxt r ^ "; goals " ^ string_of_int goals ^
+      (if count then
+        "; the stand-in: calls " ^ string_of_int (! GBT.calls) ^ ", greatest nesting " ^
+        string_of_int (! GBT.deepest)
+       else ""))
+  end
+  catch exn => GBT.out (label ^ ": RAISED " ^ General.exnName exn)\<close>;
+
+val counting = {count = true};
+val plain = {count = false};
+
+fun run_all ctxt0 =
+  let
+    val standin = Simplifier.add_proc \<^simproc>\<open>gb_fact\<close>;
+    val p1 = ctxt0 |> Simplifier.add_simp @{thm pp_m} |> Simplifier.add_simp @{thm pq_m} |> standin;
+    val huge = 1000000000;
+  in
+    (*the count ends a search that the depth bound does not end in any time: the 101st goal is
+      refused*)
+    case_of "two rules without conditions, 100 goals" plain
+      {goals = 100, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0 "m (gs S)";
+    GBT.out ("two rules without conditions, a search without conditions: " ^
+      (case
+        Timeout.apply (Time.fromSeconds 20)
+          (Concept_Search.search_unconditional Concept_Search.no_closing
+            (bounded {goals = 100, closing_goals = 100, depth = 100} ctxt0))
+          (S.goal ctxt0 "m (gs S)")
+       of SOME _ => "found" | NONE => "none"));
+    (*the depth bound ends the loop, and the rule with the condition gives the result; with
+      the depth bound out of reach the loop takes every goal*)
+    case_of "a loop and a rule with a condition, the depth bound 100" plain
+      {goals = 1000, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0 "m (gl S)";
+    case_of "a loop and a rule with a condition, the depth bound out of reach" plain
+      {goals = 1000, closing_goals = 100, depth = 100000000} Concept_Search.no_closing ctxt0
+      "m (gl S)";
+    (*one counter for the call: with the bound of a closing out of reach, the searches inside
+      the closings use up the goals of the call, before any solution*)
+    case_of "P1 doubled, the bound of the call alone, the depth bound 12" counting
+      {goals = 200, closing_goals = huge, depth = 12} full p1 "m (pc a)";
+    (*the bound of a closing: each of the two closings of the top goal is ended after its 100
+      goals, its condition stays open, and the search goes on: the result of the patient run,
+      at the depth bound 12 and at the depth bound 100.  Five runs of 101 goals: the two
+      conditions where the goal is expanded, the two again where they are read, and the
+      condition that joins them*)
+    case_of "P1 doubled, the depth bound 12" counting
+      {goals = 1000, closing_goals = 100, depth = 12} full p1 "m (pc a)";
+    case_of "P1 doubled, the depth bound 100" counting
+      {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pc a)";
+    (*the same where the closing has no bound on its steps: the bound on goals does not rest
+      on that*)
+    case_of "P1 doubled, a closing without a bound on steps, the depth bound 100" counting
+      {goals = 1000, closing_goals = 100, depth = 100} (Concept_Search.simplifier NONE) p1
+      "m (pc a)";
+    (*the bounds are those of the outermost search: the stand-in starts its searches in a
+      context where both are 1*)
+    GBT.inner := bounded {goals = 1, closing_goals = 1, depth = 100};
+    case_of "P1 doubled, the searches inside started under other bounds" counting
+      {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pc a)";
+    GBT.inner := I;
+    (*a closing that runs away does not take the call: pt_u proves the goal*)
+    case_of "a rule whose closing runs away beside one that proves the goal" counting
+      {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pt a)";
+    (*whatever the bound of the call, the call gives a value: also where the bound is reached
+      while the condition that joins the two solutions is closed, after the kernel has ended*)
+    GBT.out ("P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: " ^
+      (case
+        (0 upto 150) |> map_filter (fn n =>
+          (case
+            Exn.result (fn () =>
+              Timeout.apply (Time.fromSeconds 20)
+                (Concept_Search.search_with_counts {max_distance = NONE, closing = full}
+                  (bounded {goals = n, closing_goals = huge, depth = 4} p1))
+                (S.goal p1 "m (pc a)")) ()
+           of
+            Exn.Res (I.Found {cut_short, ...}, {goals, ...}) =>
+              if cut_short = (goals > n) then NONE
+              else SOME (string_of_int n ^ ": cut short " ^ Bool.toString cut_short ^ ", goals " ^ string_of_int goals)
+          | Exn.Res (I.Failed I.Stopped, {goals, ...}) =>
+              if goals = n + 1 then NONE else SOME (string_of_int n ^ ": stopped, goals " ^ string_of_int goals)
+          | Exn.Res _ => SOME (string_of_int n ^ ": another failure")
+          | Exn.Exn exn =>
+              if Exn.is_interrupt exn then Exn.reraise exn
+              else SOME (string_of_int n ^ ": raised " ^ General.exnName exn)))
+       of
+        [] => "a value each time, stopped or cut short exactly where the goals pass the bound"
+      | bad => commas bad));
+    (*the stop is read from the counter.  The procedure of the selector Simpset loses the STOP
+      of its search.  In the first case that happens while the condition of the first
+      solution, at the distance 1, is read; the solver of that condition then runs again,
+      finds the counter of the call run out and raises STOP again: cut short.  In the second
+      the top goal is told and has no rule: neither a goal is told nor a solver run after
+      the swallowed STOP, the kernel ends without a plan, and the call is stopped all the
+      same.  (That a found call is cut short where nothing raises again is pinned by the
+      sweep above, where the counter runs out while a joined condition is closed.)*)
+    case_of "a STOP that a procedure swallows while a condition is read" plain
+      {goals = 10, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0
+      "m (go S)";
+    case_of "a STOP that a procedure swallows, then no rule" plain
+      {goals = 10, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0
+      "m (gn (gx S))";
+    (*the goal is counted before it is given its form: the chain of searches that the form of
+      m (gt (gy S)) starts, each for the same goal, ends at the bound of the call, whatever the
+      depth bound*)
+    GBT.t_deepest := 0;
+    case_of "a goal whose form needs the goal itself" plain
+      {goals = 20, closing_goals = 100, depth = 1000} Concept_Search.no_closing ctxt0
+      "m (gt (gy S))";
+    GBT.out ("  the procedure on m (gt _): greatest nesting " ^ string_of_int (! GBT.t_deepest));
+    (*a closing that reaches its bound on goals leaves nothing in the table of the call: the
+      search inside it had proved m (nb S), and the premise m (nb S) of rc_m is solved by a
+      derivation of its own*)
+    (let
+      val ctxt =
+        bounded {goals = 1000, closing_goals = 100, depth = 100}
+          (p1 |> Simplifier.add_simp @{thm rc_cond});
+      val _ = GBT.reset ();
+      val r =
+        Timeout.apply (Time.fromSeconds 20)
+          (Concept_Search.search {max_distance = NONE, closing = full} ctxt)
+          (S.goal ctxt "m (rc S)");
+    in GBT.out ("a closing that reached its bound on goals after a search inside: " ^ S.result ctxt r) end);
+    (*under concept_fact_trace a condition whose closing reached its bound on goals is named*)
+    (let
+      val ctxt =
+        bounded {goals = 1000, closing_goals = 100, depth = 12} p1
+        |> Config.put Concept_Type.trace true;
+      val messages =
+        S.traced (fn () =>
+          ignore (Concept_Search.search {max_distance = NONE, closing = full} ctxt
+            (S.goal ctxt "m (pc a)")));
+    in
+      GBT.out ("the trace of P1 doubled: " ^
+        space_implode " ;; "
+          (map (translate_string (fn "\n" => " " | c => c))
+            (filter (String.isPrefix "the simplification of a condition stopped") messages)))
+    end);
+    (*a theorem of a closing is taken wherever its subgoal comes again: ccond S is closed at
+      the step of ca_m, by one search of the stand-in, and not closed again at the step of
+      cb_m, one goal below*)
+    case_of "a condition closed at one goal and met again at the next" counting
+      {goals = 1000, closing_goals = 100, depth = 100} full
+      (ctxt0 |> Simplifier.add_simp @{thm cc_cond} |> standin) "m (ca S)";
+    (*a search inside another one gives no value once a counter of goals around it has run
+      out, wherever that happens: also while it closes the condition that joins its own
+      solutions.  P1 doubled at the depth bound 4, the conditions of the simp rules searched
+      with conditions; under every bound of a closing and under every bound of the call*)
+    (let
+      val p1' =
+        ctxt0 |> Simplifier.add_simp @{thm pp_m} |> Simplifier.add_simp @{thm pq_m}
+        |> Simplifier.add_proc \<^simproc>\<open>gb_cond\<close>;
+      val _ = GBT.early := 0;
+      fun run bounds =
+        ignore
+          (Timeout.apply (Time.fromSeconds 20)
+            (Concept_Search.search {max_distance = NONE, closing = full} (bounded bounds p1'))
+            (S.goal p1' "m (pc a)"));
+      val _ = List.app (fn n => run {goals = huge, closing_goals = n, depth = 4}) (1 upto 60);
+      val _ = List.app (fn n => run {goals = n, closing_goals = huge, depth = 4}) (1 upto 60);
+    in
+      GBT.out ("searches inside that gave a value after a counter around them had run out: " ^
+        string_of_int (! GBT.early))
+    end);
+    (*closing_rewrite takes its bound from the option on the steps of a closing: the 208 steps
+      of distinct [1 .. 8] fit 400, and not 150*)
+    (let
+      val closing = Concept_Type.closing_simpset ctxt0 (Simplifier.simpset_of ctxt0);
+      fun rewritten n =
+        is_some
+          (Concept_Type.closing_rewrite
+            (Config.put Concept_Type.condition_solver_step_limit n ctxt0) closing
+            \<^cprop>\<open>distinct [1::nat, 2, 3, 4, 5, 6, 7, 8]\<close>);
+    in
+      GBT.out ("closing_rewrite on distinct [1 .. 8], the option at 400 and at 150: " ^
+        Bool.toString (rewritten 400) ^ ", " ^ Bool.toString (rewritten 150))
+    end);
+    (*a closing decides from its counter where the STOP was lost below it: the stand-in that
+      loses what its search raises gives the solver nothing, the solver ends by itself, and
+      the run still reached its bound on goals*)
+    (let
+      val ctxt =
+        bounded {goals = 1000, closing_goals = 100, depth = 12}
+          (ctxt0 |> Simplifier.add_simp @{thm pp_m} |> Simplifier.add_simp @{thm pq_m}
+            |> Simplifier.add_proc \<^simproc>\<open>gb_lossy\<close>)
+        |> Config.put Concept_Type.trace true;
+      val _ = GBT.reset ();
+      val messages =
+        S.traced (fn () =>
+          ignore (Concept_Search.search {max_distance = NONE, closing = full} ctxt
+            (S.goal ctxt "m (pc a)")));
+    in
+      GBT.out ("the trace of P1 doubled where the stand-in loses the STOP: " ^
+        space_implode " ;; "
+          (map (translate_string (fn "\n" => " " | c => c))
+            (filter (String.isPrefix "the simplification of a condition stopped") messages)))
+    end);
+    (*a closing that a give-up ended has reached no bound: dd_m of Closing_Level_Test, whose
+      condition dcond S needs the goal m (dd S) itself by dd_cond; the condition is left, and
+      the trace names no bound for it*)
+    (let
+      val ctxt =
+        bounded {goals = 1000, closing_goals = 100, depth = 100}
+          (ctxt0 |> Simplifier.add_simp @{thm dd_cond} |> standin)
+        |> Config.put Concept_Type.trace true;
+      val _ = GBT.reset ();
+      val (r, messages) =
+        S.captured (fn () =>
+          Concept_Search.search {max_distance = NONE, closing = full} ctxt
+            (S.goal ctxt "m (dd S)"));
+      val stopped =
+        filter (String.isPrefix "the simplification of a condition stopped") messages;
+    in
+      GBT.out ("a closing that a give-up ended: " ^ shown ctxt r ^ "; lines of the trace on a bound: " ^
+        string_of_int (length stopped))
+    end);
+    (*the same call again gives the same, and tells the same goals*)
+    case_of "two rules without conditions, 100 goals, again" plain
+      {goals = 100, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0 "m (gs S)";
+    GBT.out ("four calls side by side: " ^
+      commas (Par_List.map (fn _ =>
+        (case
+          Concept_Search.search_with_counts
+            {max_distance = NONE, closing = Concept_Search.no_closing}
+            (bounded {goals = 1000, closing_goals = 100, depth = 100} ctxt0)
+            (S.goal ctxt0 "m (gl S)")
+         of (r, {goals, ...}) => shown ctxt0 r ^ "; goals " ^ string_of_int goals)) [1, 2, 3, 4]));
+    (*a call counts its goals on a counter of its own alone: a counter of goals that is open
+      around it counts none of them and refuses none*)
+    GBT.out ("a counter of goals around a call: " ^
+      (case
+        Goal_Count.counting 3 (fn ctxt =>
+          Concept_Search.search_with_counts
+            {max_distance = NONE, closing = Concept_Search.no_closing} ctxt
+            (S.goal ctxt0 "m (gl S)"))
+          (bounded {goals = 1000, closing_goals = 100, depth = 100} ctxt0)
+       of
+        (Exn.Res (r, {goals, ...}), n) =>
+          shown ctxt0 r ^ "; goals " ^ string_of_int goals ^ "; the counter around counted " ^
+          string_of_int n
+      | (Exn.Exn exn, n) =>
+          "RAISED " ^ General.exnName exn ^ "; the counter around counted " ^ string_of_int n))
+  end;
+
+(*what the cases gave, line by line: a line that differs fails the theory*)
+val expected =
+   ["two rules without conditions, 100 goals: stopped; goals 101",
+    "two rules without conditions, a search without conditions: none",
+    "a loop and a rule with a condition, the depth bound 100: found, conditions [gcond S]; goals 51",
+    "a loop and a rule with a condition, the depth bound out of reach: stopped; goals 1001",
+    "P1 doubled, the bound of the call alone, the depth bound 12: stopped; goals 201; the stand-in: calls 26, greatest nesting 12",
+    "P1 doubled, the depth bound 12: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 57, greatest nesting 12",
+    "P1 doubled, the depth bound 100: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
+    "P1 doubled, a closing without a bound on steps, the depth bound 100: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
+    "P1 doubled, the searches inside started under other bounds: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
+    "a rule whose closing runs away beside one that proves the goal: found, conditions []; goals 102; the stand-in: calls 103, greatest nesting 100",
+    "P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: a value each time, stopped or cut short exactly where the goals pass the bound",
+    "a STOP that a procedure swallows while a condition is read: found, cut short, conditions [gcond (gx S)]; goals 11",
+    "a STOP that a procedure swallows, then no rule: stopped; goals 11",
+    "a goal whose form needs the goal itself: stopped; goals 21",
+    "  the procedure on m (gt _): greatest nesting 20",
+    "a closing that reached its bound on goals after a search inside: found: m (rc S) by rc_m [cond rccond S, (m (nb S) by nb_m)]; conditions [rccond S]",
+    "the trace of P1 doubled: the simplification of a condition stopped: it reached its bound of 100 goals.   simplifying: pq (pf a) ;; the simplification of a condition stopped: it reached its bound of 100 goals.   simplifying: pp (pf a) ;; the simplification of a condition stopped: it reached its bound of 100 goals.   simplifying: pq (pf a) \<or> pp (pf a)",
+    "a condition closed at one goal and met again at the next: found, conditions []; goals 3; the stand-in: calls 1, greatest nesting 1",
+    "searches inside that gave a value after a counter around them had run out: 0",
+    "closing_rewrite on distinct [1 .. 8], the option at 400 and at 150: true, false",
+    "the trace of P1 doubled where the stand-in loses the STOP: the simplification of a condition stopped: it reached its bound of 100 goals.   simplifying: pq (pf a) ;; the simplification of a condition stopped: it reached its bound of 100 goals.   simplifying: pp (pf a) ;; the simplification of a condition stopped: it reached its bound of 100 goals.   simplifying: pq (pf a) \<or> pp (pf a)",
+    "a closing that a give-up ended: found, conditions [dcond S]; lines of the trace on a bound: 0",
+    "two rules without conditions, 100 goals, again: stopped; goals 101",
+    "four calls side by side: found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51",
+    "a counter of goals around a call: found, conditions [gcond S]; goals 51; the counter around counted 0"];
+
+fun check () =
+  let
+    val seen = rev (! GBT.lines);
+    val bad =
+      map_filter (fn (e, l) => if e = l then NONE else SOME ("expected: " ^ e ^ "\nseen:     " ^ l))
+        (ListPair.zip (expected, seen));
+  in
+    if length seen <> length expected then
+      error ("Goal_Bound_Test: " ^ string_of_int (length seen) ^ " lines for " ^
+        string_of_int (length expected))
+    else if null bad then ()
+    else error (cat_lines ("Goal_Bound_Test:" :: bad))
+  end;
+
+end
+\<close>
+
+lemma
+  fixes S a :: "'a m"
+  assumes s [concept_intro]: "m S"
+  shows True
+proof -
+  ML_val \<open>(GBT_Cases.run_all \<^context>; GBT_Cases.check ())\<close>
+  show ?thesis ..
+qed
+
+end

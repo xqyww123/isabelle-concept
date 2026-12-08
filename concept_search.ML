@@ -65,11 +65,12 @@ sig
   exception STOP
   exception WAIT of int * int
   exception ASIDE
+  datatype judgment = Depth of int | Leaps
   type ('g, 'w, 'r, 'c, 's) problem =
    {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
     solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
     simplify: 'g situation -> 'c -> 's, as_written: 'c -> 's,
-    reading: ('g, 'w, 's) reading, trace: bool}
+    reading: ('g, 'w, 's) reading, judged: judgment -> unit, trace: bool}
   type limits =
    {max_search_distance: int, max_leaps: int, max_solution_number: int, unconditional: bool}
   val count: ('w, 's) literal list -> int
@@ -145,19 +146,25 @@ exception STOP = Concept_Type.STOP;
 exception WAIT of int * int;
 exception ASIDE;
 
+(*what the search judges by its limits as it applies a step: one with goals, by
+  max_search_distance, at the distance and the number of steps of its goal added up; one that
+  leaves a condition, by max_leaps*)
+datatype judgment = Depth of int | Leaps;
+
 (*key: goals of one key are one goal to the table, and in the steps of one goal the premises of
   one key leave what says the same there; steps: of a goal entered at its distance, in
   the order in which they are tried; solved: called when a goal is first solved without
   conditions, with what gives its solutions then and later;
   simplify: of a condition as a rule leaves it, the condition as it is given to the user;
-  as_written: the same without any work; trace: whether a search that finds no plan hands out
-  the goals that stayed unproved.  key, steps and simplify are told the situation.  A step
-  leaves a condition where it has one that does not hold as written*)
+  as_written: the same without any work; judged: told each judgment as it is made; trace:
+  whether a search that finds no plan hands out the goals that stayed unproved.  key, steps and
+  simplify are told the situation.  A step leaves a condition where it has one that does not
+  hold as written*)
 type ('g, 'w, 'r, 'c, 's) problem =
  {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
   solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
   simplify: 'g situation -> 'c -> 's, as_written: 'c -> 's,
-  reading: ('g, 'w, 's) reading, trace: bool};
+  reading: ('g, 'w, 's) reading, judged: judgment -> unit, trace: bool};
 
 (*max_search_distance: no step with premises on a goal whose distance and number of steps add
   up to it; max_leaps: no branch of this effective distance; max_solution_number: of the
@@ -362,7 +369,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     {goal = top, dist = top_dist, steps = top_steps} top_id =
   let
     val {key = key_of, steps = steps_of, solved = on_solved, simplify, as_written, reading,
-      trace} = problem;
+      judged, trace} = problem;
     val trivial = #trivial reading;
     val {max_search_distance, max_leaps, max_solution_number, unconditional} = limits;
     val top_key = (top_id, top_dist);
@@ -803,23 +810,28 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
             val conditional =
               exists (fn Condition c => not (trivial (as_written c)) | Subgoal _ => false) premises;
             val eff' = if conditional then eff + dist + leap else eff;
+            (*a step with goals has its depth judged, and noted, before the bound is tested*)
+            fun too_deep () =
+              not (null goals) andalso
+                (judged (Depth (steps + dist)); steps + dist >= max_search_distance);
           in
-            if unconditional andalso conditional then ()
-            else if not (null goals) andalso steps + dist >= max_search_distance then ()
-            else if eff' >= max_leaps then cut eff'
+            if unconditional andalso conditional orelse too_deep () then ()
             else
-              push
-               {eff = eff', ncond = if conditional then ncond + 1 else ncond,
-                nrules = nrules + 1,
-                items =
-                  map (fn (g, keeps) =>
-                    Todo
-                     {goal = g, dist = if keeps then dist else dist + leap, steps = steps + 1,
-                      again = false})
-                    goals @ done :: items',
-                frames =
-                  {rule = rule, premises = premises, closed = [], dist = dist, steps = steps} ::
-                    frames}
+             (if conditional then judged Leaps else ();
+              if eff' >= max_leaps then cut eff'
+              else
+                push
+                 {eff = eff', ncond = if conditional then ncond + 1 else ncond,
+                  nrules = nrules + 1,
+                  items =
+                    map (fn (g, keeps) =>
+                      Todo
+                       {goal = g, dist = if keeps then dist else dist + leap,
+                        steps = steps + 1, again = false})
+                      goals @ done :: items',
+                  frames =
+                    {rule = rule, premises = premises, closed = [], dist = dist,
+                     steps = steps} :: frames})
           end;
       in List.app apply (steps_of (situation dist steps [(goal, key)]) goal) end;
 
@@ -938,6 +950,8 @@ sig
   val with_premises: thm list -> Proof.context -> Proof.context
   exception Search_Needed
   val with_search_counter: int Unsynchronized.ref -> Proof.context -> Proof.context
+  val cache_for_tests: bool Config.T
+  val count_made_for_tests: int Unsynchronized.ref -> Proof.context -> Proof.context
   val distinct_states: thm Seq.seq -> thm Seq.seq
   type found = {derivation: Concept_Reasoner.derivation, closed: thm list}
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
@@ -1025,17 +1039,12 @@ fun stands_under thy (outer: wrapper) ({params, hyps}: wrapper) prop : wrapper =
 (*a goal of a search around that is under way: that search, its entry*)
 type mark = serial * (int * int);
 
-(*How a goal that has been told is solved.  Taken: by the theorem of its own proposition, which
-  another search of the call has proved without conditions; such a goal gets no form.  Formed:
-  by steps.  form: its form; id: a number that two goals of the search share exactly where they
-  have the same form under the same hypotheses in force; from_form: where the goal is written
-  otherwise than its form, the equation W == F between the two, and only: the goal is tried
-  through the goal of its form alone, because another goal of its form was under way on its
-  branch when it was told (4.5 of the search plan)*)
-datatype source =
-    Taken of thm lazy
-  | Formed of
-     {form: Intro.form, id: int, from_form: {equation: thm lazy, only: bool} option};
+(*How a goal that has been told is solved by steps.  form: its form; id: a number that two goals
+  of the search share exactly where they have the same form under the same hypotheses in force;
+  from_form: where the goal is written otherwise than its form, the equation W == F between the
+  two, and only: the goal is tried through the goal of its form alone, because another goal of
+  its form was under way on its branch when it was told (4.5 of the search plan)*)
+type source = {form: Intro.form, id: int, from_form: {equation: thm lazy, only: bool} option};
 
 (*What a search knows of a goal.  Untold: the marks are the goals under way around the search
   that have kept it so.  Told: how it is solved, and the hypotheses in force at it*)
@@ -1065,11 +1074,8 @@ fun told_of ({told, ...}: goal) =
     Told told' => told'
   | Untold _ => raise Fail "Concept_Search.told_of: a goal that is not told");
 
-(*the form of a goal that has been told, as a proposition; none of a goal taken as proved*)
-fun form_prop_of goal =
-  (case #source (told_of goal) of
-    Formed {form, ...} => SOME (Intro.form_prop form)
-  | Taken _ => NONE);
+(*the form of a goal that has been told, as a proposition*)
+fun form_prop_of goal = Intro.form_prop (#form (#source (told_of goal)));
 
 (*the goal of the form of a goal that has been told, where the two differ: it stands under the
   hypotheses in force at that goal, with no wrapper of its own, and must be solved without
@@ -1236,12 +1242,20 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at
     end
   else ();
 
+(*a term as the user is shown it: the parameters of wrappers in it, which open_premise gives
+  internal names, named as their binders*)
+fun with_binder_names (params: (string * (string * typ)) list) t =
+  let
+    val others = subtract (op =) (map (#1 o #2) params) (Term.add_free_names t []);
+    val xs = Name.variant_list others (map #1 params);
+  in Term.subst_free (map2 (fn (_, v) => fn x => (Free v, Free (x, #2 v))) params xs) t end;
+
 (*where a search traces (trace): a line on the goal prop, such as how it stands to its form
-  (section 6 of the search plan); text makes what follows the goal.  shown: a term as the line
-  shows it*)
-fun trace_goal_as shown trace ctxt prop text =
+  (section 6 of the search plan), under the parameters in force at it; text makes what follows
+  the goal.  shown: a term as the line shows it*)
+fun trace_goal_as shown trace ctxt params prop text =
   if trace then
-    let val show = quote o Syntax.string_of_term ctxt o shown
+    let val show = quote o Syntax.string_of_term ctxt o with_binder_names params o shown
     in tracing ("concept_fact: the goal " ^ show prop ^ text show) end
   else ();
 
@@ -1684,9 +1698,8 @@ fun has_applicable_rule ctxt under_construction goal =
     | NONE => false)
   end;
 
-(*how a goal is solved: by a rule of the table on it, or by a theorem: that of the goal itself,
-  as another search of this call has proved it, or F ==> W, from the form of a goal to the
-  goal as it is written*)
+(*how a goal is solved: by a rule of the table on it, or by a theorem F ==> W, from the form of
+  a goal to the goal as it is written*)
 datatype rule =
     Rule of {entry: Intro.entry, matched: Intro.matched}
   | Theorem of thm lazy;
@@ -1705,13 +1718,21 @@ fun leap ({safety, ...}: Intro.entry) ({concept_distance, ...}: Intro.matched) =
   else Lazy.force concept_distance + (if safety = Intro.Unsafe then 1 else 0);
 
 (*the wrapper of a concept premise and its fact: each !! gives a free variable of a new name,
-  wherever it stands among the ==>, kept with the name of the binder*)
+  wherever it stands among the ==>, kept with the name of the binder.  The new name is the
+  internal name of the binder's, fresh in names: the names of the free variables of what the
+  search reads at its place and those it has given.  So it depends on nothing else of the
+  context.  The free variables that reach the search otherwise (by rules of the simpset of the
+  call, entries of the table, values of variables) are fixed in the context: in a proof body
+  their names end in two underscores, elsewhere they are as written; a name made here ends in
+  exactly one, so it is none of them (4.14 of the cache plan).  An internal name that ML fixes
+  outside a proof body (Variable.variant_fixes) also ends in one and could be met; the names
+  made here still depend only on the key and the path, so the cache is not touched by it*)
 fun open_premise names prem =
   let
     fun strip (params, hyps) (\<^Const_>\<open>Pure.all T for \<open>Abs (x, _, body)\<close>\<close>) =
           let
             val x0 = (case Name.clean x of "" => "x" | x0 => x0);
-            val x' = Unsynchronized.change_result names (Name.variant x0);
+            val x' = Unsynchronized.change_result names (Name.variant (Name.internal x0));
           in strip ((x0, (x', T)) :: params, hyps) (Term.subst_bound (Free (x', T), body)) end
       | strip (params, hyps) (\<^Const_>\<open>Pure.imp for hyp body\<close>) =
           strip (params, hyp :: hyps) body
@@ -1811,17 +1832,15 @@ fun discharging ctxt =
 fun closes_at_once ({premises, ...}: ('g, 'r, cond) Kernel.step) =
   forall (fn Kernel.Subgoal _ => false | Kernel.Condition c => holds c) premises;
 
-(*The steps on a goal that has been told.  Proved by another search of the call: the one step
-  that takes that theorem.  Tried through its form only: the one step from the goal of its
-  form.  Else the rules on the goal as it is written, of the concept C on the structure t, and
-  after them, where the form differs from the goal, the step from the goal of its form.  A
-  concept premise of a rule becomes a goal, which comes from this one; it stays at the distance
-  of the goal where the goal, with what t presupposes, gives it along parent edges (5.3 of the
-  search plan).  Every other premise is a
-  condition: close tries to close each in the situation under the hypotheses in force at the
-  goal, up to the first that stays open.  The kernel makes them once for an entry, in the
-  situation in which the entry is first entered; what a closing gives depends on that situation
-  and on the table of the call.
+(*The steps on a goal that has been told.  Tried through its form only: the one step from the
+  goal of its form.  Else the rules on the goal as it is written, of the concept C on the
+  structure t, and after them, where the form differs from the goal, the step from the goal of
+  its form.  A concept premise of a rule becomes a goal, which comes from this one; it stays at
+  the distance of the goal where the goal, with what t presupposes, gives it along parent edges
+  (5.3 of the search plan).  Every other premise is a condition: close tries to close each in
+  the situation under the hypotheses in force at the goal, up to the first that stays open.
+  The kernel makes them once for an entry, in the situation in which the entry is first
+  entered; what a closing gives depends on that situation.
 
   A rule may leave variables: those of its premises that the goal does not have.  Where values
   is given, each set of them that has conditions is asked for its values in the situation under
@@ -1844,150 +1863,148 @@ fun closes_at_once ({premises, ...}: ('g, 'r, cond) Kernel.step) =
   told before it then does not rest on the order of the entries*)
 fun steps {close, values, made, discharged, trace} ctxt names situation
     (goal as {prop, ...}: goal) =
-  (case told_of goal of
-    {source = Taken th, ...} => [{rule = Theorem th, premises = [], leap = 0}]
-  | {source = Formed {form, from_form, ...}, around} =>
+  let
+    val {source = {form, from_form, ...}, around} = told_of goal;
+    val thy = Proof_Context.theory_of ctxt;
+    val (C, _, t) = the (Intro.dest_fact thy prop);
+    val unconditional = #unconditional goal;
+    val is_concept = Intro.is_concept_premise thy;
+    (*the distance is kept at a premise that the goal, with what its term presupposes,
+      gives along parent edges (5.3 of the search plan)*)
+    val given = (C, t) :: Concept_Package.presupposed thy t;
+
+    (*the premises of a step of a rule, numbered as the rule has them.  closed: the
+      condition of a number as a run for values has closed it; stopped: of a number, what
+      the run of the set of that condition says of it where it stays open; at_value:
+      whether the premise of a number has a variable of a set with values*)
+    fun premises way closed stopped at_value prems =
       let
-        val thy = Proof_Context.theory_of ctxt;
-        val (C, _, t) = the (Intro.dest_fact thy prop);
-        val unconditional = #unconditional goal;
-        val is_concept = Intro.is_concept_premise thy;
-        (*the distance is kept at a premise that the goal, with what its term presupposes,
-          gives along parent edges (5.3 of the search plan)*)
-        val given = (C, t) :: Concept_Package.presupposed thy t;
-
-        (*the premises of a step of a rule, numbered as the rule has them.  closed: the
-          condition of a number as a run for values has closed it; stopped: of a number, what
-          the run of the set of that condition says of it where it stays open; at_value:
-          whether the premise of a number has a variable of a set with values*)
-        fun premises way closed stopped at_value prems =
-          let
-            fun make [] _ = []
-              | make ((i, prem) :: prems) trying =
-                  if is_concept prem then
-                    let
-                      val (wrapper, fact) = open_premise names prem;
-                      val (C', _, t') = the (Intro.dest_fact thy fact);
-                      val keeps =
-                        given |> exists (fn fact =>
-                          member (op =) (Concept_Package.given_in_search thy fact t') C');
-                    in
-                      Kernel.Subgoal
-                        (goal_of way (unconditional orelse at_value i) around wrapper fact,
-                          keeps) ::
-                        make prems trying
-                    end
-                  else
-                    let
-                      val c =
-                        (case closed i of
-                          SOME c => c
-                        | NONE =>
-                            stopped i
-                              (if trying then close situation way around prem
-                               else written around prem));
-                    in Kernel.Condition c :: make prems (trying andalso holds c) end;
-          in make (map_index I prems) true end;
-
-        fun rule_steps (entry: Intro.entry, matched0: Intro.matched) =
-          let
-            val matched = discharged matched0;
-            (*the way of the goals and the searches that a step of the rule starts*)
-            val way = entry :: #way goal;
-            fun step matched' closed stopped at_value : (goal, rule, cond) Kernel.step =
-              {rule = Rule {entry = entry, matched = matched'},
-               premises = premises way closed stopped at_value (#premises matched'),
-               leap = leap entry matched'};
-
-            (*the runs of the sets that have conditions, each with the numbers of its
-              conditions, of its concept premises, what it gave, and whether it gave no
-              solution.  A premise has the variables of one set only, so whether it is the goal
-              itself at the values is read at one solution*)
-            fun runs run =
-              let val numbered = map_index I (#premises matched) in
-                linked_sets (variables_of [prop]) (#premises matched)
-                |> map_filter (fn free =>
-                  let
-                    val own = filter (fn (_, prem) => meet (free, variables_of [prem])) numbered;
-                    val (concepts, conditions) = List.partition (is_concept o #2) own;
-                    val set: set =
-                      {conditions = map #2 conditions, free = free, watched = map #2 concepts};
-                    fun circular ({values, ...}: valued) =
-                      own |> exists (fn (_, prem) =>
-                        Envir.beta_eta_contract (Term_Subst.instantiate values prem) aconv
-                          prop);
-                  in
-                    if null conditions then NONE
-                    else
-                      let val {solutions, stopped}: set_values = run situation way around set in
-                        SOME (map #1 conditions, map #1 concepts,
-                          filter_out circular solutions, stopped, null solutions)
-                      end
-                  end)
-              end;
-
-            (*the step at one solution of each set*)
-            fun with_values stopped at_value choice =
-              let
-                (*the sets have no variable in common*)
-                val inst =
-                  fold (fn (_, {values = (instT, inst), ...}: valued) => fn (accT, acc) =>
-                      (TVars.fold TVars.add instT accT, Vars.fold Vars.add inst acc))
-                    choice (TVars.empty, Vars.empty);
-                val matched' = Intro.instantiate_matched ctxt inst matched;
-                val closed =
-                  choice |> maps (fn (conditions, {closed, ...}: valued) =>
-                    conditions ~~ closed (map (nth (#premises matched')) conditions));
-              in step matched' (AList.lookup (op =) closed) stopped at_value end;
-
-            val ran = (case values of SOME run => runs run | NONE => []);
-            (*what the run of the set of a condition says of it*)
-            fun stopped i =
-              (case find_first (fn (conditions, _, _, _, _) => member (op =) conditions i) ran of
-                SOME (_, _, _, stopped, _) => stopped
-              | NONE => I);
-            fun without_values () = step matched (K NONE) stopped (K false);
-          in
-            (*the sets that have had a solution*)
-            (case filter_out #5 ran of
-              [] => [without_values ()]
-            | sets =>
+        fun make [] _ = []
+          | make ((i, prem) :: prems) trying =
+              if is_concept prem then
                 let
-                  val reached = maps #2 sets;
-                  val _ = made way (fold (Integer.mult o length o #3) sets 1);
-                  val choices =
-                    fold_rev (fn (conditions, _, solutions, _, _) => fn rest =>
-                        solutions |> maps (fn solution => map (cons (conditions, solution)) rest))
-                      sets [[]];
-                  val valued = map (with_values stopped (member (op =) reached)) choices;
+                  val (wrapper, fact) = open_premise names prem;
+                  val (C', _, t') = the (Intro.dest_fact thy fact);
+                  val keeps =
+                    given |> exists (fn fact =>
+                      member (op =) (Concept_Package.given_in_search thy fact t') C');
                 in
-                  if null reached andalso not (null valued) then valued
-                  else valued @ [without_values ()]
-                end)
+                  Kernel.Subgoal
+                    (goal_of way (unconditional orelse at_value i) around wrapper fact,
+                      keeps) ::
+                    make prems trying
+                end
+              else
+                let
+                  val c =
+                    (case closed i of
+                      SOME c => c
+                    | NONE =>
+                        stopped i
+                          (if trying then close situation way around prem
+                           else written around prem));
+                in Kernel.Condition c :: make prems (trying andalso holds c) end;
+      in make (map_index I prems) true end;
+
+    fun rule_steps (entry: Intro.entry, matched0: Intro.matched) =
+      let
+        val matched = discharged matched0;
+        (*the way of the goals and the searches that a step of the rule starts*)
+        val way = entry :: #way goal;
+        fun step matched' closed stopped at_value : (goal, rule, cond) Kernel.step =
+          {rule = Rule {entry = entry, matched = matched'},
+           premises = premises way closed stopped at_value (#premises matched'),
+           leap = leap entry matched'};
+
+        (*the runs of the sets that have conditions, each with the numbers of its
+          conditions, of its concept premises, what it gave, and whether it gave no
+          solution.  A premise has the variables of one set only, so whether it is the goal
+          itself at the values is read at one solution*)
+        fun runs run =
+          let val numbered = map_index I (#premises matched) in
+            linked_sets (variables_of [prop]) (#premises matched)
+            |> map_filter (fn free =>
+              let
+                val own = filter (fn (_, prem) => meet (free, variables_of [prem])) numbered;
+                val (concepts, conditions) = List.partition (is_concept o #2) own;
+                val set: set =
+                  {conditions = map #2 conditions, free = free, watched = map #2 concepts};
+                fun circular ({values, ...}: valued) =
+                  own |> exists (fn (_, prem) =>
+                    Envir.beta_eta_contract (Term_Subst.instantiate values prem) aconv
+                      prop);
+              in
+                if null conditions then NONE
+                else
+                  let val {solutions, stopped}: set_values = run situation way around set in
+                    SOME (map #1 conditions, map #1 concepts,
+                      filter_out circular solutions, stopped, null solutions)
+                  end
+              end)
           end;
 
-        (*what a goal that must be solved without conditions takes*)
-        fun taken ({premises, ...}: (goal, rule, cond) Kernel.step) =
-          not unconditional orelse
-            forall (fn Kernel.Condition c => holds c | Kernel.Subgoal _ => true) premises;
-        (*from the form of a goal to the goal as it is written, where the two differ: after the
-          steps of the rules, with the goal of the form at the distance of the goal*)
-        val through_form =
-          (case from_form of
-            SOME {equation, ...} =>
-              [{rule = Theorem (Lazy.map rule_from_form equation),
-                premises = [Kernel.Subgoal (form_goal goal form around, true)], leap = 0}]
-          | NONE => []);
+        (*the step at one solution of each set*)
+        fun with_values stopped at_value choice =
+          let
+            (*the sets have no variable in common*)
+            val inst =
+              fold (fn (_, {values = (instT, inst), ...}: valued) => fn (accT, acc) =>
+                  (TVars.fold TVars.add instT accT, Vars.fold Vars.add inst acc))
+                choice (TVars.empty, Vars.empty);
+            val matched' = Intro.instantiate_matched ctxt inst matched;
+            val closed =
+              choice |> maps (fn (conditions, {closed, ...}: valued) =>
+                conditions ~~ closed (map (nth (#premises matched')) conditions));
+          in step matched' (AList.lookup (op =) closed) stopped at_value end;
+
+        val ran = (case values of SOME run => runs run | NONE => []);
+        (*what the run of the set of a condition says of it*)
+        fun stopped i =
+          (case find_first (fn (conditions, _, _, _, _) => member (op =) conditions i) ran of
+            SOME (_, _, _, stopped, _) => stopped
+          | NONE => I);
+        fun without_values () = step matched (K NONE) stopped (K false);
       in
-        (case from_form of
-          SOME {only = true, ...} => through_form
-        | _ =>
+        (*the sets that have had a solution*)
+        (case filter_out #5 ran of
+          [] => [without_values ()]
+        | sets =>
             let
-              val (at_once, others) =
-                map_filter (match ctxt trace prop) (Intro.entries_for ctxt prop)
-                |> maps rule_steps |> filter taken |> List.partition closes_at_once;
-            in at_once @ others @ through_form end)
-      end);
+              val reached = maps #2 sets;
+              val _ = made way (fold (Integer.mult o length o #3) sets 1);
+              val choices =
+                fold_rev (fn (conditions, _, solutions, _, _) => fn rest =>
+                    solutions |> maps (fn solution => map (cons (conditions, solution)) rest))
+                  sets [[]];
+              val valued = map (with_values stopped (member (op =) reached)) choices;
+            in
+              if null reached andalso not (null valued) then valued
+              else valued @ [without_values ()]
+            end)
+      end;
+
+    (*what a goal that must be solved without conditions takes*)
+    fun taken ({premises, ...}: (goal, rule, cond) Kernel.step) =
+      not unconditional orelse
+        forall (fn Kernel.Condition c => holds c | Kernel.Subgoal _ => true) premises;
+    (*from the form of a goal to the goal as it is written, where the two differ: after the
+      steps of the rules, with the goal of the form at the distance of the goal*)
+    val through_form =
+      (case from_form of
+        SOME {equation, ...} =>
+          [{rule = Theorem (Lazy.map rule_from_form equation),
+            premises = [Kernel.Subgoal (form_goal goal form around, true)], leap = 0}]
+      | NONE => []);
+  in
+    (case from_form of
+      SOME {only = true, ...} => through_form
+    | _ =>
+        let
+          val (at_once, others) =
+            map_filter (match ctxt trace prop) (Intro.entries_for ctxt prop)
+            |> maps rule_steps |> filter taken |> List.partition closes_at_once;
+        in at_once @ others @ through_form end)
+  end;
 
 
 
@@ -2330,17 +2347,38 @@ type level =
  {id: serial, dist: int, steps: int, under_way: (term * (int * int)) list,
   way: Intro.entry list};
 
-(*a goal proved without conditions by a search of the call, where no hypothesis but these
-  premises was in force.  prems: the premises in force where that search started: the theorem
-  holds where they are assumed; by: that search; thm: of the goal's own proposition, made when
-  it is first used*)
-type proved = {prems: term list, by: serial, thm: thm lazy};
+(*where a search starts, below these levels: a search inside another one goes on from the
+  distance and the steps of the situation that started it, one step further, with the way of
+  that work; the outermost search starts from nothing*)
+fun start_of (levels: level list) =
+  (case levels of
+    {dist, steps, way, ...} :: _ => {dist = dist, steps = steps + 1, way = way}
+  | [] => {dist = 0, steps = 0, way = []});
+
+(*the marks of the goals under way around, by levels, whose form has the proposition t: one
+  for each level where one is.  A goal of such a form is put aside (tell), and a record whose
+  book has such a form is not given (cached)*)
+fun marks_at (levels: level list) t : mark list =
+  levels |> maps (fn {id, under_way, ...} =>
+    (case AList.lookup (op aconv) under_way t of
+      SOME key => [(id, key)]
+    | NONE => []));
 
 (*The simpset of a call, made once by the outermost search, at simp depth 0: the closing simpset
   of the contextual simpset, that of the context or, where a run of the selector Simpset
-  starts the search, the one that the first such run around has replaced*)
+  starts the search, the one that the first such run around has replaced.  Its solvers are
+  those of the simpset that the simp call came in with: a subgoaler changes them for its own
+  work, and a closing is to be as the user's simplification of its subgoal (4.13 of the cache
+  plan)*)
 fun call_simpset ctxt =
-  Concept_Type.closing_simpset ctxt (Concept_Type.contextual_simpset ctxt);
+  let
+    val ss = Concept_Type.contextual_simpset ctxt;
+    val solvers =
+      Simplifier.solvers (Simplifier.put_simpset (the_default ss (Concept.call_simpset ctxt)) ctxt);
+  in
+    Concept_Type.closing_simpset ctxt
+      (Simplifier.simpset_of (Simplifier.put_solvers solvers (Simplifier.put_simpset ss ctxt)))
+  end;
 
 (*the premises in force at the entrance of a search, put by with_premises*)
 structure Premises = Proof_Data
@@ -2459,24 +2497,23 @@ fun solutions solver on_give_up ctxt ({fix, thaw_thm, ...}: Concept_Type.fixing)
   end;
 
 (*f within the bounds of one run of the solver of a closing: what it gave; or the bound that it
-  reached, and then restoring has put back what it saved.  With a bound, the simplifier steps
-  of f count on a counter of their own alone, within that bound; without one it opens no
-  counter, and they count on the counters open in ctxt, as the steps of the simplifier there
-  do.  The goals that the searches inside it tell count on a counter of its own too, within
-  goals, and on those around it: where one of those has reached its bound, STOP.  What f raises
-  goes through, after restoring has put back what it saved*)
+  reached.  With a bound, the simplifier steps of f count on a counter of their own alone,
+  within that bound; without one it opens no counter, and they count on the counters open in
+  ctxt, as the steps of the simplifier there do.  The goals that the searches inside it tell
+  count on a counter of its own too, within goals, and on those around it: where one of those
+  has reached its bound, STOP.  What f raises goes through*)
 fun within_bounds ({bound, ...}: closing) goals f ctxt =
   let
     val within_steps =
       (case bound of
         SOME n => Simp_Steps.limited_alone n f
       | NONE => SOME o f);
-    fun bounded ctxt' =
-      (case Goal_Count.limited goals within_steps ctxt' of
-        NONE => Reached Goals
-      | SOME NONE => Reached Steps
-      | SOME (SOME result) => Gave result);
-  in Concept_Type.with_restoring (fn Reached _ => true | Gave _ => false) bounded ctxt end;
+  in
+    (case Goal_Count.limited goals within_steps ctxt of
+      NONE => Reached Goals
+    | SOME NONE => Reached Steps
+    | SOME (SOME result) => Gave result)
+  end;
 
 (*The run of the solver of a closing on a subgoal with in_force hypotheses in force, in the
   context of a solver made of ctxt, the schematic variables of the subgoal fixed, within the
@@ -2494,10 +2531,10 @@ fun run_solver (closing as {solver, ...}: closing) goals simpset on_give_up ctxt
       |> Option.map (fn ({closed, ...}, _) => stating ct (the_single closed));
   in within_bounds closing goals first ctxt' end;
 
-(*whether no counter open in a context has reached its bound*)
-fun has_room ctxt =
-  forall (fn room => (case room ctxt of SOME n => n >= 0 | NONE => true))
-    [Simp_Steps.room, Goal_Count.room];
+(*whether the counters open in a context, of one kind (Simp_Steps.room or Goal_Count.room), take
+  n events more; and whether none of them, of either kind, has reached its bound*)
+fun room_for room n ctxt = (case room ctxt of SOME m => m >= n | NONE => true);
+fun has_room ctxt = room_for Simp_Steps.room 0 ctxt andalso room_for Goal_Count.room 0 ctxt;
 
 (*The run of the solver of a closing for the values of the variables free: on subgoals, each
   with in_force hypotheses in force, together, every other schematic variable of them fixed,
@@ -2505,8 +2542,7 @@ fun has_room ctxt =
   one; where terms are watched, every further one that gives them an instance that no earlier
   one gives.  Each solution that the solver gives counts as one goal told, in the run.  The
   run ends where a counter has reached its bound, read from the counters since a solver may
-  swallow what a counter raises; the solutions taken before stay, each a theorem that rests on
-  nothing that restoring puts back*)
+  swallow what a counter raises; the solutions taken before stay*)
 fun run_for_values (closing as {solver, ...}: closing) goals simpset on_give_up ctxt
     {in_force, subgoals, free, watched} =
   let
@@ -2533,66 +2569,160 @@ fun run_for_values (closing as {solver, ...}: closing) goals simpset on_give_up 
       | Gave () => NONE);
   in {taken = rev (! taken), reached = reached} end;
 
-(*What the searches of one call from outside share.  proved: what they have proved without
-  conditions, by the goals' own propositions, the earliest first; levels: of the searches around,
-  the innermost first; closing: of the call, with closing_goals, the goals that the searches
-  inside one run of its solver may tell, and with its simpset, made when first needed;
-  instantiate: whether the variables that a rule leaves get values; counted: the way of the goal
-  told or the step with values that the call counted last; for a solution of a run for values,
-  which counts after the goals that the searches inside the run tell, the way of the last of
-  those goals, else of the run's step*)
+(*What a search and the searches inside it have met, beside what it reads at its place, on
+  which its result may depend (4.4 of the cache plan), in absolute numbers: deepest, the
+  greatest distance and number of steps added up at which a depth was judged, of a step with
+  goals or of a search at its entrance; conditional, whether a step that leaves a condition was
+  judged by max_leaps; counted, whether a way was written into counted; forms: of the goals
+  told, as tell compares them with the goals under way around*)
+type book = {deepest: int, conditional: bool, counted: bool, forms: unit Termtab.table};
+
+val no_book: book = {deepest = ~1, conditional = false, counted = false, forms = Termtab.empty};
+
+(*books of one thing met*)
+fun depth_book d : book =
+  {deepest = d, conditional = false, counted = false, forms = Termtab.empty};
+val condition_book: book =
+  {deepest = ~1, conditional = true, counted = false, forms = Termtab.empty};
+val counted_book: book = {deepest = ~1, conditional = false, counted = true, forms = Termtab.empty};
+fun form_book t : book =
+  {deepest = ~1, conditional = false, counted = false, forms = Termtab.make [(t, ())]};
+
+(*b joined into the book b'.  b' is the larger one where a search notes what it meets, and
+  Termtab.merge adds its second table into its first*)
+fun join_books (b: book) (b': book) : book =
+  {deepest = Int.max (#deepest b, #deepest b'), conditional = #conditional b orelse #conditional b',
+   counted = #counted b orelse #counted b', forms = Termtab.merge (K true) (#forms b', #forms b)};
+
+(*the one way to write into books: a book joined into each of them, the search's own and those
+  of the searches around it (4.4 of the cache plan)*)
+fun note books book = List.app (fn b => Unsynchronized.change b (join_books book)) books;
+
+(*What the searches of one call from outside share.  levels: of the searches around, the
+  innermost first; closing: of the call, with closing_goals, the goals that the searches inside
+  one run of its solver may tell, and with its simpset, made when first needed, and the
+  premises of the simplifier around the outermost search, all those of its contextual simpset
+  (call_prems);
+  instantiate: whether the variables that a rule leaves get values; counted: the way of the
+  goal told or the step with values that the call counted last; for a solution of a run for
+  values, which counts after the goals that the searches inside the run tell, the way of the
+  last of those goals, else of the run's step; books: of the searches around, the innermost
+  first*)
+type around =
+ {levels: level list, closing: closing, closing_goals: int,
+  simpset: Concept_Type.closing_simpset lazy, call_prems: term list, instantiate: bool,
+  counted: Intro.entry list Unsynchronized.ref, books: book Unsynchronized.ref list};
+
 structure Around = Proof_Data
 (
-  type T =
-   {proved: proved list Termtab.table Unsynchronized.ref, levels: level list,
-    closing: closing, closing_goals: int, simpset: Concept_Type.closing_simpset lazy,
-    instantiate: bool, counted: Intro.entry list Unsynchronized.ref} option;
+  type T = around option;
   fun init _ = NONE;
 );
 
+(*the parameters of a search: no solution of the effective distance max_leaps; unconditional:
+  no rule that leaves a condition; closing: how the conditions are closed, unless the search is
+  inside another one, whose closing it follows*)
+type search_args = {max_leaps: int, unconditional: bool, closing: closing};
+
+(*what the searches of a call share, for a search that starts in ctxt with these parameters:
+  those of the call around, or else those that the outermost search of a call sets*)
+fun around_of ({closing, ...}: search_args) ctxt =
+  (case Around.get ctxt of
+    SOME around => around
+  | NONE =>
+      {levels = [], closing = closing,
+       closing_goals = Config.get ctxt condition_solver_goal_limit,
+       simpset = Lazy.lazy (fn () => call_simpset ctxt),
+       call_prems =
+        map Thm.prop_of
+          (Simplifier.prems_of
+            (Simplifier.put_simpset (Concept_Type.contextual_simpset ctxt) ctxt)),
+       instantiate = Config.get ctxt instantiate_rule_variables,
+       counted = Unsynchronized.ref [], books = []});
+
+(* the key of the cache of the searches (WITH_CONCEPT_CACHE_PLAN.md) *)
+
+(*What a search reads at its place beside its goal, which the search of a record must have read
+  too (4.3 of the cache plan): its own parameters; the premises of the slot Premises, all those
+  of the simplifier, and those among them that it has assumed, each as a list; the closing of
+  the call; the premises of the simplifier around the outermost search (call_prems); the
+  simpset that the simp call came in with, by identity; whether forms are made there, and the
+  premises dealt with in the context, in their order*)
+type cache_key =
+ {leaps: int, unconditional: bool, premises: term list, simp_prems: term list,
+  assumed: term list, closing: closing, call_prems: term list, came_in: simpset option,
+  making_form: bool, handled: Intro.handled list};
+
+fun cache_key_of ({max_leaps, unconditional, ...}: search_args)
+    ({closing, call_prems, ...}: around) ctxt =
+  {leaps = max_leaps, unconditional = unconditional,
+   premises = map Thm.prop_of (Premises.get ctxt),
+   simp_prems = map Thm.prop_of (Simplifier.prems_of ctxt),
+   assumed = map Thm.prop_of (Simplifier.assumed_prems ctxt), closing = closing,
+   call_prems = call_prems, came_in = Concept.call_simpset ctxt,
+   making_form = Concept_Type.making_form ctxt, handled = Intro.handled_premises ctxt}: cache_key;
+
+fun same_key (k: cache_key, k': cache_key) =
+  let
+    val props = eq_list (op aconv);
+    fun same_handled (h: Intro.handled, h': Intro.handled) =
+      #prop h aconv #prop h' andalso props (#hyps h, #hyps h') andalso #how h = #how h' andalso
+      props (#prems h, #prems h') andalso #fresh h = #fresh h';
+  in
+    #leaps k = #leaps k' andalso #unconditional k = #unconditional k' andalso
+    props (#premises k, #premises k') andalso props (#simp_prems k, #simp_prems k') andalso
+    props (#assumed k, #assumed k') andalso
+    Simplifier.eq_solver (#solver (#closing k), #solver (#closing k')) andalso
+    #bound (#closing k) = #bound (#closing k') andalso props (#call_prems k, #call_prems k') andalso
+    eq_option pointer_eq (#came_in k, #came_in k') andalso #making_form k = #making_form k' andalso
+    eq_list same_handled (#handled k, #handled k')
+  end;
+
+(*the terms of a key beside the goal: the names of the parameters of a search are fresh in
+  their free variables and the goal's (4.14 of the cache plan).  Every pattern names all fields:
+  one added later must be taken here*)
+fun key_terms
+    ({leaps = _, unconditional = _, premises, simp_prems, assumed, closing = _, call_prems,
+      came_in = _, making_form = _, handled}: cache_key) =
+  premises @ simp_prems @ assumed @ call_prems @
+  maps (fn {prop, hyps, how = _, prems, fresh = _}: Intro.handled => prop :: hyps @ prems) handled;
+
+
 (*What a run of the solver gave on a subgoal.  Closed: a theorem, by the solver of that name;
   it holds wherever the subgoal stands.  Open: none, which holds for that run only: at, the
-  distance, the steps and the entries under way of its situation; proved, the table of the
-  call when it started; bound, the bound of the closing that it reached*)
+  distance, the steps and the entries under way of its situation; bound, the bound of the
+  closing that it reached*)
 datatype memo =
     Closed of thm * string
-  | Open of
-     {at: int * int * (int * int) list, proved: proved list Termtab.table, bound: bound option};
+  | Open of {at: int * int * (int * int) list, bound: bound option};
 
 (** the search **)
 
 (*the key terms of goals, as key_term makes them, each with its key*)
 structure Keys =
-  Table(type key = (bool * (bool * bool)) * term
-    val ord =
-      prod_ord (prod_ord bool_ord (prod_ord bool_ord bool_ord)) Term_Ord.fast_term_ord);
+  Table(type key = (bool * bool) * term
+    val ord = prod_ord (prod_ord bool_ord bool_ord) Term_Ord.fast_term_ord);
 
 (*the subgoals of conditions, each with the number of its hypotheses in force: the solver is
   told that number (Solver_Context), and H ==> c under no hypothesis is the same term as c
   under H*)
 structure Subgoals = Table(type key = int * term val ord = prod_ord int_ord Term_Ord.fast_term_ord);
 
-(*The key term of a goal: whether it must be solved without conditions; whether it is taken as
-  proved by another search of the call, and whether it is tried through its form only; its own
-  proposition under the hypotheses in force at it.  The steps of a goal depend on nothing else
-  of it, so the kernel may make them once for a key; only a form whose equation a search
-  decides can differ between two goals of one key term, and then the goal told first gives
-  the steps (4.7 of the search plan).  Goals of one key term have literally the
-  same hypotheses in force; goals of different key terms have one key only where served gives
-  it: so a goal that must be solved without conditions and one that need not be share a
-  solution only where it leaves none.  The kernel asks that, in the steps of one goal, premises
-  of one key leave what says the same: they have one key term, so one proposition and the same
-  hypotheses in force, and their own wrappers then differ only by copies of hypotheses in force
-  and by parameters that the proposition does not have; or served gave them the key of a goal
-  solved without conditions, which leaves nothing*)
-fun key_term_of unconditional source hyps prop =
-  let
-    val (taken, form_only) =
-      (case source of
-        Taken _ => (true, false)
-      | Formed {from_form = SOME {only, ...}, ...} => (false, only)
-      | Formed _ => (false, false));
-  in ((unconditional, (taken, form_only)), Logic.list_implies (hyps, prop)) end;
+(*The key term of a goal: whether it must be solved without conditions; whether it is tried
+  through its form only; its own proposition under the hypotheses in force at it.  The steps of
+  a goal depend on nothing else of it, so the kernel may make them once for a key; only a form
+  whose equation a search decides can differ between two goals of one key term, and then the
+  goal told first gives the steps (4.7 of the search plan).  Goals of one key term have
+  literally the same hypotheses in force; goals of different key terms have one key only where
+  served gives it: so a goal that must be solved without conditions and one that need not be
+  share a solution only where it leaves none.  The kernel asks that, in the steps of one goal,
+  premises of one key leave what says the same: they have one key term, so one proposition and
+  the same hypotheses in force, and their own wrappers then differ only by copies of hypotheses
+  in force and by parameters that the proposition does not have; or served gave them the key
+  of a goal solved without conditions, which leaves nothing*)
+fun key_term_of unconditional ({from_form, ...}: source) hyps prop =
+  let val form_only = (case from_form of SOME {only, ...} => only | NONE => false)
+  in ((unconditional, form_only), Logic.list_implies (hyps, prop)) end;
 
 fun key_term (goal as {prop, unconditional, ...}: goal) =
   let val {source, around} = told_of goal
@@ -2614,17 +2744,20 @@ fun uses hyps (solutions: (goal, rule, cond) Kernel.solution list) =
   line, and the entry of the form comes after it.  The search does not say these lines: it
   hands them out (searched), for a caller that goes on after it to say where its call as a
   whole has failed (search_with_way).  shown: a term as the lines show it, such as the goal with
-  the schematic variables that the caller had fixed*)
+  the schematic variables that the caller had fixed; the parameters of wrappers in force at a
+  goal are shown by the names of their binders*)
 fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unproved list) shown =
   let
-    val show = quote o Syntax.string_of_term ctxt o shown;
-    fun line ({prop = G, ...}: goal) {rule = Rule {entry, ...}, premise = P: goal} =
-          SOME ("concept_fact: a rule" ^ Position.here (#pos entry) ^ " for " ^ show G ^
-            " needs " ^ show (Intro.under (#wrapper P) (#prop P)) ^
+    fun show_at ({outer, wrapper, ...}: goal) =
+      quote o Syntax.string_of_term ctxt o with_binder_names (#params outer @ #params wrapper) o
+        shown;
+    fun line (G: goal) {rule = Rule {entry, ...}, premise = P: goal} =
+          SOME ("concept_fact: a rule" ^ Position.here (#pos entry) ^ " for " ^
+            show_at G (#prop G) ^ " needs " ^ show_at P (Intro.under (#wrapper P) (#prop P)) ^
             ", which was not proved automatically")
       | line _ {rule = Theorem _, ...} = NONE;
   in
-    trace_goal_as shown trace ctxt prop (fn _ =>
+    trace_goal_as shown trace ctxt [] prop (fn _ =>
       (case cut of
         SOME d =>
           " has no solution up to distance " ^ string_of_int (leaps - 1) ^
@@ -2637,9 +2770,9 @@ fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unpr
     |> List.app tracing
   end;
 
-(*The search for a concept fact in a context that has the counters of goals of its call.
-  max_leaps: no solution of this effective distance; unconditional: no rule that leaves a
-  condition.  Every goal told counts on the counters of goals open in the context.  Whether a
+(*The search for a concept fact in a context that has the counters of goals of its call, with
+  what the searches of the call share (call), and a book of its own, first among the books.
+  Every goal told counts on the counters of goals open in the context.  Whether a
   search is stopped is read from them: once one of them has reached its bound, the outermost
   search gives what it has, and a search inside another one gives nothing and raises STOP.  A
   search inside another one finds nothing where the distance and the number of steps that it
@@ -2647,35 +2780,30 @@ fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unpr
   search has made, the goals that it and the searches inside it have told, and, where a
   counter of goals has stopped it, the way of what the call counted last, where the counter
   stopped it; and what it has to say of finding no plan (trace_unproved), which does nothing
-  where it found one, was stopped or does not trace*)
-fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
+  where it found one, was stopped or does not trace; and its book*)
+fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (call: around) ctxt0
+    prop =
     let
       val id = serial ();
       val around = Around.get ctxt0;
-      val {proved, levels, closing, closing_goals, simpset, instantiate, counted} =
-        (case around of
-          SOME around => around
-        | NONE =>
-            {proved = Unsynchronized.ref Termtab.empty, levels = [], closing = given,
-             closing_goals = Config.get ctxt0 condition_solver_goal_limit,
-             simpset = Lazy.lazy (fn () => call_simpset ctxt0),
-             instantiate = Config.get ctxt0 instantiate_rule_variables,
-             counted = Unsynchronized.ref []});
-      (*the way of the top goal: that of the work that started this search*)
-      val start_way = (case levels of {way, ...} :: _ => way | [] => []);
+      val {levels, closing, closing_goals, simpset, call_prems, instantiate, counted,
+        books = books_around} = call;
+      (*what this search meets goes into its book and into those of the searches around*)
+      val book = Unsynchronized.ref no_book;
+      val books = book :: books_around;
+      val note = note books;
+      fun count way = (counted := way; note counted_book);
+      (*a search inside another one goes on from the goal that started it, one step further;
+        the way of the top goal is that of the work that started this search*)
+      val {dist = start_dist, steps = start_steps, way = start_way} = start_of levels;
       val goals_before = the_default 0 (Goal_Count.count ctxt0);
       val prem_thms = local_prem_thms ctxt0;
       val local_prems = map Thm.prop_of prem_thms;
       (*The context of this search, also for the theorems that are made of it later: without
         what the searches around tell, which holds only while they stand where they stood.  The
         premises put by with_premises stay: they are in force for the searches that the
-        selector Simpset starts in a situation of this one (solver_context_of drops them).  A
-        unit of the selector Simpset or a closing that does not give its result has proved
-        nothing, unless a search that gives up ends it; the goals told in it stay counted*)
-      val ctxt =
-        Around.put NONE ctxt0
-        |> is_none around ? Concept_Type.restoring (fn () =>
-            let val tab = ! proved in fn SOME (GIVE_UP _) => () | _ => proved := tab end);
+        selector Simpset starts in a situation of this one (solver_context_of drops them)*)
+      val ctxt = Around.put NONE ctxt0;
       val thy = Proof_Context.theory_of ctxt;
       (*whether this search traces: only the outermost search with conditions, the one of a
         concept_fact method, attribute or instance proof, not one of simp or of a closing; the
@@ -2684,7 +2812,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         is_none around andalso not unconditional andalso Config.get ctxt0 Concept_Type.trace;
       (*whether a counter of goals open here has reached its bound: that of the call, or that
         of a closing around this search*)
-      fun out_of_goals () = (case Goal_Count.room ctxt of SOME n => n < 0 | NONE => false);
+      fun out_of_goals () = not (room_for Goal_Count.room 0 ctxt);
       (*a search inside another one gives nothing from then on, whatever became of the STOP
         that the counter raised*)
       fun unless_stopped x =
@@ -2696,16 +2824,14 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         let
           val level: level =
             {id = id, dist = dist, steps = steps,
-             under_way =
-               under_way |> map_filter (fn (goal, key) =>
-                 Option.map (rpair key) (form_prop_of goal)),
+             under_way = map (fn (goal, key) => (form_prop_of goal, key)) under_way,
              way = way};
         in
           ctxt |> Around.put
             (SOME
-              {proved = proved, levels = level :: levels, closing = closing,
-               closing_goals = closing_goals, simpset = simpset, instantiate = instantiate,
-               counted = counted})
+              {levels = level :: levels, closing = closing, closing_goals = closing_goals,
+               simpset = simpset, call_prems = call_prems, instantiate = instantiate,
+               counted = counted, books = books})
         end;
 
       (*the marks of this search, and those of the searches around*)
@@ -2750,7 +2876,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
              how =
                SOME ([Intro.under around c], Solved (Simplifier.solver_name (#solver closing))),
              around = around};
-          val _ = counted := way;
+          val _ = count way;
           val {taken, reached} =
             run_for_values closing closing_goals (Lazy.force simpset) gave_up
               (inside way situation)
@@ -2774,16 +2900,14 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
       (*A subgoal with the number of its hypotheses in force, closed in a situation of this
         search: its theorem, and how; else how, where its run reached a bound.  A theorem is
         taken wherever the subgoal comes again.  A run that gave none is taken only where a new
-        run would read what it read: in its situation, and with the table of the call that it
-        started from; elsewhere the solver runs again*)
+        run would read what it read, in its situation; elsewhere the solver runs again*)
       fun close_subgoal (situation as {dist, steps, under_way}: goal Kernel.situation) way
           (key as (in_force, subgoal)) =
         let
           val at = (dist, steps, map #2 under_way);
-          val table = ! proved;
           fun result (Closed (th, name)) = (SOME th, SOME (Solved name))
             | result (Open {bound, ...}) = (NONE, Option.map Bound bound);
-          fun open_at bound = Open {at = at, proved = table, bound = bound};
+          fun open_at bound = Open {at = at, bound = bound};
           fun run () =
             let
               val memo =
@@ -2795,8 +2919,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
         in
           (case Subgoals.lookup (! simplified) key of
             SOME (memo as Closed _) => result memo
-          | SOME (memo as Open {at = at', proved = table', ...}) =>
-              if at' = at andalso pointer_eq (table', table) then result memo else run ()
+          | SOME (memo as Open {at = at', ...}) => if at' = at then result memo else run ()
           | NONE => run ())
         end;
       (*the subgoal of c, in beta-eta normal form, under the hypotheses in force around it:
@@ -2860,15 +2983,11 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
 
       (*A goal is told when a branch takes it up, once; that counts as one goal of the call,
         before any work on it: where a counter of goals refuses it, STOP.
-        - Another search of the call has proved the goal's own proposition where no more was
-          assumed than here: that theorem is taken, and the goal gets no form.
-        - Else its form is made; the goal of a form has it already.  A search that the making
+        - Its form is made; the goal of a form has it already.  A search that the making
           starts gives up: where goals of this search are among its marks, the branch waits
           for the innermost of them, and the goal is told again later; else the goal cannot
           be told here.
-        - Where the form differs from the goal and another search of the call has proved the
-          form, the goal stays: its step from the form will take that theorem.
-        - Else, where the form is under way around this search, the goal cannot be told here.
+        - Where the form is under way around this search, the goal cannot be told here.
         - A goal written otherwise than its form, where another goal of that form is under way
           on its branch, is the same goal written another way: it is tried through the goal of
           its form alone, and its own rules are not tried (4.5 of the search plan).  A goal
@@ -2884,14 +3003,9 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
           Told told' => told'
         | Untold _ =>
             let
-              val _ = counted := way;
+              val _ = count way;
               val _ = Goal_Count.step ctxt;
-              fun proved_outside prop' =
-                Termtab.lookup_list (! proved) prop'
-                |> get_first (fn {prems, by, thm}: proved =>
-                  if by <> id andalso subset (op aconv) (prems, local_prems) then SOME thm
-                  else NONE);
-              fun made () =
+              val form =
                 (case of_form of
                   SOME form => form
                 | NONE =>
@@ -2908,59 +3022,40 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                       end);
               val around = stands_under thy (#outer goal) (#wrapper goal) prop;
               val hyps = #hyps around;
-              val source =
-                (case proved_outside prop of
-                  SOME th => Taken th
-                | NONE =>
-                    let
-                      val form = made ();
-                      val form_prop = Intro.form_prop form;
-                      val equation =
-                        if form_prop aconv prop then NONE else Intro.form_equation form;
-                      val _ =
-                        if is_some equation andalso is_some (proved_outside form_prop) then ()
-                        else
-                          (case
-                            levels |> maps (fn {id, under_way, ...}: level =>
-                              (case AList.lookup (op aconv) under_way form_prop of
-                                SOME key => [(id, key)]
-                              | NONE => []))
-                           of
-                            [] => ()
-                          | marks => (set_marks goal marks; raise Kernel.ASIDE));
-                      val id = form_id (Logic.list_implies (hyps, form_prop));
-                      fun formed only =
-                        Formed
-                         {form = form, id = id,
-                          from_form =
-                            Option.map (fn eq => {equation = eq, only = only}) equation};
-                      (*another goal of this form that is under way on the branch*)
-                      val in_full = key_term_of unconditional (formed false) hyps prop;
-                      val same_form =
-                        if is_none equation then NONE
-                        else
-                          #under_way situation |> get_first (fn (goal' as {prop = prop', ...}, _) =>
-                            (case #source (told_of goal') of
-                              Formed {id = id', ...} =>
-                                if id' = id andalso
-                                  not (is_equal (Keys.Key.ord (key_term goal', in_full)))
-                                then SOME prop' else NONE
-                            | Taken _ => NONE));
-                      val _ =
-                        if is_some equation andalso is_none same_form then
-                          trace_goal trace ctxt prop (fn show =>
-                            " is also tried in its simplified form " ^ show form_prop)
-                        else ();
-                    in formed (is_some same_form) end);
-              val result = {source = source, around = around};
+              val form_prop = Intro.form_prop form;
+              val _ = note (form_book form_prop);
+              val equation = if form_prop aconv prop then NONE else Intro.form_equation form;
+              val _ =
+                (case marks_at levels form_prop of
+                  [] => ()
+                | marks => (set_marks goal marks; raise Kernel.ASIDE));
+              val n = form_id (Logic.list_implies (hyps, form_prop));
+              fun formed only : source =
+                {form = form, id = n,
+                 from_form = Option.map (fn eq => {equation = eq, only = only}) equation};
+              (*another goal of this form that is under way on the branch*)
+              val in_full = key_term_of unconditional (formed false) hyps prop;
+              val same_form =
+                if is_none equation then NONE
+                else
+                  #under_way situation |> get_first (fn (goal' as {prop = prop', ...}, _) =>
+                    if #id (#source (told_of goal')) = n andalso
+                      not (is_equal (Keys.Key.ord (key_term goal', in_full)))
+                    then SOME prop' else NONE);
+              val _ =
+                if is_some equation andalso is_none same_form then
+                  trace_goal trace ctxt (#params around) prop (fn show =>
+                    " is also tried in its simplified form " ^ show form_prop)
+                else ();
+              val result = {source = formed (is_some same_form), around = around};
             in told := Told result; result end);
 
       (*The key terms, each with its key, a number.  served: for each proposition, the goals
         of it solved without conditions, each with the hypotheses in force at it, those that
-        its solution uses, made when first needed, and its key.  A goal of a new key term that
-        is not taken as proved is given the key of one of them whose solution uses only what is
-        in force at it (its hypotheses are tested first: the uses are among them): solved
-        already, that key is not entered again.
+        its solution uses, made when first needed, and its key.  A goal of a new key term is
+        given the key of one of them whose solution uses only what is in force at it (its
+        hypotheses are tested first: the uses are among them): solved already, that key is not
+        entered again.
         A goal that is tried through its form only has a key term of its own (key_term)*)
       val keys = Unsynchronized.ref (Keys.empty: int Keys.table);
       val key_count = Unsynchronized.ref 0;
@@ -2977,15 +3072,12 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
               let
                 val hyps = #hyps (#around told);
                 val by_served =
-                  (case #source told of
-                    Taken _ => NONE
-                  | Formed _ =>
-                      Termtab.lookup_list (! served) prop
-                      |> get_first (fn (hyps', used', n) =>
-                        if subset (op aconv) (hyps', hyps) orelse
-                          subset (op aconv) (Lazy.force used', hyps)
-                        then SOME n
-                        else NONE));
+                  Termtab.lookup_list (! served) prop
+                  |> get_first (fn (hyps', used', n) =>
+                    if subset (op aconv) (hyps', hyps) orelse
+                      subset (op aconv) (Lazy.force used', hyps)
+                    then SOME n
+                    else NONE);
                 val n =
                   (case by_served of
                     SOME n => n
@@ -2993,9 +3085,6 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
               in keys := Keys.update (k, n) (! keys); n end)
         end;
 
-      (*a search inside another one goes on from the goal that started it, one step further*)
-      val (start_dist, start_steps) =
-        (case levels of {dist, steps, ...} :: _ => (dist, steps + 1) | [] => (0, 0));
       (*where the conditions of the result are closed: at the top goal, nothing under way*)
       val start_situation = {dist = start_dist, steps = start_steps, under_way = []};
       (*The equation of a hypothesis in force, of a wrapper or a premise in force, to what the
@@ -3016,41 +3105,30 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
             in Unsynchronized.change hyp_simps (Termtab.update (h, made)); made end);
 
       (*A goal of this search solved without conditions serves the goals of its proposition at
-        which what its solution uses is in force.  It is proved for the call where no
-        hypothesis but the premises in force at the start of this search is in force at it,
-        unless one of its proposition is, where no more was assumed than here*)
+        which what its solution uses is in force*)
       fun solved (goal as {prop, ...}: goal) solutions =
         let
           val hyps = #hyps (#around (told_of goal));
           val n = the (Keys.lookup (! keys) (key_term goal));
-          val _ =
-            Unsynchronized.change served
-              (Termtab.cons_list (prop, (hyps, Lazy.lazy (fn () => uses hyps (solutions ())), n)));
         in
-          if not (subset (op aconv) (hyps, local_prems)) orelse
-            exists (fn {prems, ...}: proved => subset (op aconv) (prems, local_prems))
-              (Termtab.lookup_list (! proved) prop)
-          then ()
-          else
-            Unsynchronized.change proved (Termtab.map_default (prop, []) (fn entries =>
-              entries @
-               [{prems = local_prems, by = id,
-                 thm = Lazy.lazy (fn () =>
-                  prove ctxt
-                   {derivation =
-                      Intro.Goal
-                       {goal = prop, solutions = map (solution_of hyp_simp) (solutions ())},
-                    closed = []})}]))
+          Unsynchronized.change served
+            (Termtab.cons_list (prop, (hyps, Lazy.lazy (fn () => uses hyps (solutions ())), n)))
         end;
 
+      (*the names of the parameters that open_premise gives: fresh in the free variables of
+        what this search reads at its place, which are the terms of its key in the cache, by
+        their clean names (Name.variant varies those)*)
       val names =
         Unsynchronized.ref
-          (Variable.names_of (fold Variable.declare_term (prop :: local_prems) ctxt));
+          (Name.build_context
+            (fold (Term.fold_aterms (fn Free (x, _) => Name.declare (Name.clean x) | _ => I))
+              (prop :: key_terms (cache_key_of args call ctxt0))));
       val distance_bound = Config.get ctxt max_search_distance;
       val max_solutions = Config.get ctxt max_solution_number;
       (*a search that gives up while the selector Simpset rewrites a condition of this one goes
         through this one, with the marks of this one.  The top goal stands under the premises
         in force here, with no wrapper of its own*)
+      val _ = note (depth_book (start_dist + start_steps));
       val found =
         if is_some around andalso start_dist + start_steps >= distance_bound then
           Kernel.Failed (Kernel.No_Plan {cut = NONE, unproved = []})
@@ -3063,10 +3141,13 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
                   closed situation way w cond NONE,
                 values = if instantiate then SOME values else NONE,
                 (*a step with values counts as one goal of the call, as a goal told does*)
-                made = fn way => fn n => (counted := way; Goal_Count.charge n ctxt),
+                made = fn way => fn n => (count way; Goal_Count.charge n ctxt),
                 discharged = discharging ctxt, trace = trace}
                ctxt names,
-            solved = solved, simplify = read, as_written = I, trace = trace,
+            solved = solved, simplify = read, as_written = I,
+            judged =
+              fn Kernel.Depth d => note (depth_book d) | Kernel.Leaps => note condition_book,
+            trace = trace,
             (*the wrapper of a goal with its hypotheses as they are shown*)
             reading =
               reading (fn {wrapper = {params, hyps}, ...}: goal =>
@@ -3175,7 +3256,7 @@ fun searched {max_leaps = leaps, unconditional, closing = given} ctxt0 prop =
       (result,
         {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
          way = if out_of_goals () then ! counted else []},
-        no_plan)
+        no_plan, ! book)
     end;
 
 (*a counter of the searches that a context would start: where one is put, no search is made;
@@ -3190,20 +3271,232 @@ structure Search_Counter = Proof_Data
 
 fun with_search_counter counter = Search_Counter.put (SOME counter);
 
+
+
+(** the cache of the searches (WITH_CONCEPT_CACHE_PLAN.md) **)
+
+type counts = {keys: int, goals: int, way: Intro.entry list};
+
+(*A search as the cache keeps it (4.4 of the cache plan): what it gave; the simplifier steps
+  that it counted on the counters open at its entrance; where it started, its distance and its
+  number of steps added up, and how much deeper its book goes; its distance, where its book has
+  a step that leaves a condition; the forms of its book; the way that it, with the searches
+  inside it, wrote last into counted, without the way of its top goal, where its book has one;
+  the indexes of the variables of what it found that are not its goal's (left_indexes)*)
+type record =
+ {key: cache_key, result: found Intro.result * counts, steps: int, start: int, depth: int,
+  conditional: int option, forms: unit Termtab.table, way: Intro.entry list option,
+  left: int list lazy};
+
+(*the terms of what a search found that are in hand without making a lazy value.  Every
+  schematic variable of what it found stands in one of them: the theorem of a step concludes
+  its goal from its premises, and an equation of the selector Simpset has no variable that its
+  left side lacks*)
+fun terms_in_hand ({derivation, closed}: found) =
+  Intro.fold_derivation_terms {lazy = false} cons derivation (map Thm.prop_of closed);
+
+(*whether a type variable, and a term variable, is not one of the goal prop*)
+fun not_of_goal prop =
+  let val keptT = Term.add_tvar_names prop [] and kept = Term.add_var_names prop []
+  in (not o member (op =) keptT, not o member (op =) kept) end;
+
+(*The schematic variables and type variables of what a search found that are not its goal's
+  were left by rules and by solutions, each under an index that no other search has
+  (Intro.fresh_index): these indexes, in their order*)
+fun left_indexes prop found =
+  let
+    val (leftT, left) = not_of_goal prop;
+    fun indexes t =
+      (Term.fold_types o Term.fold_atyps)
+        (fn TVar (ai as (_, i), _) => leftT ai ? insert (op =) i | _ => I) t #>
+      Term.fold_aterms (fn Var (xi as (_, i), _) => left xi ? insert (op =) i | _ => I) t;
+  in sort int_ord (fold indexes (terms_in_hand found) []) end;
+
+(*What a record holds, as a search made anew would find it (4.9 of the cache plan): each of
+  the indexes old (left_indexes) becomes a new one that no other search has, in their order.
+  So a variable that a rule or a solution left is one of this result alone and stands to the
+  others of the result as before, as after a search; nothing tells what the cache gives from
+  what a search finds.  No lazy value is made (4.8 of the plan): its theorem gets the new
+  indexes when it is made*)
+fun renumbered ctxt prop old ({derivation, closed}: found) : found =
+  let
+    val (leftT, left) = not_of_goal prop;
+    val maxidx = Term.maxidx_of_term prop;
+    val table =
+      Synchronized.var "concept_cache_indexes"
+        (Inttab.make (map (fn i => (i, Intro.fresh_index maxidx)) old));
+    (*an index that is not among old gets its new one here, so that the result stays one
+      whatever the order in which its values are made: thm reads Thm.full_prop_of, whose
+      flex-flex pairs terms_in_hand does not read*)
+    fun index i =
+      Synchronized.change_result table (fn tab =>
+        (case Inttab.lookup tab i of
+          SOME j => (j, tab)
+        | NONE => let val j = Intro.fresh_index maxidx in (j, Inttab.update (i, j) tab) end));
+    val typ =
+      Term.map_atyps
+        (fn TVar (ai as (a, i), S) => TVar (if leftT ai then (a, index i) else ai, S) | T => T);
+    fun var (xi as (x, i), T) = Var (if left xi then (x, index i) else xi, T);
+    val term = Term.map_types typ #> Term.map_aterms (fn Var v => var v | t => t);
+    fun thm th =
+      let
+        val t = Thm.full_prop_of th;
+        val instT =
+          TVars.build (t |> (Term.fold_types o Term.fold_atyps)
+            (fn TVar (v as (ai, _)) => leftT ai ? TVars.add (v, typ (TVar v)) | _ => I));
+        val inst =
+          Vars.build (t |> Term.fold_aterms
+            (fn Var (xi, T) => left xi ? Vars.add ((xi, typ T), var (xi, typ T)) | _ => I));
+      in
+        if TVars.is_empty instT andalso Vars.is_empty inst then th
+        else Thm.instantiate (Concept_Type.certify ctxt (instT, inst)) th
+      end;
+  in {derivation = Intro.map_derivation term thm derivation, closed = map thm closed} end;
+
+fun as_anew ctxt prop left (result as (Intro.Found {value, cut_short}, counts)) =
+      (case Lazy.force left of
+        [] => result
+      | old =>
+          (Intro.Found {value = renumbered ctxt prop old value, cut_short = cut_short}, counts))
+  | as_anew _ _ _ result = result;
+
+(*the book of a record, moved to the start of the place where it is given*)
+fun moved_book start ({depth, conditional, way, forms, ...}: record) : book =
+  {deepest = start + depth, conditional = is_some conditional, counted = is_some way,
+   forms = forms};
+
+(*the records of the searches of one execution, by their goals, the earliest first (4.10 of
+  the cache plan)*)
+structure Cache = Proof_Data
+(
+  type T = record list Termtab.table Synchronized.var option;
+  fun init _ = NONE;
+);
+
+fun new_table () = SOME (Synchronized.var "concept_cache" Termtab.empty);
+
+(*for the slot of the cache in Pure: a new table, one where none is, or none; and what puts
+  the slot back as it was*)
+val _ =
+  Theory.setup (Context.theory_map (Concept.Cache_Slot.add 0 (fn what => fn (ctxt, put_back) =>
+    (case what of
+      Concept.New_Table => (Cache.put (new_table ()) ctxt, Cache.put (Cache.get ctxt) o put_back)
+    | Concept.Table_If_None =>
+        (if is_some (Cache.get ctxt) then ctxt else Cache.put (new_table ()) ctxt, put_back)
+    | Concept.No_Table => (Cache.put NONE ctxt, Cache.put (Cache.get ctxt) o put_back)))));
+
+(*under a trace the cache neither gives a search nor keeps it: the trace shows all that the
+  call does (4.5 of the cache plan)*)
+fun traced ctxt = Config.get ctxt Concept_Type.trace orelse Config.get ctxt Intro.extraction_trace;
+
+(*for tests: without the cache, where false; and a counter of the searches that the cache does
+  not give, where one is put*)
+val cache_for_tests = Config.declare_bool ("concept_fact_cache", \<^here>) (K true);
+
+structure Made_Counter = Proof_Data
+(
+  type T = int Unsynchronized.ref option;
+  fun init _ = NONE;
+);
+
+fun count_made_for_tests counter = Made_Counter.put (SOME counter);
+
+(*A search through the cache (4.5 to 4.7 of the cache plan).  A record of the goal and the key
+  is given where it stands to this place as to its own: no form of its book is under way
+  around; where its search fitted below concept_fact_max_search_distance, this one fits too,
+  else this one starts where that one did; where its book has a step that leaves a condition,
+  this one starts from that one's distance; the simplifier steps that it counted are within
+  the room of the counters open here, and so are its goals, for a search inside another one,
+  which counts them there.  The hit pays them, notes the book of the record, moved to this
+  start (moved_book), as the search would have noted it, writes its way into counted, and
+  gives what the record found with the variables that are not the goal's under new indexes
+  (as_anew).  Else the search is made, on a meter of simplifier steps; it is kept where it
+  gives its result, no form of its book is under way around, and no counter of simplifier
+  steps open at its entrance has reached its bound*)
+fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
+  let fun without_book (found, counts, no_plan, _: book) = (found, counts, no_plan) in
+    (case Cache.get ctxt0 of
+      NONE => without_book (searched args call ctxt0 prop)
+    | SOME table =>
+        if traced ctxt0 orelse not (Config.get ctxt0 cache_for_tests) then
+          without_book (searched args call ctxt0 prop)
+        else
+          let
+            val key = cache_key_of args call ctxt0;
+            val inner = is_some (Around.get ctxt0);
+            val {dist = start_dist, steps = start_steps, way = start_way} = start_of levels;
+            val start = start_dist + start_steps;
+            val distance_bound = Config.get ctxt0 max_search_distance;
+            (*no form of a book is that of a goal under way around, as tell compares them*)
+            fun apart forms = Termtab.forall (null o marks_at levels o #1) forms;
+            fun usable ({key = key', result = (_, {goals, ...}), steps, start = start', depth,
+                conditional, forms, ...}: record) =
+              same_key (key', key) andalso apart forms andalso
+              (if start' + depth < distance_bound then start + depth < distance_bound
+               else start = start') andalso
+              (case conditional of SOME d => d = start_dist | NONE => true) andalso
+              (not inner orelse room_for Goal_Count.room goals ctxt0) andalso
+              room_for Simp_Steps.room steps ctxt0;
+          in
+            (case find_first usable (Termtab.lookup_list (Synchronized.value table) prop) of
+              SOME (record as {result = result as (_, {goals, ...}), steps, way, left, ...}) =>
+               (if inner then Goal_Count.charge goals ctxt0 else ();
+                Simp_Steps.charge steps ctxt0;
+                note books (moved_book start record);
+                (case way of SOME w => if inner then counted := w @ start_way else () | NONE => ());
+                (*a search that traces is never recorded: nothing is to be said here*)
+                as_anew ctxt0 prop left result |> (fn (found, counts) => (found, counts, K ())))
+            | NONE =>
+                let
+                  val _ = Option.app (ignore o Unsynchronized.inc) (Made_Counter.get ctxt0);
+                  val (ctxt1, read_steps) = Simp_Steps.meter ctxt0;
+                  val (found, counts, no_plan, {deepest, conditional, counted = wrote, forms}) =
+                    searched args call ctxt1 prop;
+                  val result = (found, counts);
+                  val record: record =
+                    {key = key, result = result, steps = read_steps (), start = start,
+                     depth = deepest - start,
+                     conditional = if conditional then SOME start_dist else NONE, forms = forms,
+                     way =
+                      if wrote then
+                        SOME (take (length (! counted) - length start_way) (! counted))
+                      else NONE,
+                     left =
+                      Lazy.lazy (fn () =>
+                        (case #1 result of
+                          Intro.Found {value, ...} => left_indexes prop value
+                        | Intro.Failed _ => []))};
+                in
+                  if apart forms andalso room_for Simp_Steps.room 0 ctxt0 then
+                    Synchronized.change table
+                      (Termtab.map_default (prop, []) (fn records => records @ [record]))
+                  else ();
+                  (found, counts, no_plan)
+                end)
+          end)
+  end;
+
 (*A search in a context without Around is the outermost search of a call: the goals of the call
   count on a counter of its own, within concept_fact_goal_limit, and on no counter of its
-  context; a search inside the call counts on the counters of its context*)
+  context; a search inside the call counts on the counters of its context.  The outermost
+  search is outside the searches noted around it, and enters as a simp call does
+  (Concept.simp_entry): the simpset of the context is noted as that of the call where none is,
+  and there is a table of the cache for the call where none is open (4.10, 4.13 of the cache
+  plan)*)
 fun run args ctxt0 prop =
   if is_none (Intro.dest_fact (Proof_Context.theory_of ctxt0) prop) then
     (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []}, K ())
   else
-    (case Search_Counter.get ctxt0 of
+    (if is_some (Around.get ctxt0) then Concept_Type.note_search ctxt0 else ();
+     case Search_Counter.get ctxt0 of
       SOME counter => (Unsynchronized.inc counter; raise Search_Needed)
     | NONE =>
-        if is_some (Around.get ctxt0) then searched args ctxt0 prop
+        if is_some (Around.get ctxt0) then cached args (around_of args ctxt0) ctxt0 prop
         else
           Goal_Count.counting_alone (Config.get ctxt0 goal_limit)
-            (fn ctxt => searched args ctxt prop) ctxt0
+            (fn ctxt =>
+              let val ctxt' = ctxt |> Concept_Type.outside_searches |> Concept.simp_entry
+              in cached args (around_of args ctxt') ctxt' prop end) ctxt0
           |> #1 |> Exn.release);
 
 (*max_distance: the greatest effective distance of a solution; else that of the option

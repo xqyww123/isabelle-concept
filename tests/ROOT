@@ -1,8 +1,8 @@
 (* The test sessions of concept, one for each zone, kept out of the component's own ROOT: a
    developer registers them once with "isabelle components -u contrib/concept/tests", or builds
    them with an extra "-d contrib/concept/tests".  Each session has its own directory.  A failed
-   check fails the build; the tests of zone E also write what they check to a file NAME.out
-   next to their theory. *)
+   check fails the build; the tests of zones A and E also write what they check to a
+   file NAME.out next to their theory. *)
 
 session Concept_Import_Test in "Import" = Concept +
   description "
@@ -61,3 +61,43 @@ session Concept_Type_Notation_Test in "Type_Notation" = Concept +
     Type_Notation_Other_Test
     Type_Notation_Join_Test
     Type_Notation_Instance_Test
+
+session Concept_Search_Test in "Search" = Concept +
+  description "
+    Zone A: the search of concept_fact (concept_search.ML): its kernel against a model, the
+    closing of conditions, searches inside searches, the bounds on goals and depth, values of
+    the variables that a rule leaves, and the cache of whole searches
+    (ai-artifacts/CONCEPT_FACT_SEARCH_NO_EXTENSION_PLAN.md, CONCEPT_FACT_CONDITION_PLAN.md,
+    WITH_CONCEPT_CACHE_PLAN.md 8.1).  A rule of a test world is stated with sorry.  The proofs
+    are checked in place, so that the checks in them run in order.  Some tests also write what
+    they check to a file NAME.out next to their theory.
+  "
+  options [quick_and_dirty, parallel_proofs = 0]
+  theories
+    Search_Smoke
+    Search_Kernel_Test
+    Search_Tidy_Test
+    Search_Test
+    Closing_Test
+    Search_Nested_Test
+    Facts_Test
+    Hypotheses_Test
+    Closing_Level_Test
+    Goal_Bound_Test
+    Search_Values_Test
+    Search_Written_Test
+    Goal_Instantiation_Test
+    Search_Tied_Test
+    Looping_Rules_Test
+    Wrapper_Cases_Test
+    Wrapper_Gate_Test
+    Discharge_Test
+    Deferred_Tidy_Test
+    Search_Cache_Test
+    Search_Cache_Nested_Test
+    Search_Cache_Depth_Test
+    Search_Cache_Aside_Test
+    Search_Cache_Places_Test
+    Search_Cache_Handled_Test
+    Fixed_Names_Test
+    Trace_Unproved_Test

@@ -68,6 +68,12 @@ val with_assumed =
       Intro.Internal_Call prems
     #> Concept_Search.with_premises prems);
 
+(*with_assumed puts the premises of a subgoal into the intro table unmasked: where the subgoal
+  has any, the call on it runs without a table of the concept cache (4.11 of the plan of the
+  cache)*)
+fun without_assumed_cache subgoal =
+  Intro.without_cache_where (not (null (Logic.strip_assums_hyp subgoal)));
+
 (*the premises of a subgoal, assumed as simp and auto assume the premises of a subgoal before
   they rewrite its conclusion (mut_impc0 of the simplifier): each goes to the handlers of the
   simpset, where the handler concept decides what the package does with it, while the
@@ -221,9 +227,12 @@ fun proved_in {max_distance, maxidx} closing
   end;
 
 (*the conditions closed by the simplifier within its bound, the premises assumed as the method
-  assumes them*)
+  assumes them; where the subgoal has premises, without a table of the concept cache
+  (without_assumed_cache)*)
 fun prove_subgoal args ctxt subgoal =
-  proved_in args bounded_simplifier (subgoal_context with_assumed ctxt subgoal);
+  without_assumed_cache subgoal
+    (fn ctxt' => proved_in args bounded_simplifier o subgoal_context with_assumed ctxt')
+    ctxt subgoal;
 
 (*the states in which a rule lifted to the subgoal i replaces it by its conditions; match: no
   schematic variable of the state is instantiated*)
@@ -484,9 +493,14 @@ fun fact_tac {instantiate, conditions, max_distance, warn_goal_limit} (how: how)
   end;
 
 (*the conditions closed by the simplifier within its bound and the premises assumed, as by the
-  method.  max_distance and warn_goal_limit act only on the search with conditions*)
-fun concept_fact_tac args =
-  fact_tac args {closing = bounded_simplifier, assume = with_assumed};
+  method; where the subgoal has premises, without a table of the concept cache
+  (without_assumed_cache).  max_distance and warn_goal_limit act only on the search with
+  conditions*)
+fun concept_fact_tac args ctxt =
+  SUBGOAL (fn (subgoal, i) =>
+    without_assumed_cache subgoal
+      (fn ctxt' => fact_tac args {closing = bounded_simplifier, assume = with_assumed} ctxt' i)
+      ctxt);
 
 
 
