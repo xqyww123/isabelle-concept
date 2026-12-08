@@ -7,6 +7,8 @@ text \<open>When the end of a search runs a condition of the result, and when it
   selector Simpset on wgmark _ counts the forms made of the premise that has it, which is
   written otherwise than its form (okcore G against mon.carrier (grp.mon G)).  The comments say
   how many of the runs are at the end; the others are those of the search before it.  The
+  counting closing (lookup only) starts no search, so a subgoal runs once in the search: where
+  a condition is read for the result, in another situation, the run at its step is taken.  The
   marker and the counters are this theory's own, not wmark of Closing_Test: the proofs of the
   two theories run at the same time.\<close>
 
@@ -84,34 +86,35 @@ proof -
     val _ = S.expect
      [(*at the end: the run under the premise as written, then the one under its form*)
       ("joined, open, a premise written otherwise than its form",
-        "runs 6, forms 1, " ^ joined, counts marked "cgrp (wjw2 G)"),
+        "runs 4, forms 1, " ^ joined, counts marked "cgrp (wjw2 G)"),
       (*at the end: one run; no premise has a form that differs*)
-      ("joined, open, no premise", "runs 5, forms 0, " ^ joined, counts ctxt "cgrp (wjw2 G)"),
+      ("joined, open, no premise", "runs 3, forms 0, " ^ joined, counts ctxt "cgrp (wjw2 G)"),
       (*at the end: one run, which closes it*)
       ("joined, closed by a premise as shown, beside a premise written otherwise",
-        "runs 5, forms 0, []",
+        "runs 3, forms 0, []",
         counts
           (C.assuming ctxt
             ["\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G",
              "\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i"])
           "cgrp (wjw2 G)"),
-      (*at the end: none; it was run as shown where it was read*)
+      (*at the end: none; as shown it is as written, and where it was read the run at its step
+        was taken*)
       ("not joined, under a wrapper shown as written, open",
-        "runs 2, forms 0, [\<And>i. i \<in> big G \<Longrightarrow> wP i]", counts marked "cgrp (wgb G)"),
+        "runs 1, forms 0, [\<And>i. i \<in> big G \<Longrightarrow> wP i]", counts marked "cgrp (wgb G)"),
       (*at the end: the run as shown, then the one under the form*)
       ("not joined, under a rewritten wrapper, open",
-        "runs 4, forms 1, [\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G]",
+        "runs 3, forms 1, [\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G]",
         counts marked "cgrp (wkw G)"),
       (*at the end: one run; the result shows nothing otherwise than its rules write it*)
       ("joined, under a wrapper shown as written, open, beside a condition shown as True",
-        "runs 6, forms 0, [\<And>i. i \<in> big G \<Longrightarrow> wfoo i \<or> wR i i]",
+        "runs 4, forms 0, [\<And>i. i \<in> big G \<Longrightarrow> wfoo i \<or> wR i i]",
         counts marked "cgrp (wgy G)"),
       ("joined, under a wrapper shown as written, open",
-        "runs 5, forms 0, [\<And>i. i \<in> big G \<Longrightarrow> wfoo i \<or> wR i i]",
+        "runs 3, forms 0, [\<And>i. i \<in> big G \<Longrightarrow> wfoo i \<or> wR i i]",
         counts marked "cgrp (wgj G)"),
       (*at the end: two runs on each condition; the form made once*)
       ("two joined, under rewritten wrappers, open",
-        "runs 12, forms 1, [\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> " ^
+        "runs 8, forms 1, [\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> " ^
           "wsmall G, \<And>j. j \<in> " ^ shown ^ " \<Longrightarrow> wfoo j \<or> wR j j]",
         counts marked "cgrp (wgt G)"),
       (*the hypothesis of the wrapper as shown gives the condition; whether a premise is in

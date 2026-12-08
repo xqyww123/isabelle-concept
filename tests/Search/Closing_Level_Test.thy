@@ -6,7 +6,7 @@ text \<open>A closing of a condition runs in the level of its search: a search t
   search inside, which sees the goal whose steps are made as under way, starts one step further
   and is refused at the bound on the distance and the steps.  A give-up that reaches a closing
   leaves the condition open; the marks of searches around go on to the search; such an outcome
-  is not recorded.
+  is recorded as a run that gave none.
 
   The procedure level_fact here is a stand-in for the solver concept_fact of the simpset: a
   procedure on the concept predicate m, in the simpset of the context, which searches without
@@ -417,11 +417,13 @@ fun run_all ctxt =
       ends with none after a search inside it gave up on m (kc S).  middle_kc sees: raised
       GIVE_UP, raised GIVE_UP, none.  Two calls of the stand-in*)
     case_of "three levels" conditional (ctxt |> simp @{thm kcond_o3} |> standin) "m (o3 S)";
-    (*The memo.  mcond S, at the step of m (mg S), gives up: not recorded.  m (mg S) is solved
-      by mg_n, and at the step of m (mh S) the same mcond S is simplified again and closed: the
-      search inside for m (mg S) proves it again by mg_n, its own closing of mcond S giving up
-      as the first did.  Found without conditions; three calls.  ncond S fails without a give-up at the step of nt_a: at nt_b, in the same
-      situation, it is not simplified again.  A run that gave no theorem is taken again only
+    (*The memo.  mcond S, at the step of m (mg S), gives up: that is recorded as a run that
+      gave none, in its situation.  m (mg S) is solved by mg_n, and at the step of m (mh S),
+      in another situation, the same mcond S is simplified again and closed: the search inside
+      for m (mg S) proves it again by mg_n, its own closing of mcond S giving up as the first
+      did.  Found without conditions; three calls.  ncond S fails without a give-up at the
+      step of nt_a: at nt_b, in the same situation, it is not simplified again.  A run that
+      gave no theorem and started a search (the stand-in's, for m (nz S)) is taken again only
       where a new run would read the same: where the condition is read for the result nothing
       is under way, so it is simplified again, for nt_a.  The solution by nt_b asks for
       ncond S too, and for a goal besides, m (nb S): it contains the one by nt_a and is not
@@ -546,7 +548,9 @@ fun check () =
         #conditions three = SOME ["ocond S"]);
     expect "the memo: a condition left open by a give-up is closed at another step"
       (#conditions memo1 = SOME [] andalso #1 (#level memo1) = 3);
-    expect "the memo: a run that gave none is taken again only where a new run would read the same"
+    expect
+      ("the memo: a run that gave none and started a search is taken again only where a new " ^
+        "run would read the same")
       (#conditions memo2 = SOME ["ncond S"] andalso #1 (#level memo2) = 2 andalso
         #conditions memo2' = SOME ["ncond S"] andalso #1 (#level memo2') = 2);
     expect "the memo: a run is taken again in its situation, though it proved a fact"

@@ -491,10 +491,10 @@ proof -
         C.tacks_of (fn () => C.search C.full tacked "grp (tock G H)")),
       ("tried after a closed one: tacks", "1",
         C.tacks_of (fn () => C.search C.full (C.assuming tacked ["cyclic H"]) "grp (tock G H)")),
-      (*tack G is tried at the step, where it stays open, and again when the condition is read
-        for the result: a run that gave no theorem is taken again only in its own situation,
-        so it is simplified at both*)
-      ("simplified at the step and where it is read: tacks", "2",
+      (*tack G is tried at the step, where it stays open.  That run starts no search, so what
+        it gave holds wherever tack G comes again in the search: where the condition is read
+        for the result, in another situation, it is taken, and tack G is not simplified again*)
+      ("simplified at the step only, not again where it is read: tacks", "1",
         C.tacks_of (fn () => C.search C.full (C.assuming tacked ["cyclic H"]) "grp (tock2 G H)")),
       (*the selector simproc of the contextual simpset runs in a closing: at the step the
         condition of tw_one, a \<in> mon.carrier (grp.mon (pam.grp G H)), becomes the premise a \<in> H and is

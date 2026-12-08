@@ -303,12 +303,12 @@ fun run_all ctxt0 =
       | bad => commas bad));
     (*the stop is read from the counter.  The procedure of the selector Simpset loses the STOP
       of its search.  In the first case that happens while the condition of the first
-      solution, at the distance 1, is read; the solver of that condition then runs again,
-      finds the counter of the call run out and raises STOP again: cut short.  In the second
-      the top goal is told and has no rule: neither a goal is told nor a solver run after
-      the swallowed STOP, the kernel ends without a plan, and the call is stopped all the
-      same.  (That a found call is cut short where nothing raises again is pinned by the
-      sweep above, where the counter runs out while a joined condition is closed.)*)
+      solution, at the distance 1, is read; the run of that condition at its step started no
+      search and is taken there, so nothing raises STOP again: the call is cut short all the
+      same, read from the counter.  In the second the top goal is told and has no rule:
+      neither a goal is told nor a solver run after the swallowed STOP, the kernel ends
+      without a plan, and the call is stopped all the same.  (The sweep above pins the same
+      where the counter runs out while a joined condition is closed.)*)
     case_of "a STOP that a procedure swallows while a condition is read" plain
       {goals = 10, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0
       "m (go S)";

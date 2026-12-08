@@ -95,6 +95,7 @@ sig
   exception STOP
   structure Goal_Count: BOUNDED_COUNT
   val note_search: Proof.context -> unit
+  val searches_started: (Proof.context -> 'a) -> Proof.context -> 'a * bool
   val noting_searches: (Proof.context -> Proof.context) -> Proof.context ->
     Proof.context * bool
   val outside_searches: Proof.context -> Proof.context
@@ -1461,10 +1462,9 @@ exception STOP;
 structure Goal_Count = Bounded_Count(exception EXCEEDED = STOP);
 
 (*Whether a search inside another one (a search of a call that started earlier) has started
-  under f, a change of the context: the context it gives, with the notes around as they were,
-  and whether one has.  Such a search notes itself at its entrance (note_search), also where
-  the cache of the searches gives its result; every noting_searches around it hears of it.
-  Declared here, so that the reasoner can ask*)
+  under f: what f gives, and whether one has.  Such a search notes itself at its entrance
+  (note_search), also where the cache of the searches gives its result; every searches_started
+  around it hears of it.  Declared here, so that the reasoner can ask*)
 structure Searches_Started = Proof_Data
 (
   type T = bool Unsynchronized.ref list;
@@ -1473,13 +1473,18 @@ structure Searches_Started = Proof_Data
 
 fun note_search ctxt = List.app (fn started => started := true) (Searches_Started.get ctxt);
 
-fun noting_searches f ctxt =
+fun searches_started f ctxt =
   let
     val started = Unsynchronized.ref false;
-    val ctxt' = f (Searches_Started.map (cons started) ctxt);
-  in (Searches_Started.put (Searches_Started.get ctxt) ctxt', ! started) end;
+    val result = f (Searches_Started.map (cons started) ctxt);
+  in (result, ! started) end;
 
-(*the context of the outermost search of a call: no noting_searches around it hears of the
+(*the same, where f changes the context: the context it gives, with the notes around as they
+  were*)
+fun noting_searches f ctxt =
+  searches_started f ctxt |>> Searches_Started.put (Searches_Started.get ctxt);
+
+(*the context of the outermost search of a call: no searches_started around it hears of the
   searches inside it, which are not inside a search of a call that started earlier*)
 val outside_searches = Searches_Started.put [];
 

@@ -100,6 +100,7 @@ session Concept_Search_Test in "Search" = Concept +
     Search_Cache_Places_Test
     Search_Cache_Handled_Test
     Fixed_Names_Test
+    Names_Test
     Trace_Unproved_Test
 
 session Concept_Declaration_Test in "Declaration" = Concept +

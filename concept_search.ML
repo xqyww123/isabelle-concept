@@ -2689,12 +2689,14 @@ fun key_terms
 
 
 (*What a run of the solver gave on a subgoal.  Closed: a theorem, by the solver of that name;
-  it holds wherever the subgoal stands.  Open: none, which holds for that run only: at, the
-  distance, the steps and the entries under way of its situation; bound, the bound of the
-  closing that it reached*)
+  it holds wherever the subgoal stands.  Open: none; bound, the bound of the closing that it
+  reached.  Where no search started inside the run (at NONE), that holds wherever the subgoal
+  stands in the search: only a search inside reads the situation.  Else it holds only where a
+  new run would read what it read: at, the distance, the steps and the entries under way of its
+  situation*)
 datatype memo =
     Closed of thm * string
-  | Open of {at: int * int * (int * int) list, bound: bound option};
+  | Open of {at: (int * int * (int * int) list) option, bound: bound option};
 
 (** the search **)
 
@@ -2858,10 +2860,12 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       fun gave_up marks =
         Unsynchronized.change closing_marks (union (op =) (#2 (split_marks marks)));
       (*the run of the solver of the call on a subgoal with in_force hypotheses in force, in a
-        situation of this search: what it gave*)
+        situation of this search: what it gave, and whether a search started inside it*)
       fun solve situation way in_force subgoal =
-        run_solver closing closing_goals (Lazy.force simpset) gave_up (inside way situation)
-          (in_force, subgoal);
+        Concept_Type.searches_started
+          (fn ctxt' =>
+            run_solver closing closing_goals (Lazy.force simpset) gave_up ctxt' (in_force, subgoal))
+          (inside way situation);
       (*The values of a set of variables that a rule leaves, in a situation of this search
         under the hypotheses in force around: the subgoals of the run are its conditions, each
         under those hypotheses, at the parameters as the step has them; no run is kept.  A
@@ -2897,31 +2901,36 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (*of a subgoal with the number of its hypotheses in force, by this search: what its
         latest run gave.  Subgoals that differ in the names of bound variables are one*)
       val simplified = Unsynchronized.ref (Subgoals.empty: memo Subgoals.table);
+      fun at_of ({dist, steps, under_way}: goal Kernel.situation) =
+        (dist, steps, map #2 under_way);
+      (*the memo of a subgoal with the number of its hypotheses in force, where it holds in a
+        situation of this search (memo)*)
+      fun memo_at situation key =
+        (case Subgoals.lookup (! simplified) key of
+          SOME (memo as Closed _) => SOME memo
+        | SOME (memo as Open {at = NONE, ...}) => SOME memo
+        | SOME (memo as Open {at = SOME at, ...}) =>
+            if at = at_of situation then SOME memo else NONE
+        | NONE => NONE);
       (*A subgoal with the number of its hypotheses in force, closed in a situation of this
-        search: its theorem, and how; else how, where its run reached a bound.  A theorem is
-        taken wherever the subgoal comes again.  A run that gave none is taken only where a new
-        run would read what it read, in its situation; elsewhere the solver runs again*)
-      fun close_subgoal (situation as {dist, steps, under_way}: goal Kernel.situation) way
-          (key as (in_force, subgoal)) =
+        search: its theorem, and how; else how, where its run reached a bound.  Its memo is taken
+        where it holds; else the solver runs again*)
+      fun close_subgoal situation way (key as (in_force, subgoal)) =
         let
-          val at = (dist, steps, map #2 under_way);
           fun result (Closed (th, name)) = (SOME th, SOME (Solved name))
             | result (Open {bound, ...}) = (NONE, Option.map Bound bound);
-          fun open_at bound = Open {at = at, bound = bound};
           fun run () =
             let
+              val (gave, started) = solve situation way in_force subgoal;
+              fun open_with bound =
+                Open {at = if started then SOME (at_of situation) else NONE, bound = bound};
               val memo =
-                (case solve situation way in_force subgoal of
+                (case gave of
                   Gave (SOME th) => Closed (th, Simplifier.solver_name (#solver closing))
-                | Gave NONE => open_at NONE
-                | Reached bound => open_at (SOME bound));
+                | Gave NONE => open_with NONE
+                | Reached bound => open_with (SOME bound));
             in Unsynchronized.change simplified (Subgoals.update (key, memo)); result memo end;
-        in
-          (case Subgoals.lookup (! simplified) key of
-            SOME (memo as Closed _) => result memo
-          | SOME (memo as Open {at = at', ...}) => if at' = at then result memo else run ()
-          | NONE => run ())
-        end;
+        in (case memo_at situation key of SOME memo => result memo | NONE => run ()) end;
       (*the subgoal of c, in beta-eta normal form, under the hypotheses in force around it:
         H1 ==> ... ==> Hn ==> c at the parameters of around*)
       fun close_prop situation way (around: wrapper) c =
