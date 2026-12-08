@@ -1,0 +1,319 @@
+== errors
+  'a e1 = "'a group" + assumes a: "x = x" and b: "y = y" and a: "z = z"
+    The name "a" (line 1) is already used by another assumption (line 1): "x = x"
+  'a e2 = "'a ordered_group" + assumes ordered_group: "x = (x :: 'a)"
+    The name "ordered_group" is already bound to the fact e2.ordered_group: e2 ?\<S> \<Longrightarrow> ordered_group ?\<S>
+    Please use a different name
+  'a e3 = "'a group" + o: "'a order" where carrier = carrier + assumes o: "x = (x :: 'a)"
+    The name "o" is already bound to the fact e3.o: e3 ?\<S> \<Longrightarrow> order (e3.o ?\<S>)
+    Please use a different name
+  'a e4 = "'a group" + f :: 'a + assumes equality: "x = (x :: 'a)"
+    The name "equality" is already bound to the fact e4.equality: \<lbrakk>e4 ?x; e4 ?y; monoid.carrier (group.monoid (e4.group ?x)) = monoid.carrier (group.monoid (e4.group ?y)); monoid.mult (group.monoid (e4.group ?x)) = monoid.mult (group.monoid (e4.group ?y)); monoid.one (group.monoid (e4.group ?x)) = monoid.one (group.monoid (e4.group ?y)); group.inv (e4.group ?x) = group.inv (e4.group ?y); e4.f ?x = e4.f ?y\<rbrakk> \<Longrightarrow> ?x = ?y
+    Please use a different name
+  'a e5 = "'a group" + assumes a: "e5 \<S>"
+    The assumption "a" (line 1) uses "e5" itself, which is a circular reference
+  'a e6 = "'a group" + assumes fin: "finite UNIV"
+    The assumption "fin" (line 1) needs a type annotation on the term "UNIV"
+  'a e7 = "'a group" + assumes a: "\<forall>f :: 'b \<Rightarrow> 'b. f = f"
+    Extra type variable 'b in concept "e7": every type variable must be a type parameter of the concept
+  'a e8 = "'a group" + assumes a: "PROP P"
+    The assumption "a" (line 1) is not a formula of HOL: "\<And>P. PROP P"
+  'a e9 = "'a group" + assumes a: "x = x" (is "?P")
+    Illegal term bindings in context element
+  'a e10 = "('a, 'm) group_scheme"
+    Undefined type name: "group_scheme" (line 1)
+    Failed to parse type
+  'a e11 = "'a set"
+    The parent type "'a set" of concept "e11" must be a concept type, such as "'a group"
+  'a e12 = "'a group" + x :: 'a where a = b
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e13 = "'a group" + o: "'a order" (infixl "+" 65) where carrier = carrier
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e14 = "'a group" + assumes a: "?x = (?x :: 'a)"
+    Unbound schematic variable: ?x
+  'a e15 = "'a group" + assumes a: "mult _ one = one"
+    no error
+  'a e16 = "'a group" + assumes a: "\<forall>x. mult x one = x"
+    no error
+  'a e17 = "'a group" + assumes a: "\<S> = x"
+    no error
+  'a e18 = "'a group" + assumes a: "x = x" and "y = y"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e19 = "'a group" + assumes a: "x = x" and [simp]: "y = y"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e20 = "'a group" + assumes a: "x = x" and
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e21 = "'a group" + assumes "x = x"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e22
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e23 = assumes a: "x = x"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e24 = "'a group" + assumes a: "x = x" + x :: nat
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e25 = "'a group" + "'a order"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e26 = "'a group" where carrier = carrier
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e27 = "'a group" + x.y :: nat
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e28 = "'a group" + o: "'a order" where a = b c
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e33 = "'a group" + group: "'a group" where carrier = carrier
+    You cannot name a component as "group" (line 1) as it is reserved for the base of the concept "e33"
+  'a e34 = "'a group" + group :: 'a
+    You cannot name a component as "group" (line 1) as it is reserved for the base of the concept "e34"
+  'a e35 = "'a group" + equality: "'a group" where carrier = carrier
+    You cannot name a component as "equality" (line 1) as it is reserved for a fact of the concept "e35"
+  'a e36 = "'a group" + equality :: 'a
+    no error
+  'a e37 = equality: "'a group"
+    You cannot name a component as "equality" (line 1) as it is reserved for a fact of the concept "e37"
+  'a e38 = "'a group" + equality: "'a order" where carrier = carrier le = "(=)"
+    no error
+  'a e39 = "'a group" + o: "'a order" where foo = carrier
+    The component o: "'a order" of concept "e39" has no component named "foo" (line 1)
+    Its components are "carrier", "le"
+  'a e29 = "'a group" + assumes a: "x = x"
+ and b: "y = y"
+ and a: "z = z"
+    The name "a" (line 3) is already used by another assumption (line 1): "x = x"
+  'a e30 = "'a group" + assumes a: "x = x"
+ and "y = y"
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e31 = "'a group" + assumes a: "x = (x :: 'a)" begin end
+    no error
+  'a e32 = "'a group" + assumes a: "x = (x :: 'a)" where carrier = carrier
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e40 = "'a group"
+ + group: "'a group" where carrier = carrier
+    You cannot name a component as "group" (line 2) as it is reserved for the base of the concept "e40"
+  'a e41 = "'a group"
+ + equality: "'a group" where carrier = carrier
+    You cannot name a component as "equality" (line 2) as it is reserved for a fact of the concept "e41"
+  'a e42 = "'a group"
+ assumes a: "x = x"
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e43 = "'a group" + assumes
+ "x = x"
+ and b: "y = y"
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e44 = "'a group" + o: "'a order" where carrier = carrier
+ carrier
+ + f :: nat
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e45 = "'a group" + o: "'a order" where carrier = carrier le
+ + f :: nat
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e46 = "'a group" + assumes a: "x = x" "y = y"
+ and a: "z = z"
+    The name "a" (line 2) is already used by another assumption (line 1): "x = x", "y = y"
+
+== names declared again in a block
+  context og5 begin
+lemma g2: "og5 \<S>" by (rule og5_axiom) end
+    The name "g2" is already bound to the fact og5.g2: og5 ?\<S> \<Longrightarrow> g2 (og5.g2 ?\<S>)
+    Please use a different name
+  context og5 begin
+lemma ord: "og5 \<S>" by (rule og5_axiom) end
+    The name "ord" is already bound to the fact og5.ord: og5 ?\<S> \<Longrightarrow> order (og5.ord ?\<S>)
+    Please use a different name
+  context m2 begin
+lemma equality: "m2 \<S>" by (rule m2_axiom) end
+    The name "equality" is already bound to the fact m2.equality: \<lbrakk>m2 ?x; m2 ?y; m2.c2 ?x = m2.c2 ?y\<rbrakk> \<Longrightarrow> ?x = ?y
+    Please use a different name
+  context cg2 begin
+lemma equality: "cg2 \<S>" by (rule cg2_axiom) end
+    no error
+  context m2 begin
+lemma closed2: "m2 \<S>" by (rule m2_axiom) end
+    Duplicate fact declaration "Command_Errors_Test.m2.closed2" vs. "Command_Errors_Test.m2.closed2" (line 2)
+  context cge begin
+lemma equality: "cge \<S>" by (rule cge_axiom) end
+    Duplicate fact declaration "Command_Errors_Test.cge.equality" vs. "Command_Errors_Test.cge.equality" (line 2)
+  context cog5 begin
+lemma cg: "cog5 \<S>" by (rule cog5_axiom) end
+    Duplicate fact declaration "Command_Errors_Test.cog5.cg" vs. "Command_Errors_Test.cog5.cg" (line 2)
+  context og5 begin definition g2 :: nat where "g2 = 0" end
+    The constant name "g2" is already bound to the constant og5.g2
+  context og5 begin abbreviation g2 :: nat where "g2 \<equiv> 0" end
+    The constant name "g2" is already bound to the constant og5.g2
+  context g2 begin definition m2 :: nat where "m2 = 0" end
+    The constant name "m2" is already bound to the constant g2.m2
+  context cg2 begin definition g2 :: nat where "g2 = 0" end
+    no error
+  context m2 begin definition truncate :: nat where "truncate = 0" end
+    no error
+
+== names declared again in a block of another theory
+  context ordered_group begin
+lemma group: "ordered_group \<S>" by (rule ordered_group_axiom) end
+    warning: The theorem name "group" (line 2) hides the existing fact ordered_group.group (line 15 of "Command_Test.thy")
+    no error
+  context ordered_group begin
+lemma ord: "ordered_group \<S>" by (rule ordered_group_axiom) end
+    warning: The theorem name "ord" (line 2) hides the existing fact ordered_group.ord (line 15 of "Command_Test.thy")
+    no error
+  context monoid begin
+lemma equality: "monoid \<S>" by (rule monoid_axiom) end
+    warning: The theorem name "equality" (line 2) hides the existing fact monoid.equality (line 6 of "Command_Test.thy")
+    no error
+  context comm_group begin
+lemma equality: "comm_group \<S>" by (rule comm_group_axiom) end
+    no error
+  context monoid begin
+lemma closed: "monoid \<S>" by (rule monoid_axiom) end
+    warning: The theorem name "closed" (line 2) hides the existing fact monoid.closed (line 7 of "Command_Test.thy")
+    no error
+  context monoid begin
+lemma unit: "monoid \<S>" by (rule monoid_axiom) end
+    warning: The theorem name "unit" (line 2) hides the existing fact monoid.unit (line 9 of "Command_Test.thy")
+    no error
+  context cog begin
+lemma cg: "cog \<S>" by (rule cog_axiom) end
+    warning: The theorem name "cg" (line 2) hides the existing fact cog.cg (line 22 of "Command_Test.thy")
+    no error
+  context pointed begin
+lemma short_names: "pointed \<S>" by (rule pointed_axiom) end
+    no error
+  context monoid begin
+lemma "monoid \<S>" by fact end
+    no error
+  declare [[concept_strict_mode]] context ordered_group begin
+lemma group: "ordered_group \<S>" by (rule ordered_group_axiom) end
+    The theorem name "group" (line 2) hides the existing fact ordered_group.group (line 15 of "Command_Test.thy")
+    Please use a different name
+  context ordered_group begin definition group :: nat where "group = 0" end
+    The constant name "group" is already bound to the constant ordered_group.group
+  context ordered_group begin abbreviation group :: nat where "group \<equiv> 0" end
+    The constant name "group" is already bound to the constant ordered_group.group
+  context group begin definition monoid :: nat where "monoid = 0" end
+    The constant name "monoid" is already bound to the constant group.monoid
+  context comm_group begin definition group :: nat where "group = 0" end
+    no error
+  context monoid begin definition truncate :: nat where "truncate = 0" end
+    no error
+
+== commands that a block refuses
+  context m2 begin global_interpretation semigroup "(+) :: nat \<Rightarrow> nat \<Rightarrow> nat" by unfold_locales (rule add.assoc) end
+    global_interpretation cannot be used in concept "m2"
+    Please use interpretation instead, whose facts last until the end of this context, or write global_interpretation outside the concept
+  context m2 begin sublocale semigroup "(+) :: nat \<Rightarrow> nat \<Rightarrow> nat" by unfold_locales (rule add.assoc) end
+    sublocale cannot be used in concept "m2": a concept is not a locale
+    Please use interpretation instead, whose facts last until the end of this context
+
+== the block as it is shown
+concept og5
+fixes \<S> :: "'a og5"
+assumes "og5_axiom": "og5 \<S>"
+
+== the name of an instance
+  monoid
+    You cannot name an instance as "monoid" (line 2) as it is the name of a concept
+  og5
+    You cannot name an instance as "og5" (line 2) as it is the name of a concept
+  semigroup
+    no error
+  x
+    no error
+
+== the name of a family
+  monoid
+    You cannot name a family as "monoid" (line 2) as it is the name of a concept
+  z
+    no error

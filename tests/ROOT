@@ -101,3 +101,34 @@ session Concept_Search_Test in "Search" = Concept +
     Search_Cache_Handled_Test
     Fixed_Names_Test
     Trace_Unproved_Test
+
+session Concept_Declaration_Test in "Declaration" = Concept +
+  description "
+    Zone A: the command concept and the type layer of concepts (concept_package.ML,
+    concept_type.ML, undetermined_types.ML): the declaration, its rules and its blocks, the lookup
+    chain of a block, instances and families, the nodes of a structure, what the selector
+    simproc reads, the selector Simpset and its handler, composite names, and what the command
+    and the type layer say of wrong input, compared word for word with the recorded reports
+    NAME.expected (ai-artifacts/CONCEPT_OWN_TYPE_PLAN.md, CONCEPT_A_DECLARATION_PLAN.md).
+  "
+  theories
+    Type_Layer_Test
+    Instance_Test
+    Family_Test
+    Node_Test
+    Step_Bound_Test
+    Reading_Test
+    Abstraction_Test
+    Selector_Handler_Test
+    Corner_Test
+    Command_Test
+    Command_Errors_Test
+    Command_Test2
+    Side_Test
+    Command_Test3
+    Type_Layer_Errors_Test
+    Gate_Heads_Test
+    Composite_Name_Test
+    Composite_Name_Dup_Test
+    Provided_Nodes_Test
+    Conjoined_Test

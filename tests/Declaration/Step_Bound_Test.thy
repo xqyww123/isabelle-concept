@@ -1,0 +1,406 @@
+theory Step_Bound_Test
+  imports Node_Test
+begin
+
+text \<open>The messages about several values of one field of an instance; the bound on the
+  simplifier steps in each unit of work of the type layer.\<close>
+
+ML \<open>
+structure B =
+struct
+  (*clause i is written at line i*)
+  val clauses =
+    map_index (fn (i, (path, rhs)) =>
+      (map (rpair (Position.line (i + 1))) (space_explode "." path), rhs));
+  (*an instance q.n of a concept at int, in the family q or outside any family; f changes the
+    context that the definition is made in*)
+  fun def_in f family define (q, n) c wh thy =
+    Concept_Type.define_instance (f (Proof_Context.init_global thy))
+      {family = if family then SOME q else NONE, name = I.qb q n, define = define,
+       concept = ([I.intT], c), params = [], where_ = Concept_Type.Clauses (clauses wh),
+       premises = []} thy;
+  fun def family = def_in I family true;
+  (*rewriting it by the selector Simpset never ends: the two equations left of the implication
+    are assumed while its right side is rewritten, and undo each other*)
+  val endless = "\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x";
+  val endless_set = "{x. " ^ endless ^ "}";
+  val endless_le = "\<lambda>x y. " ^ endless;
+  val group = [("mult", "(+)"), ("one", "0"), ("inv", "uminus")];
+  val norm = ("norm", "\<lambda>x. 0");
+  (*the texts are the expected ones; else they are all shown*)
+  fun expect msgs expected =
+    if msgs = expected then () else error (cat_lines ("Unexpected texts:" :: msgs));
+  val monoid = \<^type_name>\<open>monoid\<close> and group_c = \<^type_name>\<open>group\<close>
+  and order = \<^type_name>\<open>order\<close> and og = \<^type_name>\<open>ordered_group\<close>;
+end
+\<close>
+
+
+section \<open>several values of one field\<close>
+
+setup \<open>
+  (B.def true ("sbf", "group") B.group_c (("carrier", "UNIV") :: B.group) #> snd) #>
+  (B.def true ("sbz", "order") B.order [("carrier", "{0}"), ("le", "(\<le>)")] #> snd) #>
+  (B.def true ("sbl", "order") B.order [("carrier", "UNIV"), ("le", "(<)")] #> snd) #>
+  (B.def true ("sbq", "monoid") B.monoid
+    [("carrier", B.endless_set), ("mult", "(+)"), ("one", "0")] #> snd)\<close>
+
+text \<open>a field whose value the family has: one line, and where the other value comes from
+  unless its clause is written at the path of the field\<close>
+ML \<open>
+  val thy = \<^theory>;
+  val msgs =
+   [(*through the mapping of a header: the clause gives a node; a leaf by another path*)
+    I.error_of (B.def true ("sbf", "og") B.og [("ord", "sbz.order"), B.norm]) thy,
+    I.error_of (B.def true ("sbf", "og") B.og
+      [("ord.le", "(\<le>)"), ("ord.carrier", "{0}"), B.norm]) thy,
+    (*by another path without a mapping; at the path of the field*)
+    I.error_of (B.def true ("sbf", "og") B.og
+      [("ord", "int.order"), ("super.carrier", "{0}"), B.norm]) thy,
+    I.error_of (B.def true ("sbf", "og") B.og
+      [("ord", "int.order"), B.norm, ("carrier", "{0}")]) thy,
+    (*a value that its clause wrote is shown as written, not as it is compared*)
+    I.error_of (B.def true ("sbf", "og") B.og
+      [("ord", "int.order"), B.norm, ("carrier", "order.carrier sbz.order")]) thy];
+  val _ = B.expect msgs
+   ["The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
+      "different value \"{0}\"\n" ^
+    "The value comes from \"ord\" (line 1). The concept \"ordered_group\" itself specifies " ^
+      "\"ord.carrier\" as \"carrier\"",
+    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
+      "different value \"{0}\"\n" ^
+    "The value comes from \"ord.carrier\" (line 2). The concept \"ordered_group\" itself " ^
+      "specifies \"ord.carrier\" as \"carrier\"",
+    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
+      "different value \"{0}\"\n" ^
+    "The value comes from \"super.carrier\" (line 2)",
+    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
+      "different value \"{0}\"",
+    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
+      "different value \"order.carrier sbz.order\""];
+\<close>
+
+text \<open>a path that passes the mappings of two headers: ee maps the field x of its view w, of
+  concept dd, to its field y; dd maps the fields a and b of its view v to x\<close>
+setup \<open>fn thy =>
+  let
+    val A = \<^typ>\<open>'a\<close>;
+    val (_, thy1) =
+      Concept_Type.declare {name = Binding.name "pair", args = [a], parent = NONE,
+        items = [field "a" A, field "b" A]} thy;
+    val (_, thy2) =
+      Concept_Type.declare {name = Binding.name "dd", args = [a], parent = NONE,
+        items = [field "x" A, view "v" ([A], Sign.full_name thy1 (Binding.name "pair")) [("a", "x"), ("b", "x")]]}
+        thy1;
+    val (_, thy3) =
+      Concept_Type.declare {name = Binding.name "ee", args = [a], parent = NONE,
+        items = [field "y" A, view "w" ([A], Sign.full_name thy2 (Binding.name "dd")) [("x", "y")]]} thy2;
+  in
+    thy3
+    |> (B.def true ("sbp", "pair") (Sign.full_name thy3 (Binding.name "pair")) [("a", "5"), ("b", "5")] #> snd)
+    |> (B.def true ("sbe", "ee") (Sign.full_name thy3 (Binding.name "ee")) [("y", "1")] #> snd)
+  end\<close>
+ML \<open>
+  val thy = \<^theory>;
+  (*the member of the family is given again, without a constant of its own*)
+  val msgs =
+   [I.error_of (B.def_in I true false ("sbe", "ee") (Sign.full_name thy (Binding.name "ee"))
+      [("w.v", "sbp.pair")]) thy];
+  val _ = B.expect msgs
+   ["The component \"y\" of \"sbe.ee\" has been defined as \"1\", but here you specified a " ^
+      "different value \"5\"\n" ^
+    "The value comes from \"w.v\" (line 1). The concept \"dd\" itself specifies \"v.a\" as " ^
+      "\"x\". The concept \"ee\" itself specifies \"w.x\" as \"y\""];
+\<close>
+
+text \<open>a field whose values all come from the clauses: the value stored, then those that differ
+  from it, each with the mark of its clause\<close>
+ML \<open>
+  val thy = \<^theory>;
+  fun og n wh = B.def false (n, "og") B.og (wh @ B.group @ [B.norm]);
+  val msgs =
+   [I.error_of (og "sbw1" [("carrier", "{x. True}"), ("ord", "int.order")]) thy,
+    (*three values, one of them the same as the one stored: not listed*)
+    I.error_of (og "sbw2"
+      [("ord", "int.order"), ("carrier", "UNIV"), ("ord.carrier", "{0}"),
+       ("super.carrier", "{1}")]) thy,
+    (*the value stored is one that its clause wrote: shown as written*)
+    I.error_of (og "sbw3" [("carrier", "order.carrier sbz.order"), ("ord", "int.order")]) thy];
+  val _ = B.expect msgs
+   ["The same component \"carrier\" of \"sbw1.og\" is given different values\n" ^
+    "  carrier (line 1) = {x. True}\n" ^
+    "  ord.carrier (line 2) = UNIV\n" ^
+    "The specifications must be identical in term",
+    "The same component \"carrier\" of \"sbw2.og\" is given different values\n" ^
+    "  carrier (line 2) = UNIV\n" ^
+    "  ord.carrier (line 3) = {0}\n" ^
+    "  super.carrier (line 4) = {1}\n" ^
+    "The specifications must be identical in term",
+    "The same component \"carrier\" of \"sbw3.og\" is given different values\n" ^
+    "  carrier (line 1) = order.carrier sbz.order\n" ^
+    "  ord.carrier (line 2) = UNIV\n" ^
+    "The specifications must be identical in term"];
+\<close>
+
+text \<open>two values that the steps do not suffice to compare: neither the same nor different\<close>
+ML \<open>
+  val thy = \<^theory>;
+  val msgs =
+   [I.error_of (og "sbu1" [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")]) thy,
+    (*three values*)
+    I.error_of (og "sbu2"
+      [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("super.carrier", "{0}"),
+       ("ord.le", "(\<le>)")]) thy,
+    (*a value of the family*)
+    I.error_of (B.def true ("sbq", "group") B.group_c [("carrier", "UNIV"), ("inv", "uminus")]) thy,
+    (*one value differs, another cannot be compared: the difference is reported*)
+    I.error_of (og "sbu3"
+      [("carrier", "UNIV"), ("ord.carrier", B.endless_set), ("super.carrier", "{0}"),
+       ("ord.le", "(\<le>)")]) thy,
+    (*one field cannot be compared, another has two values: one message*)
+    I.error_of (og "sbu4"
+      [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)"),
+       ("ord.le", "(<)")]) thy,
+    (*a value read from a node is shown as written here, not as it is compared*)
+    I.error_of (og "sbu5" [("carrier", B.endless_set), ("ord", "int.order")]) thy,
+    (*so is the value stored, read from a node*)
+    I.error_of (og "sbu6" [("ord", "int.order"), ("ord.le", B.endless_le)]) thy];
+  val endless_set = "{x. \<forall>a b. a = b \<and> b = a \<longrightarrow> a < x}";
+  val endless_le = "\<lambda>x y. \<forall>a b. a = b \<and> b = a \<longrightarrow> a < x";
+  val _ = B.expect msgs
+   ["Cannot tell whether the two values of the component \"carrier\" of \"sbu1.og\" are the same\n" ^
+    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
+    "  ord.carrier (line 2) = UNIV",
+    "Cannot tell whether the values of the component \"carrier\" of \"sbu2.og\" are the same\n" ^
+    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
+    "  ord.carrier (line 2) = UNIV\n" ^
+    "  super.carrier (line 3) = {0}",
+    "Cannot tell whether the two values of the component \"carrier\" of \"sbq.group\" are the same\n" ^
+    "  carrier = " ^ endless_set ^ "\n" ^
+    "  carrier (line 1) = UNIV",
+    "The same component \"carrier\" of \"sbu3.og\" is given different values\n" ^
+    "  carrier (line 1) = UNIV\n" ^
+    "  super.carrier (line 3) = {0}\n" ^
+    "The specifications must be identical in term",
+    "Cannot tell whether the two values of the component \"carrier\" of \"sbu4.og\" are the same\n" ^
+    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
+    "  ord.carrier (line 2) = UNIV\n" ^
+    "The same component \"ord.le\" of \"sbu4.og\" is given different values\n" ^
+    "  ord.le (line 3) = (\<le>)\n" ^
+    "  ord.le (line 4) = (<)\n" ^
+    "The specifications must be identical in term",
+    "Cannot tell whether the two values of the component \"carrier\" of \"sbu5.og\" are the same\n" ^
+    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
+    "  ord.carrier (line 2) = order.carrier int.order",
+    "Cannot tell whether the two values of the component \"ord.le\" of \"sbu6.og\" are the same\n" ^
+    "  ord.le (line 1) = order.le int.order\n" ^
+    "  ord.le (line 2) = " ^ endless_le];
+\<close>
+
+
+section \<open>the entries of the selector Simpset\<close>
+
+definition tagged :: "nat \<Rightarrow> nat" where "tagged n = n"
+definition guarded :: "bool \<Rightarrow> nat \<Rightarrow> nat" where "guarded P n = n"
+lemma guarded_cond: "P \<Longrightarrow> guarded P n = n" by (simp add: guarded_def)
+definition ping :: nat where "ping = 0"
+definition pong :: nat where "pong = 0"
+lemma ping_pong: "ping = pong" "pong = ping" by (simp_all add: ping_def pong_def)
+
+ML \<open>
+  val ctxt = \<^context>;
+  val cterm = Thm.cterm_of ctxt o Syntax.read_term ctxt;
+  val endless = cterm ("g (" ^ B.endless ^ ") :: bool");
+  val ending = cterm "monoid.mult (group.monoid int.group) 2 3";
+
+  (*a term rewritten; one that needs more steps than the bound*)
+  val SOME th = Concept_Type.selector_rewrite ctxt ending;
+  val _ = @{assert} (Thm.term_of (Thm.rhs_of th) aconv Syntax.read_term ctxt "2 + 3 :: int");
+  val _ = @{assert} (Thm.eq_thm_prop (th, Concept_Type.selector_conv ctxt ending));
+  val _ = @{assert} (is_none (Concept_Type.selector_rewrite ctxt endless));
+  val _ = @{assert} (Thm.is_reflexive (Concept_Type.selector_conv ctxt endless));
+  (*a counter of steps is open in the contexts that a call of an entry gives its procedures,
+    and nowhere else: a simproc records it, called by the selector Simpset and by the simpset
+    of ctxt*)
+  val _ = @{assert} (is_none (Simp_Steps.count ctxt));
+  val marks = Unsynchronized.ref ([]: bool list);
+  val recorder =
+    Simplifier.make_simproc ctxt
+     {name = "recorder", kind = Simplifier.Simproc, lhss = [Syntax.read_term ctxt "tagged n"],
+      proc = fn _ => fn ctxt' => fn _ =>
+        (marks := is_some (Simp_Steps.count ctxt') :: ! marks; NONE),
+      identifier = []};
+  val tagged = cterm "tagged n";
+  val _ =
+    Concept_Type.selector_conv
+      (Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_proc recorder)) ctxt)
+      tagged;
+  val _ = Simplifier.rewrite (Simplifier.add_proc recorder ctxt) tagged;
+  val _ = @{assert} (! marks = [false, true]);
+
+  (*the subgoals that the tactic leaves of the goal s, or none where it fails*)
+  fun left tac s =
+    Seq.pull (tac (Goal.init (Thm.cterm_of ctxt (Syntax.read_prop ctxt s))))
+    |> Option.map
+      (map (Protocol_Message.clean_output o Syntax.string_of_term ctxt) o Thm.prems_of o #1);
+  fun simp rules = Concept_Type.selector_simp_tac ctxt rules 1;
+  val _ = List.app (fn (rules, s, expected) =>
+      let val actual = left (simp rules) s in
+        if actual = expected then ()
+        else error ("selector_simp_tac on " ^ quote s ^ ": " ^ @{make_string} actual)
+      end)
+   [(*the premise of the subgoal is rewritten, then rewrites the conclusion*)
+    ([], "x = monoid.one (group.monoid int.group) \<Longrightarrow> P (monoid.mult (group.monoid int.group) x y) (x::int)",
+      SOME ["x = 0 \<Longrightarrow> P (0 + y) 0"]),
+    (*the solver closes a subgoal*)
+    ([], "monoid.one (group.monoid int.group) = (0::int)", SOME []),
+    (*the rules are added for this call*)
+    (@{thms tagged_def}, "P (tagged n)", SOME ["P n"]),
+    ([], "P (tagged n)", SOME ["P (tagged n)"]),
+    (*the steps do not suffice: the subgoal stays, the tactic does not fail*)
+    ([], "g (" ^ B.endless ^ ")", SOME ["g (\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x)"])];
+  (*no such subgoal: the tactic fails*)
+  val _ = @{assert} (is_none (left (Concept_Type.selector_simp_tac ctxt [] 2) "P (tagged n)"));
+
+  (*a theorem simplified, its premises assumed without making rewrite rules of them: the
+    proposition of the result, or none where the steps do not suffice*)
+  fun added rules =
+    Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_simps rules)) ctxt;
+  val cond = added @{thms guarded_cond};
+  fun simplified ctxt s =
+    Concept_Type.selector_simplify ctxt Simplifier.empty_ss
+      (Skip_Proof.make_thm \<^theory> (Syntax.read_prop ctxt s))
+    |> Option.map (Protocol_Message.clean_output o Syntax.string_of_term ctxt o Thm.prop_of);
+  val _ = List.app (fn (ctxt, s, expected) =>
+      let val actual = simplified ctxt s in
+        if actual = expected then ()
+        else error ("selector_simplify on " ^ quote s ^ ": " ^ @{make_string} actual)
+      end)
+   [(*the premise is rewritten; it does not rewrite the conclusion, where x stays*)
+    (ctxt, "x = monoid.one (group.monoid int.group) \<Longrightarrow> P (monoid.mult (group.monoid int.group) x y) (x::int)",
+      SOME "x = 0 \<Longrightarrow> P (x + y) x"),
+    (*it solves the condition of guarded_cond; so does a conjunct of it, which the handler of
+      the conjunction hands over*)
+    (cond, "Q \<Longrightarrow> R (guarded Q n)", SOME "Q \<Longrightarrow> R n"),
+    (cond, "Q \<and> B \<Longrightarrow> R (guarded Q n)", SOME "Q \<and> B \<Longrightarrow> R n"),
+    (cond, "B \<Longrightarrow> R (guarded Q n)", SOME "B \<Longrightarrow> R (guarded Q n)"),
+    (*what is assumed makes no rules: the two equations do not undo each other*)
+    (ctxt, "g (" ^ B.endless ^ ")", SOME "g (\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x)"),
+    (*two rules of the selector Simpset that undo each other: the steps do not suffice*)
+    (added @{thms ping_pong}, "R ping", NONE)];
+  (*rules merged into the selector Simpset for one call (concept_import_simp of zone E): they
+    rewrite the premises and the conclusion; the selector Simpset itself stays without them*)
+  val more =
+    Simplifier.simpset_of (Simplifier.add_simps @{thms Pow_iff}
+      (Simplifier.put_simpset Concept_Type.selector_simpset_init ctxt));
+  fun simplified_with ss s =
+    Concept_Type.selector_simplify ctxt ss
+      (Skip_Proof.make_thm \<^theory> (Syntax.read_prop ctxt s))
+    |> Option.map (Protocol_Message.clean_output o Syntax.string_of_term ctxt o Thm.prop_of);
+  val _ =
+    @{assert}
+      (simplified_with more "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A" =
+        SOME "x \<subseteq> A \<Longrightarrow> f x \<subseteq> A");
+  val _ =
+    @{assert}
+      (simplified_with Simplifier.empty_ss "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A" =
+        SOME "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A");
+\<close>
+
+
+section \<open>the bound in the units of work\<close>
+
+text \<open>what a selector reads of a structure is made by the fixed rules of the package, apart from
+  the counters around the call, and kept: a bound around a call counts the same whether the
+  equation was made at that call or found stored.  What it counts is the one step of the
+  simplifier that uses the equation\<close>
+setup \<open>B.def true ("sbc", "monoid") B.monoid [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")]
+  #> snd\<close>
+ML \<open>
+  val ctxt = \<^context>;
+  (*the steps that rewriting s counts on a bound around the call*)
+  fun steps s =
+    the (Simp_Steps.limited 100000 (fn ctxt' =>
+      (Concept_Type.selector_conv ctxt' (Thm.cterm_of ctxt' (Syntax.read_term ctxt' s));
+       the (Simp_Steps.count ctxt'))) ctxt);
+  fun twice s = (steps s, steps s);
+  (*the instance is new: its value is made at the first call and found stored at the second*)
+  val fixed = twice "monoid.mult sbc.monoid";
+  (*through the views of an instance to its source, then the leaf of the source*)
+  val through = twice "monoid.mult (group.monoid (ordered_group.group z.og))";
+  val _ =
+    if fixed = (1, 1) andalso #1 through = #2 through then ()
+    else error ("steps: " ^ @{make_string} (fixed, through));
+\<close>
+
+
+section \<open>what a unit that reaches its bound says under concept_fact_trace\<close>
+
+text \<open>the unit that gives none for want of steps says so once, with what it was simplifying: a
+  term, a proposition, or the equation of the two terms it was to make the same.  Nothing without
+  the option, and nothing from a unit that ends within its bound\<close>
+ML \<open>
+  (*what this thread traces while f runs; the hook is one for all threads, so the tracing of the
+    others is passed on*)
+  fun traced f =
+    let
+      val self = Isabelle_Thread.self ();
+      val messages = Unsynchronized.ref ([]: string list);
+      val pass = ! Private_Output.tracing_fn;
+      val _ =
+        Unsynchronized.setmp Private_Output.tracing_fn
+          (fn ss =>
+            if Isabelle_Thread.equal (Isabelle_Thread.self (), self)
+            then messages := Protocol_Message.clean_output (implode ss) :: ! messages
+            else pass ss)
+          f ();
+    in rev (! messages) end;
+  fun stopped s =
+    "the selector Simpset stopped: it reached its bound of 150 simplifier steps.\n" ^
+    "  simplifying: " ^ s;
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  val on = Config.put Concept_Type.trace true;
+  val cterm = Thm.cterm_of ctxt o Syntax.read_term ctxt;
+  val endless = "g (\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x)";
+  val endless_ct = cterm (endless ^ " :: bool");
+  (*a goal state with two subgoals, the second with a premise*)
+  val two =
+    Logic.mk_conjunction (apply2 (Syntax.read_prop ctxt) ("P (tagged n)", "Q \<Longrightarrow> " ^ endless))
+    |> Thm.cterm_of ctxt |> Goal.init |> Goal.conjunction_tac 1 |> Seq.hd;
+  val ping_pong =
+    Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms ping_pong}))
+      ctxt;
+  val results =
+   [("a term", [stopped endless], fn () => ignore (Concept_Type.selector_rewrite (on ctxt) endless_ct)),
+    ("the same by selector_conv", [stopped endless],
+      fn () => ignore (Concept_Type.selector_conv (on ctxt) endless_ct)),
+    ("the same by selector_full_conv", [stopped endless],
+      fn () => ignore (Concept_Type.selector_full_conv (on ctxt) endless_ct)),
+    ("without the option", [], fn () => ignore (Concept_Type.selector_rewrite ctxt endless_ct)),
+    ("within the bound", [],
+      fn () =>
+        ignore (Concept_Type.selector_rewrite (on ctxt)
+          (cterm "monoid.mult (group.monoid int.group) 2 3"))),
+    ("the subgoal of the tactic", [stopped ("Q \<Longrightarrow> " ^ endless)],
+      fn () => ignore (Seq.pull (Concept_Type.selector_simp_tac (on ctxt) [] 2 two))),
+    ("no such subgoal", [],
+      fn () => ignore (Seq.pull (Concept_Type.selector_simp_tac (on ctxt) [] 3 two))),
+    ("a theorem", [stopped "B \<Longrightarrow> R ping"],
+      fn () => ignore (Concept_Type.selector_simplify (on ping_pong) Simplifier.empty_ss
+        (Skip_Proof.make_thm thy (Syntax.read_prop ctxt "B \<Longrightarrow> R ping")))),
+    (*the comparison is the unit, not the conversions of the two values within it*)
+    ("two values of a field", [stopped "{x. \<forall>a b. a = b \<and> b = a \<longrightarrow> a < x} = UNIV"],
+      fn () => ignore (I.error_of (B.def_in on false true ("sbt", "og") B.og
+        ([("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")] @ B.group @
+          [B.norm])) thy))]
+    |> map (fn (name, expected, f) => (name, expected, traced f));
+  val _ =
+    (case filter (fn (_, expected, actual) => actual <> expected) results of
+      [] => ()
+    | bad =>
+        error (cat_lines (maps (fn (name, _, actual) =>
+          (name ^ ": " ^ string_of_int (length actual) ^ " traced") :: actual) bad)));
+\<close>
+
+end
