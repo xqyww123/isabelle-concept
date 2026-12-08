@@ -126,10 +126,7 @@ fun markers ctxt =
           fun type_then key = the_default (theory_type key) (Symtab.lookup declared key);
         in [marker concept [] type_then (K "\<S>")] end
     | Concept_Package.In_Instance x =>
-        let
-          val {term, rule, ...} = Concept_Instance.instance_elements thy x;
-          val concept = dest_Const_name (Term.head_of (HOLogic.dest_Trueprop (Thm.concl_of rule)));
-        in
+        let val (term, concept) = Concept_Instance.instance_term_and_concept thy x in
           at_type concept (fastype_of term) (fn () => Syntax.string_of_term ctxt term) ::
           (the_list (Concept_Instance.host_concept thy x) |> map (fn host =>
             at_type host (Proof_Context.infer_type ctxt ("\<S>", dummyT)) (K "\<S>")))

@@ -205,9 +205,14 @@ ML \<open>
     (cat_lines
      ["The alias \"gq\" (line 1) is not allowed in instance contexts, because \"lm.gq\" is already a type",
       "Please use a different name"]);
-  (*a name that no structure provides; the theory*)
+  (*no short name; a short name that no structure here provides (cq is comm_group's); an alias
+    of a constant*)
   val _ = check (run_in thy "context monoid begin type_alias bool = HOL.bool end") "no error";
-  val _ = check (run_in thy ("type_alias gq = " ^ gq)) "no error";
+  val _ = check (run_in thy "context monoid begin type_alias cq = nat end") "no error";
+  val _ = check (run_in thy "context monoid begin alias q = True end") "no error";
+  (*the theory and a plain context, also where the name is that of a type already*)
+  val _ = check (run_in thy "type_alias gq = nat") "no error";
+  val _ = check (run_in thy "context begin type_alias gq = nat end") "no error";
 \<close>
 
 
@@ -233,6 +238,15 @@ ML \<open>
       "Failed to parse type"]);
 \<close>
 end
+
+text \<open>an alias there of a name that both structures provide is refused\<close>
+
+ML \<open>
+  val _ = check (run_in \<^theory> "context group.gm begin type_alias q = nat end")
+    (cat_lines
+     ["The alias \"q\" (line 1) is not allowed in instance contexts, because the concept mechanism takes over the parsing of this short name",
+      "Please write \"Nat.nat\" instead"]);
+\<close>
 
 text \<open>a type declared there with that name: neither structure provides the name from there
   to the end of the block\<close>

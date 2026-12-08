@@ -69,7 +69,11 @@ text \<open>a typedef in the block of a concept: its type is read by its short n
 
 context monoid begin
 typedef w = "{True}" by blast
-ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "w" = Type (\<^type_name>\<open>monoid.w\<close>, []))\<close>
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "w" = Type (\<^type_name>\<open>monoid.w\<close>, []));
+  (*by its entry: the block has no alias*)
+  val _ = \<^assert> (not (declared \<^context> "w"));
+\<close>
 end
 
 end
