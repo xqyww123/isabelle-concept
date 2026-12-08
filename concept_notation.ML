@@ -1,0 +1,3490 @@
+(*  Title:      concept_notation.ML
+
+The notation of concepts.  A symbol or a short name of a concept is not parsed into a constant:
+it is parsed into one fixed shape, the trigger, which a term check resolves by the structures in
+scope and by types.
+
+Templates.  The key of a template is what its production consists of: its delimiters and its
+argument positions, without priorities and layout.  Each key has one syntax constant, whose
+name is the key name of the symbol; in one theory one template is in force for a key.
+
+Tables.  Each concept has a static notation table: key name ~> terms over \<S>, its own
+entries and those that its major parent and its views bring.  Nothing but the structures in
+scope says which table a bare symbol or name is read by; no fact is looked at.
+*)
+
+signature CONCEPT_NOTATION =
+sig
+  val trigger_head: string
+  val trigger: string -> term -> term
+  val dest_trigger: term -> (string * term) option
+  datatype slot = Term_Slot | Binder_Slot | Delimiter of string
+  type key = slot list
+  val key_of_xprod: Syntax_Ext.xprod -> key
+  val key_name: key -> string
+  val written: key -> string
+  type template = {key: key, text: string, priorities: int list, priority: int}
+  datatype owner = Of_Concept of string | Of_Constant of string
+  type registration =
+   {template: template, theory: string, owner: owner, pos: Position.T,
+    originals: string list, indexed: (string * typ) list}
+  val registration: theory -> string -> registration option
+  val merge_warning_text: (string * registration * registration) list -> string option
+  val indexed_warning_text: theory -> (key * registration) list -> Syntax_Ext.xprod list ->
+    string option
+  val concept_of_written_type: Proof.context -> typ -> string option
+  val alias_error_text: local_theory -> {kind: string, binding: binding, name: string} -> string option
+  val alias_warning_text: local_theory -> {kind: string, binding: binding, name: string} -> string option
+  val is_template: theory -> string -> bool
+  val register_template: Proof.context ->
+    {name: string, typ: typ, mixfix: mixfix, owner: owner} -> theory ->
+    {key: string, own: template, in_force: registration} * theory
+  val is_name_key: theory -> string -> bool
+  val add_name_key: string -> theory -> theory
+  val is_symbol_key: string -> bool
+  val structure_of: theory -> string -> term
+  type id = {theory: string, build: int}
+  datatype kind = Component | Qualifier | Definition | Notation | Instance_Name
+  type own = {id: id, key: string, term: term, kind: kind, supersedes: id list}
+  val own_entries: theory -> string -> own list
+  val declare_own: {concept: string, key: string, term: term, kind: kind} -> theory -> theory
+  val declare_notation: {concept: string, name: string, term: term, mixfix: mixfix} ->
+    theory -> theory
+  datatype category = Own | Major | View of string
+  type entry =
+   {key: string, term: term, pattern: typ, category: category, concept: string, id: id option}
+  val table: theory -> string -> entry list
+  datatype structure_term = Typed of term | Copied of term
+  val the_structure: structure_term -> term
+  type mark_origin = {meaning: term, pos: Position.T, consts: Consts.T option}
+  datatype origin = Block | Marked of mark_origin list
+  type source = {structure_term: structure_term, concepts: string list, origin: origin}
+  val sources: Proof.context -> source list
+  type candidate =
+   {term: term, pattern: typ, source: int option, concept: string option, from: unit -> string,
+    wrapped: (term * string) option}
+  val candidates: Proof.context -> source list -> string -> candidate list * term list
+  datatype examined = Decided of int | Refined of typ | Waiting
+  val examine: theory -> candidate list -> typ -> examined
+  val type_fit_reading: Proof.context -> Proof.context
+  val setup: theory -> theory
+end;
+
+structure Concept_Notation: CONCEPT_NOTATION =
+struct
+
+(** the trigger **)
+
+(*Pure.concept_notation $ Abs (key name, _, body) $ arguments: the body is Bound 0 where no
+  structure is written, else the written structure, under this abstraction*)
+
+val trigger_head = \<^const_name>\<open>Pure.concept_notation\<close>;
+
+fun trigger key body = Const (trigger_head, dummyT) $ Abs (key, dummyT, body);
+
+(*as a parse translation returns it: marked, so that decode_term reports no entity for it*)
+fun parsed_trigger key body pos =
+  Syntax.const "_constrain" $
+    (Const (Lexicon.mark_const trigger_head, dummyT) $ Abs (key, dummyT, body)) $ pos;
+
+fun dest_trigger (Const (c, _) $ Abs (key, _, body)) =
+      if c = trigger_head then SOME (key, body) else NONE
+  | dest_trigger _ = NONE;
+
+
+
+(** keys of templates **)
+
+datatype slot = Term_Slot | Binder_Slot | Delimiter of string;
+type key = slot list;
+
+(*the nonterminal of the structure that a symbol is written with*)
+val concept_index = \<^nonterminal>\<open>concept_index\<close>;
+
+val index_nonterminals = ["index", concept_index];
+val binder_nonterminals = ["idt", "idts", "pttrn", "pttrns"];
+
+fun is_index_argument (Syntax_Ext.Argument (s, _)) = member (op =) index_nonterminals s
+  | is_index_argument _ = false;
+
+(*a slot of bound variables differs from a slot of terms; an index is no part of the key*)
+fun key_of_xprod (Syntax_Ext.XProd (_, xsymbs, _, _)) : key =
+  xsymbs |> map_filter
+    (fn Syntax_Ext.Delim d => SOME (Delimiter d)
+      | arg as Syntax_Ext.Argument (s, _) =>
+          if is_index_argument arg then NONE
+          else if member (op =) binder_nonterminals s then SOME Binder_Slot
+          else SOME Term_Slot
+      | _ => NONE);
+
+fun is_delimiter (Delimiter _) = true
+  | is_delimiter _ = false;
+
+fun is_binder_key (key: key) = member (op =) key Binder_Slot;
+
+(*the priorities of the arguments of a production, the index left out*)
+fun argument_priorities (Syntax_Ext.XProd (_, xsymbs, _, _)) =
+  xsymbs |> map_filter
+    (fn arg as Syntax_Ext.Argument (_, p) => if is_index_argument arg then NONE else SOME p
+      | _ => NONE);
+
+
+(* key names *)
+
+(*The name of a key is injective in the key.  A delimiter that is one Isabelle symbol has the
+  name of the symbol; the usual ASCII operators have fixed words; an ASCII word ends with one
+  prime; anything else is in hexadecimal and ends with two primes, as does a symbol named like
+  one of the fixed words.*)
+
+val operator_words =
+ [("*", "star"), ("+", "plus"), ("-", "minus"), ("/", "slash"), ("=", "eq"), ("<", "less"),
+  (">", "greater"), ("(", "lparen"), (")", "rparen"), ("[", "lbrack"), ("]", "rbrack"),
+  ("{", "lbrace"), ("}", "rbrace"), (":", "colon"), (";", "semicolon"), (",", "comma"),
+  (".", "dot"), ("!", "bang"), ("?", "query"), ("@", "at"), ("#", "hash"), ("$", "dollar"),
+  ("%", "percent"), ("^", "hat"), ("&", "amp"), ("|", "bar"), ("~", "tilde"), ("'", "prime"),
+  ("\"", "quote"), ("`", "backquote"), ("\\", "backslash"), ("_", "underscore"),
+  (":=", "coloneq"), ("==", "eqeq"), ("<=", "lesseq"), (">=", "greatereq"), ("~=", "noteq"),
+  ("->", "arrow"), ("=>", "darrow"), ("<-", "larrow"), ("<->", "lrarrow"),
+  ("::", "coloncolon"), ("..", "dotdot"), ("||", "barbar"), ("&&", "ampamp"),
+  ("++", "plusplus"), ("--", "minusminus"), ("**", "starstar"), ("//", "slashslash"),
+  ("<<", "lessless"), (">>", "greatergreater"), ("^^", "hathat"), ("@@", "atat"),
+  ("##", "hashhash")];
+
+val reserved_words = "X" :: "B" :: map #2 operator_words;
+
+fun is_alphanumeric s = forall (fn c => Symbol.is_ascii_letter c orelse Symbol.is_ascii_digit c)
+  (raw_explode s);
+
+fun hexadecimal s =
+  let fun hex c = StringCvt.padLeft #"0" 2 (Int.fmt StringCvt.HEX (ord c))
+  in "x" ^ implode (map (String.map Char.toLower o hex) (raw_explode s)) ^ "''" end;
+
+fun delimiter_name d =
+  (case AList.lookup (op =) operator_words d of
+    SOME word => word
+  | NONE =>
+      (case map Symbol.decode (Symbol.explode d) of
+        [Symbol.Sym name] =>
+          if not (is_alphanumeric name) then hexadecimal d
+          else if member (op =) reserved_words name then name ^ "''"
+          else name
+      | _ =>
+          if is_alphanumeric d andalso Symbol.is_ascii_identifier d then d ^ "'"
+          else hexadecimal d));
+
+fun slot_name Term_Slot = "X"
+  | slot_name Binder_Slot = "B"
+  | slot_name (Delimiter d) = delimiter_name d;
+
+fun key_name (key: key) =
+  (case key of
+    [Term_Slot, Delimiter d, Term_Slot] => "_infix_" ^ delimiter_name d
+  | [Delimiter d, Term_Slot] => "_prefix_" ^ delimiter_name d
+  | [Term_Slot, Delimiter d] => "_postfix_" ^ delimiter_name d
+  | [Delimiter d] => "_const_" ^ delimiter_name d
+  | [Delimiter d, Binder_Slot, Delimiter ".", Term_Slot] => "_binder_" ^ delimiter_name d
+  | _ => "_mixfix_" ^ space_implode "_" (map slot_name key));
+
+(*A notation as a message quotes it: the symbol itself where the template is an infix, a
+  prefix, a postfix or has no argument; else its delimiters with _ for each argument.  A
+  structure, if given, is written where the template has it: after the first delimiter.*)
+fun written_with opt_structure (key: key) =
+  let
+    val index = (case opt_structure of SOME s => "\<^bsub>" ^ s ^ "\<^esub>" | NONE => "");
+    fun symbol d = Syntax_Ext.escape d ^ index;
+  in
+    (case key of
+      [Term_Slot, Delimiter d, Term_Slot] => symbol d
+    | [Delimiter d, Term_Slot] => symbol d
+    | [Term_Slot, Delimiter d] => symbol d
+    | [Delimiter d] => symbol d
+    | _ =>
+        let
+          val opening = member (op =) ["(", "[", "{", "\<lbrakk>", "\<langle>", "\<lparr>"];
+          val closing =
+            member (op =) [")", "]", "}", "\<rbrakk>", "\<rangle>", "\<rparr>", ",", ";", "."];
+          fun join _ [] = ""
+            | join first (a :: rest) =
+                let
+                  val (text, first') =
+                    (case a of
+                      Delimiter d => (if first then d ^ index else d, false)
+                    | _ => ("_", first));
+                  val space =
+                    (case rest of
+                      [] => ""
+                    | b :: _ =>
+                        if (case a of Delimiter d => opening d | _ => false) orelse
+                          (case b of Delimiter d => closing d | _ => false)
+                        then "" else " ");
+                in text ^ space ^ join first' rest end;
+        in join true key end)
+  end;
+
+val written = written_with NONE;
+
+
+
+(** templates **)
+
+(*a template: its key, the text of its annotation in the form of a plain mixfix template, and
+  the priorities of its arguments and of the whole; the index is in none of them*)
+type template = {key: key, text: string, priorities: int list, priority: int};
+
+(*the annotation mx in the form in which Pure expands it*)
+fun plain_template ctxt mx =
+  let
+    fun infix_text sy =
+      let val ss = Input.source_explode sy in
+        "(" ^ Syntax_Ext.block_annotation 0 Markup_Kind.markup_infix (Syntax_Ext.mfix_name ctxt ss) ^
+          "_ " ^ Symbol_Pos.content ss ^ "/ _)"
+      end;
+    fun binder_text sy =
+      let val ss = Input.source_explode sy in
+        "(" ^ Syntax_Ext.block_annotation 3 Markup_Kind.markup_binder (Syntax_Ext.mfix_name ctxt ss) ^
+          Symbol_Pos.content ss ^ "_./ _)"
+      end;
+  in
+    (case mx of
+      Mixfix (sy, _, _, _) => Input.string_of sy
+    | Infix (sy, _, _) => infix_text sy
+    | Infixl (sy, _, _) => infix_text sy
+    | Infixr (sy, _, _) => infix_text sy
+    | Binder (sy, _, _, _) => binder_text sy
+    | _ => raise Fail "plain_template: no template")
+  end;
+
+(*The text of a mixfix template with one more argument right after its first delimiter, and
+  the number of arguments before it.  This follows the scanner of Syntax_Ext.read_mfix.*)
+fun insert_argument text =
+  let
+    val meta = member (op =) ["'", "(", ")", "/", "_", "\<index>", Symbol.open_, Symbol.close];
+    fun plain s = not (meta s) andalso not (Symbol.is_blank s);
+
+    (*the cartouche at the head of ss, reversed onto acc*)
+    fun cartouche depth (s :: ss) acc =
+          if s = Symbol.open_ then cartouche (depth + 1) ss (s :: acc)
+          else if s = Symbol.close then
+            if depth = 1 then (s :: acc, ss) else cartouche (depth - 1) ss (s :: acc)
+          else cartouche depth ss (s :: acc)
+      | cartouche _ [] acc = (acc, []);
+
+    (*the delimiter at the head of ss, reversed onto acc: empty where none starts here*)
+    fun delimiter ss acc =
+      (case ss of
+        "'" :: s :: rest =>
+          if Symbol.is_blank s then (acc, ss) else delimiter rest (s :: "'" :: acc)
+      | s :: (rest as s' :: _) =>
+          if Symbol.is_control s andalso s' = Symbol.open_ then
+            let val (acc', rest') = cartouche 0 rest (s :: acc) in delimiter rest' acc' end
+          else if plain s then delimiter rest (s :: acc)
+          else (acc, ss)
+      | [s] => if plain s then ([s] @ acc, []) else (acc, ss)
+      | [] => (acc, []));
+
+    fun scan ss args acc =
+      (case delimiter ss [] of
+        (d as _ :: _, rest) => (implode (rev acc) ^ implode (rev d) ^ "_" ^ implode rest, args)
+      | ([], _) =>
+          (case ss of
+            [] => (implode (rev acc) ^ "_", args)
+          | "_" :: rest => scan rest (args + 1) ("_" :: acc)
+          | "'" :: s :: rest => scan rest args (s :: "'" :: acc)
+          | "(" :: (rest as s :: _) =>
+              if s = Symbol.open_ then
+                let val (acc', rest') = cartouche 0 rest ("(" :: acc) in scan rest' args acc' end
+              else
+                let val (digits, rest') = chop_prefix Symbol.is_digit rest
+                in scan rest' args (rev digits @ ("(" :: acc)) end
+          | s :: rest => scan rest args (s :: acc)));
+  in scan (Symbol.explode text) 0 [] end;
+
+
+(* the productions of a key *)
+
+val logicT = Type ("logic", []);
+val indexT = Type (concept_index, []);
+
+fun first_delimiter (key: key) =
+  (case find_index is_delimiter key of ~1 => length key | i => i);
+
+(*the syntax declarations of a template: the index comes right after the first delimiter; an
+  infix has a section too, where the parenthesis and the symbol are two delimiters, so that
+  "(-" is no keyword*)
+fun declarations ({key, text, priorities, priority}: template) =
+  let
+    val name = key_name key;
+    val n = first_delimiter key;
+    val argTs = key |> map_filter
+      (fn Term_Slot => SOME logicT | Binder_Slot => SOME (Type ("idts", [])) | Delimiter _ => NONE);
+    val (Ts1, Ts2) = chop n argTs;
+    val (ps1, ps2) = chop n priorities;
+    val (text', _) = insert_argument text;
+    val main =
+      (name, (Ts1 @ [indexT] @ Ts2) ---> logicT,
+        Mixfix (Input.string text', ps1 @ [1000] @ ps2, priority, Position.no_range));
+    val section =
+      (case key of
+        [Term_Slot, Delimiter d, Term_Slot] =>
+          [(name, indexT --> logicT,
+            Mixfix (Input.string ("'(' " ^ Syntax_Ext.escape d ^ "_')"), [1000], 1000,
+              Position.no_range))]
+      | _ => []);
+  (*the printer tries the formats of a constant in the reverse order of declaration, and a format
+    with fewer arguments takes the head of a longer application: the section goes first, as with
+    Pure's own infixes*)
+  in section @ [main] end;
+
+
+(* parse translations *)
+
+(*the structure that an index argument writes: none is the bound variable of the trigger*)
+fun dest_index (Const ("_concept_noindex", _)) = SOME (Bound 0)
+  | dest_index (Const ("_concept_index", _) $ r) = SOME r
+  | dest_index _ = NONE;
+
+(*the first argument is the position of the delimiters (Syntax_Phases.Head_Position); among the
+  others the index is found by its shape, so a section and arguments added outside are fine*)
+fun template_tr name binder _ (pos :: args) =
+      let
+        val (body, args') =
+          (case chop_prefix (is_none o dest_index) args of
+            (args1, index :: args2) => (the (dest_index index), args1 @ args2)
+          | (_, []) => (Bound 0, args));
+        val head = parsed_trigger name body pos;
+        (*as Syntax_Trans.mk_binder_tr: one layer for each variable*)
+        fun binder_tr (Const ("_idts", _) $ idt $ idts) t = binder_tr idt (binder_tr idts t)
+          | binder_tr x t = head $ Syntax_Trans.abs_tr [x, t];
+      in
+        (case (binder, args') of
+          (true, idts :: t :: more) => Term.list_comb (binder_tr idts t, more)
+        | (true, _) => raise TERM ("concept binder: " ^ name, args)
+        | (false, _) => Term.list_comb (head, args'))
+      end
+  | template_tr name _ _ [] = raise TERM ("concept notation: " ^ name, []);
+
+(*one stamp for all templates: the translation of a key is the same in every theory*)
+val concept_stamp = stamp ();
+
+fun add_productions (template as {key, ...}: template) thy =
+  let val name = key_name key in
+    thy
+    |> Sign.syntax_global true Syntax.mode_default (declarations template)
+    |> Sign.map_syn (Syntax.update_trfuns (Proof_Context.init_global thy)
+        ([], [Syntax_Ext.stamp_trfun concept_stamp (name, template_tr name (is_binder_key key))],
+          [], []))
+  end;
+
+
+(* the registry *)
+
+(*who gave a key the template in force: a concept, or a displaced constant*)
+datatype owner = Of_Concept of string | Of_Constant of string;
+
+(*pos: where the annotation of the template was written, none for a displaced constant;
+  originals: the displaced constants; indexed: the displaced indexed constants with the type of
+  their structure*)
+type registration =
+ {template: template, theory: string, owner: owner, pos: Position.T,
+  originals: string list, indexed: (string * typ) list};
+
+fun merge_registration (r1: registration, r2: registration) : registration =
+ {template = #template r1, theory = #theory r1, owner = #owner r1, pos = #pos r1,
+  originals = Library.union (op =) (#originals r1) (#originals r2),
+  indexed = Library.union (op =) (#indexed r1) (#indexed r2)};
+
+(*keys: the registry; tidied: the theory whose grammar has been put right after the merge of
+  its imports (6.12 (1))*)
+structure Templates = Theory_Data
+(
+  type T = {keys: registration Symtab.table, tidied: string};
+  val empty = {keys = Symtab.empty, tidied = ""};
+  fun merge ({keys = keys1, ...}: T, {keys = keys2, ...}: T) =
+    {keys = Symtab.join (K merge_registration) (keys1, keys2), tidied = ""};
+);
+
+fun registry thy = #keys (Templates.get thy);
+fun map_registry f = Templates.map (fn {keys, tidied} => {keys = f keys, tidied = tidied});
+
+val registration = Symtab.lookup o registry;
+val is_template = Symtab.defined o registry;
+
+
+(* existing notation of a key *)
+
+fun term_level (Syntax_Ext.XProd (lhs, _, _, _)) =
+  member (op =) ["logic", "prop'", "prop", "aprop", "any"] lhs;
+
+fun target (Syntax_Ext.XProd (_, _, c, _)) = c;
+
+(*the target of an indexed production of Isabelle: \<^indexed>\<^const>c gives c*)
+val indexed_prefix = Lexicon.mark_indexed "";
+
+fun dest_indexed c =
+  if String.isPrefix indexed_prefix c
+  then try Lexicon.unmark_const (unprefix indexed_prefix c) else NONE;
+
+(*a logical constant, plain or indexed, at the target of a production*)
+fun target_const xprod =
+  (case try Lexicon.unmark_const (target xprod) of
+    SOME c => SOME c
+  | NONE => dest_indexed (target xprod));
+
+(*the productions of the grammar with this key*)
+fun existing_productions thy (key: key) =
+  #1 (Syntax.remove_xprods (fn xprod => term_level xprod andalso key_of_xprod xprod = key)
+    (Sign.syntax_of thy));
+
+(*a section of an infix key, as a constant has it in a declaration of its own: (d) as one
+  delimiter; or, for an indexed infix, "(d" and ")" around its index*)
+fun section_of (key: key) xprod =
+  (case key of
+    [Term_Slot, Delimiter d, Term_Slot] =>
+      member (op =) [[Delimiter ("(" ^ d ^ ")")], [Delimiter ("(" ^ d), Delimiter ")"]] (key_of_xprod xprod)
+  | _ => false);
+
+fun of_key key xprod = term_level xprod andalso (key_of_xprod xprod = key orelse section_of key xprod);
+
+(*the productions of a template as the grammar has them*)
+fun productions thy template =
+  let val Syntax_Ext.Syn_Ext {xprods, ...} =
+    Mixfix.syn_ext_consts (Proof_Context.init_global thy) (Sign.logical_types thy) (declarations template)
+  in xprods end;
+
+(*Which registrations of templates displace a production of the grammar, by their keys (6.12 (1),
+  indexed plan 3.3): one of the key, or a section of it, whose target is an original constant of
+  the key or an indexed logical constant; one whose target is the key's syntax constant but which
+  is not of the template in force.  Registering and tidying after a merge both remove these.*)
+fun displacing thy (regs: (key * registration) list) =
+  let
+    val per_key =
+      regs |> map (fn (key, {originals, template, ...}: registration) =>
+        (key, originals, productions thy template));
+    fun displaces xprod (key, originals, in_force) =
+      (case target_const xprod of
+        SOME c =>
+          of_key key xprod andalso
+            (is_some (dest_indexed (target xprod)) orelse member (op =) originals c)
+      | NONE => target xprod = key_name key andalso not (member (op =) in_force xprod));
+  in fn xprod => map #1 (filter (displaces xprod) per_key) end;
+
+fun add_indexed c ({template, theory, owner, pos, originals, indexed}: registration) : registration =
+ {template = template, theory = theory, owner = owner, pos = pos, originals = originals,
+  indexed = insert (op =) c indexed};
+
+(*where the index sits among the arguments of an indexed production, and of the left side of the
+  parse rule it brings (syntax_ext.ML:386-392)*)
+fun index_shape (Syntax_Ext.XProd (_, xsymbs, _, _)) =
+  map_filter (fn arg as Syntax_Ext.Argument _ => SOME (is_index_argument arg) | _ => NONE) xsymbs;
+
+fun rule_shape (Ast.Appl (_ :: args), _) =
+      map (fn Ast.Appl [Ast.Constant "_index", _] => true | _ => false) args
+  | rule_shape _ = [];
+
+(*The grammar without what the registrations displace, and without the parse and print rules of
+  displaced indexed productions that no remaining production brings (identical rules are stored
+  once); each displaced indexed constant recorded with the type of its structure under the key
+  that displaced it.  With the productions removed.*)
+fun remove_displaced regs thy =
+  let
+    val syn = Sign.syntax_of thy;
+    val which = displacing thy regs;
+    val (removed, syn') = Syntax.remove_xprods (not o null o which) syn;
+    val targets = distinct (op =) (filter (is_some o dest_indexed) (map target removed));
+    val staying = #1 (Syntax.remove_xprods (member (op =) targets o target) syn');
+    fun brought t r = exists (fn x => target x = t andalso index_shape x = rule_shape r) staying;
+    val rules =
+      targets |> maps (fn t => filter_out (brought t) (Syntax.parse_rules syn t))
+      |> map Syntax.Parse_Print_Rule;
+    fun record xprod =
+      (case dest_indexed (target xprod) of
+        SOME c =>
+          fold (fn key =>
+            Symtab.map_entry (key_name key) (add_indexed (c, hd (binder_types (Sign.the_const_type thy c)))))
+          (which xprod)
+      | NONE => I);
+  in
+    (removed,
+      thy
+      |> not (null removed) ? Sign.map_syn (K syn')
+      |> not (null rules) ? Sign.translations_global false rules
+      |> map_registry (fold record removed))
+  end;
+
+(*the constants of Pure's own notation are never displaced*)
+fun reserved c = Long_Name.qualifier c = "Pure";
+
+fun reserved_notation key =
+  error ("Notation " ^ quote (written key) ^ " is reserved and cannot be used for user constants");
+
+
+(* registration *)
+
+(*Registers the template of an annotation and gives the key name.  Where the key has a
+  template in force already, that one stays, and the caller compares priorities.  Else the
+  notation of logical constants with this key is displaced: their productions leave the
+  grammar, ours take their priorities, and the constants are kept as the originals.*)
+fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
+  let
+    val _ =
+      (case mx of
+        NoSyn => raise Fail "register_template: no mixfix annotation"
+      | Structure _ => raise Fail "register_template: structure"
+      | _ => ());
+    (*Pure's own checks and reports of the annotation as written*)
+    val Syntax_Ext.Syn_Ext {xprods, ...} =
+      Mixfix.syn_ext_consts ctxt (Sign.logical_types thy) [(name, typ, mx)];
+    val main = List.last xprods;
+    val key = key_of_xprod main;
+    val own: template =
+     {key = key, text = plain_template ctxt mx, priorities = argument_priorities main,
+      priority = (case main of Syntax_Ext.XProd (_, _, _, p) => p)};
+    val name' = key_name key;
+  in
+    (case registration thy name' of
+      SOME in_force => ({key = name', own = own, in_force = in_force}, thy)
+    | NONE =>
+        let
+          val found = existing_productions thy key;
+          val _ = found |> List.app (fn xprod =>
+            (case target_const xprod of
+              SOME c => if reserved c then reserved_notation key else ()
+            | NONE => reserved_notation key));
+          (*the original constants: those of the plain productions*)
+          val originals =
+            found |> filter_out (is_some o dest_indexed o target) |> map (the o target_const)
+            |> distinct (op =);
+          (*the displaced notation counts as registered first: its priorities stay*)
+          val (template, owner') =
+            (case found of
+              [] => (own, owner)
+            | xprod :: _ =>
+               ({key = key, text = #text own, priorities = argument_priorities xprod,
+                 priority = (case xprod of Syntax_Ext.XProd (_, _, _, p) => p)},
+                Of_Constant (the (target_const xprod))));
+          val in_force: registration =
+           {template = template, theory = Context.theory_long_name thy, owner = owner',
+            pos = (case owner' of Of_Concept _ => Mixfix.pos_of mx | Of_Constant _ => Position.none),
+            originals = originals, indexed = []};
+          val thy' = thy
+            |> map_registry (Symtab.update (name', in_force))
+            |> remove_displaced [(key, in_force)] |> #2
+            |> add_productions template;
+        in ({key = name', own = own, in_force = the (registration thy' name')}, thy') end)
+  end;
+
+
+
+(* theory merges (6.12 (1), (2)) *)
+
+(*the annotation of a template, as messages quote it; index: what follows the delimiter of an
+  infix, "\<index>" for an indexed production*)
+fun annotation_with index ({key, text, priorities, priority}: template) =
+  (case (key, priorities) of
+    ([Term_Slot, Delimiter d, Term_Slot], [p1, p2]) =>
+      let val sy = cartouche (Syntax_Ext.escape d ^ index) in
+        if p1 = priority andalso p2 = priority + 1 then "infixl " ^ sy ^ " " ^ string_of_int priority
+        else if p1 = priority + 1 andalso p2 = priority then "infixr " ^ sy ^ " " ^ string_of_int priority
+        else if p1 = priority + 1 andalso p2 = priority + 1 then "infix " ^ sy ^ " " ^ string_of_int priority
+        else cartouche text ^ " [" ^ commas (map string_of_int priorities) ^ "] " ^ string_of_int priority
+      end
+  | _ => cartouche text ^ " [" ^ commas (map string_of_int priorities) ^ "] " ^ string_of_int priority);
+
+val annotation = annotation_with "";
+
+(*an indexed production as its library wrote it, for D16's variant: the template it amounts to,
+  its index written "\<index>"*)
+fun indexed_annotation key (xprod as Syntax_Ext.XProd (_, xsymbs, _, p)) =
+  let
+    fun text (Syntax_Ext.Delim d) = Syntax_Ext.escape d
+      | text (arg as Syntax_Ext.Argument _) = if is_index_argument arg then "\<index>" else "_"
+      | text (Syntax_Ext.Space s) = s
+      | text _ = "";
+  in
+    annotation_with "\<index>"
+      {key = key, text = implode (map text xsymbs), priorities = argument_priorities xprod, priority = p}
+  end;
+
+fun same_priorities (t1: template, t2: template) =
+  #priorities t1 = #priorities t2 andalso #priority t1 = #priority t2;
+
+fun same_registration (r1: registration, r2: registration) =
+  #template r1 = #template r2 andalso eq_set (op =) (#originals r1, #originals r2);
+
+(*the width of printed text as one sees it: each symbol is one column*)
+fun width s = length (Symbol.explode (XML.content_of (YXML.parse_body s)));
+fun pad n s = s ^ replicate_string (n - width s) " ";
+
+(*The warnings D15 and D16: the template in force for a symbol, and the incompatible
+  annotations that are ignored.  A row: the symbol quoted, the template in force as the message
+  shows it, the ignored annotation, whose it is ("of theory \"T\"", "of \"join\"", ...).  One
+  sentence, or one table for several.*)
+fun ignored_mixfix_text rows =
+  (case distinct (op =) rows of
+    [] => NONE
+  | [(symbol, in_force, own, whose)] =>
+      SOME ("The mixfix syntax of " ^ symbol ^ " is already specified as " ^ in_force ^
+        ", and the incompatible specification " ^ quote own ^ " " ^ whose ^ " is ignored")
+  | rows' =>
+      let
+        val w1 = fold (Integer.max o width o #1) rows' 0;
+        val w2 = fold (Integer.max o width o #2) rows' 0;
+      in
+        SOME (cat_lines
+          ("The mixfix syntax of the following symbols is already specified, and the incompatible \
+            \specifications are ignored:" ::
+           map (fn (symbol, in_force, own, whose) =>
+            "  " ^ pad w1 symbol ^ "    " ^ pad w2 in_force ^ "   ignored: " ^ own ^ " " ^ whose) rows'))
+      end);
+
+(*D16, for the parents whose template of a key is not the one in force, with other priorities*)
+fun merge_warning_rows (diffs: (string * registration * registration) list) =
+  diffs |> filter (fn (_, r, merged) => not (same_priorities (#template r, #template merged)))
+  |> map (fn (_, r, merged) =>
+    (quote (written (#key (#template r))), annotation (#template merged), annotation (#template r),
+      "of theory " ^ quote (#theory r)));
+
+val merge_warning_text = ignored_mixfix_text o merge_warning_rows;
+
+(*D16's variant, for an indexed production that a merge brought back, with priorities other than
+  those of the template in force (indexed plan 3.3): written by the theory of its constant*)
+fun indexed_warning_rows thy (regs: (key * registration) list) removed =
+  regs |> maps (fn (key, {template, ...}: registration) =>
+    removed |> filter (fn xprod => key_of_xprod xprod = key andalso is_some (dest_indexed (target xprod)))
+    |> filter_out (fn xprod =>
+        argument_priorities xprod = #priorities template andalso
+        (case xprod of Syntax_Ext.XProd (_, _, _, p) => p = #priority template))
+    |> map (fn xprod =>
+      (quote (written key), annotation template, indexed_annotation key xprod,
+       "of theory " ^
+        quote (Name_Space.theory_name {long = true} (Sign.const_space thy) (the (target_const xprod))))));
+
+fun indexed_warning_text thy regs removed = ignored_mixfix_text (indexed_warning_rows thy regs removed);
+
+(*D15, for declarations in a concept whose annotation is not the template in force: where the
+  template in force was written, or the displaced constant it comes from*)
+fun declaration_warning_text items =
+  items |> map (fn ({own, in_force, ...}: {key: string, own: template, in_force: registration}, whose) =>
+    (quote (written (#key own)),
+     annotation (#template in_force) ^
+      (case #owner in_force of
+        Of_Constant c => " by " ^ quote (Long_Name.base_name c)
+      | Of_Concept _ => Position.here (#pos in_force)),
+     annotation own, whose))
+  |> ignored_mixfix_text;
+
+
+(*At the beginning of a theory: the productions that a merge of imports brought back, of a
+  template not in force or of a displaced constant, plain or indexed, leave the grammar again,
+  by the function that registering uses.*)
+fun tidy thy =
+  let
+    val {keys, tidied} = Templates.get thy;
+    val name = Context.theory_long_name thy;
+    val parent_keys = map registry (Theory.parents_of thy);
+  in
+    if tidied = name orelse forall (fn pk => pointer_eq (pk, keys)) parent_keys then NONE
+    else
+      let
+        val diffs =
+          Symtab.dest keys |> maps (fn (key, merged) =>
+            parent_keys |> map_filter (fn pk =>
+              (case Symtab.lookup pk key of
+                NONE => SOME NONE
+              | SOME r => if same_registration (r, merged) then NONE else SOME (SOME r)))
+            |> map (pair key) |> map (fn (k, r) => (k, r, merged)));
+        val changed = distinct (op =) (map #1 diffs);
+        val regs = changed |> map (fn key => let val r = the (Symtab.lookup keys key) in (#key (#template r), r) end);
+        val (removed, thy') = remove_displaced regs thy;
+        val _ =
+          ignored_mixfix_text
+            (merge_warning_rows (map_filter (fn (k, SOME r, m) => SOME (k, r, m) | _ => NONE) diffs) @
+             indexed_warning_rows thy regs removed)
+          |> Option.app warning;
+      in
+        thy'
+        |> Templates.map (fn {keys, ...} => {keys = keys, tidied = name})
+        |> SOME
+      end
+  end;
+
+
+
+(** names **)
+
+(*the short names that are keys: components, definitions of blocks, qualifiers of views, names
+  of instances*)
+structure Name_Keys = Theory_Data
+(
+  type T = Symset.T;
+  val empty = Symset.empty;
+  val merge = Symset.merge;
+);
+
+val is_name_key = Symset.member o Name_Keys.get;
+val add_name_key = Name_Keys.map o Symset.insert;
+
+(*whether reading takes a bare identifier as a trigger here: an unqualified short name that is a
+  key and no fixed variable*)
+fun bare_trigger ctxt a =
+  is_name_key (Proof_Context.theory_of ctxt) a andalso not (Long_Name.is_qualified a) andalso
+  is_none (Variable.lookup_fixed ctxt a);
+
+(*Isabelle's own reading of the name is asked for only where the trigger is resolved*)
+fun decode_free (ctxt, (a, _: Position.T list)) (t: term) =
+  if bare_trigger ctxt a then raise Syntax_Phases.Decode_Free.Success (trigger a (Bound 0)) else t;
+
+(*a name with a written structure: the identifier before the structure is always read as a
+  key, and an identifier that is none fails here, which keeps the reading unique where the
+  grammar of another library overlaps*)
+fun name_index_tr ctxt [x, r] =
+      let
+        val (a, pos) =
+          (case x of
+            Const ("_constrain", _) $ Free (a, _) $ pos => (a, SOME pos)
+          | Free (a, _) => (a, NONE)
+          | _ => raise TERM ("_concept_name_index", [x, r]));
+        val here =
+          (case Option.mapPartial Term_Position.decode_position1 pos of
+            SOME {pos, ...} => Position.here pos
+          | NONE => "");
+      in
+        if is_name_key (Proof_Context.theory_of ctxt) a then
+          (case pos of
+            SOME pos => parsed_trigger a r pos
+          | NONE => Const (Lexicon.mark_const trigger_head, dummyT) $ Abs (a, dummyT, r))
+        else
+          error ("The name " ^ quote a ^ here ^ " cannot be written with a structure " ^
+            quote (Syntax.string_of_term ctxt (Term_Position.strip_positions r)) ^
+            ": no concept has a component, definition or instance named " ^ quote a)
+      end
+  | name_index_tr _ ts = raise TERM ("_concept_name_index", ts);
+
+
+
+(** the entries of a concept **)
+
+(*a symbol has the name of a syntax constant, which no identifier has*)
+val is_symbol_key = String.isPrefix "_";
+
+(*the structure that the entries of a concept speak of*)
+fun structure_of thy name = Free ("\<S>", #scheme (Concept_Type.the_info thy name));
+
+(*An entry that a concept declares itself: a component, the qualifier of a view, a definition
+  of its block, a notation, the name of an instance of its body.  Its identity is the theory
+  that wrote it and its build position; supersedes: the entries of the concept on this key that
+  were alive when it was written.  The term is over \<S> at the declared type arguments.*)
+type id = {theory: string, build: int};
+datatype kind = Component | Qualifier | Definition | Notation | Instance_Name;
+type own = {id: id, key: string, term: term, kind: kind, supersedes: id list};
+
+structure Own_Entries = Theory_Data
+(
+  type T = own list Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.join (K (Library.merge (fn (e1: own, e2: own) => #id e1 = #id e2)));
+);
+
+fun own_entries thy name = these (Symtab.lookup (Own_Entries.get thy) name);
+
+(*an entry is alive unless a stored entry lists it as superseded*)
+fun alive (entries: own list) (entry: own) =
+  not (exists (fn e => member (op =) (#supersedes e) (#id entry)) entries);
+
+(*one key: the same name; for a symbol also the same type pattern*)
+fun same_key (k1, T1: typ) (k2, T2) = k1 = k2 andalso (not (is_symbol_key k1) orelse T1 = T2);
+
+(*an entry as it is stored: its type variables other than the concept's are schematic*)
+fun normal_entry thy concept term =
+  let val args = map #1 (#args (Concept_Type.the_info thy concept)) in
+    Envir.beta_eta_contract term
+    |> Term.map_types (Term.map_atyps (fn T as TFree (a, S) =>
+        if member (op =) args a then T else TVar ((a, 0), S) | T => T))
+  end;
+
+fun declare_own {concept, key, term, kind} thy =
+  let
+    val term' = normal_entry thy concept term;
+    val entries = own_entries thy concept;
+    val superseded =
+      entries |> filter (alive entries)
+      |> filter (fn e => same_key (#key e, fastype_of (#term e)) (key, fastype_of term'))
+      |> map #id;
+    val entry: own =
+     {id = {theory = Context.theory_long_name thy, build = length entries}, key = key,
+      term = term', kind = kind, supersedes = superseded};
+  in
+    thy
+    |> Own_Entries.map (Symtab.map_default (concept, []) (fn es => es @ [entry]))
+    |> not (is_symbol_key key) ? add_name_key key
+  end;
+
+(*a symbol for an operation of the concept: its template, and the entry under its key*)
+fun declare_notation {concept, name, term, mixfix} thy =
+  let
+    val ({key, ...}, thy') =
+      register_template (Proof_Context.init_global thy)
+        {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
+  in declare_own {concept = concept, key = key, term = term, kind = Notation} thy' end;
+
+
+
+(** static notation tables **)
+
+(*where an entry of a table comes from: the concept itself, its major parent, a view*)
+datatype category = Own | Major | View of string;
+
+(*concept: the one that declares the entry; pattern: the type of the term*)
+type entry =
+ {key: string, term: term, pattern: typ, category: category, concept: string, id: id option};
+
+fun entry_key ({key, pattern, ...}: entry) = (key, pattern);
+
+(*the entries of the table of a concept, at type arguments Ts, with u for \<S>*)
+fun compose thy (Ts, name) u category (entries: entry list) =
+  let
+    val args = #args (Concept_Type.the_info thy name);
+    val inst = Term.typ_subst_atomic (map2 (fn arg => fn T => (TFree arg, T)) args Ts);
+    val S = Term.map_types inst (structure_of thy name);
+  in
+    entries |> map (fn {key, term, pattern, concept, id, ...} =>
+      {key = key, term = Envir.beta_eta_contract (Term.subst_free [(S, u)] (Term.map_types inst term)),
+       pattern = inst pattern, category = category, concept = concept, id = id})
+  end;
+
+(*A cache of values computed from a theory, for the last few theory values: a theory value's
+  data never change, and Context.theory_identifier names the value (6.3.1, P1.1).  f gets the
+  cached function, for its recursive calls.*)
+fun theory_cache name (f: (theory -> string -> 'a) -> theory -> string -> 'a) : theory -> string -> 'a =
+  let
+    val cache = Synchronized.var name ([]: (Context.id * 'a Symtab.table) list);
+    fun cached thy k =
+      let
+        val id = Context.theory_identifier thy;
+        val known = Option.mapPartial (fn tab => Symtab.lookup tab k) (AList.lookup (op =) (Synchronized.value cache) id);
+      in
+        (case known of
+          SOME v => v
+        | NONE =>
+            let val v = f cached thy k in
+              Synchronized.change cache (fn entries =>
+                (case AList.lookup (op =) entries id of
+                  SOME tab => AList.update (op =) (id, Symtab.update (k, v) tab) entries
+                | NONE => take 8 ((id, Symtab.make [(k, v)]) :: entries)));
+              v
+            end)
+      end;
+  in cached end;
+
+(*The table of a concept.  Its own entries displace what its major parent brings on the same
+  key; each view, from left to right, adds the symbols of its concept on keys that are not there
+  yet; an entry that comes twice is kept once.*)
+fun compute_table table thy name : entry list =
+  let
+    val {parent, owner, views, ...} = Concept_Type.the_info thy name;
+    val S = structure_of thy name;
+    val stored = own_entries thy name;
+    val own =
+      stored |> filter (alive stored) |> map (fn {id, key, term, ...} =>
+        {key = key, term = term, pattern = fastype_of term, category = Own, concept = name,
+         id = SOME id});
+    fun lacking (entries: entry list) (entry: entry) =
+      not (exists (fn e => same_key (entry_key e) (entry_key entry)) entries);
+    val major =
+      (case parent of
+        NONE => []
+      | SOME (p as (_, parent_name)) =>
+          let
+            (*a concept without a type of its own has the table of its major parent as it is*)
+            val u =
+              if owner = name then
+                (case views of
+                  {name = view, qualifier = NONE, ...} :: _ => Concept_Type.apply_views thy [view] S
+                | _ => raise Fail ("table: no view of the major parent: " ^ name))
+              else S;
+          in compose thy p u Major (table thy parent_name) |> filter (lacking own) end);
+    fun add_view ({name = view, qualifier = SOME _, parent = p as (_, view_concept), ...}:
+          Concept_Type.view) entries =
+          let
+            val u = Concept_Type.apply_views thy [view] S;
+            val more =
+              compose thy p u (View view) (table thy view_concept)
+              |> filter (is_symbol_key o #key) |> filter (lacking entries);
+          in entries @ more end
+      | add_view _ entries = entries;
+  in
+    fold add_view views (own @ major)
+    |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
+  end;
+
+val table = theory_cache "Concept_Notation.table" compute_table;
+
+
+
+(* the tables of instances (6.3.5) *)
+
+(*An entry of the table of an instance: the instance term and what the key reads as on it,
+  both over the parameters of the instance as schematic variables (foo |-> group.sub.foo ?S ?H
+  on group.sub ?S ?H)*)
+type instance_entry = {key: string, instance_term: term, term: term};
+
+structure Instance_Entries = Theory_Data
+(
+  type T = instance_entry list Symtab.table;  (*by the name of the instance*)
+  val empty = Symtab.empty;
+  val merge = Symtab.merge_list (fn (e1: instance_entry, e2) =>
+    #key e1 = #key e2 andalso #term e1 aconv #term e2);
+);
+
+(*the parameters of an instance term, and its type variables, made schematic*)
+fun over_parameters instance_term =
+  let val vars = map (fn (x, T) => (Free (x, T), Var ((x, 0), T))) (Term.add_frees instance_term [])
+  in Term.subst_free vars #> Term.map_types Logic.varifyT_global end;
+
+fun add_instance_entry instance {key, instance_term, term} =
+  let val gen = over_parameters instance_term in
+    Instance_Entries.map (Symtab.cons_list (instance,
+      {key = key, instance_term = gen instance_term, term = gen term}))
+    #> not (is_symbol_key key) ? add_name_key key
+  end;
+
+(*the entries with the key of the tables of instances whose instance term the structure K is,
+  at some parameters; typed*)
+fun instance_entries thy key K =
+  Symtab.fold (fn (_, entries) => entries |> fold (fn {key = k, instance_term, term} =>
+      if k <> key then I
+      else
+        (case try (Pattern.match thy (instance_term, K)) (Vartab.empty, Vartab.empty) of
+          SOME env => cons (Envir.subst_term env term)
+        | NONE => I)))
+    (Instance_Entries.get thy) []
+  |> distinct (op aconv);
+
+(*the same for a written structure r, a pre-term: the instance term matched untyped, skipping the
+  constraints in r; the parameters of the entry become the subterms of r as written, its types
+  inference parameters of index i*)
+fun written_instance_entries thy key r i =
+  let
+    fun strip (Const ("_type_constraint_", _) $ t) = strip t
+      | strip t = t;
+    fun mtch (Var (xi, _), t) env =
+          (case AList.lookup (op =) env xi of
+            NONE => (xi, t) :: env
+          | SOME u =>
+              if Term.aconv_untyped (Type.strip_constraints u, Type.strip_constraints t) then env
+              else raise Pattern.MATCH)
+      | mtch (Const (a, _), t) env =
+          (case strip t of Const (b, _) => if a = b then env else raise Pattern.MATCH | _ => raise Pattern.MATCH)
+      | mtch (p1 $ p2, t) env =
+          (case strip t of t1 $ t2 => env |> mtch (p1, t1) |> mtch (p2, t2) | _ => raise Pattern.MATCH)
+      | mtch _ _ = raise Pattern.MATCH;
+  in
+    Symtab.fold (fn (_, entries) => entries |> fold (fn {key = k, instance_term, term} =>
+        if k <> key then I
+        else
+          (case try (mtch (instance_term, r)) [] of
+            SOME env =>
+              cons (Term.map_types (Type_Infer.paramify_vars o Logic.incr_tvar i) term
+                |> Term.map_aterms (fn Var (xi, _) => the (AList.lookup (op =) env xi) | t => t))
+          | NONE => I)))
+      (Instance_Entries.get thy) []
+    |> distinct (op aconv)
+  end;
+
+
+
+(** the sources at a position **)
+
+(* structures and the concepts on them *)
+
+fun owner_of thy name = #owner (Concept_Type.the_info thy name);
+
+(*a pre-term without the position constraints around it: parameters in a check, position types
+  in a parsed term as a stored bracket has it*)
+fun strip_position (t as Const ("_type_constraint_", Type ("fun", [T, _])) $ u) =
+      if Type_Infer.is_paramT T orelse Term_Position.detect_positionT T then strip_position u else t
+  | strip_position t = t;
+
+(*The type of a structure term that stage ~200 knows (R6.1): a type written around it, the
+  declared type of a variable, the type of a constant without type variables; with the term
+  as an atom of that type, for typed candidates.  None for anything else.*)
+fun known_structure ctxt r =
+  let
+    val fixed = not o Term.exists_subtype (fn T => T = dummyT orelse Type_Infer.is_paramT T);
+    fun atom (Free (x, _)) =
+          (case Proof_Context.def_type ctxt (x, ~1) of
+            SOME T => if fixed T then SOME (Free (x, T)) else NONE
+          | NONE => NONE)
+      | atom (Const (c, _)) =
+          (case Type_Infer_Context.const_type ctxt c of
+            SOME T => if fixed T andalso not (Term.exists_subtype is_TVar T) then SOME (Const (c, T)) else NONE
+          | NONE => NONE)
+      | atom _ = NONE;
+  in
+    (case strip_position r of
+      Const ("_type_constraint_", Type ("fun", [T, _])) $ u =>
+        (case strip_position u of
+          u' as Free (x, _) => if fixed T then SOME (Free (x, T), u') else NONE
+        | u' => Option.map (rpair u') (atom u'))
+    | u => Option.map (rpair u) (atom u))
+  end;
+
+(*the entries of the concept c with the key, on a structure of type T: the concept's type
+  arguments instantiated by T, \<S> the given term*)
+fun entries_on thy c key T K =
+  let
+    val scheme = #scheme (Concept_Type.the_info thy c);
+    val env = Sign.typ_match thy (Logic.varifyT_global scheme, T) Vartab.empty;
+    val inst = Envir.subst_type env o Logic.varifyT_global;
+    val S = structure_of thy c;
+  in
+    table thy c |> filter (fn e => #key e = key) |> map (fn e =>
+      let
+        (*the entry's own schematic type variables stay apart from the concept's*)
+        val term = Term.map_types (Logic.incr_tvar 1) (#term e);
+        val term' = Term.subst_free [(Term.map_types inst (Term.map_types (Logic.incr_tvar 1) S), K)]
+          (Term.map_types (Term.map_atyps (fn TFree (a, S) => TVar ((a, 0), S) | U => U) #>
+            Envir.subst_type env) term);
+      in (term', e) end)
+  end
+  handle Type.TYPE_MATCH => [];
+
+(*the concepts on a type: its owner, and the concepts without leaves of their own whose type it
+  can be*)
+fun concepts_on thy T =
+  (case Concept_Type.owner_of_type thy T of
+    NONE => []
+  | SOME (owner, _) =>
+      owner :: (Symtab.keys (Own_Entries.get thy) |> filter (fn c =>
+        c <> owner andalso owner_of thy c = owner andalso
+        is_some (try (Sign.typ_match thy (Logic.varifyT_global (#scheme (Concept_Type.the_info thy c)), T))
+          Vartab.empty))));
+
+(*Reading by type (6.3.9, R2) on the structure K of type T: the entries with the key of the
+  owner of T; where it has none, those of every concept on T.  With the concept asked.*)
+fun entries_by_type thy key T K =
+  let
+    val on_type = concepts_on thy T;
+    val owner_has = (case on_type of O :: _ => map (fn (t, e) => (t, O, e)) (entries_on thy O key T K) | [] => []);
+  in
+    if not (null owner_has) then owner_has
+    else on_type |> maps (fn c => map (fn (t, e) => (t, c, e)) (entries_on thy c key T K))
+  end;
+
+(*The code's order until the one function of 11.2 item 11 exists, for reading and printing
+  alike: the entries of the tables of instances whose instance term r is first; one is the
+  reading, several are not decided yet; none, the reading goes by type.*)
+fun instances_or_type entries {one, several, by_type} =
+  (case entries of
+    [] => by_type ()
+  | [t] => one t
+  | _ => several ());
+
+(*two structure terms are one structure: the same term below its major views, types and
+  constraints left aside (R1)*)
+fun same_structure thy (K, L) =
+  let fun norm t = Concept_Type.below_major_views thy (Type.strip_constraints (Term_Position.strip_positions t))
+  in Term.aconv_untyped (norm K, norm L) end;
+
+
+(* sources *)
+
+(*A source: a structure and the concepts by which it is read.  structure_term: Typed where its
+  type is known before inference (R6.1) or it is checked; Copied, a pre-term, where it goes into
+  the term as a copy (R6.2).  origin: the block's own structure, or for each concept the mark
+  that names it: the "C K" that messages quote, where it is written, and the constants of the
+  context where a mark of the slot took effect (none for a mark of the batch being read).*)
+datatype structure_term = Typed of term | Copied of term;
+fun the_structure (Typed t) = t
+  | the_structure (Copied t) = t;
+type mark_origin = {meaning: term, pos: Position.T, consts: Consts.T option};
+datatype origin = Block | Marked of mark_origin list;
+type source = {structure_term: structure_term, concepts: string list, origin: origin};
+
+(*the structure of the block that the context lies in; in an instance context the instance
+  term, then the structure of the host (6.3.7 item 5), whose concept is that of "(in C)"*)
+fun block_sources ctxt : source list =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case Concept_Package.place_of ctxt of
+      Concept_Package.In_Concept name =>
+        [{structure_term = Typed (structure_of thy name), concepts = [name], origin = Block}]
+    | Concept_Package.In_Instance x =>
+        let
+          val (term, concept) = Concept_Instance.instance_term_and_concept thy x;
+          val fixes = Term.add_frees term [];
+          val host =
+            (case (Concept_Instance.host_concept thy x, AList.lookup (op =) fixes "\<S>") of
+              (SOME C, SOME T) =>
+                [{structure_term = Typed (Free ("\<S>", T)), concepts = [C], origin = Block}]
+            | _ => []);
+        in {structure_term = Typed term, concepts = [concept], origin = Block} :: host end
+    | Concept_Package.Outside => [])
+  end;
+
+(*a mark C K of the slot: checked*)
+fun slot_source ({term, pos, consts, ...}: Proof_Context.mark) : source =
+  (case term of
+    Const (c, _) $ K =>
+      {structure_term = Typed K, concepts = [c],
+       origin = Marked [{meaning = term, pos = pos, consts = SOME consts}]}
+  | _ => raise TERM ("slot_source", [term]));
+
+(*the sources that a context carries itself (marks plan 4.1 levels 2, 4 and 5): the marks of the
+  proof block, the outer marks, the structures of the block*)
+fun context_sources ctxt =
+  let val {block, outer, ...} = Proof_Context.marks_of ctxt
+  in {block = map slot_source block, outer = map slot_source outer, structures = block_sources ctxt} end;
+
+(*levels 2 to 5 in their order, with level 3 given*)
+fun in_level_order {block, outer, structures} level3 : source list =
+  block @ level3 @ outer @ structures;
+
+(*R1: a source on the structure and the owner of an earlier one is merged into it*)
+fun merge_sources thy (sources: source list) =
+  let
+    fun owner ({concepts, ...}: source) = owner_of thy (hd concepts);
+    fun origins Block = []
+      | origins (Marked os) = os;
+    fun merge (src: source) (acc: source list) =
+      (case find_index (fn s => owner s = owner src andalso
+          same_structure thy (the_structure (#structure_term s), the_structure (#structure_term src))) acc of
+        ~1 => acc @ [src]
+      | i =>
+          nth_map i (fn {structure_term, concepts, origin} =>
+            let
+              val new = filter_out (member (op =) concepts) (#concepts src);
+              val structure_term' =
+                (case (structure_term, #structure_term src) of
+                  (Copied _, Typed t) => Typed t
+                | _ => structure_term);
+              val origin' =
+                (case (origin, #origin src) of
+                  (Block, _) => Block
+                | (Marked os, o2) =>
+                    Marked (os @ (origins o2 |> filter (fn {meaning, ...} =>
+                      exists (fn c => (case head_of meaning of Const (d, _) => d = c | _ => false)) new))));
+            in {structure_term = structure_term', concepts = concepts @ new, origin = origin'} end)
+          acc);
+  in fold merge sources [] end;
+
+
+
+(* candidates *)
+
+(*a term on one line, for the rows of an aligned table*)
+fun line_of_term ctxt = Pretty.unformatted_string_of o Syntax.pretty_term ctxt;
+
+(*A candidate of an occurrence.  term: what the occurrence is read as if it is chosen, typed;
+  its type variables other than those of the structure are schematic.  pattern: its type.
+  source: its rank, the place of its source in the list; none for what the type has of its own
+  (the original constants of a symbol, Isabelle's own reading of a name here), which comes after
+  every source, unless the exception of marks plan 4.1 gives Isabelle's reading of a name a
+  rank.  concept: by which the source's structure is read; none exactly for what the type has
+  of its own.  from: where the line of a message says it comes from; made only for a message,
+  because printing asks for candidates.*)
+type candidate =
+ {term: term, pattern: typ, source: int option, concept: string option, from: unit -> string,
+  wrapped: (term * string) option};
+
+(*schematic type variables renamed in order of occurrence, from 'a on*)
+fun canonical_tvars T =
+  let
+    val vars = rev (Term.add_tvarsT T []);
+    val names = Name.invent (Name.make_context (map #1 (Term.add_tfreesT T []))) Name.aT (length vars);
+  in Term_Subst.instantiateT (TVars.make (map2 (fn v => fn a => (v, TVar ((a, 0), #2 v))) vars names)) T end;
+
+fun same_pattern (T, U) = canonical_tvars T = canonical_tvars U;
+
+(*the candidates that the sources give the key, in source order, before any is left out or ranked*)
+fun source_candidates ctxt (sources: source list) key : candidate list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    (*where the line of a message says a candidate comes from: the mark that names its concept,
+      at its position; the block's structure without a position*)
+    fun from_source K origin name () =
+      (case origin of
+        Marked os =>
+          (case find_first (fn {meaning, ...} =>
+              (case head_of meaning of Const (c, _) => c = name | _ => false)) os of
+            SOME {meaning, pos, ...} => "from " ^ quote (line_of_term ctxt meaning) ^ Position.here pos
+          | NONE => "from " ^ quote (line_of_term ctxt (Const (name, fastype_of K --> HOLogic.boolT) $ K)))
+      | Block => "from " ^ quote (line_of_term ctxt (Const (name, fastype_of K --> HOLogic.boolT) $ K)));
+    (*R1: the owner's table where it has the key, else those of all the concepts of the source;
+      on a structure, the table of an instance and that of the structure's concept are one
+      source (6.3.5)*)
+    (*a structure of the type of the concept c, its type variables schematic*)
+    fun structure_free c = Free ("\<S>", Logic.varifyT_global (#scheme (Concept_Type.the_info thy c)));
+    fun of_source (i, {structure_term, concepts, origin}: source) =
+      (case structure_term of
+        Copied k =>
+          (*R6.2: closures over a structure of the concept's type; k goes into the term*)
+          let
+            val owner = owner_of thy (hd concepts);
+            fun on c = let val S = structure_free c in (S, entries_on thy c key (fastype_of S) S) end;
+            val used =
+              if member (op =) concepts owner andalso not (null (#2 (on owner))) then [owner]
+              else concepts;
+            (*the tables of instances are not asked here: that waits for the owner's ruling on how
+              an instance's table and the concept's combine (audit 2026-12-08 item 3)*)
+          in
+            used |> maps (fn name =>
+              let val (S, found) = on name in
+                found |> map (fn (t, _) =>
+                  let val closure = Term.lambda S t in
+                    {term = closure, pattern = fastype_of closure, source = SOME i,
+                     concept = SOME name, from = from_source k origin name, wrapped = NONE}
+                  end)
+              end)
+          end
+      | Typed K =>
+          let
+            val owner = owner_of thy (hd concepts);
+            val K' = the_default K (Concept_Type.under_views_to thy owner K);
+            val T = fastype_of K';
+            val used =
+              if member (op =) concepts owner andalso not (null (entries_on thy owner key T K'))
+              then [owner] else concepts;
+          in
+            (used |> maps (fn name =>
+              entries_on thy name key T K' |> map (fn (t, _) =>
+                {term = t, pattern = fastype_of t, source = SOME i, concept = SOME name,
+                 from = from_source K origin name, wrapped = NONE}))) @
+            (instance_entries thy key K' |> map (fn t =>
+              {term = t, pattern = fastype_of t, source = SOME i, concept = SOME (hd concepts),
+               from = from_source K origin (hd concepts), wrapped = NONE}))
+          end);
+  in sources |> map_index of_source |> flat end;
+
+fun candidates ctxt (sources: source list) key : candidate list * term list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val of_sources = source_candidates ctxt sources key;
+    (*the copies: the structure of each copied source that gave a candidate, in source order*)
+    val copied =
+      sources |> map_index I |> map_filter (fn (i, {structure_term = Copied k, concepts, ...}) =>
+          if exists (fn c => #source c = SOME i) of_sources
+          then SOME (i, k, Logic.varifyT_global (#scheme (Concept_Type.the_info thy (owner_of thy (hd concepts)))))
+          else NONE
+        | _ => NONE);
+    (*an entry of a later source on the key of an earlier one is left out; closures over copies
+      are never left out (R6.3)*)
+    fun typed ({source, ...}: candidate) =
+      (case source of
+        SOME i => (case #structure_term (nth sources i) of Typed _ => true | Copied _ => false)
+      | NONE => true);
+    val of_sources' =
+      fold (fn c => fn acc =>
+        if typed c andalso
+          exists (fn c' => typed c' andalso #source c' <> #source c andalso same_pattern (#pattern c', #pattern c)) acc
+        then acc else acc @ [c]) of_sources [];
+    fun of_constant c from =
+      (case Type_Infer_Context.const_type ctxt c of
+        SOME T =>
+          [{term = Const (c, T), pattern = T, source = NONE, concept = NONE, from = K from,
+            wrapped = NONE}]
+      | NONE => []);
+    val of_type =
+      if is_symbol_key key then
+        (case registration thy key of
+          SOME {originals, template, ...} =>
+            maps (fn c => of_constant c ("the original " ^ quote (written (#key template))))
+              originals
+        | NONE => [])
+      else
+        (case Proof_Context.lookup_free ctxt key of
+          SOME _ => []
+        | NONE =>
+            (case #1 (Proof_Context.check_const {proper = true, strict = false} ctxt (key, [])) of
+              Const (c, _) => of_constant c ("the original " ^ quote key)
+            | _ => []));
+    (*every candidate closed over all the copies: one from a copied source takes its own slot;
+      the other slots are vacuous, of the owner's type of their source, apart*)
+    fun over_copies (cand as {term, source, ...}: candidate) =
+      if null copied then cand
+      else
+        let
+          val base = Term.maxidx_of_term term + 1;
+          val own = (case source of SOME i => find_index (fn (j, _, _) => j = i) copied | NONE => ~1);
+          val xs =
+            copied |> map_index (fn (j, (_, _, T)) =>
+              Free ("copy" ^ string_of_int j ^ "__",
+                if j = own then domain_type (fastype_of term) else Logic.incr_tvar (base + j) T));
+          val body = if own >= 0 then Term.betapply (term, nth xs own) else term;
+          val term' = fold_rev Term.lambda xs body;
+        in {term = term', pattern = fastype_of term', source = source, concept = #concept cand,
+              from = #from cand, wrapped = NONE} end;
+    (*The exception of marks plan 4.1, level 6 (6.1 consequence 3), for names: Isabelle's own
+      reading of the name comes before the first source where a mark took effect while the name
+      did not read so; from there on the sources come one rank later.  Marks of the batch and
+      the block's structures took effect nowhere else, so they never move the reading.*)
+    val cut =
+      (case (is_symbol_key key, of_type) of
+        (false, [{term = Const (c, _), ...}]) =>
+          let
+            fun later_constant ({origin = Marked os, ...}: source) =
+                  (case find_first (is_some o #consts) os of
+                    SOME {consts = SOME cs, ...} =>
+                      (case try (#1 o Consts.check_const (Context.Proof ctxt) cs) (key, []) of
+                        SOME (Const (c', _)) => c' <> c
+                      | _ => true)
+                  | _ => false)
+              | later_constant _ = false;
+          in (case find_index later_constant sources of ~1 => NONE | k => SOME k) end
+      | _ => NONE);
+    fun rank ({term, pattern, source, concept, from, wrapped}: candidate) : candidate =
+      {term = term, pattern = pattern, concept = concept, from = from, wrapped = wrapped,
+       source =
+        (case (source, cut) of
+          (SOME i, SOME k) => SOME (if i < k then i else i + 1)
+        | (NONE, SOME k) => SOME k
+        | _ => source)};
+  in (map (rank o over_copies) (of_sources' @ of_type), map #2 copied) end;
+
+
+(* types *)
+
+(*U with its schematic type variables apart from those of T*)
+fun apart T U = Logic.incr_tvar (Term.maxidx_of_typ T + 1) U;
+
+(*T is an instance of U; T is strictly more specific*)
+fun instance thy (T, U) = Sign.typ_instance thy (T, apart T U);
+fun strict_instance thy (T, U) = instance thy (T, U) andalso not (instance thy (U, T));
+
+(*T and U have a common instance, sorts included*)
+fun unifier thy (T, U) =
+  let val U' = apart T U
+  in try (Sign.typ_unify thy (T, U')) (Vartab.empty, Int.max (Term.maxidx_of_typ T, Term.maxidx_of_typ U')) end;
+
+(*the term obj is the term pat at an instance of its types*)
+fun term_instance thy (obj, pat) =
+  let
+    val pat' = Term.map_types (apart (fold_types (fn T => fn U => T --> U) obj propT)) pat;
+    fun mtch (Const (a, T), Const (b, U)) = if a = b then Sign.typ_match thy (U, T) else raise Type.TYPE_MATCH
+      | mtch (Free (a, T), Free (b, U)) = if a = b then Sign.typ_match thy (U, T) else raise Type.TYPE_MATCH
+      | mtch (Var (a, T), Var (b, U)) = if a = b then Sign.typ_match thy (U, T) else raise Type.TYPE_MATCH
+      | mtch (Bound i, Bound j) = if i = j then I else raise Type.TYPE_MATCH
+      | mtch (Abs (_, T, t), Abs (_, U, u)) = Sign.typ_match thy (U, T) #> mtch (t, u)
+      | mtch (t1 $ t2, u1 $ u2) = mtch (t1, u1) #> mtch (t2, u2)
+      | mtch _ = raise Type.TYPE_MATCH;
+  in can (fn () => mtch (obj, pat') Vartab.empty) () end;
+
+(*The order of candidates (R4, E2): an earlier source before a later one; within the entries of
+  one concept of one source, and among what the type has of its own, the more specific
+  pattern first; none between concepts of one source*)
+fun precedes thy (g: candidate) (h: candidate) =
+  (case (#source g, #source h) of
+    (SOME i, SOME j) =>
+      i < j orelse
+        (i = j andalso #concept g = #concept h andalso strict_instance thy (#pattern g, #pattern h))
+  | (SOME _, NONE) => true
+  | (NONE, SOME _) => false
+  | (NONE, NONE) => strict_instance thy (#pattern g, #pattern h));
+
+(*The least general type of which every T is an instance.  A new variable stands for the same
+  list of different parts everywhere; it has the sort concept where all of them are types of
+  concepts.*)
+fun anti_unify thy (fresh: int -> sort -> typ) Ts =
+  let
+    val Ts' = #1 (fold_map (fn T => fn i => (Logic.incr_tvar i T, i + Term.maxidx_of_typ T + 1)) Ts 0);
+    fun is_concept_type T = is_some (Concept_Type.owner_of_type thy T);
+    fun var Us (tab, n) =
+      (case AList.lookup (op =) tab Us of
+        SOME U => (U, (tab, n))
+      | NONE =>
+          let val U = fresh n (if forall is_concept_type Us then [\<^class>\<open>concept\<close>] else [])
+          in (U, ((Us, U) :: tab, n + 1)) end);
+    fun au (Us as Type (a, Vs) :: rest) acc =
+          if forall (fn Type (b, Ws) => b = a andalso length Ws = length Vs | _ => false) rest then
+            fold_map (fn j => au (map (fn Type (_, Ws) => nth Ws j | _ => raise Match) Us))
+              (0 upto length Vs - 1) acc
+            |>> (fn Ws => Type (a, Ws))
+          else var Us acc
+      | au (Us as (T as TFree _) :: rest) acc =
+          if forall (fn U => U = T) rest then (T, acc) else var Us acc
+      | au Us acc = var Us acc;
+  in #1 (au Ts' ([], 0)) end;
+
+fun schematic_fresh n S = TVar (("'c" ^ string_of_int n, 0), S);
+
+(*a type written into a term for inference: its schematic variables are fresh parameters*)
+fun parameters i T = Type_Infer.paramify_vars (Logic.incr_tvar i T);
+
+
+(* placeholders *)
+
+(*An occurrence that has several candidates after stage ~200: Var ((placeholder_name, i), T)
+  in place of the trigger, T the anti-unifier of the candidates.  Only the indexnames in the
+  table are placeholders.*)
+val placeholder_name = "_concept_placeholder";
+
+(*copies: the number of leading copies of structure terms (R6.2): the placeholder is applied to
+  them before its operands, and each candidate is a closed abstraction over them*)
+type placeholder =
+ {key: string, written: string, positions: Term_Position.T list, operands: int,
+  candidates: candidate list, copies: int, copies_written: term list,
+  (*the structure as written, and the typed atom that stands for it in the candidates (NONE: the
+    candidates are closures over it)*)
+  structure_written: (term * term option) option,
+  (*the marks on the written structure, read by type as none of them provides the key (B10): the
+    meaning of each and where it is written*)
+  unprovided: (term * Position.T) list};
+
+structure Placeholders = Proof_Data
+(
+  type T = placeholder Vartab.table;
+  fun init _ = Vartab.empty;
+);
+
+(*a reading that asks only whether the types fit: an occurrence that types do not decide is
+  no error (E1 (d))*)
+structure Type_Fit = Proof_Data
+(
+  type T = bool;
+  fun init _ = false;
+);
+
+fun type_fit_reading ctxt =
+  ctxt |> Type_Fit.put true |> Proof_Context.allow_dummies |> Context_Position.set_visible false;
+
+datatype examined = Decided of int | Refined of typ | Waiting;
+
+(*The candidates whose patterns can still be instances of tau, the type of the occurrence by
+  now, with their places in the list*)
+fun remaining thy (cands: candidate list) tau =
+  map_index I cands |> filter (fn (_, g) => is_some (unifier thy (tau, #pattern g)));
+
+(*g matches T: T is an instance of its pattern, the variables of T taken as fixed*)
+fun matches thy T (g: candidate) =
+  can (Sign.typ_match thy (apart T (#pattern g), T)) Vartab.empty;
+
+(*E2: the occurrence is decided as g where every completion of its type that has a reading
+  reads it as g*)
+fun examine thy (cands: candidate list) tau =
+  let
+    val rest = remaining thy cands tau;
+    fun same_or_instance (h: candidate) (g: candidate) = term_instance thy (#term h, #term g);
+    fun cannot_win g (h: candidate) =
+      (case unifier thy (tau, #pattern h) of
+        SOME (env, _) =>
+          let val sigma = Envir.norm_type env tau in
+            exists (fn (_, k) =>
+              precedes thy k h andalso same_or_instance k g andalso matches thy sigma k) rest
+          end
+      | NONE => true);
+    fun decides (i, g) =
+      let val others = filter (fn (j, _) => j <> i) rest in
+        forall (fn (_, h) => same_or_instance h g) others orelse
+        (matches thy tau g andalso
+          forall (fn (_, h) => precedes thy g h orelse same_or_instance h g orelse cannot_win g h)
+            others)
+      end;
+  in
+    (case find_first decides rest of
+      SOME (i, _) => Decided i
+    | NONE =>
+        if null rest then Waiting
+        else
+          let val au = anti_unify thy schematic_fresh (map (#pattern o #2) rest)
+          in if instance thy (tau, au) then Waiting else Refined au end)
+  end;
+
+
+(* positions *)
+
+(*the positions that a position constraint stands for, in the order of the text*)
+fun positions_of ctxt (Type ("fun", [U, _])) =
+      Syntax_Phases.check_positions ctxt U
+      |> filter (Position.is_reported o #pos)
+      |> sort (int_ord o apply2 (the_default 0 o Position.offset_of o #pos))
+  | positions_of _ _ = [];
+
+fun here (ps: Term_Position.T list) =
+  (case ps of {pos, ...} :: _ => Position.here pos | [] => "");
+
+
+(* printing in messages *)
+
+(*a type on one line, with schematic variables renamed; the sort of one is shown where it is
+  not the default, at its first occurrence*)
+fun string_of_type ctxt {sorts} T =
+  let
+    val default = Sign.defaultS (Proof_Context.theory_of ctxt);
+    fun strip (TFree (a, _)) seen = (TFree (a, dummyS), seen)
+      | strip (TVar (xi, S)) seen =
+          if not sorts orelse member (op =) seen xi orelse S = default orelse null S
+          then (TVar (xi, dummyS), seen) else (TVar (xi, S), xi :: seen)
+      | strip (Type (a, Ts)) seen = fold_map strip Ts seen |>> (fn Ts' => Type (a, Ts'));
+    val T' = #1 (strip (canonical_tvars T) []);
+  in Pretty.unformatted_string_of (Syntax.pretty_typ (Config.put show_sorts true ctxt) T') end;
+
+(*folding operations back into notation, when printing (6.8 P2): off for the candidates of a
+  message, which types tell apart*)
+val folding = Config.declare_bool ("concept_notation_folding", \<^here>) (K true);
+
+fun candidate_lines ctxt0 (copies: term list) (cands: candidate list) =
+  let
+    val ctxt = Config.put folding false ctxt0;
+    (*a candidate closed over copies: applied to them, of the type of its operands*)
+    fun row {term, pattern, from, ...} =
+      (line_of_term ctxt (Envir.beta_norm (Term.betapplys (term, copies))),
+       string_of_type ctxt {sorts = true} (funpow (length copies) range_type pattern), from ());
+    val rows =
+      cands
+      |> map row
+      |> distinct (fn ((t1, _, _), (t2, _, _)) => t1 = t2);
+    val w1 = fold (Integer.max o width o #1) rows 0;
+    val w2 = fold (Integer.max o width o #2) rows 0;
+  in
+    "Candidates:" :: map (fn (t, T, from) =>
+      "  " ^ pad w1 t ^ "  : " ^ (if from = "" then T else pad w2 T ^ "    (" ^ from ^ ")")) rows
+  end;
+
+
+(* the final check: what an occurrence that no type decided is reported as *)
+
+(*a candidate's term at the type tau, an instance of its pattern*)
+fun at_type thy ({term, pattern, ...}: candidate) tau =
+  let
+    val k = Term.maxidx_of_typ tau + 1;
+    val env = Sign.typ_match thy (Logic.incr_tvar k pattern, tau) Vartab.empty;
+  in Envir.subst_term_types env (Term.map_types (Logic.incr_tvar k) term) end;
+
+(*typed_copies: the placeholder's copies in the inferred term*)
+fun final_message ctxt
+    ({key, written, positions, operands, candidates, copies, copies_written, structure_written,
+      unprovided}: placeholder) tau
+    typed_copies =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val symbol = is_symbol_key key;
+    val str = string_of_type ctxt {sorts = false};
+    (*the copies that candidate lines apply their candidates to: as inferred where closed, else
+      as written*)
+    val copies_for_lines =
+      if copies = 0 orelse is_some structure_written then []
+      else
+        (case typed_copies of
+          SOME cs => if length cs = copies andalso not (exists Term.is_open cs) then cs else copies_written
+        | NONE => copies_written);
+    val operand_type = funpow copies range_type tau;
+    val rest = map #2 (remaining thy candidates tau);
+    val matching = filter (matches thy tau) rest;
+    val unordered_pair =
+      exists (fn g => exists (fn h =>
+        not (term_instance thy (#term g, #term h)) andalso not (term_instance thy (#term h, #term g))
+          andalso not (precedes thy g h) andalso not (precedes thy h g)) matching) matching;
+    val here = here positions;
+    val what = if symbol then "Ambiguous notation " else "Ambiguous name ";
+    (*the key is excluded in the candidate lines: Isabelle's own reading of the name prints
+      with a longer name (6.8 P2; 10.1)*)
+    val lines_ctxt = if symbol then ctxt else Proof_Context.exclude_consts (Symset.make [key]) ctxt;
+    (*the type of the written structure, the first copy*)
+    val structure_type = (case binder_types tau of T :: _ => if copies > 0 then SOME T else NONE | [] => NONE);
+    fun aligned rows =
+      let
+        val w1 = fold (Integer.max o width o #1) rows 0;
+        val w2 = fold (Integer.max o width o #2) rows 0;
+      in
+        map (fn (a, b, c) => "  " ^ pad w1 a ^ "  : " ^ (if c = "" then b else pad w2 b ^ "    " ^ c)) rows
+      end;
+  in
+    if (case structure_written of SOME (_, NONE) => true | _ => false) andalso
+      (case structure_type of SOME (Type _) => false | SOME _ => true | NONE => false)
+    then
+      (*R2.3: the type of the structure was not found*)
+      let
+        val s = #1 (the structure_written);
+        val stock = Config.put folding false ctxt;
+        (*a candidate holds for any type arguments: its type variables print as 'a, as in the
+          approved text*)
+        fun str_free T =
+          string_of_type ctxt {sorts = false}
+            (Term.map_atyps (fn TVar ((a, _), S) => TFree (a, S) | U => U) (canonical_tvars T));
+        val rows =
+          rest |> map (fn {term, pattern, ...} =>
+            let val pattern' = canonical_tvars pattern in
+              (line_of_term stock (Envir.beta_norm (term $ s)),
+               str_free (range_type pattern'),
+               "(if " ^ line_of_term ctxt s ^ " :: " ^ str_free (domain_type pattern') ^ ")")
+            end)
+          |> distinct (op = o apply2 #1);
+      in
+        cat_lines
+          ((what ^ quote written ^ here ^ ": the type of " ^ quote (Syntax.string_of_term ctxt s) ^
+            " is not determined") :: "Candidates:" :: aligned rows @
+           ["Please annotate " ^ quote (Syntax.string_of_term ctxt s) ^ " with its type"])
+      end
+    else if is_some structure_written andalso unordered_pair andalso
+      not (forall (fn g => #concept g = #concept (hd matching)) matching)
+    then
+      (*R2.2, 6.3.9: two meanings by type, printed by zone D's printing*)
+      let
+        val (s, atom) = the structure_written;
+        (*the candidate applied to the structure, typed, for D's printing: with an atom the
+          candidate already holds the structure; a closure takes the inferred copy*)
+        fun applied (g: candidate) =
+          (case (atom, typed_copies) of
+            (SOME _, _) => #term g
+          | (NONE, SOME [c]) =>
+              (case try (at_type thy g) tau of
+                SOME t =>
+                  if Term.is_open c then Envir.beta_norm (#term g $ s)
+                  else Envir.beta_norm (t $ Type.strip_constraints c)
+              | NONE => Envir.beta_norm (#term g $ s))
+          | (NONE, _) => Envir.beta_norm (#term g $ s));
+        val rows =
+          matching |> map (fn g =>
+            let val u = applied g
+            in (line_of_term ctxt u, string_of_type ctxt {sorts = false} (fastype_of u), "") end)
+          |> distinct (op = o apply2 #1);
+        (*B10: the marks on the structure that do not provide the key; no hint, as there is more
+          than one way out*)
+        val header =
+          if null unprovided then what ^ quote written ^ here
+          else
+            what ^ quote written ^ here ^ ": " ^
+            Concept_Type.commas_and
+              (map (fn (m, pos) => quote (line_of_term ctxt m) ^ Position.here pos) unprovided) ^
+            (if length unprovided = 1 then " does not provide " else " do not provide ") ^
+            quote (if symbol then written_with NONE (#key (#template (the (registration thy key)))) else key);
+      in
+        cat_lines
+          (header :: "Candidates:" :: aligned rows @
+           (if null unprovided then ["Please write one of the above terms"] else []))
+      end
+    else if null rest then
+      cat_lines
+        (((if symbol then "Notation " ^ quote written else "The name " ^ quote key) ^ here ^
+          " cannot be resolved: no candidate fits its type " ^ quote (str operand_type)) ::
+         candidate_lines lines_ctxt copies_for_lines candidates @
+         (if symbol then [] else ["If " ^ quote key ^ " is meant as a variable, please fix it first"]))
+    else if unordered_pair then
+      cat_lines
+        (("Ambiguous notation " ^ quote written ^ here ^ ": several notations " ^ quote written ^
+          " match the type " ^ quote (str operand_type) ^ " of this occurrence, and none of them is more specific") ::
+         candidate_lines lines_ctxt copies_for_lines matching @
+         ["Please write the intended term directly instead of the notation"])
+    else
+      (*B7: the type is not determined; the candidates say why*)
+      let
+        val argTs = take operands (drop copies (binder_types tau));
+        (*the operands share one type that is not determined*)
+        val shared =
+          operands > 0 andalso forall (fn T => T = hd argTs) argTs andalso
+          exists_subtype is_TVar (hd argTs);
+        val hint =
+          if not symbol then "Please annotate " ^ quote key ^ " with its type"
+          else if operands = 0 then "Please annotate it with its type"
+          else if shared andalso operands = 1 then "Please annotate the operand with its type"
+          else if shared then "Please annotate an operand with its type"
+          else "Please annotate its operands";
+      in cat_lines ((what ^ quote written ^ here) :: candidate_lines lines_ctxt copies_for_lines rest @ [hint]) end
+  end;
+
+
+
+(** declarations: one symbol or short name, one meaning on one type (6.16) **)
+
+fun the_key thy key_name = #key (#template (the (registration thy key_name)));
+
+fun written_key thy key = if is_symbol_key key then written (the_key thy key) else key;
+
+
+(*the concepts above a concept on its major chain, nearest first*)
+fun ancestors thy name =
+  (case #parent (Concept_Type.the_info thy name) of
+    SOME (_, p) => p :: ancestors thy p
+  | NONE => []);
+
+
+(*two types overlap: they unify, their variables renamed apart*)
+fun overlap thy (T, U) = is_some (unifier thy (Logic.varifyT_global T, Logic.varifyT_global U));
+
+(*A binding that a command writes for the concept c: refused where it would give a key a second
+  meaning on c's type.  Not refused: c binds again what it bound itself (the newer one
+  supersedes); a concept that owns its type binds again what comes from a type above.*)
+fun check_binding thy {concept = c, key, term} =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val symbol = is_symbol_key key;
+    val name_of = Long_Name.base_name;
+    fun bound_to t =
+      (case head_of t of
+        Const (d, _) => Proof_Context.extern_const ctxt d
+      | t' => Syntax.string_of_term ctxt t');
+    fun refuse (t, d) second =
+      error (cat_lines
+        [(if symbol then "The notation " ^ quote (written_key thy key) else "The name " ^ quote key) ^
+          " is already bound to " ^ quote (bound_to t) ^ " in concept " ^ quote (name_of d),
+         second,
+         if symbol then "Please use a different symbol" else "Please use a different name"]);
+    val term = normal_entry thy c term;
+    val P = fastype_of term;
+    val owner = owner_of thy c;
+    val S = structure_of thy c;
+    fun differs t = not (Term.aconv_untyped (t, term));
+
+    (*what a concept that shares its type has already*)
+    val _ =
+      if c = owner then ()
+      else
+        table thy c
+        |> filter (fn e => #key e = key andalso #concept e <> c andalso differs (#term e))
+        |> filter (fn e => not symbol orelse instance thy (P, #pattern e))
+        |> (fn [] => ()
+             | e :: _ =>
+                refuse (#term e, #concept e)
+                  ("Concept " ^ quote (name_of c) ^ " inherits this " ^
+                    (if symbol then "notation and cannot bind it to another term" ^
+                      (if strict_instance thy (P, #pattern e)
+                       then ", not even at the type " ^ quote (string_of_type ctxt {sorts = false} P)
+                       else "")
+                     else "name and cannot define it again")));
+
+    (*what another concept on the same type has declared itself*)
+    val _ =
+      Symtab.keys (Own_Entries.get thy)
+      |> filter (fn d => d <> c andalso owner_of thy d = owner andalso not (member (op =) (ancestors thy c) d))
+      |> List.app (fn d =>
+          let
+            val S' = structure_of thy d;
+            val entries = own_entries thy d;
+          in
+            (case
+              entries |> filter (alive entries) |> find_first (fn e =>
+                #key e = key andalso overlap thy (fastype_of S, fastype_of S') andalso
+                (not symbol orelse is_some (unifier thy (P, fastype_of (#term e)))) andalso
+                differs (Term.subst_free [(S', S)] (#term e)))
+            of
+              NONE => ()
+            | SOME e =>
+                if member (op =) (ancestors thy d) c then
+                  refuse (#term e, d)
+                    ("Concept " ^ quote (name_of d) ^ " inherits from " ^ quote (name_of c) ^
+                      " and would then have two meanings for it")
+                else
+                  refuse (#term e, d)
+                    ("Concept " ^ quote (name_of c) ^ " has the same type " ^
+                      quote (string_of_type ctxt {sorts = false} (fastype_of S)) ^
+                      " and cannot bind it to another term"))
+          end);
+  in () end;
+
+
+
+(*what an occurrence is read as, applied to its arguments: the position constraint stays around
+  it; an entry that is an abstraction over operands is applied at once*)
+fun place wrap t args =
+  (case Envir.eta_contract t of
+    t' as Abs _ => wrap (Term.betapplys (t', args))
+  | t' => Term.list_comb (wrap t', args));
+
+(* structure terms as propositions (6.11) *)
+
+(*the concept that the constant of an instance, or of a view, gives its value*)
+fun concept_of_constant thy c =
+  (case Concept_Type.get_instance thy c of
+    SOME {concept = (_, name), ...} => SOME name
+  | NONE =>
+      (case Concept_Type.view_concept thy c of
+        SOME d =>
+          #views (Concept_Type.the_info thy d)
+          |> find_first (fn {name, ...} => name = c)
+          |> Option.map (#2 o #parent)
+      | NONE => NONE));
+
+(*A candidate at the whole e of Trueprop e, with m arguments: where it gives an instance or a
+  view applied to all its arguments, it reads as the concept C of that structure, C (t as)
+  (6.11 step 2); it keeps what it was, to be placed as without this step and wrapped in C.*)
+fun prop_candidate thy n m (cand as {term, pattern, source, concept, from, ...}: candidate) =
+  let
+    val copyTs = take n (binder_types pattern);
+    val argTs = take m (drop n (binder_types pattern));
+    val ys = map_index (fn (i, T) => Free ("y" ^ string_of_int i ^ "__", T)) copyTs;
+    val xs = map_index (fn (i, T) => Free ("x" ^ string_of_int i ^ "__", T)) argTs;
+    val u = Envir.beta_norm (Term.list_comb (term, ys @ xs));
+  in
+    (case strip_comb u of
+      (Const (c, _), us) =>
+        (case concept_of_constant thy c of
+          SOME C =>
+            if length argTs = m andalso length us = length (binder_types (Sign.the_const_type thy c))
+            then
+              let val t' = fold_rev Term.lambda (ys @ xs) (Const (C, fastype_of u --> HOLogic.boolT) $ u)
+              in
+                {term = t', pattern = fastype_of t', source = source, concept = concept, from = from,
+                 wrapped = SOME (term, C)}
+              end
+            else cand
+        | NONE => cand)
+    | _ => cand)
+  end;
+
+(*what an occurrence reads as once a candidate is chosen, its type variables new parameters of
+  index i*)
+fun emit wrap ({term, wrapped, ...}: candidate) i copies args =
+  (case wrapped of
+    NONE => place wrap (Term.betapplys (Term.map_types (parameters i) term, copies)) args
+  | SOME (original, C) =>
+      Const (C, dummyT) $ place wrap (Term.betapplys (Term.map_types (parameters i) original, copies)) args);
+
+
+
+(** reading: the term check at stage ~200 **)
+
+(*the entity of the constant at the head of what an occurrence is read as, on each of its
+  positions; for Isabelle's own reading of a name, what Isabelle reports there*)
+fun report_reading ctxt (ps: Term_Position.T list) key ({term, concept, ...}: candidate) =
+  if null ps then ()
+  else if is_none concept andalso not (is_symbol_key key) then
+    Context_Position.reports ctxt
+      (#2 (Proof_Context.check_const {proper = true, strict = false} ctxt (key, map #pos ps)))
+  else
+    (case head_of (Term.strip_abs_body term) of
+      Const (c, _) =>
+        let
+          val reports = Unsynchronized.ref ([]: Position.report_text list);
+          val _ = Term_Position.store_reports reports ps (Syntax_Phases.markup_const ctxt) c;
+        in Context_Position.reports_text ctxt (! reports) end
+    | _ => ());
+
+
+(* errors *)
+
+fun no_candidate ctxt ps key =
+  if is_symbol_key key then
+    let val k = the_key (Proof_Context.theory_of ctxt) key in
+      error ("Notation " ^ quote (written k) ^ here ps ^
+        " cannot be resolved: no structure here provides it\nPlease write " ^
+        quote (written_with (SOME "the structure") k) ^ " to say which structure is meant")
+    end
+  else
+    error ("The name " ^ quote key ^ here ps ^
+      " cannot be resolved: no structure here provides it\nPlease write " ^
+      quote (key ^ "\<^bsub>the structure\<^esub>") ^
+      " to say which structure is meant; or if " ^ quote key ^
+      " is meant as a variable, please fix it first");
+
+
+(* written structures: k\<^bsub>r\<^esub> (6.4 first step (c), 6.3.9, R1, R2) *)
+
+
+
+
+
+(*a pre-term as the user wrote it, for messages: without types, and without the constraints
+  that say nothing but positions, as those of a variable and of a binder*)
+fun as_written (Const ("_type_constraint_", Type ("fun", [T, _])) $ u) =
+      let
+        fun positions_only (Type ("fun", [U, V])) = positions_only U andalso positions_only V
+          | positions_only U = U = dummyT orelse Type_Infer.is_paramT U;
+      in
+        if positions_only T then as_written u
+        else Const ("_type_constraint_", dummyT) $ as_written u
+      end
+  | as_written (t $ u) = as_written t $ as_written u
+  | as_written (Abs (x, _, b)) = Abs (x, dummyT, as_written b)
+  | as_written (Const (c, _)) = Const (c, dummyT)
+  | as_written (Free (x, _)) = Free (x, dummyT)
+  | as_written (Var (xi, _)) = Var (xi, dummyT)
+  | as_written t = t;
+
+fun explicit_written thy key r =
+  let val s = Syntax.string_of_term_global thy (as_written r) in
+    if is_symbol_key key then written_with (SOME s) (the_key thy key) else key ^ "\<^bsub>" ^ s ^ "\<^esub>"
+  end;
+
+fun cannot_resolve thy ps key r reason =
+  error ((if is_symbol_key key then "Notation " else "The name ") ^
+    quote (explicit_written thy key r) ^ here ps ^ " cannot be resolved: " ^ reason);
+
+(* marks of implicit structures (marks plan 3, 7.1, 7.2) *)
+
+(*the concept that a written type names: the type name of a concept, also the abbreviation that
+  is the type of a refinement; else the owner of the type after Isabelle's abbreviations
+  (marks plan 3.1).  A parsed type has the sorts of written text, which are reset first.*)
+fun concept_of_written_type ctxt (T as Type (c, _)) =
+      if is_some (Concept_Type.get_info (Proof_Context.theory_of ctxt) c) then SOME c
+      else
+        Concept_View_Step.owner ctxt
+          (Term.map_atyps (fn TFree (a, _) => TFree (a, []) | TVar (xi, _) => TVar (xi, []) | U => U) T)
+  | concept_of_written_type _ _ = NONE;
+
+datatype mark_kind = Mark | Bracket | Annotation;
+
+fun mark_kind c =
+  if c = Proof_Context.implicit_structureN then SOME Mark
+  else if c = Proof_Context.implicit_structure_scopeN then SOME Bracket
+  else if c = Proof_Context.implicit_structure_annotationN then SOME Annotation
+  else NONE;
+
+(*a mark constant applied to its arguments: its kind, the positions on its head, the head as it
+  stands, and the arguments*)
+type mark_node = {kind: mark_kind, positions: Term_Position.T list, head: term, args: term list};
+
+fun dest_mark ctxt t : mark_node option =
+  let
+    fun head (Const ("_type_constraint_", T) $ u) =
+          Option.map (apsnd (append (positions_of ctxt T))) (head u)
+      | head (Const (c, _)) = Option.map (rpair []) (mark_kind c)
+      | head _ = NONE;
+    fun dest u args =
+      (case head u of
+        SOME (kind, ps) => SOME {kind = kind, positions = ps, head = u, args = args}
+      | NONE => (case u of f $ a => dest f (a :: args) | _ => NONE));
+  in dest t [] end;
+
+(*a concept fact C K: the concept and K*)
+fun concept_fact thy a =
+  (case strip_position a of
+    h $ K =>
+      (case strip_position h of
+        Const (c, _) => if is_some (Concept_Type.get_info thy c) then SOME (c, K) else NONE
+      | _ => NONE)
+  | _ => NONE);
+
+fun written_text ctxt t = Syntax.string_of_term ctxt (as_written t);
+
+(*a structure written with its type, "K" :: "T": the concept of T*)
+fun structure_concept ctxt ps a =
+  (case strip_position a of
+    Const ("_type_constraint_", Type ("fun", [T, _])) $ K =>
+      (case concept_of_written_type ctxt T of
+        SOME c => c
+      | NONE =>
+          error ("The structure " ^ quote (written_text ctxt K) ^ here ps ^
+            " must have a concept type, but its type is " ^ quote (Syntax.string_of_typ ctxt T)))
+  | K => error ("The structure " ^ quote (written_text ctxt K) ^ here ps ^ " must be annotated with a concept type"));
+
+(*a marked term C K, and the term t of t \<lbrakk>structure: C K\<rbrakk>: the concept fact, else the error*)
+fun marked_fact ctxt ps a =
+  (case concept_fact (Proof_Context.theory_of ctxt) a of
+    SOME fact => fact
+  | NONE => error ("The marked term " ^ quote (written_text ctxt a) ^ here ps ^ " must be a concept fact"));
+
+fun annotation_fact ctxt ps a =
+  (case concept_fact (Proof_Context.theory_of ctxt) a of
+    SOME fact => fact
+  | NONE =>
+      error ("The term " ^ quote (written_text ctxt a) ^ " written in " ^
+        quote "\<lbrakk>structure: \<dots>\<rbrakk>" ^ here ps ^ " must be a concept fact"));
+
+fun without_type a =
+  (case strip_position a of Const ("_type_constraint_", _) $ K => K | K => K);
+
+fun mark_arity Mark = 1
+  | mark_arity _ = 2;
+
+(*a mark constant applied to exactly its own arguments*)
+fun exact_mark ctxt t =
+  (case dest_mark ctxt t of
+    SOME (m as {kind, args, ...}) => if length args = mark_arity kind then SOME m else NONE
+  | NONE => NONE);
+
+val has_mark = Term.exists_Const (fn (c, _) => is_some (mark_kind c));
+
+
+(* places in a batch (ruling 5.3) *)
+
+(*A place in a term of the batch.  path: by the binary structure of the term, 0 for the function
+  and for a body, 1 for the argument; term i of the batch is [i].  depth: the number of binders
+  above it, the abstraction of a trigger not counted.  binders: innermost first, each with its
+  run.  runs: the runs entered, by the paths of their binders.  A run is a binder with the
+  binders directly nested in it (marks plan 4.1): the body of each is the next one, under
+  position constraints or as the only argument of a constant.  run_depth is the depth inside the
+  whole run.*)
+type binder = {name: string, run: int list, run_depth: int};
+type place =
+ {path: int list, depth: int, binders: binder list, runs: (int list * (int list * int)) list};
+
+fun term_place i : place = {path = [i], depth = 0, binders = [], runs = []};
+
+fun map_path f ({path, depth, binders, runs}: place) : place =
+  {path = f path, depth = depth, binders = binders, runs = runs};
+
+val fun_place = map_path (fn p => p @ [0]);
+val arg_place = map_path (fn p => p @ [1]);
+
+(*argument k, from 1, of a head applied to n arguments*)
+fun comb_place place n k = arg_place (funpow (n - k) fun_place place);
+
+(*the written structure of the trigger at the place*)
+val payload_place = map_path (fn p => p @ [1, 0]);
+
+fun is_position_constraint (Const ("_type_constraint_", Type ("fun", [T, _]))) = Type_Infer.is_paramT T
+  | is_position_constraint _ = false;
+
+(*the paths of the binders of the run that starts at the abstraction at the path p*)
+fun run_paths p (Abs (_, _, b)) =
+      let
+        fun next q (c $ u) =
+              if is_position_constraint c then next (q @ [1]) u
+              else
+                (case (strip_position c, strip_position u) of
+                  (Const (h, _), Abs _) =>
+                    if h = trigger_head orelse is_some (mark_kind h) then [] else next (q @ [1]) u
+                | _ => [])
+          | next q (t as Abs _) = run_paths q t
+          | next _ _ = [];
+      in p :: next (p @ [0]) b end
+  | run_paths _ _ = [];
+
+(*the place of the body of the abstraction t at the place*)
+fun body_place ({path, depth, binders, runs}: place) (t as Abs (x, _, _)) : place =
+      let
+        val (run, runs') =
+          (case AList.lookup (op =) runs path of
+            SOME run => (run, runs)
+          | NONE =>
+              let
+                val paths = run_paths path t;
+                val run = (path, depth + length paths);
+              in (run, map (rpair run) paths @ runs) end);
+      in
+        {path = path @ [0], depth = depth + 1,
+         binders = {name = x, run = #1 run, run_depth = #2 run} :: binders, runs = runs'}
+      end
+  | body_place _ t = raise TERM ("body_place", [t]);
+
+(*the loose bound variables of a term at the place as variables named after their binders, for
+  messages*)
+fun named_bounds ({binders, ...}: place) t =
+  Term.subst_bounds (map (fn {name, ...} => Free (name, dummyT)) binders, t);
+
+
+(* the sources at a place (ruling 5.1) *)
+
+(*A mark of the batch with its scope: the root of the subterm that it governs, and the depth
+  there, from which the loose bound variables of its structure count; none for the whole
+  statement.*)
+type scope = {root: int list, depth: int};
+type batch_mark = {source: source, scope: scope option};
+
+(*block: the marks of the current proof block (level 2 of marks plan 4.1); brackets: the
+  command's brackets that no binder binds; marks: those of the batch, in writing order; outer:
+  the marks of the outer statements and blocks (level 4); structures: those of the block
+  (level 5)*)
+type env =
+ {block: source list, brackets: source list, marks: batch_mark list, outer: source list,
+  structures: source list};
+
+fun add_batch_mark mark ({block, brackets, marks, outer, structures}: env) : env =
+  {block = block, brackets = brackets, marks = marks @ [mark], outer = outer,
+   structures = structures};
+
+fun add_bracket source ({block, brackets, marks, outer, structures}: env) : env =
+  {block = block, brackets = brackets @ [source], marks = marks, outer = outer,
+   structures = structures};
+
+fun map_structure f ({structure_term, concepts, origin}: source) : source =
+  {structure_term = (case structure_term of Typed t => Typed (f t) | Copied t => Copied (f t)),
+   concepts = concepts, origin = origin};
+
+(*marks plan 4.1, levels 1 to 5: the marks of the batch whose scopes hold the place, the inner
+  scope first, those of one scope in writing order; the marks of the proof block; the brackets;
+  the marks of the batch for the whole statement; the outer marks; the structures of the block*)
+fun sources_at thy ({block, brackets, marks, outer, structures}: env) ({path, depth, ...}: place) =
+  let
+    val level1 =
+      marks
+      |> map_filter (fn {source, scope = SOME {root, depth = d}} =>
+          if is_prefix (op =) root path
+          then SOME (length root, map_structure (Term.incr_boundvars (depth - d)) source)
+          else NONE
+        | _ => NONE)
+      |> sort (rev_order o int_ord o apply2 #1)
+      |> map #2;
+    val statement = marks |> map_filter (fn {source, scope = NONE} => SOME source | _ => NONE);
+  in
+    merge_sources thy
+      (level1 @ in_level_order {block = block, outer = outer, structures = structures} (brackets @ statement))
+  end;
+
+(*the source of a mark of the concept c on a structure whose type is known before inference*)
+fun typed_mark_source c atom pos : source =
+  {structure_term = Typed atom, concepts = [c],
+   origin = Marked [{meaning = Const (c, fastype_of atom --> HOLogic.boolT) $ atom, pos = pos,
+     consts = NONE}]};
+
+(*the source of a mark of the concept c on the read structure K, at the place of the mark:
+  typed where the type of K is known before inference (R6.1), else copied (R6.2); written: the
+  structure as written*)
+fun mark_source ctxt place c K written ps : source =
+  let val pos = (case ps of {pos, ...} :: _ => pos | [] => Position.none) in
+    (case known_structure ctxt K of
+      SOME (atom, _) => typed_mark_source c atom pos
+    | NONE =>
+        {structure_term = Copied K, concepts = [c],
+         origin = Marked [{meaning = named_bounds place (as_written (Const (c, dummyT) $ written)),
+           pos = pos, consts = NONE}]})
+  end;
+
+(*the structure term of a mark being read (R3): the mark's meaning and position, for messages;
+  the concepts and the written structures of the marks read after it whose written structures
+  are closed*)
+type inside = {meaning: term, pos: Position.T, later: (string * term) list};
+
+fun provides thy c key = exists (fn {key = k, ...}: entry => k = key) (table thy c);
+
+(*R3: a key in the structure term of a mark that only a mark read after it provides*)
+fun resolved_later_error ctxt ps key ({meaning, pos, ...}: inside) K =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val inside_text =
+      " cannot be resolved inside " ^ quote (line_of_term ctxt meaning) ^ Position.here pos ^
+      "\nPlease write its structure: " ^ quote (explicit_written thy key K);
+  in
+    if is_symbol_key key then error ("Notation " ^ quote (written (the_key thy key)) ^ here ps ^ inside_text)
+    else
+      error ("The name " ^ quote key ^ here ps ^ inside_text ^ "; or if " ^ quote key ^
+        " is meant as a variable, please fix it first")
+  end;
+
+(*the command whose text is being read: its keyword*)
+fun command_name () =
+  Option.map Long_Name.base_name (Position.label_of (Position.thread_data ()));
+
+(*A mark for the whole statement, the read structure K' of the written K (marks plan 3.5): refused
+  where the reading refuses such marks; in "context ... begin", every variable of its structure
+  must be fixed, as it otherwise is not one variable of the block; so in the bracket of "notepad",
+  which reads no term and checks it only where its proof begins (marks plan 3.3).  Without a
+  command, nothing is refused.*)
+fun check_statement_mark ctxt ps K K' =
+  let
+    val structure_text = "The structure " ^ quote (written_text ctxt K) ^ here ps;
+    val _ =
+      (case (Proof_Context.marks_refused ctxt, command_name ()) of
+        (true, SOME name) => error (structure_text ^ " is marked in " ^ quote name ^ ", which is not allowed")
+      | _ => ());
+    val unfixed =
+      if member (op =) [SOME "context", SOME "notepad"] (command_name ())
+      then rev (Term.add_free_names K' []) |> filter_out (Variable.is_fixed ctxt)
+      else [];
+  in
+    if null unfixed then ()
+    else if (case strip_position K of Free _ => true | _ => false) then
+      error (structure_text ^ " is an unfixed variable, which is not allowed")
+    else
+      error (structure_text ^ " contains " ^
+        (if length unfixed = 1 then "an unfixed variable " else "unfixed variables ") ^
+        Concept_Type.commas_and (map quote unfixed) ^ ", which is not allowed")
+  end;
+
+(*a mark t, saying the concept fact a, written in the structure term of another mark*)
+fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
+  error ("The mark " ^ quote (written_text ctxt t) ^ here ps ^ " cannot be written inside " ^
+    quote (line_of_term ctxt meaning) ^ Position.here pos ^
+    "\nPlease write it before that mark, or annotate the term it is meant for with " ^
+    quote ("\<lbrakk>structure: " ^ written_text ctxt a ^ "\<rbrakk>"));
+
+
+(* the check *)
+
+val has_trigger = Term.exists_Const (fn (c, _) => c = trigger_head);
+
+(*an index above every index of the batch, of variables and of inference parameters*)
+fun next_index ts =
+  Int.max (fold (Integer.max o Term.maxidx_of_term) ts ~1, Type_Infer.param_maxidx_of ts) + 1;
+
+(*Reading a text, the term at a place (pass 2 of the ruling, 5.4): each trigger becomes what it is
+  read as, or a placeholder where several candidates differ, by the sources at its place in env.
+  The marks of the batch are read already: a mark of the whole statement is left as it is, a
+  mark whose scope a binder limits gives its concept fact, the terms of annotations and brackets
+  are read.  inside: the structure term of a mark being read (pass 1); there an annotation is
+  read on the spot, and another mark is an error.  next: the next free index; table: the
+  placeholders.*)
+fun read_text ctxt (env: env) (inside: inside option) next table =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+
+    (*TEMPORARY, until written structures are read: a trigger that stayed in the term would
+      pass type inference, so this is an error*)
+    fun not_yet ps what = error ("Concept_Notation: not implemented yet: " ^ what ^ here ps);
+
+    fun fresh () = let val i = ! next in next := i + 1; i end;
+    (*an index for the type variables of a candidate made inference parameters: above all of them*)
+    fun fresh_for ({term, ...}: candidate) =
+      let val i = ! next in next := i + Term.maxidx_of_term term + 2; i end;
+
+    (*R3: in the structure term of a mark, a key that a mark read after it provides*)
+    fun no_candidate_at ps key =
+      (case inside of
+        SOME (ins as {later, ...}) =>
+          (case find_first (fn (c, _) => provides thy c key) later of
+            SOME (_, K) => resolved_later_error ctxt ps key ins K
+          | NONE => no_candidate ctxt ps key)
+      | NONE => no_candidate ctxt ps key);
+
+    (*structure_written: as written, its bound variables named*)
+    fun new_placeholder at wrap ps key written structure_written unprovided copies args
+        (cands: candidate list) =
+      let
+        val i = fresh ();
+        val T =
+          anti_unify thy (fn n => fn S => Type_Infer.param i ("'c" ^ string_of_int n, S))
+            (map #pattern cands);
+        val ph =
+         {key = key, written = written, positions = ps, operands = length args, candidates = cands,
+          copies = length copies, copies_written = map (as_written o named_bounds at) copies,
+          structure_written = structure_written, unprovided = unprovided};
+        val _ = Unsynchronized.change table (Vartab.update_new ((placeholder_name, i), ph));
+      in Term.list_comb (wrap (Term.list_comb (Var ((placeholder_name, i), T), copies)), args) end;
+
+    (*the occurrence at the place; payload: the place of its written structure*)
+    fun occurrence at payload whole constraint key body args =
+      let
+        val sources = sources_at thy env at;
+        val wrap = (case constraint of SOME c => (fn t => c $ t) | NONE => I);
+        val ps = (case constraint of SOME (Const (_, T)) => positions_of ctxt T | _ => []);
+        fun for_prop n cands = if whole then map (prop_candidate thy n (length args)) cands else cands;
+      in
+        (case body of
+          Bound 0 =>
+            let val (cands0, copies) = candidates ctxt sources key in
+              (case for_prop (length copies) cands0 of
+                [] => no_candidate_at ps key
+              | cands as cand :: _ =>
+                  if forall (fn cand' => #term cand' aconv #term cand) cands then
+                    (report_reading ctxt ps key cand; emit wrap cand (fresh_for cand) copies args)
+                  else new_placeholder at wrap ps key (written_key thy key) NONE [] copies args cands)
+            end
+        | _ => explicit at sources wrap ps key (walk payload (Term.incr_boundvars ~1 body)) args)
+      end
+
+    (*k\<^bsub>r\<^esub>: 1. r is C K: C's entries on K; 2. r is the structure of sources in scope: their
+      entries; 4. otherwise by the type of r (6.3.9).  The structure as the user wrote it goes into
+      an occurrence decided here; typed atoms stand for it in the candidates of a placeholder.*)
+    and explicit at sources wrap ps key r args =
+      let
+        val written = explicit_written thy key (named_bounds at r);
+        val as_written_here = as_written o named_bounds at;
+        val new_placeholder = new_placeholder at;
+        fun typed_candidate (term, c) =
+          {term = term, pattern = fastype_of term, source = NONE, concept = SOME c, from = K "",
+           wrapped = NONE};
+        (*the occurrence of the structure written as w, typed as the atom in the candidates;
+          unprovided: the marks on it, where it is read by type as none of them provides the key*)
+        fun result_for unprovided w atom (found: (term * string) list) =
+          (case distinct (op aconv o apply2 #1) found of
+            [] => NONE
+          | [(term, _)] =>
+              (*the atom's type is fixed, so new parameters leave it as it is*)
+              SOME (place wrap (Term.subst_free [(atom, w)] (Term.map_types (parameters (fresh ())) term)) args)
+          | found' =>
+              SOME (new_placeholder wrap ps key written (SOME (as_written_here w, SOME atom)) unprovided
+                [] args (map typed_candidate found')));
+        (*R6.2: the entries as closed abstractions over the structure; the structure as written
+          goes in once one is chosen, or stays as the placeholder's leading copy*)
+        fun closures (found: (term * string) list) S =
+          found |> map (fn (term, c) =>
+            let val closure = Term.lambda S term in
+              {term = closure, pattern = fastype_of closure, source = NONE, concept = SOME c,
+               from = K "", wrapped = NONE}: candidate
+            end);
+        fun with_copy unprovided w (cands: candidate list) =
+          (case distinct (op aconv o apply2 #term) cands of
+            [] => NONE
+          | [cand] => SOME (emit wrap cand (fresh ()) [w] args)
+          | cands' =>
+              SOME (new_placeholder wrap ps key written (SOME (as_written_here w, NONE)) unprovided
+                [w] args cands'));
+        (*a structure of each owner's type, its type variables schematic*)
+        fun structure_free c = Free ("\<S>", Logic.varifyT_global (#scheme (Concept_Type.the_info thy c)));
+        fun by_type unprovided =
+          (case known_structure ctxt r of
+            NONE =>
+              (*R2.3: every owner that has a meaning for the key*)
+              let
+                val owners = Symtab.keys (Own_Entries.get thy) |> filter (fn c => owner_of thy c = c);
+                val cands =
+                  owners |> maps (fn O =>
+                    let
+                      val S = structure_free O;
+                      val T = fastype_of S;
+                      val on_type = concepts_on thy T;
+                      val own = entries_on thy O key T S |> map (fn (t, _) => (t, O));
+                      val found =
+                        if not (null own) then own
+                        else on_type |> maps (fn c => entries_on thy c key T S |> map (fn (t, _) => (t, c)));
+                    in closures found S end);
+              in
+                (case with_copy unprovided r cands of
+                  SOME t => t
+                | NONE => not_yet ps "a key that no concept provides")
+              end
+          | SOME (atom, _) =>
+              let
+                val T = fastype_of atom;
+                val found = entries_by_type thy key T atom |> map (fn (t, c, _) => (t, c));
+              in
+                (case result_for unprovided r atom found of
+                  SOME t => t
+                | NONE =>
+                    cannot_resolve thy ps key r
+                      ("no concept with the type " ^ quote (Syntax.string_of_typ ctxt T) ^ " of " ^
+                        quote (Syntax.string_of_term ctxt (as_written_here r)) ^
+                        " provides " ^ quote (if is_symbol_key key then written_key thy key else key)))
+              end);
+        (*the tables of instances whose instance term r is, then the type (11.2 item 11)*)
+        fun by_instances_or_type unprovided =
+          instances_or_type (written_instance_entries thy key r (fresh ()))
+           {one = fn t => place wrap t args,
+            several = fn () => not_yet ps "a structure that the tables of several instances match",
+            by_type = fn () => by_type unprovided};
+        (*2: the sources whose structure is r*)
+        val same_sources =
+          sources |> filter (fn {structure_term, ...} =>
+            same_structure thy (r, the_structure structure_term));
+        (*the marks of those sources, for B10*)
+        val marks_on_r =
+          same_sources |> maps (fn {origin, structure_term, concepts} =>
+            (case origin of
+              Marked os => map (fn {meaning, pos, ...} => (meaning, pos)) os
+            | Block =>
+                map (fn c => (Const (c, dummyT) $ the_structure structure_term, Position.none)) concepts));
+        (*2 for any r that is no C K, a constant at its head too (marks plan 4.4 step 2); where
+          none of the sources on r has the key, 3 and 4*)
+        fun of_sources () =
+          if null same_sources then by_instances_or_type []
+          else
+            let
+              val (cands0, copies) = candidates ctxt same_sources key;
+              (*a copied source here is r itself, as written at this occurrence*)
+              val (copies', structure_written) =
+                if null copies then ([], NONE) else ([r], SOME (as_written_here r, NONE));
+            in
+              (case filter (is_some o #concept) cands0 of
+                [] => by_instances_or_type marks_on_r
+              | cands as cand :: _ =>
+                  if forall (fn cand' => #term cand' aconv #term cand) cands then
+                    (report_reading ctxt ps key cand; emit wrap cand (fresh_for cand) copies' args)
+                  else new_placeholder wrap ps key written structure_written [] copies' args cands)
+            end;
+      in
+        (case (case strip_position r of h $ K => (strip_position h, K) | u => (u, u)) of
+          (Const (c, _), K) =>
+            if is_some (Concept_Type.get_info thy c) then
+              (case known_structure ctxt K of
+                SOME (atom, _) =>
+                  let
+                    val K' = the_default atom (Concept_Type.under_views_to thy (owner_of thy c) atom);
+                    val found = entries_on thy c key (fastype_of K') K' |> map (fn (t, _) => (t, c));
+                  in
+                    (case result_for [] K atom found of
+                      SOME t => t
+                    | NONE =>
+                        cannot_resolve thy ps key r
+                          (quote (Long_Name.base_name c) ^ " does not provide " ^ quote key))
+                  end
+              | NONE =>
+                  let
+                    val S = structure_free c;
+                    val found = entries_on thy c key (fastype_of S) S |> map (fn (t, _) => (t, c));
+                  in
+                    (case with_copy [] K (closures found S) of
+                      SOME t => t
+                    | NONE =>
+                        cannot_resolve thy ps key r
+                          (quote (Long_Name.base_name c) ^ " does not provide " ^ quote key))
+                  end)
+            else of_sources ()
+        | _ => of_sources ())
+      end
+
+    (*a mark with its own arguments at the place*)
+    and mark_node whole at t {kind, positions, head, args} =
+      (case (inside, kind, args) of
+        (NONE, Mark, [a]) => if Term.is_open a then a else t
+      | (NONE, _, [u, a]) => head $ walk_at whole (comb_place at 2 1) u $ a
+      | (SOME _, Annotation, [u, a]) =>
+          let
+            val (c, K) = annotation_fact ctxt positions a;
+            val a' = walk (comb_place at 2 2) a;
+            val source = mark_source ctxt at c (#2 (the (concept_fact thy a'))) K positions;
+            val at_u = comb_place at 2 1;
+            val env' = env |> add_batch_mark {source = source, scope = SOME {root = #path at_u, depth = #depth at_u}};
+          in head $ read_text ctxt env' inside next table at_u u $ a' end
+      | (SOME ins, _, _) => nested_mark_error ctxt positions t (List.last args) ins
+      | _ => raise TERM ("mark_node", [t]))
+
+    (*whole: t is the whole e of Trueprop e*)
+    and walk_at whole at t =
+      (case dest_mark ctxt t of
+        SOME (m as {kind, args, ...}) =>
+          let val (n, k) = (mark_arity kind, length args) in
+            if k < n then plain whole at t
+            else
+              let
+                val (own, extra) = chop n args;
+                val node = Term.list_comb (#head m, own);
+                val node' =
+                  mark_node whole (funpow (k - n) fun_place at) node
+                    {kind = kind, positions = #positions m, head = #head m, args = own};
+              in Term.list_comb (node', map_index (fn (i, e) => walk (comb_place at k (n + i + 1)) e) extra) end
+          end
+      | NONE => plain whole at t)
+    and plain whole at t =
+      let
+        fun walk_args m j args = map_index (fn (i, a) => walk (comb_place at m (j + i)) a) args;
+      in
+        (case strip_comb t of
+          (c as Const ("_type_constraint_", _), u :: args) =>
+            let
+              val m = length args + 1;
+              val at_u = comb_place at m 1;
+              val args' = walk_args m 2 args;
+            in
+              (case dest_trigger u of
+                SOME (key, body) => occurrence at (payload_place at_u) whole (SOME c) key body args'
+              | NONE => Term.list_comb (c, walk at_u u :: args'))
+            end
+        | (head as Const (c, _), (u as Abs (key, _, body)) :: args) =>
+            let
+              val m = length args + 1;
+              val args' = walk_args m 2 args;
+            in
+              if c = trigger_head
+              then occurrence at (payload_place (funpow (m - 1) fun_place at)) whole NONE key body args'
+              else Term.list_comb (head, walk (comb_place at m 1) u :: args')
+            end
+        | (tp as Const (\<^const_name>\<open>Trueprop\<close>, _), [e]) => tp $ walk_at true (arg_place at) e
+        | (u as Abs (x, T, b), args) =>
+            let val m = length args in
+              Term.list_comb (Abs (x, T, walk (body_place (funpow m fun_place at) u) b), walk_args m 1 args)
+            end
+        | (head, args) => Term.list_comb (head, walk_args (length args) 1 args))
+      end
+    and walk at t = walk_at false at t;
+  in walk end;
+
+(*Pass 1 of the ruling (5.4): the marks of the batch read in writing order, each structure term
+  with the sources before it: first the command's brackets that no binder binds, once for each
+  nesting, the outermost first; then the other marks, term by term, the function before the
+  argument, a mark before its own term.  The scope of a mark is decided by its structure as read
+  (marks plan 3.4).  The terms with the structures read, and env with the marks.*)
+fun read_marks ctxt next table (env0: env) ts =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+
+    (*the marks, not those in their structure terms, in the order of the text; with the number of
+      brackets around each*)
+    fun collect nest at t acc =
+      (case exact_mark ctxt t of
+        SOME m =>
+          let val acc' = (m, at, nest) :: acc in
+            (case #args m of
+              [u, _] => collect (if #kind m = Bracket then nest + 1 else nest) (comb_place at 2 1) u acc'
+            | _ => acc')
+          end
+      | NONE =>
+          (case dest_trigger t of
+            SOME (_, body) =>
+              if body = Bound 0 then acc
+              else collect nest (payload_place at) (Term.incr_boundvars ~1 body) acc
+          | NONE =>
+              (case t of
+                u $ v => acc |> collect nest (fun_place at) u |> collect nest (arg_place at) v
+              | Abs (_, _, b) => collect nest (body_place at t) b acc
+              | _ => acc)));
+    val nodes = rev (fold (fn (i, t) => collect 0 (term_place i) t) (map_index I ts) []);
+
+    fun structure_arg ({args, ...}: mark_node) = List.last args;
+    (*a structure mark: a whole term of the batch*)
+    fun whole ({kind, ...}: mark_node) (at: place) = kind = Mark andalso length (#path at) = 1;
+    fun closed_bracket (m, _, _) = #kind m = Bracket andalso not (Term.is_open (structure_arg m));
+
+    (*the order of reading*)
+    val brackets =
+      fold (fn node as (_, _, nest) => fn acc =>
+          if exists (fn (_, _, j) => j = nest) acc then acc else acc @ [node])
+        (sort (int_ord o apply2 #3) (filter closed_bracket nodes)) [];
+    val others = filter_out closed_bracket nodes;
+
+    (*a mark's concept and structure as written, where its form is right*)
+    fun written_meaning (m, at, _) =
+      let
+        val a = structure_arg m;
+        fun typed () =
+          (case strip_position a of
+            Const ("_type_constraint_", Type ("fun", [T, _])) $ K =>
+              Option.map (rpair K) (try (concept_of_written_type ctxt) T |> Option.join)
+          | _ => NONE);
+      in
+        (case #kind m of
+          Mark => if whole m at then typed () else concept_fact thy a
+        | Annotation => concept_fact thy a
+        | Bracket => typed ())
+      end;
+    val meanings = map written_meaning (brackets @ others);
+    fun later i =
+      drop (i + 1) meanings |> map_filter I |> filter_out (Term.is_open o #2);
+
+    (*the scope of a mark at the place whose structure reads as K, and its structure from there*)
+    fun scope_of ({depth, binders, ...}: place) K =
+      (case Term.loose_bnos K of
+        [] => (NONE, K)
+      | js =>
+          let val {run, run_depth, ...} = nth binders (fold Integer.min js (hd js))
+          in (SOME {root = run, depth = run_depth}, Term.incr_boundvars (run_depth - depth) K) end);
+
+    (*a mark read: the structure argument as read, and env with the mark*)
+    fun read_mark i (m as {kind, positions, ...}, at, _) env =
+      let
+        val a = structure_arg m;
+        val (c, K) =
+          (case kind of
+            Mark => if whole m at then (structure_concept ctxt positions a, without_type a) else marked_fact ctxt positions a
+          | Annotation => annotation_fact ctxt positions a
+          | Bracket => (structure_concept ctxt positions a, without_type a));
+        val ins =
+         {meaning = named_bounds at (as_written (Const (c, dummyT) $ K)),
+          pos = (case positions of {pos, ...} :: _ => pos | [] => Position.none),
+          later = later i};
+        val a' = read_text ctxt env (SOME ins) next table (arg_place at) a;
+        val K' =
+          if kind = Bracket orelse whole m at then without_type a'
+          else #2 (the (concept_fact thy a'));
+        val (scope, K'') =
+          (case kind of
+            Annotation =>
+              let val at_t = comb_place at 2 1
+              in (SOME {root = #path at_t, depth = #depth at_t}, K') end
+          | _ => scope_of at K');
+        (*brackets, annotations and marks whose scope a binder limits are never refused*)
+        val _ =
+          if kind = Mark andalso is_none scope then check_statement_mark ctxt positions K K' else ();
+        val source = mark_source ctxt at c K'' K positions;
+        val a'' = if kind = Mark andalso whole m at then Const (c, dummyT) $ a' else a';
+      in (a'', env |> add_batch_mark {source = source, scope = scope}) end;
+
+    (*the brackets, then the other marks; the structure argument read at the path of each*)
+    val (bracket_results, env1) =
+      fold_map (fn (i, node as (_, _, nest)) => fn env =>
+          let
+            val (a', env') = read_mark i node env;
+            (*a bracket that no binder binds is of level 3, before the marks of the statement*)
+            val source = #source (List.last (#marks env'));
+          in ((nest, a'), add_bracket source env) end)
+        (map_index I brackets) env0;
+    val (other_results, env2) =
+      fold_map (fn (i, node as (_, at, _)) => fn env =>
+          let val (a', env') = read_mark (length brackets + i) node env
+          in ((#path at, a'), env') end)
+        (map_index I others) env1;
+    val results =
+      map (fn node as (_, at, nest) =>
+          (#path at,
+            if closed_bracket node then the (AList.lookup (op =) bracket_results nest)
+            else the (AList.lookup (op =) other_results (#path at))))
+        nodes;
+
+    fun rebuild at t =
+      (case exact_mark ctxt t of
+        SOME {head, args, ...} =>
+          let val a' = the (AList.lookup (op =) results (#path at)) in
+            (case args of
+              [u, _] => head $ rebuild (comb_place at 2 1) u $ a'
+            | _ => head $ a')
+          end
+      | NONE =>
+          (case t of
+            (h as Const (c, _)) $ Abs (x, T, body) =>
+              if c = trigger_head andalso body <> Bound 0 then
+                h $ Abs (x, T,
+                  Term.incr_boundvars 1 (rebuild (payload_place at) (Term.incr_boundvars ~1 body)))
+              else rebuild (fun_place at) h $ rebuild (arg_place at) (Abs (x, T, body))
+          | u $ v => rebuild (fun_place at) u $ rebuild (arg_place at) v
+          | Abs (x, T, b) => Abs (x, T, rebuild (body_place at t) b)
+          | _ => t));
+  in (map_index (fn (i, t) => rebuild (term_place i) t) ts, env2) end;
+
+(*level 3 of the statement being checked, its brackets and its marks for the whole statement, for
+  the messages of the check (P1.7)*)
+structure Statement_Sources = Proof_Data (type T = source list option fun init _ = NONE);
+
+(*Zone D's term check at stage ~200, with the step that inserts the views of major parents
+  around it (SPEC_v4 3.4): A0, the types written on binders copied; zone D's reading, the marks
+  first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
+  It is registered through Syntax_Phases.marks_term_check, which runs it once per check.*)
+fun check written ctxt =
+  let
+    val step_on = Config.get ctxt Concept_View_Step.enabled;
+    val run = Concept_View_Step.run_context ctxt;
+    val ts0 =
+      if step_on andalso Concept_View_Step.needs_step ctxt written
+      then Concept_View_Step.copy_binder_types run written else written;
+    val (ts1, ctxt') =
+      if exists (fn t => has_trigger t orelse has_mark t) ts0 then
+        let
+          val next = Unsynchronized.ref (next_index ts0);
+          val table = Unsynchronized.ref (Placeholders.get ctxt);
+          val {block, outer, structures} = context_sources ctxt;
+          val env0 = {block = block, brackets = [], marks = [], outer = outer, structures = structures};
+          val (ts', env as {brackets, marks, ...}) = read_marks ctxt next table env0 ts0;
+          val ts1 = map_index (fn (i, t) => read_text ctxt env NONE next table (term_place i) t) ts';
+          (*level 3, for the messages of this check (P1.7)*)
+          val statement = brackets @ map_filter (fn {source, scope = NONE} => SOME source | _ => NONE) marks;
+          val ctxt' = ctxt
+            |> Placeholders.put (! table)
+            |> Statement_Sources.put (SOME statement);
+        in (ts1, ctxt') end
+      else (ts0, ctxt);
+    val ts2 =
+      if step_on andalso Concept_View_Step.needs_step ctxt ts1
+      then Concept_View_Step.insertion_pass run (Concept_View_Step.table run ts1) ts1 else ts1;
+  in (ts2, ctxt') end;
+
+
+
+(** the temporary placeholder check, at stage ~1 (E1 (a)) **)
+
+(*rounds of type inference on the batch, each placeholder typed by what is known of it; then
+  each placeholder is replaced by its choice, or the undecided ones are reported*)
+fun placeholder_check ts ctxt =
+  let val table = Placeholders.get ctxt in
+    if Vartab.is_empty table then NONE
+    else
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val base = next_index ts;
+        val phs = Vartab.dest table;
+        val offsets = Vartab.make (map_index (fn (k, (xi, _)) => (xi, base + k)) phs);
+        fun offset xi = the (Vartab.lookup offsets xi);
+
+        (*state: the type written for each placeholder, and its choice once decided*)
+        val init =
+          Vartab.make (phs |> map (fn (xi, {candidates, ...}) =>
+            (xi, (anti_unify thy schematic_fresh (map #pattern candidates), NONE: int option))));
+
+        fun write state =
+          Term.map_aterms (fn Var (xi, T) =>
+              (case Vartab.lookup state xi of
+                SOME (U, _) => Var (xi, parameters (offset xi) U)
+              | NONE => Var (xi, T))
+            | t => t);
+
+        fun types_of ts' =
+          fold (Term.fold_aterms (fn Var (xi, T) => Vartab.defined table xi ? Vartab.update (xi, T)
+            | _ => I)) ts' Vartab.empty;
+
+        fun round state =
+          let
+            val inferred = Type_Infer_Context.infer_types ctxt (map (write state) ts);
+            val taus = types_of inferred;
+            val (changed, state') =
+              Vartab.fold (fn (xi, (U, choice)) => fn (changed, st) =>
+                (case choice of
+                  SOME _ => (changed, st)
+                | NONE =>
+                    let val {candidates, ...} = the (Vartab.lookup table xi) in
+                      (case examine thy candidates (the (Vartab.lookup taus xi)) of
+                        Decided k =>
+                          (true, Vartab.update (xi, (#pattern (nth candidates k), SOME k)) st)
+                      | Refined V =>
+                          if V = U then (changed, st) else (true, Vartab.update (xi, (V, NONE)) st)
+                      | Waiting => (changed, st))
+                    end)) state (false, state);
+          in if changed then round state' else (state, taus, inferred) end;
+
+        val (state, taus, inferred) = round init;
+
+        (*the first n arguments of the placeholder xi in the inferred terms*)
+        fun copies_in xi n =
+          let
+            fun find t =
+              (case strip_comb t of
+                (Var (xi', _), args) =>
+                  if xi' = xi andalso length args >= n then SOME (take n args) else get_first find args
+              | (Abs (_, _, b), args) => get_first find (b :: args)
+              | (_, args) => get_first find args);
+          in get_first find inferred end;
+
+        val undecided = Vartab.fold (fn (xi, (_, NONE)) => cons xi | _ => I) state [];
+        val type_fit = Type_Fit.get ctxt;
+        val errors =
+          undecided |> map_filter (fn xi =>
+            let
+              val ph as {candidates, positions, copies, ...} = the (Vartab.lookup table xi);
+              val tau = the (Vartab.lookup taus xi);
+            in
+              if type_fit andalso not (null (remaining thy candidates tau)) then NONE
+              else
+                SOME (the_default ~1 (Option.mapPartial (Position.offset_of o #pos) (try hd positions)),
+                  final_message ctxt ph tau (copies_in xi copies))
+            end);
+        val _ =
+          if null errors then ()
+          else error (space_implode "\n\n" (map #2 (sort (int_ord o apply2 #1) errors)));
+
+        (*the output: each placeholder replaced by its choice, or by a dummy where only the
+          fit of types is asked*)
+        fun output_of xi wrap copies args =
+          (case Vartab.lookup state xi of
+            SOME (_, SOME k) =>
+              let val {candidates, key, positions, ...} = the (Vartab.lookup table xi)
+              in
+                report_reading ctxt positions key (nth candidates k);
+                emit wrap (nth candidates k) (offset xi) copies args
+              end
+          | SOME (U, NONE) =>
+              place wrap (Term.list_comb (Term.dummy_pattern (parameters (offset xi) U), copies)) args
+          | NONE => raise Fail "placeholder_check: no state");
+
+        fun placeholder (Var (xi, _)) = Vartab.lookup table xi |> Option.map (pair xi)
+          | placeholder _ = NONE;
+
+        (*a placeholder applied to its copies, inside its position constraint or not, then to its
+          operands*)
+        fun replace t =
+          (case strip_comb t of
+            (c as Const ("_type_constraint_", _), u :: args) =>
+              (case strip_comb u of
+                (v, copies) =>
+                  (case placeholder v of
+                    SOME (xi, _) => output_of xi (fn w => c $ w) (map replace copies) (map replace args)
+                  | NONE => Term.list_comb (c, map replace (u :: args))))
+          | (v as Var _, args) =>
+              (case placeholder v of
+                SOME (xi, {copies, ...}) =>
+                  let val (cps, rest) = chop copies args
+                  in output_of xi I (map replace cps) (map replace rest) end
+              | NONE => Term.list_comb (v, map replace args))
+          | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, replace b), map replace args)
+          | (head, args) => Term.list_comb (head, map replace args));
+      in SOME (map replace ts, Placeholders.put Vartab.empty ctxt) end
+  end;
+
+(** printing: folding operations back into notation (6.4 "打印", 6.8) **)
+
+(* the reading when the type is known (E2) *)
+
+(*what the occurrence of type tau reads as among these candidates: the matching ones that no
+  matching one comes before, if they agree; their typed term at tau*)
+fun reading_at thy (cands: candidate list) tau =
+  let
+    val matching = filter (matches thy tau) cands;
+    val winners = filter (fn g => not (exists (fn h => precedes thy h g) matching)) matching;
+  in
+    (case map (fn g => at_type thy g tau) winners of
+      t :: ts =>
+        if forall (fn u => u aconv t) ts then SOME (t, #source (hd winners)) else NONE
+    | [] => NONE)
+  end;
+
+
+(* the printing table (P1.1, P1.2) *)
+
+(*A row: the pattern of an operation, its key, and the structure of the pattern if it has
+  one.  slots: the pattern's variables for the arguments, in order.*)
+(*concept: the concept of whose table the row is an entry; none for an original constant*)
+type row =
+ {pattern: term, key: string, slots: term list, structure_var: term option, concept: string option};
+
+fun number_of_slots thy key =
+  if is_symbol_key key then
+    length (filter (fn Delimiter _ => false | _ => true) (the_key thy key))
+  else 0;
+
+(*the row of an entry: the entry on a new structure ?R applied to new arguments, beta-normal;
+  none unless its head is a constant and it keeps every argument*)
+fun row_of thy concept key term (opt_structure: term option) =
+  let
+    val n = number_of_slots thy key;
+    (*the type variables of the structure become schematic too; the entry's others are already*)
+    val varify = Term.map_atyps (fn TFree (a, S) => TVar ((a, 0), S) | T => T);
+    val t = Term.map_types varify term;
+    val (R, t') =
+      (case opt_structure of
+        SOME S =>
+          let val R = Var (("R", 0), varify (fastype_of S))
+          in (SOME R, Term.subst_free [(Term.map_types varify S, R)] t) end
+      | NONE => (NONE, t));
+    val slots = map_index (fn (i, T) => Var (("a", i + 1), T)) (take n (binder_types (fastype_of t')));
+    val pattern = Envir.beta_norm (Term.list_comb (t', slots));
+  in
+    if length slots = n andalso is_Const (head_of pattern) andalso
+      forall (fn a => Term.exists_subterm (fn u => u aconv a) pattern) slots
+    then SOME {pattern = pattern, key = key, slots = slots, structure_var = R, concept = concept}
+    else NONE
+  end;
+
+(*the rows by head constant: from the table of every concept, and the originals of symbols*)
+fun compute_printing_table (_: theory -> string -> row list Symtab.table) thy (_: string) =
+  let
+    val of_concepts =
+      Symtab.keys (Own_Entries.get thy) |> maps (fn name =>
+        table thy name |> map_filter (fn {key, term, ...} =>
+          row_of thy (SOME name) key term (SOME (structure_of thy name))));
+    val of_originals =
+      Symtab.dest (registry thy) |> maps (fn (key, {originals, ...}) =>
+        originals |> map_filter (fn c => row_of thy NONE key (Const (c, Sign.the_const_type thy c)) NONE));
+    (*an entry of an instance: its structure is the instance term, over the same variables*)
+    fun instance_row {key, instance_term, term} =
+      let
+        val n = number_of_slots thy key;
+        val slots = map_index (fn (i, T) => Var (("a", i + 1), T)) (take n (binder_types (fastype_of term)));
+        val pattern = Envir.beta_norm (Term.list_comb (term, slots));
+      in
+        if length slots = n andalso is_Const (head_of pattern) then
+          SOME {pattern = pattern, key = key, slots = slots, structure_var = SOME instance_term,
+            concept = NONE}
+        else NONE
+      end;
+    val of_instances =
+      Symtab.fold (fn (_, entries) => append (map_filter instance_row entries))
+        (Instance_Entries.get thy) [];
+    fun head ({pattern, ...}: row) = #1 (dest_Const (head_of pattern));
+  in
+    fold (fn r => Symtab.cons_list (head r, r)) (of_concepts @ of_originals @ of_instances) Symtab.empty
+    |> Symtab.map (K (distinct (fn (r1: row, r2: row) => #key r1 = #key r2 andalso #pattern r1 aconv #pattern r2)))
+  end;
+
+
+val printing_tables = theory_cache "Concept_Notation.printing_table" compute_printing_table;
+fun printing_table thy = printing_tables thy "";
+
+
+(* deciding the written form of one operation *)
+
+(*the bare form of a name is read as the name: a trigger, no bound variable of the printed term,
+  no keyword*)
+fun bare_name_possible ctxt bound_names key =
+  bare_trigger ctxt key andalso not (member (op =) bound_names key) andalso
+  not (Syntax.is_keyword (Proof_Context.syntax_of ctxt) key);
+
+(*the trigger of key at type T, with the given structure, or none*)
+fun trigger_of key T (opt_structure: term option) =
+  Const (trigger_head, (T --> T) --> T) $
+    Abs (key, T, (case opt_structure of SOME s => Term.incr_boundvars 1 s | NONE => Bound 0));
+
+(*The written forms of the operation u that a row matches and that read back as u, with their
+  ranks (6.4 "打印" steps 2 and 3): first the form without a structure, if reading the key here
+  at u's own type gives u; else the forms with a structure k\<^bsub>K\<^esub> or k\<^bsub>C K\<^esub>, K the structure of the row
+  or a term below major views on it.  A form that leaves out views directly above K is printed
+  only where K's concept is known from the text: K a variable with a declared type or a constant;
+  or C is a concept of K's own type.*)
+fun forms_of ctxt sources bound_names (row: row) u =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val {key, slots, pattern, structure_var, concept} = row;
+    (*the variables of the row apart from those of u*)
+    val k = Int.max (Term.maxidx_of_term u, 0) + 1;
+    val pattern' = Logic.incr_indexes ([], k) pattern;
+    val slots' = map (Logic.incr_indexes ([], k)) slots;
+    val R' = Option.map (Logic.incr_indexes ([], k)) structure_var;
+  in
+    (case try (Pattern.match thy (pattern', u)) (Vartab.empty, Vartab.empty) of
+      NONE => []
+    | SOME env =>
+        let
+          val args = map (Envir.subst_term env) slots';
+          val op_type = map fastype_of args ---> fastype_of u;
+          fun reads_back cands =
+            (case reading_at thy cands op_type of
+              SOME (t, source) =>
+                if Envir.beta_norm (Term.list_comb (t, args)) aconv u then SOME source else NONE
+            | NONE => NONE);
+          val symbol_rank = if is_symbol_key key then 0 else 1;
+          val bare =
+            if is_symbol_key key orelse bare_name_possible ctxt bound_names key then
+              (case reads_back (#1 (candidates ctxt sources key)) of
+                SOME source =>
+                  [((0, the_default 1000 source, 0, symbol_rank, ""), (trigger_of key op_type NONE, args))]
+              | NONE => [])
+            else [];
+          (*the structure of the row, and the terms below major views on it*)
+          fun below s =
+            s :: (case s of Const (c, _) $ s' => if is_some (Concept_Type.major_view thy c) then below s' else [] | _ => []);
+          val structured =
+            (case R' of
+              NONE => []
+            | SOME R =>
+                let
+                  val s = Envir.subst_term env R;
+                  val view_in_row =
+                    Term.exists_subterm (fn Const (c, _) $ x => x aconv R andalso is_some (Concept_Type.major_view thy c) | _ => false) pattern';
+                  fun typed (term, concept) =
+                    {term = term, pattern = fastype_of term, source = NONE, concept = concept, from = K "",
+                     wrapped = NONE}: candidate;
+                  fun concept_known K =
+                    (case K of
+                      Free (x, _) => is_some (Proof_Context.def_type ctxt (x, ~1))
+                    | Const _ => true
+                    | _ => false);
+                  (*the tables of instances whose instance term K is; where none has the key, by
+                    K's type (the code's order until the one function of 11.2 item 11 exists)*)
+                  fun of_instances_or_type K =
+                    let val T = fastype_of K in
+                      instances_or_type (instance_entries thy key K)
+                       {one = fn t => [typed (t, NONE)],
+                        several = fn () => [],
+                        by_type = fn () => entries_by_type thy key T K |> map (fn (t, c, _) => typed (t, SOME c))}
+                    end;
+                  fun same_sources K =
+                    sources |> filter (fn {structure_term, ...} => same_structure thy (K, the_structure structure_term));
+                  fun name_of K = (case head_of K of Const (c, _) => c | Free (x, _) => x | _ => "");
+                  fun plain K =
+                    let
+                      val omitted = not (K aconv s) orelse view_in_row;
+                      val srcs = same_sources K;
+                      (*where sources on K lack the key, reading goes on by type; printing then
+                        offers k\<^bsub>C K\<^esub> only, the form of B10's candidate lines*)
+                      val cands =
+                        if null srcs then of_instances_or_type K
+                        else #1 (candidates ctxt srcs key) |> filter (is_some o #concept);
+                    in
+                      if omitted andalso not (concept_known K) then []
+                      else
+                        (case reads_back cands of
+                          SOME _ =>
+                            [((1, if null srcs then 1 else 0, size_of_term K * 2, symbol_rank, name_of K),
+                              (trigger_of key op_type (SOME K), args))]
+                        | NONE => [])
+                    end;
+                  fun with_concept K =
+                    (case concept of
+                      NONE => []
+                    | SOME C =>
+                        let
+                          val T = fastype_of K;
+                          val scheme = Logic.varifyT_global (#scheme (Concept_Type.the_info thy C));
+                        in
+                          if not (can (Sign.typ_match thy (scheme, T)) Vartab.empty) then []
+                          else
+                            (case reads_back (map typed (entries_on thy C key T K |> map (fn (t, _) => (t, SOME C)))) of
+                              SOME _ =>
+                                [((1, 1, size_of_term K * 2 + 1, symbol_rank, name_of K),
+                                  (trigger_of key op_type (SOME (Const (C, T --> HOLogic.boolT) $ K)), args))]
+                            | NONE => [])
+                        end);
+                in maps (fn K => plain K @ with_concept K) (below s) end);
+        in if not (null bare) then bare else structured end)
+  end;
+
+(* the sources where a term is printed (ruling 10) *)
+
+(*the command's brackets, as stored: the concept by the written type; typed or copied as reading
+  takes them (mark_source), a copied one with the written type around it for printing_sources.
+  One corner differs: a structure written as a bare name key is held as a trigger in the parsed
+  bracket, so it is copied here where reading, which resolves it, may find it typed.*)
+fun bracket_sources ctxt : source list =
+  Proof_Context.bracket_of ctxt |> map_filter (fn {term, pos, ...} =>
+    (case term of
+      Const ("_type_constraint_", Type ("fun", [T, _])) $ K =>
+        (case concept_of_written_type ctxt T of
+          SOME c =>
+            (case known_structure ctxt K of
+              SOME (atom, _) => SOME (typed_mark_source c atom pos)
+            | NONE =>
+                SOME {structure_term = Copied term, concepts = [c],
+                  origin = Marked [{meaning = as_written (Const (c, dummyT) $ K), pos = pos, consts = NONE}]})
+        | NONE => NONE)
+    | _ => NONE));
+
+(*what a context carries: the marks of the current proof block; those of the statement being
+  checked, or else the command's brackets; the outer marks; the structures of the block*)
+fun sources ctxt : source list =
+  let val statement = (case Statement_Sources.get ctxt of SOME srcs => srcs | NONE => bracket_sources ctxt)
+  in merge_sources (Proof_Context.theory_of ctxt) (in_level_order (context_sources ctxt) statement) end;
+
+(*The sources for printing t: each copied structure typed.  A variable by its type in t, else
+  its declared type, else the written type with each "_" a schematic variable, else the scheme
+  of its concept; another term by a stand-in variable of that type, which wins every reading it
+  fits and so blocks exactly the forms that the copied structure would capture.*)
+fun printing_sources ctxt t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val frees = Term.add_frees t [];
+    val used = Unsynchronized.ref (Variable.names_of ctxt |> fold (Name.declare o #1) frees);
+    fun stand_in T =
+      let val (x, used') = Name.variant "S" (! used) in used := used'; Free (x, T) end;
+    fun written_type T =
+      let
+        val n = Unsynchronized.ref 0;
+        fun dummy () = (n := ! n + 1; TVar (("'d", ! n), Sign.defaultS thy));
+      in
+        try (Syntax.check_typ (Proof_Context.set_mode Proof_Context.mode_schematic ctxt))
+          (Term.map_atyps (fn U => if U = dummyT then dummy () else U) T)
+      end;
+    fun typed ({structure_term = Copied k, concepts, origin}: source) : source =
+          let
+            val (K, written) =
+              (case strip_position k of
+                Const ("_type_constraint_", Type ("fun", [T, _])) $ K => (strip_position K, written_type T)
+              | K => (K, NONE));
+            val scheme = Logic.varifyT_global (#scheme (Concept_Type.the_info thy (owner_of thy (hd concepts))));
+            val default = the_default scheme written;
+            val atom =
+              (case K of
+                Free (x, _) =>
+                  Free (x,
+                    (case AList.lookup (op =) frees x of
+                      SOME T => T
+                    | NONE => the_default default (Proof_Context.def_type ctxt (x, ~1))))
+              | _ => stand_in default);
+          in {structure_term = Typed atom, concepts = concepts, origin = origin} end
+      | typed source = source;
+  in map typed (sources ctxt) end;
+
+
+
+(* the uncheck *)
+
+(*Each operation that reads back as itself in a notation without a written structure is
+  replaced by its trigger.  Bound variables are opened while walking, so that patterns match.*)
+fun fold_notation ctxt t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val rows = printing_table thy;
+  in
+    (*no head constant of any row in t: nothing to fold (P1.1)*)
+    if not (Term.exists_Const (fn (c, _) => Symtab.defined rows c) t) then t
+    else fold_rows ctxt rows t
+  end
+and fold_rows ctxt rows t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val sources = printing_sources ctxt t;
+    fun names (Abs (x, _, b)) = insert (op =) x o names b
+      | names (u $ v) = names u o names v
+      | names _ = I;
+    val bound_names = names t [];
+    fun walk (Abs (x, T, b)) =
+          let
+            val (y, _) = Name.variant x (Variable.names_of ctxt |> fold Name.declare (Term.add_free_names b []));
+            val v = Free (y, T);
+          in Abs (x, T, abstract_over (v, walk (Term.subst_bound (v, b)))) end
+      | walk u =
+          (case strip_comb u of
+            (h as Const (c, _), args) =>
+              let
+                val m = length args;
+                (*a row of an infix with more arguments than the operation has: its section, the
+                  missing operands being the last arguments of the pattern*)
+                fun fitting (r as {pattern, slots, key, structure_var, concept}: row) =
+                  let val (ph, pargs) = strip_comb pattern; val j = length pargs in
+                    if j <= m then SOME (r, j)
+                    else
+                      let val missing = j - m in
+                        if missing <= length slots andalso
+                          (case the_key thy key of [Term_Slot, Delimiter _, Term_Slot] => true | _ => false) andalso
+                          eq_list (op aconv) (drop m pargs, drop (length slots - missing) slots)
+                        then
+                          SOME ({pattern = Term.list_comb (ph, take m pargs), key = key,
+                            slots = take (length slots - missing) slots, structure_var = structure_var,
+                            concept = concept}, m)
+                        else NONE
+                      end
+                  end;
+                (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
+                val forms =
+                  these (Symtab.lookup rows c) |> map_filter fitting |> maps (fn (r, j) =>
+                    forms_of ctxt sources bound_names r (Term.list_comb (h, take j args))
+                    |> map (fn (rank, (trigger, slot_args)) => (rank, (trigger, slot_args, j))));
+                fun rank_ord ((a1, b1, c1, d1, e1), (a2, b2, c2, d2, e2)) =
+                  prod_ord int_ord (prod_ord int_ord (prod_ord int_ord (prod_ord int_ord string_ord)))
+                    ((a1, (b1, (c1, (d1, e1)))), (a2, (b2, (c2, (d2, e2)))));
+              in
+                (case sort (rank_ord o apply2 #1) forms of
+                  (_, (trigger, slot_args, j)) :: _ =>
+                    Term.list_comb (trigger, map walk slot_args @ map walk (drop j args))
+                | [] => Term.list_comb (h, map walk args))
+              end
+          | (h as Abs _, args) => Term.list_comb (walk h, map walk args)
+          | (h, args) => Term.list_comb (h, map walk args));
+  in walk t end;
+
+(*the stage-2 uncheck: placeholders print as what the user wrote; operations fold back*)
+fun uncheck ctxt ts =
+  let
+    val table = Placeholders.get ctxt;
+    val ts' =
+      if Vartab.is_empty table then ts
+      else
+        let
+          fun as_trigger t =
+            (case strip_comb t of
+              (Var (xi, T), args) =>
+                (case Vartab.lookup table xi of
+                  SOME {key, copies, structure_written, ...} =>
+                    let
+                      val (cps, rest) = chop copies (map as_trigger args);
+                      val U = funpow copies range_type T;
+                      val body =
+                        (case (structure_written, cps) of
+                          (SOME _, [s]) => Term.incr_boundvars 1 s
+                        | _ => Bound 0);
+                    in Term.list_comb (Const (trigger_head, (U --> U) --> U) $ Abs (key, U, body), rest) end
+                | NONE => Term.list_comb (Var (xi, T), map as_trigger args))
+            | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, as_trigger b), map as_trigger args)
+            | (h, args) => Term.list_comb (h, map as_trigger args));
+        in map as_trigger ts end;
+  in
+    if exists has_trigger ts' then ts'
+    else
+      ts'
+      |> Config.get ctxt folding ? map (fold_notation ctxt)
+      (*the hiding of views is the last action (SPEC_v4 3.5)*)
+      |> map (Concept_View_Step.hide ctxt)
+  end;
+
+
+(* the print translation (P1.4): the inverse of the parse translations *)
+
+fun notation_tr' ctxt (Abs (key, _, body) :: args) =
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val structure_term = if body = Bound 0 then NONE else SOME (Term.incr_boundvars ~1 body);
+      in
+        if is_symbol_key key then
+          let
+            val k = the_key thy key;
+            val index =
+              (case structure_term of
+                NONE => Syntax.const "_concept_noindex"
+              | SOME s => Syntax.const "_concept_index" $ s);
+            val n_slots = length (filter_out is_delimiter k);
+            val before_index = length (filter_out is_delimiter (take (first_delimiter k) k));
+          in
+            if length args >= n_slots then
+              let
+                val (args1, rest) = chop before_index args;
+                val (args2, more) = chop (n_slots - before_index) rest;
+              in Term.list_comb (Term.list_comb (Syntax.const key, args1 @ [index] @ args2), more) end
+            else
+              (case k of
+                [Term_Slot, Delimiter _, Term_Slot] => Term.list_comb (Syntax.const key $ index, args)
+              | _ => raise Match)
+          end
+        else
+          (case structure_term of
+            NONE => Term.list_comb (Syntax.free key, args)
+          | SOME s => Term.list_comb (Syntax.const "_concept_name_index" $ Syntax.free key $ s, args))
+      end
+  | notation_tr' _ _ = raise Match;
+
+
+
+(** what the commands hand over **)
+
+(*a concept is declared: its components and the qualifiers of its views are names of its own*)
+fun declared name thy =
+  let
+    val {S, substitution, ...} = Concept_Type.header_context thy name;
+    val S' = structure_of thy name;
+    val components = substitution |> map_filter (fn (_, t) =>
+      (case t of
+        Const (c, _) $ s =>
+          if s aconv S andalso Long_Name.qualifier c = name andalso Concept_Type.is_field thy c
+          then SOME (Long_Name.base_name c, Term.subst_free [(S, S')] t, Component)
+          else NONE
+      | _ => NONE));
+    val qualifiers = #views (Concept_Type.the_info thy name) |> map_filter
+      (fn {name = view, qualifier = SOME q, ...} =>
+          SOME (q, Concept_Type.apply_views thy [view] S', Qualifier)
+        | _ => NONE);
+  in
+    thy |> fold (fn (x, t, kind) =>
+      declare_own {concept = name, key = x, term = t, kind = kind})
+      (components @ qualifiers)
+  end;
+
+(*a symbol that a declaration in a block of the concept writes: its template, the checks of
+  6.16, the entry; the registration when its template is not the one in force (D15)*)
+fun bind_symbol {concept, name, term, mixfix} thy =
+  let
+    val (registered as {key, own, in_force}, thy') =
+      register_template (Proof_Context.init_global thy)
+        {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
+    val _ = check_binding thy' {concept = concept, key = key, term = term};
+  in
+    (if same_priorities (own, #template in_force) then NONE else SOME registered,
+     declare_own {concept = concept, key = key, term = term, kind = Notation} thy')
+  end;
+
+(*the name of an instance as texts give it: without the theory ("group.sub")*)
+fun instance_text instance = Long_Name.implode (tl (Long_Name.explode instance));
+
+(*6.16 item 3: in the context of an instance, a key that the type of the instance term already
+  has a meaning for is not bound to another term*)
+fun check_instance_binding thy {instance, instance_term = K, key, term} =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val symbol = is_symbol_key key;
+    val T = fastype_of K;
+    val found =
+      entries_by_type thy key T K |> map (fn (t, _, e) => (t, e))
+      |> filter (fn (t, _) =>
+        not (Term.aconv_untyped (t, term)) andalso
+        (not symbol orelse is_some (unifier thy (fastype_of term, fastype_of t))));
+  in
+    (case found of
+      [] => ()
+    | (t, e) :: _ =>
+        error (cat_lines
+          [(if symbol then "The notation " ^ quote (written_key thy key) else "The name " ^ quote key) ^
+            " is already bound to " ^
+            quote (case head_of t of Const (d, _) => Proof_Context.extern_const ctxt d | u => Syntax.string_of_term ctxt u) ^
+            " in concept " ^ quote (Long_Name.base_name (#concept e)),
+           "The instance context " ^ quote (instance_text instance) ^
+            " cannot bind it to another term",
+           if symbol then "Please use a different symbol" else "Please use a different name"]))
+  end;
+
+(*a symbol for a term in the context of an instance: its template, the check, and the entry in
+  the table of the instance; the registration where the priorities in force differ, as
+  bind_symbol*)
+fun bind_instance_symbol {instance, instance_term, name, term, mixfix} thy =
+  let
+    val concept = #2 (Concept_Instance.instance_term_and_concept thy instance);
+    val (registered as {key, own, in_force}, thy') =
+      register_template (Proof_Context.init_global thy)
+        {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
+    val _ =
+      check_instance_binding thy' {instance = instance, instance_term = instance_term, key = key, term = term};
+  in
+    (if same_priorities (own, #template in_force) then NONE else SOME registered,
+     add_instance_entry instance {key = key, instance_term = instance_term, term = term} thy')
+  end;
+
+(*the context of an instance has defined or abbreviated a constant: its short name and its
+  symbol go into the table of the instance*)
+fun instance_defined instance binding mixfix lhs =
+  Local_Theory.background_theory (fn thy =>
+    let
+      val name = Binding.name_of binding;
+      val K = #1 (Concept_Instance.instance_term_and_concept thy instance);
+      val _ = check_instance_binding thy {instance = instance, instance_term = K, key = name, term = lhs};
+      val thy' = thy |> add_instance_entry instance {key = name, instance_term = K, term = lhs};
+    in
+      if Mixfix.is_empty mixfix then thy'
+      else
+        let
+          val (ignored, thy'') =
+            bind_instance_symbol {instance = instance, instance_term = K, name = name, term = lhs,
+              mixfix = mixfix} thy';
+          val _ = ignored |> Option.app (fn r =>
+            Option.app warning (declaration_warning_text [(r, "of " ^ quote name)]));
+        in thy'' end
+    end);
+
+(*a block has defined or abbreviated a constant: its short name is a name of the concept, and
+  its mixfix annotation gives it a symbol*)
+fun concept_defined concept binding mixfix lhs =
+  Local_Theory.background_theory (fn thy =>
+    let
+      val name = Binding.name_of binding;
+      val _ = check_binding thy {concept = concept, key = name, term = lhs};
+      val thy' =
+        thy |> declare_own {concept = concept, key = name, term = lhs, kind = Definition};
+    in
+      if Mixfix.is_empty mixfix then thy'
+      else
+        let
+          val (ignored, thy'') = bind_symbol {concept = concept, name = name, term = lhs, mixfix = mixfix} thy';
+          val _ = ignored |> Option.app (fn r =>
+            Option.app warning (declaration_warning_text [(r, "of " ^ quote name)]));
+        in thy'' end
+    end);
+
+fun defined ({whose, binding, mixfix, lhs}: Concept_Package.defined) =
+  (case whose of
+    Concept_Package.Concept_Block {concept, ...} => concept_defined concept binding mixfix lhs
+  | Concept_Package.Instance_Context {instance, ...} => instance_defined instance binding mixfix lhs);
+
+(*6.15: notation in a concept block or an instance context.  Each term is read as a term of the
+  block; its symbol goes into the table, never into Isabelle's grammar for the theory.*)
+fun block_notation place add (mode as (mode_name, input)) raw_args lthy =
+  let
+    val pos = Position.thread_data ();
+    val (in_place, outside_place, in_places) =
+      (case place of
+        Concept_Package.In_Concept name =>
+          ("concept " ^ quote (Long_Name.base_name name), "the concept", "concept")
+      | Concept_Package.In_Instance name =>
+          ("the instance context " ^ quote (instance_text name), "the instance context", "instance contexts")
+      | Concept_Package.Outside => raise Fail "block_notation");
+    val _ =
+      if add then ()
+      else
+        error ("no_notation cannot be used in " ^ in_place ^ Position.here pos ^
+          "\nPlease write no_notation outside " ^ outside_place);
+    val _ =
+      if mode = Syntax.mode_default then ()
+      else
+        let
+          val written_mode =
+            "(" ^ space_implode " " ((if mode_name = "" then [] else [mode_name]) @
+              (if input then [] else ["output"])) ^ ")";
+        in error (quote ("notation " ^ written_mode) ^ Position.here pos ^ " is unsupported in " ^ in_places) end;
+    val thy = Proof_Context.theory_of lthy;
+    (*the structure of the block: \<S> of a concept; the instance term, over the instance's
+      variables and its host*)
+    val block_structure =
+      (case place of
+        Concept_Package.In_Concept name => structure_of thy name
+      | Concept_Package.In_Instance name => #1 (Concept_Instance.instance_term_and_concept thy name)
+      | Concept_Package.Outside => raise Fail "block_notation");
+    val allowed = Term.add_frees block_structure [];
+    fun read (raw, mx) =
+      let
+        val t = Syntax.read_term lthy raw;
+        val unexpected = filter_out (member (op =) allowed) (rev (Term.add_frees t []));
+        val written_term = XML.content_of (YXML.parse_body raw);
+        val _ =
+          if null unexpected then ()
+          else
+            let
+              val names = map (quote o #1) unexpected;
+              val listed =
+                (case names of
+                  [x] => x
+                | _ => commas (take (length names - 1) names) ^ " and " ^ List.last names);
+            in
+              error ("Unexpected free " ^ (if length names = 1 then "variable " else "variables ") ^
+                listed ^ " in the notation of " ^ quote written_term ^
+                Position.here (Syntax.read_input_pos raw))
+            end;
+      in (Assumption.export_term lthy (Local_Theory.target_of lthy) t, mx, written_term) end;
+    val args = map read raw_args;
+  in
+    lthy |> Local_Theory.background_theory (fn thy =>
+      let
+        fun bind (t, mx, written_term) =
+          (case place of
+            Concept_Package.In_Concept name =>
+              bind_symbol {concept = name, name = written_term, term = t, mixfix = mx}
+          | Concept_Package.In_Instance name =>
+              bind_instance_symbol {instance = name, instance_term = block_structure,
+                name = written_term, term = t, mixfix = mx}
+          | Concept_Package.Outside => raise Fail "block_notation")
+          #>> Option.map (rpair ("in the notation of " ^ quote written_term));
+        val (ignored, thy') = fold_map bind args thy;
+        val _ = Option.app warning (declaration_warning_text (map_filter I ignored));
+      in thy' end)
+  end;
+
+
+
+(*an instance declared in the body of a concept: its short name is a name of the concept, the
+  instance constant on the concept's structure (6.1 "实例名是 key"); a global instance gives
+  nothing, and neither does a member of a family that defines no constant*)
+fun instance_declared ({name, ...}: Concept_Instance.declared) lthy =
+  (case (Concept_Package.block_of lthy, Sign.const_type (Proof_Context.theory_of lthy) name) of
+    (SOME host, SOME T) =>
+      lthy |> Local_Theory.background_theory (fn thy =>
+        let
+          val S = structure_of thy host;
+          val env = Sign.typ_match thy (hd (binder_types T), fastype_of S) Vartab.empty;
+          val term = Const (name, Envir.subst_type env T) $ S;
+          val key = Long_Name.base_name name;
+          val _ = check_binding thy {concept = host, key = key, term = term};
+        in
+          thy |> declare_own {concept = host, key = key, term = term, kind = Instance_Name}
+        end)
+  | _ => lthy);
+
+
+
+(** aliases (6.1 consequence 3) **)
+
+(*The concept mechanism takes over the parsing of the bare name here (the wording of the alias
+  texts): reading takes the name as a trigger, and some source gives it a candidate that
+  Isabelle's own reading of the name does not come before (marks plan 4.1, level 6 included)*)
+fun takes_over ctxt key =
+  bare_trigger ctxt key andalso
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val (own, of_sources) =
+      List.partition (is_none o #concept) (#1 (candidates ctxt (sources ctxt) key));
+  in exists (fn g => not (exists (fn h => precedes thy h g) own)) of_sources end;
+
+(*a constant does not print by a short name whose parsing the concept mechanism takes over
+  (6.4 "打印" step 4)*)
+fun printable_const (ctxt, x) ok = ok andalso not (takes_over ctxt x);
+
+(*In the block of a concept and in the context of an instance, a name gets the prefix of the
+  block and a declaration reaches the theory.  An alias there of a name whose parsing the
+  concept mechanism takes over is refused: it would take the name under the prefix, that of the
+  accessor for a component of the concept itself.  So is any alias whose full name is that of
+  another constant already.*)
+fun alias_error_text lthy {kind, binding, name} =
+  let
+    val key = Binding.name_of binding;
+    fun refused place reason hint =
+      SOME ("The alias " ^ quote key ^ Position.here (Binding.pos_of binding) ^
+        " is not allowed in " ^ place ^ ", because " ^ reason ^ "\n" ^ hint);
+    fun check place =
+      let val full = Local_Theory.full_name lthy binding in
+        (*a package names what it has just declared: nothing is taken*)
+        if full = name then NONE
+        else if takes_over lthy key then
+          refused place "the concept mechanism takes over the parsing of this short name"
+            ("Please write " ^ quote name ^ " instead")
+        else if Sign.declared_const (Proof_Context.theory_of lthy) full then
+          refused place (quote (Proof_Context.extern_const lthy full) ^ " is already a constant")
+            "Please use a different name"
+        else NONE
+      end;
+  in
+    if kind <> Markup.constantN then NONE
+    else
+      (case Concept_Package.place_of lthy of
+        Concept_Package.In_Concept _ => check "concept"
+      | Concept_Package.In_Instance _ => check "instance contexts"
+      | Concept_Package.Outside => NONE)
+  end;
+
+(*Elsewhere, where the concept mechanism takes over the name: an alias to what the short name
+  already reads changes nothing, and the sources stay in front of it*)
+fun alias_warning_text lthy {kind, binding, name} =
+  let
+    val key = Binding.name_of binding;
+    fun reads_target () =
+      is_none (Proof_Context.lookup_free lthy key) andalso
+      (case try (#1 o Proof_Context.check_const {proper = true, strict = false} lthy) (key, []) of
+        SOME (Const (c, _)) => c = name
+      | _ => false);
+  in
+    if kind = Markup.constantN andalso Concept_Package.place_of lthy = Concept_Package.Outside
+      andalso reads_target () andalso takes_over lthy key
+    then
+      SOME ("The alias " ^ quote key ^ Position.here (Binding.pos_of binding) ^
+        " has no effect, because the concept mechanism takes over the parsing of the short name " ^
+        quote key ^ ", and the short name is overloaded with multiple terms\n" ^
+        "Please write " ^ quote name ^ " instead")
+    else NONE
+  end;
+
+
+
+(** setup **)
+
+val setup =
+  Theory.at_begin tidy
+  #> Context.theory_map
+   (Syntax_Phases.Head_Position.add 0
+      (fn (ctxt, c) => fn b => b orelse is_template (Proof_Context.theory_of ctxt) c) #>
+    Syntax_Phases.Decode_Free.add 0 decode_free #>
+    Concept_Package.Declared.add 0 declared #>
+    Concept_Package.Defined.add 0 defined #>
+    Concept_Instance.Declared.add 0 instance_declared #>
+    Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
+      (case (declare, Concept_Package.place_of lthy) of
+        (SOME _, _) => declare
+      | (NONE, Concept_Package.Outside) => NONE
+      | (NONE, place) => SOME (block_notation place))) #>
+    Local_Theory.Local_Alias.add 0 (fn (lthy, alias) => fn () =>
+      (case alias_error_text lthy alias of
+        SOME msg => error msg
+      | NONE => Option.app warning (alias_warning_text lthy alias))) #>
+    Proof_Context.Implicit_Structure_Type.add 0 (fn (ctxt, T) => fn b =>
+      b orelse is_some (concept_of_written_type ctxt T)) #>
+    Proof_Context.Printable_Const.add 0 printable_const #>
+    Syntax_Phases.marks_term_check ~200 "concept_notation" check #>
+    Syntax_Phases.term_check' ~1 "concept_placeholder" placeholder_check #>
+    Syntax_Phases.term_uncheck 2 "concept_notation" uncheck)
+  #> Sign.parse_translation [("_concept_name_index", name_index_tr)]
+  #> Sign.print_translation [(Lexicon.mark_const trigger_head, notation_tr')];
+
+end;
