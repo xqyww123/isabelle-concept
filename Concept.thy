@@ -18,6 +18,7 @@ setup \<open>Concept.add_predicate \<^const_name>\<open>concept\<close> \<^const
 
 ML_file \<open>undetermined_types.ML\<close>
 ML_file \<open>concept_type.ML\<close>
+ML_file \<open>rule_attributes.ML\<close>
 ML_file \<open>concept_package.ML\<close>
 ML_file \<open>forward_loop_detection.ML\<close>
 ML_file \<open>concept_reasoner.ML\<close>

@@ -2124,4 +2124,17 @@ val _ =
   end;
 
 
+
+(** xOF **)
+
+(*the copy of a rule at the concept fact that fills its premise i*)
+val _ =
+  Theory.setup
+    (Context.theory_map
+      (Concept.Copy_Rule.add 0 (fn {context, fact, i, pos} => fn rule =>
+        (case copy_at context {first = false} pos i rule fact of
+          SOME th => raise Concept.Copy_Rule.Success th
+        | NONE => rule))));
+
+
 end;

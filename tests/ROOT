@@ -146,3 +146,16 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     "HOL-Eisbach"
   theories
     Local_Context_Warn_Test
+
+session Concept_Rule_Attributes_Test in "Rule_Attributes" = Concept +
+  description "
+    Zone A: the attribute xOF (rule_attributes.ML, with its hooks in Pure's concept.ML and their
+    registrations in session Concept): positions filled as OF fills them, iffs and definitions
+    read as rules, concept facts filling concept premises, the copy of the rule at the leftmost
+    one, and the texts of its errors (ai-artifacts/CONCEPT_PLAN_INDEX.md section 9,
+    CONCEPT_A_DECLARATION_PLAN.md 2.6 and 10.1).  A rule of the test world is stated with sorry.
+    The theory writes what it checks to xof_test.out next to it.
+  "
+  options [quick_and_dirty, parallel_proofs = 0]
+  theories
+    Xof_Test

@@ -657,6 +657,87 @@ fun no_concept_premise ctxt rule =
   error ("The rule " ^ quote (Syntax.string_of_term ctxt (Thm.prop_of rule)) ^
     " has no concept premise at all");
 
+
+(* xOF *)
+
+(*The number of premises of the rule that xOF reads the iff of an instance as, one for each
+  premise of the instance, or the definition of a concept as, one for each premise of its
+  construction rule: a premise that is a conjunction is not split.  None for any other
+  theorem*)
+fun iff_premise_count ctxt th =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val prop = Thm.prop_of th;
+    fun definition c =
+      Concept.concept_of_predicate thy c
+      |> Option.mapPartial (get_concept thy)
+      |> Option.mapPartial (fn {def, construction, ...} =>
+          if Pattern.matches thy (Thm.prop_of def, prop)
+          then SOME (Thm.nprems_of construction) else NONE);
+    fun instance_iff t rhs =
+      (case Term.head_of t of
+        Const (x, _) =>
+          Concept_Type.get_instance thy x
+          |> Option.mapPartial (fn {const, params, premises, constraint, ...} =>
+              let
+                val pattern =
+                  Logic.varify_global (Logic.mk_conjunction
+                    (Logic.mk_term (list_comb (const, params)), Logic.mk_term constraint));
+                val object = Logic.mk_conjunction (Logic.mk_term t, Logic.mk_term rhs);
+              in if Pattern.matches thy (pattern, object) then SOME (length premises) else NONE end)
+      | _ => NONE);
+  in
+    (case prop of
+      Const (\<^const_name>\<open>Pure.eq\<close>, _) $ lhs $ _ =>
+        (case Term.head_of lhs of Const (c, _) => definition c | _ => NONE)
+    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>HOL.eq _ for \<open>_ $ t\<close> rhs\<close>\<close>\<close> => instance_iff t rhs
+    | _ => NONE)
+  end;
+
+(*a concept premise filled along parent edges; the approved text where the fact is of no
+  descendant of the concept of the premise*)
+val _ =
+  Theory.setup
+   (Context.theory_map
+     (Concept.Fill_Premise.add 0 (fn {context, fact, i, pos} => fn rule =>
+        (case fill_concept_premise context i rule fact of
+          SOME th => raise Concept.Fill_Premise.Success th
+        | NONE => (refuse_fill context {first = false} pos i rule fact; rule))) #>
+      Concept.Iff_Premise_Count.add 0 (fn (ctxt, th) => fn count =>
+        if is_some count then count else iff_premise_count ctxt th)));
+
+(*the approved texts of xOF (10.1): more facts than positions; a fact that does not fill its
+  position, the premise as xOF reads the rule*)
+fun xof_too_many ctxt {rule, premises, facts} =
+  "xOF is given " ^ string_of_int facts ^ (if facts = 1 then " fact" else " facts") ^
+  ", but the rule " ^ quote (Syntax.string_of_term ctxt (Thm.prop_of rule)) ^ " takes " ^
+  (if premises = 0 then "none" else "at most " ^ string_of_int premises);
+
+fun xof_unfilled ctxt ({read, i, fact, pos, ...}: Rule_Attributes.unfilled) =
+  quote (Syntax.string_of_term ctxt (Thm.prop_of fact)) ^ Position.here pos ^
+  " cannot fill premise " ^ string_of_int i ^ ", which is " ^
+  quote (Syntax.string_of_term ctxt (Thm.prem_of read i));
+
+val xof_params : Rule_Attributes.params =
+  {concept =
+    SOME {is_concept_prop = Concept.is_concept_prop, fill_premise = Concept.fill_premise,
+      copy_rule = Concept.copy_rule, iff_premise_count = Concept.iff_premise_count},
+   prove_premise = fn _ => fn _ => fn _ => NONE,
+   too_many = xof_too_many,
+   unfilled = xof_unfilled};
+
+val _ =
+  Theory.setup
+    (Attrib.setup \<^binding>\<open>xOF\<close>
+      (Scan.repeat
+        (Scan.lift (Args.$$$ "_") >> K NONE ||
+          Scan.lift (Scan.ahead Parse.not_eof) -- Attrib.thm >>
+            (fn (tok, th) => SOME (th, Token.pos_of tok))) >>
+        (fn args =>
+          Thm.rule_attribute (map_filter (Option.map #1) args) (fn context =>
+            Rule_Attributes.xOF xof_params (Context.proof_of context) args)))
+      "facts filling the premises of a rule by position, concept facts as concepts fill them");
+
 (*a concept with a type of its own has the rule C.equality*)
 fun owns_type thy name = #owner (Concept_Type.the_info thy name) = name;
 
