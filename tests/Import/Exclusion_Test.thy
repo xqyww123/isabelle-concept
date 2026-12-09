@@ -1,6 +1,6 @@
-(*test of the exclusion of super = t (5.3 of CONCEPT_E_IMPORT_PLAN.md, "how the two exclusions
-  are judged"; concept E, 2026-12-07).  Every rule is marked, so that a named
-  copy shows where its row is imported*)
+(*test of the exclusion of a part given by a term, P = t (5.3 of CONCEPT_E_IMPORT_PLAN.md,
+  "how the two exclusions are judged"; concept E, 2026-12-07).  Every rule is marked, so that
+  a named copy shows where its row is imported*)
 theory Exclusion_Test
   imports Concept.Concept
 begin
@@ -79,26 +79,26 @@ text \<open>three sources of the ring node: without parameters and conditions; w
   not opened; with a condition, opened at its declaration with copies under its premise\<close>
 
 concept_instance zm8: m8 where carrier = "UNIV :: int set"  one = "1" by -
-concept_instance zr8: r8 where super = zm8  zero = "0"  rv.one = "1" by -
-concept_instance pr8: r8 where super = zm8  zero = "n"  rv.one = "1" for n :: int by -
-concept_instance qr8: r8 where super = zm8  zero = "0"  rv.one = "1" if q: "qc8 True" sorry
+concept_instance zr8: r8 where m8 = zm8  zero = "0"  rv.one = "1" by -
+concept_instance pr8: r8 where m8 = zm8  zero = "n"  rv.one = "1" for n :: int by -
+concept_instance qr8: r8 where m8 = zm8  zero = "0"  rv.one = "1" if q: "qc8 True" sorry
 
 text \<open>the instances of c8 on them\<close>
 
-concept_instance cA: c8 where super = zr8  flag = "True" by -
-concept_instance cB: c8 where super = "pr8 3"  flag = "True" by -
-concept_instance cC: c8 where super = qr8  flag = "True" sorry
+concept_instance cA: c8 where r8 = zr8  flag = "True" by -
+concept_instance cB: c8 where r8 = "pr8 3"  flag = "True" by -
+concept_instance cC: c8 where r8 = qr8  flag = "True" sorry
 
 ML_val \<open>
   val thy = \<^theory>;
   val a = XTest.named thy "cA" and b = XTest.named thy "cB" and c = XTest.named thy "cC";
   val _ = XTest.named thy "zr8";
-  val _ = XTest.check "cA, super = zr8 without parameters and conditions: the rows of r8 and m8 are not imported"
+  val _ = XTest.check "cA, r8 = zr8 without parameters and conditions: the rows of r8 and m8 are not imported"
     (XTest.has_rule a "c_rule" andalso not (XTest.has_rule a "r_rule") andalso
       not (XTest.has_rule a "m_rule"));
-  val _ = XTest.check "cB, super = pr8 3 with a parameter: every row is imported"
+  val _ = XTest.check "cB, r8 = pr8 3 with a parameter: every row is imported"
     (XTest.has_rule b "c_rule" andalso XTest.has_rule b "r_rule" andalso XTest.has_rule b "m_rule");
-  val _ = XTest.check "cC, super = qr8 with a condition: every row is imported"
+  val _ = XTest.check "cC, r8 = qr8 with a condition: every row is imported"
     (XTest.has_rule c "c_rule" andalso XTest.has_rule c "r_rule" andalso XTest.has_rule c "m_rule");
 \<close>
 
@@ -118,7 +118,7 @@ ML_val \<open>
 
 text \<open>use_concept on an instance with a parameter whose ring node is zr8: the same judgement\<close>
 
-concept_instance cP: c8 where super = zr8  flag = "b" for b :: bool by -
+concept_instance cP: c8 where r8 = zr8  flag = "b" for b :: bool by -
 
 lemma True
 proof -
@@ -127,7 +127,7 @@ proof -
     fun bound name = can (Proof_Context.get_thms \<^context>) name;
     val found = filter bound ["K.c8.c_rule", "K.r8.r_rule", "K.m8.m_rule"];
     val _ = XTest.out ("  names below K: " ^ commas found);
-    val _ = XTest.check "use_concept at cP True, super = zr8: the rows of r8 and m8 are not imported"
+    val _ = XTest.check "use_concept at cP True, r8 = zr8: the rows of r8 and m8 are not imported"
       (found = ["K.c8.c_rule"]);
   \<close>
   show ?thesis ..
@@ -143,7 +143,7 @@ concept 'a cm9 = "'a m8" + cflag :: bool
 lemma (in cm9) cm_rule [simp, concept_export]: "tag_cm (cm9.cflag \<S>) = True"
   sorry
 
-concept 'a d9 = "'a r8" + zz: "int cm9" where super = zm8
+concept 'a d9 = "'a r8" + zz: "int cm9" where m8 = zm8
 
 ML_val \<open>
   val thy = \<^theory>;
@@ -220,12 +220,12 @@ ML_val \<open>
 \<close>
 
 text \<open>a node whose path passes through a view with a qualifier and then further down (review of
-  2026-12-07, AD4): the view y of e9 has the node of cv.super given as zm8, where cv is a view of
-  k9 on cm9 and super is the major parent m8 of cm9.  The site of cv makes rows of k9 from the
+  2026-12-07, AD4): the view y of e9 has the node of cv.m8 given as zm8, where cv is a view of
+  k9 on cm9 and m8 is the major parent of cm9.  The site of cv makes rows of k9 from the
   tables of cm9 and of m8; at the view y the rows from m8 are not made, the row from cm9 is\<close>
 
 concept 'a k9 = carrier :: "'a set" + cv: "'a cm9" where carrier = carrier
-concept 'a e9 = carrier :: "'a set" + y: "int k9" where cv.super = zm8
+concept 'a e9 = carrier :: "'a set" + y: "int k9" where cv.m8 = zm8
 
 ML_val \<open>
   val thy = \<^theory>;

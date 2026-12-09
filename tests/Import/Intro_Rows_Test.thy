@@ -76,7 +76,7 @@ consts units5 :: "'a m5 \<Rightarrow> 'a m5"
 consts units5' :: "'a m5 \<Rightarrow> 'a m5"
 
 concept_instance zm5: m5 where carrier = "UNIV :: int set"  one = "1" by -
-concept_instance zr5: r5 where super = zm5  zero = "0" by -
+concept_instance zr5: r5 where m5 = zm5  zero = "0" by -
 
 ML_val \<open>
   val _ = ITest.check "before the rule: concept_fact does not prove the goal on the source"
@@ -127,7 +127,7 @@ ML_val \<open>
 text \<open>an instance declared after the rule gets the copy\<close>
 
 concept_instance zm6: m5 where carrier = "UNIV :: nat set"  one = "1" by -
-concept_instance zr6: r5 where super = zm6  zero = "0" by -
+concept_instance zr6: r5 where m5 = zm6  zero = "0" by -
 
 ML_val \<open>
   val _ = ITest.check "a later instance gets the copy"
@@ -161,7 +161,7 @@ ML_val \<open>
 text \<open>an instance declared after the deletion does not get the copy\<close>
 
 concept_instance zm7: m5 where carrier = "UNIV :: bool set"  one = "True" by -
-concept_instance zr7: r5 where super = zm7  zero = "False" by -
+concept_instance zr7: r5 where m5 = zm7  zero = "False" by -
 
 ML_val \<open>
   val _ = ITest.check "after the deletion a new instance has no copy of the rule"

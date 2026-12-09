@@ -18,20 +18,20 @@ ML \<open>
 subsection \<open>Concepts that own a type, a refinement, a major parent written as a refinement\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>monoid\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>monoid\<close>, args = [a], parent = NONE,
     items =
      [field "carrier" \<^typ>\<open>'a set\<close>, field "mult" \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>,
       field "one" \<^typ>\<open>'a\<close>]} #> snd
 \<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>group\<close>, args = [a],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>group\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>),
     items = [field "inv" \<^typ>\<open>'a \<Rightarrow> 'a\<close>]} #> snd
 \<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>comm_group\<close>, args = [a],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>comm_group\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>), items = []} #> snd
 \<close>
 
@@ -48,7 +48,7 @@ ML \<open>
 \<close>
 
 setup \<open>fn thy =>
-  thy |> Concept_Type.declare {name = \<^binding>\<open>ring\<close>, args = [a],
+  thy |> Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>ring\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], Sign.full_name thy \<^binding>\<open>comm_group\<close>),
     items = [field "times" \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>, field "unit" \<^typ>\<open>'a\<close>]} |> snd
 \<close>
@@ -139,26 +139,26 @@ lemma "concept (group.monoid G) = concept G"
 subsection \<open>A major parent at an instantiated type; two type arguments; sorts\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>natg\<close>, args = [],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>natg\<close>, args = [],
     parent = SOME ([\<^typ>\<open>nat\<close>], \<^type_name>\<open>monoid\<close>),
     items = [field "extra" \<^typ>\<open>nat\<close>]} #> snd
 \<close>
 term "monoid.one (natg.monoid N) + natg.extra N"
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>natm\<close>, args = [],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>natm\<close>, args = [],
     parent = SOME ([\<^typ>\<open>nat\<close>], \<^type_name>\<open>monoid\<close>), items = []} #> snd
 \<close>
 ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "natm" = Syntax.read_typ \<^context> "nat monoid")\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>hom\<close>, args = [a, ("'b", \<^sort>\<open>type\<close>)],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>hom\<close>, args = [a, ("'b", \<^sort>\<open>type\<close>)],
     parent = NONE, items = [field "f" \<^typ>\<open>'a \<Rightarrow> 'b\<close>]} #> snd
 \<close>
 term "hom.f (h :: ('a, 'b) hom) x"
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>ordmon\<close>, args = [("'a", \<^sort>\<open>order\<close>)],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>ordmon\<close>, args = [("'a", \<^sort>\<open>order\<close>)],
     parent = SOME ([\<^typ>\<open>'a::order\<close>], \<^type_name>\<open>monoid\<close>),
     items = [field "top" \<^typ>\<open>'a::order\<close>]} #> snd
 \<close>
@@ -259,14 +259,14 @@ ML \<open>
 subsection \<open>Views with a qualifier\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>order\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>order\<close>, args = [a], parent = NONE,
     items = [field "carrier" \<^typ>\<open>'a set\<close>, field "le" \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> bool\<close>]} #> snd
 \<close>
 
 text \<open>the view takes its carrier from the group and stores its order as an anonymous leaf\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>ordered_group\<close>, args = [a],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>ordered_group\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
     items =
      [Concept_Type.View {qualifier = \<^binding>\<open>ord\<close>,
@@ -347,7 +347,7 @@ text \<open>a view that stores every leaf of its parent, those of the parent's m
   premise for all of them\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>pointed\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>pointed\<close>, args = [a], parent = NONE,
     items =
      [Concept_Type.View {qualifier = \<^binding>\<open>g\<close>,
         parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>), where_ = []},
@@ -364,7 +364,7 @@ lemma pointed_equality:
 text \<open>a view of a view: the anonymous leaves of the parent are anonymous leaves here\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>two\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>two\<close>, args = [a], parent = NONE,
     items =
      [Concept_Type.View {qualifier = \<^binding>\<open>p\<close>,
         parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pointed\<close>), where_ = []},
@@ -403,7 +403,7 @@ ML \<open>
     Concept_Type.View {qualifier = Binding.name "ord",
       parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>), where_ = where_};
   fun decl items =
-    {name = Binding.name "og2", args = [a], parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
+    {no_type_reuse = false, name = Binding.name "og2", args = [a], parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
       items = items};
   val no_field = error_of thy (decl [view [([("foo", Position.none)], "carrier")]]);
   val _ = writeln no_field;
@@ -418,7 +418,7 @@ ML \<open>
   (*a type parameter that occurs only in a view all of whose fields are assigned*)
   val unused =
     error_of thy
-      {name = Binding.name "og3", args = [a, ("'b", \<^sort>\<open>type\<close>)],
+      {no_type_reuse = false, name = Binding.name "og3", args = [a, ("'b", \<^sort>\<open>type\<close>)],
         parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
         items =
          [Concept_Type.View {qualifier = Binding.name "ord",
@@ -434,15 +434,13 @@ ML \<open>
   val thy = \<^theory>;
   val monoid = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>);
   val group = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>);
-  fun decl name parent items = {name = Binding.name name, args = [a], parent = parent, items = items};
+  fun decl name parent items =
+    {no_type_reuse = false, name = Binding.name name, args = [a], parent = parent, items = items};
   fun expect text d = \<^assert> (error_of thy d = text);
 
   val _ =
     expect "Duplicate definition of concept \"group\""
       (decl "group" monoid [field "inv" \<^typ>\<open>'a\<close>]);
-  val _ =
-    expect "Illegal component name \"super\" in concept \"foo\": this name is reserved"
-      (decl "foo" monoid [field "super" \<^typ>\<open>'a\<close>]);
   val _ =
     expect "Illegal component name \"others\" in concept \"foo\": this name is reserved"
       (decl "foo" monoid [field "others" \<^typ>\<open>'a\<close>]);
@@ -455,16 +453,46 @@ ML \<open>
       (decl "foo" monoid
         [Concept_Type.View {qualifier = Binding.name "\<S>",
           parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>), where_ = []}]);
-  (*names that were reserved for the more slot and for truncation are ordinary names now*)
+  (*names that were reserved for the more slot, for truncation and for the major parent's part
+    are ordinary names now*)
   val _ =
     Concept_Type.declare
-      (decl "foo" monoid [field "more" \<^typ>\<open>'a\<close>, field "truncate" \<^typ>\<open>'a\<close>]) thy;
+      (decl "foo" monoid
+        [field "more" \<^typ>\<open>'a\<close>, field "truncate" \<^typ>\<open>'a\<close>, field "super" \<^typ>\<open>'a\<close>])
+      thy;
   val _ = Concept_Type.declare (decl "bar_scheme" monoid [field "x" \<^typ>\<open>'a\<close>]) thy;
-  (*the name of the major parent is that of its view*)
+  (*the naming rules.  A component is not named as its concept, nor as a concept on the major
+    chain: the major parent, one farther up, one that only a refinement leads to*)
+  val comm_group = SOME ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.comm_group");
   val _ =
     expect
-      "You cannot name a component as \"group\" as it is reserved for the base of the concept \"bigroup\""
+      ("You cannot name a component as \"foo\" as it is the name of the concept itself\n" ^
+        "Please use a different name for one of them, for example \"foo_struct\" for the concept")
+      (decl "foo" monoid [field "foo" \<^typ>\<open>'a\<close>]);
+  val _ =
+    expect "You cannot name a component as \"group\" as it clashes with the group concept of \"bigroup\""
       (decl "bigroup" group [field "group" \<^typ>\<open>'a set\<close>]);
+  val _ =
+    expect "You cannot name a component as \"monoid\" as it clashes with the monoid concept of \"foo\""
+      (decl "foo" group [field "monoid" \<^typ>\<open>'a set\<close>]);
+  val _ =
+    expect "You cannot name a component as \"group\" as it clashes with the group concept of \"foo\""
+      (decl "foo" comm_group [field "group" \<^typ>\<open>'a set\<close>]);
+  (*a concept is not named as a component it inherits, a field or a view with a qualifier, nor
+    others*)
+  val _ =
+    expect
+      ("You cannot name a concept as \"mult\" as it inherits a component of this name from the " ^
+        "concept \"monoid\"\nPlease use a different name, for example \"mult_struct\"")
+      (decl "mult" group [field "x" \<^typ>\<open>'a\<close>]);
+  val _ =
+    expect
+      ("You cannot name a concept as \"ord\" as it inherits a component of this name from the " ^
+        "concept \"ordered_group\"\nPlease use a different name, for example \"ord_struct\"")
+      (decl "ord" (SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>)) [field "x" \<^typ>\<open>'a\<close>]);
+  val _ =
+    expect "Illegal concept name \"others\": this name is reserved"
+      (decl "others" monoid [field "x" \<^typ>\<open>'a\<close>]);
   val _ =
     expect "Duplicate component \"x\" in concept \"foo\""
       (decl "foo" monoid [field "x" \<^typ>\<open>'a\<close>, field "x" \<^typ>\<open>'a\<close>]);

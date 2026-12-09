@@ -125,9 +125,9 @@
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
     The parent has no name; every component and every assumption has one
   'a e33 = "'a group" + group: "'a group" where carrier = carrier
-    You cannot name a component as "group" (line 1) as it is reserved for the base of the concept "e33"
+    You cannot name a component as "group" (line 1) as it clashes with the group concept of "e33"
   'a e34 = "'a group" + group :: 'a
-    You cannot name a component as "group" (line 1) as it is reserved for the base of the concept "e34"
+    You cannot name a component as "group" (line 1) as it clashes with the group concept of "e34"
   'a e35 = "'a group" + equality: "'a group" where carrier = carrier
     You cannot name a component as "equality" (line 1) as it is reserved for a fact of the concept "e35"
   'a e36 = "'a group" + equality :: 'a
@@ -149,6 +149,31 @@
     no error
   'a e51 = "'a group" + item_rules: "'a order" where carrier = carrier le = "(=)"
     You cannot name a component as "item_rules" (line 1) as it is reserved for a fact of the concept "e51"
+  (no_type_reus) 'a e52 = "'a group"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  (overloaded) 'a e53 = "'a group"
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+    The parent has no name; every component and every assumption has one
+  'a e54 = "'a group" + e54 :: 'a
+    You cannot name a component as "e54" (line 1) as it is the name of the concept itself
+    Please use a different name for one of them, for example "e54_struct" for the concept
+  'a mult = "'a group"
+    You cannot name a concept as "mult" (line 1) as it inherits a component of this name from the concept "monoid"
+    Please use a different name, for example "mult_struct"
+  'a others = "'a group"
+    Illegal concept name "others" (line 1): this name is reserved
+  'a monoid = "'a group"
+    You cannot name a concept as "monoid" (line 1) as this name is reserved for its monoid part
+    Please use a different name
   'a e29 = "'a group" + assumes a: "x = x"
  and b: "y = y"
  and a: "z = z"
@@ -172,7 +197,7 @@
     The parent has no name; every component and every assumption has one
   'a e40 = "'a group"
  + group: "'a group" where carrier = carrier
-    You cannot name a component as "group" (line 2) as it is reserved for the base of the concept "e40"
+    You cannot name a component as "group" (line 2) as it clashes with the group concept of "e40"
   'a e41 = "'a group"
  + equality: "'a group" where carrier = carrier
     You cannot name a component as "equality" (line 2) as it is reserved for a fact of the concept "e41"

@@ -1,18 +1,18 @@
 no field, below a view:
 The component v.ord: "'a order" of concept "e1" has no component named "foo"
 Its components are "carrier", "le"
-no field, below super:
-The component v.super: "'a monoid" of concept "e2" has no component named "foo"
+no field, below the name of the major parent:
+The component v.monoid: "'a monoid" of concept "e2" has no component named "foo"
 Its components are "carrier", "mult", "one"
 no field, below a leaf:
 The component ord: "'a order" of concept "e3" has no component named "carrier.foo"
 Its components are "carrier", "le"
-super of a concept without a major parent:
-The component ord: "'a order" of concept "e4" has no component named "super"
-Its components are "carrier", "le"
+super on a node with a major parent:
+The component v: "'a group" of concept "e4" has no component named "super"
+Its components are "carrier", "mult", "one", "inv"; its base is named "monoid"
 no field, the node has a major parent:
 The component v: "'a group" of concept "e16" has no component named "foo"
-Its components are "carrier", "mult", "one", "inv"; "super" stands for its monoid part
+Its components are "carrier", "mult", "one", "inv"; its base is named "monoid"
 a field twice, as a whole and in part:
 The component "v.w.le" is specified twice: by "v.w" and by "v.w.le"
 given by the parent, a leaf:
@@ -21,8 +21,8 @@ given by the parent, through a node:
 The component "v.w.carrier" is already specified by "fixed" itself as "UNIV"; it cannot be specified again
 type of a leaf:
 The component "ord.le" expects type "'a \<Rightarrow> 'a \<Rightarrow> bool", but the assigned value "\<lambda>x y. x" has type "'b \<Rightarrow> 'c \<Rightarrow> 'b"
-type of super:
-"cm.super" stands for its group part, of type "'a group", but the assigned value "carrier" has type "'a set"
+type of the major parent's part:
+The component "cm.group" expects type "'a group", but the assigned value "carrier" has type "'a set"
 undetermined type:
 The assignment of the component "ord.le" needs a type annotation on the term "{}"
 a view declared later:

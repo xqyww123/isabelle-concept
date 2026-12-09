@@ -348,7 +348,7 @@ ML \<open>
   val _ = check (error_of "'a foo = \"'a group\" + equality: \"'a order\"")
     "You cannot name a component as \"equality\" as it is reserved for a fact of the concept \"foo\"";
   val _ = check (error_of "'a foo = \"'a group\" + group :: 'a")
-    "You cannot name a component as \"group\" as it is reserved for the base of the concept \"foo\"";
+    "You cannot name a component as \"group\" as it clashes with the group concept of \"foo\"";
 \<close>
 
 text \<open>a constant of a block with the name of the view of the major parent\<close>

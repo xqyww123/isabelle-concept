@@ -98,7 +98,7 @@ text \<open>The equation of the part with its source has the premise concept (co
   context of the obligation proves: the part is said of the source.\<close>
 
 concept_instance cond: "int group"
-  where super = zint  inv = "uminus"
+  where monoid = zint  inv = "uminus"
   if c: "b \<or> \<not> b"
   for b :: bool
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
@@ -279,7 +279,7 @@ text \<open>A part taken from a parameter of which an if clause says a concept: 
 concept 'a pointed = "'a monoid" + pt :: 'a + assumes pt_in: "pt \<in> carrier"
 
 concept_instance at_one: "'a pointed"
-  where super = K  pt = "monoid.one K"
+  where monoid = K  pt = "monoid.one K"
   if K: "'a monoid"
   using K by (auto simp: monoid.closed monoid.assoc)
 
@@ -372,7 +372,7 @@ text \<open>An equation whose two sides are the same once the part is said of it
   left out: no obligation, no name.\<close>
 
 concept_instance zg7: "int group"
-  where super = zr  inv = "uminus"
+  where monoid = zr  inv = "uminus"
   rewrites r: "dbl (group.monoid zg7) x = dbl zr x"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by simp_all
@@ -389,7 +389,7 @@ text \<open>The same where the equation of the part with its source needs the im
   stage proves by the condition; the user gets that the point is in the carrier.\<close>
 
 concept_instance at_one2: "'a pointed"
-  where super = K  pt = "monoid.one K"
+  where monoid = K  pt = "monoid.one K"
   rewrites r: "dbl (pointed.monoid (at_one2 K)) x = dbl K x"
   if K: "'a monoid"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
@@ -399,7 +399,7 @@ text \<open>The left side of a stored equation has the part said of its source: 
   equation meets what simp makes of a term.\<close>
 
 concept_instance zg8: "int group"
-  where super = zint  inv = "uminus"
+  where monoid = zint  inv = "uminus"
   rewrites k: "dbl (group.monoid zg8) x = 2 * x"
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (simp_all add: dbl_def)
@@ -450,7 +450,7 @@ definition tw :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a"
 context group begin
 ML \<open>val _ = \<^assert> (not (Concept_Type.may_rewrite \<^context> \<^term>\<open>tw\<close>))\<close>
 concept_instance same2: "'a group"
-  where super = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>"  inv = "group.inv \<S>"
   rewrites t: "tw (group.monoid (group.same2 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
     group.monoid[OF group_axiom] tw_def)
@@ -471,7 +471,7 @@ text \<open>A part given by a structure of a concept further down the major chai
   argument of the concept is not written: it comes from that structure.\<close>
 
 concept_instance zp: pointed
-  where super = zg  pt = "0"
+  where monoid = zg  pt = "0"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp
 
@@ -516,8 +516,8 @@ ML \<open>
   (*a named clause with a clause path = term: the approved text*)
   val _ = check (error_of "e: group where g: zg  inv = \"uminus\"")
     "Cannot specify \"inv\"⌂ because g: \"zg\"⌂ already specifies every component of \"e\"";
-  val _ = check (error_of "e: group where g: zg  inv = \"uminus\"  super.one = \"0\"")
-    ("Cannot specify \"inv\"⌂ and \"super.one\"⌂ because g: \"zg\"⌂ already specifies every " ^
+  val _ = check (error_of "e: group where g: zg  inv = \"uminus\"  monoid.one = \"0\"")
+    ("Cannot specify \"inv\"⌂ and \"monoid.one\"⌂ because g: \"zg\"⌂ already specifies every " ^
       "component of \"e\"");
   val _ = check (error_of "e: group = zg where g: \"group.sub zg UNIV\"")
     ("Cannot specify \"others\"⌂ because g: \"group.sub zg UNIV\"⌂ already specifies every " ^
@@ -568,7 +568,7 @@ ML \<open>
     equation; none is an error*)
   val (msg, warnings) =
     capturing "The rewriting" error_of
-      ("zw: \"int group\" where super = zr  inv = \"uminus\"\n" ^
+      ("zw: \"int group\" where monoid = zr  inv = \"uminus\"\n" ^
        "  rewrites \"dbl (group.monoid zw) x = dbl zr x\"\n" ^
        "    and \"monoid.one (group.monoid zw) = monoid.one zr\"");
   val _ = check msg "no error";

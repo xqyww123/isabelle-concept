@@ -50,7 +50,7 @@ setup \<open>
       Concept_Type.View {qualifier = Binding.name q, parent = ([A], \<^type_name>\<open>order\<close>),
         where_ = map (apfst I.path) (("carrier", "carrier") :: wh)};
   in
-    Concept_Type.declare {name = \<^binding>\<open>og3\<close>, args = [a],
+    Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>og3\<close>, args = [a],
       parent = SOME ([A], \<^type_name>\<open>group\<close>),
       items =
        [order "ord" [], order "ord2" [("le", "order.le ord")],
@@ -106,14 +106,14 @@ text \<open>dd2: v holds the leaf x at both of its fields; u is given the read t
   the view as a whole.\<close>
 setup \<open>
   let val A = \<^typ>\<open>'a\<close> in
-    Concept_Type.declare {name = \<^binding>\<open>dd2\<close>, args = [a], parent = NONE,
+    Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>dd2\<close>, args = [a], parent = NONE,
       items =
        [field "x" A,
         Concept_Type.View {qualifier = \<^binding>\<open>v\<close>, parent = ([A], \<^type_name>\<open>pair\<close>),
           where_ = [(I.path "a", "x"), (I.path "b", "x")]},
         Concept_Type.View {qualifier = \<^binding>\<open>u\<close>, parent = ([A], \<^type_name>\<open>pair\<close>),
           where_ = [(I.path "a", "pair.b v")]}]} #> snd #>
-    Concept_Type.declare {name = \<^binding>\<open>og6\<close>, args = [a],
+    Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>og6\<close>, args = [a],
       parent = SOME ([A], \<^type_name>\<open>group\<close>),
       items =
        [Concept_Type.View {qualifier = \<^binding>\<open>o1\<close>, parent = ([A], \<^type_name>\<open>order\<close>),

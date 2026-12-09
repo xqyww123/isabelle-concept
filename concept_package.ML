@@ -11,7 +11,8 @@ sig
   type item =
    {name: binding, typ: string, mixfix: mixfix, where_: (Position.T * clause list) option}
   type header =
-   {args: (string * string option) list, name: binding, major: string option, items: item list,
+   {no_type_reuse: bool, args: (string * string option) list, name: binding,
+    major: string option, items: item list,
     assumes: (Attrib.binding * (string * string list) list) list}
   val name: binding parser
   val path: (string * Position.T) list parser
@@ -109,7 +110,8 @@ type clause = (string * Position.T) list * string;
 type item =
  {name: binding, typ: string, mixfix: mixfix, where_: (Position.T * clause list) option};
 type header =
- {args: (string * string option) list, name: binding, major: string option, items: item list,
+ {no_type_reuse: bool, args: (string * string option) list, name: binding,
+  major: string option, items: item list,
   assumes: (Attrib.binding * (string * string list) list) list};
 
 (*the approved text of a command, at a position: the lines of its correct use after the first*)
@@ -165,13 +167,24 @@ val assumption = name -- Parse.opt_attribs --| Parse.$$$ ":" -- cut (Scan.repeat
 (*each assumption is cut on its own: the one after "and" too*)
 val assumes = Parse.$$$ "assumes" |-- Parse.and_list1 (cut assumption);
 
+(*the option no_type_reuse in parentheses before the type parameters: "(" followed by anything
+  but a type variable.  It is read as a name and not a keyword, so that another word in its
+  place is bad syntax*)
+val no_type_reuse =
+  Scan.optional
+    (Parse.$$$ "(" -- Scan.ahead (Scan.one (not o Token.is_kind Token.Type_Ident)) |--
+      cut (Parse.name :|-- (fn x => if x = "no_type_reuse" then Scan.succeed true else Scan.fail)
+        --| Parse.$$$ ")"))
+    false;
+
 val header: header parser =
-  cut Parse.type_args_constrained -- cut name --| cut (Parse.$$$ "=") --
+  no_type_reuse -- cut Parse.type_args_constrained -- cut name --| cut (Parse.$$$ "=") --
   cut (item >> (fn it => (NONE, [it])) || Parse.typ >> (fn T => (SOME T, []))) --
   Scan.repeat (Parse.$$$ "+" |-- item) --
   Scan.optional (Parse.$$$ "+" |-- cut assumes) []
-  >> (fn ((((args, b), (major, first)), items), asms) =>
-    {args = args, name = b, major = major, items = first @ items, assumes = asms});
+  >> (fn (((((no_reuse, args), b), (major, first)), items), asms) =>
+    {no_type_reuse = no_reuse, args = args, name = b, major = major, items = first @ items,
+     assumes = asms});
 
 
 (* types *)
@@ -185,7 +198,7 @@ fun dest_written thy (Type (c, Ts)) =
 (*the type of a concept from the items of its header: the first parent without a name is the
   major parent, a named item is a parent with a qualifier when its type names a concept, else a
   field*)
-fun declare_type ({args, name = b, major, items, ...}: header) thy =
+fun declare_type ({no_type_reuse, args, name = b, major, items, ...}: header) thy =
   let
     val ctxt0 = Proof_Context.init_global thy;
     val args' = map (apsnd (Typedecl.read_constraint ctxt0)) args;
@@ -218,7 +231,10 @@ fun declare_type ({args, name = b, major, items, ...}: header) thy =
     val Ts = maps #1 (the_list parent) @ maps Concept_Type.item_types items';
     val ctxt' = fold Variable.declare_typ Ts ctxt;
     val args'' = map (Proof_Context.check_tfree ctxt') args';
-  in Concept_Type.declare {name = b, args = args'', parent = parent, items = items'} thy end;
+  in
+    Concept_Type.declare
+      {name = b, args = args'', parent = parent, items = items', no_type_reuse = no_type_reuse} thy
+  end;
 
 
 (* assumptions *)

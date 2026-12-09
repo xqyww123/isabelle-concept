@@ -1112,9 +1112,9 @@ fun unconditional_instance thy t =
   gives at the constant at the head of t: where its path has views of major parents only, the
   rows read from a table of the lookup chain of its concept; where the path passes through
   views with a qualifier, the rows made at the sites of those views in turn, from a row of such
-  a table.  A node that a clause on super gives counts only where its source is an
-  unconditional instance: only its rules are declared, now and later, without a premise.  The
-  node equations of a view have no premise*)
+  a table.  A node that a clause walking the major chain alone gives counts only where its
+  source is an unconditional instance: only its rules are declared, now and later, without a
+  premise.  The node equations of a view have no premise*)
 fun provided_elsewhere thy t =
   let
     val sites = #sites (Data.get thy);
@@ -1123,7 +1123,7 @@ fun provided_elsewhere thy t =
       (case Option.mapPartial (Concept_Type.get_instance thy) name of
         NONE => true
       | SOME {sources, ...} =>
-          (case find_first (fn {path, by_super, ...} => by_super andalso path = views) sources of
+          (case find_first (fn {path, by_major, ...} => by_major andalso path = views) sources of
             SOME {term = s, ...} => unconditional_instance thy s
           | NONE => false));
     (*each node: the concepts of the lookup chain of its concept on it, and the views with a

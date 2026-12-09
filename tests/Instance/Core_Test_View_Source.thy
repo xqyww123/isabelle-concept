@@ -130,10 +130,10 @@ ML \<open>
       (sources_at thy \<^const_name>\<open>r5\<close> [\<^const_name>\<open>ring.mul\<close>], [\<^term>\<open>ring.mul (R :: 'a ring)\<close>]));
 \<close>
 
-text \<open>Beside a source of the major chain given by super.\<close>
+text \<open>Beside a source of the major chain given by the name of the major parent.\<close>
 
 concept_instance r11: ring
-  where super = "ring.comm_group int_r"  others = int_r
+  where comm_group = "ring.comm_group int_r"  others = int_r
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -201,7 +201,7 @@ text \<open>A view of the major parent, covered by the source of that parent: it
 concept 'a pring2 = "'a ring" + pt :: 'a
 
 concept_instance int_p2: pring2
-  where super = int_r  pt = "0"
+  where ring = int_r  pt = "0"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -244,11 +244,11 @@ concept_instance r7w: pring
 
 ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>r7w\<close> [\<^const_name>\<open>pring.mul\<close>]))\<close>
 
-text \<open>The carrier that the view shares comes from G by super, not from int_r: not every leaf
-  of the view agrees with ring.mul int_r.\<close>
+text \<open>The carrier that the view shares comes from G by the clause on comm_group, not from
+  int_r: not every leaf of the view agrees with ring.mul int_r.\<close>
 
 concept_instance r11b: ring
-  where super = G  others = int_r
+  where comm_group = G  others = int_r
   if G: "comm_group G"
   for G :: "int comm_group"
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
@@ -323,9 +323,9 @@ ML \<open>
   val _ = \<^assert> (places_of msg = ["2", "3"]);
 \<close>
 
-text \<open>A leaf whose value is a lambda with pattern matching, given by super and written again:
-  the comparison reads it back as it was written, which the selector Simpset does not do
-  elsewhere.\<close>
+text \<open>A leaf whose value is a lambda with pattern matching, given by the clause on group and
+  written again: the comparison reads it back as it was written, which the selector Simpset
+  does not do elsewhere.\<close>
 
 concept_instance pgc: group
   where carrier = "UNIV :: (int \<times> int) set"  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"
@@ -333,15 +333,15 @@ concept_instance pgc: group
   by (auto simp: algebra_simps)
 
 concept_instance pgc2: ordered_group
-  where super = pgc  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"  ord.le = "\<lambda>_ _. True"
+  where group = pgc  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"  ord.le = "\<lambda>_ _. True"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 ML \<open>
-  val _ = check (complaint \<^theory> ("concept_instance e: ordered_group where super = pgc  " ^
+  val _ = check (complaint \<^theory> ("concept_instance e: ordered_group where group = pgc  " ^
       "mult = \"\<lambda>(a, b) (c, d). (a + c, b - d)\"  ord.le = \"\<lambda>_ _. True\""))
     ("The same component \"mult\" of \"e\" is given different values\n" ^
-      "  super.mult⌂ = \<lambda>(a, b) (c, d). (a + c, b + d)\n" ^
+      "  group.mult⌂ = \<lambda>(a, b) (c, d). (a + c, b + d)\n" ^
       "  mult⌂ = \<lambda>(a, b) (c, d). (a + c, b - d)\n" ^
       "The specifications must be identical in term");
 \<close>

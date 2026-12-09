@@ -56,7 +56,7 @@ ML \<open>
       [("ord.le", "(\<le>)"), ("ord.carrier", "{0}"), B.norm]) thy,
     (*by another path without a mapping; at the path of the field*)
     I.error_of (B.def true ("sbf", "og") B.og
-      [("ord", "int.order"), ("super.carrier", "{0}"), B.norm]) thy,
+      [("ord", "int.order"), ("group.carrier", "{0}"), B.norm]) thy,
     I.error_of (B.def true ("sbf", "og") B.og
       [("ord", "int.order"), B.norm, ("carrier", "{0}")]) thy,
     (*a value that its clause wrote is shown as written, not as it is compared*)
@@ -73,7 +73,7 @@ ML \<open>
       "specifies \"ord.carrier\" as \"carrier\"",
     "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
       "different value \"{0}\"\n" ^
-    "The value comes from \"super.carrier\" (line 2)",
+    "The value comes from \"group.carrier\" (line 2)",
     "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
       "different value \"{0}\"",
     "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
@@ -86,14 +86,14 @@ setup \<open>fn thy =>
   let
     val A = \<^typ>\<open>'a\<close>;
     val (_, thy1) =
-      Concept_Type.declare {name = Binding.name "pair", args = [a], parent = NONE,
+      Concept_Type.declare {no_type_reuse = false, name = Binding.name "pair", args = [a], parent = NONE,
         items = [field "a" A, field "b" A]} thy;
     val (_, thy2) =
-      Concept_Type.declare {name = Binding.name "dd", args = [a], parent = NONE,
+      Concept_Type.declare {no_type_reuse = false, name = Binding.name "dd", args = [a], parent = NONE,
         items = [field "x" A, view "v" ([A], Sign.full_name thy1 (Binding.name "pair")) [("a", "x"), ("b", "x")]]}
         thy1;
     val (_, thy3) =
-      Concept_Type.declare {name = Binding.name "ee", args = [a], parent = NONE,
+      Concept_Type.declare {no_type_reuse = false, name = Binding.name "ee", args = [a], parent = NONE,
         items = [field "y" A, view "w" ([A], Sign.full_name thy2 (Binding.name "dd")) [("x", "y")]]} thy2;
   in
     thy3
@@ -123,7 +123,7 @@ ML \<open>
     (*three values, one of them the same as the one stored: not listed*)
     I.error_of (og "sbw2"
       [("ord", "int.order"), ("carrier", "UNIV"), ("ord.carrier", "{0}"),
-       ("super.carrier", "{1}")]) thy,
+       ("group.carrier", "{1}")]) thy,
     (*the value stored is one that its clause wrote: shown as written*)
     I.error_of (og "sbw3" [("carrier", "order.carrier sbz.order"), ("ord", "int.order")]) thy];
   val _ = B.expect msgs
@@ -134,7 +134,7 @@ ML \<open>
     "The same component \"carrier\" of \"sbw2.og\" is given different values\n" ^
     "  carrier (line 2) = UNIV\n" ^
     "  ord.carrier (line 3) = {0}\n" ^
-    "  super.carrier (line 4) = {1}\n" ^
+    "  group.carrier (line 4) = {1}\n" ^
     "The specifications must be identical in term",
     "The same component \"carrier\" of \"sbw3.og\" is given different values\n" ^
     "  carrier (line 1) = order.carrier sbz.order\n" ^
@@ -149,13 +149,13 @@ ML \<open>
    [I.error_of (og "sbu1" [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")]) thy,
     (*three values*)
     I.error_of (og "sbu2"
-      [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("super.carrier", "{0}"),
+      [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("group.carrier", "{0}"),
        ("ord.le", "(\<le>)")]) thy,
     (*a value of the family*)
     I.error_of (B.def true ("sbq", "group") B.group_c [("carrier", "UNIV"), ("inv", "uminus")]) thy,
     (*one value differs, another cannot be compared: the difference is reported*)
     I.error_of (og "sbu3"
-      [("carrier", "UNIV"), ("ord.carrier", B.endless_set), ("super.carrier", "{0}"),
+      [("carrier", "UNIV"), ("ord.carrier", B.endless_set), ("group.carrier", "{0}"),
        ("ord.le", "(\<le>)")]) thy,
     (*one field cannot be compared, another has two values: one message*)
     I.error_of (og "sbu4"
@@ -174,13 +174,13 @@ ML \<open>
     "Cannot tell whether the values of the component \"carrier\" of \"sbu2.og\" are the same\n" ^
     "  carrier (line 1) = " ^ endless_set ^ "\n" ^
     "  ord.carrier (line 2) = UNIV\n" ^
-    "  super.carrier (line 3) = {0}",
+    "  group.carrier (line 3) = {0}",
     "Cannot tell whether the two values of the component \"carrier\" of \"sbq.group\" are the same\n" ^
     "  carrier = " ^ endless_set ^ "\n" ^
     "  carrier (line 1) = UNIV",
     "The same component \"carrier\" of \"sbu3.og\" is given different values\n" ^
     "  carrier (line 1) = UNIV\n" ^
-    "  super.carrier (line 3) = {0}\n" ^
+    "  group.carrier (line 3) = {0}\n" ^
     "The specifications must be identical in term",
     "Cannot tell whether the two values of the component \"carrier\" of \"sbu4.og\" are the same\n" ^
     "  carrier (line 1) = " ^ endless_set ^ "\n" ^

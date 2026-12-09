@@ -10,9 +10,9 @@ external_file \<open>type_layer_errors.expected\<close>
 text \<open>a concept with a view none of whose fields its header gives, and one whose header gives a
   leaf of its view by a term\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>po\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>po\<close>, args = [a], parent = NONE,
     items = [view "w" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>) [], field "x" \<^typ>\<open>'a\<close>]} #> snd #>
-  Concept_Type.declare {name = \<^binding>\<open>fixed\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>fixed\<close>, args = [a], parent = NONE,
     items =
      [view "w" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>) [("carrier", "UNIV")],
       field "x" \<^typ>\<open>'a\<close>]} #> snd\<close>
@@ -26,7 +26,7 @@ ML \<open>
   (*what the declaration of a concept over the group with these items says*)
   fun declared name items =
     I.error_of
-      (Concept_Type.declare {name = Binding.name name, args = [a], parent = group, items = items})
+      (Concept_Type.declare {no_type_reuse = false, name = Binding.name name, args = [a], parent = group, items = items})
       thy;
   (*what the definition of the instance int.name of the concept with these clauses says*)
   fun defined name concept where_ = I.error_of (I.def_global ("int", name) concept where_) thy;
@@ -53,11 +53,11 @@ ML \<open>
    [(*the path of a where clause*)
     ("no field, below a view",
       declared "e1" [view "v" ordered_group [("ord.foo", "carrier")]]),
-    ("no field, below super",
-      declared "e2" [view "v" ([A], \<^type_name>\<open>group\<close>) [("super.foo", "carrier")]]),
+    ("no field, below the name of the major parent",
+      declared "e2" [view "v" ([A], \<^type_name>\<open>group\<close>) [("monoid.foo", "carrier")]]),
     ("no field, below a leaf", declared "e3" [view "ord" order [("carrier.foo", "carrier")]]),
-    ("super of a concept without a major parent",
-      declared "e4" [view "ord" order [("super", "\<S>")]]),
+    ("super on a node with a major parent",
+      declared "e4" [view "v" ([A], \<^type_name>\<open>group\<close>) [("super", "\<S>")]]),
     ("no field, the node has a major parent",
       declared "e16" [view "v" ([A], \<^type_name>\<open>group\<close>) [("foo", "carrier")]]),
     ("a field twice, as a whole and in part",
@@ -71,8 +71,8 @@ ML \<open>
       declared "e7" [view "o1" order [], view "v" ([A], \<^type_name>\<open>fixed\<close>) [("w", "o1")]]),
     (*the type of the right-hand side*)
     ("type of a leaf", declared "e8" [view "ord" order [("le", "\<lambda>x y. x")]]),
-    ("type of super",
-      declared "e9" [view "cm" ([A], "Type_Layer_Test.comm_group") [("super", "carrier")]]),
+    ("type of the major parent's part",
+      declared "e9" [view "cm" ([A], "Type_Layer_Test.comm_group") [("group", "carrier")]]),
     ("undetermined type", declared "e10" [view "ord" order [("le", "\<lambda>x y. finite {}")]]),
     (*what the right-hand side uses*)
     ("a view declared later",

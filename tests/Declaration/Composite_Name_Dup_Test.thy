@@ -2,21 +2,22 @@ theory Composite_Name_Dup_Test
   imports Composite_Name_Base
 begin
 
-text \<open>A name that two views on the major chain have gets no composite name.  The chain of top
-  is top.dup, dup.mid, mid.dup, where the second dup is that of Composite_Name_Base: the view
-  top.dup stays, and only top.mid is a composite name\<close>
-
-concept 'a dup = "'a mid" + db :: 'a
-concept 'a top = "'a dup" + dt :: 'a
+text \<open>No two views on a major chain have one name, as no concept has the name of a concept on
+  its major chain (CONCEPT_MAJOR_PARENT_NAME_PLAN.md 2, R4): declaring dup again on mid, whose
+  chain has the dup of Composite_Name_Base, is refused\<close>
 
 ML \<open>
   val thy = \<^theory>;
-  fun full x = Sign.full_name thy (Binding.name x);
-  val _ = \<^assert> (Concept_Type.reserved_view_names thy (full "top") = ["dup", "mid"]);
-  val _ = \<^assert> (Concept_Type.reserved_view_names thy (full "dup") = ["mid", "dup"]);
-  val composite = Concept_Type.is_composite_name thy;
-  val _ = \<^assert> (composite (full "top" ^ ".mid") andalso not (composite (full "top" ^ ".dup")));
-  val _ = \<^assert> (composite (full "dup" ^ ".dup"));
+  fun header s =
+    #1 (Scan.finite Token.stopper Concept_Package.header
+      (filter Token.is_proper (Token.explode (Thy_Header.get_keywords thy) Position.none s)));
+  val msg =
+    (Concept_Package.declare (header "'a dup = \"'a mid\" + db :: 'a") thy; "no error")
+    handle ERROR msg => Protocol_Message.clean_output msg;
+  val _ =
+    \<^assert> (msg =
+      "You cannot name a concept as \"dup\" as this name is reserved for its dup part\n" ^
+      "Please use a different name");
 \<close>
 
 end

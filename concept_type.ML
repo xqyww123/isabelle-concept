@@ -1,17 +1,17 @@
 (*  Title:      concept_type.ML
 
-The concept types.  A value of a concept type holds all parameters of a concept.  Every concept
-with leaves of its own owns a type: a typedef over a balanced tuple whose first component is the
-value of the major parent, or the hidden field for a concept without one, followed by the leaves;
-with a constructor and an accessor constant of each component.  The accessor of the first
-component is the view of the major parent.  Each such type is an instance of the class concept,
-whose predicate reads the hidden field; a view of a major parent keeps it.  A concept without
-leaves of its own is a refinement: its name abbreviates the type of its major parent.  The
-constructors, the accessors of anonymous leaves and the names that expose the representation
-(Abs, Rep, the definitions) cannot be reached by any input.  Only the declaration of a type uses
-the representation: it derives what the accessors read of the constructor, and, from the
-constructor on what they read of a value being that value, that two values with the same
-components are equal; every later proof rests on these theorems.
+The concept types.  A value of a concept type holds all parameters of a concept.  Every concept but
+a refinement owns a type: a typedef over a balanced tuple whose first component is the value of the
+major parent, or the hidden field for a concept without one, followed by its leaves; with a
+constructor and an accessor constant of each component.  The accessor of the first component is the
+view of the major parent.  Each such type is an instance of the class concept, whose predicate reads
+the hidden field; a view of a major parent keeps it.  A refinement has a major parent and no leaves
+of its own, and is declared without the option no_type_reuse: its name abbreviates the type of its
+major parent.  The constructors, the accessors of anonymous leaves and the names that expose the
+representation (Abs, Rep, the definitions) cannot be reached by any input.  Only the declaration of
+a type uses the representation: it derives what the accessors read of the constructor, and, from the
+constructor on what they read of a value being that value, that two values with the same components
+are equal; every later proof rests on these theorems.
 *)
 
 signature CONCEPT_TYPE =
@@ -25,7 +25,7 @@ sig
    {name: string, args: (string * sort) list, parent: parent option, owner: string,
     scheme: typ, views: view list}
   type source =
-    {path: string list, term: term, fields: thm, forward: thm option, by_super: bool}
+    {path: string list, term: term, fields: thm, forward: thm option, by_major: bool}
   type instance =
    {name: string, const: term, concept: parent, params: term list, premises: term list,
     constraint: term, concept_eq: thm, family: string option, sources: source list}
@@ -116,13 +116,15 @@ sig
   val substitute: (string * term) list -> term -> term
   val major_view_coercions: bool Config.T
   val declare: {name: binding, args: (string * sort) list, parent: parent option,
-    items: item list} -> theory -> info * theory
+    items: item list, no_type_reuse: bool} -> theory -> info * theory
   datatype wheres =
     Clauses of ((string * Position.T) list * string) list
   | Named of ((string * Position.T) * term) list
   val value_type: theory -> parent -> typ
   val part_type: theory -> string -> parent -> typ option
   val clause_type: theory -> parent -> (string * Position.T) list -> typ
+  val walk_path: theory -> parent -> string list ->
+    {node: parent option, major: bool list, steps: int} option
   val others_types: theory -> parent -> typ -> (typ * typ) list
   type covering = {layer: string, member: string, exact: bool}
   val layers_of: theory -> parent -> string list
@@ -201,15 +203,16 @@ type info =
   node, those of major parents included, the one applied first at the head; term: over the
   parameters xs, at the type of the node; fields: concept (N (c ?xs)) ==> concept term ==>
   N (c ?xs) = term, N being the views of path; forward: concept (c ?xs) ==> concept u, u being
-  term below the views of major parents at its head; by_super: the clause on super that the
-  definition takes, the one with the shortest path, gives the node (the command kept it)*)
+  term below the views of major parents at its head; by_major: the clause walking the major
+  chain alone that the definition takes, the one with the fewest steps, gives the node (the
+  command kept it)*)
 type 'thm source_of =
-  {path: string list, term: term, fields: 'thm, forward: 'thm option, by_super: bool};
+  {path: string list, term: term, fields: 'thm, forward: 'thm option, by_major: bool};
 type source = thm source_of;
 
-fun map_source f ({path, term, fields, forward, by_super}: 'a source_of) : 'b source_of =
+fun map_source f ({path, term, fields, forward, by_major}: 'a source_of) : 'b source_of =
   {path = path, term = term, fields = f fields, forward = Option.map f forward,
-   by_super = by_super};
+   by_major = by_major};
 
 (*an instance constant applied to its parameters: the value of each leaf, and the premises of
   the instance, whose conjunction is the hidden field; def: x ?params == its canonical term;
@@ -544,27 +547,14 @@ fun up_major_chain thy t =
 (*the name of the chain of views at the head of t: that of its outermost view*)
 val chain_name = Long_Name.base_name o dest_Const_name o Term.head_of;
 
-(*the chains of views up the major chain above u that have a composite name, where u is of the
-  type of the major parent and the view to that parent is named first: each is named as its
-  outermost view, unless another view on the chain has that name too*)
-fun composite_chains thy first u =
-  let
-    val farther = up_major_chain thy u;
-    val names = first :: map chain_name farther;
-  in filter (fn w => length (filter (equal (chain_name w)) names) = 1) farther end;
-
 (*the names that a concept owning its type has along its major chain: that of the view of its
-  major parent, then its composite names*)
+  major parent, then its composite names, one for each chain of views above it, named as its
+  outermost view.  No two views on the chain have one name, as no two concepts on it do*)
 fun reserved_view_names thy name =
   (case the_entry thy name of
     {owner, scheme, ...} =>
       if owner <> name then []
-      else
-        (case major_step thy (Free ("s", scheme)) of
-          NONE => []
-        | SOME u =>
-            let val first = chain_name u
-            in first :: map chain_name (composite_chains thy first u) end));
+      else map chain_name (up_major_chain thy (Free ("s", scheme))));
 
 (*t under the views of major parents that lead to the type owned by a concept; none where that
   concept is not on the major chain of the type of t, or t is no value of a concept*)
@@ -785,45 +775,67 @@ fun leaf_path thy p k =
     {name = SOME c, ...} => [Long_Name.base_name c]
   | _ => let val (x, _, parent, r) = holder thy p k in x :: leaf_path thy parent r end);
 
+(*the node of the concept named seg above the node of p on its major chain, at the node's
+  types, with the constants of the views of major parents on the way, the one applied first at
+  the head, and the steps taken, a step to the major parent of a refinement too; none where no
+  concept above it has that name*)
+fun up_to_named thy p seg =
+  let
+    fun up p' passed steps =
+      (case super_of thy p' of
+        SOME (q as (_, name), v) =>
+          if Long_Name.base_name name = seg then SOME (q, passed @ the_list v, steps + 1)
+          else up q (passed @ the_list v) (steps + 1)
+      | NONE => NONE);
+  in up p [] 0 end;
+
 (*a node: its concept, its slots, the constants of the views on the path to it, those of major
   parents included*)
 datatype target = Slot of slot | Node of parent * slot list * string list;
 
+(*how a path walks: for each segment, whether it names a concept on the major chain rather than
+  a field; the steps up the major chain in all*)
+type walk = {major: bool list, steps: int};
+
 (*the path walked so far, the node, the missing name and its position*)
 exception NO_FIELD of string list * parent * string * Position.T;
 
-(*resolve a path in the node of concept p with the given slots, those of its leaves; views: the
-  constants of the views passed, the last first*)
-fun resolve _ p slots views _ [] = Node (p, slots, rev views)
-  | resolve thy p slots views walked ((seg, pos) :: segs) =
-      (case (AList.lookup (op =) (children thy p) seg, seg) of
-        (SOME (Field_Child i, _), _) =>
-          if null segs then Slot (nth slots i)
-          else raise NO_FIELD (walked, p, implode_path (seg :: map #1 segs), pos)
-      | (SOME (View_Child {views = to_view, parent = p', slots = vslots}, _), _) =>
-          resolve thy p' (map (fn Leaf i => nth slots i | g => g) vslots)
-            (rev to_view @ views) (walked @ [seg]) segs
-      | (NONE, "super") =>
-          (case super_of thy p of
-            SOME (p', v) =>
-              resolve thy p' (take (length (flat_leaves thy p')) slots) (the_list v @ views)
-                (walked @ [seg]) segs
-          | NONE => raise NO_FIELD (walked, p, seg, pos))
-      | (NONE, _) => raise NO_FIELD (walked, p, seg, pos));
+(*resolve a path in the node of concept p with the given slots, those of its leaves, with how
+  the path walks.  A segment is a field of the node, or the name of a concept above it on its
+  major chain, which reaches the node of that concept; the naming rules keep the two apart*)
+fun resolve thy p0 slots0 path =
+  let
+    fun walk p slots views walked major steps [] =
+          (Node (p, slots, rev views), {major = rev major, steps = steps})
+      | walk p slots views walked major steps ((seg, pos) :: segs) =
+          (case AList.lookup (op =) (children thy p) seg of
+            SOME (Field_Child i, _) =>
+              if null segs then (Slot (nth slots i), {major = rev (false :: major), steps = steps})
+              else raise NO_FIELD (walked, p, implode_path (seg :: map #1 segs), pos)
+          | SOME (View_Child {views = to_view, parent = p', slots = vslots}, _) =>
+              walk p' (map (fn Leaf i => nth slots i | g => g) vslots) (rev to_view @ views)
+                (walked @ [seg]) (false :: major) steps segs
+          | NONE =>
+              (case up_to_named thy p seg of
+                SOME (p', passed, n) =>
+                  walk p' (take (length (flat_leaves thy p')) slots) (rev passed @ views)
+                    (walked @ [seg]) (true :: major) (steps + n) segs
+              | NONE => raise NO_FIELD (walked, p, seg, pos)));
+  in walk p0 slots0 [] [] [] 0 path end;
 
 (*the second line of the messages about a missing field of the node of p*)
 fun fields_line thy p =
   let
     val fields = map #1 (children thy p);
-    val super =
+    val base =
       (case super_of thy p of
-        SOME ((_, q), _) => "; \"super\" stands for its " ^ Long_Name.base_name q ^ " part"
+        SOME ((_, q), _) => "; its base is named " ^ quote (Long_Name.base_name q)
       | NONE => "");
   in
     (case fields of
       [] => "It has no components"
     | [x] => "Its component is " ^ quote x
-    | _ => "Its components are " ^ commas_quote fields) ^ super
+    | _ => "Its components are " ^ commas_quote fields) ^ base
   end;
 
 (*the parent named by the path prefix @ walked of concept cname, or cname itself when that path
@@ -859,12 +871,14 @@ fun component_at owner path pos =
 
 (*what a where clause gives: one leaf of the parent, or a node as a whole, each of whose leaves
   (leaf of the parent, leaf of the node) is read from the value; with the constants of the views
-  on the path to the node*)
-datatype given = Given_Leaf of int | Given_Node of parent * (int * int) list * string list;
+  on the path to the node, and how the path walks*)
+datatype given =
+  Given_Leaf of int
+| Given_Node of parent * (int * int) list * string list * walk;
 
 (*the leaves of the parent that a where clause gives, each with its path below the clause's*)
 fun given_leaves _ (Given_Leaf j) = [(j, [])]
-  | given_leaves thy (Given_Node (p', jks, _)) = map (fn (j, k) => (j, leaf_path thy p' k)) jks;
+  | given_leaves thy (Given_Node (p', jks, _, _)) = map (fn (j, k) => (j, leaf_path thy p' k)) jks;
 
 (*no leaf of p given twice in a header; q: the qualifier of p, which the paths follow*)
 fun check_twice thy p q entries =
@@ -894,12 +908,25 @@ fun check_twice thy p q entries =
 (*the leaves of the node of p, each a slot of its own*)
 fun own_slots thy p = map Leaf (0 upto length (flat_leaves thy p) - 1);
 
+(*how a path walks in the node of concept p, with the node it reaches, none where it reaches a
+  leaf; none where a segment names nothing*)
+fun walk_path thy p path =
+  (case
+    SOME (resolve thy p (own_slots thy p) (map (rpair Position.none) path))
+      handle NO_FIELD _ => NONE
+   of
+    SOME (target, {major, steps}) =>
+      SOME
+       {node = (case target of Node (p', _, _) => SOME p' | Slot _ => NONE),
+        major = major, steps = steps}
+  | NONE => NONE);
+
 (*the type that the right-hand side of a where clause at this path in the node of p is read
   against: that of the leaf or of the node that the path names.  dummyT where the path names
   neither, as others does, or a leaf that is not the node's to give: the definition of an
   instance complains of those*)
 fun clause_type thy p path =
-  (case SOME (resolve thy p (own_slots thy p) [] [] path) handle NO_FIELD _ => NONE of
+  (case SOME (#1 (resolve thy p (own_slots thy p) path)) handle NO_FIELD _ => NONE of
     SOME (Slot (Leaf j)) => #typ (nth (flat_leaves thy p) j)
   | SOME (Node (p', _, _)) => value_type thy p'
   | _ => dummyT);
@@ -912,12 +939,14 @@ fun same_paths thy p t =
       let
         val p_T = (Ts, C);
         val slots = own_slots thy p_T;
+        (*a name on the major chain of t's concept is no component of t*)
         fun at j =
           (case
-            SOME (resolve thy p_T slots [] [] (map (rpair Position.none) (leaf_path thy p j)))
+            SOME (resolve thy p_T slots (map (rpair Position.none) (leaf_path thy p j)))
               handle NO_FIELD _ => NONE
            of
-            SOME (Slot (Leaf k)) => SOME (j, read_leaf thy p_T k t)
+            SOME (Slot (Leaf k), {major, ...}) =>
+              if exists I major then NONE else SOME (j, read_leaf thy p_T k t)
           | _ => NONE);
       in map_filter at (0 upto length (flat_leaves thy p) - 1) end
   | NONE => []);
@@ -946,12 +975,13 @@ fun resolve_entries thy p no_field owner where_ =
         fun leaf _ (Leaf j) = j
           | leaf sub (Given g) = already_given (map #1 path @ sub ()) pos g;
       in
-        (case resolve thy p ident [] [] path handle NO_FIELD e => no_field e of
-          Slot s => (path, rhs, Given_Leaf (leaf (K []) s))
-        | Node (p', slots, views) =>
+        (case resolve thy p ident path handle NO_FIELD e => no_field e of
+          (Slot s, _) => (path, rhs, Given_Leaf (leaf (K []) s))
+        | (Node (p', slots, views), walk) =>
             (path, rhs,
               Given_Node (p',
-                map_index (fn (k, s) => (leaf (fn () => leaf_path thy p' k) s, k)) slots, views)))
+                map_index (fn (k, s) => (leaf (fn () => leaf_path thy p' k) s, k)) slots, views,
+                walk)))
       end;
   in map entry where_ end;
 
@@ -966,21 +996,10 @@ fun wrong_type ctxt (path, pos) owner T u =
   error ("The component " ^ component_at owner path pos ^ " expects type " ^
     quote (Syntax.string_of_typ ctxt T) ^ ", but the assigned value " ^ value_with_type ctxt u);
 
-(*the right-hand side rhs of the where clause at path, of the owner, does not fit the type T;
-  part: the concept whose part the clause stands for, when its path ends in super*)
-fun misfit ctxt owner path T part rhs msg =
-  let
-    val u = Syntax.read_term ctxt rhs handle ERROR _ => error msg;
-    val names = map #1 path;
-    val pos = #2 (List.last path);
-  in
-    (case part of
-      SOME q =>
-        error (component_at owner names pos ^ " stands for its " ^
-          Long_Name.base_name q ^ " part, of type " ^ quote (Syntax.string_of_typ ctxt T) ^
-          ", but the assigned value " ^ value_with_type ctxt u)
-    | NONE => wrong_type ctxt (names, pos) owner T u)
-  end;
+(*the right-hand side rhs of the where clause at path, of the owner, does not fit the type T*)
+fun misfit ctxt owner path T rhs msg =
+  let val u = Syntax.read_term ctxt rhs handle ERROR _ => error msg
+  in wrong_type ctxt (map #1 path, #2 (List.last path)) owner T u end;
 
 (*read the right-hand side of a where clause in the node of p against the type of what it
   gives.  A node may be given by a term of the type of a descendant along the major chain: it
@@ -993,18 +1012,17 @@ fun read_given thy ctxt p owner (path, rhs, given) =
     (case given of
       Given_Leaf j =>
         let val {typ, ...} = nth (flat_leaves thy p) j
-        in read_at typ handle ERROR msg => misfit ctxt owner path typ NONE rhs msg end
-    | Given_Node (p' as (_, q), _, _) =>
+        in read_at typ handle ERROR msg => misfit ctxt owner path typ rhs msg end
+    | Given_Node (p' as (_, q), _, _, _) =>
         let
           val T = value_type thy p';
-          val part = if #1 (List.last path) = "super" then SOME q else NONE;
           (*a value of a descendant: under the views to the type of the node*)
           fun lifted msg =
             (case try (Syntax.read_term ctxt) rhs of
               SOME u =>
                 (case under_views_to thy (#owner (the_entry thy q)) u of
-                  SOME u' => if fits T u' then u' else misfit ctxt owner path T part rhs msg
-                | NONE => misfit ctxt owner path T part rhs msg)
+                  SOME u' => if fits T u' then u' else misfit ctxt owner path T rhs msg
+                | NONE => misfit ctxt owner path T rhs msg)
             | NONE => error msg);
         in read_at T handle ERROR msg => lifted msg end)
   end;
@@ -1024,31 +1042,34 @@ fun check_determined ctxt T clause t =
 
 (*the leaves that a where clause gives, with their values*)
 fun given_values _ (Given_Leaf j) t = [(j, t)]
-  | given_values thy (Given_Node (p', jks, _)) t =
+  | given_values thy (Given_Node (p', jks, _, _)) t =
       map (fn (j, k) => (j, read_leaf thy p' k t)) jks;
 
 (*a clause gives a leaf of the node of p directly: a leaf by its path; of a node, the leaves
-  that the node itself stores, whose paths run through it, the segments super left out.  The
-  other leaves that a node reaches, it gives through a mapping of a header*)
+  that the node itself stores, whose paths run through it, the segments on the major chain left
+  out.  The other leaves that a node reaches, it gives through a mapping of a header*)
 fun gives_directly _ _ (_, _, Given_Leaf _) _ = true
-  | gives_directly thy p (path, _, Given_Node _) j =
-      is_prefix (op =) (filter_out (fn seg => seg = "super") (map #1 path)) (leaf_path thy p j);
+  | gives_directly thy p (path, _, Given_Node (_, _, _, {major, ...})) j =
+      is_prefix (op =) (map_filter (fn ((seg, _), m) => if m then NONE else SOME seg)
+        (path ~~ major)) (leaf_path thy p j);
 
 (*the leaf of the node of p that a path names, with the mappings of headers that the path
   passes, the innermost first: the concept declaring the view, the path below its node that the
   where clause of the view gives another name, and that name*)
 fun mapped_leaf _ p [] = raise Fail ("mapped_leaf: no leaf of " ^ #2 p)
   | mapped_leaf thy p (seg :: segs) =
-      (case (AList.lookup (op =) (children thy p) seg, seg) of
-        (SOME (Field_Child i, _), _) => (i, [])
-      | (SOME (View_Child {parent = p', slots, ...}, (_, d)), _) =>
+      (case AList.lookup (op =) (children thy p) seg of
+        SOME (Field_Child i, _) => (i, [])
+      | SOME (View_Child {parent = p', slots, ...}, (_, d)) =>
           let
             val (r, mappings) = mapped_leaf thy p' segs;
             val i = (case nth slots r of Leaf i => i | Given _ => raise Fail "mapped_leaf");
             val below = seg :: leaf_path thy p' r and name = leaf_path thy p i;
           in (i, if below = name then mappings else mappings @ [(d, below, name)]) end
-      | (NONE, "super") => mapped_leaf thy (#1 (the (super_of thy p))) segs
-      | (NONE, _) => raise Fail ("mapped_leaf: no leaf of " ^ #2 p));
+      | NONE =>
+          (case up_to_named thy p seg of
+            SOME (p', _, _) => mapped_leaf thy p' segs
+          | NONE => raise Fail ("mapped_leaf: no leaf of " ^ #2 p)));
 
 (*a value that a where clause of an instance gives a leaf: the clause by its number and its
   path; sub: the path of the leaf below the clause's; directly: as gives_directly says*)
@@ -2020,9 +2041,10 @@ fun strip_views thy w =
 (*The nodes of a structure that another structure provides: for the constant of a view with a
   qualifier, the nodes that its header gives as a whole, which have node equations, each by the
   name that the selector Simpset gives it; for an instance, by its name, the node that the
-  clause on super that the definition takes gives (the one with the shortest path; the command
-  kept it), by its path as written.  Each by the constants of the views from the structure to
-  the node, the one applied first at the head, with the concept owning the type of the node.
+  clause walking the major chain alone that the definition takes gives (the one with the fewest
+  steps; the command kept it), by its path as written.  Each by the constants of the views from
+  the structure to the node, the one applied first at the head, with the concept owning the type
+  of the node.
   None for any other name, and for a member of a family that defines no constant of its own*)
 fun provided_nodes thy name =
   let fun at views t = {views = views, concept = #2 (concept_of_structure thy t)} in
@@ -2032,8 +2054,8 @@ fun provided_nodes thy name =
     | _ =>
         (case get_instance_entry thy name of
           SOME {sources, ...} =>
-            sources |> map_filter (fn {path, term, by_super, ...} =>
-              if by_super then SOME (at path term) else NONE)
+            sources |> map_filter (fn {path, term, by_major, ...} =>
+              if by_major then SOME (at path term) else NONE)
         | NONE => []))
   end;
 
@@ -2746,18 +2768,18 @@ fun add_type b args parent bleaves thy0 =
           |>> SOME
           ||> Sign.restore_naming thy2);
     (*the composite names: for each chain of two or more views up the major chain, named as its
-      outermost view (none for a name that two views on the chain have), an abbreviation that
-      reading expands in every mode, that of an abbreviation too, and printing never folds*)
+      outermost view, an abbreviation that reading expands in every mode, that of an
+      abbreviation too, and printing never folds*)
     val thy3 =
       (case (parent, view) of
-        (SOME (_, P), SOME (v, _)) =>
+        (SOME _, SOME (v, _)) =>
           thy3
           |> qualified
           |> fold (fn u =>
               Sign.add_abbrev Print_Mode.internal
                 (Binding.name (chain_name u), Logic.varify_types_global (lambda r u))
               #-> (fn (c, _) => register (dest_Const_name c) Composite_Name))
-            (composite_chains thy3 (Long_Name.base_name P) (v $ r))
+            (up_major_chain thy3 (v $ r))
           |> Sign.restore_naming thy3
       | _ => thy3);
     val bindings =
@@ -3004,37 +3026,49 @@ fun check_declaration thy b args parent items =
     val _ = is_none (get_entry thy name) orelse
       error ("Duplicate definition of concept " ^ quote cname);
     val _ = Option.app (check_parent thy cname) parent;
+    (*the naming rules, which keep the names on a node apart: its fields, and the names of the
+      concepts on its major chain, which paths of where clauses name too*)
+    val chain_names =
+      (case parent of NONE => [] | SOME p => map (Long_Name.base_name o #2) (major_chain thy p));
+    val inherited = (case parent of NONE => [] | SOME p => children thy p);
+    val at_concept = quote cname ^ Position.here (Binding.pos_of b);
+    val _ = cname <> "others" orelse
+      error ("Illegal concept name " ^ at_concept ^ ": this name is reserved");
+    val _ = not (member (op =) chain_names cname) orelse
+      error ("You cannot name a concept as " ^ at_concept ^ " as this name is reserved for its " ^
+        cname ^ " part\nPlease use a different name");
+    val _ =
+      (case AList.lookup (op =) inherited cname of
+        SOME (_, (_, d)) =>
+          error ("You cannot name a concept as " ^ at_concept ^
+            " as it inherits a component of this name from the concept " ^
+            quote (Long_Name.base_name d) ^ "\nPlease use a different name, for example " ^
+            quote (cname ^ "_struct"))
+      | NONE => ());
     val names = items |> map (fn Field (x, _) => x | View {qualifier, ...} => qualifier);
     val _ = names |> List.app (fn x =>
-      if not (member (op =) ["super", "others", "\<S>"] (Binding.name_of x)) then ()
-      else
-        error ("Illegal component name " ^ quote (Binding.name_of x) ^ " in concept " ^
-          quote cname ^ ": this name is reserved"));
-    (*the name of the major parent is that of its view; the names of the views farther up the
-      major chain are the composite names*)
-    val _ = parent |> Option.app (fn p as (_, P) =>
       let
-        val pname = Long_Name.base_name P;
-        val farther =
-          map chain_name (composite_chains thy pname (Free ("s", value_type thy p)));
-        (*what the name of x is reserved for*)
-        fun refused x what =
-          error ("You cannot name a component as " ^ quote (Binding.name_of x) ^
-            Position.here (Binding.pos_of x) ^ " as it is reserved for the " ^ what ^
-            " of the concept " ^ quote cname);
+        val n = Binding.name_of x;
+        val at = quote n ^ Position.here (Binding.pos_of x);
       in
-        names |> List.app (fn x =>
-          if Binding.name_of x = pname then refused x "base"
-          else if member (op =) farther (Binding.name_of x)
-          then refused x (Binding.name_of x ^ " part")
-          else ())
+        if member (op =) ["others", "\<S>"] n then
+          error ("Illegal component name " ^ quote n ^ " in concept " ^ quote cname ^
+            ": this name is reserved")
+        else if n = cname then
+          error ("You cannot name a component as " ^ at ^
+            " as it is the name of the concept itself\n" ^
+            "Please use a different name for one of them, for example " ^
+            quote (cname ^ "_struct") ^ " for the concept")
+        else if member (op =) chain_names n then
+          error ("You cannot name a component as " ^ at ^ " as it clashes with the " ^ n ^
+            " concept of " ^ quote cname)
+        else ()
       end);
     val dups = duplicates (op =) (map Binding.name_of names);
     val _ = null dups orelse
       error ("Duplicate " ^ plural dups "component" ^ " " ^ commas_quote dups ^ " in concept " ^
         quote cname);
     (*no name inherited along the major chain*)
-    val inherited = (case parent of NONE => [] | SOME p => children thy p);
     val _ = names |> List.app (fn x =>
       (case AList.lookup (op =) inherited (Binding.name_of x) of
         SOME (_, (c, d)) =>
@@ -3161,7 +3195,7 @@ fun prove_definitional thy p def xs lhs constraint value =
     val code_eq = prove_unfolded thy xs lhs value [def];
   in (concept_eq, code_eq) end;
 
-fun declare {name = b, args, parent, items} thy0 =
+fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
   let
     val _ = check_declaration thy0 b args parent items;
     val cname = Binding.name_of b;
@@ -3187,8 +3221,8 @@ fun declare {name = b, args, parent, items} thy0 =
 
     (* the type: one of its own, or the major parent's *)
     val thy1 =
-      (case (parent, bleaves) of
-        (SOME (p as (_, P)), []) =>
+      (case (parent, bleaves, no_type_reuse) of
+        (SOME (p as (_, P)), [], false) =>
           (*a refinement: its name abbreviates the type of the major parent*)
           let val T = value_type thy0 p in
             thy0
@@ -3277,7 +3311,7 @@ fun declare {name = b, args, parent, items} thy0 =
           on the path would rewrite the left side first, and this one would never apply*)
         val ctxt'' = Proof_Context.init_global thy'';
         val nodes =
-          read |> map_filter (fn (Given_Node (_, _, views), r) =>
+          read |> map_filter (fn (Given_Node (_, _, views, _), r) =>
               if is_some (concept_holds ctxt'' r)
               then
                 let val N = normal_path thy'' views
@@ -3348,11 +3382,11 @@ fun add_implication c th thy =
     (*a stored term of the instance at the types and the arguments of the theorem*)
     val at = instance_term thy inst (fastype_of head) args;
     val sources' =
-      sources |> map (fn source as {path, term, fields, by_super, ...} =>
+      sources |> map (fn source as {path, term, fields, by_major, ...} =>
         if below_major_views thy (at term) aconv u
         then
           {path = path, term = term, fields = fields, forward = SOME (store th),
-           by_super = by_super}
+           by_major = by_major}
         else source);
   in
     thy |> put_instance
@@ -3375,8 +3409,8 @@ datatype wheres =
   conjunction of the premises.  A node that a clause gives as a whole has the term of the
   clause as its source.  The node of the major chain that the instance has a source for is
   taken from that source, whose values must agree with the given ones: it is the node of the
-  clause that names a part by super alone with the shortest path, the first written among
-  equal ones; else the nearest node of D that the family provides, its source the member
+  clause walking the major chain alone with the fewest steps, the first written among equal
+  ones; else the nearest node of D that the family provides, its source the member
   providing it, on the parameters of the instance.
   The clause others = t gives the leaves that nothing else gives; where it gave one and the
   instance has no other source on its major chain, the nearest node all of whose leaves are
@@ -3385,8 +3419,8 @@ datatype wheres =
   its leaves are stored as they are read of that part.  Named clauses give
   every leaf; outside a family the term of the first is the source of the whole instance.
   Without define, which the caller passes only when a member of the family provides the node
-  of D itself and no super is given, no constant is made: the given values are checked against
-  that member, which is returned.
+  of D itself and no clause walks the major chain alone, no constant is made: the given values
+  are checked against that member, which is returned.
   The term returned is the structure that the declaration stands for on its parameters: the new
   constant on them; without define, that member on the parameters as it takes them*)
 fun define_instance ctxt {family, name = b, define, concept = p_D, params, where_, premises} thy =
@@ -3428,8 +3462,11 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       t);
     (*a named clause gives every leaf directly, read of its term under the views to the type
       of D where it has such views; the term is checked against the type of D, so that a term
-      of another type is an ordinary type error*)
-    val whole_node = Given_Node (p_D, map (fn j => (j, j)) (0 upto length leaves_D - 1), []);
+      of another type is an ordinary type error.  Its path, the clause's name, walks no part of
+      the major chain*)
+    val whole_node =
+      Given_Node (p_D, map (fn j => (j, j)) (0 upto length leaves_D - 1), [],
+        {major = [false], steps = 0});
     fun at_node t =
       the_default t (under_views_to thy (#owner (the_entry thy (#2 p_D))) t)
       |> Type.constraint (value_type thy p_D) |> Syntax.check_term ctxt;
@@ -3449,13 +3486,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
             directly = not (null named) orelse gives_directly thy p_D entry j}))
           (given_values thy g t) (given_leaves thy g)) read);
 
-    (*of the clauses that name a part by super alone, the one with the shortest path, which
-      covers the most of the major chain, the first written among equal ones: its number*)
-    val super =
-      map_index I read |> map_filter (fn (i, ((path, _, Given_Node _), _)) =>
-          if forall (fn (seg, _) => seg = "super") path then SOME (length path, i) else NONE
+    (*of the clauses walking the major chain alone, the one with the fewest steps, which covers
+      the most of the major chain, the first written among equal ones: its number*)
+    val major_clause =
+      map_index I read |> map_filter (fn (i, ((_, _, Given_Node (_, _, _, {major, steps})), _)) =>
+          if forall I major then SOME (steps, i) else NONE
         | _ => NONE)
-      |> sort (int_ord o apply2 #1) |> try hd |> Option.map #2;
+      |> sort (prod_ord int_ord int_ord) |> try hd |> Option.map #2;
 
     (* the member of the family that the instance continues *)
     fun node layer p = the (at_layer thy layer p);
@@ -3491,8 +3528,8 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       family |> Option.mapPartial (fn f =>
         layers_of thy p_D |> get_first (fn layer =>
           Option.map (member_at layer) (Symtab.lookup (providers thy f) layer)));
-    (*a clause that names a part by super alone is the source in place of the member*)
-    val provided = if define andalso is_some super then NONE else continued ();
+    (*a clause walking the major chain alone is the source in place of the member*)
+    val provided = if define andalso is_some major_clause then NONE else continued ();
     (*the values that the instance takes over from the member of the family it continues*)
     val inherited = (case provided of SOME {values, ...} => values | NONE => []);
     fun given_to j = map #2 (filter (fn (j', _) => j' = j) given);
@@ -3505,7 +3542,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       | (NONE, []) => NONE
       | (NONE, vs) =>
           let
-            fun of_source ({clause, ...}: given_value) = SOME clause = super;
+            fun of_source ({clause, ...}: given_value) = SOME clause = major_clause;
             val preferred = get_first (fn pred => find_first pred vs) [of_source, #directly];
           in SOME (Written (the_default (hd vs) preferred)) end);
 
@@ -3620,7 +3657,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val recognised =
       (case others_term of
         SOME (t, _) =>
-          if null others_given orelse is_some super orelse is_some provided then NONE
+          if null others_given orelse is_some major_clause orelse is_some provided then NONE
           else
             rev (chain thy p_D) |> get_first (fn p_Q as (_, Q) =>
               (case under_views_to thy Q t of
@@ -3635,17 +3672,18 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     (*the nodes with a source, by the constants of the views to the node, each with its term
       and the origin of its values: the node of the member that the
       instance continues; outside a family, the whole instance by its first named clause;
-      the node of the clause chosen among those that name a part by super alone; each view
+      the node of the clause chosen among those walking the major chain alone; each view
       with a qualifier that a clause gives as a whole, by the first such clause; the node
       recognised of others = t*)
     val sourced =
       (case provided of
         SOME {layer, term, ...} => [(views_to_node layer, term, Member)]
       | NONE => (case named_terms of t :: _ => [([], t, Clause)] | [] => [])) @
-      (map_index I read |> map_filter (fn (i, ((path, _, Given_Node (_, _, views)), t)) =>
-          if null named andalso (SOME i = super orelse #1 (List.last path) <> "super")
-          then SOME (views, t, Clause) else NONE
-        | _ => NONE)) @
+      (map_index I read
+        |> map_filter (fn (i, ((_, _, Given_Node (_, _, views, {major, ...})), t)) =>
+            if null named andalso (SOME i = major_clause orelse not (List.last major))
+            then SOME (views, t, Clause) else NONE
+          | _ => NONE)) @
       (case recognised of SOME (views, t, _) => [(views, t, Clause)] | NONE => [])
       |> distinct (fn ((views, _, _), (views', _, _)) => views = views');
     (*others = t that gave a leaf of a view with a qualifier, also beside a source of the major
@@ -3682,10 +3720,10 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
               | _ => NONE));
     val agreed = agreed @ maps #2 recognised_views;
     val sourced = sourced @ map #1 recognised_views;
-    (*the path of the node that the chosen clause on super gives*)
-    val super_views =
-      super |> Option.mapPartial (fn i =>
-        (case nth read i of ((_, _, Given_Node (_, _, views)), _) => SOME views | _ => NONE));
+    (*the path of the node that the chosen clause walking the major chain alone gives*)
+    val major_views =
+      major_clause |> Option.mapPartial (fn i =>
+        (case nth read i of ((_, _, Given_Node (_, _, views, _)), _) => SOME views | _ => NONE));
     (* the constant and its sealed definition *)
     fun defined () =
       let
@@ -3785,7 +3823,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         val sources =
           filter kept candidates |> map (fn ((leaves, (views, t)), th) =>
             {path = views, term = t, fields = th, forward = NONE,
-             by_super = (case leaves of Read _ => SOME views = super_views | _ => false)}
+             by_major = (case leaves of Read _ => SOME views = major_views | _ => false)}
             : stored source_of);
         (*the instance is the term of its first named clause: the equation of that source, or,
           where the instance continues a member of its family, proved on its own*)

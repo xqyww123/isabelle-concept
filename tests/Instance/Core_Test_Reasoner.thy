@@ -213,7 +213,7 @@ text \<open>The part of the major parent, which has the type of the instance, fr
   left.\<close>
 
 concept_instance (in group) subcg: cgrp
-  where super = "group.sub \<S> H"
+  where group = "group.sub \<S> H"
   if subgroup: "group (group.sub \<S> H)"
   for H
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
@@ -224,7 +224,7 @@ text \<open>Without that condition nothing says that the term is a structure: th
   axioms on the fields: five of a monoid, two of a group, and commutativity.\<close>
 
 concept_instance (in group) subcg: cgrp
-  where super = "group.sub \<S> H"
+  where group = "group.sub \<S> H"
   for H
   apply (tactic \<open>left (8, 0) \<^context>\<close>)
   oops
@@ -299,7 +299,7 @@ text \<open>The part of the major parent from the host, and a condition that giv
 
 context group begin
 concept_instance at_sub: "'a pointed"
-  where super = "\<S>"  pt = "monoid.one (group.monoid \<S>)"
+  where monoid = "\<S>"  pt = "monoid.one (group.monoid \<S>)"
   if s: "group (group.sub \<S> H)"
   for H
   using group_axiom by (simp add: group.monoid monoid.unit)
@@ -317,7 +317,7 @@ text \<open>The user writes the predicate of the host as a condition: the table 
   alone, and both destruction lemmas are there.\<close>
 
 concept_instance (in group) own: "'a group"
-  where super = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>"  inv = "group.inv \<S>"
   if g: "group \<S>"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: group.inv_closed group.l_inv g)
@@ -352,7 +352,7 @@ text \<open>A part given by a term of which nothing says that it is a structure:
   the axioms on the fields.\<close>
 
 concept_instance loose: "'a marked"
-  where super = "group.sub G H"  mark = "monoid.one (group.monoid G)"
+  where group = "group.sub G H"  mark = "monoid.one (group.monoid G)"
   for G H
   apply (tactic \<open>left (7, 0) \<^context>\<close>)
   oops
@@ -599,7 +599,7 @@ concept_instance m: monoid
 concept_instance m: comm_monoid
   by (auto simp: algebra_simps)
 
-concept_instance zcm: comm_monoid where super = m.monoid
+concept_instance zcm: comm_monoid where monoid = m.monoid
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 

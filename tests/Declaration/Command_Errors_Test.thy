@@ -85,7 +85,15 @@ ML \<open>
     "'a e48 = \"'a group\" + assumes item_rules: \"comm_group \<S>\"",
     "'a e49 = \"'a group\" + item_rules: \"'a order\" where carrier = carrier",
     "'a e50 = \"'a group\" + item_rules :: 'a",
-    "'a e51 = \"'a group\" + item_rules: \"'a order\" where carrier = carrier le = \"(=)\""];
+    "'a e51 = \"'a group\" + item_rules: \"'a order\" where carrier = carrier le = \"(=)\"",
+    (*the option no_type_reuse misspelt, and another word in its place: no keyword*)
+    "(no_type_reus) 'a e52 = \"'a group\"",
+    "(overloaded) 'a e53 = \"'a group\"",
+    (*the naming rules R1 to R4, each marked where the name is written*)
+    "'a e54 = \"'a group\" + e54 :: 'a",
+    "'a mult = \"'a group\"",
+    "'a others = \"'a group\"",
+    "'a monoid = \"'a group\""];
   (*across lines, so that the line of a mark tells where it falls: Bad syntax marks the first
     token of the smallest construct that cannot be read, or the first token that nothing can
     follow.  e42: no + before assumes; e43: an assumption without a name, marked at its

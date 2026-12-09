@@ -239,12 +239,12 @@ val _ =
   concept d in the family a.  The type layer is to keep this table and to check, where theories
   are merged, that a name means one member (5.6); until then they are merged unchecked.
   head: the constant at the head of its structure term, its own or, for a member that defines
-  none, that of the member that it continues; supers: the clauses of its declaration that name
-  a part by super alone, each by its path and its term as they are written*)
+  none, that of the member that it continues; major_clauses: the clauses of its declaration
+  whose path walks the major chain only, each by its path and its term as they are written*)
 datatype member_head = Own of string | Continued of string;
 type member =
  {family: string, concept: string, head: member_head, pos: Position.T,
-  supers: (string list * string) list};
+  major_clauses: (string list * string) list};
 
 structure Members = Theory_Data
 (
@@ -269,17 +269,20 @@ fun continued_of thy name =
 (*a concept without a type of its own*)
 fun refinement thy D = #owner (Concept_Type.the_info thy D) <> D;
 
-(*the concepts owning a type along the major chain of a concept, from its own toward the root*)
-fun layers thy C =
-  Concept_Type.layers_of thy (map TFree (#args (Concept_Type.the_info thy C)), C);
+(*a concept at its own type arguments*)
+fun own_parent thy C = (map TFree (#args (Concept_Type.the_info thy C)), C);
 
-(*the node that a clause naming a part by super alone gives as a whole, in a declaration of
-  the concept D: by the concept owning the type of the parent that the path names; none where
-  the path names no parent*)
-fun super_layer thy D path =
-  fold (fn _ => Option.mapPartial (fn C =>
-    Option.map #2 (#parent (Concept_Type.the_info thy C)))) path (SOME D)
-  |> Option.map (#owner o Concept_Type.the_info thy);
+(*the concepts owning a type along the major chain of a concept, from its own toward the root*)
+fun layers thy C = Concept_Type.layers_of thy (own_parent thy C);
+
+(*a where path in a declaration of the concept D that walks the major chain only: the node that
+  it gives as a whole, by the concept owning its type, and the number of its steps; none for any
+  other path*)
+fun major_walk thy D path =
+  (case Concept_Type.walk_path thy (own_parent thy D) path of
+    SOME {node = SOME (_, C), major, steps} =>
+      if forall I major then SOME (#owner (Concept_Type.the_info thy C), steps) else NONE
+  | _ => NONE);
 
 (*where a new member stands: apart from the other members, or continuing the member that
   provides this node of its major chain by a constant of the type of the node*)
@@ -295,7 +298,8 @@ fun place thy a pos D =
     val cannot = "Cannot define " ^ quote xname ^ Position.here pos;
     val query = {family = a, concept = D};
     fun base layer = quote (member_name a layer);
-    (*a node that a deeper member provides: by a clause super = t of its declaration, or by
+    (*a node that a deeper member provides: by a clause of its declaration whose path walks the
+      major chain only, the first written of those of the fewest steps (sort is stable), or by
       values of its own*)
     fun deeper layer provider =
       let
@@ -303,14 +307,15 @@ fun place thy a pos D =
         val l = Long_Name.base_name layer;
         val taken =
           Symtab.lookup (Members.get thy) (member_name a provider)
-          |> Option.mapPartial (fn {concept = C, pos = pos', supers, ...} =>
-            supers
-            |> filter (fn (path, _) =>
-                (case super_layer thy C path of
-                  SOME node => member (op =) (layers thy node) layer
-                | NONE => false))
-            |> sort (int_ord o apply2 (length o #1)) |> try hd
-            |> Option.map (pair pos'));
+          |> Option.mapPartial (fn {concept = C, pos = pos', major_clauses, ...} =>
+            major_clauses
+            |> map_filter (fn clause as (path, _) =>
+                (case major_walk thy C path of
+                  SOME (node, steps) =>
+                    if member (op =) (layers thy node) layer then SOME (steps, clause) else NONE
+                | NONE => NONE))
+            |> sort (int_ord o apply2 #1) |> try hd
+            |> Option.map (pair pos' o #2));
       in
         (case taken of
           SOME (pos', (path, t)) =>
@@ -518,12 +523,12 @@ fun head_concept thy t =
             |> Option.map (#2 o #parent)))
   | _ => NONE);
 
-(*a member of a family.  continued: the member that it continues, with the node; supers: the
-  clauses of the declaration that name a part by super alone, each by its path and its term
-  as they are written*)
+(*a member of a family.  continued: the member that it continues, with the node;
+  major_clauses: the clauses of the declaration whose path walks the major chain only, each by
+  its path and its term as they are written*)
 type membership =
  {family: string, continued: (string * Concept_Type.instance) option,
-  supers: (string list * string) list};
+  major_clauses: (string list * string) list};
 
 (*What a declaration says.  context: the local theory of the command with the parameters fixed
   at their types; binding: the name of the instance, under that of the host, or that of a
@@ -621,7 +626,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
 
     (* types *)
 
-    val super_only = forall (fn (seg, _: Position.T) => seg = "super");
+    fun major_only path = is_some (major_walk thy D (map #1 path));
     (*TEMPORARY: a structure term in an if clause is to be read as the concept of its head
       holding of it, by the term check of the plan of instance contexts, section 3, which is
       not loaded yet; until then it ends in the type error of Trueprop*)
@@ -661,11 +666,11 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
           in ((Type.constraint T t, NONE, T), i' + 1) end);
     (*The values of the where clauses are read here only where the declaration leaves a type
       open: else the type layer alone reads them.  The term of a named clause is always read,
-      as it is written.  In a member that continues another, a clause that names a part by
-      super alone says nothing or is an error: see below*)
+      as it is written.  In a member that continues another, a clause whose path walks the
+      major chain only says nothing or is an error: see below*)
     val (clause_values, i) =
       if open_types then
-        (clauses |> is_some continued ? filter_out (super_only o #1), length args_D)
+        (clauses |> is_some continued ? filter_out (major_only o #1), length args_D)
         |-> fold_map (fn (path, rhs) => value (Syntax.parse_term ctxt2 rhs) #>> pair path)
       else ([], length args_D);
     val (named_values, _) = fold_map (fn (_, s) => value (Syntax.parse_term ctxt2 s)) named i;
@@ -748,54 +753,53 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
       |> fold Variable.declare_term (params @ map #2 conditions)
       |> fold Variable.declare_typ args_D';
 
-    (* the clauses that name a part by super alone, in a family *)
+    (* the clauses whose path walks the major chain only, in a family *)
 
     (*A member that continues another has every node from that node on from it.  A clause
-      that names a part by super alone gives such a node: its term must be the constant of
+      whose path walks the major chain only gives such a node: its term must be the constant of
       the node that the path names, on the parameters of the member; the clause then says
       nothing.  Else the approved text.  The term is compared as it is written, before types:
       a parameter stands with or without views of major parents, and types that do not fit
       are those of the member that is continued, which the type layer reports*)
     val param_names = map (#1 o dest_Free) params;
-    fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) (path, rhs) =
-      (case super_layer thy D (map #1 path) of
-        NONE => false
-      | SOME node =>
-          let
-            val own =
-              (case Concept_Type.own_layer thy {family = a, concept = node} of
-                (_, SOME {member, exact = true, ...}) => SOME member
-              | _ => NONE);
-            val (head, args) = strip_comb (Type.strip_constraints (Syntax.parse_term context rhs));
-            val on_params =
-              (case head of
-                Const (c, _) =>
-                  SOME c = own andalso
-                    map (try (#1 o dest_Free) o Concept_Type.below_major_views thy) args =
-                      map SOME param_names
-              | _ => false);
-            val xname = member_name a D;
-          in
-            on_params orelse
-              error ("Cannot define " ^ quote xname ^ Position.here pos ^ " with " ^
-                quote (space_implode "." (map #1 path) ^ " = " ^ as_written rhs) ^ ". The " ^
-                Long_Name.base_name layer ^ " part of " ^ quote xname ^ " must be " ^
-                quote (space_implode " " (member_name a c_P :: param_names)))
-          end);
+    fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
+      let
+        val own =
+          (case Concept_Type.own_layer thy {family = a, concept = node} of
+            (_, SOME {member, exact = true, ...}) => SOME member
+          | _ => NONE);
+        val (head, args) = strip_comb (Type.strip_constraints (Syntax.parse_term context rhs));
+        val on_params =
+          (case head of
+            Const (c, _) =>
+              SOME c = own andalso
+                map (try (#1 o dest_Free) o Concept_Type.below_major_views thy) args =
+                  map SOME param_names
+          | _ => false);
+        val xname = member_name a D;
+      in
+        on_params orelse
+          error ("Cannot define " ^ quote xname ^ Position.here pos ^ " with " ^
+            quote (space_implode "." (map #1 path) ^ " = " ^ as_written rhs) ^ ". The " ^
+            Long_Name.base_name layer ^ " part of " ^ quote xname ^ " must be " ^
+            quote (space_implode " " (member_name a c_P :: param_names)))
+      end;
     (*where the types of the member that is continued do not fit, the type layer reports
       them, and these clauses are not judged*)
     val kept =
       (case (family, continued) of
         (SOME a, SOME c) =>
           filter_out (fn clause as (path, _) =>
-            super_only path andalso (not fits orelse says_nothing a c clause)) clauses
+            (case major_walk thy D (map #1 path) of
+              SOME (node, _) => not fits orelse says_nothing a c node clause
+            | NONE => false)) clauses
       | _ => clauses);
     val member =
       family |> Option.map (fn a =>
         {family = a, continued = continued,
-         supers =
+         major_clauses =
           kept |> map_filter (fn (path, rhs) =>
-            if super_only path then SOME (map #1 path, as_written rhs) else NONE)});
+            if major_only path then SOME (map #1 path, as_written rhs) else NONE)});
   in
     {context = context, binding = b', host = host, concept = (args_D', D), params = params,
      conditions = conditions,
@@ -1130,9 +1134,8 @@ fun pretty_member thy {family = a, concept = D, continued = c_P} fact =
   in
     Pretty.chunks
      [Pretty.str
-        ("Defined no new constant: " ^ Long_Name.base_name D ^
-          " has no components beyond those of " ^ Long_Name.base_name P ^ ", so the existing " ^
-          member_name a c_P ^ " is used."),
+        ("Defined no new constant: " ^ Long_Name.base_name D ^ " shares the type of " ^
+          Long_Name.base_name P ^ ", so the existing " ^ member_name a c_P ^ " is used."),
       Pretty.str "Proved the concept fact",
       Pretty.block
        [Pretty.str "  ", Pretty.str (member_name a D ^ ":"), Pretty.brk 1,
@@ -1365,9 +1368,10 @@ fun finish_member lthy
 (*TEMPORARY, see Members: the name of a member is entered*)
 fun enter_member ({concept = (_, D), binding = b, member, ...}: reading) head =
   (case member of
-    SOME {family = a, supers, ...} =>
+    SOME {family = a, major_clauses, ...} =>
       Members.map (Symtab.update (member_name a D,
-        {family = a, concept = D, head = head, pos = Binding.pos_of b, supers = supers}))
+        {family = a, concept = D, head = head, pos = Binding.pos_of b,
+         major_clauses = major_clauses}))
   | NONE => I);
 
 (*the approved text where premises of the equation s of rewrites, read as prop, have concept

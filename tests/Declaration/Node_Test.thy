@@ -13,18 +13,18 @@ ML \<open>
 \<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>monoid_hom\<close>, args = [a, b], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>monoid_hom\<close>, args = [a, b], parent = NONE,
     items =
      [view "MA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>) [],
       view "MB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>monoid\<close>) [],
       field "map" \<^typ>\<open>'a \<Rightarrow> 'b\<close>]} #> snd\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>group_hom\<close>, args = [a, b],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>group_hom\<close>, args = [a, b],
     parent = SOME ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>monoid_hom\<close>),
     items =
-     [view "GA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("super", "MA")],
-      view "GB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>group\<close>) [("super", "MB")]]} #> snd\<close>
+     [view "GA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("monoid", "MA")],
+      view "GB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>group\<close>) [("monoid", "MB")]]} #> snd\<close>
 
 lemma "group.monoid (group_hom.GA h) = monoid_hom.MA (group_hom.monoid_hom h)" by simp
 lemma "group.monoid (group_hom.GB h) = monoid_hom.MB (group_hom.monoid_hom h)" by simp
@@ -100,12 +100,12 @@ text \<open>A view of an ancestor named by its bare qualifier, in the where clau
   the view, so it is the path that a term through the view has\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>og3\<close>, args = [a],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>og3\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>),
     items = [field "bound" \<^typ>\<open>'a\<close>]} #> snd\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>wide\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>wide\<close>, args = [a], parent = NONE,
     items =
      [view "od" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>) [],
       view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>og3\<close>) [("ord", "od")]]} #> snd\<close>
@@ -140,7 +140,7 @@ text \<open>A node equation whose node lies below a view that maps a leaf: the n
   view with a qualifier makes True: it holds without the condition of the given term\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>ee\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>ee\<close>, args = [a], parent = NONE,
     items =
      [view "od" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>) [],
       view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [("ord", "od")]]} #> snd\<close>
@@ -213,11 +213,11 @@ text \<open>Two levels of such sources, in a tower three levels high: the source
   of the bottom node is given a second time, in another writing\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>og_hom\<close>, args = [a, b],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>og_hom\<close>, args = [a, b],
     parent = SOME ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>),
     items =
-     [view "OA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [("super", "GA")],
-      view "OB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>ordered_group\<close>) [("super", "GB")]]} #> snd\<close>
+     [view "OA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [("group", "GA")],
+      view "OB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>ordered_group\<close>) [("group", "GB")]]} #> snd\<close>
 
 setup \<open>fn thy =>
   let
@@ -274,14 +274,14 @@ text \<open>Two levels again; the first passes a view with a qualifier, the seco
   made of the first\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>hw\<close>, args = [a, b], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>hw\<close>, args = [a, b], parent = NONE,
     items = [view "h" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) []]} #> snd\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>he\<close>, args = [a, b], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>he\<close>, args = [a, b], parent = NONE,
     items =
      [view "mh" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>monoid_hom\<close>) [],
-      view "d" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) [("super", "mh")],
+      view "d" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) [("monoid_hom", "mh")],
       view "v" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>hw\<close>) [("h", "d")]]} #> snd\<close>
 
 lemma "hw.h (he.v S) = he.d S" by simp
@@ -327,14 +327,14 @@ ML \<open>
 \<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>lat\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>lat\<close>, args = [a], parent = NONE,
     items = [order_view "order" [], field "meet" \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>]} #> snd\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>pl\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>pl\<close>, args = [a], parent = NONE,
     items =
      [order_view "ord" [], view "h" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>lat\<close>) [("order", "ord")]]} #> snd\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>el\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>el\<close>, args = [a], parent = NONE,
     items =
      [order_view "od" [], view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pl\<close>) [("h.order", "od")]]} #> snd\<close>
 setup \<open>I.def_sub ("el", "of") \<^type_name>\<open>el\<close> "'a pl" [("v", "G")] [] #> snd\<close>
@@ -352,10 +352,10 @@ ML \<open>
 \<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>two_orders\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>two_orders\<close>, args = [a], parent = NONE,
     items = [order_view "o1" [], order_view "o2" [("le", "order.le o1")]]} #> snd\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>eo2\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>eo2\<close>, args = [a], parent = NONE,
     items =
      [order_view "od" [],
       view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>two_orders\<close>) [("o2", "od")]]} #> snd\<close>
@@ -368,10 +368,10 @@ text \<open>Two nodes of the view given by one node of the structure: that node 
   the first of the two.  The view cannot be given by a term whose two nodes differ\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>pair_order\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>pair_order\<close>, args = [a], parent = NONE,
     items = [order_view "o1" [], order_view "o2" []]} #> snd\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>eo3\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>eo3\<close>, args = [a], parent = NONE,
     items =
      [order_view "od" [],
       view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pair_order\<close>) [("o1", "od"), ("o2", "od")]]} #> snd\<close>
@@ -480,7 +480,7 @@ ML \<open>
 \<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>gw\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>gw\<close>, args = [a], parent = NONE,
     items =
      [view "w" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [],
       view "c" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ee\<close>) [("v", "w")]]} #> snd\<close>
@@ -541,10 +541,10 @@ text \<open>A source above the node of a node equation, but below the view: the 
   lattice h of v, and the header says that the order of that lattice is od.\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>lh\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>lh\<close>, args = [a], parent = NONE,
     items = [view "h" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>lat\<close>) []]} #> snd\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>el2\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>el2\<close>, args = [a], parent = NONE,
     items =
      [order_view "od" [], view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>lh\<close>) [("h.order", "od")]]} #> snd\<close>
 setup \<open>I.def_sub ("el2", "of") \<^type_name>\<open>el2\<close> "'a lat" [("v.h", "G")] [] #> snd\<close>
@@ -555,7 +555,7 @@ text \<open>The path of a header's node is renamed until no node equation applie
   the node equation of pl and then by that of el.\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>xo\<close>, args = [a], parent = NONE,
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>xo\<close>, args = [a], parent = NONE,
     items =
      [order_view "od2" [],
       view "w" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>el\<close>) [("v.h.order", "od2")]]} #> snd\<close>
@@ -596,10 +596,10 @@ text \<open>A source of the instance's own type, at the empty path, is no source
   again gets the source of od by the node equation.\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>eer\<close>, args = [a],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>eer\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ee\<close>), items = []} #> snd\<close>
 setup \<open>
-  I.def_global ("int", "eer") ([I.intT], "Node_Test.eer") [("super", "int.ee"), ("v", "int.og")]
+  I.def_global ("int", "eer") ([I.intT], "Node_Test.eer") [("ee", "int.ee"), ("v", "int.og")]
   #> snd\<close>
 
 lemma "ee.od int.eer = int.order" by simp
@@ -615,10 +615,10 @@ text \<open>Where no term that is made for a path has the hidden field True, the
   stored, so the order of the clauses decides there: two views that give their major parent by
   one node, the one given by a parameter, the other by an instance with a premise.\<close>
 
-setup \<open>Concept_Type.declare {name = \<^binding>\<open>g2m\<close>, args = [a], parent = NONE,
+setup \<open>Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>g2m\<close>, args = [a], parent = NONE,
   items = [view "m" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>) [],
-           view "g1" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("super", "m")],
-           view "g2" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("super", "m")]]} #> snd\<close>
+           view "g1" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("monoid", "m")],
+           view "g2" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("monoid", "m")]]} #> snd\<close>
 setup \<open>
   I.def_sub ("g2m", "q1") \<^type_name>\<open>g2m\<close> "'a group" [("g1", "G"), ("g2", "grp.res G H")] [] #> snd #>
   I.def_sub ("g2m", "q2") \<^type_name>\<open>g2m\<close> "'a group" [("g2", "grp.res G H"), ("g1", "G")] [] #> snd\<close>

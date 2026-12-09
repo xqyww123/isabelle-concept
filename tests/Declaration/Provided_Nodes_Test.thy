@@ -4,23 +4,49 @@ theory Provided_Nodes_Test
   imports Node_Test
 begin
 
-text \<open>super.super alone; super.super with super, the shorter written second\<close>
+text \<open>a concept two steps up the major chain alone, by its name and through its descendant's;
+  with the major parent, which takes fewer steps, written second and written first\<close>
 setup \<open>
   I.def_sub ("og", "ss") \<^type_name>\<open>ordered_group\<close> "'a monoid"
-    [("super.super", "G"), ("inv", "\<lambda>x. x"), ("ord.le", "\<lambda>x y. x = y"),
+    [("monoid", "G"), ("inv", "\<lambda>x. x"), ("ord.le", "\<lambda>x y. x = y"),
+     ("norm", "\<lambda>x. 0")] [] #> snd #>
+  I.def_sub ("og", "ss2") \<^type_name>\<open>ordered_group\<close> "'a monoid"
+    [("group.monoid", "G"), ("inv", "\<lambda>x. x"), ("ord.le", "\<lambda>x y. x = y"),
      ("norm", "\<lambda>x. 0")] [] #> snd #>
   I.def_sub ("og", "both") \<^type_name>\<open>ordered_group\<close> "'a group"
-    [("super.super", "group.monoid G"), ("super", "G"), ("ord.le", "\<lambda>x y. x = y"),
+    [("monoid", "group.monoid G"), ("group", "G"), ("ord.le", "\<lambda>x y. x = y"),
+     ("norm", "\<lambda>x. 0")] [] #> snd #>
+  I.def_sub ("og", "both2") \<^type_name>\<open>ordered_group\<close> "'a group"
+    [("group", "G"), ("monoid", "group.monoid G"), ("ord.le", "\<lambda>x y. x = y"),
      ("norm", "\<lambda>x. 0")] [] #> snd\<close>
 
-text \<open>a refinement of group with a view of its own whose header gives all its leaves, and an
-  instance of it by super\<close>
+text \<open>two clauses that reach one node with two terms of the same value.  Through a refinement
+  and past it: the one with fewer steps is the source, whichever is written first.  By the
+  name of a concept and through its descendant's, equal steps: the one written first\<close>
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>rg\<close>, args = [a],
+  I.def_sub ("rng", "c1") "Type_Layer_Test.ring" "'a group"
+    [("comm_group", "G"), ("group", "ordered_group.group (og.triv G H)"),
+     ("times", "\<lambda>x y. x"), ("unit", "monoid.one (group.monoid G)")] [] #> snd #>
+  I.def_sub ("rng", "c2") "Type_Layer_Test.ring" "'a group"
+    [("group", "ordered_group.group (og.triv G H)"), ("comm_group", "G"),
+     ("times", "\<lambda>x y. x"), ("unit", "monoid.one (group.monoid G)")] [] #> snd #>
+  I.def_sub ("og", "tie1") \<^type_name>\<open>ordered_group\<close> "'a group"
+    [("monoid", "group.monoid G"),
+     ("group.monoid", "group.monoid (ordered_group.group (og.triv G H))"),
+     ("inv", "group.inv G"), ("ord.le", "\<lambda>x y. x = y"), ("norm", "\<lambda>x. 0")] [] #> snd #>
+  I.def_sub ("og", "tie2") \<^type_name>\<open>ordered_group\<close> "'a group"
+    [("group.monoid", "group.monoid (ordered_group.group (og.triv G H))"),
+     ("monoid", "group.monoid G"),
+     ("inv", "group.inv G"), ("ord.le", "\<lambda>x y. x = y"), ("norm", "\<lambda>x. 0")] [] #> snd\<close>
+
+text \<open>a refinement of group with a view of its own whose header gives all its leaves, and an
+  instance of it by the name of its major parent\<close>
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>rg\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
     items =
-     [view "cg" ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.comm_group") [("super", "\<S>")]]} #> snd #>
-  I.def_global ("int", "rg") ([I.intT], "Provided_Nodes_Test.rg") [("super", "int.group")]
+     [view "cg" ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.comm_group") [("group", "\<S>")]]} #> snd #>
+  I.def_global ("int", "rg") ([I.intT], "Provided_Nodes_Test.rg") [("group", "int.group")]
   #> snd\<close>
 
 ML \<open>
@@ -54,47 +80,71 @@ val _ =
     [{views = [\<^const_name>\<open>pair_order.o1\<close>], concept = \<^type_name>\<open>order\<close>},
      {views = [\<^const_name>\<open>pair_order.o2\<close>], concept = \<^type_name>\<open>order\<close>}];
 val _ =
-  check "a view whose clause on super gives its major parent's part" \<^const_name>\<open>he.d\<close>
+  check "a view whose clause gives its major parent's part" \<^const_name>\<open>he.d\<close>
     [{views = [\<^const_name>\<open>group_hom.monoid_hom\<close>], concept = \<^type_name>\<open>monoid_hom\<close>}];
 val _ = check "the view of a major parent" \<^const_name>\<open>group.monoid\<close> [];
 
-(*an instance: the node that its clause on super gives*)
+(*an instance: the node that its clause on the major parent gives*)
 val _ =
-  check "super of an instance" \<^const_name>\<open>og.triv\<close>
+  check "the major parent of an instance" \<^const_name>\<open>og.triv\<close>
     [{views = [\<^const_name>\<open>ordered_group.group\<close>], concept = \<^type_name>\<open>group\<close>}];
 val _ =
-  check "super given a term of a descendant" \<^const_name>\<open>grp.copy\<close>
+  check "the major parent given a term of a descendant" \<^const_name>\<open>grp.copy\<close>
     [{views = [\<^const_name>\<open>group.monoid\<close>], concept = \<^type_name>\<open>monoid\<close>}];
-(*super.super alone: the node two major steps down*)
+(*a concept two steps up alone, by its name or through its descendant's: the node two major
+  steps down*)
+val two_steps =
+  [{views = [\<^const_name>\<open>ordered_group.group\<close>, \<^const_name>\<open>group.monoid\<close>],
+    concept = \<^type_name>\<open>monoid\<close>}];
+val _ = check "two steps alone" \<^const_name>\<open>og.ss\<close> two_steps;
+val _ = check "two steps alone, through the major parent" \<^const_name>\<open>og.ss2\<close> two_steps;
+(*two steps with the major parent: only the chosen clause, that of the major parent, which takes
+  fewer steps, in either order*)
+val one_step =
+  [{views = [\<^const_name>\<open>ordered_group.group\<close>], concept = \<^type_name>\<open>group\<close>}];
+val _ = check "two steps with one, the one written second" \<^const_name>\<open>og.both\<close> one_step;
+val _ = check "two steps with one, the one written first" \<^const_name>\<open>og.both2\<close> one_step;
+(*one node for both clauses of a pair, so the term of the source tells which was chosen*)
+fun chosen label name expected =
+  let
+    val terms =
+      #sources (the (Concept_Type.get_instance thy name))
+      |> map_filter (fn {term, by_major, ...} => if by_major then SOME term else NONE);
+    val t = Syntax.read_term (Proof_Context.init_global thy) expected;
+  in
+    (case terms of
+      [u] => if u aconv t then () else error ("the source, " ^ label ^ ": " ^ name)
+    | _ => error ("the source, " ^ label ^ ": " ^ name ^ ", " ^ string_of_int (length terms)))
+  end;
+(*through a refinement and past it: the one with fewer steps*)
+val _ = chosen "through a refinement" \<^const_name>\<open>rng.c1\<close> "G :: 'a group";
+val _ = chosen "through a refinement" \<^const_name>\<open>rng.c2\<close> "G :: 'a group";
+(*equal steps: the one written first*)
+val _ = chosen "equal steps" \<^const_name>\<open>og.tie1\<close> "group.monoid (G :: 'a group)";
 val _ =
-  check "super.super alone" \<^const_name>\<open>og.ss\<close>
-    [{views = [\<^const_name>\<open>ordered_group.group\<close>, \<^const_name>\<open>group.monoid\<close>],
-      concept = \<^type_name>\<open>monoid\<close>}];
-(*super.super with super: only the chosen clause, super, the shorter*)
-val _ =
-  check "super.super with super" \<^const_name>\<open>og.both\<close>
-    [{views = [\<^const_name>\<open>ordered_group.group\<close>], concept = \<^type_name>\<open>group\<close>}];
-(*a member of a family that continues no other member: the command keeps its super = t*)
+  chosen "equal steps" \<^const_name>\<open>og.tie2\<close>
+    "group.monoid (ordered_group.group (og.triv (G :: 'a group) (H :: 'a set)))";
+(*a member of a family that continues no other member: the command keeps its monoid = t*)
 val (_, thy_y) =
   F.member ("y", "group") ([I.intT], \<^type_name>\<open>group\<close>)
-    [("super", "int2.monoid"), ("inv", "uminus")] thy;
+    [("monoid", "int2.monoid"), ("inv", "uminus")] thy;
 val _ =
-  check_in thy_y "super of a member of a family" (Sign.full_name thy_y (I.qb "y" "group"))
+  check_in thy_y "the major parent of a member of a family" (Sign.full_name thy_y (I.qb "y" "group"))
     [{views = [\<^const_name>\<open>group.monoid\<close>], concept = \<^type_name>\<open>monoid\<close>}];
-(*a refinement: super is the whole instance; the clause on a view with a qualifier, and the
-  source that its node equation makes, are not listed*)
+(*a refinement: its major parent is the whole instance; the clause on a view with a qualifier,
+  and the source that its node equation makes, are not listed*)
 val _ =
-  check "super of an instance of a refinement" \<^const_name>\<open>int.eer\<close>
+  check "the major parent of an instance of a refinement" \<^const_name>\<open>int.eer\<close>
     [{views = [], concept = \<^type_name>\<open>ee\<close>}];
-(*a refinement with a view of its own: only super, not that view*)
+(*a refinement with a view of its own: only its major parent, not that view*)
 val _ =
-  check "super of a refinement with a view of its own" \<^const_name>\<open>int.rg\<close>
+  check "the major parent of a refinement with a view of its own" \<^const_name>\<open>int.rg\<close>
     [{views = [], concept = \<^type_name>\<open>group\<close>}];
-(*an instance without a clause on super, and a name that is neither*)
-val _ = check "an instance without super" \<^const_name>\<open>int.og\<close> [];
+(*an instance without a clause on the major chain alone, and a name that is neither*)
+val _ = check "an instance without a clause on the major chain" \<^const_name>\<open>int.og\<close> [];
 val _ = check "a constant that is no structure" \<^const_name>\<open>plus\<close> [];
 
-(*nodes that a source gives without a clause on super: none is listed.  Members of a family
+(*nodes that a source gives without a clause on the major chain alone: none is listed.  Members of a family
   that continue a member, with or without a constant of their own; others = t recognised as a
   node; the whole instance by a named clause; a view given as a whole by an instance*)
 val const = Sign.intern_const thy;

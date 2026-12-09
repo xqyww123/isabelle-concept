@@ -278,7 +278,7 @@ text \<open>In the block of the concept, the part of the major parent taken from
 
 context group begin
 concept_instance same: "'a group"
-  where super = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>"  inv = "group.inv \<S>"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: group.inv_closed group.l_inv group_axiom)
 
@@ -315,7 +315,7 @@ text \<open>The part of the major parent is rewritten to its source.  What is sa
   it.  The user gets the axioms of the group alone.\<close>
 
 concept_instance zg2: "int group"
-  where super = zint  inv = "uminus"
+  where monoid = zint  inv = "uminus"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by simp_all
 
@@ -323,10 +323,11 @@ lemma "group zg2" by (rule zg2)
 lemma "group.monoid zg2 = zint" by simp
 lemma "monoid.carrier (group.monoid zg2) = UNIV" by simp
 
-text \<open>The type argument of the concept is not written: the clause on super determines it.\<close>
+text \<open>The type argument of the concept is not written: the clause on the monoid part
+  determines it.\<close>
 
 concept_instance zg6: group
-  where super = zint  inv = "uminus"
+  where monoid = zint  inv = "uminus"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by simp_all
 

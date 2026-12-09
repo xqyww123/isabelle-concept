@@ -142,12 +142,12 @@ ML \<open>
 
 subsection \<open>A part given as a whole\<close>
 
-text \<open>super names the major parent's part; a term of the type of a descendant is put under the
-  views to it\<close>
+text \<open>the name of the major parent names its part; a term of the type of a descendant is put
+  under the views to it\<close>
 
 setup \<open>
   I.def_sub ("og", "triv") \<^type_name>\<open>ordered_group\<close> "'a group"
-    [("super", "G"), ("ord.le", "\<lambda>x y. x = y"), ("norm", "\<lambda>x. 0")] [] #> snd\<close>
+    [("group", "G"), ("ord.le", "\<lambda>x y. x = y"), ("norm", "\<lambda>x. 0")] [] #> snd\<close>
 
 lemma "group.inv (ordered_group.group (og.triv G H)) = group.inv G" by simp
 lemma
@@ -159,7 +159,7 @@ lemma "order.carrier (ordered_group.ord (og.triv G H)) = monoid.carrier (group.m
 
 setup \<open>
   I.def_sub ("grp", "copy") \<^type_name>\<open>group\<close> "'a ordered_group"
-    [("super", "G"), ("inv", "group.inv (ordered_group.group G)")] [] #> snd\<close>
+    [("monoid", "G"), ("inv", "group.inv (ordered_group.group G)")] [] #> snd\<close>
 
 lemma
   "monoid.mult (group.monoid (grp.copy G H)) =
@@ -176,16 +176,17 @@ lemma "concept G \<Longrightarrow> ordered_group.group (og.triv G H) = G" by sim
 lemma "ordered_group.group (og.triv int.group UNIV) = int.group" by simp
 lemma "concept G \<Longrightarrow> group.monoid (grp.copy G H) = group.monoid (ordered_group.group G)" by simp
 
-text \<open>an instance of a refinement with super: the source has the type of the instance\<close>
+text \<open>an instance of a refinement by the name of its major parent: the source has the type of
+  the instance\<close>
 
 setup \<open>
-  I.def_sub ("cg", "of") "Type_Layer_Test.comm_group" "'a group" [("super", "G")] [] #> snd\<close>
+  I.def_sub ("cg", "of") "Type_Layer_Test.comm_group" "'a group" [("group", "G")] [] #> snd\<close>
 
 text \<open>an instance whose predicate gives that of its source\<close>
 
 setup \<open>
   I.def_sub ("grp", "res") \<^type_name>\<open>group\<close> "'a group"
-    [("super", "G"), ("inv", "group.inv G")] ["concept G"] #> snd\<close>
+    [("monoid", "G"), ("inv", "group.inv G")] ["concept G"] #> snd\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -259,11 +260,11 @@ text \<open>only one view of a major parent has that equation: views above it fo
   congruence of the simplifier, and a view with a qualifier has none\<close>
 
 setup \<open>
-  Concept_Type.declare {name = \<^binding>\<open>ogr\<close>, args = [a],
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>ogr\<close>, args = [a],
     parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>), items = []} #> snd\<close>
 
 setup \<open>
-  I.def_sub ("ogr", "of") "Instance_Test.ogr" "'a ordered_group" [("super", "G")] [] #> snd\<close>
+  I.def_sub ("ogr", "of") "Instance_Test.ogr" "'a ordered_group" [("ordered_group", "G")] [] #> snd\<close>
 
 lemma
   "concept G \<Longrightarrow>
@@ -413,7 +414,7 @@ text \<open>an implication that a context assumes is used as that of the record 
 
 setup \<open>
   I.def_sub ("grp", "res2") \<^type_name>\<open>group\<close> "'a group"
-    [("super", "G"), ("inv", "group.inv G")] ["concept G"] #> snd\<close>
+    [("monoid", "G"), ("inv", "group.inv G")] ["concept G"] #> snd\<close>
 
 ML \<open>
   val ctxt = \<^context>;
@@ -523,7 +524,10 @@ ML \<open>
   val _ = \<^assert> (clause \<^type_name>\<open>ordered_group\<close> "ord.le" = (A --> A --> \<^typ>\<open>bool\<close>));
   (*a node: the type of its concept*)
   val _ = \<^assert> (clause \<^type_name>\<open>ordered_group\<close> "ord" = Type (\<^type_name>\<open>order\<close>, [A]));
-  val _ = \<^assert> (clause \<^type_name>\<open>ordered_group\<close> "super.super" = Type (\<^type_name>\<open>monoid\<close>, [A]));
+  (*a concept farther up the major chain, by its name or through its descendant's*)
+  val _ = \<^assert> (clause \<^type_name>\<open>ordered_group\<close> "monoid" = Type (\<^type_name>\<open>monoid\<close>, [A]));
+  val _ =
+    \<^assert> (clause \<^type_name>\<open>ordered_group\<close> "group.monoid" = Type (\<^type_name>\<open>monoid\<close>, [A]));
   (*no type where the path names nothing, and for others*)
   val _ = \<^assert> (clause \<^type_name>\<open>group\<close> "foo" = dummyT);
   val _ = \<^assert> (clause \<^type_name>\<open>group\<close> "others" = dummyT);

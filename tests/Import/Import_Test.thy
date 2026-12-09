@@ -1595,19 +1595,19 @@ consts qc :: "bool \<Rightarrow> bool"
 concept 'a sq1 = carrier :: "'a set" + one :: 'a
 concept 'a gq1 = "'a sq1" + inv :: "'a \<Rightarrow> 'a"
 concept_instance zq1: sq1 where carrier = "UNIV :: int set"  one = "n + 1" for n :: int by -
-concept_instance cq1: "int gq1" where super = "zq1 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance cq1: "int gq1" where sq1 = "zq1 0"  inv = "uminus" if c: "qc b" for b :: bool
   sorry
 
 concept 'a sq2 = carrier :: "'a set" + one :: 'a
 concept 'a gq2 = "'a sq2" + inv :: "'a \<Rightarrow> 'a"
 concept_instance zq2: sq2 where carrier = "UNIV :: int set"  one = "n + 2" for n :: int by -
-concept_instance cq2: "int gq2" where super = "zq2 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance cq2: "int gq2" where sq2 = "zq2 0"  inv = "uminus" if c: "qc b" for b :: bool
   sorry
 
 concept 'a sq3 = carrier :: "'a set" + one :: 'a
 concept 'a gq3 = "'a sq3" + inv :: "'a \<Rightarrow> 'a"
 concept_instance zq3: sq3 where carrier = "UNIV :: int set"  one = "n + 3" for n :: int by -
-concept_instance cq3: "int gq3" where super = "zq3 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance cq3: "int gq3" where sq3 = "zq3 0"  inv = "uminus" if c: "qc b" for b :: bool
   sorry
 
 lemma (in sq1) a_field [simp]: "sq1.one \<S> \<in> sq1.carrier \<S> \<or> False"
@@ -1667,7 +1667,7 @@ consts wrapq :: "'a set \<Rightarrow> 'a tq"
 concept 'a sq4 = carrier :: "'a set" + one :: 'a
 concept 'a gq4 = "'a sq4" + inv :: "'a \<Rightarrow> 'a"
 concept_instance zq4: sq4 where carrier = "UNIV :: int set"  one = "n" for n :: int by -
-concept_instance cq4: "int gq4" where super = "zq4 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance cq4: "int gq4" where sq4 = "zq4 0"  inv = "uminus" if c: "qc b" for b :: bool
   sorry
 
 lemma cq4_source [concept_import_simp]: "gq4.sq4 (cq4 b) = zq4 0"

@@ -132,6 +132,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Composite_Name_Test
     Composite_Name_Dup_Test
     Provided_Nodes_Test
+    Major_Name_Test
     Conjoined_Test
 
 session Concept_Reasoner_Test in "Reasoner" = Concept +

@@ -293,9 +293,9 @@ ML \<open>
   val _ =
     I.check differs
       "The component \"one\" of \"y.g4\" has been defined as \"0\", but here you specified a different value \"1\"";
-  (*super in place of the member: the member is not the source*)
+  (*the major parent by its name in place of the member: the member is not the source*)
   val (_, thy') =
-    F.member ("y", "g5") ([I.intT], group) [("super", "int2.monoid"), ("inv", "uminus")] thy_y;
+    F.member ("y", "g5") ([I.intT], group) [("monoid", "int2.monoid"), ("inv", "uminus")] thy_y;
   val [{term, ...}] =
     #sources (the (Concept_Type.get_instance thy' (Sign.full_name thy' (I.qb "y" "g5"))));
   val _ = \<^assert> (term aconv \<^term>\<open>int2.monoid\<close>);
