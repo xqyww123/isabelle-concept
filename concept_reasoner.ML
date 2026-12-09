@@ -68,6 +68,7 @@ sig
   datatype site = In_Context | Internal_Call | Host_Premise | Theory_Level | Activation_List
   val destruct_assms: destruct_work -> site -> thm list -> Proof.context -> Proof.context
   val activation_list: theory -> string -> {rule: thm, mark: string list option} list
+  val item_rules_of: theory -> string -> thm list
   val destruction_state: Proof.context ->
     {capped: (term * int) list, stopped: (term * term list) list}
   val mark_handled: thm -> thm
@@ -2481,6 +2482,9 @@ fun activation_list thy C =
   activation_items thy C
   |> map (fn {rule, mark, ...} =>
       {rule = Thm.transfer thy rule, mark = Option.map (mark_constants o #over) mark});
+
+(*the item rules of C, in the order of its list*)
+fun item_rules_of thy C = filter #own (activation_items thy C) |> map (Thm.transfer thy o #rule);
 
 fun mentions P = Term.exists_Const (P o #1);
 fun mentions_instance thy = mentions (is_some o Concept_Type.get_instance thy);
@@ -4923,18 +4927,16 @@ fun safety_on_views thy C {rule, concept = D, views} =
 
 (*The entries of the views of a concept, from the source Given, so that no deletion takes one
   away (14.4 of the plan of item rules): the marks of activation lists rest on the rules of the
-  views; the facts concept (C.q ?S) go with them, so that nothing that the declaration of a
-  concept registers is deleted*)
+  views; the facts concept (C.q ?S), which the declaration stores as C.q.concept, go with them,
+  so that nothing that the declaration of a concept registers is deleted*)
 fun add_view_entries name thy =
   let
     val rules =
       Concept_Package.view_rules thy name |> map (fn r =>
         {rule = #rule r, safety = safety_on_views thy name r});
     val facts =
-      #views (Concept_Type.the_info thy name)
-      |> map_filter (fn {qualifier, concept_eq, ...} =>
-          if is_none qualifier then NONE
-          else SOME {rule = concept_eq RS @{thm eqTrueE}, safety = Safe_By_System});
+      Concept_Package.view_facts thy name
+      |> map (fn (_, th) => {rule = th, safety = Safe_By_System});
     (*where the concept is declared: the name of its predicate*)
     val pos = Name_Space.the_entry_pos (Sign.const_space thy) name;
   in system_entries (K Given) pos (facts @ rules) thy end;
@@ -4972,12 +4974,32 @@ fun register_item_rules name thy =
           in rows_of Given [] own end;
       in register_theory (fn thy' => (maps (rows thy') items, [])) thy end);
 
+(*Every concept intro rule that the system makes is a named fact (the owner, 2026-12-09).  An
+  item rule that states what the stored fact of a header assumption states, after its
+  attributes, has that name; the others are the fact C.item_rules, in the order of the list,
+  where there are any.  The entries keep no names*)
+fun name_item_rules name thy =
+  let
+    val stated =
+      #components (Concept_Package.the_concept thy name) |> map_filter
+        (fn {kind = Concept_Package.Edge _, name = SOME a, ...} => SOME a
+          | {kind = Concept_Package.Plain, name = SOME a, ...} => SOME a
+          | _ => NONE)
+      |> map (fn a => rule_prop (Global_Theory.get_thm_name thy (a, Position.none)));
+    val unnamed =
+      item_rules_of thy name |> filter_out (fn rule => member (op aconv) stated (rule_prop rule));
+  in
+    if null unnamed then thy
+    else Concept_Package.note_fact name (Binding.name Concept_Package.item_rules) unnamed thy
+  end;
+
 (*what the declaration of a concept gives: the entries of its views; then its activation list,
   whose marks are read off the same rules and the item rules of the concepts declared before;
-  then its own item rules*)
+  then its own item rules, and their names*)
 val _ =
   Theory.setup (Context.theory_map (Concept_Package.Declared.add 0 (fn name =>
-    add_view_entries name #> declare_activation name #> register_item_rules name)));
+    add_view_entries name #> declare_activation name #> register_item_rules name #>
+    name_item_rules name)));
 
 (*a fact that comes into a context: it is taken apart there, and each concept fact of its first
   stage that has no premises is a safe introduction rule of the context.  It gives what rules
