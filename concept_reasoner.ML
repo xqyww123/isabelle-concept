@@ -173,6 +173,12 @@ fun without_cache_where wrap f ctxt x =
     #1 (Concept.without_concept_cache (fn ctxt' => fn x' => (f ctxt' x', ctxt')) ctxt x)
   else f ctxt x;
 
+(*ctxt without a table of the concept cache, which is not put back: an attribute that changes
+  the concept data of a proof context takes it out before the change, so that no table spans it
+  (6.2 of the plan of the cache)*)
+fun take_table_out ctxt =
+  #1 (Concept.Cache_Slot.invoke (Context.Proof ctxt) Concept.No_Table (ctxt, I));
+
 
 
 (** concept facts **)
@@ -5006,10 +5012,11 @@ fun intro_rule_changed pos change thy =
   Intro_Rule_Changed.invoke (Context.Theory thy) (pos, change) thy;
 
 (*pos: where the attribute stands.  In a proof, and on an assumption of a statement, the
-  attribute runs before the function on the indexed facts: it takes the rule in itself, and
-  then puts the entries of the rule with the marks of the declaration.  Put first, they would
-  hide the rule from what takes it apart.  What it takes out waits in Taken_Out.  On a level of
-  a local theory it does nothing but warn where speaks holds*)
+  attribute runs before the function on the indexed facts: it takes the table of the concept
+  cache out (take_table_out), takes the rule in itself, and then puts the entries of the rule
+  with the marks of the declaration.  Put first, they would hide the rule from what takes it
+  apart.  What it takes out waits in Taken_Out.  On a level of a local theory it does nothing
+  but warn where speaks holds*)
 fun register_rule {safe} pos th context =
   if on_level context then
     (if speaks context then
@@ -5029,7 +5036,7 @@ fun register_rule {safe} pos th context =
       | Context.Proof ctxt =>
           let
             val ctxt' =
-              ctxt |> take_in th |-> (fn (products, (loops, stopped)) =>
+              ctxt |> take_table_out |> take_in th |-> (fn (products, (loops, stopped)) =>
                 (warn_loops ctxt NONE loops; warn_stopped ctxt stopped;
                  Taken_Out.map (fn ths => ths @ products)));
           in Context.Proof (fold (#2 oo add_contextual) (own_entries ctxt' marks fact) ctxt') end)
@@ -5166,11 +5173,12 @@ fun take_indexed ths ctxt =
 val _ = Theory.setup (Context.theory_map (Proof_Context.Indexed_Facts.add 0 take_indexed));
 
 (*The attribute extract_concepts.  On a fact of a proof, and on an assumption of a statement,
-  the theorem is taken apart as extract_concepts takes it, and it waits in Taken_Out with what
-  it has given.  On a theorem of a theory, what the theorem puts when it is taken apart there
-  goes into the table of the theory; its parts that are no concept facts are not recorded, for
-  a theory has no lookup table.  The application to a level of a local theory does nothing but
-  warn where speaks holds.  pos: where the attribute stands*)
+  the table of the concept cache is taken out (take_table_out), the theorem is taken apart as
+  extract_concepts takes it, and it waits in Taken_Out with what it has given.  On a theorem of
+  a theory, what the theorem puts when it is taken apart there goes into the table of the
+  theory; its parts that are no concept facts are not recorded, for a theory has no lookup
+  table.  The application to a level of a local theory does nothing but warn where speaks
+  holds.  pos: where the attribute stands*)
 fun extract_declaration pos th context =
   (case context of
     Context.Theory thy =>
@@ -5187,7 +5195,7 @@ fun extract_declaration pos th context =
          context)
       else
         Context.Proof
-          (ctxt |> take_apart [th] |-> (fn products =>
+          (ctxt |> take_table_out |> take_apart [th] |-> (fn products =>
             Taken_Out.map (fn ths => ths @ products @ [th]))));
 
 val _ =

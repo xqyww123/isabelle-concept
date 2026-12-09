@@ -139,8 +139,9 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Zone B: the registrations of the reasoner (concept_reasoner.ML): where one that takes no
     effect in its context is warned of or refused
     (ai-artifacts/CONCEPT_LOCAL_CONTEXT_WARNING_PLAN.md); one table of the concept cache for
-    one call of the method concept_fact (ai-artifacts/WITH_CONCEPT_CACHE_PLAN.md 4.10).  The
-    proofs are checked in place, so that the warnings in them are counted under their section.
+    one call of the method concept_fact, and none in the context that concept_intro or
+    extract_concepts gives (ai-artifacts/WITH_CONCEPT_CACHE_PLAN.md 4.10, 6.2).  The proofs are
+    checked in place, so that the warnings in them are counted under their section.
   "
   options [parallel_proofs = 0]
   sessions
@@ -148,6 +149,7 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
   theories
     Local_Context_Warn_Test
     Call_Table_Test
+    Attribute_Table_Test
 
 session Concept_Rule_Attributes_Test in "Rule_Attributes" = Concept +
   description "
