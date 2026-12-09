@@ -78,6 +78,13 @@ sig
   datatype extraction_verdict =
     Accepted | Refused of string | Not_Accepted of {intro: bool, text: string}
   val check_extraction: Proof.context -> thm -> extraction_verdict
+  (*the application of a registration to a level of a local theory, which does nothing*)
+  val on_level: Context.generic -> bool
+  (*a registration that takes effect in the theory alone, at the attribute of position pos*)
+  val on_theory: {kind: string, deleted: bool} -> Position.T -> (theory -> theory) ->
+    Context.generic -> Context.generic
+  (*an attribute whose parser takes the position of its name*)
+  val setup_attribute: binding -> (Position.T -> attribute context_parser) -> string -> unit
   val fact_context: Proof.context -> thm -> thm * Proof.context
   val add_instance_entries: Position.T -> {rule: thm, theorem: thm} -> theory -> theory
   val add_system_entries: Position.T -> {rule: thm, safety: safety} list -> theory ->
@@ -1578,53 +1585,59 @@ val extraction_trace = Attrib.setup_config_bool \<^binding>\<open>concept_extrac
   nothing, not a warning: strict mode against flex mode*)
 val extraction_strict = Concept_Package.strict_mode;
 
-(*The application of a declaration to one level of a local theory does nothing: the one to
-  the theory has put the entry where every level reads it.  A stock locale without an
-  interpretation has no application to the theory, so there a declaration registers nothing
-  until an interpretation, nor is it checked there; the warning or the error of an extraction
-  rule comes at the interpretation.  Nor does an application to the theory come for a bundle
-  that "includes" applies, to a block or to a statement: its declarations register nothing.
-  In a proof, and on an assumption of a statement, the entry goes to the context*)
+(*The application of a registration to a level of a local theory does nothing: the one to the
+  theory has put the entry where every level reads it, and that of a declaration in a locale or
+  a class comes where the locale is interpreted (Locale.add_facts).  In a proof, and on an
+  assumption of a statement, a registration that takes effect in proofs puts its entry into the
+  context; one that takes effect only in the theory is refused where the user writes it
+  (on_theory)*)
 fun on_level (Context.Proof ctxt) =
       not (Variable.is_body ctxt) andalso not (Proof_Context.is_stmt ctxt)
   | on_level (Context.Theory _) = false;
 
-(*A declaration inside a stock locale that has no interpretation in the theory takes effect
-  only where the locale is interpreted; it is not wrong, so it warns in both modes.  (A class
-  always has its interpretation, so a declaration in it takes effect at once.)  Of the
-  applications of a declaration, the one really visible application says so, as the warnings
-  of Isabelle's own declarations do: that of the notes on the local theory itself; the
-  applications to the other levels, and those of the stored declaration where the locale is
-  activated in another context, are not visible.  The same holds of a deletion*)
-fun warn_uninterpreted {deleted} kind pos (Context.Proof ctxt) =
-      (case Named_Target.bottom_locale_of ctxt of
-        SOME locale =>
-          if Context_Position.is_really_visible ctxt andalso
-            null (Locale.registrations_of (Context.Theory (Proof_Context.theory_of ctxt)) locale)
-          then
-            warning
-              ((if deleted then "Deleting a " ^ kind ^ " rule" ^ Position.here pos ^ " inside the locale "
-                else "A " ^ kind ^ " rule" ^ Position.here pos ^ " declared inside the locale ") ^
-               quote (Locale.extern ctxt locale) ^
-               " takes effect only where the locale is interpreted")
-          else ()
-      | NONE => ())
-  | warn_uninterpreted _ _ _ (Context.Theory _) = ();
+(*A registration that takes no effect in its context does not pass silently (the owner,
+  2026-12-07): written by the user in a proof it is an error (on_theory), elsewhere a warning.
+  Of the applications of one registration, the one that says so: in a locale or a class, the
+  one to the working context; a bundle brought into a context alone; a locale activated in a
+  proof, as by "interpret".  An activation on a level (a local interpretation, "sublocale",
+  "subclass", the import of a locale, a locale opened again) says nothing: the declaration said
+  so where it was written.  Nor does an evaluation, whose context is dropped*)
+fun speaks (Context.Theory _) = false
+  | speaks (context as Context.Proof ctxt) =
+      (case Context_Position.application_of ctxt of
+        Context_Position.Command =>
+          (*the working context of a locale or class target: its stored target contexts are
+            neither visible nor redeclaring*)
+          on_level context andalso is_some (Named_Target.bottom_locale_of ctxt) andalso
+          (Context_Position.is_visible ctxt orelse Local_Theory.redeclaring ctxt)
+      | Context_Position.Inclusion => true
+      | Context_Position.Activation => not (on_level context)
+      | Context_Position.Evaluation => false);
 
-(*What is done in the theory alone: the declaration and the deletion of an extraction rule,
-  and the deletion of an introduction rule.  Its application to a level of a local theory does
-  nothing.  In a proof, and on an assumption of a statement, it is refused where it is written
-  there.  Where a locale that stores it is activated there, as by "interpret", or a bundle that
-  has it is included there, nobody wrote it there: the context is not visible then
-  (Locale.activate_facts, Bundle.apply_bundle), and the application does nothing.  pos: where
-  the attribute stands*)
+(*the warning where speaks holds.  what: "A concept_intro rule", "An extract_concepts fact";
+  in_proofs: the registration takes effect in proofs too*)
+fun warn_local_context {deleted, in_proofs} what pos =
+  warning (what ^ Position.here pos ^
+    (if deleted then
+      " cannot be deleted in a local context; the deletion takes effect only in the theory"
+     else if in_proofs then
+      " cannot be added to a local context; it takes effect only in the theory and in proofs"
+     else " cannot be added to a local context; it takes effect only in the theory"));
+
+(*What is done in the theory alone: the declaration and the deletion of an extraction rule and
+  of a rule of concept_import_simp, and the deletion of an introduction rule; change: what it
+  does there.  In a proof, and on an assumption of a statement, it is refused where the user
+  writes it.  The application while a locale or a class is read, to an assumption outside a
+  local theory, does nothing: the notes of the locale say so.  pos: where the attribute stands*)
 fun on_theory {kind, deleted} pos change context =
   (case context of
     Context.Theory thy => Context.Theory (change thy)
   | Context.Proof ctxt =>
-      if on_level context then
-        (warn_uninterpreted {deleted = deleted} kind pos context; context)
-      else if not (Context_Position.is_visible ctxt) then context
+      if speaks context then
+        (warn_local_context {deleted = deleted, in_proofs = false} ("A " ^ kind ^ " rule") pos;
+         context)
+      else if on_level context orelse not (Context_Position.is_visible ctxt) then context
+      else if not (Variable.is_body ctxt) andalso Local_Theory.level ctxt = 0 then context
       else if deleted then error ("Cannot delete a " ^ kind ^ " rule inside a proof context")
       else error ("Cannot declare a " ^ kind ^ " rule inside a proof context"));
 
@@ -4995,10 +5008,14 @@ fun intro_rule_changed pos change thy =
 (*pos: where the attribute stands.  In a proof, and on an assumption of a statement, the
   attribute runs before the function on the indexed facts: it takes the rule in itself, and
   then puts the entries of the rule with the marks of the declaration.  Put first, they would
-  hide the rule from what takes it apart.  What it takes out waits in Taken_Out*)
+  hide the rule from what takes it apart.  What it takes out waits in Taken_Out.  On a level of
+  a local theory it does nothing but warn where speaks holds*)
 fun register_rule {safe} pos th context =
   if on_level context then
-    (warn_uninterpreted {deleted = false} "concept_intro" pos context; context)
+    (if speaks context then
+       warn_local_context {deleted = false, in_proofs = true} "A concept_intro rule" pos
+     else ();
+     context)
   else
     let
       val fact = check_rule (Context.proof_of context) th;
@@ -5152,8 +5169,8 @@ val _ = Theory.setup (Context.theory_map (Proof_Context.Indexed_Facts.add 0 take
   the theorem is taken apart as extract_concepts takes it, and it waits in Taken_Out with what
   it has given.  On a theorem of a theory, what the theorem puts when it is taken apart there
   goes into the table of the theory; its parts that are no concept facts are not recorded, for
-  a theory has no lookup table.  The application to a level of a local theory does nothing.
-  pos: where the attribute stands*)
+  a theory has no lookup table.  The application to a level of a local theory does nothing but
+  warn where speaks holds.  pos: where the attribute stands*)
 fun extract_declaration pos th context =
   (case context of
     Context.Theory thy =>
@@ -5163,7 +5180,11 @@ fun extract_declaration pos th context =
             destruction_entries NONE pos thy' th
             |> (fn (given, delta) => (rows_of Given [] given, [delta]))) thy)
   | Context.Proof ctxt =>
-      if on_level context then context
+      if on_level context then
+        (if speaks context then
+           warn_local_context {deleted = false, in_proofs = true} "An extract_concepts fact" pos
+         else ();
+         context)
       else
         Context.Proof
           (ctxt |> take_apart [th] |-> (fn products =>

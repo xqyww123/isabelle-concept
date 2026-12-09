@@ -482,21 +482,22 @@ val _ =
 
 (* concept_import_simp *)
 
-fun change_import_simpset f th context =
-  (case context of
-    Context.Theory thy =>
-      Context.Theory (thy |> map_data (fn (handlers, simpset, tables, sites, order) =>
-        (handlers, Simplifier.simpset_map (Proof_Context.init_global thy) (f th) simpset,
-          tables, sites, order)))
-  | Context.Proof _ => context);
+fun change_import_simpset f th thy =
+  thy |> map_data (fn (handlers, simpset, tables, sites, order) =>
+    (handlers, Simplifier.simpset_map (Proof_Context.init_global thy) (f th) simpset,
+      tables, sites, order));
 
+(*in the theory alone (Concept_Reasoner.on_theory).  pos: where the attribute stands*)
 val _ =
-  Theory.setup
-    (Attrib.setup \<^binding>\<open>concept_import_simp\<close>
-      (Attrib.add_del
-        (Thm.declaration_attribute (change_import_simpset Simplifier.add_simp))
-        (Thm.declaration_attribute (change_import_simpset Simplifier.del_simp)))
-      "declaring a rule by which the import rewrites the copies it makes");
+  Concept_Reasoner.setup_attribute \<^binding>\<open>concept_import_simp\<close>
+    (fn pos =>
+      let
+        fun change deleted f =
+          Thm.declaration_attribute (fn th =>
+            Concept_Reasoner.on_theory {kind = "concept_import_simp", deleted = deleted} pos
+              (change_import_simpset f th))
+      in Attrib.add_del (change false Simplifier.add_simp) (change true Simplifier.del_simp) end)
+    "declaring a rule by which the import rewrites the copies it makes";
 
 
 
@@ -1233,7 +1234,8 @@ fun process thy valid (site: site) taken =
   end;
 
 (*the steps on a theory, a level of an open block, or the context of a proof; no position is
-  shown, as where a locale is activated*)
+  shown, as where a locale is activated.  Not visible, the steps are also neither warned of nor
+  refused where they take no effect (Concept_Reasoner.on_theory)*)
 fun apply_steps thy (steps: step list) context =
   context
   |> Context_Position.set_visible_generic false

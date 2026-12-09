@@ -1,7 +1,7 @@
 (* The test sessions of concept, one for each zone, kept out of the component's own ROOT: a
    developer registers them once with "isabelle components -u contrib/concept/tests", or builds
    them with an extra "-d contrib/concept/tests".  Each session has its own directory.  A failed
-   check fails the build; the tests of zones A and E also write what they check to a
+   check fails the build; the tests of zones A, B and E also write what they check to a
    file NAME.out next to their theory. *)
 
 session Concept_Import_Test in "Import" = Concept +
@@ -133,3 +133,16 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Composite_Name_Dup_Test
     Provided_Nodes_Test
     Conjoined_Test
+
+session Concept_Reasoner_Test in "Reasoner" = Concept +
+  description "
+    Zone B: the registrations of the reasoner (concept_reasoner.ML): where one that takes no
+    effect in its context is warned of or refused
+    (ai-artifacts/CONCEPT_LOCAL_CONTEXT_WARNING_PLAN.md).  The proofs are checked in place, so
+    that the warnings in them are counted under their section.
+  "
+  options [parallel_proofs = 0]
+  sessions
+    "HOL-Eisbach"
+  theories
+    Local_Context_Warn_Test
