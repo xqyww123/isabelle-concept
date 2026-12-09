@@ -88,4 +88,24 @@ ML \<open>
         \end");
 \<close>
 
+text \<open>in a theory after the declaration, a constant of a block with the name of a component of
+  the concept: a view with a qualifier, a field, a field of the concept without a major parent;
+  a name that is no component is free\<close>
+ML \<open>
+  val thy = \<^theory>;
+  fun define c x =
+    run_in thy
+      ("context " ^ c ^ " begin\ndefinition " ^ x ^ " :: nat where \"" ^ x ^ " = 0\"\nend");
+  val _ =
+    starts "The constant name \"ord\" is already bound to the constant ordered_group.ord"
+      (define "ordered_group" "ord");
+  val _ =
+    starts "The constant name \"bound\" is already bound to the constant ordered_group.bound"
+      (define "ordered_group" "bound");
+  val _ =
+    starts "The constant name \"carrier\" is already bound to the constant monoid.carrier"
+      (define "monoid" "carrier");
+  val _ = starts "no error" (define "monoid" "carrier2");
+\<close>
+
 end

@@ -1359,7 +1359,7 @@ fun check_constant name b ctxt =
     val c = Long_Name.append name x;
   in
     if Concept_Type.is_field thy c orelse is_some (Concept_Type.view_concept thy c) orelse
-      member (op =) (Concept_Type.reserved_view_names thy name) x
+      Concept_Type.is_composite_name thy c
     then
       error ("The constant name " ^ quote x ^ " is already bound to the constant " ^
         Proof_Context.extern_const ctxt c)

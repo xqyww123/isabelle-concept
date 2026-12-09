@@ -4,18 +4,38 @@ theory Provided_Nodes_Test
   imports Node_Test
 begin
 
+text \<open>super.super alone; super.super with super, the shorter written second\<close>
+setup \<open>
+  I.def_sub ("og", "ss") \<^type_name>\<open>ordered_group\<close> "'a monoid"
+    [("super.super", "G"), ("inv", "\<lambda>x. x"), ("ord.le", "\<lambda>x y. x = y"),
+     ("norm", "\<lambda>x. 0")] [] #> snd #>
+  I.def_sub ("og", "both") \<^type_name>\<open>ordered_group\<close> "'a group"
+    [("super.super", "group.monoid G"), ("super", "G"), ("ord.le", "\<lambda>x y. x = y"),
+     ("norm", "\<lambda>x. 0")] [] #> snd\<close>
+
+text \<open>a refinement of group with a view of its own whose header gives all its leaves, and an
+  instance of it by super\<close>
+setup \<open>
+  Concept_Type.declare {name = \<^binding>\<open>rg\<close>, args = [a],
+    parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
+    items =
+     [view "cg" ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.comm_group") [("super", "\<S>")]]} #> snd #>
+  I.def_global ("int", "rg") ([I.intT], "Provided_Nodes_Test.rg") [("super", "int.group")]
+  #> snd\<close>
+
 ML \<open>
 local
 
 val thy = \<^theory>;
 fun shown {views, concept} = "[" ^ commas views ^ "] " ^ concept;
-fun check label name expected =
-  let val found = map shown (Concept_Type.provided_nodes thy name) in
+fun check_in thy' label name expected =
+  let val found = map shown (Concept_Type.provided_nodes thy' name) in
     if found = map shown expected then ()
     else
       error ("provided_nodes, " ^ label ^ ": " ^ commas_quote found ^
         "\nexpected: " ^ commas_quote (map shown expected))
   end;
+val check = check_in thy;
 
 in
 
@@ -45,11 +65,31 @@ val _ =
 val _ =
   check "super given a term of a descendant" \<^const_name>\<open>grp.copy\<close>
     [{views = [\<^const_name>\<open>group.monoid\<close>], concept = \<^type_name>\<open>monoid\<close>}];
+(*super.super alone: the node two major steps down*)
+val _ =
+  check "super.super alone" \<^const_name>\<open>og.ss\<close>
+    [{views = [\<^const_name>\<open>ordered_group.group\<close>, \<^const_name>\<open>group.monoid\<close>],
+      concept = \<^type_name>\<open>monoid\<close>}];
+(*super.super with super: only the chosen clause, super, the shorter*)
+val _ =
+  check "super.super with super" \<^const_name>\<open>og.both\<close>
+    [{views = [\<^const_name>\<open>ordered_group.group\<close>], concept = \<^type_name>\<open>group\<close>}];
+(*a member of a family that continues no other member: the command keeps its super = t*)
+val (_, thy_y) =
+  F.member ("y", "group") ([I.intT], \<^type_name>\<open>group\<close>)
+    [("super", "int2.monoid"), ("inv", "uminus")] thy;
+val _ =
+  check_in thy_y "super of a member of a family" (Sign.full_name thy_y (I.qb "y" "group"))
+    [{views = [\<^const_name>\<open>group.monoid\<close>], concept = \<^type_name>\<open>monoid\<close>}];
 (*a refinement: super is the whole instance; the clause on a view with a qualifier, and the
   source that its node equation makes, are not listed*)
 val _ =
   check "super of an instance of a refinement" \<^const_name>\<open>int.eer\<close>
     [{views = [], concept = \<^type_name>\<open>ee\<close>}];
+(*a refinement with a view of its own: only super, not that view*)
+val _ =
+  check "super of a refinement with a view of its own" \<^const_name>\<open>int.rg\<close>
+    [{views = [], concept = \<^type_name>\<open>group\<close>}];
 (*an instance without a clause on super, and a name that is neither*)
 val _ = check "an instance without super" \<^const_name>\<open>int.og\<close> [];
 val _ = check "a constant that is no structure" \<^const_name>\<open>plus\<close> [];

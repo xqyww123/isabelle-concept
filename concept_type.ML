@@ -1519,7 +1519,7 @@ fun contextual_simpset ctxt = the_default (Simplifier.simpset_of ctxt) (replaced
 (*where a left side of a simpset comes from: a rewrite rule, with or without premises; the
   selector simproc of the constant at its head; another procedure, with its name; a congruence
   rule, under which the simplifier assumes one side while it rewrites the other, or does not*)
-datatype origin =
+datatype left_side_origin =
     Rule of {premises: bool}
   | Selector_Simproc
   | Procedure of string
@@ -1605,7 +1605,8 @@ structure Selector_Simpset = Generic_Data
 (
   type T =
     simpset * Symtab.set *
-    {heads: (typ * origin) list Symtab.table, others: (string * typ) list list Symtab.table}
+    {heads: (typ * left_side_origin) list Symtab.table,
+     others: (string * typ) list list Symtab.table}
       option lazy;
   val empty = with_heads Symtab.empty selector_simpset_init;
   fun merge (data as (ss1, own1, _), (ss2, own2, _)) =
