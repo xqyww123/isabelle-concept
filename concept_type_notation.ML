@@ -344,6 +344,8 @@ val _ =
     (*the term side has priority 0 in the same theory*)
     Local_Theory.Local_Alias.add 1 (fn (lthy, alias) => fn () =>
       alias_check lthy (fn () => block_providers lthy) alias) #>
+    Proof_Context.Printable_Type.add 0 (fn (ctxt, x) => fn ok =>
+      ok andalso printable ctxt (fn () => block_providers ctxt) x) #>
     Syntax_Phases.typ_check' ~201 "concept_type_notation" (fn Ts => fn ctxt =>
       if exists Term_Position.has_stand_in Ts
       then SOME (map (without_stand_ins ctxt (Syntax_Phases.read_stand_ins ctxt)) Ts, ctxt)

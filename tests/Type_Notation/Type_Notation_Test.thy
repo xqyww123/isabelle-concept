@@ -150,7 +150,12 @@ ML \<open>
   val _ = \<^assert> (\<^type_name>\<open>u\<close> <> \<^type_name>\<open>monoid.u\<close>);
 \<close>
 context monoid begin
-ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "u" = Type (\<^type_name>\<open>monoid.u\<close>, []))\<close>
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "u" = Type (\<^type_name>\<open>monoid.u\<close>, []));
+  (*the type of the theory prints by a name that reads back as it*)
+  val _ = check (Protocol_Message.clean_output
+    (Syntax.string_of_typ \<^context> (Type (\<^type_name>\<open>u\<close>, [])))) "Type_Notation_Test.u";
+\<close>
 end
 ML \<open>
   val _ = check (Protocol_Message.clean_output
