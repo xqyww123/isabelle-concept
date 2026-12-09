@@ -253,6 +253,38 @@ concept_instance zcg3: cgrp = zg
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
+text \<open>The second stage searches at effective distance 0: no condition that it leaves comes of an
+  unsafe rule.  On zd the part has an unsafe rule with a condition: the subgoal stays as it is,
+  where a search without the limit would leave dcu.  On zd2 the rule is safe: its condition is
+  left.\<close>
+
+concept_instance zd: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+concept_instance zd2: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+definition dcu :: bool where "dcu \<longleftrightarrow> comm_monoid (group.monoid zd)"
+definition dcs :: bool where "dcs \<longleftrightarrow> comm_monoid (group.monoid zd2)"
+
+lemma dcu_rule [concept_intro]: "dcu \<Longrightarrow> comm_monoid (group.monoid zd)"
+  by (simp add: dcu_def)
+
+lemma dcs_rule [concept_intro!]: "dcs \<Longrightarrow> comm_monoid (group.monoid zd2)"
+  by (simp add: dcs_def)
+
+concept_instance zcd: cgrp = zd
+  apply (tactic \<open>left (1, 1) \<^context>\<close>)
+  apply (tactic \<open>mentions \<^context> "comm_monoid (group.monoid zd)"\<close>)
+  oops
+
+concept_instance zcd2: cgrp = zd2
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  apply (tactic \<open>mentions \<^context> "dcs"\<close>)
+  oops
+
 section \<open>The host premise of an instance in a concept\<close>
 
 text \<open>The rule of an instance whose conditions give the predicate of the host is in the intro

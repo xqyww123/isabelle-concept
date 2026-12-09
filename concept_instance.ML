@@ -1085,9 +1085,10 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
 
 (* stage two (step 5) *)
 
-(*concept_fact on each subgoal that says a concept of a structure.  A subgoal that it does not
-  prove stays as it is; of one that it proves, the conditions stay that it does not close
-  itself.  The subgoals of an obligation have no schematic variables to instantiate*)
+(*concept_fact at effective distance 0 on each subgoal that says a concept of a structure: the
+  conditions that it leaves come of safe rules alone.  A subgoal that it does not prove stays as
+  it is; of one that it proves, the conditions stay that it does not close itself.  The
+  subgoals of an obligation have no schematic variables to instantiate*)
 fun stage_two ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -1102,7 +1103,8 @@ fun stage_two ctxt =
       if concept_goal goal then
         TRY
           (Concept_Fact.concept_fact_tac
-            {instantiate = false, conditions = true, max_distance = NONE, warn_goal_limit = true}
+            {instantiate = false, conditions = true, max_distance = SOME 0,
+             warn_goal_limit = true}
             ctxt i)
       else all_tac))
   end;
