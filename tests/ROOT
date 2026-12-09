@@ -153,6 +153,47 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Attribute_Table_Test
     Item_Rule_Names_Test
 
+session Concept_Item_Rules_Test in "Item_Rules" = Concept +
+  description "
+    Zone B: the item rules of a concept (concept_reasoner.ML, concept_fact.ML): which item rules
+    a concept registers and how items are marked, what a fact handed over passes over, forms and
+    stores, the count, the candidates that context_facts gives a goal with schematic variables,
+    deletion, merge and completion, the meeting with stopped work, and the value that continued
+    further work gives (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 6, 13 and 14).  Each check is an
+    assertion, which fails the build; the theories also write what they check to NAME.out next
+    to them.  The proofs are checked in place, so that the checks in them run in order.
+  "
+  options [parallel_proofs = 0]
+  theories
+    Items_Base
+    Items_Steps
+    Items_Register
+    Items_More
+    Items_E2
+    Items_Side
+    Items_Side2
+    Items_Side3
+    Items_T2
+    Items_Marks
+    Items_E
+    Items_Meet
+    Units_Count
+    E3_Check
+
+session Concept_Item_Values_Test in "Item_Values" = Concept +
+  description "
+    Zone B: the eleven cases of M6 (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 6, test 6 of 13): the
+    values that concept_fact gives goals with schematic variables, and their order, are those
+    pinned, with the cases run in sequence and concurrently.  The session has more threads than
+    one whatever the build is given; its theory fails where it has one.  The results go to
+    items_m6.out next to the theory.
+  "
+  options [threads = 4]
+  sessions
+    Concept_Item_Rules_Test
+  theories
+    Items_M6
+
 session Concept_Rule_Attributes_Test in "Rule_Attributes" = Concept +
   description "
     Zone A: the attribute xOF (rule_attributes.ML, with its hooks in Pure's concept.ML and their
