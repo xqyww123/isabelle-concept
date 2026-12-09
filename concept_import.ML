@@ -32,6 +32,7 @@ sig
   val is_open: theory -> string -> bool  (*for tests*)
   val copies_at: theory -> string -> copy list  (*for tests*)
   val import_cmd: (string * Position.T) list -> local_theory -> local_theory
+  val copy_at: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> thm option
 end;
 
 structure Concept_Import: CONCEPT_IMPORT =
@@ -436,9 +437,6 @@ val none_handler : handler =
 val cong_handler : handler =
   {needed = K (K false), declare = K I, gathered = false, plain = false};
 
-(*a level of an open block reads the part of the theory of the intro table*)
-fun on_level ctxt = not (Variable.is_body ctxt) andalso not (Proof_Context.is_stmt ctxt);
-
 (*the rules of an import go into the theory by the one writing of the reasoner, at the
   position of the command, in both forms; in a proof the attribute puts them*)
 val concept_intro_handler : handler =
@@ -463,8 +461,10 @@ val concept_intro_handler : handler =
               (Concept_Reasoner.add_system_entries (Position.thread_data ())
                 (maps forms additions |> map (fn {copy, source, ...} =>
                   {rule = copy, safety = safety source}))) I
-        | Context.Proof ctxt =>
-            if on_level ctxt then I else apply_attribute (maps forms additions));
+        (*a level of an open block reads the part of the theory of the intro table*)
+        | Context.Proof _ =>
+            if Concept_Reasoner.on_level context then I
+            else apply_attribute (maps forms additions));
     in context |> not (null additions) ? put |> apply_attribute deletions end,
    gathered = true, plain = true};
 
@@ -514,11 +514,12 @@ fun place_of_site ({theorem, kind, ...}: site) : place =
 
 (*A place as a call has prepared it, from the theory alone, where the schematic variables of
   the theorem are fixed and its premises assumed.  fact: D t there; export: the premises come
-  back in front, and the variables are schematic again; thaw: the same for a term; ambient: at
-  an instance in a concept, the premise of the concept, in the variables of what is exported;
-  maxidx: above it no variable of what is exported comes from the place*)
+  back in front, and the variables are schematic again; in_front: the number of these premises;
+  thaw: the same for a term; ambient: at an instance in a concept, the premise of the concept,
+  in the variables of what is exported; maxidx: above it no variable of what is exported comes
+  from the place*)
 type prepared =
- {concept: string, term: term, fact: thm, conditional: bool,
+ {concept: string, term: term, fact: thm, in_front: int,
   export: thm -> thm, thaw: term -> term, ambient: cterm option, maxidx: int};
 
 (*The place with the contexts in which copies are made (4.1 of the plan of the copy reuse).
@@ -527,12 +528,15 @@ type prepared =
   premises of the rewriting; whole: neither*)
 type parts = {prepared: prepared, whole: Proof.context, apart: Proof.context lazy};
 
-fun prepare_parts thy ({theorem, view, ambient}: place) : parts =
+(*declared: theorems besides that of the place, as a rule given in a proof*)
+fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
   let
     val theorem = Thm.transfer thy theorem;
-    (*the fact that of_concept or use_concept gives may have hypotheses: their free variables
-      are declared, so that no variable of a rule is fixed by the name of one*)
-    val ctxt0 = Proof_Context.init_global thy |> Variable.declare_thm theorem;
+    (*the fact that of_concept or use_concept gives, and a rule given in a proof, may have
+      hypotheses: their free variables are declared, so that no variable of the fact or of a
+      rule is fixed by the name of one*)
+    val ctxt0 =
+      Proof_Context.init_global thy |> fold Variable.declare_thm (theorem :: declared);
     val {context = ctxt1, freeze, thaw, thaw_thm, ...} =
       Concept_Type.fix_schematics ctxt0 [Thm.prop_of theorem];
     val theorem' = freeze theorem;
@@ -559,7 +563,7 @@ fun prepare_parts thy ({theorem, view, ambient}: place) : parts =
           Concept_Reasoner.Theory_Level (if view then map #2 assumed else fact :: concept_prems)
       |> not (view orelse null other_prems) ? Simplifier.add_prems other_prems;
     val prepared =
-      {concept = D, term = t, fact = fact, conditional = not (null assumed),
+      {concept = D, term = t, fact = fact, in_front = length assumed,
        export = Drule.implies_intr_list (map #1 assumed) #> thaw_thm,
        thaw = thaw,
        ambient = Option.map (Thm.cterm_of ctxt0) ambient,
@@ -595,7 +599,7 @@ fun groups thy ({concept = D, term = t, fact, ...}: prepared) =
   Simpset alone.  None where the fact does not fill the premise*)
 type made = {copy: thm, hosted: (thm * term) lazy, plain: thm lazy};
 
-fun make_copy more ctxt ({conditional, export, thaw, ambient, maxidx, ...}: prepared)
+fun make_copy more ctxt ({in_front, export, thaw, ambient, maxidx, ...}: prepared)
     i (u, in_row, fact) rule : made option =
   let
     val carried =
@@ -612,8 +616,10 @@ fun make_copy more ctxt ({conditional, export, thaw, ambient, maxidx, ...}: prep
           in (Thm.implies_elim filled' (Drule.mk_term l), Thm.term_of l) end
         else (filled', u);
       (*what a rule consumes is counted from the front, the concept premises among them (7.2
-        of the fact plan): a count that is there follows the premises in front*)
-      val gone = if conditional orelse Rule_Cases.get_consumes rule < 1 then 0 else ~1;
+        of the fact plan): a positive count loses the filled premise where it counts it, and
+        gains the premises in front*)
+      val n = Rule_Cases.get_consumes rule;
+      val gone = if n < 1 then 0 else in_front - (if i <= n then 1 else 0);
       fun tagged n =
         Rule_Cases.save rule
         #> Concept_Package.shift_consumes n
@@ -657,9 +663,9 @@ fun make_copy more ctxt ({conditional, export, thaw, ambient, maxidx, ...}: prep
 (*The place of a fact in a proof: taken apart later where the fact has no premise and no
   schematic variable, else at once: a premise that is no concept fact is a premise of the
   rewriting only where the fact is taken apart, and is used there without a search*)
-fun proof_parts thy fact =
+fun proof_parts thy declared fact =
   let
-    val parts = prepare_parts thy {theorem = fact, view = false, ambient = NONE};
+    val parts = prepare_parts thy declared {theorem = fact, view = false, ambient = NONE};
     (*the maxidx of a theorem only bounds the indexes of its variables*)
     val later = Thm.nprems_of fact = 0 andalso Term.maxidx_of_term (Thm.prop_of fact) < 0;
   in (if later then () else ignore (Lazy.force (#apart parts)); parts) end;
@@ -699,8 +705,10 @@ fun proof_copy more (parts: parts) i arg rule : made option =
 (** a call **)
 
 (*what a call declares, in the order in which it takes effect: the declarations of a handler,
-  one for a handler that is not gathered; or the attribute itself on a copy*)
-datatype step = By_Handler of string * declaration list | By_Attribute of declaration;
+  one for a handler that is not gathered; or the attribute itself on a copy.  Each declaration
+  goes with the rule of the concept that it imports, which an error names*)
+datatype step =
+  By_Handler of string * (thm * declaration) list | By_Attribute of thm * declaration;
 
 (*what a site does with a declaration of a row: an addition goes to its handler, a deletion
   to its handler on the copy that the site holds, an attribute without a handler is applied
@@ -864,19 +872,22 @@ fun import_rows thy
     (* the declarations, and the rows for the host *)
 
     (*gathered: the additions that wait, by handler, the latest first*)
-    fun flush (gathered: (string * declaration list) list, steps: step list) =
+    fun flush (gathered: (string * (thm * declaration) list) list, steps: step list) =
       ([], fold (fn (name, declarations) => cons (By_Handler (name, rev declarations)))
         gathered steps);
-    fun declare action source declaration (gathered, steps) =
-      let val name = #1 (Token.name_of_src source) in
+    fun declare original action source declaration (gathered, steps) =
+      let
+        val name = #1 (Token.name_of_src source);
+        val declaration' = (original, declaration);
+      in
         (case action of
           Delete =>
-            apsnd (cons (By_Handler (name, [declaration]))) (flush (gathered, steps))
-        | Attribute => (gathered, By_Attribute declaration :: steps)
+            apsnd (cons (By_Handler (name, [declaration']))) (flush (gathered, steps))
+        | Attribute => (gathered, By_Attribute declaration' :: steps)
         | _ =>
             if #gathered (the (get_handler thy source)) then
-              (AList.map_default (op =) (name, []) (cons declaration) gathered, steps)
-            else (gathered, By_Handler (name, [declaration]) :: steps))
+              (AList.map_default (op =) (name, []) (cons declaration') gathered, steps)
+            else (gathered, By_Handler (name, [declaration']) :: steps))
       end;
     val ((copies', made', rev_rows), (gathered, steps)) =
       ((copies, made, []), ([], []))
@@ -915,7 +926,7 @@ fun import_rows thy
                 | Delete =>
                     (case Termtab.lookup copies' key of
                       SOME {forms, ...} =>
-                        fold (fn th => declare Delete source
+                        fold (fn th => declare original Delete source
                             {copy = Thm.transfer thy th,
                              plain = Lazy.value (Thm.transfer thy th), source = source})
                           forms
@@ -923,7 +934,8 @@ fun import_rows thy
                 | _ =>
                     (case copy of
                       SOME {copy, plain, ...} =>
-                        declare action source {copy = copy, plain = plain, source = source}
+                        declare original action source
+                          {copy = copy, plain = plain, source = source}
                     | NONE => I))) decided;
             (*what the row of the host has of the declarations, and whether the site makes
               its rule now: a view from every copy, an instance in a concept from a copy that
@@ -1193,7 +1205,7 @@ fun process thy valid (site: site) taken =
       record (own (held @ blocked)) taken)
     else
       let
-        val {prepared, apart, ...} = prepare_parts thy (place_of_site site);
+        val {prepared, apart, ...} = prepare_parts thy [] (place_of_site site);
         val groups = groups thy prepared;
         (*the rows offered to the ways: not those that come from elsewhere*)
         val elsewhere = provided_elsewhere thy (#thaw prepared (#term prepared));
@@ -1233,32 +1245,92 @@ fun process thy valid (site: site) taken =
       end
   end;
 
-(*the steps on a theory, a level of an open block, or the context of a proof; no position is
-  shown, as where a locale is activated.  Not visible, the steps are also neither warned of nor
-  refused where they take no effect (Concept_Reasoner.on_theory)*)
-fun apply_steps thy (steps: step list) context =
-  context
-  |> Context_Position.set_visible_generic false
-  |> fold (fn By_Handler (name, declarations) =>
-        #declare (the (Symtab.lookup (#handlers (Data.get thy)) name)) declarations
-      | By_Attribute declaration => apply_attribute [declaration]) steps
-  |> Context_Position.restore_visible_generic context;
+(* the line under an error *)
+
+fun entry_pos space name =
+  if Name_Space.declared space name then Name_Space.the_entry_pos space name else Position.none;
+
+fun one_line ctxt t = Pretty.unformatted_string_of (Syntax.pretty_term ctxt t);
+
+(*a rule of a concept by its name, else by its statement*)
+fun rule_text ctxt th =
+  if Thm.has_name_hint th then
+    let val thm_name = Thm.get_name_hint th in
+      quote (Global_Theory.print_thm_name ctxt thm_name) ^
+        Position.here
+          (entry_pos (Global_Theory.fact_space (Proof_Context.theory_of ctxt)) (#1 thm_name))
+    end
+  else quote (one_line ctxt (Thm.prop_of th));
+
+(*a site: a view as a component of its concept; any other as an instance, by the name under
+  which its named copies are bound, which also finds the instance where the site is not its
+  constant*)
+fun site_text thy ({name, kind, prefix, ...}: site) ctxt =
+  (case kind of
+    View C =>
+      "the component " ^ Long_Name.base_name name ^ ": " ^
+        quote (Syntax.string_of_typ ctxt
+          (Logic.unvarifyT_global (range_type (Sign.the_const_type thy name)))) ^
+        Position.here (entry_pos (Sign.const_space thy) name) ^
+        " of concept " ^ quote (Proof_Context.extern_type ctxt C)
+  | _ =>
+      let
+        val written = space_implode "." (map #1 prefix);
+        val const =
+          if Sign.declared_const thy name then name
+          else the_default name (Concept_Instance.instance_named thy written);
+      in
+        "the instance " ^ quote written ^ Position.here (entry_pos (Sign.const_space thy) const)
+      end);
+
+(*the line under an error of a step (10.1).  into: the place of its call*)
+fun importing ctxt step into =
+  let
+    val rules =
+      (case step of
+        By_Handler (_, declarations) => map #1 declarations
+      | By_Attribute (th, _) => [th])
+      |> distinct Thm.eq_thm_prop |> map (rule_text ctxt);
+  in
+    "The above error occurred while importing " ^
+      (case rules of [rule] => "the rule " ^ rule | _ => "the rules " ^ commas rules) ^
+      " into " ^ into ctxt
+  end;
+
+(*the steps of calls on a theory, a level of an open block, or the context of a proof, each
+  call with its place, as the line under an error names it; no position is shown, as where a
+  locale is activated.  Not visible, the steps are also neither warned of nor refused where they
+  take no effect (Concept_Reasoner.on_theory)*)
+fun apply_steps thy (calls: ((Proof.context -> string) * step list) list) context =
+  let
+    fun apply into step context =
+      (case step of
+        By_Handler (name, declarations) =>
+          #declare (the (Symtab.lookup (#handlers (Data.get thy)) name)) (map #2 declarations)
+      | By_Attribute (_, declaration) => apply_attribute [declaration]) context
+      handle ERROR msg => cat_error msg (importing (Context.proof_of context) step into);
+  in
+    context
+    |> Context_Position.set_visible_generic false
+    |> fold (fn (into, steps) => fold (apply into) steps) calls
+    |> Context_Position.restore_visible_generic context
+  end;
 
 fun number_of_groups taken = Symtab.fold (fn (_, groups) => fn n => n + length groups) taken 0;
 
 (*Every open site is taken through the rows that it has not been through, in the theory as it
   is, and what that declares is declared in the theory; the rows that the views have made go
   into the tables of their hosts, and the sites are taken through those in turn, until none is
-  made and no group is recorded (5.3, "kept complete").  It gives the steps, for the levels of
-  an open block*)
-fun complete_sites thy : step list * theory =
+  made and no group is recorded (5.3, "kept complete").  It gives the steps of the calls, for
+  the levels of an open block*)
+fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
   let
     (*the copies of a call are all made from the theory as it is; the groups taken go from
       site to site in the order of the sites*)
     val (results, taken) =
       (site_names thy |> map (the_site thy) |> filter #opened, Groups.get thy)
       |-> fold_map (process thy (valid_rows thy (Groups.get thy)));
-    val steps = maps #steps results;
+    val calls = map (fn {site, steps, ...} => (site_text thy site, steps)) results;
     val made =
       results |> maps (fn {site = {kind, ...}: site, rows, ...} =>
         (case host_of kind of SOME C => map (pair C) rows | NONE => []));
@@ -1278,12 +1350,12 @@ fun complete_sites thy : step list * theory =
             in Termtab.cons_list (prop, (#name site, u)) end) keys) results)
       |> fold (fn (binding, copies) =>
           Global_Theory.note_thms "" ((binding, []), [(copies, [])]) #> #2) (maps #bound results)
-      |> Context.theory_map (apply_steps thy steps)
+      |> Context.theory_map (apply_steps thy calls)
       |> add_rows made;
   in
     if null made andalso number_of_groups taken = number_of_groups (Groups.get thy)
-    then (steps, thy')
-    else complete_sites thy' |>> append steps
+    then (calls, thy')
+    else complete_sites thy' |>> append calls
   end;
 
 (*the named copies are bound by the naming of the theory, whatever target the call comes from*)
@@ -1302,10 +1374,10 @@ val _ =
     else NONE));
 
 fun complete lthy =
-  let val (steps, lthy') = Local_Theory.background_theory_result complete_theory lthy in
-    lthy' |> not (null steps) ?
+  let val (calls, lthy') = Local_Theory.background_theory_result complete_theory lthy in
+    lthy' |> exists (not o null o #2) calls ?
       Local_Theory.map_contexts (K (Context.proof_map
-        (apply_steps (Proof_Context.theory_of lthy') steps)))
+        (apply_steps (Proof_Context.theory_of lthy') calls)))
   end;
 
 fun add_site (site: site) =
@@ -1722,13 +1794,14 @@ fun under_premise theorem = Thm.nprems_of theorem > 0;
   instance of that of the copy; a copy under the premise of its site, where the fact is the
   theorem of the site.  Of several, those of a site of the concept of the fact, and of these
   the one whose structure term is an instance of the others; none where there is no such
-  one*)
+  one.  A stored copy fills the first concept premise of its rule: none where i is another*)
 fun stored_copy thy i rule fact =
   (case
     (dest_fact thy (Thm.prem_of rule i), dest_fact thy (Thm.concl_of fact),
       Termtab.lookup (Index.get thy) (Thm.prop_of rule))
    of
     (SOME (A, Var _), SOME (D, t), SOME candidates) =>
+      if i <> concept_premise thy rule then NONE else
       (case find_first (fn (A', _, _) => A' = A) (group_terms thy (D, t)) of
         NONE => NONE
       | SOME (_, u, _) =>
@@ -1762,28 +1835,35 @@ fun stored_copy thy i rule fact =
           end)
   | _ => NONE);
 
-(*r[of_concept "P"] for a theorem of P: the copy that a site holds, else the copy made now, by
-  the function that makes every copy; it is not judged.  Where the fact does not fill the
-  first concept premise of the rule, the approved text, or what OF says*)
-fun copy_at ctxt pos fact rule =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val i = concept_premise thy rule;
-    val _ = i > 0 orelse Concept_Package.no_concept_premise ctxt rule;
-  in
+(*The copy of a rule at a concept fact that fills its concept premise i, for of_concept and
+  xOF: the copy that a site holds, else the copy made now, by the function that makes every
+  copy; it is not judged.  Where the fact does not fill the premise, the approved text where it
+  applies (first: in the words of of_concept), else NONE.  The rule may come with hypotheses*)
+fun copy_at ctxt first pos i rule fact =
+  let val thy = Proof_Context.theory_of ctxt in
     (case stored_copy thy i rule fact of
-      SOME copy => copy
+      SOME copy => SOME copy
     | NONE =>
         let
-          val parts = proof_parts thy fact;
+          val parts = proof_parts thy [rule] fact;
           val {term, fact = fact', ...} = #prepared parts;
         in
           (case form_at (import_simpset thy) parts i (term, false, fact') rule of
-            SOME th => th
-          | NONE =>
-              (Concept_Package.refuse_fill ctxt {first = true} pos i rule fact;
-               fact RSN (i, rule)))
+            SOME th => SOME th
+          | NONE => (Concept_Package.refuse_fill ctxt first pos i rule fact; NONE))
         end)
+  end;
+
+(*r[of_concept "P"] for a theorem of P: the copy at its first concept premise, else what OF
+  says*)
+fun of_concept_copy ctxt pos fact rule =
+  let
+    val i = concept_premise (Proof_Context.theory_of ctxt) rule;
+    val _ = i > 0 orelse Concept_Package.no_concept_premise ctxt rule;
+  in
+    (case copy_at ctxt {first = true} pos i rule fact of
+      SOME th => th
+    | NONE => fact RSN (i, rule))
   end;
 
 (*The concept fact that r[of_concept _] means for the rule r (5.3, "sites and triggers"): in the
@@ -1840,12 +1920,12 @@ val _ =
                 let val ctxt = Context.proof_of context in
                   (case arg of
                     SOME (SOME source) =>
-                      copy_at ctxt (Input.pos_of source)
+                      of_concept_copy ctxt (Input.pos_of source)
                         (Concept_Fact.prove_proposition ctxt
                           (Syntax.implode_input source, Input.pos_of source)) rule
                   | _ =>
                       let val pos = #2 (Token.name_of_src src)
-                      in copy_at ctxt pos (own_fact ctxt pos rule) rule end)
+                      in of_concept_copy ctxt pos (own_fact ctxt pos rule) rule end)
                 end))) src)
       "the copy of a rule of a concept at a concept fact" #> #2);
 
@@ -1934,8 +2014,8 @@ fun declared_above thy named above ({id, rule, sources, export, origin, ...}: ro
   declared are left out, see declared_above.  Every other row is taken, also one that has
   been through an instance in a concept (owner, 2026-12-06).  prefix:
   the name of the fact, under which the copies of the rules marked by concept_export are
-  bound*)
-fun import_at prefix fact ctxt =
+  bound; pos: where the proposition is written*)
+fun import_at prefix pos fact ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {groups = taken, read} = Taken.get ctxt;
@@ -1958,7 +2038,7 @@ fun import_at prefix fact ctxt =
     | SOME [] => ctxt
     | SOME waiting =>
         let
-          val parts = proof_parts thy fact;
+          val parts = proof_parts thy [] fact;
           val prepared = #prepared parts;
           fun above (A, u) = AList.lookup same_group waiting (A, #thaw prepared u);
           val groups =
@@ -1985,9 +2065,12 @@ fun import_at prefix fact ctxt =
               stored_facts = Proof_Context.facts_of ctxt,
               full_name = Proof_Context.full_name ctxt, named = Symtab.empty,
               copies = Termtab.empty, made = Termtab.empty};
+          fun into ctxt' =
+            "the fact " ^ quote (one_line ctxt' (Thm.prop_of fact)) ^
+              Position.here pos;
         in
           ctxt
-          |> Context.proof_map (apply_steps thy steps)
+          |> Context.proof_map (apply_steps thy [(into, steps)])
           |> fold (fn (binding, copies) =>
               Proof_Context.note_thms "" ((binding, []), [(copies, [])]) #> #2) bound
           |> Taken.put {groups = taken @ new, read = read @ map #1 waiting}
@@ -2017,7 +2100,7 @@ fun use_concept_cmd (items: (binding option * string) list) state =
           |> map the_single;
       in
         state' |> Proof.map_context
-          (fold2 (fn (b, _) => import_at b) items facts
+          (fold2 (fn (b, prop) => import_at b (Syntax.read_input_pos prop)) items facts
             #> Concept_Reasoner.extract_concepts [])
       end;
   in #2 (Proof.have_cmd false NONE after_qed [] [] shows state) end;

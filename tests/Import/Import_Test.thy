@@ -1763,6 +1763,229 @@ val _ = Test.check "of_concept at cnd: the copy made now, by the new rule"
     not (Test.fact \<^context> "oc_tick_cnd" "tick"));
 \<close>
 
+
+section \<open>The line under an error of a declaration on a copy\<close>
+
+text \<open>A declaration that fails on a copy says, in a line under its error, which rule it was
+  importing where (10.1): into an instance, a component, a fact in a proof, an instance in a
+  concept.  The rules here are stated once each; each failing declaration runs in its own text,
+  so that the theory keeps none of them.  The attribute xl_boom fails on a theorem about a
+  constant named add (a view) or with a variable H (the parameter of an instance in a
+  concept); the rules have neither.  The merge of theories gives the same line at its header,
+  which a text run in this theory cannot show (measured, 10.1)\<close>
+
+ML \<open>
+val _ =
+  Theory.setup
+    (Attrib.setup \<^binding>\<open>xl_boom\<close>
+      (Scan.succeed (Thm.declaration_attribute (fn th => fn context =>
+        let
+          val t = Thm.prop_of th;
+          val add = Term.exists_Const (fn (c, _) => Long_Name.base_name c = "add") t;
+          fun is_H (Free ("H", _)) = true
+            | is_H (Var (("H", _), _)) = true
+            | is_H _ = false;
+        in if add orelse Term.exists_subterm is_H t then error "boom" else context end)))
+      "fails on a theorem about a view named add or with a variable H")
+\<close>
+
+text \<open>into an instance: the copy at xl_zi has no premise, so dest refuses it\<close>
+
+concept 'a xl_i = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+lemma (in xl_i) d: "xl_i.one \<S> \<in> xl_i.carrier \<S>"
+  sorry
+
+concept_instance xl_zi: xl_i
+  where carrier = "{10::nat}"  one = "10"
+  sorry
+
+import_concept xl_zi
+
+text \<open>into a fact in a proof: xl_zq is no site, so use_concept imports there\<close>
+
+concept 'a xl_p = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+lemma (in xl_p) d: "xl_p.one \<S> \<in> xl_p.carrier \<S>"
+  sorry
+
+declare (in xl_p) d [dest, concept_export]
+
+concept_instance xl_zq: xl_p
+  where carrier = "{x}"  one = "x"
+  if q: "x = x"
+  for x :: 'a
+  sorry
+
+text \<open>into a component: the view add of xl_vh\<close>
+
+concept 'a xl_v = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+lemma (in xl_v) d: "xl_v.one \<S> \<in> xl_v.carrier \<S>"
+  sorry
+
+concept 'a xl_vh = carrier :: "'a set" + add: "'a xl_v" where carrier = carrier
+
+text \<open>into an instance in a concept, opened in its block\<close>
+
+concept 'a xl_b = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+lemma (in xl_b) d: "xl_b.one \<S> \<in> xl_b.carrier \<S>"
+  sorry
+
+concept_instance (in xl_b) sub: xl_b
+  where carrier = H  one = "xl_b.one \<S>"
+  if one_in: "xl_b.one \<S> \<in> H"
+  for H :: "'a set"
+  sorry
+
+import_concept (in xl_b) sub
+
+ML \<open>
+local
+  fun line_under label text parts =
+    let val msg = Test.error_of \<^theory> text
+    in Test.check label (forall (fn part => String.isSubstring part msg) parts) end;
+in
+  val _ =
+    line_under "the line under an error: into an instance"
+      "declare (in xl_i) d [dest, concept_export]"
+      ["Ill-formed destruction rule",
+       "The above error occurred while importing the rule \"xl_i.d\" (line ",
+       ") into the instance \"xl_zi\" (line "];
+  val _ =
+    line_under "the line under an error: into a fact in a proof"
+      "lemma True\nproof -\n  use_concept K: \"xl_p (xl_zq (5::nat))\" sorry\n  show True by simp\nqed"
+      ["Ill-formed destruction rule",
+       "The above error occurred while importing the rule \"xl_p.d\" (line ",
+       ") into the fact \"xl_p (xl_zq 5)\" (line 3)"];
+  val _ =
+    line_under "the line under an error: into a component"
+      "declare (in xl_v) d [xl_boom, concept_export]"
+      ["boom",
+       "The above error occurred while importing the rule \"xl_v.d\" (line ",
+       ") into the component add: \"'a xl_v\" (line ",
+       ") of concept \"xl_vh\""];
+  val _ =
+    line_under "the line under an error: into an instance in a concept"
+      "declare (in xl_b) d [xl_boom, concept_export]"
+      ["boom",
+       "The above error occurred while importing the rule \"xl_b.d\" (line ",
+       ") into the instance \"xl_b.sub\" (line "];
+end
+\<close>
+
+
+section \<open>copy_at: the copy for xOF at any concept premise\<close>
+
+text \<open>Concept_Import.copy_at, which xOF reaches through Concept.Copy_Rule (5.3, how xOF fills
+  in two steps): the copy that a site holds only for the first concept premise; free variables
+  of the rule, in its proposition and its hypotheses, kept apart from those of the fact, also
+  one named as a bound focus names it (Subgoal.FOCUS); the consumes of the copy by the place of
+  the filled premise; the refusal in the words of xOF\<close>
+
+consts xc_P :: "'b \<Rightarrow> 'a \<Rightarrow> bool"
+
+concept 'a xc_m = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+concept 'a xc_n = carrier :: "'a set"
+
+lemma (in xc_m) e [simp]: "xc_m (T::'b xc_m) \<Longrightarrow> xc_P T (xc_m.one \<S>)"
+  sorry
+
+lemma (in xc_m) d: "xc_m.one \<S> \<in> xc_m.carrier \<S>"
+  sorry
+
+lemma xc_g [consumes 1]: "x \<in> xc_m.carrier S \<Longrightarrow> xc_m S \<Longrightarrow> x = x"
+  sorry
+
+lemma xc_h [consumes 2]: "xc_m S \<Longrightarrow> x \<in> xc_m.carrier S \<Longrightarrow> x = x"
+  sorry
+
+concept_instance xc_zi: xc_m
+  where carrier = "{10::nat}"  one = "10"
+  sorry
+
+concept_instance xc_zp: xc_m
+  where carrier = "{n}"  one = "n"
+  for n :: nat
+  sorry
+
+concept_instance xc_zn: xc_n
+  where carrier = "{3::nat}"
+  sorry
+
+import_concept xc_zi
+
+lemmas xc_g' = xc_g[of_concept "xc_m xc_zi"]
+lemmas xc_h' = xc_h[of_concept "xc_m xc_zi"]
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  fun copy i rule fact = Concept_Import.copy_at ctxt {first = false} Position.none i rule fact;
+  fun frees th = map #1 (Term.add_frees (Thm.prop_of th) []);
+  fun vars th = map (#1 o #1) (Term.add_vars (Thm.prop_of th) []);
+  val d = @{thm xc_m.d};
+  val zp = @{thm xc_zp};
+  fun eq x = Thm.cterm_of ctxt (HOLogic.mk_Trueprop (HOLogic.mk_eq (Free (x, \<^typ>\<open>nat\<close>), Free (x, \<^typ>\<open>nat\<close>))));
+  fun with_hyp x = Thm.implies_elim (Thm.implies_intr (eq x) d) (Thm.assume (eq x));
+  fun hyps_shown th = commas (map (Test.shown_term ctxt) (Thm.hyps_of th));
+in
+  val e1 = the (copy 1 @{thm xc_m.e} @{thm xc_zi});
+  val e2 = the (copy 2 @{thm xc_m.e} @{thm xc_zi});
+  val _ = Test.out ("  e at 1: " ^ Test.shown ctxt e1 ^ "\n  e at 2: " ^ Test.shown ctxt e2);
+  val _ = Test.check "copy_at at the first concept premise: the copy that xc_zi holds"
+    (exists (fn {copy, ...} => Thm.eq_thm_prop (copy, e1))
+      (Concept_Import.copies_at \<^theory> (the (Test.site ctxt "xc_zi"))));
+  val _ = Test.check "copy_at at the second concept premise: made now, the first one kept"
+    (not (Thm.eq_thm_prop (e1, e2)) andalso
+      (case Thm.prems_of e2 of [p] => not (null (Term.add_vars p [])) | _ => false));
+
+  val c_prop = the (copy 2 (Thm.implies_intr (eq "n") d) zp);
+  val _ = Test.out ("  free n in the proposition: " ^ Test.shown ctxt c_prop);
+  val _ = Test.check "copy_at: a free n of the rule apart from ?n of the fact"
+    (member (op =) (frees c_prop) "n" andalso member (op =) (vars c_prop) "n");
+  val bound = Name.bound 0;
+  val _ =
+    [("n", "a free n in a hypothesis of the rule"),
+     (bound, "a free named as a bound focus names it, in a hypothesis of the rule")]
+    |> List.app (fn (x, label) =>
+      let val c = (case try (copy 1 (with_hyp x)) zp of SOME (SOME th) => SOME th | _ => NONE) in
+        Test.out ("  free " ^ x ^ " in a hypothesis: " ^
+          (case c of SOME th => Test.shown ctxt th ^ "   hyps: " ^ hyps_shown th | NONE => "none"));
+        Test.check ("copy_at: " ^ label ^ ", apart from ?n of the fact")
+          (case c of
+            SOME th =>
+              not (member (op =) (frees th) x) andalso member (op =) (vars th) "n" andalso
+              length (Thm.hyps_of th) = 1
+          | NONE => false)
+      end);
+
+  fun consumes name = Rule_Cases.get_consumes (Proof_Context.get_thm ctxt name);
+  val _ = Test.out ("  consumes: xc_g " ^ string_of_int (consumes "xc_g") ^ ", xc_g' " ^
+    string_of_int (consumes "xc_g'") ^ ", xc_h " ^ string_of_int (consumes "xc_h") ^
+    ", xc_h' " ^ string_of_int (consumes "xc_h'"));
+  val _ = Test.check "consumes: the filled premise after those counted, the count stays"
+    (consumes "xc_g'" = 1);
+  val _ = Test.check "consumes: the filled premise among those counted, one less"
+    (consumes "xc_h'" = 1);
+
+  val refused =
+    \<^try>\<open>(copy 1 d @{thm xc_zn}; "no error")
+      catch ERROR msg => XML.content_of (YXML.parse_body msg)\<close>;
+  val _ = Test.out ("  xc_zn into xc_m.d: " ^ refused);
+  val _ = Test.check "copy_at: a fact of an unrelated concept, the approved text"
+    (String.isSubstring "\"xc_n xc_zn\" cannot fill the premise, which needs a fact of \"xc_m\""
+      refused);
+end
+\<close>
+
 ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"
   (null (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>"));
