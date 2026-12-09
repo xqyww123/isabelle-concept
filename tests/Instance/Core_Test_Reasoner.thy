@@ -365,10 +365,24 @@ text \<open>A rule of the user says a concept of a term with the constant wrap a
   that term is stored once more as the equation writes it, so that a goal written with the
   right side finds it: nothing else gives that goal.\<close>
 
-definition wrap :: "int monoid \<Rightarrow> nat \<Rightarrow> int monoid" where "wrap M n = M"
-definition wrap2 :: "int monoid \<Rightarrow> int monoid" where "wrap2 M = M"
+definition wrap :: "'a monoid \<Rightarrow> nat \<Rightarrow> 'a monoid" where "wrap M n = M"
+definition wrap2 :: "'a monoid \<Rightarrow> 'a monoid" where "wrap2 M = M"
 
 lemma wrap_monoid [concept_intro]: "monoid M \<Longrightarrow> monoid (wrap M n)" by (simp add: wrap_def)
+
+ML \<open>
+  (*whether the table has an entry for the goal with exactly two premises, the first concept of
+    c applied to one argument; the second is the premise of wrap_monoid*)
+  fun under_concept ctxt c goal =
+    Concept_Reasoner.entries_for ctxt goal |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
+      (case Thm.prems_of rule of
+        [first, _] =>
+          (case try HOLogic.dest_Trueprop first of
+            SOME (Const (c', _) $ (Const (x, _) $ _)) =>
+              c' = \<^const_name>\<open>concept\<close> andalso x = c
+          | _ => false)
+      | _ => false));
+\<close>
 
 concept_instance zw: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
@@ -390,15 +404,8 @@ concept_instance cw: monoid
 lemma "concept (cw n) \<Longrightarrow> monoid (wrap2 (cw n))" by concept_fact
 
 ML \<open>
-  val entries = Concept_Reasoner.entries_for \<^context> \<^prop>\<open>monoid (wrap2 (cw n))\<close>;
-  val _ = \<^assert> (entries |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
-    (case Thm.prems_of rule of
-      first :: _ :: _ =>
-        (case try HOLogic.dest_Trueprop first of
-          SOME (Const (c, _) $ (Const (x, _) $ _)) =>
-            c = \<^const_name>\<open>concept\<close> andalso x = \<^const_name>\<open>cw\<close>
-        | _ => false)
-    | _ => false)));
+  val _ =
+    \<^assert> (under_concept \<^context> \<^const_name>\<open>cw\<close> \<^prop>\<open>monoid (wrap2 (cw n))\<close>);
 \<close>
 
 text \<open>The same for a member that defines no constant.  On a member without a condition its
@@ -435,15 +442,24 @@ concept_instance wb: comm_monoid
 lemma "concept (wb.monoid n) \<Longrightarrow> monoid (wrap2 (wb.monoid n))" by concept_fact
 
 ML \<open>
-  val entries = Concept_Reasoner.entries_for \<^context> \<^prop>\<open>monoid (wrap2 (wb.monoid n))\<close>;
-  val _ = \<^assert> (entries |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
-    (case Thm.prems_of rule of
-      first :: _ :: _ =>
-        (case try HOLogic.dest_Trueprop first of
-          SOME (Const (c, _) $ (Const (x, _) $ _)) =>
-            c = \<^const_name>\<open>concept\<close> andalso x = \<^const_name>\<open>wb.monoid\<close>
-        | _ => false)
-    | _ => false)));
+  val _ =
+    \<^assert> (under_concept \<^context> \<^const_name>\<open>wb.monoid\<close>
+      \<^prop>\<open>monoid (wrap2 (wb.monoid n))\<close>);
+\<close>
+
+text \<open>The same for an instance in a concept with a condition: concept of the instance in front,
+  and not the host, as the context of the declaration is built from the theory (plan of zone C,
+  5.1, step 7).\<close>
+
+concept_instance (in monoid) mwp: monoid = "\<S>"
+  rewrites e: "wrap (monoid.mwp \<S>) 1 = wrap2 (monoid.mwp \<S>)"
+  if fin: "finite (monoid.carrier \<S>)"
+  by (simp add: wrap_def wrap2_def)
+
+ML \<open>
+  val _ =
+    \<^assert> (under_concept \<^context> \<^const_name>\<open>monoid.mwp\<close>
+      \<^prop>\<open>monoid (wrap2 (monoid.mwp (M :: int monoid)))\<close>);
 \<close>
 
 section \<open>The hook Concept_Instance.Declared: called for each instance, a member too\<close>
@@ -724,6 +740,33 @@ ML \<open>
         "comm_group K \<Longrightarrow> 0 < n \<and> n < 5 \<Longrightarrow> (comm_group K \<longrightarrow> 0 < n) \<and> n < 5 \<Longrightarrow> wrap zj4 n = wrap2 zj4");
   val _ = check msg "no error";
   val _ = check (cat_lines warnings) "";
+\<close>
+
+
+section \<open>The item rules of a concept at an instance\<close>
+
+text \<open>C.item_rules has no copy at an instance, where an exported lemma of C has one.\<close>
+
+concept 'a ctwin = a :: "'a group" + b :: "'a group" + assumes ab: "cgrp a \<and> cgrp b"
+
+lemma (in ctwin) ctwin_same [concept_export]: "ctwin.a \<S> = ctwin.a \<S>" by (rule refl)
+
+concept_instance ctw: ctwin where a = zcg  b = zcg
+  using zcg by simp
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = \<^assert> (length (Proof_Context.get_thms ctxt "ctwin.item_rules") = 2);
+  val _ = \<^assert> (can (Proof_Context.get_thms ctxt) "ctw.ctwin_same");
+  val _ = \<^assert> (not (can (Proof_Context.get_thms ctxt) "ctw.item_rules"));
+  val _ = \<^assert> (not (can (Proof_Context.get_thms ctxt) "ctw.ctwin.item_rules"));
+  (*the import copies the rows of ctwin: the exported lemma is one, no item rule is*)
+  val rows = Concept_Import.rows_of \<^theory> \<^const_name>\<open>ctwin\<close>;
+  val items = map Concept_Reasoner.rule_prop (Proof_Context.get_thms ctxt "ctwin.item_rules");
+  val _ = \<^assert> (exists (fn {export, ...}: Concept_Import.row =>
+    Option.map Binding.name_of export = SOME "ctwin_same") rows);
+  val _ = \<^assert> (not (exists (fn {rule, ...}: Concept_Import.row =>
+    member (op aconv) items (Concept_Reasoner.rule_prop rule)) rows));
 \<close>
 
 end

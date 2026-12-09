@@ -497,6 +497,18 @@ ML \<open>
   val _ = check (error_of "e: group where others = zint  others = zg")
     "The component \"others\" of \"e\" is specified twice⌂";
 
+  (*others in a path, in a header, and as the name of a field (WHERE plan, section 2,
+    items 8 and 9)*)
+  val _ = check (error_of "e: holder where carrier = \"UNIV :: int set\"  part.others = zint")
+    ("The component part: \"int monoid\" of concept \"holder\" has no component named " ^
+      "\"others\"⌂\nIts components are \"carrier\", \"mult\", \"one\"");
+  val _ = check (complaint thy ("concept 'a ho = carrier :: \"'a set\" + " ^
+      "m2: \"'a monoid\" where carrier = carrier  others = carrier"))
+    ("The component m2: \"'a monoid\" of concept \"ho\" has no component named " ^
+      "\"others\"⌂\nIts components are \"carrier\", \"mult\", \"one\"");
+  val _ = check (complaint thy "concept 'a fo = carrier :: \"'a set\" + others :: 'a")
+    "Illegal component name \"others\" in concept \"fo\": this name is reserved";
+
   (*a name that nothing defines is said so, not that fields are missing*)
   val _ = check (error_of "e: group = foo")
     "The assignment of the component \"others\"⌂ uses undefined constant \"foo\"";

@@ -142,6 +142,24 @@ lemma "concept zg \<Longrightarrow> group zg" by (rule zg.of_concept)
 lemma "monoid.carrier (group.monoid zg) = UNIV" by simp
 lemma "group.inv zg = uminus" by simp
 
+text \<open>The trigger offers Sledgehammer a selector equation by a name that is read back (plan of
+  zone C, 5.2).  A name written on the rule of a view, which the trigger does not print, is read
+  back too.\<close>
+
+ML \<open>
+  val _ =
+    \<^assert> (Sledgehammer_MePo.mepo_suggested_facts_with_origin \<^context>
+        (Sledgehammer_Commands.default_params \<^theory> []) 20 NONE []
+        \<^prop>\<open>group.inv zg x = - x\<close> []
+      |> exists (fn (((name, _), _), origin) =>
+        origin = Sledgehammer_MePo.From_Trigger andalso
+        name = "[[concept_selector \"group.inv zg\"]]"));
+\<close>
+
+lemma "group.inv zg x = - x" by (metis [[concept_selector "group.inv zg"]])
+lemma "monoid.carrier (group.monoid zg) = UNIV"
+  by (metis group.monoid[OF zg, concept_selector monoid.carrier])
+
 
 section \<open>A global instance with a for variable and a condition\<close>
 
