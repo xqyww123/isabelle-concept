@@ -78,7 +78,14 @@ ML \<open>
     "'a e36 = \"'a group\" + equality :: 'a",
     "'a e37 = equality: \"'a group\"",
     "'a e38 = \"'a group\" + equality: \"'a order\" where carrier = carrier le = \"(=)\"",
-    "'a e39 = \"'a group\" + o: \"'a order\" where foo = carrier"];
+    "'a e39 = \"'a group\" + o: \"'a order\" where foo = carrier",
+    (*item_rules, reserved: refused for an assumption and for a parent with a qualifier, with or
+      without a type of its own (e51, like e38), not for a field*)
+    "'a e47 = \"'a group\" + assumes item_rules: \"x = (x :: 'a)\"",
+    "'a e48 = \"'a group\" + assumes item_rules: \"comm_group \<S>\"",
+    "'a e49 = \"'a group\" + item_rules: \"'a order\" where carrier = carrier",
+    "'a e50 = \"'a group\" + item_rules :: 'a",
+    "'a e51 = \"'a group\" + item_rules: \"'a order\" where carrier = carrier le = \"(=)\""];
   (*across lines, so that the line of a mark tells where it falls: Bad syntax marks the first
     token of the smallest construct that cannot be read, or the first token that nothing can
     follow.  e42: no + before assumes; e43: an assumption without a name, marked at its
@@ -100,7 +107,9 @@ ML \<open>
   (*a name that the concept has by its declaration, declared again in a block of the theory
     that declares the concept: a lemma, on a line of its own, with the name of the rule of a
     parent or of equality, or of an assumption; a constant with the name of the view of the
-    major parent where the concept has one, and where it has none*)
+    major parent where the concept has one, and where it has none.  The reserved name
+    item_rules, for a lemma and for an instance in the concept; the name of C.q.concept, which
+    a user cannot write*)
   val _ = say "\n== names declared again in a block";
   val _ = List.app try_text
    ["context og5 begin\nlemma g2: \"og5 \<S>\" by (rule og5_axiom) end",
@@ -114,11 +123,14 @@ ML \<open>
     "context og5 begin abbreviation g2 :: nat where \"g2 \<equiv> 0\" end",
     "context g2 begin definition m2 :: nat where \"m2 = 0\" end",
     "context cg2 begin definition g2 :: nat where \"g2 = 0\" end",
-    "context m2 begin definition truncate :: nat where \"truncate = 0\" end"];
+    "context m2 begin definition truncate :: nat where \"truncate = 0\" end",
+    "context m2 begin\nlemma item_rules: \"m2 \<S>\" by (rule m2_axiom) end",
+    "concept_instance (in m2) item_rules: m2 where c2 = A if s: \"A \<subseteq> m2.c2 \<S>\" for A :: \"'a set\" sorry",
+    "context og5 begin\nlemma ord.concept: \"og5 \<S>\" by (rule og5_axiom) end"];
   (*in a block of another theory the facts have other full names: a lemma with the name of a
     fact of the declaration hides it, a warning; an error in strict mode.  No warning for a
     lemma of an earlier block, for a lemma without a name, nor where the concept has no such
-    fact.  The constant of the view is refused there too*)
+    fact.  The constant of the view and the name item_rules are refused there too*)
   val _ = say "\n== names declared again in a block of another theory";
   val _ = List.app try_text
    ["context ordered_group begin\nlemma group: \"ordered_group \<S>\" by (rule ordered_group_axiom) end",
@@ -135,7 +147,8 @@ ML \<open>
     "context ordered_group begin abbreviation group :: nat where \"group \<equiv> 0\" end",
     "context group begin definition monoid :: nat where \"monoid = 0\" end",
     "context comm_group begin definition group :: nat where \"group = 0\" end",
-    "context monoid begin definition truncate :: nat where \"truncate = 0\" end"];
+    "context monoid begin definition truncate :: nat where \"truncate = 0\" end",
+    "context monoid begin\nlemma item_rules: \"monoid \<S>\" by (rule monoid_axiom) end"];
   (*what a block refuses, and how the block is shown*)
   val _ = say "\n== commands that a block refuses";
   val _ = List.app try_text

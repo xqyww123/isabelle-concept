@@ -35,6 +35,7 @@ sig
   val entailment: theory -> string -> string -> entailment option
   val ancestor_names: theory -> string -> string list
   val view_rules: theory -> string -> {rule: thm, concept: string, views: string list} list
+  val view_facts: theory -> string -> (binding * thm) list
   val presupposed: theory -> term -> (string * term) list
   val parent_edges: theory -> string -> (string * string list) list
   type step = string * string * string list
@@ -58,6 +59,9 @@ sig
   type instance_facts = {destructions: (string * thm) list, of_concept: thm}
   val add_instance_facts: string -> instance_facts -> theory -> theory
   val instance_facts: theory -> string -> instance_facts option
+  val check_reserved_name: string -> string list -> binding -> unit
+  val item_rules: string
+  val note_fact: string -> binding -> thm list -> theory -> theory
   structure Declared: HOOKS where type arg = string and type state = theory
   val storing_target_facts: theory -> bool
   val shift_consumes: int -> thm -> thm
@@ -462,6 +466,14 @@ fun view_rules thy name =
     on_views kind |> Option.map (fn (D, views) =>
       {rule = Concept_Type.stored_in thy rule, concept = D, views = views}));
 
+(*the facts concept (C.q ?S) of the views of a concept C with a qualifier q, each with its name
+  q.concept under that of C*)
+fun view_facts thy name =
+  #views (Concept_Type.the_info thy name) |> map_filter (fn {qualifier, concept_eq, ...} =>
+    qualifier |> Option.map (fn q =>
+      (Binding.qualify_name true (Binding.name q) "concept",
+        Drule.zero_var_indexes (concept_eq RS @{thm eqTrueE}))));
+
 (*the parent edges of a concept, each as the concept at its other end with the constants of the
   views that it crosses, the one applied first at the head, none for an edge on the structure
   itself: its major parent, on the structure or under its view, and its assumptions on the
@@ -750,6 +762,27 @@ fun extern_fact ctxt =
 fun already_bound ctxt a full_name th =
   error ("The name " ^ quote a ^ " is already bound to the fact " ^ extern_fact ctxt full_name ^
     ": " ^ Thm.string_of_thm ctxt th ^ "\nPlease use a different name");
+
+(*the approved text for a name b, as it is written as the name of what, that is among the
+  reserved names*)
+fun check_reserved_name what names b =
+  if member (op =) names (Binding.name_of b) then
+    error ("The name " ^ quote (Binding.name_of b) ^
+      " is reserved and cannot be used as the name of " ^ what)
+  else ();
+
+(*the name of a fact of every concept, whether bound or not (CONCEPT_ITEM_RULES_PLAN.md 3)*)
+val item_rules = "item_rules";
+
+(*the theorems as the fact C.b, bound as C.equality is: under the name of the concept C, at
+  its position; kind "", no attributes.  In the theory that declares C*)
+fun note_fact name b ths thy =
+  let val pos = Name_Space.the_entry_pos (Sign.const_space thy) name in
+    thy
+    |> Global_Theory.note_thms ""
+      ((Binding.qualify true (Long_Name.base_name name) (Binding.new_pos pos b), []), [(ths, [])])
+    |> #2
+  end;
 
 (*what flex mode warns of is an error: a choice of the user (CONCEPT_FACT_ENTRY_PLAN.md 3.6),
   read here and in concept_reasoner.ML*)
@@ -1067,6 +1100,7 @@ fun define b S (parents: (string option * kind * term) list)
        header_rules = proved_by_simp};
     val thy4 = thy3
       |> storing (Attrib.global_notes "" (map_filter I parent_notes @ the_list equality)) |> #2
+      |> fold (fn (b', th) => note_fact name b' [th]) (view_facts thy3 name)
       |> Context.theory_map (Simplifier.map_simpset (Simplifier.add_simps proved_by_simp))
       |> Concept.add_predicate name name
       |> (fn thy' => thy' |> Data.map (fn {concepts, entailments, prefixes} =>
@@ -1088,13 +1122,13 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
       map (apfst (apsnd (map (Attrib.check_src (Proof_Context.init_global thy1))))) assumes;
     val (S, assumptions) = read_assumptions thy1 name assumes';
     val base = Concept_Type.base_name thy1;
-    (*a parent with a qualifier that is the name of a rule that the concept has anyway:
-      equality, where the concept has a type of its own.  The name of the major parent is
-      refused by the type layer*)
+    (*a parent with a qualifier that is the name of a fact of the concept: equality, where the
+      concept has a type of its own, and item_rules.  The name of the major parent is refused by
+      the type layer*)
     val _ =
       #items header |> List.app (fn {name = x, ...}: item =>
         let val q = Binding.name_of x in
-          if q = "equality" andalso owns_type thy1 name andalso
+          if (q = "equality" andalso owns_type thy1 name orelse q = item_rules) andalso
             exists (fn {qualifier, ...} => qualifier = SOME q) views
           then
             error ("You cannot name a component as " ^ quote q ^
@@ -1102,6 +1136,8 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
               quote (Binding.name_of b))
           else ()
         end);
+    val _ = assumes |> List.app (fn ((a, _), _) =>
+      check_reserved_name "an assumption" [item_rules] a);
     fun part c = Concept_Type.apply_views thy1 [c] S;
     (*the major parent holds of its view of S, or of S itself for a concept without a type of
       its own; without a major parent the predicate concept holds of S*)
@@ -1287,7 +1323,9 @@ fun block_morphism block lthy =
   else Local_Theory.standard_morphism lthy;
 
 (*the facts that the declaration of a concept made, each with whether the system chose its
-  name: equality and the rules of the parents; the user wrote the names of the assumptions*)
+  name: equality and the rules of the parents; the user wrote the names of the assumptions.
+  Not C.q.concept, whose name no theorem of a user can have, nor item_rules, which is
+  reserved*)
 fun declared_facts thy name =
   (if owns_type thy name then [(Long_Name.append name "equality", true)] else []) @
   (#components (the_stored_concept thy name) |> map_filter (fn {kind, name = thm_name, ...} =>
@@ -1298,14 +1336,15 @@ fun declared_facts thy name =
   one that the declaration of the concept made.  With its very name: the approved error where
   the system chose the name; where the user wrote it, storing the fact reports the duplicate.
   Under another prefix the new fact hides that of the declaration: a warning, an error in
-  strict mode.  b: the name as it is written; lthy: the block of the concept, whose naming adds
-  the concept's path*)
+  strict mode.  The name item_rules is refused.  b: the name as it is written; lthy: the block of
+  the concept, whose naming adds the concept's path*)
 fun check_fact_name name b lthy =
   let
     val thy = Proof_Context.theory_of lthy;
     val a = Local_Theory.full_name lthy b;
     val a' = Long_Name.append name (Binding.long_name_of b);
   in
+    check_reserved_name "a theorem" [item_rules] b;
     (case AList.lookup (op =) (declared_facts thy name) a' of
       NONE => ()
     | SOME by_system =>

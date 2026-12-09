@@ -55,6 +55,16 @@ ML \<open>
     "ordered_group ?\<S> \<Longrightarrow> order (ordered_group.ord ?\<S>)";
   val _ = check (fact "Command_Test.cog.cg") "cog ?\<S> \<Longrightarrow> comm_group (ordered_group.group ?\<S>)";
   val _ = \<^assert> (is_none (try (Global_Theory.get_thm thy) "Command_Test.monoid.concept"));
+  (*concept (C.q ?S) of a view with a qualifier, as C.q.concept at the name of the concept; none
+    for the view of the major parent*)
+  val _ = check (fact "Command_Test.ordered_group.ord.concept") "concept (ordered_group.ord ?\<S>)";
+  val _ =
+    \<^assert> (is_none (try (Global_Theory.get_thm thy) "Command_Test.ordered_group.group.concept"));
+  fun offset_of space name = Position.offset_of (Name_Space.the_entry_pos space name);
+  val pos = offset_of (Sign.const_space thy) \<^const_name>\<open>ordered_group\<close>;
+  val _ =
+    \<^assert> (is_some pos andalso
+      offset_of (Global_Theory.fact_space thy) "Command_Test.ordered_group.ord.concept" = pos);
 
   val _ = \<^assert> (kinds \<^const_name>\<open>monoid\<close> = [Concept_Package.Major concept]);
   val _ = \<^assert> (kinds \<^const_name>\<open>group\<close> = [Concept_Package.View (\<^const_name>\<open>group.monoid\<close>, \<^const_name>\<open>monoid\<close>)]);
@@ -173,6 +183,28 @@ lemma "x \<in> monoid.carrier (group.monoid (ordered_group.group \<S>)) \<Longri
       monoid.mult (group.monoid (ordered_group.group \<S>)) y x"
   by (rule comm) (rule cg[OF cog_axiom])
 end
+
+text \<open>in the block, the fact concept (C.q ?S) by its short name\<close>
+context ordered_group begin
+lemma "concept (ordered_group.ord \<S>)" by (rule ord.concept)
+end
+
+text \<open>theorems stored as a fact of a concept: under its name, at its position; by the short
+  name in its block\<close>
+ML \<open>
+  val thy =
+    Concept_Package.note_fact \<^const_name>\<open>order\<close> (Binding.name "extra") @{thms refl}
+      \<^theory>;
+  val stored = Global_Theory.get_thms thy "Command_Test.order.extra";
+  val _ = \<^assert> (map Thm.prop_of stored = [Thm.prop_of @{thm refl}]);
+  val _ = \<^assert> (is_none (try (Global_Theory.get_thms thy) "extra"));
+  val pos = offset_of (Sign.const_space thy) \<^const_name>\<open>order\<close>;
+  val _ =
+    \<^assert> (is_some pos andalso
+      offset_of (Global_Theory.fact_space thy) "Command_Test.order.extra" = pos);
+  val lthy = Named_Target.init_cmd [] ("order", Position.none) thy;
+  val _ = \<^assert> (map Thm.prop_of (Proof_Context.get_thms lthy "extra") = map Thm.prop_of stored);
+\<close>
 
 text \<open>what a structure term presupposes, and what a concept fact gives along parent edges\<close>
 

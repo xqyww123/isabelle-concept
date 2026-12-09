@@ -139,6 +139,16 @@
   'a e39 = "'a group" + o: "'a order" where foo = carrier
     The component o: "'a order" of concept "e39" has no component named "foo" (line 1)
     Its components are "carrier", "le"
+  'a e47 = "'a group" + assumes item_rules: "x = (x :: 'a)"
+    The name "item_rules" is reserved and cannot be used as the name of an assumption
+  'a e48 = "'a group" + assumes item_rules: "comm_group \<S>"
+    The name "item_rules" is reserved and cannot be used as the name of an assumption
+  'a e49 = "'a group" + item_rules: "'a order" where carrier = carrier
+    You cannot name a component as "item_rules" (line 1) as it is reserved for a fact of the concept "e49"
+  'a e50 = "'a group" + item_rules :: 'a
+    no error
+  'a e51 = "'a group" + item_rules: "'a order" where carrier = carrier le = "(=)"
+    You cannot name a component as "item_rules" (line 1) as it is reserved for a fact of the concept "e51"
   'a e29 = "'a group" + assumes a: "x = x"
  and b: "y = y"
  and a: "z = z"
@@ -239,6 +249,14 @@ lemma cg: "cog5 \<S>" by (rule cog5_axiom) end
     no error
   context m2 begin definition truncate :: nat where "truncate = 0" end
     no error
+  context m2 begin
+lemma item_rules: "m2 \<S>" by (rule m2_axiom) end
+    The name "item_rules" is reserved and cannot be used as the name of a theorem
+  concept_instance (in m2) item_rules: m2 where c2 = A if s: "A \<subseteq> m2.c2 \<S>" for A :: "'a set" sorry
+    The name "item_rules" is reserved and cannot be used as the name of a theorem
+  context og5 begin
+lemma ord.concept: "og5 \<S>" by (rule og5_axiom) end
+    Bad name binding: "ord.concept" (line 2)
 
 == names declared again in a block of another theory
   context ordered_group begin
@@ -288,6 +306,9 @@ lemma group: "ordered_group \<S>" by (rule ordered_group_axiom) end
     no error
   context monoid begin definition truncate :: nat where "truncate = 0" end
     no error
+  context monoid begin
+lemma item_rules: "monoid \<S>" by (rule monoid_axiom) end
+    The name "item_rules" is reserved and cannot be used as the name of a theorem
 
 == commands that a block refuses
   context m2 begin global_interpretation semigroup "(+) :: nat \<Rightarrow> nat \<Rightarrow> nat" by unfold_locales (rule add.assoc) end
