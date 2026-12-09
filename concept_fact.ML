@@ -184,7 +184,9 @@ fun subgoal_context assume ctxt subgoal : subgoal_context =
   last).  A condition comes back in HHF normal form, under the parameters and premises of the
   subgoal.  The variables of the subgoal come back as they were; those of the theorem get
   indexes above maxidx, applied to the parameters where the conclusion does not have them.  The
-  order of the steps is that of Subgoal.retrofit*)
+  order of the steps is that of Subgoal.retrofit, but a parameter is bound by the name of its
+  binder, not of its free variable (a counter under bound_focus): where the proposition is in
+  HHF normal form the attribute gives back the conclusion as lifted here*)
 fun lift_to_subgoal maxidx
     ({fixed, context = ctxt3, params, asms, thaw_thm, ...}: subgoal_context) th =
   let
@@ -283,13 +285,17 @@ fun told {warn_goal_limit} ctxt (result, way) =
 (** instantiation from facts **)
 
 (*the concept facts on C that a fact without premises gives along parent edges and views, itself
-  first: each as the fact, the structure given and the steps (Concept_Package.by_steps)*)
-fun given_on thy C th =
-  (case Intro.dest_fact thy (Thm.prop_of th) of
+  first: each as the fact, its proposition with its theorem made where it is asked for, the
+  structure given and the steps (Concept_Package.by_steps)*)
+fun given_on thy C (fact as (prop, _)) =
+  (case Intro.dest_fact thy prop of
     SOME (D, _, u) =>
       Concept_Package.along_parent_edges (K true) thy (D, u)
-      |> map_filter (fn (E, w, steps) => if E = C then SOME (th, w, steps) else NONE)
+      |> map_filter (fn (E, w, steps) => if E = C then SOME (fact, w, steps) else NONE)
   | NONE => []);
+
+(*a theorem as such a fact*)
+fun fact_of th = (Thm.prop_of th, K th);
 
 (*what the facts of one source give on C, in their order, those given by fewer rules first*)
 fun candidates thy C facts =
@@ -358,7 +364,7 @@ fun instantiations ctxt i st
     val goal = thaw concl;
     val (C, _, t) = the (Intro.dest_fact thy goal);
     val sources =
-      [fn () => prems, fn () => Simplifier.prems_of ctxt,
+      [fn () => map fact_of prems, fn () => map fact_of (Simplifier.prems_of ctxt),
        fn () => Intro.context_facts {stated = true} ctxt' C,
        fn () => Intro.context_facts {stated = false} ctxt' C]
       |> map (fn source => Lazy.lazy (candidates thy C o source));
@@ -388,14 +394,14 @@ fun instantiations ctxt i st
         | NONE => []));
     (*the states in which a fact closes the goal in one writing, each with what the trace says
       of it*)
-    fun closed (th, w, steps) {structure_term = s, maxidx, state = st'} =
+    fun closed ((prop, th), w, steps) {structure_term = s, maxidx, state = st'} =
       if not (Term.could_unify (s, w)) then Seq.empty
       else
-        let val rule = lift_to_subgoal maxidx sc (Concept_Package.by_steps thy steps th) in
+        let val rule = lift_to_subgoal maxidx sc (Concept_Package.by_steps thy steps (th ())) in
           compose ctxt false (Thm.term_of (Thm.cprem_of st' i)) rule i st'
           |> Seq.map (fn result =>
             let val (ts, st'') = carried (length vars) result
-            in (st'', fn () => (assignments ctxt' vars ts, show (thaw (Thm.prop_of th)))) end)
+            in (st'', fn () => (assignments ctxt' vars ts, show (thaw prop))) end)
         end;
     val written = writing t st;
     val results =

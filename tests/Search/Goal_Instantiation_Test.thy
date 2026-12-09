@@ -229,7 +229,7 @@ fun run_main ctxt =
                         prems context;
                   in
                     seen :=
-                      map (S.show assumed o Thm.prop_of)
+                      map (S.show assumed o #1)
                         (Concept_Reasoner.context_facts {stated = true} assumed base @
                           Concept_Reasoner.context_facts {stated = false} assumed base);
                     no_tac
