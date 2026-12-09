@@ -3,17 +3,21 @@
 The short names of types in the blocks of concepts: how a declaration of a type becomes an entry
 of the notation table of the type world, and how a short name is read.  A short name is parsed
 as a stand-in of a type constructor; it is read by the structures that provide it where it
-stands, which here are only the structures of a block: of a concept, or of an instance.
+stands: those of the block that the context lies in, which come from here, and those of the
+marks in effect.
 *)
 
 signature CONCEPT_TYPE_NOTATION =
 sig
-  type marker =
-   {concept: string, inst: (typ * typ) list, type_then: string -> string,
+  type provider =
+   {concept: string, structure_type: typ option, type_then: string -> string,
     written: unit -> string, pos: Position.T}
-  val markers: Proof.context -> marker list
-  val read: Proof.context -> marker list -> Position.report list * typ ->
+  val block_providers: Proof.context -> provider list
+  val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
+  val alias_check: local_theory -> (unit -> provider list) ->
+    {kind: string, binding: binding, name: string} -> unit
+  val printable: Proof.context -> (unit -> provider list) -> string -> bool
 end;
 
 structure Concept_Type_Notation: CONCEPT_TYPE_NOTATION =
@@ -96,40 +100,49 @@ val _ =
 
 (** reading **)
 
-(*A structure that provides short names where a type is read: the concept by which it is read,
-  the types of the type parameters of that concept, the type of Isabelle that a name was read
-  as when the structure took effect, and how the structure is written, with the position of its
-  mark; none for the structure of a block*)
-type marker =
- {concept: string, inst: (typ * typ) list, type_then: string -> string,
+(*A structure that provides short names where a type is read: the concept by which it is read;
+  its type, checked, none where it is not known yet; the type of Isabelle that a name was read
+  as when the structure took effect; how the structure is written, and the position of its
+  mark, none for the structure of a block*)
+type provider =
+ {concept: string, structure_type: typ option, type_then: string -> string,
   written: unit -> string, pos: Position.T};
 
 (*The structures of a block provide the short names of their concepts: the structure of the
   block of a concept; in the context of an instance the instance term and, for an instance in
-  a concept, the structure of that concept.  A block starts from the names of the theory and
-  replays no alias, and its declarations get into the theory under its mandatory path only: the
-  theory reads a name as the block did when it was opened.  For a short name that the block of
-  a concept has declared, the structure counts from that declaration*)
-fun markers ctxt =
+  a concept whose instance term has its structure, that structure.  A block starts from the
+  names of the theory and replays no alias, and its declarations get into the theory under its
+  mandatory path only: the theory reads a name as the block did when it was opened.  For a
+  short name that the block of a concept has declared, the structure counts from that
+  declaration*)
+fun block_providers ctxt : provider list =
   let
     val thy = Proof_Context.theory_of ctxt;
     val theory_type = Name_Space.intern (Sign.type_space thy);
-    fun marker concept inst type_then written : marker =
-      {concept = concept, inst = inst, type_then = type_then, written = written,
+    fun provider concept T type_then written : provider =
+      {concept = concept, structure_type = SOME T, type_then = type_then, written = written,
        pos = Position.none};
-    fun at_type concept T = marker concept (Table.parameters_at thy concept T) theory_type;
   in
     (case Concept_Package.place_of ctxt of
       Concept_Package.In_Concept concept =>
         let
           val declared = Declared_Here.get ctxt;
           fun type_then key = the_default (theory_type key) (Symtab.lookup declared key);
-        in [marker concept [] type_then (K "\<S>")] end
+          val T = #scheme (Concept_Type.the_info thy concept);
+        in [provider concept T type_then (K "\<S>")] end
     | Concept_Package.In_Instance x =>
-        let val (term, concept) = Concept_Instance.instance_term_and_concept thy x in
-          at_type concept (fastype_of term) (fn () => Syntax.string_of_term ctxt term) ::
-          (the_list (Concept_Instance.host_concept thy x) |> map (fn host =>
-            at_type host (Proof_Context.infer_type ctxt ("\<S>", dummyT)) (K "\<S>")))
+        let
+          val (term, concept) = Concept_Instance.instance_term_and_concept thy x;
+          val host =
+            (case
+              (Concept_Instance.host_concept thy x,
+               AList.lookup (op =) (Term.add_frees term []) "\<S>")
+             of
+              (SOME C, SOME T) => [provider C T theory_type (K "\<S>")]
+            | _ => []);
+        in
+          provider concept (fastype_of term) theory_type
+            (fn () => Syntax.string_of_term ctxt term) :: host
         end
     | Concept_Package.Outside => [])
   end;
@@ -175,19 +188,19 @@ fun bad_arguments (key, pos) arguments ({params, ...}: Table.entry) =
     string_of_int (length arguments) ^ " given, " ^ string_of_int (length params) ^ " expected");
 
 (*the approved text for a short name that the structures of a context read as different types;
-  each candidate with the concept of its structure, or with the concept that declares its
-  entry where one structure has several.  A candidate comes with the index of its structure*)
-fun ambiguous ctxt (key, pos) arguments (candidates: ((int * marker) * Table.entry) list) =
+  each candidate with the concept of its provider, or with the concept that declares its entry
+  where one provider has several.  A candidate comes with the index of its provider*)
+fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.entry) list) =
   let
     val types = candidates |> map (fn (_, e) => Table.string_of_meaning ctxt e arguments);
     fun width s = Symbol.length (Symbol.explode (Protocol_Message.clean_output s));
     val column = fold (Integer.max o width) types 0 + 4;
-    fun from ((i, m), e: Table.entry) =
+    fun from ((i, p), e: Table.entry) =
       let
         val concept =
           if length (filter (fn ((j, _), _) => i = j) candidates) > 1
-          then #concept e else #concept m;
-      in quote (Long_Name.base_name concept ^ " " ^ #written m ()) ^ Position.here (#pos m) end;
+          then #concept e else #concept p;
+      in quote (Long_Name.base_name concept ^ " " ^ #written p ()) ^ Position.here (#pos p) end;
   in
     error (cat_lines
       (("Ambiguous type name " ^ quote key ^ Position.here pos) ::
@@ -198,28 +211,54 @@ fun ambiguous ctxt (key, pos) arguments (candidates: ((int * marker) * Table.ent
        ["Please write one of the above candidate types"]))
   end;
 
-(*the entries that the markers read a key by where the context reads the name as c, each with
-  the index of its marker.  A marker does not provide the name of a type that was declared after
-  it took effect: there the context reads the name as another type than it did then*)
-fun candidates ctxt (markers: marker list) c key =
-  let val thy = Proof_Context.theory_of ctxt in
-    flat (markers |> map_index (fn (i, m) =>
-      if not (Long_Name.is_hidden c) andalso c <> #type_then m key then []
-      else map (pair (i, m) o Table.at (#inst m)) (Table.lookup thy (#concept m) key)))
-  end;
+(*the approved text for a short name whose meaning depends on the type of a structure that is
+  not known yet*)
+fun unknown_type (key, pos) ({written, pos = mark_pos, ...}: provider) =
+  error ("The type abbreviation " ^ quote key ^ Position.here pos ^
+    " depends on the type of the structure " ^ quote (written ()) ^ Position.here mark_pos ^
+    ", which is not known yet\nPlease declare the type of " ^ quote (written ()) ^
+    " before this place, or write the unfolded type instead of the abbreviation");
 
-(*A type without the stand-ins of short names: each is read by the markers that provide its
-  name, which must all read it as the same type; one that no marker provides is a type name of
-  the context*)
-fun read ctxt (markers: marker list) (reports, T) =
+(*whether an expanded entry depends on the type of the structure: the type parameters of the
+  concept are its only fixed type variables*)
+fun depends_on_structure ({rhs, ...}: Table.entry) = Term.exists_subtype is_TFree rhs;
+
+(*whether a structure provides a key where the context reads the name as c.  It does not
+  provide the name of a type that was declared after it took effect: there the context reads
+  the name as another type than it did then*)
+fun provides thy c key ({concept, type_then, ...}: provider) =
+  (Long_Name.is_hidden c orelse c = type_then key) andalso
+  not (null (Table.lookup thy concept key));
+
+(*the types of the type parameters of a concept at a structure of the type T, where they are
+  not those parameters themselves*)
+fun parameters thy concept T = Table.parameters_at thy concept T |> filter_out (op =);
+
+(*A type without the stand-ins of short names: each is read by the structures that provide its
+  name, which must all read it as the same type; one that no structure provides is a type name
+  of the context.  A structure whose type is not known yet reads only the meanings that do not
+  depend on it*)
+fun read ctxt (providers: provider list) (reports, T) =
   let
     val thy = Proof_Context.theory_of ctxt;
+    fun entries name key (i, p as {concept, structure_type, ...}: provider) =
+      let
+        val at =
+          (case structure_type of
+            SOME U => Table.at (parameters thy concept U)
+          | NONE => (fn e =>
+              if depends_on_structure (Table.expanded thy e) then unknown_type name p else e));
+      in map (pair (i, p) o at) (Table.lookup thy concept key) end;
     fun typ (Type (a, Ts)) reports =
           let val (Ts', reports') = fold_map typ Ts reports in
             (case Term_Position.dest_stand_in a of
               NONE => (Type (a, Ts'), reports')
             | SOME (name as (key, pos)) =>
-                (case candidates ctxt markers (type_name ctxt key) key of
+                (case
+                  map_index I providers
+                  |> filter (provides thy (type_name ctxt key) key o #2)
+                  |> maps (entries name key)
+                 of
                   [] => swap (not_provided ctxt name (reports', Type (a, Ts')))
                 | all as (_, e) :: _ =>
                     let
@@ -235,32 +274,32 @@ fun read ctxt (markers: marker list) (reports, T) =
       | typ T reports = (T, reports);
   in swap (typ T reports) end;
 
-(*the types of one check without their stand-ins; the markers of the context are found once*)
-fun read_typs ctxt =
-  let val ms = markers ctxt in
-    fn T =>
-      if Term_Position.has_stand_in T then
-        let val (reports, T') = read ctxt ms ([], T)
-        in Context_Position.reports ctxt reports; T' end
-      else T
-  end;
+(*a type without its stand-ins, read by read, whose reports are made*)
+fun without_stand_ins ctxt read T =
+  if Term_Position.has_stand_in T then
+    let val (reports, T') = read T
+    in Context_Position.reports ctxt reports; T' end
+  else T;
 
 (*In the block of a concept and in the context of an instance, an alias gets the prefix of the
   block and reaches the theory.  An alias there of a name that a structure provides is refused,
   and so is one whose full name is that of a type already; an alias to its own full name is the
-  one that a package gives to the type it declares, and takes no name*)
-fun alias_error lthy {kind, binding, name} =
+  one that a package gives to the type it declares, and passes both.  Elsewhere, an alias after
+  which a structure still provides the name has no effect.  The structures are found only for
+  a short name*)
+fun alias_check lthy providers {kind, binding, name} =
   let
     val thy = Proof_Context.theory_of lthy;
     val key = Binding.name_of binding;
     val full = Local_Theory.full_name lthy binding;
+    val alias = quote key ^ Position.here (Binding.pos_of binding);
+    fun provided c = Table.is_key thy key andalso exists (provides thy c key) (providers ());
     fun refused place reason hint =
-      error ("The alias " ^ quote key ^ Position.here (Binding.pos_of binding) ^
-        " is not allowed in " ^ place ^ ", because " ^ reason ^ "\n" ^ hint);
+      error ("The alias " ^ alias ^ " is not allowed in " ^ place ^ ", because " ^ reason ^
+        "\n" ^ hint);
     fun check place =
-      if Table.is_key thy key andalso
-        not (null (candidates lthy (markers lthy) (type_name lthy key) key))
-      then
+      if full = name then ()
+      else if provided (type_name lthy key) then
         refused place "the concept mechanism takes over the parsing of this short name"
           ("Please write " ^ quote name ^ " instead")
       else if Sign.declared_tyname thy full then
@@ -270,31 +309,53 @@ fun alias_error lthy {kind, binding, name} =
           "Please use a different name"
       else ();
   in
-    if kind <> Markup.type_nameN orelse full = name then ()
+    if kind <> Markup.type_nameN then ()
     else
       (case Concept_Package.place_of lthy of
         Concept_Package.In_Concept _ => check "concept"
       | Concept_Package.In_Instance _ => check "instance contexts"
-      | Concept_Package.Outside => ())
+      | Concept_Package.Outside =>
+          if provided name then
+            warning ("The alias " ^ alias ^ " has no effect, because the concept mechanism " ^
+              "takes over the parsing of the short name " ^ quote key ^
+              ", and the short name is overloaded with multiple types\nPlease write " ^
+              quote name ^ " instead")
+          else ())
+  end;
+
+(*Whether a type may print by the name x where the structures are those that providers give:
+  not by a short name that one of them provides, which reads back as what it provides.  They
+  are found only for a short name*)
+fun printable ctxt providers x =
+  let val thy = Proof_Context.theory_of ctxt in
+    not (Table.is_key thy x) orelse
+    not (exists (provides thy (type_name ctxt x) x) (providers ()))
   end;
 
 (*A name that some concept has declared is parsed as a stand-in.  A type that is read on its own
-  loses its stand-ins as it is parsed; one that reaches the check of types otherwise, or stands
-  in a term, loses them at stage -201, before concept D's pass at -200 and every other check*)
+  loses its stand-ins as it is parsed, and one that reaches the check of types otherwise loses
+  them in the same way, at stage -201.  A type in a term loses them at stage -201 too, by the
+  structures of the block, before concept D's pass at -200 and every other check*)
 val _ =
   Theory.setup (Context.theory_map
    (Syntax_Phases.Stand_In_Name.add 0 (fn (ctxt, name) => fn known =>
       known orelse Table.is_key (Proof_Context.theory_of ctxt) name) #>
-    Syntax_Phases.Read_Stand_Ins.add 0 (fn ctxt => read ctxt (markers ctxt)) #>
+    Syntax_Phases.Read_Stand_Ins.add 0 (fn ctxt => read ctxt (block_providers ctxt)) #>
     (*the term side has priority 0 in the same theory*)
-    Local_Theory.Local_Alias.add 1 (fn (lthy, alias) => fn () => alias_error lthy alias) #>
+    Local_Theory.Local_Alias.add 1 (fn (lthy, alias) => fn () =>
+      alias_check lthy (fn () => block_providers lthy) alias) #>
     Syntax_Phases.typ_check' ~201 "concept_type_notation" (fn Ts => fn ctxt =>
-      if exists Term_Position.has_stand_in Ts then SOME (map (read_typs ctxt) Ts, ctxt)
+      if exists Term_Position.has_stand_in Ts
+      then SOME (map (without_stand_ins ctxt (Syntax_Phases.read_stand_ins ctxt)) Ts, ctxt)
       else NONE) #>
     Syntax_Phases.term_check' ~201 "concept_type_notation" (fn ts => fn ctxt =>
       if Table.no_keys (Proof_Context.theory_of ctxt) orelse
         not (exists (Term.exists_type Term_Position.has_stand_in) ts)
       then NONE
-      else SOME (map (Term.map_types (read_typs ctxt)) ts, ctxt))));
+      else
+        let
+          val providers = block_providers ctxt;
+          val read_typ = without_stand_ins ctxt (fn T => read ctxt providers ([], T));
+        in SOME (map (Term.map_types read_typ) ts, ctxt) end)));
 
 end;

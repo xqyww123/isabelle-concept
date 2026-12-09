@@ -37,6 +37,8 @@ ML \<open>
   val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>lm.S2\<close> = sq --> sq);
   val _ = \<^assert> (Syntax.read_typ \<^context> "sr" = \<^typ>\<open>nat\<close>);
   val _ = \<^assert> (Syntax.read_typ \<^context> "q" = \<^typ>\<open>'a list list\<close>);
+  (*no structure provides sq any more, so the type prints by it*)
+  val _ = check (Protocol_Message.clean_output (Syntax.string_of_typ \<^context> sq)) "sq";
 \<close>
 lemma "(x :: sq) = x" by simp
 end
@@ -215,6 +217,35 @@ ML \<open>
   val _ = check (run_in thy "context begin type_alias gq = nat end") "no error";
 \<close>
 
+
+text \<open>outside the blocks, an alias after which a structure still provides the name has no
+  effect: one to the type that the name was read as when the structure took effect.  The
+  structure is written by hand, as the reading of marks will give it\<close>
+
+ML \<open>
+  val lthy = Named_Target.theory_init \<^theory>;
+  val G =
+    provider \<^type_name>\<open>monoid\<close> (SOME \<^typ>\<open>nat monoid\<close>)
+      (Name_Space.intern (Proof_Context.type_space lthy)) "G";
+  fun alias_warnings lthy ps key name =
+    warnings_of (Concept_Type_Notation.alias_check lthy (K ps))
+      {kind = Markup.type_nameN, binding = Binding.name key, name = name};
+  fun no_effect key name =
+    ["The alias \"" ^ key ^ "\" has no effect, because the concept mechanism takes over the parsing of the short name \"" ^ key ^ "\", and the short name is overloaded with multiple types",
+     "Please write \"" ^ name ^ "\" instead"];
+  val u = \<^type_name>\<open>u\<close>;
+  val _ = \<^assert> (u = "Type_Notation_Test.u");
+  val _ = check (cat_lines (alias_warnings lthy [G] "u" u)) (cat_lines (no_effect "u" u));
+  val _ = \<^assert> (null (alias_warnings lthy [G] "u" \<^type_name>\<open>nat\<close>));
+  val _ = \<^assert> (null (alias_warnings lthy [] "u" u));
+  (*also an alias to its own full name: the type of this theory*)
+  val gq = \<^type_name>\<open>gq\<close>;
+  val _ = \<^assert> (gq = "Type_Notation_Instance_Test.gq");
+  val _ = check (cat_lines (alias_warnings lthy [G] "gq" gq)) (cat_lines (no_effect "gq" gq));
+  (*also after the name was pointed elsewhere and back*)
+  val lthy' = Local_Theory.type_alias (Binding.name "u") \<^type_name>\<open>nat\<close> lthy;
+  val _ = check (cat_lines (alias_warnings lthy' [G] "u" u)) (cat_lines (no_effect "u" u));
+\<close>
 
 section \<open>An instance in a concept\<close>
 

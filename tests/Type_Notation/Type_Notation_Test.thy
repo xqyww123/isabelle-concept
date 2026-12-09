@@ -29,6 +29,20 @@ ML \<open>
   fun read_error ctxt = error_text (Syntax.read_typ ctxt);
   fun declared ctxt name =
     can (Proof_Context.read_type_name {proper = true, strict = false} ctxt) name;
+  (*the warnings that f gives on x in this thread; they still go where they went
+    (Instance/Core_Test.thy, capturing)*)
+  fun warnings_of f x =
+    let
+      val seen = Synchronized.var "seen" ([]: string list);
+      val me = Isabelle_Thread.self ();
+      val old = ! Private_Output.warning_fn;
+      fun also ss =
+        (if Isabelle_Thread.is_self me then
+          Synchronized.change seen (fn msgs => msgs @ [Protocol_Message.clean_output (implode ss)])
+         else ();
+         old ss);
+      val _ = Unsynchronized.setmp Private_Output.warning_fn also f x;
+    in Synchronized.value seen end;
 \<close>
 
 
@@ -138,6 +152,10 @@ ML \<open>
 context monoid begin
 ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "u" = Type (\<^type_name>\<open>monoid.u\<close>, []))\<close>
 end
+ML \<open>
+  val _ = check (Protocol_Message.clean_output
+    (Syntax.string_of_typ \<^context> (Type (\<^type_name>\<open>u\<close>, [])))) "u";
+\<close>
 lemma "(x :: u) = x" by simp
 
 
@@ -447,5 +465,79 @@ record rc = fld :: "nat list"
 context natm begin
 ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "\<lparr>fld :: q\<rparr>" = \<^typ>\<open>rc\<close>)\<close>
 end
+
+
+section \<open>Structures given as records: those of the marks of implicit structures\<close>
+
+text \<open>a short name whose right-hand side mentions the type parameter, but whose meaning does not\<close>
+
+type_synonym 'x ign = nat
+context monoid begin type_synonym iq = "'a ign" end
+
+text \<open>the reading of short names by structures that another reading gives, as that of the marks
+  of implicit structures does; here they are written by hand\<close>
+
+ML \<open>
+  (*a structure s of the concept c, of the type T where it is known, that took effect where
+    type names were read by read, with its mark at pos*)
+  fun provider_at pos c T read s : Concept_Type_Notation.provider =
+    {concept = c, structure_type = T, type_then = read, written = K s, pos = pos};
+  val provider = provider_at Position.none;
+  val now = Name_Space.intern (Proof_Context.type_space \<^context>);
+  (*a type with a short name, as parsing leaves it*)
+  fun stand_in_at pos key Ts = Type (Term_Position.stand_in (key, pos), Ts);
+  val stand_in = stand_in_at Position.none;
+  fun read_by ps T = #2 (Concept_Type_Notation.read \<^context> ps ([], T));
+  val monoid = \<^type_name>\<open>monoid\<close>;
+  val G = provider monoid (SOME \<^typ>\<open>nat monoid\<close>) now "G";
+  val H = provider monoid (SOME \<^typ>\<open>int monoid\<close>) now "H";
+
+  (*the type parameters of the concept at the type of the structure; a concept that obtains the
+    name through its major parent*)
+  val _ = \<^assert> (read_by [G] (stand_in "q" []) = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (read_by [G] (stand_in "r" [\<^typ>\<open>bool\<close>, \<^typ>\<open>int\<close>]) =
+    \<^typ>\<open>nat \<times> bool \<Rightarrow> int\<close>);
+  val _ = \<^assert>
+    (read_by [provider \<^type_name>\<open>group\<close> (SOME \<^typ>\<open>int group\<close>) now "K"] (stand_in "q" []) =
+      \<^typ>\<open>int list\<close>);
+  (*two structures that read it as different types; a type parameter not inferred yet prints
+    as "_"*)
+  val _ = check (error_text (read_by [G, provider_at (Position.line 2) monoid (SOME \<^typ>\<open>int monoid\<close>) now "H"]) (stand_in_at (Position.line 1) "q" []))
+    (cat_lines
+     ["Ambiguous type name \"q\" (line 1)",
+      "Candidates:",
+      "  nat list    (from \"monoid G\")",
+      "  int list    (from \"monoid H\" (line 2))",
+      "Please write one of the above candidate types"]);
+  val inferred = Type (monoid, [Type_Infer.param 0 ("'a", \<^sort>\<open>type\<close>)]);
+  val _ = check (error_text (read_by [G, provider monoid (SOME inferred) now "M"]) (stand_in "q" []))
+    (cat_lines
+     ["Ambiguous type name \"q\"",
+      "Candidates:",
+      "  nat list    (from \"monoid G\")",
+      "  _ list      (from \"monoid M\")",
+      "Please write one of the above candidate types"]);
+  (*a structure whose type is not known yet: an error where the meaning of the name depends on
+    that type, also beside a structure whose type is known; nothing where it provides no such
+    meaning*)
+  val M = provider monoid NONE now "M";
+  val _ = check (error_text (read_by [G, provider_at (Position.line 2) monoid NONE now "M"]) (stand_in_at (Position.line 1) "q" []))
+    (cat_lines
+     ["The type abbreviation \"q\" (line 1) depends on the type of the structure \"M\" (line 2), which is not known yet",
+      "Please declare the type of \"M\" before this place, or write the unfolded type instead of the abbreviation"]);
+  (*whether the meaning depends on the structure is asked of it expanded*)
+  val _ = \<^assert> (Sign.certify_typ \<^theory> (read_by [M] (stand_in "iq" [])) = \<^typ>\<open>nat\<close>);
+  val _ = \<^assert>
+    (read_by [G, provider \<^type_name>\<open>om\<close> NONE now "M"] (stand_in "q" []) = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (read_by [M] (stand_in "u" []) = Type (\<^type_name>\<open>monoid.u\<close>, []));
+  (*u is a type of the theory: a structure that took effect when the name had no type does not
+    provide it*)
+  val _ = \<^assert> (read_by [G] (stand_in "u" []) = Type (\<^type_name>\<open>monoid.u\<close>, []));
+  val G_before_u = provider monoid (SOME \<^typ>\<open>nat monoid\<close>) (K (Long_Name.hidden "u")) "G";
+  val _ = \<^assert> (read_by [G_before_u] (stand_in "u" []) = Type (\<^type_name>\<open>u\<close>, []));
+  (*printing asks the same: a type may print by a name that no structure provides*)
+  val _ = \<^assert> (Concept_Type_Notation.printable \<^context> (K [G_before_u]) "u");
+  val _ = \<^assert> (not (Concept_Type_Notation.printable \<^context> (K [G]) "u"));
+\<close>
 
 end

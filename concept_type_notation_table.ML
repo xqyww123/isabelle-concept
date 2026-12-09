@@ -77,6 +77,7 @@ sig
   val type_constructor: entry -> string option
   val at: (typ * typ) list -> entry -> entry
   val instance: entry -> typ list -> typ
+  val expanded: theory -> entry -> entry
   val same_meaning: theory -> entry * entry -> bool
   val string_of_meaning: Proof.context -> entry -> typ list -> string
   val register_type_key: {concept: string, key: binding, params: string list, rhs: typ} ->
@@ -185,8 +186,11 @@ fun same_meaning thy (e1: entry, e2: entry) =
   length (#params e1) = length (#params e2) andalso
     (#rhs e1 = #rhs e2 orelse #rhs (expanded thy e1) = #rhs (expanded thy e2));
 
+(*the meaning at arguments, as printed; a type parameter not inferred yet prints as "_"*)
 fun string_of_meaning ctxt e arguments =
-  Syntax.string_of_typ ctxt (instance (expanded (Proof_Context.theory_of ctxt) e) arguments);
+  instance (expanded (Proof_Context.theory_of ctxt) e) arguments
+  |> Term.map_atyps (fn T => if Type_Infer.is_paramT T then dummyT else T)
+  |> Syntax.string_of_typ ctxt;
 
 (*the meaning with the parameters as they were written*)
 fun meaning thy (e as {params, ...}: entry) =
