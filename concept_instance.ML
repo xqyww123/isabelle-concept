@@ -115,18 +115,15 @@ val spec: spec parser =
 
 end;
 
-(*the names that an instance binds by itself; the approved texts*)
+(*the names that an instance binds by itself*)
 fun check_reserved ({where_, rewrites, if_, ...}: spec) =
   let
-    fun check what names b =
-      if member (op =) names (Binding.name_of b) then
-        error ("The name " ^ quote (Binding.name_of b) ^
-          " is reserved and cannot be used as the name of " ^ what)
-      else ();
     val assumptions = map_filter (fn Named (b, _) => SOME b | Field _ => NONE) where_ @ map #1 if_;
+    val equations = map (#1 o #1) rewrites;
   in
-    List.app (check "an assumption" ["ambient", "rewrites", "of_concept"]) assumptions;
-    List.app (check "a rewrite equation" ["rewrites"] o #1 o #1) rewrites
+    List.app (Concept_Package.check_reserved_name "an assumption"
+      ["ambient", "rewrites", "of_concept"]) assumptions;
+    List.app (Concept_Package.check_reserved_name "a rewrite equation" ["rewrites"]) equations
   end;
 
 
