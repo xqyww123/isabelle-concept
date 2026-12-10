@@ -291,8 +291,8 @@ fun told {warn_goal_limit} ctxt (result, way) =
 fun given_on thy C (fact as (prop, _)) =
   (case Intro.dest_fact thy prop of
     SOME (D, _, u) =>
-      Concept_Package.along_parent_edges (K true) thy (D, u)
-      |> map_filter (fn (E, w, steps) => if E = C then SOME (fact, w, steps) else NONE)
+      Concept_Package.along_parent_edges_to thy C (D, u)
+      |> map (fn (_, w, steps) => (fact, w, steps))
   | NONE => []);
 
 (*a theorem as such a fact*)

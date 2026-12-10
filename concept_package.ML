@@ -44,9 +44,12 @@ sig
     (string * term * step list) list
   val by_steps: theory -> step list -> thm -> thm
   val concepts_given: theory -> string -> string list
+  val gives_concept: theory -> string -> string -> bool
+  val along_parent_edges_to: theory -> string -> string * term -> (string * term * step list) list
   val below_views: theory -> term -> term list
   val given_along_parent_edges: (string -> string list) -> theory -> string * term -> term ->
     string list
+  val gives_along_parent_edges: theory -> string * term -> string * term -> bool
   val steps_in_search: theory -> string * term -> term -> (string * step list) list
   val given_in_search: theory -> string * term -> term -> string list
   val dest_fact: theory -> term -> (string * string * term) option
@@ -365,22 +368,26 @@ fun map_entailment f ({distance, entailment}: 'a entailment_of) : 'b entailment_
 
 (*prefixes: by the name of a concept or an instance, the prefixes under which a declaration or a
   block has stored facts of it, each with the number of ancestors of the theory that stored facts
-  under it*)
+  under it.  given: by the name of a concept, the concepts of the concept facts that a fact of it
+  gives along parent edges (concepts_given), itself included; made where the concept is declared,
+  which is right since the edges of a concept are written there alone and do not change*)
 structure Data = Theory_Data
 (
   type T =
    {concepts: Concept_Type.stored concept_of Name_Space.table,
     entailments: Concept_Type.stored entailment_of Symtab.table Symtab.table,
-    prefixes: (int * string) list Symtab.table};
+    prefixes: (int * string) list Symtab.table,
+    given: Symset.T Symtab.table};
   val empty =
    {concepts = Name_Space.empty_table "concept", entailments = Symtab.empty,
-    prefixes = Symtab.empty};
+    prefixes = Symtab.empty, given = Symtab.empty};
   fun merge
-     ({concepts, entailments, prefixes},
-      {concepts = concepts', entailments = entailments', prefixes = prefixes'}) =
+     ({concepts, entailments, prefixes, given},
+      {concepts = concepts', entailments = entailments', prefixes = prefixes', given = given'}) =
    {concepts = Name_Space.merge_tables (concepts, concepts'),
     entailments = Symtab.merge (K true) (entailments, entailments'),
-    prefixes = Symtab.merge_list (op =) (prefixes, prefixes')};
+    prefixes = Symtab.merge_list (op =) (prefixes, prefixes'),
+    given = Symtab.merge (K true) (given, given')};
 );
 
 val unnamed = Binding.name "unnamed";
@@ -400,9 +407,9 @@ fun block_prefix thy path =
 (*that facts of a concept or an instance are stored under the prefix of a path in this theory,
   for the lookup chain of its blocks*)
 fun record_prefix name path thy =
-  thy |> Data.map (fn {concepts, entailments, prefixes} =>
+  thy |> Data.map (fn {concepts, entailments, prefixes, given} =>
     {concepts = concepts, entailments = entailments,
-     prefixes = Symtab.insert_list (op =) (name, block_prefix thy path) prefixes});
+     prefixes = Symtab.insert_list (op =) (name, block_prefix thy path) prefixes, given = given});
 
 (*a concept as it is stored: its theorems are taken where they are used*)
 fun stored_concept thy = Name_Space.lookup (#concepts (Data.get thy));
@@ -520,31 +527,36 @@ fun parent_chain thy name =
   structure*)
 type step = string * string * string list;
 
-(*The concept facts that the concept fact C t gives along parent edges, itself first, each
-  once, as its concept and its structure with the steps that lead to it, the fewest that do: on
-  one structure the concepts that C gives there, and from each of these what under_views
-  concludes, and so on.  rows: the concepts that a concept gives on one structure, itself
-  excluded; follows: the structures that the walk enters; it always enters the start.  It is
-  told of the terms, without a proof, and takes no theorem*)
-fun walk rows follows thy start =
+(*The concept facts that the concept fact C t gives along parent edges, itself first, as its
+  concept and its structure with the steps that lead to it: on one structure the concepts that C
+  gives there, and from each of these what under_views concludes, and so on.  rows: the
+  concepts that a concept gives on one structure, itself excluded; enters, follows: the
+  concepts and the structures that the walk enters on another structure; it always enters the
+  start.  It is told of the terms, without a proof, and takes no theorem*)
+fun walk rows enters follows thy start =
   let
     fun from rev_steps (C, t) =
       ((C, rev_steps) :: map (fn A => (A, (C, A, []) :: rev_steps)) (rows C))
       |> maps (fn (A, rev_steps') =>
           (A, t, rev rev_steps') ::
           (under_views thy A |> maps (fn (D, views) =>
-            let val t' = Concept_Type.apply_views thy views t in
-              if follows t' then from ((A, D, views) :: rev_steps') (D, t') else []
-            end)));
-  in
-    from [] start
-    |> sort (int_ord o apply2 (length o #3))
-    |> distinct (fn ((D, t, _), (D', t', _)) => D = D' andalso t aconv t')
-  end;
+            if enters D then
+              let val t' = Concept_Type.apply_views thy views t in
+                if follows t' then from ((A, D, views) :: rev_steps') (D, t') else []
+              end
+            else [])));
+  in from [] start end;
+
+(*each concept fact of a walk once, with the fewest steps that lead to it*)
+fun fewest_steps facts =
+  facts
+  |> sort (int_ord o apply2 (length o #3))
+  |> distinct (fn ((D, t, _), (D', t', _)) => D = D' andalso t aconv t');
 
 (*the same by the entailments of the definitions, by which by_steps proves a step on one
-  structure*)
-fun along_parent_edges follows thy = walk (ancestor_names thy) follows thy;
+  structure, each concept fact once*)
+fun along_parent_edges follows thy =
+  fewest_steps o walk (ancestor_names thy) (K true) follows thy;
 
 (*the theorem of a concept fact carried along the steps of along_parent_edges*)
 fun by_steps thy (steps: step list) =
@@ -556,17 +568,44 @@ fun by_steps thy (steps: step list) =
           #rule (the (find_first (fn {concept, views = views', ...} =>
             concept = D andalso views' = views) (view_rules thy X))))) steps;
 
+(*the concepts that a fact of a concept gives along parent edges, as a set, by the table given: a
+  concept that is not stored (the base) gives itself alone*)
+fun given_set given name = the_default (Symset.make [name]) (Symtab.lookup given name);
+
+(*the set of a concept just declared, read through the edges that walk reads: itself with the
+  sets of the concepts at their ends, all declared before it.  Where a walk is to follow
+  entailments that a user registers, the set is to follow them too, else the walk prunes too
+  much*)
+fun record_given name thy =
+  thy |> Data.map (fn {concepts, entailments, prefixes, given} =>
+    {concepts = concepts, entailments = entailments, prefixes = prefixes,
+     given =
+       Symtab.update (name,
+         Symset.merges (Symset.make [name] ::
+           map (given_set given) (ancestor_names thy name @ map #1 (under_views thy name))))
+         given});
+
 (*the concepts of the concept facts that a fact of the concept gives along parent edges, on
   whatever structure, itself first: by the entailments of the definitions*)
 fun concepts_given thy name =
-  let
-    fun add C seen =
-      if member (op =) seen C then seen
-      else
-        (C :: seen)
-        |> fold add (ancestor_names thy C)
-        |> fold (add o #1) (under_views thy C);
-  in rev (add name []) end;
+  name :: remove (op =) name (Symset.dest (given_set (#given (Data.get thy)) name));
+
+(*whether a fact of the concept C gives a concept fact of D along parent edges, by the table
+  given*)
+fun gives_concept thy C D = Symset.member (given_set (#given (Data.get thy)) C) D;
+
+(*the concept facts of D of a walk from the concept fact C t by the entailments of the
+  definitions.  With ancestor_names for rows it reads the edges that gives_concept reads, so it
+  enters only concepts that give D*)
+fun walk_to thy D follows (start as (C, _)) =
+  if gives_concept thy C D then
+    walk (ancestor_names thy) (fn E => gives_concept thy E D) follows thy start
+    |> filter (fn (E, _, _) => E = D)
+  else [];
+
+(*the concept facts of D that the concept fact C t gives along parent edges, as
+  along_parent_edges gives them*)
+fun along_parent_edges_to thy D = fewest_steps o walk_to thy D (K true);
 
 (*u and the terms below the views at its head, u first*)
 fun below_views thy u =
@@ -577,13 +616,20 @@ fun below_views thy u =
 fun steps_along_parent_edges rows thy (C, t) u =
   let val on_the_way = member (op aconv) (below_views thy u) in
     if on_the_way t then
-      walk rows on_the_way thy (C, t)
+      fewest_steps (walk rows (K true) on_the_way thy (C, t))
       |> map_filter (fn (D, t', steps) => if t' aconv u then SOME (D, steps) else NONE)
     else []
   end;
 
 (*the same without the steps*)
 fun given_along_parent_edges rows thy fact u = map #1 (steps_along_parent_edges rows thy fact u);
+
+(*whether the concept fact C t gives D u along parent edges, by the entailments of the
+  definitions*)
+fun gives_along_parent_edges thy (C, t) (D, u) =
+  let val on_the_way = member (op aconv) (below_views thy u) in
+    on_the_way t andalso exists (fn (_, t', _) => t' aconv u) (walk_to thy D on_the_way (C, t))
+  end;
 
 (*the same as the search reads it, for the concept distance of a rule, for the distance kept at
   a premise (5.2 and 5.3 of the search plan) and for a premise that a fact in hand gives (5 of
@@ -1119,14 +1165,15 @@ fun define b S (parents: (string option * kind * term) list)
       |> fold (fn (b', th) => note_fact name b' [th]) (view_facts thy3 name)
       |> Context.theory_map (Simplifier.map_simpset (Simplifier.add_simps proved_by_simp))
       |> Concept.add_predicate name name
-      |> (fn thy' => thy' |> Data.map (fn {concepts, entailments, prefixes} =>
+      |> (fn thy' => thy' |> Data.map (fn {concepts, entailments, prefixes, given} =>
           {concepts =
              #2 (Name_Space.define (Context.Theory thy') true
                (b, map_concept Concept_Type.store concept) concepts),
            entailments =
              Symtab.update (name, Symtab.map (K (map_entailment Concept_Type.store)) table)
                entailments,
-           prefixes = prefixes})
+           prefixes = prefixes, given = given})
+          |> record_given name
           |> record_prefix name (concept_path name));
   in (concept, Declared.invoke (Context.Theory thy4) name thy4) end;
 

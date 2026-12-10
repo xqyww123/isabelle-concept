@@ -1238,15 +1238,8 @@ fun fresh_index maxidx =
 (*whether a concept gives another on one structure, itself included*)
 fun entails thy C D = C = D orelse is_some (Concept_Package.entailment thy C D);
 
-(*the concepts D such that a concept fact, given by its concept and its structure, gives D u along
-  parent edges, by the rows of the definitions; for the marks of a declaration.  What the search
-  reads is Concept_Package.given_in_search*)
-fun given_along_parent_edges thy =
-  Concept_Package.given_along_parent_edges (Concept_Package.ancestor_names thy) thy;
-
-(*whether the fact, given so, gives D w*)
-fun gives_along_parent_edges thy fact (D, w) =
-  member (op =) (given_along_parent_edges thy fact w) D;
+(*for the marks of a declaration; what the search reads is Concept_Package.given_in_search*)
+val gives_along_parent_edges = Concept_Package.gives_along_parent_edges;
 
 (*The concept distance of a rule of the concept N, where the table of entailments says distance
   (5.2 of the search plan): the layers from N to the concept C of the goal, or to a concept that
@@ -2743,7 +2736,7 @@ fun elim_first ctxt rule th =
   end;
 
 (*The concept facts of the context that a fact of the concept C may follow from along parent
-  edges and views (Concept_Package.concepts_given), newest first, each where its mask holds: a
+  edges and views (Concept_Package.gives_concept), newest first, each where its mask holds: a
   fact as it came in before its form.  stated: the stated facts (rows); else the facts given,
   less those whose key has a usable stated row; and in front of each fact whose list reaches C
   through items that an item rule marks (reaching), stated or given, those items on its form,
@@ -2796,7 +2789,7 @@ fun context_facts {stated} ctxt C =
   in
     Symtab.fold (fn (D, entries) =>
       let
-        val given = member (op =) (Concept_Package.concepts_given thy D) C;
+        val given = Concept_Package.gives_concept thy D C;
         val items = if stated then [] else reaching thy D C;
       in
         (given orelse not (null items)) ?

@@ -183,6 +183,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Items_Meet
     Units_Count
     E3_Check
+    Walk_Filter_Test
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "
