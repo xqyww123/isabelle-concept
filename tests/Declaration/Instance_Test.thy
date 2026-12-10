@@ -470,6 +470,55 @@ ML \<open>
   val _ = I.check (named "group.inv (G :: 'a group)") "No selector equation for \"group.inv G\"";
 \<close>
 
+text \<open>The trigger names an equation by a text that reads back to its term: where the system's
+  text would be read at another type, with free variables for schematic ones, or not at all, as
+  for a hidden constant\<close>
+
+definition hidden_group :: "int group" where "hidden_group = int.group"
+ML \<open>val hidden_group = \<^const_name>\<open>hidden_group\<close>\<close>
+hide_const hidden_group
+
+ML \<open>
+  val ctxt = \<^context>;
+  val hidden = Const (hidden_group, \<^typ>\<open>int group\<close>);
+  (*a proposition with K for the hidden constant*)
+  fun read s =
+    Syntax.read_prop ctxt s |> Term.subst_free [(Free ("K", \<^typ>\<open>int group\<close>), hidden)];
+  (*the propositions of the equations that the trigger offers for a goal, with their names*)
+  fun offered ctxt goal =
+    Sledgehammer_MePo.mepo_suggested_facts_with_origin ctxt
+      (Sledgehammer_Commands.default_params \<^theory> []) 20 NONE [] goal []
+    |> map_filter (fn (((name, _), th), origin) =>
+      if origin = Sledgehammer_MePo.From_Trigger then SOME (name, Thm.prop_of th) else NONE);
+  (*one of them is the equation expected, and its name reads back to it*)
+  fun expect ctxt goal eq =
+    let val prop = Logic.varify_global (read eq) in
+      (case find_first (fn (_, p) => p aconv prop) (offered ctxt goal) of
+        SOME (name, _) =>
+          \<^assert> (map Thm.prop_of (Sledgehammer_Util.thms_of_name ctxt name) = [prop])
+      | NONE => error ("Not offered: " ^ Syntax.string_of_term ctxt prop))
+    end;
+  (*G at int, which a text without types would read at any type*)
+  val sub_at_int =
+    read "\<forall>(G :: int group) H x y. monoid.mult (group.monoid (group.sub G H)) x y = x";
+  val eq_at_int =
+    "monoid.mult (group.monoid (group.sub (G :: int group) H)) = monoid.mult (group.monoid G)";
+  val _ = expect ctxt sub_at_int eq_at_int;
+  (*schematic variables printed without their question marks, which a text without them would
+    read as free variables*)
+  val _ = expect (Config.put show_question_marks false ctxt) sub_at_int eq_at_int;
+  (*G not fixed, so ?G in the term; the context binds ?G, so the text writes it apart*)
+  val _ =
+    expect (Proof_Context.bind_term (("G", 0), \<^term>\<open>int.group\<close>) ctxt)
+      (read "\<forall>H x y. monoid.mult (group.monoid (group.sub (G :: int group) H)) x y = x")
+      eq_at_int;
+  (*a hidden constant, which no text but the elaborated one reads*)
+  val _ =
+    expect ctxt
+      (read "\<forall>H x y. monoid.mult (group.monoid (group.sub (K :: int group) H)) x y = x")
+      "monoid.mult (group.monoid (group.sub (K :: int group) H)) = monoid.mult (group.monoid K)";
+\<close>
+
 subsection \<open>The complaints\<close>
 
 ML \<open>

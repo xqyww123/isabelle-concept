@@ -562,35 +562,16 @@ val _ =
 
 (** the attribute concept_fact **)
 
-(*a proposition is read and printed in the schematic mode, whatever the mode of the context: a
-  schematic variable that the context binds, such as ?thesis, is its binding, any other is the
-  proposition's own*)
-val schematic = Proof_Context.set_mode Proof_Context.mode_schematic;
-
-(*The proposition of a text: what a user writes, or what name_of prints at any of its levels.
-  Where no reader reads it, the error is that of the system reader*)
-fun read_prop ctxt text =
-  (case Roundtrip_Syntax.read_prop (schematic ctxt) text of
-    SOME prop => prop
-  | NONE => Syntax.read_prop (schematic ctxt) text);
+(*The proposition of a text: what a user writes, or what name_of prints at any of its levels*)
+val read_prop = Concept_Type.read_text Roundtrip_Syntax.read_prop Syntax.read_prop;
 
 (*The text by which a proof refers to the theorem of a proposition: the attribute on the
-  proposition, printed so that read_prop reads it back in this context.  A variable of the
-  proposition that the context binds would be read as its binding, so such variables get
-  indexes that neither the context binds nor the proposition has.  Where no text reads back,
-  the text is the dummy fact, and the proof with it fails*)
+  proposition, printed so that read_prop reads it back in this context.  Where no text reads
+  back, the text is the dummy fact, and the proof with it fails*)
 fun name_of ctxt prop =
-  let
-    val binds = Variable.binds_of ctxt;
-    val idx = Vartab.fold (Integer.max o #2 o #1) binds (Term.maxidx_of_term prop) + 1;
-    fun apart (t as Var ((x, i), T)) =
-          if Vartab.defined binds (x, i) then Var ((x, idx + i), T) else t
-      | apart t = t;
-  in
-    (case Roundtrip_Syntax.string_of_prop (schematic ctxt) (Term.map_aterms apart prop) of
-      SOME (_, text) => "[[concept_fact " ^ Symbol_Pos.quote_string_qq text ^ "]]"
-    | NONE => "[[]]")
-  end;
+  (case Concept_Type.text_of Roundtrip_Syntax.string_of_prop ctxt prop of
+    SOME text => "[[concept_fact " ^ Symbol_Pos.quote_string_qq text ^ "]]"
+  | NONE => "[[]]");
 
 (*conditions ==> P for the proposition P of the text.  P is proved in its HHF normal form, as
   the proof method proves a subgoal, and comes back as it was written.  P may have premises:

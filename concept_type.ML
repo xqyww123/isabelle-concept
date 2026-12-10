@@ -105,6 +105,10 @@ sig
   val equality: theory -> string -> thm option
   val plural: 'a list -> string -> string
   val commas_and: string list -> string
+  val text_of: (Proof.context -> term -> (Roundtrip_Syntax.level * string) option) ->
+    Proof.context -> term -> string option
+  val read_text: (Proof.context -> string -> term option) ->
+    (Proof.context -> string -> term) -> Proof.context -> string -> term
   datatype item =
     Field of binding * typ
   | View of
@@ -2545,6 +2549,32 @@ fun register c kind thy =
 val _ = Theory.setup (register concept_const Predicate);
 
 
+(** text that reads back **)
+
+(*the schematic mode, whatever the mode of the context: a schematic variable that the context
+  binds, such as ?thesis, is read as its binding, any other as the term's own*)
+val schematic_mode = Proof_Context.set_mode Proof_Context.mode_schematic;
+
+(*the text of t by a printer of Roundtrip_Syntax, which read_text reads back to t in this
+  context; but a variable of t that the context binds would be read as its binding, so such
+  variables get indexes that neither the context binds nor t has.  NONE: no text reads back*)
+fun text_of string_of ctxt t =
+  let
+    val binds = Variable.binds_of ctxt;
+    val idx = Vartab.fold (Integer.max o #2 o #1) binds (Term.maxidx_of_term t) + 1;
+    fun apart (u as Var ((x, i), T)) =
+          if Vartab.defined binds (x, i) then Var ((x, idx + i), T) else u
+      | apart u = u;
+  in Option.map #2 (string_of (schematic_mode ctxt) (Term.map_aterms apart t)) end;
+
+(*what a text of text_of, or one that a user writes, reads to: by the reader of Roundtrip_Syntax,
+  else by the system's, whose error is the one reported*)
+fun read_text roundtrip system ctxt text =
+  (case roundtrip (schematic_mode ctxt) text of
+    SOME t => t
+  | NONE => system (schematic_mode ctxt) text);
+
+
 (** selector equations by name **)
 
 (*the equation that the selector simprocs give on t, with its premises concept _; else that
@@ -2580,22 +2610,28 @@ fun applied ctxt f t =
   Syntax.check_term (Proof_Context.set_mode Proof_Context.mode_pattern ctxt)
     (Term.map_types Type_Infer.paramify_vars f $ t);
 
-(*on a fact C t the equation of the given selector on t; in [[...]] that of the given term*)
+(*on a fact C t the equation of the given selector on t; in [[...]] that of the given term, which
+  is read as read_text reads it, so that the trigger's names read back*)
 val _ =
   Theory.setup
     (Attrib.define_global \<^binding>\<open>concept_selector\<close>
       (fn src =>
         Attrib.attribute_syntax
-          (Args.term_pattern >> (fn f =>
+          (Scan.lift (Parse.input Parse.embedded) >> (fn source =>
             Thm.rule_attribute [] (fn context => fn th =>
               let
                 val ctxt = Context.proof_of context;
                 val thy = Proof_Context.theory_of ctxt;
+                val text = Syntax.implode_input source;
               in
-                if Thm.is_dummy th then named_equation ctxt f
+                if Thm.is_dummy th then
+                  named_equation ctxt
+                    (read_text Roundtrip_Syntax.read_term Syntax.read_term ctxt text)
                 else
                   (case fact_structure thy th of
-                    SOME t => named_equation ctxt (applied ctxt f t)
+                    SOME t =>
+                      named_equation ctxt
+                        (applied ctxt (Proof_Context.read_term_pattern ctxt text) t)
                   | NONE =>
                       error ("Not a concept fact: " ^
                         quote (Syntax.string_of_term ctxt (Thm.prop_of th)) ^
@@ -2733,19 +2769,17 @@ fun pairs ctxt news rels =
     map_filter (fn (c, w) => if new c andalso is_instance ctxt c then SOME w else NONE) inners
   end;
 
-(*a term as a candidate of MePo, when the name written for it denotes an equation*)
+(*a term as a candidate of MePo, when a text of it reads back and the name written with it
+  denotes an equation*)
 fun candidate ctxt t =
-  let
-    val name =
-      "[[concept_selector " ^
-        Symbol_Pos.quote_string_qq (ATP_Util.content_of_pretty (Syntax.pretty_term ctxt t)) ^ "]]";
-  in
-    (case try (Sledgehammer_Util.thms_of_name ctxt) name of
-      SOME [th] =>
-        SOME {name = K name, thm = Lazy.value th, prop = Thm.prop_of th,
-          stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.Simp)}
-    | _ => NONE)
-  end;
+  text_of Roundtrip_Syntax.string_of_term ctxt t |> Option.mapPartial (fn text =>
+    let val name = "[[concept_selector " ^ Symbol_Pos.quote_string_qq text ^ "]]" in
+      (case try (Sledgehammer_Util.thms_of_name ctxt) name of
+        SOME [th] =>
+          SOME {name = K name, thm = Lazy.value th, prop = Thm.prop_of th,
+            stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.Simp)}
+      | _ => NONE)
+    end);
 
 val _ =
   Theory.setup (Context.theory_map (Sledgehammer_MePo.add_trigger "concept_selector"
