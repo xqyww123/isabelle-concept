@@ -105,6 +105,25 @@ ML \<open>
       "The component \"one\" of \"z.group2\" has been defined as \"0\", but here you specified a different value \"1\"");
 \<close>
 
+text \<open>a value of the member that the selector Simpset changes only by beta-eta is shown as it
+  stands, not as \<open>Collect ((\<le>) 0)\<close>\<close>
+
+setup \<open>
+  F.member ("zn", "monoid") ([I.intT], \<^type_name>\<open>monoid\<close>)
+    [("carrier", "{x :: int. 0 \<le> x}"), ("mult", "(+)"), ("one", "0")] #> snd\<close>
+
+ML \<open>
+  val differs =
+    I.error_of (Concept_Type.define_instance (Proof_Context.init_global \<^theory>)
+      {family = SOME "zn", name = I.qb "zn" "monoid2", define = false,
+       concept = ([I.intT], \<^type_name>\<open>monoid\<close>), params = [],
+       where_ = Concept_Type.Clauses [(I.path "carrier", "UNIV")], premises = []}) \<^theory>;
+  val _ = writeln differs;
+  val _ =
+    \<^assert> (differs =
+      "The component \"carrier\" of \"zn.monoid2\" has been defined as \"{x. 0 \<le> x}\", but here you specified a different value \"UNIV\"");
+\<close>
+
 subsection \<open>Members with parameters\<close>
 
 text \<open>a parameter that is a structure is put under the views to the type that the member

@@ -3678,8 +3678,12 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val comparisons =
       given |> map (fn (j, v) => (j, (v, compare_values ctxt (the (stored_term j)) (#value v))));
     fun as_written ({value, ...}: given_value) = print value;
+    (*a value s as compared, t: as it stands where the selector Simpset changes it only by
+      beta-eta, so that the user sees it as given; else as rewritten*)
+    fun shown s t = print (if Envir.beta_eta_contract s aconv t then s else t);
     (*the value of a clause that differs: as written; as compared, u, where no clause wrote it*)
-    fun as_compared (v as {sub, ...}: given_value, u) = if null sub then as_written v else print u;
+    fun as_compared (v as {value, sub, ...}: given_value, u) =
+      if null sub then as_written v else shown value u;
     fun here ({path, ...}: given_value) = Position.here (#2 (List.last path));
     (*the path to the leaf through the clause, with the value as it is shown*)
     fun line (v as {path, sub, ...}: given_value) shown =
@@ -3709,8 +3713,8 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         val undecided = map_filter (fn (v, Undecided) => SOME v | _ => NONE) results;
       in
         (case (stored j, differing, undecided) of
-          (SOME (Inherited _), (v, (t, u)) :: _, _) =>
-            ("The component " ^ field ^ " has been defined as " ^ quote (print t) ^
+          (SOME (Inherited s), (v, (t, u)) :: _, _) =>
+            ("The component " ^ field ^ " has been defined as " ^ quote (shown s t) ^
               ", but here you specified a different value " ^ quote (as_compared (v, u))) ::
             comes_from j v
         | (SOME (Written v), (_, (t, _)) :: _, _) =>

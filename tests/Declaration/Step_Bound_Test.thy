@@ -115,6 +115,7 @@ ML \<open>
 
 text \<open>a field whose values all come from the clauses: the value stored, then those that differ
   from it, each with the mark of its clause\<close>
+consts eta_ord :: "int set \<Rightarrow> int order"
 ML \<open>
   val thy = \<^theory>;
   fun og n wh = B.def false (n, "og") B.og (wh @ B.group @ [B.norm]);
@@ -125,7 +126,10 @@ ML \<open>
       [("ord", "int.order"), ("carrier", "UNIV"), ("ord.carrier", "{0}"),
        ("group.carrier", "{1}")]) thy,
     (*the value stored is one that its clause wrote: shown as written*)
-    I.error_of (og "sbw3" [("carrier", "order.carrier sbz.order"), ("ord", "int.order")]) thy];
+    I.error_of (og "sbw3" [("carrier", "order.carrier sbz.order"), ("ord", "int.order")]) thy,
+    (*a value read from a node that the selector Simpset changes only by beta-eta: shown as it
+      stands, not with Collect ((\<le>) 0)*)
+    I.error_of (og "sbw4" [("carrier", "{x. True}"), ("ord", "eta_ord {x. 0 \<le> x}")]) thy];
   val _ = B.expect msgs
    ["The same component \"carrier\" of \"sbw1.og\" is given different values\n" ^
     "  carrier (line 1) = {x. True}\n" ^
@@ -139,6 +143,10 @@ ML \<open>
     "The same component \"carrier\" of \"sbw3.og\" is given different values\n" ^
     "  carrier (line 1) = order.carrier sbz.order\n" ^
     "  ord.carrier (line 2) = UNIV\n" ^
+    "The specifications must be identical in term",
+    "The same component \"carrier\" of \"sbw4.og\" is given different values\n" ^
+    "  carrier (line 1) = {x. True}\n" ^
+    "  ord.carrier (line 2) = order.carrier (eta_ord {x. 0 \<le> x})\n" ^
     "The specifications must be identical in term"];
 \<close>
 
