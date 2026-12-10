@@ -56,6 +56,7 @@ axiomatization isom :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
     and bad :: "nat \<Rightarrow> 'a grp"
     and lq :: "'a grp \<Rightarrow> bool"
     and gpr :: "nat set \<Rightarrow> (nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
+    and ku :: "'a grp \<Rightarrow> 'a grp"
   where iso_cg: "cgrp K \<Longrightarrow> isom K (fq G) \<Longrightarrow> cgrp (fq G)"
     and sb_p: "sb h g \<Longrightarrow> pv g \<Longrightarrow> grp (kp h)"
     and sb_le: "sb h g \<Longrightarrow> lev g g \<Longrightarrow> grp (kl h)"
@@ -92,6 +93,7 @@ axiomatization isom :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
     and vb3: "grp (kd3 h) \<Longrightarrow> grp (kv3 h)"
     and kd3_r: "grp (kc3 h) \<Longrightarrow> grp (kd3 h)"
     and kc3_r: "grp (kb3 h) \<Longrightarrow> grp (kc3 h)"
+    and ku_eq: "grp (kw x) \<Longrightarrow> ku x = x"
 
 declare iso_cg [concept_intro] and sb_p [concept_intro] and sb_le [concept_intro]
 declare gpr_grp [concept_intro] and sb_c [concept_intro] and fw_cg [concept_intro]
@@ -105,6 +107,7 @@ declare two_lq [concept_intro] and two_c [concept_intro]
 declare va2 [concept_intro] and vb2 [concept_intro] and kc2_r [concept_intro]
 declare pv_sb [concept_intro] and wa3 [concept_intro]
 declare vb3 [concept_intro] and kd3_r [concept_intro] and kc3_r [concept_intro]
+declare ku_eq [simp]
 
 text \<open>A procedure on lq (bad _) that rewrites by lq_loop, without end, and loses what that
   raises: where the steps of a run are bounded, the counter of the run reaches its bound and
@@ -215,6 +218,38 @@ fun without_indexes text =
       | plain (c :: cs) = c :: plain cs
       | plain [] = [];
   in implode (plain (Symbol.explode text)) end;
+
+(*the subgoals that the proof method concept_fact leaves on the goal s*)
+fun method_leaves label ctxt s =
+  guarded label (fn () =>
+    record label
+      (case
+        Seq.pull
+          (Concept_Fact.concept_fact_tac
+            {instantiate = true, conditions = true, max_distance = NONE, warn_goal_limit = true}
+            ctxt 1 (Goal.init (Thm.cterm_of ctxt (S.goal ctxt s))))
+       of
+        SOME (st, _) =>
+          "the method leaves [" ^
+            commas (map (without_indexes o S.show ctxt) (Thm.prems_of st)) ^ "]"
+      | NONE => "the method fails"));
+
+(*what simp makes of the goal s with the solver concept_fact, which Closing_Test switches off:
+  it proves s, leaves a subgoal, or changes nothing, where the method simp fails*)
+fun by_simp label ctxt s =
+  guarded label (fn () =>
+    let
+      val st0 = Goal.init (Thm.cterm_of ctxt (Syntax.read_prop ctxt s));
+      val ctxt' = Config.put Concept_Fact.solver_in_simp true ctxt;
+    in
+      record label
+        (case Seq.pull (asm_full_simp_tac ctxt' 1 st0) of
+          SOME (st, _) =>
+            if Thm.no_prems st then "simp proves it"
+            else if Thm.eq_thm_prop (st, st0) then "simp changes nothing"
+            else "simp leaves " ^ S.show ctxt (Thm.term_of (Thm.cprem_of st 1))
+        | NONE => "simp fails")
+    end);
 
 (*what a search traces of the runs on conditions that reached a bound*)
 fun traced_bounds label closing ctxt s =
@@ -440,7 +475,16 @@ fun run_all ctxt =
       solution taken and the charge of the run count a goal each.  Catches: a trying with runs
       for values taken as known (known_with_values: no run of the set; goals 4)*)
     counted "a condition known open before the run of a set" simp
-      (st ["sb ta tb"] ctxt) "grp (kv3 ta)"
+      (st ["sb ta tb"] ctxt) "grp (kv3 ta)";
+    (*a rule with one premise on a ground goal, used backwards (the fact entry plan, 3.5): ?g,
+      which sbv leaves, takes tb from the fact in hand, by the search, by the method, and by
+      the solver inside simp, where grp (kw ta) is the condition of ku_eq.  Without the fact
+      simp drops the step, and the method leaves the condition to the user*)
+    case_of "one premise, a ground goal: the search" simp (st ["sb ta tb"] ctxt) "grp (kw ta)";
+    method_leaves "one premise, a ground goal: the method" (st ["sb ta tb"] ctxt) "grp (kw ta)";
+    by_simp "one premise, a ground goal: inside simp" (st ["sb ta tb"] ctxt) "ku ta = ta";
+    by_simp "one premise, a ground goal: inside simp, no fact in hand" ctxt "ku ta = ta";
+    method_leaves "one premise, a ground goal: the method, no fact in hand" ctxt "grp (kw ta)"
   end;
 
 (*the checks: every case gave what is expected of it; a failed one fails the theory*)
@@ -561,7 +605,13 @@ fun check () =
         "found: grp (kv3 ta) by wa3 [cond pv ta]; conditions [pv ta]; goals 6"),
       ("the same goal at two entries, the trace",
         "the simplification of 2 conditions stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: sb ta ?g\n  simplifying: lq ?g")];
+          "steps.\n  simplifying: sb ta ?g\n  simplifying: lq ?g"),
+      ("one premise, a ground goal: the search",
+        "found: grp (kw ta) by sbv [cond sb ta tb = True]; conditions []"),
+      ("one premise, a ground goal: the method", "the method leaves []"),
+      ("one premise, a ground goal: inside simp", "simp proves it"),
+      ("one premise, a ground goal: inside simp, no fact in hand", "simp changes nothing"),
+      ("one premise, a ground goal: the method, no fact in hand", "the method leaves [sb ta ?g]")];
     fun shown label =
       (case AList.lookup (op =) (! results) label of
         SOME text => text
