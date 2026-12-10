@@ -168,4 +168,30 @@ val _ = none_of "a view given as a whole by an instance" \<^const_name>\<open>in
 end
 \<close>
 
+text \<open>A node equation is in force before the import at a view, which the command concept runs
+  once the declaration is done (13 of the type layer plan): a rule of nqc on its major parent's
+  part as a whole, copied at the view v of nqd, whose header gives that part as the instance znq,
+  has znq in place of that part\<close>
+
+concept 'a nqm = nqone :: 'a
+concept 'a nqc = "'a nqm" + nqflag :: bool
+definition tag_nq :: "'a nqm \<Rightarrow> bool" where "tag_nq x = True"
+lemma (in nqc) nq_rule [simp]: "tag_nq (nqc.nqm \<S>)"
+  by (simp add: tag_nq_def)
+concept_instance znq: nqm where nqone = "1 :: int" by -
+concept 'a nqd = nqzero :: 'a + v: "int nqc" where nqm = znq
+
+ML_val \<open>
+  val thy = \<^theory>;
+  val const = Sign.intern_const thy;
+  fun has c = Term.exists_Const (fn (c', _) => c' = c);
+  val part = const "nqc.nqm";
+  val _ = \<^assert> (Sign.declared_const thy part andalso has part (Thm.prop_of @{thm nqc.nq_rule}));
+  val made =
+    Concept_Import.rows_of thy (const "nqd") |> filter (is_some o #origin)
+    |> map (Thm.prop_of o #rule) |> filter (has \<^const_name>\<open>tag_nq\<close>);
+  val _ = \<^assert> (not (null made));
+  val _ = \<^assert> (forall (has (const "znq")) made andalso not (exists (has part) made));
+\<close>
+
 end
