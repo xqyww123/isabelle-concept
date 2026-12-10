@@ -699,7 +699,8 @@ text \<open>pw6 G and pv6 G are pa6 G.  The rule r6 leaves the variable H, which
   conditions, and the goal under way, cgrp (pw6 G), need not be.  It is a goal of the same
   form all the same: it is tried through its form only, its own rule lit6 is not tried, and
   nothing proves cgrp (pa6 G).  No plan is the decided behaviour (4.5 of the search plan).
-  Within distance 0 the step of r6 without a value is not taken up.\<close>
+  The step of r6 without a value leaves the condition rel6 ?H G, which its trying tries at its
+  Done: within distance 0 it is taken up all the same, and its premise is told.\<close>
 
 axiomatization pa6 :: "'a grp \<Rightarrow> 'a grp" and pw6 :: "'a grp \<Rightarrow> 'a grp" and pv6 :: "'a grp \<Rightarrow> 'a grp"
     and rel6 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
@@ -725,10 +726,15 @@ proof -
           ctxt' (S.goal ctxt' "cgrp (pw6 G)"));
     val _ = S.expect
      [("the premise at a value is not proved by its own rule", "no plan", within_0 ctxt),
-      (*the premise is tried through its form only; the trace tells of the goal alone*)
-      ("the trace tells of the goal alone",
-        "cgrp (pw6 G) ~> cgrp (pa6 G)",
-        S.forms ctxt within_0)];
+      (*the premise is tried through its form only; the trace tells of the goal, and of the
+        premise of the step without a value, whose variable is shown without its index*)
+      ("the trace tells of the goal and of the premise of the step without a value",
+        "cgrp (pw6 G) ~> cgrp (pa6 G); cgrp (pv6 ?H) ~> cgrp (pa6 ?H)",
+        let
+          fun go (#"?" :: c :: cs) = #"?" :: c :: go (drop_prefix Char.isDigit cs)
+            | go (c :: cs) = c :: go cs
+            | go [] = [];
+        in String.implode (go (String.explode (S.forms ctxt within_0))) end)];
   \<close>
   show ?thesis ..
 qed

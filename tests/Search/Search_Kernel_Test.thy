@@ -18,12 +18,14 @@ struct
 
   (*the search on a problem whose goals and conditions take no search of their own, from the
     top goal 0; within a minute, so that a search that does not end fails its case*)
-  fun search {key, steps, simplify, reading} limits top =
+  fun search {key, steps, simplify, reading}
+      {max_search_distance, max_leaps, max_solution_number, unconditional} top =
     Timeout.apply (Time.fromSeconds 60)
       (K.search
        {key = K key, steps = K steps, simplify = K simplify, as_written = I, reading = reading,
-        solved = K (K ()), judged = K (), trace = false}
-       limits) {goal = top, dist = 0, steps = 0};
+        solved = K (K ()), judged = K (), trace = false, unconditional = K unconditional}
+       {max_search_distance = max_search_distance, max_leaps = max_leaps,
+        max_solution_number = max_solution_number}) {goal = top, dist = 0, steps = 0};
 
   (*sets of conditions, as sorted lists*)
   fun part (s, t) = subset (op =) (s, t);
@@ -71,7 +73,7 @@ struct
                premises =
                 (if conditional = "-" then [] else [K.Condition (int conditional)]) @
                   map K.Subgoal premises',
-               leap = int leap})
+               leap = int leap, tried = NONE})
           end);
       val problem =
         {key = I, steps = fn goal => map #2 (filter (fn (head, _) => head = goal) steps),
@@ -180,7 +182,7 @@ ML \<open>
        steps = fn goal =>
         (Unsynchronized.change expanded (cons goal);
          steps |> map_filter (fn (head, rule, conds, leap, goals) =>
-          if head = goal then SOME {rule = rule, premises = premises conds goals, leap = leap}
+          if head = goal then SOME {rule = rule, premises = premises conds goals, leap = leap, tried = NONE}
           else NONE)),
        simplify = I, reading = V.reading (K false)}
       {max_search_distance = max_search_distance, max_leaps = 20, max_solution_number = 10,
@@ -349,8 +351,8 @@ ML \<open>
        {key = fn goal => goal mod 10,
         steps = fn goal =>
           if goal mod 10 = 0 then
-            [{rule = 0, premises = premises [] [(1, false), (11, false)], leap = 0}]
-          else [{rule = 1, premises = premises conds [], leap = 0}],
+            [{rule = 0, premises = premises [] [(1, false), (11, false)], leap = 0, tried = NONE}]
+          else [{rule = 1, premises = premises conds [], leap = 0, tried = NONE}],
         simplify = I, reading = V.reading (K false)}
        {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
         unconditional = false} 0
@@ -377,11 +379,11 @@ ML \<open>
         V.search
          {key = I,
           steps =
-            fn 0 => [{rule = 0, premises = premises [] [(1, false), (2, false)], leap = 0}]
+            fn 0 => [{rule = 0, premises = premises [] [(1, false), (2, false)], leap = 0, tried = NONE}]
              | 1 =>
-                [{rule = 1, premises = premises [101] [], leap = 1},
-                 {rule = 2, premises = premises [102] [], leap = 1}]
-             | _ => [{rule = 3, premises = premises [103] [], leap = 1}],
+                [{rule = 1, premises = premises [101] [], leap = 1, tried = NONE},
+                 {rule = 2, premises = premises [102] [], leap = 1, tried = NONE}]
+             | _ => [{rule = 3, premises = premises [103] [], leap = 1, tried = NONE}],
           simplify = fn c => (Unsynchronized.change calls (cons c); c),
           reading = V.reading (K false)}
          {max_search_distance = 100, max_leaps = 20, max_solution_number = max_solution_number, unconditional = false} 0;
@@ -398,7 +400,7 @@ ML \<open>
       steps = fn goal =>
         steps |> map_filter (fn (head, rule, conds, leap, goals) =>
           if head = goal then
-            SOME {rule = rule, premises = premises conds goals, leap = leap}
+            SOME {rule = rule, premises = premises conds goals, leap = leap, tried = NONE}
           else NONE),
       simplify = I, reading = V.reading (K false)}
      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
@@ -416,7 +418,7 @@ ML \<open>
   val result =
     V.search
      {key = I,
-      steps = fn 0 => [{rule = 0, premises = premises [10, 21, 31] [], leap = 0}]
+      steps = fn 0 => [{rule = 0, premises = premises [10, 21, 31] [], leap = 0, tried = NONE}]
         | _ => [],
       simplify = fn c => c mod 10, reading = V.reading (fn c => c = 0)}
      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
@@ -434,8 +436,8 @@ ML \<open>
     (case
       V.search
        {key = I,
-        steps = fn 0 => [{rule = 0, premises = top, leap = 0}]
-          | _ => [{rule = 1, premises = [K.Condition 5], leap = 0}],
+        steps = fn 0 => [{rule = 0, premises = top, leap = 0, tried = NONE}]
+          | _ => [{rule = 1, premises = [K.Condition 5], leap = 0, tried = NONE}],
         simplify = I, reading = V.reading (K false)}
        {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
         unconditional = false} 0
@@ -529,7 +531,7 @@ ML \<open>
             steps |> map_filter (fn (head, rule, conds, leap, goals) =>
               if head = goal mod 10 then
                 SOME {rule = rule, premises = premises conds (map (rpair false) goals),
-                  leap = leap}
+                  leap = leap, tried = NONE}
               else NONE),
           simplify = I, reading = reading}
          {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
@@ -635,12 +637,11 @@ ML \<open>
      steps = fn _ => fn goal =>
        steps |> map_filter (fn (head, rule, conds, leap, goals) =>
          if head = goal then
-           SOME {rule = rule, premises = premises conds goals, leap = leap}
+           SOME {rule = rule, premises = premises conds goals, leap = leap, tried = NONE}
          else NONE),
      solved = K (K ()), simplify = simplify, as_written = fn c: int => ~ c,
-     reading = V.reading (K false), judged = K (), trace = false};
-  fun limits n =
-    {max_search_distance = 100, max_leaps = 20, max_solution_number = n, unconditional = false};
+     reading = V.reading (K false), judged = K (), trace = false, unconditional = K false};
+  fun limits n = {max_search_distance = 100, max_leaps = 20, max_solution_number = n};
   val top = {goal = 0, dist = 0, steps = 0};
   fun result (K.Found {distance, conditions, count, cut_short, ...}) =
         SOME (distance, conditions, count, cut_short)
@@ -821,7 +822,7 @@ ML \<open>
   (*the distance and the steps of the goal that is told, and the goals under way on its
     branch.  The goal 4 is told when 1 and 3 are solved and 0 and 2 are under way*)
   val seen = Unsynchronized.ref ([]: string list);
-  fun looking ({dist, steps, under_way}: int K.situation) goal =
+  fun looking ({dist, steps, under_way, ...}: int K.situation) goal =
     (if goal = 4 then
       Unsynchronized.change seen (cons
         ("at " ^ string_of_int dist ^ " after " ^ string_of_int steps ^ "; under way " ^
@@ -840,13 +841,15 @@ ML \<open>
   val asked_steps = Unsynchronized.ref ([]: (int * int * int * (int * (int * int)) list) list);
   val _ =
     let
-      val {key, steps = steps_of, solved, simplify, as_written, reading, judged, trace} =
+      val {key, steps = steps_of, solved, simplify, as_written, reading, judged, trace,
+        unconditional} =
         problem (K I) (K gain) steps_of_five;
     in
       K.search
        {key = key, solved = solved, simplify = simplify,
         as_written = as_written, reading = reading, judged = judged, trace = trace,
-        steps = fn situation as {dist, steps, under_way} => fn goal =>
+        unconditional = unconditional,
+        steps = fn situation as {dist, steps, under_way, ...} => fn goal =>
           (Unsynchronized.change asked_steps (cons (goal, dist, steps, under_way));
            steps_of situation goal)}
        (limits 10) top
@@ -868,12 +871,13 @@ ML \<open>
   fun announced steps =
     let
       val solved = Unsynchronized.ref ([]: (int * (unit -> (int, int, int) K.solution list)) list);
-      val {key, steps = steps_of, simplify, as_written, reading, judged, trace, ...} =
-        problem (K I) (K gain) steps;
+      val {key, steps = steps_of, simplify, as_written, reading, judged, trace, unconditional,
+        ...} = problem (K I) (K gain) steps;
       val _ =
         K.search
          {key = key, steps = steps_of, simplify = simplify,
           as_written = as_written, reading = reading, judged = judged, trace = trace,
+          unconditional = unconditional,
           solved = fn goal => fn solutions => Unsynchronized.change solved (cons (goal, solutions))}
          (limits 10) top;
     in rev (! solved) |> map (fn (goal, solutions) => (goal, show_solutions (solutions ()))) end;
@@ -897,8 +901,7 @@ ML \<open>
         (fn {dist, steps, under_way, ...} => fn c =>
           (Unsynchronized.change seen (cons (c, dist, steps, length under_way)); c))
         [(0, 0, [5], 2, [(1, false)]), (1, 1, [6], 1, [(2, true)]), (2, 2, [7], 0, [])])
-      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
-       unconditional = false} top;
+      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10} top;
   val _ = @{assert} (sort (prod_ord int_ord (K EQUAL) o apply2 (fn (c, d, s, u) => (c, (d, s, u)))) (! seen) =
     [(5, 0, 0, 0), (6, 2, 1, 0), (7, 2, 2, 0)]);
 
@@ -918,8 +921,7 @@ ML \<open>
             (fn {dist, steps, ...} => fn goal =>
               (Unsynchronized.change told (insert (op =) (goal, dist, steps)); goal))
             (K gain) chain)
-          {max_search_distance = bound, max_leaps = 20, max_solution_number = 10,
-           unconditional = false}
+          {max_search_distance = bound, max_leaps = 20, max_solution_number = 10}
           {goal = 0, dist = dist, steps = steps};
     in (is_some (result found), rev (! told)) end;
   val _ = @{assert} (from 0 0 2 = (true, [(0, 0, 0), (1, 0, 1), (2, 0, 2)]));
@@ -939,12 +941,12 @@ local
     let val solved = Unsynchronized.ref ([]: int list) in
       (K.search
         {key = K I,
-         steps = K (fn 0 => [{rule = (), premises = [K.Condition 0], leap = 1}]
+         steps = K (fn 0 => [{rule = (), premises = [K.Condition 0], leap = 1, tried = NONE}]
            | _ => []),
          simplify = K I, as_written = I, reading = V.reading (fn c => c = 0),
-         solved = fn goal => fn _ => Unsynchronized.change solved (cons goal), judged = K (), trace = false}
-        {max_search_distance = 10, max_leaps = 10, max_solution_number = 10,
-         unconditional = unconditional}
+         solved = fn goal => fn _ => Unsynchronized.change solved (cons goal), judged = K (),
+         trace = false, unconditional = K unconditional}
+        {max_search_distance = 10, max_leaps = 10, max_solution_number = 10}
         {goal = 0, dist = 0, steps = 0},
        ! solved)
     end;

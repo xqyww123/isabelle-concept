@@ -45,6 +45,13 @@ axiomatization isom :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
     and kb2 :: "'a grp \<Rightarrow> 'a grp"
     and kz :: "'a grp \<Rightarrow> 'a grp"
     and k3 :: "'a grp \<Rightarrow> 'a grp"
+    and k4 :: "'a grp \<Rightarrow> 'a grp"
+    and kv2 :: "'a grp \<Rightarrow> 'a grp"
+    and kc2 :: "'a grp \<Rightarrow> 'a grp"
+    and kb3 :: "'a grp \<Rightarrow> 'a grp"
+    and kc3 :: "'a grp \<Rightarrow> 'a grp"
+    and kd3 :: "'a grp \<Rightarrow> 'a grp"
+    and kv3 :: "'a grp \<Rightarrow> 'a grp"
     and fw :: "nat \<Rightarrow> 'a grp"
     and bad :: "nat \<Rightarrow> 'a grp"
     and lq :: "'a grp \<Rightarrow> bool"
@@ -76,6 +83,15 @@ axiomatization isom :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
     and self2: "sq h r \<Longrightarrow> sb h g \<Longrightarrow> grp g \<Longrightarrow> grp (ks2 h)"
     and sb_lq2: "sb h g \<Longrightarrow> lq g \<Longrightarrow> grp (kb2 h)"
     and two_lq: "sb h g \<Longrightarrow> sq h r \<Longrightarrow> lq r \<Longrightarrow> grp (k3 h)"
+    and two_c: "sb h g \<Longrightarrow> cgrp g \<Longrightarrow> sq h r \<Longrightarrow> pv h \<Longrightarrow> grp (k4 h)"
+    and va2: "sq h r \<Longrightarrow> grp (kb2 r) \<Longrightarrow> grp (kv2 h)"
+    and vb2: "grp (kc2 h) \<Longrightarrow> grp (kv2 h)"
+    and kc2_r: "grp (kb2 h) \<Longrightarrow> grp (kc2 h)"
+    and pv_sb: "pv h \<Longrightarrow> sb h g \<Longrightarrow> grp (kb3 h)"
+    and wa3: "pv h \<Longrightarrow> grp (kv3 h)"
+    and vb3: "grp (kd3 h) \<Longrightarrow> grp (kv3 h)"
+    and kd3_r: "grp (kc3 h) \<Longrightarrow> grp (kd3 h)"
+    and kc3_r: "grp (kb3 h) \<Longrightarrow> grp (kc3 h)"
 
 declare iso_cg [concept_intro] and sb_p [concept_intro] and sb_le [concept_intro]
 declare gpr_grp [concept_intro] and sb_c [concept_intro] and fw_cg [concept_intro]
@@ -85,7 +101,10 @@ declare sb_lq [concept_intro] and sb_g [concept_intro] and pc [concept_intro]
 declare pc2 [concept_intro] and both_r [concept_intro]
 declare chain_r [concept_intro] and join_r [concept_intro] and fin_set [concept_intro]
 declare self_r [concept_intro] and self2 [concept_intro] and sb_lq2 [concept_intro]
-declare two_lq [concept_intro]
+declare two_lq [concept_intro] and two_c [concept_intro]
+declare va2 [concept_intro] and vb2 [concept_intro] and kc2_r [concept_intro]
+declare pv_sb [concept_intro] and wa3 [concept_intro]
+declare vb3 [concept_intro] and kd3_r [concept_intro] and kc3_r [concept_intro]
 
 text \<open>A procedure on lq (bad _) that rewrites by lq_loop, without end, and loses what that
   raises: where the steps of a run are bounded, the counter of the run reaches its bound and
@@ -284,6 +303,13 @@ fun run_all ctxt =
     (*two sets: ?g has the value tb, ?r has none*)
     case_of "two sets, one without a value" simp (st ["sb ta tb"] ctxt) "grp (k2 ta)";
     case_of "two sets, both with values" simp (st ["sb ta tb", "sq ta tc"] ctxt) "grp (k2 ta)";
+    (*two sets: ?g, with the concept premise cgrp ?g, runs at the match and has the values tb
+      and tc, so two steps; ?r, without one, runs in their tryings, once for the rule.  pv ta
+      stays open, so the first solution leaves it and the step at the other value reaches its
+      Done too; the run is charged one goal.  Catches: a run for each step's trying (goals
+      12)*)
+    counted "two sets, two steps at the values, one run in the tryings" simp
+      (st ["sb ta tb", "sb ta tc", "cgrp tb", "cgrp tc", "sq ta td"] ctxt) "grp (k4 ta)";
     (*tc is taken; the next candidate bad 0 makes the simplifier reach the bound of the run:
       what was taken stays*)
     case_of "a bound after a solution" simp
@@ -304,9 +330,9 @@ fun run_all ctxt =
     counted "five candidates" simp five "cgrp (fq G)";
     counted "five candidates, the option off" simp (off five) "cgrp (fq G)";
     counted "five candidates, the goals of the call just suffice" simp
-      (Config.put Concept_Search.goal_limit 16 five) "cgrp (fq G)";
+      (Config.put Concept_Search.goal_limit 17 five) "cgrp (fq G)";
     counted "five candidates, one goal too few" simp
-      (Config.put Concept_Search.goal_limit 15 five) "cgrp (fq G)";
+      (Config.put Concept_Search.goal_limit 16 five) "cgrp (fq G)";
     counted "more solutions than a run may take: the one needed comes first" simp (low five')
       "cgrp (fq G)";
     counted "more solutions than a run may take: the one needed comes last" simp (low five)
@@ -329,12 +355,13 @@ fun run_all ctxt =
       (st ["isom (wc H0) (fq H0)", "pv H0"] ctxt) "grp (kz H0)";
     (*one value by two facts, a premise in force and a fact of the lookup table: the two give
       one state, which the run takes once.  The top goal, one solution, one step with values,
-      cgrp K1*)
+      cgrp ?K of the step without values (its condition is tried at its Done), cgrp K1*)
     counted "one value by two facts" simp
       (C.assuming (st ["isom K1 (fq G)", "cgrp K1"] ctxt) ["isom K1 (fq G)"]) "cgrp (fq G)";
     (*a premise that the simplifier has assumed is a premise of the subgoal of a condition and a
       premise of the simplifier: it gives its value once, as a premise put at the entrance of a
-      search does.  The top goal, one solution, one step with values, cgrp H*)
+      search does.  The top goal, one solution, one step with values, cgrp ?K of the step
+      without values, cgrp H*)
     counted "a premise in force, counted" simp
       (C.assuming (st ["cgrp H"] ctxt) ["isom H (fq G)"]) "cgrp (fq G)";
     guarded "a premise that the simplifier has assumed" (fn () =>
@@ -376,8 +403,9 @@ fun run_all ctxt =
     counted "a value at which a premise is the goal itself" simp (st ["sb ta (ks ta)"] ctxt)
       "grp (ks ta)";
     (*two sets, ?r first: every solution of the set of ?g is dropped, so the rule has no step
-      with values, although ?r has a value.  The top goal, two solutions pulled, grp ?g of the
-      step without values*)
+      with values.  The set of ?r has no concept premise: its run is in the trying of the step,
+      which never runs, the step without values not reaching its Done.  The top goal, the one
+      solution pulled, grp ?g of the step without values*)
     counted "two sets, every solution of one dropped" simp
       (st ["sq ta tc", "sb ta (ks2 ta)"] ctxt) "grp (ks2 ta)";
     (*the run for ?g of sb_lq2 takes its two conditions together and reaches the bound of its
@@ -391,7 +419,28 @@ fun run_all ctxt =
       is made; the run of ?r reaches the bound of its steps at bad 0, and only the step with
       values can say so*)
     traced_bounds "two sets, one that reached its bound, the trace" simp
-      (st ["sb ta tb", "sq ta (bad 0)"] looping) "grp (k3 ta)"
+      (st ["sb ta tb", "sq ta (bad 0)"] looping) "grp (k3 ta)";
+    (*grp (kb2 ta) at two entries: by vb2 and kc2_r, a goal that may leave conditions, and by
+      va2 at the value ta, one that must be solved without conditions.  The rules are taken in
+      the order of their theorems, so vb2's branch comes first and both entries are matched
+      before any trying runs.  va2's branch, with one step fewer, reaches a Done first: it
+      records the second entry provisional, and the top goal's check runs its sb_lq2 trying,
+      which reaches the bound and leaves its conditions open: the entry is taken back and the
+      step dropped.  The first entry's sb_lq2 trying runs later, at its Done, and reaches the
+      bound too, which the trace shows of sb ta ?g; the step of va2 without values is the
+      other solution of the top goal*)
+    case_of "the same goal at two entries, the result" simp
+      (st ["sb ta (bad 0)", "sq ta ta"] looping) "grp (kv2 ta)";
+    traced_bounds "the same goal at two entries, the trace" simp
+      (st ["sb ta (bad 0)", "sq ta ta"] looping) "grp (kv2 ta)";
+    (*a condition known open before the run of a set: wa3's step of the top goal has no goal,
+      so its trying runs at once, at the top goal's Done, and leaves pv ta open in the memo.
+      pv_sb is matched later, below vb3, kd3_r and kc3_r: its first condition pv ta is known
+      open there, but its trying still runs the set of ?g, which takes the value tb: the
+      solution taken and the charge of the run count a goal each.  Catches: a trying with runs
+      for values taken as known (known_with_values: no run of the set; goals 4)*)
+    counted "a condition known open before the run of a set" simp
+      (st ["sb ta tb"] ctxt) "grp (kv3 ta)"
   end;
 
 (*the checks: every case gave what is expected of it; a failed one fails the theory*)
@@ -444,6 +493,9 @@ fun check () =
         "found: grp (k2 ta) by two [cond sb ta tb = True, cond sq ta ?r]; conditions [sq ta ?r]"),
       ("two sets, both with values",
         "found: grp (k2 ta) by two [cond sb ta tb = True, cond sq ta tc = True]; conditions []"),
+      ("two sets, two steps at the values, one run in the tryings",
+        "found: grp (k4 ta) by two_c [cond sb ta tc = True, (cgrp tc by {cgrp tc}), " ^
+          "cond sq ta td = True, cond pv ta]; conditions [pv ta]; goals 10"),
       ("a bound after a solution",
         "found: grp (kb ta) by sb_lq [cond sb ta tc = True, cond lq tc = True, (cgrp tc by {cgrp tc})]; " ^
           "conditions []"),
@@ -453,15 +505,16 @@ fun check () =
           "conditions []"),
       ("the premises of the subgoal", "the method leaves 0"),
       ("the lookup table after the premises of the subgoal", "the method leaves 0"),
-      (*the top goal; five solutions taken; five steps with values; cgrp K5 to cgrp K1 told*)
-      ("five candidates", by_k1 ^ "; goals 16"),
+      (*the top goal; five solutions taken; five steps with values; cgrp ?K of the step
+        without values, whose condition is tried at its Done; cgrp K5 to cgrp K1 told*)
+      ("five candidates", by_k1 ^ "; goals 17"),
       (*the top goal, and cgrp ?K*)
       ("five candidates, the option off", "no plan; goals 2"),
-      ("five candidates, the goals of the call just suffice", by_k1 ^ "; goals 16"),
-      ("five candidates, one goal too few", "stopped; goals 16"),
-      (*the top goal; two solutions taken and the third refused; two steps with values; cgrp K1
-        and cgrp K5 told*)
-      ("more solutions than a run may take: the one needed comes first", by_k1 ^ "; goals 8"),
+      ("five candidates, the goals of the call just suffice", by_k1 ^ "; goals 17"),
+      ("five candidates, one goal too few", "stopped; goals 17"),
+      (*the top goal; two solutions taken and the third refused; two steps with values; cgrp ?K
+        of the step without values; cgrp K1 and cgrp K5 told*)
+      ("more solutions than a run may take: the one needed comes first", by_k1 ^ "; goals 9"),
       (*as before, with cgrp K5 and cgrp K4, and then cgrp ?K of the step without values*)
       ("more solutions than a run may take: the one needed comes last", "no plan; goals 9"),
       ("a concept premise at a value solved only with a condition", "no plan"),
@@ -473,13 +526,13 @@ fun check () =
         "found: grp (kz H0) by both_r [(cgrp (wc H0) by pc [cond pv H0 = True]), " ^
           "cond isom (wc H0) (fq H0) = True, (cgrp (wc H0) by pc [cond pv H0 = True])]; " ^
           "conditions []; keys 2"),
-      ("one value by two facts", by_k1 ^ "; goals 4"),
-      ("a premise in force, counted", closed_iso ^ "; goals 4"),
-      ("a premise that the simplifier has assumed", closed_iso ^ "; goals 4"),
+      ("one value by two facts", by_k1 ^ "; goals 5"),
+      ("a premise in force, counted", closed_iso ^ "; goals 5"),
+      ("a premise that the simplifier has assumed", closed_iso ^ "; goals 5"),
       ("a set of two variables",
         "found: grp (kq ta) by chain_r [cond sb ta tb = True, cond sq tb tc = True]; " ^
           "conditions []"),
-      ("a conjunction that the simplifier has assumed", closed_iso ^ "; goals 4"),
+      ("a conjunction that the simplifier has assumed", closed_iso ^ "; goals 5"),
       ("a conjunct of an assumed premise and a type variable",
         "found: grp (kf G) by fin_set [cond finite I = True]; conditions []"),
       ("two sets joined by a later premise",
@@ -490,7 +543,7 @@ fun check () =
       ("a refusal that a procedure loses", "no plan"),
       ("a refusal that a procedure loses, counted", "no plan; goals 3"),
       ("a value at which a premise is the goal itself", "no plan; goals 3"),
-      ("two sets, every solution of one dropped", "no plan; goals 4"),
+      ("two sets, every solution of one dropped", "no plan; goals 3"),
       ("a run that reached its bound, the result",
         "found: grp (kb2 ta) by sb_lq2 [cond sb ta ?g, cond lq ?g]; conditions [sb ta ?g, lq ?g]"),
       ("a run that reached its bound, the trace",
@@ -498,7 +551,17 @@ fun check () =
           "steps.\n  simplifying: sb ta ?g\n  simplifying: lq ?g"),
       ("two sets, one that reached its bound, the trace",
         "the simplification of 2 conditions stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: sq ta ?r\n  simplifying: lq ?r")];
+          "steps.\n  simplifying: sq ta ?r\n  simplifying: lq ?r"),
+      ("the same goal at two entries, the result",
+        "found: grp (kv2 ta) by vb2 [(grp (kc2 ta) by kc2_r [(grp (kb2 ta) by sb_lq2 " ^
+          "[cond sb ta ?g, cond lq ?g])])] | va2 [cond sq ta ?r, (grp (kb2 ?r) by sb_lq2 " ^
+          "[cond sb ?r ?g, cond lq ?g])]; conditions [sb ta ?g \<and> lq ?g \<or> " ^
+          "sq ta ?r \<and> sb ?r ?g \<and> lq ?g]"),
+      ("a condition known open before the run of a set",
+        "found: grp (kv3 ta) by wa3 [cond pv ta]; conditions [pv ta]; goals 6"),
+      ("the same goal at two entries, the trace",
+        "the simplification of 2 conditions stopped: it reached its bound of 400 simplifier " ^
+          "steps.\n  simplifying: sb ta ?g\n  simplifying: lq ?g")];
     fun shown label =
       (case AList.lookup (op =) (! results) label of
         SOME text => text

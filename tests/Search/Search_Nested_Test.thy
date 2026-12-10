@@ -791,29 +791,33 @@ proof -
       (*core G stands twice in the goal, and the selector Simpset asks for cgrp (center G)
         twice where the goal is given its form.  sub_grp on each of the two goals as they are
         written; each has a second solution that ties, by the goal of its form, and the
-        conditions are the same.  The selector Simpset asks again for the form of the premise, once, and for
-        the two conditions as they are read, once and twice: six calls, of which the first
-        proves the fact and the others take it from the cache.
+        conditions are the same.  The selector Simpset asks for the form of the premise and for
+        the two conditions as they are read; seven calls, of which the first proves the fact and
+        the others take it from the cache.  With fifteen goals the solution of the top goal by
+        the goal of its form stays in what the search gives.
         That a search inside takes what an earlier one proved shows on tcore below*)
       ("sub_grp on two goals",
         "grp (sub (sub G (core G)) (core G)) by sub_grp " ^
           "[(grp (sub G (core G)) by " ^ written "core G" ^ "), " ^
           "cond core G \<subseteq> mon.carrier (grp.mon (sub G (core G))) = " ^
-          carrier ^ " \<subseteq> mon.carrier (grp.mon (sub G (" ^ carrier ^ ")))] |- " ^
+          carrier ^ " \<subseteq> mon.carrier (grp.mon (sub G (" ^ carrier ^ ")))] | form " ^
+          "[(grp (sub (sub G (" ^ carrier ^ ")) (" ^ carrier ^ ")) by sub_grp " ^
+          "[(grp (sub G (" ^ carrier ^ ")) by sub_grp [cond " ^ trivial ^ "]), " ^
+          "cond " ^ carrier ^ " \<subseteq> mon.carrier (grp.mon (sub G (" ^ carrier ^ ")))])] |- " ^
           "\<lbrakk>" ^ trivial ^ "; " ^
           carrier ^ " \<subseteq> mon.carrier (grp.mon (sub G (" ^ carrier ^ ")))\<rbrakk> \<Longrightarrow> " ^
-          "grp (sub (sub G (core G)) (core G)); calls 6",
-        proving 11 "grp (sub (sub G (core G)) (core G))"),
+          "grp (sub (sub G (core G)) (core G)); calls 7",
+        proving 15 "grp (sub (sub G (core G)) (core G))"),
       ("with one goal less the second condition stays as written",
         "grp (sub (sub G (core G)) (core G)) by sub_grp " ^
           "[(grp (sub G (core G)) by " ^ written "core G" ^ "), " ^
           "cond core G \<subseteq> mon.carrier (grp.mon (sub G (core G)))] |- " ^
           "\<lbrakk>" ^ trivial ^ "; core G \<subseteq> mon.carrier (grp.mon (sub G (core G)))\<rbrakk> \<Longrightarrow> " ^
-          "grp (sub (sub G (core G)) (core G)); calls 6",
-        proving 10 "grp (sub (sub G (core G)) (core G))"),
+          "grp (sub (sub G (core G)) (core G)); calls 7",
+        proving 14 "grp (sub (sub G (core G)) (core G))"),
       ("stopped before the first solution",
-        "stopped; calls 3",
-        proving 7 "grp (sub (sub G (core G)) (core G))"),
+        "stopped; calls 4",
+        proving 11 "grp (sub (sub G (core G)) (core G))"),
       (*A goal that the call has proved is not taken where it is under way around.  This
         search has cgrp (sb G) under way, by sb_d and sb_f, when the search inside for
         cgrp (sq1 G), started on the branch of st_a, proves it by sb_f.  The search inside for
@@ -845,38 +849,45 @@ proof -
           "(grp (uf G 1) by uf_grp), (grp (uf G 2) by uf_grp)])]; conditions []; calls 1",
         search 17 "cgrp (ut G 1)"),
       (*lt_box; to simplify its premise the procedure probingx searches for cgrp (lx G) with
-        conditions.  The branch of lx_t meets the top goal of this search and is left aside;
-        lx_cyclic gives a solution with a condition, simplified with center_comm inside.
-        A solution with conditions is not given where a goal was left aside: that search gives
-        up, and the branch of lt_box waits for the top goal, which has no other rule*)
-      ("a search inside with conditions gives up where it has left a goal aside",
-        "no plan; calls 1", search 1000 "cgrp (lt G)"),
-      ("the same with its eight goals", "no plan; calls 1",
+        conditions.  The branch of lx_t meets the top goal of this search and is left aside,
+        its mark registered on that branch; lx_cyclic gives a first solution with a condition,
+        simplified with center_comm inside.  A search with a first solution confirms none of
+        the marks registered on its branches: it does not give up, and lt_box solves the goal
+        through box_grp*)
+      ("a search inside with conditions and a first solution does not give up",
+        "found: cgrp (lt G) by lt_box [(grp (box G (xcore G)) by box_grp)]; conditions []; " ^
+          "calls 1",
+        search 1000 "cgrp (lt G)"),
+      ("the same with its eight goals",
+        "found: cgrp (lt G) by lt_box [(grp (box G (xcore G)) by box_grp)]; conditions []; " ^
+          "calls 1",
         search 8 "cgrp (lt G)"),
-      (*with one goal less the search inside is stopped after lx_cyclic has given its
-        first solution and the branch of lx_t was left aside: the stop comes first, and the
-        call is stopped*)
+      (*with one goal less the search inside is stopped, and the call is stopped*)
       ("a search inside that is stopped does not give up", "stopped; calls 1",
         search 7 "cgrp (lt G)"),
-      ("a search inside that is stopped at its start stops the call", "stopped; calls 1",
-        search 4 "cgrp (lt G)"),
+      (*with one goal less again the call is stopped before the procedure runs*)
+      ("stopped before the search inside", "stopped; calls 0", search 6 "cgrp (lt G)"),
       (*lu_box; the procedure probingu searches for cgrp (lv G) with conditions.  The branch of
         lv_t meets the top goal and is left aside; the branch of lv_c goes on to cgrp (vq2 G).
         With five goals the search is stopped without a solution, and the stop comes first*)
       ("a search inside that is stopped after it left a goal aside does not give up",
         "stopped; calls 1", search 5 "cgrp (lu G)"),
-      ("with one more it gives up", "no plan; calls 1", search 6 "cgrp (lu G)"),
+      (*with one more that search ends with its first solution and does not give up: lu_box
+        solves the goal*)
+      ("with one more it ends with its solution",
+        "found: cgrp (lu G) by lu_box [(grp (box G (ucore G)) by box_grp)]; conditions []; " ^
+          "calls 1",
+        search 6 "cgrp (lu G)"),
       (*lt4_t brings the top goal to cgrp (lt G); to simplify the premise of lt_box on it the
         procedure probingx searches, as above; lt4_c leaves a condition.  With nine goals the
-        search of probingx ends and gives up for the goal that it left aside, the branch of
-        lt4_t waits, and lt4_c solves the top goal.  With eight that search has run out when it
-        ends: the stop comes before the
-        give-up, and the call is stopped instead of going on to lt4_c*)
-      ("a search inside that has run out stops the call where it would give up",
+        search of probingx ends with its first solution and does not give up: lt4_t solves the
+        top goal through lt_box, without a condition.  With eight that search has run out when
+        it ends, and the call is stopped*)
+      ("a search inside that has run out stops the call",
         "stopped; calls 1", search 8 "cgrp (lt4 G)"),
-      ("with one goal more it gives up, and another rule solves the goal",
-        "found: cgrp (lt4 G) by lt4_c [cond cyclic (mon.carrier (grp.mon G))]; " ^
-          "conditions [cyclic (mon.carrier (grp.mon G))]; calls 1",
+      ("with one goal more the search inside ends with its solution",
+        "found: cgrp (lt4 G) by lt4_t [(cgrp (lt G) by lt_box [(grp (box G (xcore G)) by " ^
+          "box_grp)])]; conditions []; calls 1",
         search 9 "cgrp (lt4 G)"),
       (*the search inside for mon (pam.mon (grp.mon G) (core G')) uses the entry that pam_grp
         has left under the key of pam.mon, whose premise grp G is discharged at the match, and
@@ -981,30 +992,24 @@ proof -
       ("stopped one goal before the first solution",
         "stopped; calls 2",
         search 10 "cgrp (vz G)"),
-      (*Four searches.  For the premise of wt_h the search inside, L, wants cgrp (ws G), by ws_p
-        and wp_g; for the premise of wp_g the procedure probingz searches for cgrp (wx G) with
-        conditions.  The branch of wx_t meets cgrp (wt G), under way in this search, and is
-        left aside; wx_c gives a solution, and to simplify its condition the search
-        inside wants cgrp (wy G): wy_p meets cgrp (wp G), under way in L, and that search gives
-        up.  The give-up goes through the search for cgrp (wx G), which adds its own mark, of
-        cgrp (wt G).  L waits for cgrp (wp G), which has no other rule, and ends: it gives up
-        with the mark of cgrp (wt G), and the branch of wt_h waits.  The rest is as above: L,
-        told again, has its search for cgrp (wx G) prove cgrp (wt G) itself; on the branch of
-        wt_h a search for cgrp (ws G) starts and gives up on L, and wt_q and vq_g solve the
-        goal: four calls.  The goals that the first of the two searches of probingz told stay
-        counted although it gave up.  As above, the branch of wt_h is dropped once its premise
-        has been told again; the goal of the form of that premise is not told: the call
-        tells 20*)
-      ("a give-up that goes through a search takes the marks of that search with it",
+      (*For the premise of wt_h the search inside, L, wants cgrp (ws G), by ws_p and wp_g; for
+        the premise of wp_g the procedure probingz searches for cgrp (wx G) with conditions.  The
+        branch of wx_t meets cgrp (wt G), under way in this search, and is left aside, its mark
+        registered on that branch; wx_c gives a first solution, and to simplify its condition
+        the search inside wants cgrp (wy G): wy_p meets cgrp (wp G), under way in L, and that
+        search gives up.  The give-up goes through the search for cgrp (wx G) with the mark of
+        cgrp (wp G) alone: that search has a first solution, so the mark of cgrp (wt G) is never
+        confirmed and does not count.  The mark of cgrp (wp G) is L's own, which L drops: L does
+        not give up for it, and wt_q and vq_g solve the goal: two calls; eleven goals suffice,
+        ten do not.  The pair also carries the case that was here before: the goals of a
+        search that gives up stay counted.  The search for cgrp (wy G) still gives up, and
+        dropping its goals would move the bound at which the search is stopped*)
+      ("a give-up that goes through a search with a first solution takes only the marks that count",
         "found: cgrp (wz G) by wz_t [(cgrp (wt G) by wt_q [(cgrp (vq G) by vq_g" ^
           ")]), cond cyclic (mon.carrier (grp.mon G))]; " ^
-          "conditions [cyclic (mon.carrier (grp.mon G))]; calls 4",
-        search 20 "cgrp (wz G)"),
-      ("the goals of a search that gives up stay counted",
-        "found, cut short: cgrp (wz G) by wz_t [(cgrp (wt G) by wt_q [(cgrp (vq G) by vq_g" ^
-          ")]), cond cyclic (mon.carrier (grp.mon G))]; " ^
-          "conditions [cyclic (mon.carrier (grp.mon G))]; calls 4",
-        search 19 "cgrp (wz G)"),
+          "conditions [cyclic (mon.carrier (grp.mon G))]; calls 2",
+        search 11 "cgrp (wz G)"),
+      ("with one goal less it is stopped", "stopped; calls 2", search 10 "cgrp (wz G)"),
       (*lt2_box; the search inside for cgrp (lx2 G) leaves the branch of lx2_t aside, which
         meets the top goal, and goes on with lx2_q and vq_g; then box_grp*)
       ("a search inside goes on after it left a goal aside",

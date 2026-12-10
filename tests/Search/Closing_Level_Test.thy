@@ -32,9 +32,10 @@ concept 'a m = carrier :: "'a set" + one :: 'a
 
 text \<open>The rules.  D-a: at_m on dt S, whose condition the clause m.unit closes once a search
   proves m (dt S), by dt_m; that fact is no fact in hand.  D-d on the goal itself: the closing
-  of the condition of dd_m meets dd_cond, whose condition is the goal m (dd S).  D-d through an ancestor: the condition of db_m needs
-  m (da S), the goal of which m (db S) is a premise; eb_n solves m (eb S) beside it.  P1: the
-  closing of the condition of pc_m meets pp_m, whose condition is a new goal each time.  Three
+  of the condition of dd_m meets dd_cond, whose condition is the goal m (dd S).  D-d through an
+  ancestor: the condition of db_m needs m (da S), the goal of which m (db S) is a premise;
+  eb_n solves m (eb S) beside it, one step later (through en_m).  P1: the closing of the
+  condition of pc_m meets pp_m, whose condition is a new goal each time.  Three
   levels: xk_eq is an equation of the selector Simpset, whose condition m (kc S) the procedure
   middle_kc proves by a search; the closing of the condition of kc_m meets kcond_o3, whose
   condition is the top goal m (o3 S).  The memo: mg_cond and nz_cond.  A closing that reaches
@@ -52,6 +53,7 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and dbcond :: "'a m \<Rightarrow> bool"
     and ea :: "'a m \<Rightarrow> 'a m"
     and eb :: "'a m \<Rightarrow> 'a m"
+    and en :: "'a m \<Rightarrow> 'a m"
     and ebcond :: "'a m \<Rightarrow> bool"
     and pc :: "'a m \<Rightarrow> 'a m"
     and pd :: "'a m \<Rightarrow> 'a m"
@@ -65,6 +67,7 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and ocond :: "'a m \<Rightarrow> bool"
     and mt :: "'a m \<Rightarrow> 'a m"
     and mg :: "'a m \<Rightarrow> 'a m"
+    and mn :: "'a m \<Rightarrow> 'a m"
     and mh :: "'a m \<Rightarrow> 'a m"
     and mcond :: "'a m \<Rightarrow> bool"
     and nt :: "'a m \<Rightarrow> 'a m"
@@ -84,7 +87,8 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and db_m: "dbcond G \<Longrightarrow> m (db G)"
     and db_cond: "m (da G) \<Longrightarrow> dbcond G"
     and ea_m: "m (eb G) \<Longrightarrow> m (ea G)"
-    and eb_n: "m G \<Longrightarrow> m (eb G)"
+    and eb_n: "m (en G) \<Longrightarrow> m (eb G)"
+    and en_m: "m G \<Longrightarrow> m (en G)"
     and eb_m: "ebcond G \<Longrightarrow> m (eb G)"
     and eb_cond: "m (ea G) \<Longrightarrow> ebcond G"
     and pc_m: "pp (pf X) \<Longrightarrow> m (pc X)"
@@ -97,7 +101,8 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and kcond_o3: "m (o3 G) \<Longrightarrow> kcond G"
     and mt_m: "m (mg G) \<Longrightarrow> m (mh G) \<Longrightarrow> m (mt G)"
     and mg_c: "mcond G \<Longrightarrow> m (mg G)"
-    and mg_n: "m G \<Longrightarrow> m (mg G)"
+    and mg_n: "m (mn G) \<Longrightarrow> m (mg G)"
+    and mn_m: "m G \<Longrightarrow> m (mn G)"
     and mh_c: "mcond G \<Longrightarrow> m (mh G)"
     and mg_cond: "m (mg G) \<Longrightarrow> mcond G"
     and nt_a: "ncond G \<Longrightarrow> m (nt G)"
@@ -113,10 +118,11 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
 declare at_m [concept_intro] and dt_m [concept_intro] and dd_m [concept_intro]
 declare da_m [concept_intro] and db_m [concept_intro]
 declare ea_m [concept_intro] and eb_n [concept_intro] and eb_m [concept_intro]
+declare en_m [concept_intro]
 declare pc_m [concept_intro] and pd_m [concept_intro]
 declare o3_m [concept_intro] and o3_direct [concept_intro] and kc_m [concept_intro]
 declare mt_m [concept_intro] and mg_c [concept_intro] and mg_n [concept_intro]
-declare mh_c [concept_intro]
+declare mh_c [concept_intro] and mn_m [concept_intro]
 declare nt_a [concept_intro] and nt_b [concept_intro]
 declare nu_a [concept_intro] and nu_b [concept_intro]
 declare rb_m [concept_intro] and nb_m [concept_intro]
@@ -132,11 +138,16 @@ text \<open>Further rules of the memo of closings, and of a conjunction among th
   \<^item> gj_a and gj_b leave the same condition qa G \<and> qb G, which the run takes apart; gp_a and
     gp_b leave qa G and qb G as two conditions; gz_a leaves qb G \<and> qa G.
   \<^item> ya_deep, ya1_m, ya2_m and ya3_c, all safe, bring the condition yc G to a goal three steps
-    down, where m (yz G) has no rule; ya_sh, unsafe and with the condition yshc G that nothing
-    closes, brings the same condition to a goal one step down and one leap out, by ysh_c.
+    down; m (yz G), the second premise of ya2_m, has no rule, so that this branch ends once the
+    trying of ya3_c has run; ya_sh, unsafe and with the condition yshc G that nothing closes,
+    brings the same condition to a goal one step down and one leap out, by ysh_c, after its
+    premise m (yw1 G), which yw1_m, yw2_m and yw3_m solve in three steps more: so the deep
+    trying comes first.
     yc_r, a simp rule of the context of the case, closes yc G once m (dt G) is proved.
   \<^item> de_m and de_m2 leave the same condition decond G at one goal; de_cond, a simp rule of
-    the context of the case, needs the goal m (de G) itself.\<close>
+    the context of the case, needs the goal m (de G) itself.
+  \<^item> lk_d, l1_m, l2_m and l3_c bring yc G to a goal three steps down; lk_s brings it to a goal
+    one step down, by lsh_c, after its premise m (yw1 G).\<close>
 
 axiomatization gq :: "'a m \<Rightarrow> 'a m"
     and gu :: "'a m \<Rightarrow> 'a m"
@@ -156,8 +167,16 @@ axiomatization gq :: "'a m \<Rightarrow> 'a m"
     and yz :: "'a m \<Rightarrow> 'a m"
     and yc :: "'a m \<Rightarrow> bool"
     and yshc :: "'a m \<Rightarrow> bool"
+    and yw1 :: "'a m \<Rightarrow> 'a m"
+    and yw2 :: "'a m \<Rightarrow> 'a m"
+    and yw3 :: "'a m \<Rightarrow> 'a m"
     and de :: "'a m \<Rightarrow> 'a m"
     and decond :: "'a m \<Rightarrow> bool"
+    and lk :: "'a m \<Rightarrow> 'a m"
+    and l1 :: "'a m \<Rightarrow> 'a m"
+    and l2 :: "'a m \<Rightarrow> 'a m"
+    and l3 :: "'a m \<Rightarrow> 'a m"
+    and lsh :: "'a m \<Rightarrow> 'a m"
   where gq_a: "qab G \<Longrightarrow> m (gq G)"
     and gq_b: "qab G \<Longrightarrow> m G \<Longrightarrow> m (gq G)"
     and qab_def: "qab G = (qa G \<and> qb G)"
@@ -173,14 +192,23 @@ axiomatization gq :: "'a m \<Rightarrow> 'a m"
     and qb_f: "m (gf G) \<Longrightarrow> qb G"
     and ya_deep: "m (ya1 G) \<Longrightarrow> m (ya G)"
     and ya1_m: "m (ya2 G) \<Longrightarrow> m (ya1 G)"
-    and ya2_m: "m (ya3 G) \<Longrightarrow> m (ya2 G)"
-    and ya3_c: "yc G \<Longrightarrow> m (yz G) \<Longrightarrow> m (ya3 G)"
-    and ya_sh: "yshc G \<Longrightarrow> m (ysh G) \<Longrightarrow> m (ya G)"
+    and ya2_m: "m (ya3 G) \<Longrightarrow> m (yz G) \<Longrightarrow> m (ya2 G)"
+    and ya3_c: "yc G \<Longrightarrow> m (ya3 G)"
+    and ya_sh: "yshc G \<Longrightarrow> m (yw1 G) \<Longrightarrow> m (ysh G) \<Longrightarrow> m (ya G)"
+    and yw1_m: "m (yw2 G) \<Longrightarrow> m (yw1 G)"
+    and yw2_m: "m (yw3 G) \<Longrightarrow> m (yw2 G)"
+    and yw3_m: "m G \<Longrightarrow> m (yw3 G)"
     and ysh_c: "yc G \<Longrightarrow> m (ysh G)"
     and yc_r: "m (dt G) \<Longrightarrow> yc G"
     and de_m: "decond G \<Longrightarrow> m (de G)"
     and de_m2: "decond G \<Longrightarrow> m G \<Longrightarrow> m (de G)"
     and de_cond: "m (de G) \<Longrightarrow> decond G"
+    and lk_d: "m (l1 G) \<Longrightarrow> m (lk G)"
+    and l1_m: "m (l2 G) \<Longrightarrow> m (l1 G)"
+    and l2_m: "m (l3 G) \<Longrightarrow> m (l2 G)"
+    and l3_c: "yc G \<Longrightarrow> m (l3 G)"
+    and lk_s: "m (yw1 G) \<Longrightarrow> m (lsh G) \<Longrightarrow> m (lk G)"
+    and lsh_c: "yc G \<Longrightarrow> m (lsh G)"
 
 declare gq_a [concept_intro] and gq_b [concept_intro]
 declare gj_a [concept_intro] and gj_b [concept_intro] and gp_a [concept_intro]
@@ -188,7 +216,10 @@ declare gp_b [concept_intro] and gz_a [concept_intro]
 declare gu_m [concept_intro] and gf_m [concept_intro] and gb_m [concept_intro]
 declare ya_deep [concept_intro!] and ya1_m [concept_intro!] and ya2_m [concept_intro!]
 declare ya3_c [concept_intro!] and ya_sh [concept_intro] and ysh_c [concept_intro!]
+declare yw1_m [concept_intro!] and yw2_m [concept_intro!] and yw3_m [concept_intro!]
 declare de_m [concept_intro] and de_m2 [concept_intro]
+declare lk_d [concept_intro!] and l1_m [concept_intro!] and l2_m [concept_intro!]
+declare l3_c [concept_intro!] and lk_s [concept_intro!] and lsh_c [concept_intro!]
 
 ML \<open>
 structure CLT =
@@ -386,7 +417,10 @@ fun run_all ctxt =
     (*D-d through an ancestor: the closing at the step of m (db S) starts a search for
       m (da S), which expands it down to m (db S), under way: it gives up.  dbcond S stays
       open; read, it is simplified again as above.  Three calls, the nesting 2.  With eb_n
-      beside it the goal is found without conditions, as before this change; one call*)
+      beside it, one step longer through en_m, the step of eb_m reaches its Done first: its
+      trying runs, and the closing of ebcond S starts a search for m (ea S), under way, which
+      gives up (one call, the nesting 1); then eb_n's solution, without conditions, is found:
+      nothing is lost*)
     case_of "D-d through an ancestor" conditional (ctxt |> simp @{thm db_cond} |> standin)
       "m (da S)";
     case_of "D-d through an ancestor, another rule solves the goal" conditional
@@ -417,11 +451,13 @@ fun run_all ctxt =
       ends with none after a search inside it gave up on m (kc S).  middle_kc sees: raised
       GIVE_UP, raised GIVE_UP, none.  Two calls of the stand-in*)
     case_of "three levels" conditional (ctxt |> simp @{thm kcond_o3} |> standin) "m (o3 S)";
-    (*The memo.  mcond S, at the step of m (mg S), gives up: that is recorded as a run that
-      gave none, in its situation.  m (mg S) is solved by mg_n, and at the step of m (mh S),
-      in another situation, the same mcond S is simplified again and closed: the search inside
-      for m (mg S) proves it again by mg_n, its own closing of mcond S giving up as the first
-      did.  Found without conditions; three calls.  ncond S fails without a give-up at the
+    (*The memo.  mg_c has no goal and comes before mg_n, which takes one step more: its
+      trying runs at the Done of m (mg S), where m (mg S) is under way, and mcond S gives up
+      there: that is recorded as a run that gave none, in its situation.  m (mg S) is solved by
+      mg_n, and at the Done of m (mh S), in another situation, the trying of mh_c simplifies the
+      same mcond S again and closes it: the search inside for m (mg S) proves it again by mg_n,
+      its own trying of mg_c giving up as the first did.  Found without conditions; three
+      calls.  ncond S fails without a give-up at the
       step of nt_a: at nt_b, in the same situation, it is not simplified again.  A run that
       gave no theorem and started a search (the stand-in's, for m (nz S)) is taken again only
       where a new run would read the same: where the condition is read for the result nothing
@@ -478,11 +514,12 @@ fun run_all ctxt =
       (ctxt |> simp @{thm qa_u} |> simp @{thm qb_f} |> standin |> bound 2) "m (gp S)";
     case_of "the conjunction the other way round" {unconditional = true, cap = 20}
       (ctxt |> simp @{thm qa_u} |> simp @{thm qb_f} |> standin |> bound 2) "m (gz S)";
-    (*The memo and the situation, under the depth bound 4.  yc S comes first at m (ya3 S),
-      three steps down at the distance 0: the search for m (dt S) inside its closing would
-      start after four steps and is refused, so the condition stays open there, and that
-      branch ends at m (yz S).  Then it comes at m (ysh S), one step down at the distance 1:
-      there the search inside is allowed, and the condition is closed.  The failure of the
+    (*The memo and the situation, under the depth bound 4.  yc S comes first in the trying of
+      ya3_c, at the Done of m (ya3 S), three steps down at the distance 0: the search for
+      m (dt S) inside its closing would start after four steps and is refused, so the condition
+      stays open there, and that branch ends at m (yz S).  Then it comes in the trying of
+      ysh_c, at m (ysh S), one step down at the distance 1: there the search inside is allowed,
+      and the condition is closed.  The failure of the
       deep goal is not taken at the shallow one: conditions [yshc S]*)
     case_of "the memo, a failure at a deep goal and the condition again at a shallow one"
       conditional (ctxt |> simp @{thm yc_r} |> standin |> bound 4) "m (ya S)";
@@ -491,7 +528,18 @@ fun run_all ctxt =
       for de_m2 the same subgoal comes in the same situation and takes that outcome.  Without
       conditions nothing is read afterwards: no plan; one call (two if it ran again)*)
     case_of "a give-up at a closing is taken again in its situation" {unconditional = true, cap = 20}
-      (ctxt |> simp @{thm de_cond} |> standin) "m (de S)"
+      (ctxt |> simp @{thm de_cond} |> standin) "m (de S)";
+    (*The memo at a match (L2 of EWC 3.5), under the depth bound 4, without conditions.  lk_d's
+      branch brings yc S three steps down, to l3_c: at the top goal's check its trying runs, the
+      search for m (dt S) inside the closing is refused at its entrance, and the run, which
+      started a search, gives none in that situation; m (l3 S) is taken back.  lk_s's branch,
+      after m (yw1 S) in three steps, makes the step of lsh_c one step down: at its match the
+      memo has yc S open only at the deep situation, so the trying is not known and stays to
+      run; at the top goal's check it runs, and the search inside proves m (dt S).  Found
+      without conditions; two calls.  Catches: an open run that started a search taken as known
+      at another situation (the step of lsh_c dropped at its match: no plan)*)
+    case_of "the memo at a match, an open run that started a search at another situation"
+      {unconditional = true, cap = 20} (ctxt |> simp @{thm yc_r} |> standin |> bound 4) "m (lk S)"
   end;
 
 (*the checks; each fails the theory*)
@@ -523,6 +571,8 @@ fun check () =
     val other_way = seen "the conjunction the other way round";
     val memo4 = seen "the memo, a failure at a deep goal and the condition again at a shallow one";
     val gave_up = seen "a give-up at a closing is taken again in its situation";
+    val at_match =
+      seen "the memo at a match, an open run that started a search at another situation";
   in
     expect "D-a is found without conditions through a search inside a closing"
       (#conditions da = SOME [] andalso #1 (#level da) >= 1 andalso #2 (#level da) = 0);
@@ -538,6 +588,8 @@ fun check () =
       (#conditions anc = SOME ["dbcond S"] andalso #level anc = (3, 0, 2));
     expect "D-d through an ancestor loses nothing where another rule solves the goal"
       (#conditions anc' = SOME [] andalso #level anc' = (1, 0, 1));
+    expect "the memo: a failure at a deep goal is taken at neither goal's own situation"
+      (#inside memo4 = ["none", "found"]);
     expect "P1 ends under the bound 12, the cap refusing nothing"
       (#conditions p12 = SOME ["pp (pf a)"] andalso #2 (#level p12) = 0 andalso
         #3 (#level p12) < 13);
@@ -564,6 +616,9 @@ fun check () =
       (#conditions memo4 = SOME ["yshc S"]);
     expect "a give-up at a closing is taken again in its situation"
       (#conditions gave_up = NONE andalso #level gave_up = (1, 0, 1));
+    expect "the memo at a match: an open run that started a search is not known elsewhere"
+      (#conditions at_match = SOME [] andalso #level at_match = (2, 0, 1) andalso
+        #inside at_match = ["none", "found"]);
     expect "beside a closing that reached its bound the premise has a derivation of its own"
       (#conditions restored = SOME ["rbcond S"] andalso #inside restored = ["found", "found"] andalso
         String.isSubstring "(m (nb S) by nb_m" (#result restored))

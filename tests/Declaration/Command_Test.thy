@@ -424,19 +424,39 @@ ML \<open>
   val thy = \<^theory>;
   (*the result of f with the warnings of this thread while it runs; the hook is one for all
     threads, so those of the others are passed on*)
-  fun with_warnings f =
-    let
-      val self = Isabelle_Thread.self ();
-      val seen = Unsynchronized.ref ([]: string list);
-      val pass = ! Private_Output.warning_fn;
-      val result =
-        Unsynchronized.setmp Private_Output.warning_fn
-          (fn ss =>
-            if Isabelle_Thread.equal (Isabelle_Thread.self (), self)
-            then seen := Protocol_Message.clean_output (implode ss) :: ! seen
-            else pass ss)
-          f ();
-    in (result, rev (! seen)) end;
+  local
+    (*the hook of warnings is set once, for every thread: a thread that captures has a sink of
+      its own, the others pass through, so that theories running at the same time do not undo
+      each other's hook*)
+    val sinks =
+      Synchronized.var "Command_Test.sinks"
+        ([]: (Isabelle_Thread.T * string list Unsynchronized.ref) list);
+    val installed = Synchronized.var "Command_Test.installed" false;
+    fun install () =
+      Synchronized.change installed (fn is_there =>
+        (if is_there then ()
+         else
+           let val pass = ! Private_Output.warning_fn in
+             Private_Output.warning_fn := (fn ss =>
+               (case
+                 AList.lookup Isabelle_Thread.equal (Synchronized.value sinks)
+                   (Isabelle_Thread.self ())
+                of
+                 SOME seen => seen := Protocol_Message.clean_output (implode ss) :: ! seen
+               | NONE => pass ss))
+           end;
+         true));
+  in
+    fun with_warnings f =
+      let
+        val self = Isabelle_Thread.self ();
+        val seen = Unsynchronized.ref ([]: string list);
+        fun leave () = Synchronized.change sinks (AList.delete Isabelle_Thread.equal self);
+        val _ = install ();
+        val _ = Synchronized.change sinks (cons (self, seen));
+        val result = \<^try>\<open>f () finally leave ()\<close>;
+      in (result, rev (! seen)) end;
+  end;
   (*the commands of a text as a user writes it, in a theory: the errors of the first that fails,
     or "no error"; the lines of the tokens are in the messages*)
   fun run_in thy text =

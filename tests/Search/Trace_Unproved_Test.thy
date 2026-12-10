@@ -20,12 +20,12 @@ ML \<open>
      steps = fn _ => fn goal =>
        steps |> map_filter (fn (head, rule, goals) =>
          if head = goal then
-           SOME {rule = rule, premises = map (fn g => K.Subgoal (g, true)) goals, leap = 0}
+           SOME {rule = rule, premises = map (fn g => K.Subgoal (g, true)) goals, leap = 0, tried = NONE}
          else NONE),
      solved = K (K ()), simplify = K I, as_written = I, reading = reading, judged = K (),
-     trace = trace};
+     trace = trace, unconditional = K false};
   val limits =
-    {max_search_distance = 100, max_leaps = 20, max_solution_number = 10, unconditional = false};
+    {max_search_distance = 100, max_leaps = 20, max_solution_number = 10};
   val top = {goal = 0, dist = 0, steps = 0};
   fun unproved_by key trace steps =
     (case K.search (problem key trace steps) limits top of
@@ -89,10 +89,10 @@ ML \<open>
        {key = K I,
         steps = fn _ => fn goal =>
           steps |> map_filter (fn (head, rule, leap, goals) =>
-            if head = goal then SOME {rule = rule, premises = map K.Subgoal goals, leap = leap}
+            if head = goal then SOME {rule = rule, premises = map K.Subgoal goals, leap = leap, tried = NONE}
             else NONE),
         solved = K (K ()), simplify = K I, as_written = I, reading = reading, judged = K (),
-        trace = true}
+        trace = true, unconditional = K false}
        limits top
      of
       K.Failed (K.No_Plan {unproved, ...}) =>

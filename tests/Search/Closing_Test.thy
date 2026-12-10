@@ -36,6 +36,7 @@ simproc_setup passive closing_condition ("grp G" | "cgrp G") = \<open>K closing_
 axiomatization tack :: "'a grp \<Rightarrow> bool"
     and tock :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
     and tock2 :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and tock3 :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
     and sch :: "'a grp \<Rightarrow> 'a grp"
     and tx :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a \<Rightarrow> 'a grp"
     and rp_outer :: "'a grp \<Rightarrow> bool"
@@ -75,6 +76,8 @@ axiomatization tack :: "'a grp \<Rightarrow> bool"
   where tock_grp: "cyclic H \<Longrightarrow> tack G \<Longrightarrow> grp (tock G H)"
     and tock_free: "grp G \<Longrightarrow> grp (tock G H)"
     and tock2_grp: "cyclic H \<Longrightarrow> tack G \<Longrightarrow> grp (tock2 G H)"
+    and tock3_grp: "cyclic H \<Longrightarrow> tack G \<Longrightarrow> grp (tock3 G H)"
+    and tock3_free: "cgrp (center G) \<Longrightarrow> grp (tock3 G H)"
     and sch_grp: "(j::nat) \<le> j \<Longrightarrow> grp (sch G)"
     and tx_one: "cyclic (mon.carrier (grp.mon G)) \<Longrightarrow> grp G \<Longrightarrow> cgrp (tx G H a)"
     and tx_two: "a \<in> H \<Longrightarrow> grp G \<Longrightarrow> cgrp (tx G H a)"
@@ -115,6 +118,7 @@ axiomatization tack :: "'a grp \<Rightarrow> bool"
 
 declare tock_grp [concept_intro] and tock_free [concept_intro] and lit_grp [concept_intro]
 declare tock2_grp [concept_intro] and sch_grp [concept_intro]
+declare tock3_grp [concept_intro] and tock3_free [concept_intro]
 declare tx_one [concept_intro] and tx_two [concept_intro]
 declare ty_a [concept_intro] and ty_b [concept_intro] and ty_c [concept_intro]
 declare tb_grp [concept_intro] and tru_grp [concept_intro] and dqg_grp [concept_intro]
@@ -485,11 +489,16 @@ proof -
       ("the method, the option lowered: conditions left", "1",
         C.left_by_method (Config.put Concept_Type.condition_solver_step_limit 150 ctxt)
           "grp (lit G)"),
-      (*tock_free solves the goal; tock_grp does not enter the result, so that its conditions
-        are closed at the step only: cyclic H stays open, and tack G is not tried*)
+      (*the trying of a step closes its conditions in order, up to the first that stays open.
+        tock3_grp has no goal and comes before tock3_free: its trying runs at the Done of the
+        top goal.  tock3_free then solves the goal without a condition, and the conditions of
+        tock3_grp are not read for the result.  cyclic H stays open: tack G is not tried*)
       ("not tried after an open condition: tacks", "0",
-        C.tacks_of (fn () => C.search C.full tacked "grp (tock G H)")),
+        C.tacks_of (fn () => C.search C.full tacked "grp (tock3 G H)")),
       ("tried after a closed one: tacks", "1",
+        C.tacks_of (fn () => C.search C.full (C.assuming tacked ["cyclic H"]) "grp (tock3 G H)")),
+      (*tock_free closes the goal at once, before the trying of tock_grp runs*)
+      ("not tried where another step closes the goal at once: tacks", "0",
         C.tacks_of (fn () => C.search C.full (C.assuming tacked ["cyclic H"]) "grp (tock G H)")),
       (*tack G is tried at the step, where it stays open.  That run starts no search, so what
         it gave holds wherever tack G comes again in the search: where the condition is read

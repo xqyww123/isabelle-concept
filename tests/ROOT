@@ -76,6 +76,9 @@ session Concept_Search_Test in "Search" = Concept +
   theories
     Search_Smoke
     Search_Kernel_Test
+    Search_Single_Test
+    Search_Single_Vectors_Test
+    Search_Toys_Test
     Search_Tidy_Test
     Search_Test
     Closing_Test

@@ -11,9 +11,14 @@ begin
 
 text \<open>The rules, beside gs_h, gs_k, gl_h and gl_base of Goal_Bound_Test.
   \<^item> lb_c and lb_h: as gl_base and gl_h, but safe, and the rule that goes on to a larger goal
-    leaves a condition too, so the first solution comes before the counter stops the search;
-    the conditions differ from goal to goal, so no solution asks for all that another asks
-    for.
+    leaves a condition too; the conditions differ from goal to goal, so no solution asks for
+    all that another asks for.  The condition of a step is tried at its Done, which the loop
+    of lb_h never reaches: the loop comes first, and the counter stops the search before any
+    solution, as for gl.
+  \<^item> lf_c and lf_h: lf_c leaves a condition; lf_h needs m (ln X), which ln_c solves only with a
+    condition, and then m (lb X).  The branch of lf_h is dearer once it takes up m (ln X), so
+    that the first solution, by lf_c, comes before the loop of lb; the counter then cuts the
+    collecting short.
   \<^item> lw_1 to lw_6: six rules on the goal m (lw X), each asking for a goal that nothing proves.  A
     search that the counter stops there has applied no rule twice on any way.
   \<^item> lp: no rule; a premise of the subgoal loops on it.  As a rule, a premise with premises is
@@ -27,6 +32,14 @@ axiomatization lb :: "'a m \<Rightarrow> 'a m" and lbcond :: "'a m \<Rightarrow>
     and lb_h: "m (lb (gh X)) \<Longrightarrow> lbcond2 X \<Longrightarrow> m (lb X)"
 
 declare lb_c [concept_intro!] and lb_h [concept_intro!]
+
+axiomatization lf :: "'a m \<Rightarrow> 'a m" and ln :: "'a m \<Rightarrow> 'a m"
+    and lfcond :: "'a m \<Rightarrow> bool" and lncond :: "'a m \<Rightarrow> bool"
+  where lf_c: "lfcond X \<Longrightarrow> m (lf X)"
+    and lf_h: "m (ln X) \<Longrightarrow> m (lb X) \<Longrightarrow> m (lf X)"
+    and ln_c: "lncond X \<Longrightarrow> m (ln X)"
+
+declare lf_c [concept_intro!] and lf_h [concept_intro!] and ln_c [concept_intro!]
 
 axiomatization lp :: "'a m \<Rightarrow> 'a m"
 
@@ -136,20 +149,28 @@ proof -
         "The following rule may loop:",
         "  \"m (gl (gh ?X)) \<Longrightarrow> m (gl ?X)\"<here>"]
         (attribute 20 "m (gl X)");
-    (*a rule that loops, leaving a condition: found, the collecting cut short*)
+    (*a rule that loops, leaving a condition that is tried at its Done: the loop comes first,
+      and the search gives up*)
     val _ =
       Looping.expect "the tactic on m (lb X), 6 goals"
-        ["Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        ["Tactic concept_fact gave up after searching 6 goals (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
         "The following rule may loop:",
         "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
         (tactic 6 "m (lb X)");
+    (*the same loop after the first solution: found, the collecting cut short*)
     val _ =
-      Looping.expect "the attribute on m (lb X), 6 goals"
+      Looping.expect "the tactic on m (lf X), 6 goals"
+        ["Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        "The following rule may loop:",
+        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
+        (tactic 6 "m (lf X)");
+    val _ =
+      Looping.expect "the attribute on m (lf X), 6 goals"
         ["theorem, premises: 1",
         "concept_fact stopped collecting alternative solutions after searching 6 goals, so the premises of the theorem it returns may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
         "The following rule may loop:",
         "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
-        (attribute 6 "m (lb X)");
+        (attribute 6 "m (lf X)");
     (*no rule stands twice on the way: nothing is added*)
     val _ =
       Looping.expect "the tactic on m (lw X), 3 goals"

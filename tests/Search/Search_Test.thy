@@ -458,20 +458,22 @@ proof -
       ("stopped at the top goal", "stopped",
         limited Concept_Search.goal_limit 0 "cgrp (center (center G))"),
       (*dir_cyclic solves the top goal at once, with a condition; dir_central needs
-        grp (center G), one goal more: then the limit ends the collecting only*)
-      ("the limit after the first solution",
-        "found, cut short: cgrp (dir (center G) H) by dir_cyclic [cond cyclic H]; " ^
-          "conditions [cyclic H]",
+        grp (center G), one goal more.  The condition of dir_cyclic is tried at the Done of the
+        top goal and stays open: that branch is then dearer and comes back after the branch of
+        dir_central, whose goal the limit refuses before any solution*)
+      ("the limit before the first solution",
+        "stopped",
         limited Concept_Search.goal_limit 1 "cgrp (dir (center G) H)"),
       ("the limit not reached there",
         "found: cgrp (dir (center G) H) by dir_cyclic [cond cyclic H] | dir_central [" ^
           "(grp (center G) by center_comm), cond central (center G) H]; " ^
           "conditions [cyclic H \<or> central (center G) H]",
         limited Concept_Search.goal_limit 2 "cgrp (dir (center G) H)"),
-      (*dip_cyclic solves the top goal at once; the branch of dip_away tells two goals more
-        before it ends without a solution that ties*)
+      (*dip_cyclic solves the top goal at once, with a condition that stays open where it is
+        tried, at the Done of the top goal: the branch of dip_away comes first then, and tells
+        two goals more before it ends without a solution*)
       ("stopped one goal later",
-        "found, cut short: cgrp (dip G H) by dip_cyclic [cond cyclic H]; conditions [cyclic H]",
+        "stopped",
         limited Concept_Search.goal_limit 2 "cgrp (dip G H)"),
       ("the limit not reached by three goals",
         "found: cgrp (dip G H) by dip_cyclic [cond cyclic H]; conditions [cyclic H]",

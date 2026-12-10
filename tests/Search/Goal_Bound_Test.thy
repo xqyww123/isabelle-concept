@@ -17,7 +17,9 @@ text \<open>The rules.
     closing of each of the two conditions of a goal m (pc Z) starts a search for m (pc (pf Z)),
     which has two such conditions again.  pp_m and pq_m are simp rules of the context of a
     case, and their conditions are proved by the stand-in for the solver concept_fact.
-  \<^item> pt_c, whose condition runs away like that, beside pt_u, which proves the goal outright.
+  \<^item> pt_c, whose condition runs away like that, beside pt_u, which proves the goal by pu_m,
+    one step down (pv_m, without premises, gives the premise of pu_m at the match): pt_c,
+    without a goal, comes first, and its trying runs at the Done of the goal.
   \<^item> gx_eq, an equation of the selector Simpset whose condition m (gkc G) the procedure gb_kc
     proves by a search, which it runs inside try: what that search raises is lost.  gkc_h and
     gkc_k make that search tell goals without end.  go_x leaves a condition that the selector
@@ -37,6 +39,8 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and gcond :: "'a m \<Rightarrow> bool"
     and pq :: "'a m \<Rightarrow> bool"
     and pt :: "'a m \<Rightarrow> 'a m"
+    and pu :: "'a m \<Rightarrow> 'a m"
+    and pv :: "'a m \<Rightarrow> 'a m"
     and gx :: "'a m \<Rightarrow> 'a m"
     and gkc :: "'a m \<Rightarrow> 'a m"
     and go :: "'a m \<Rightarrow> 'a m"
@@ -55,7 +59,9 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and pc_m2: "pq (pf X) \<Longrightarrow> m (pc X)"
     and pq_m: "m (pc Y) \<Longrightarrow> pq Y"
     and pt_c: "pp (pf X) \<Longrightarrow> m (pt X)"
-    and pt_u: "m (pt X)"
+    and pt_u: "m (pu X) \<Longrightarrow> m (pt X)"
+    and pu_m: "m (pv X) \<Longrightarrow> m (pu X)"
+    and pv_m: "m (pv X)"
     and gx_eq: "m (gkc G) \<Longrightarrow> gx G = G"
     and gkc_h: "m (gkc (gh X)) \<Longrightarrow> m (gkc X)"
     and gkc_k: "m (gkc (gk X)) \<Longrightarrow> m (gkc X)"
@@ -70,7 +76,8 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
 declare gs_h [concept_intro!] and gs_k [concept_intro!]
 declare gl_h [concept_intro] and gl_base [concept_intro]
 declare pc_m2 [concept_intro]
-declare pt_c [concept_intro] and pt_u [concept_intro]
+declare pt_c [concept_intro] and pt_u [concept_intro] and pu_m [concept_intro]
+  and pv_m [concept_intro]
 declare gkc_h [concept_intro!] and gkc_k [concept_intro!]
 declare go_x [concept_intro] and rc_m [concept_intro]
 declare ca_m [concept_intro] and cb_m [concept_intro]
@@ -274,7 +281,8 @@ fun run_all ctxt0 =
     case_of "P1 doubled, the searches inside started under other bounds" counting
       {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pc a)";
     GBT.inner := I;
-    (*a closing that runs away does not take the call: pt_u proves the goal*)
+    (*a closing that runs away does not take the call: the trying of pt_c runs first, and
+      pt_u proves the goal, with m (pu a) one goal more*)
     case_of "a rule whose closing runs away beside one that proves the goal" counting
       {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pt a)";
     (*whatever the bound of the call, the call gives a value: also where the bound is reached
@@ -468,7 +476,7 @@ val expected =
     "P1 doubled, the depth bound 100: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
     "P1 doubled, a closing without a bound on steps, the depth bound 100: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
     "P1 doubled, the searches inside started under other bounds: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
-    "a rule whose closing runs away beside one that proves the goal: found, conditions []; goals 102; the stand-in: calls 103, greatest nesting 100",
+    "a rule whose closing runs away beside one that proves the goal: found, conditions []; goals 103; the stand-in: calls 103, greatest nesting 100",
     "P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: a value each time, stopped or cut short exactly where the goals pass the bound",
     "a STOP that a procedure swallows while a condition is read: found, cut short, conditions [gcond (gx S)]; goals 11",
     "a STOP that a procedure swallows, then no rule: stopped; goals 11",
