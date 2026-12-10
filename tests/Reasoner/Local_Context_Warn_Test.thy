@@ -404,6 +404,44 @@ begin
 declare kc_mon [concept_intro]
 end
 
+ML \<open>section "s54" (*a concept_intro rule about an arbitrary structure in a locale: 1, in
+  the words of the registrations that take effect only in the theory
+  (CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1)*)\<close>
+concept 'a mon2 = "'a mon" + assumes nz: "carrier \<noteq> {}"
+axiomatization q2 :: "'a mon \<Rightarrow> bool" where m2I: "mon M \<Longrightarrow> q2 M \<Longrightarrow> mon2 M"
+locale L12 = fixes c :: nat
+begin
+declare m2I [concept_intro]
+end
+
+ML \<open>section "s55" (*the same rule as a concept_extraction rule in a locale: 1*)\<close>
+context L12
+begin
+declare m2I [concept_extraction]
+end
+
+ML \<open>section "s56" (*the same rule through include in a proof: 1, no error*)\<close>
+bundle bm = m2I [concept_intro]
+notepad
+begin
+  include bm
+end
+
+ML \<open>section "s57" (*the same rule in a proof: the errors, 0*)\<close>
+ML \<open>
+  val _ = fails \<^theory> "s57, concept_intro" "lemma True proof - note m2I [concept_intro] show True .. qed"
+    "Cannot declare a concept_intro rule about an arbitrary structure inside a proof context";
+  val _ = fails \<^theory> "s57, concept_extraction" "lemma True proof - note m2I [concept_extraction] show True .. qed"
+    "Cannot declare a concept_extraction rule inside a proof context";
+\<close>
+
+ML \<open>section "s58" (*the same rule in a block that fixes a variable, on the theory: 0*)\<close>
+context
+  fixes d :: nat
+begin
+declare m2I [concept_intro]
+end
+
 ML \<open>section "end"\<close>
 
 ML \<open>
@@ -425,7 +463,7 @@ ML \<open>
      ("s31", 0), ("s32", 1), ("s33", 0), ("s34", 0), ("s35", 0), ("s36", 0), ("s37", 0),
      ("s38", 2), ("s39", 0), ("s40", 1), ("s41", 1), ("s42", 1), ("s43", 1), ("s44", 0),
      ("s45", 0), ("s46", 1), ("s47", 0), ("s48", 1), ("s49", 0), ("s50", 0), ("s51", 0),
-     ("s52", 0), ("s53", 0)];
+     ("s52", 0), ("s53", 0), ("s54", 1), ("s55", 1), ("s56", 1), ("s57", 0), ("s58", 0)];
   val _ = expected |> List.app (fn (s, n) =>
     (case AList.lookup (op =) counts s of
       SOME m =>
@@ -434,12 +472,14 @@ ML \<open>
           " warnings, expected " ^ string_of_int n)
     | NONE => error ("local context warning test: no section " ^ s)));
   (*each warning is one of the four approved texts or one in their form (plan 5.3), with the
-    position after "rule" or "fact"*)
+    position after "rule", "fact" or "structure"*)
   val texts =
     [("A concept_intro rule (line ",
       ") cannot be added to a local context; it takes effect only in the theory and in proofs", 23),
      ("A concept_extraction rule (line ",
-      ") cannot be added to a local context; it takes effect only in the theory", 9),
+      ") cannot be added to a local context; it takes effect only in the theory", 10),
+     ("A concept_intro rule about an arbitrary structure (line ",
+      ") cannot be added to a local context; it takes effect only in the theory", 2),
      ("A concept_intro rule (line ",
       ") cannot be deleted in a local context; the deletion takes effect only in the theory", 2),
      ("A concept_extraction rule (line ",

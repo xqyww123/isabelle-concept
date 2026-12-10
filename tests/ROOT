@@ -102,6 +102,7 @@ session Concept_Search_Test in "Search" = Concept +
     Search_Cache_Aside_Test
     Search_Cache_Places_Test
     Search_Cache_Handled_Test
+    Arbitrary_Structure_Test
     Fixed_Names_Test
     Names_Test
     Trace_Unproved_Test
@@ -145,8 +146,11 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     (ai-artifacts/CONCEPT_LOCAL_CONTEXT_WARNING_PLAN.md); one table of the concept cache for
     one call of the method concept_fact, and none in the context that concept_intro or
     extract_concepts gives (ai-artifacts/WITH_CONCEPT_CACHE_PLAN.md 4.10, 6.2); the names of
-    the item rules of a concept (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 3).  The proofs are
-    checked in place, so that the warnings in them are counted under their section.
+    the item rules of a concept (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 3); the introduction
+    rules about an arbitrary structure, what declares and deletes them and what concept_fact
+    proves with them (ai-artifacts/CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1, 3.3, 8.5).
+    The proofs are checked in place, so that the warnings in them are counted under their
+    section.
   "
   options [parallel_proofs = 0]
   sessions
@@ -156,6 +160,7 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Call_Table_Test
     Attribute_Table_Test
     Item_Rule_Names_Test
+    Arbitrary_Structure_Rules_Test
 
 session Concept_Item_Rules_Test in "Item_Rules" = Concept +
   description "

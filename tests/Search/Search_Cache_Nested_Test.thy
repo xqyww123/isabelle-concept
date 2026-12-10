@@ -539,4 +539,61 @@ proof -
   show ?thesis ..
 qed
 
+
+text \<open>The first step that closes a goal at once is its only step
+  (CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.2): its siblings judge no depth.  The search X1
+  for grp (xc G) tells grp (xa G) one step further, at the distance 1, which xa_grp closes at
+  once; xa_far, its sibling, has a goal and would judge the depth 2 there.  X1 is first made by
+  itself, at the start 0, from the user's simp; then the closing of the condition of O1,
+  grp (sub G (if ux G then H else H)), rewrites ux G and asks X1 at the start 1.\<close>
+
+consts ux :: "'a grp \<Rightarrow> bool"
+
+axiomatization xa :: "'a grp \<Rightarrow> 'a grp" and xb :: "'a grp \<Rightarrow> 'a grp"
+    and xc :: "'a grp \<Rightarrow> 'a grp"
+  where xa_grp: "grp G \<Longrightarrow> grp (xa G)"
+    and xa_far: "cgrp (xb G) \<Longrightarrow> grp (xa G)"
+    and xc_grp: "grp (xa G) \<Longrightarrow> grp (xc G)"
+
+declare xa_grp [concept_intro] and xa_far [concept_intro] and xc_grp [concept_intro]
+
+simproc_setup passive user_x ("ux G") = \<open>fn _ => fn ctxt => fn ct =>
+  (Concept_Search.search_unconditional (Concept_Search.simplifier NONE) ctxt
+     (HOLogic.mk_Trueprop
+       (Syntax.check_term ctxt
+         (Const (\<^const_name>\<open>grp\<close>, dummyT) $
+           (Const (\<^const_name>\<open>xc\<close>, dummyT) $ Thm.term_of (Thm.dest_arg ct)))));
+   NONE)\<close>
+
+lemma
+  fixes G :: "'a grp" and H :: "'a set"
+  assumes g [concept_intro]: "grp G" and h: "H \<subseteq> mon.carrier (grp.mon G)"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = Config.put Concept_Search.max_search_distance 3 \<^context>;
+    val ss_x =
+      Simplifier.simpset_of
+        (put_simpset HOL_basic_ss ctxt
+         |> Simplifier.add_proc \<^simproc>\<open>user_x\<close>
+         |> Simplifier.add_simps @{thms if_cancel subset_refl});
+    fun x c = Concept.note_call_simpset ss_x (put_simpset ss_x c);
+    fun x1_alone c = (simp_on (x c) "ux G"; "X1");
+    fun outer_O1 c =
+      shown c (Concept_Search.search_with_counts
+        {max_distance = NONE, closing = Concept_Search.simplifier NONE} (x c)
+        (S.goal c "grp (sub G (if ux G then H else H))"));
+    (*the record of X1 at the start 0 has the depth 0: at the depth bound 3 it serves at the
+      start 1, and X1 is not made again inside O1 (mutant: all steps are handed back, xa_far
+      judges the depth 2, and the record does not serve: 3 searches)*)
+    val (rs, n) = in_table (fn c => [x1_alone c, outer_O1 c]) ctxt;
+    val _ =
+      S.expect
+       [("X1 then O1: the searches made", "2", string_of_int n),
+        ("X1 then O1: as without the cache", "true",
+          Bool.toString (rs = [x1_alone (without_cache ctxt), outer_O1 (without_cache ctxt)]))];
+  \<close>
+  show ?thesis ..
+qed
+
 end

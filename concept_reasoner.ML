@@ -31,6 +31,8 @@ sig
   (*the term is the goal's own proposition, a concept fact in beta-eta normal form: as it was
     written, or its form*)
   val entries_for: Proof.context -> term -> entry list
+  (*the introduction rules about an arbitrary structure, in the order of their theorems*)
+  val arbitrary_structure_rules: Proof.context -> entry list
   (*the term is a structure term*)
   val entries_without_premises: Proof.context -> term -> entry list
   type matched = {premises: term list, rule: thm lazy, concept_distance: int lazy}
@@ -159,9 +161,6 @@ datatype safety = Unsafe | Safe_By_User | Safe_By_System;
   made the entry stands; none where no declaration stands behind it, as for a fact put into a
   proof context*)
 type entry = {concept: string, rule: thm, user: bool, safety: safety, pos: Position.T};
-
-fun map_entry_rule f ({concept, rule, user, safety, pos}: entry) : entry =
-  {concept = concept, rule = f rule, user = user, safety = safety, pos = pos};
 
 
 
@@ -442,6 +441,10 @@ type stored =
 fun first_rule ({rules, ...}: stored) =
   (case rules of Unmasked th => th | Masked alts => #1 (hd alts));
 
+fun handed_out ctxt (s: stored) : entry =
+  {concept = #concept s, rule = Thm.transfer' ctxt (first_rule s), user = #user s,
+   safety = #safety s, pos = #pos s};
+
 fun map_rules f ({concept, rules, user, safety, pos, equations}: stored) : stored =
   {concept = concept, rules = map_masked f rules, user = user, safety = safety, pos = pos,
    equations = equations};
@@ -490,6 +493,11 @@ val merge_entries = join_entries_by (append_masked Thm.eq_thm);
 type table = stored Termtab.table Symtab.table;
 
 fun entries_of tab key = the_default Termtab.empty (Symtab.lookup tab key);
+
+(*e into es, a table of entries by their propositions: where es has one for prop, the two joined,
+  the one that es has first*)
+fun join_into join (prop, e) es =
+  Termtab.update (prop, (case Termtab.lookup es prop of SOME e' => join (e', e) | NONE => e)) es;
 
 
 (* registration *)
@@ -823,12 +831,7 @@ fun place ({fact, ...}: registration) = fact_place fact;
 (*nothing about an arbitrary structure enters: it would serve every goal*)
 fun insert_by join (key, prop) e tab =
   if key = schematic_key then tab
-  else
-    let val es = entries_of tab key in
-      Symtab.update (key,
-        Termtab.update (prop,
-          (case Termtab.lookup es prop of SOME e' => join (e', e) | NONE => e)) es) tab
-    end;
+  else Symtab.update (key, join_into join (prop, e) (entries_of tab key)) tab;
 
 val insert = insert_by join_entries;
 
@@ -1190,8 +1193,6 @@ fun entries_at ctxt select key =
                     {concept = #concept s, rules = Masked [alt], user = #user s,
                      safety = #safety s, pos = #pos s, equations = #equations s})
               | NONE => Termtab.delete prop))) es es;
-    fun handed_out (s: stored) : entry =
-      {concept = #concept s, rule = first_rule s, user = #user s, safety = #safety s, pos = #pos s};
     (*the entries of the context, each joined with that of the theory where both have one,
       and the others of the theory*)
     val (joined, others) =
@@ -1202,19 +1203,63 @@ fun entries_at ctxt select key =
         (now (entries_of (Contextual.get ctxt) key)) ([], entries_of (theory_part thy) key);
   in
     Termtab.fold (fn (prop, (s, _)) => select prop ? cons s) others joined
-    |> map (map_entry_rule (Thm.transfer' ctxt) o handed_out)
+    |> map (handed_out ctxt)
   end;
+
+fun in_rule_order (entries: entry list) = sort (Thm.thm_ord o apply2 #rule) entries;
 
 (*those under the key of the goal, in the order of their theorems*)
 fun entries_for ctxt goal =
   let val (_, _, t) = the (dest_fact (Proof_Context.theory_of ctxt) goal) in
-    entries_at ctxt (K true) (key_of t) |> sort (Thm.thm_ord o apply2 #rule)
+    in_rule_order (entries_at ctxt (K true) (key_of t))
   end;
 
 (*those without premises under the key of the structure term t, in no order*)
 fun entries_without_premises ctxt t = entries_at ctxt Logic.no_prems (key_of t);
 
 end;
+
+
+(* introduction rules about an arbitrary structure *)
+
+(*The rules of the user whose conclusion is a concept fact D ?S on a bare structure variable
+  (3.1 and 3.3 of CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md), declared in a theory: the table
+  keeps nothing under the key of such a structure (insert_by).  Each in its form, by the
+  proposition of the declared theorem (rule_prop); two of one proposition are joined as the
+  entries of the table are, in a merge too*)
+structure Arbitrary_Structure_Rules = Theory_Data
+(
+  type T = stored Termtab.table;
+  val empty = Termtab.empty;
+  fun merge data =
+    Termtab.join (fn _ => fn (s, s') =>
+      if pointer_eq (s, s') then raise Termtab.SAME else join_entries (s, s')) data;
+);
+
+(*all of them, in the order of their theorems*)
+fun arbitrary_structure_rules ctxt =
+  Termtab.fold (cons o handed_out ctxt o #2)
+    (Arbitrary_Structure_Rules.get (Proof_Context.theory_of ctxt)) []
+  |> in_rule_order;
+
+(*the rule th, in the form fact, declared at pos with the mark safety*)
+fun add_arbitrary_structure_rule safety pos th fact =
+  let
+    val prop = rule_prop th;
+    val s: stored =
+      {concept = Form.concept (Form.conclusion fact),
+       rules = Unmasked (Thm.trim_context (Form.thm_of fact)), user = true, safety = safety,
+       pos = pos, equations = []};
+  in Arbitrary_Structure_Rules.map (join_into join_entries (prop, s)) end;
+
+(*the rule that states prop leaves the record, as a rule leaves the simpset by "simp del";
+  whether there was one*)
+fun delete_arbitrary_structure_rule prop thy =
+  let val rules = Arbitrary_Structure_Rules.get thy in
+    if Termtab.defined rules prop then
+      (true, Arbitrary_Structure_Rules.put (Termtab.delete prop rules) thy)
+    else (false, thy)
+  end;
 
 (*for tests: the note of the entry of the theory with this proposition*)
 fun entry_note thy prop =
@@ -1625,21 +1670,24 @@ fun warn_local_context {deleted, in_proofs} what pos =
      else " cannot be added to a local context; it takes effect only in the theory"));
 
 (*What is done in the theory alone: the declaration and the deletion of an extraction rule and
-  of a rule of concept_import_simp, and the deletion of an introduction rule; change: what it
-  does there.  In a proof, and on an assumption of a statement, it is refused where the user
-  writes it.  The application while a locale or a class is read, to an assumption outside a
-  local theory, does nothing: the notes of the locale say so.  pos: where the attribute stands*)
-fun on_theory {kind, deleted} pos change context =
+  of a rule of concept_import_simp, the deletion of an introduction rule, and the declaration of
+  an introduction rule about an arbitrary structure; change: what it does there.  In a proof,
+  and on an assumption of a statement, it is refused where the user writes it.  The application
+  while a locale or a class is read, to an assumption outside a local theory, does nothing: the
+  notes of the locale say so.  pos: where the attribute stands; rule: what the texts call the
+  rule, as "concept_extraction rule"*)
+fun on_theory_as rule {deleted} pos change context =
   (case context of
     Context.Theory thy => Context.Theory (change thy)
   | Context.Proof ctxt =>
       if speaks context then
-        (warn_local_context {deleted = deleted, in_proofs = false} ("A " ^ kind ^ " rule") pos;
-         context)
+        (warn_local_context {deleted = deleted, in_proofs = false} ("A " ^ rule) pos; context)
       else if on_level context orelse not (Context_Position.is_visible ctxt) then context
       else if not (Variable.is_body ctxt) andalso Local_Theory.level ctxt = 0 then context
-      else if deleted then error ("Cannot delete a " ^ kind ^ " rule inside a proof context")
-      else error ("Cannot declare a " ^ kind ^ " rule inside a proof context"));
+      else if deleted then error ("Cannot delete a " ^ rule ^ " inside a proof context")
+      else error ("Cannot declare a " ^ rule ^ " inside a proof context"));
+
+fun on_theory {kind, deleted} = on_theory_as (kind ^ " rule") {deleted = deleted};
 
 (*The applications of deletions to the visible theory, each by where the attribute stands and
   by the proposition.  A deletion written inside a locale is applied to the visible theory once
@@ -2014,7 +2062,69 @@ struct
   val of_thm = of_thm hold_premises;
 end;
 
-(*the shapes that a declaration of concept_intro refuses; it gives the fact of the rule*)
+(*Whether a rule ... ==> D ?S in its form, ?S a bare structure variable, is an introduction rule
+  about an arbitrary structure (0 and 3.3 of CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md): some
+  concept premise stands on ?S itself; or none does, each stands on a part of ?S, and one of
+  them is of a predicate other than concept.  A part of ?S is a term other than ?S that comes
+  down to ?S through views, those of major parents too, and components under indices: fields
+  applied to the structure and indices without ?S.  A concept premise under !! or ==> counts by
+  the fact that it concludes.  C ?S ==> D ?S alone, at every type that the predicate of C takes,
+  is no such rule: it is to be registered as an entailment (3.5 of the entry plan).  It gives the
+  number of the only concept premise where that is concept ?S*)
+fun arbitrary_structure_shape thy rule =
+  (case dest_fact thy (Thm.concl_of rule) of
+    SOME (_, _, S as Var _) =>
+      let
+        val base = Concept_Type.base_name thy;
+        val prems = Thm.prems_of rule;
+        val facts =
+          map_index I prems |> map_filter (fn (i, prem) =>
+            if is_concept_premise thy prem then
+              SOME (i, the (dest_fact thy (Logic.strip_assums_concl prem)))
+            else NONE);
+        fun down w =
+          w aconv S orelse
+          (case Concept_Type.dest_view thy w of
+            SOME s => down s
+          | NONE =>
+              (case strip_comb w of
+                (Const (c, _), s :: (indices as _ :: _)) =>
+                  Concept_Type.is_field thy c andalso
+                    not (exists (fn i => Logic.occs (S, i)) indices) andalso down s
+              | _ => false));
+        fun on_itself (_, (_, _, u)) = u aconv S;
+        fun on_part (_, (_, _, u)) = not (u aconv S) andalso down u;
+        val entailment =
+          (case prems of
+            [prem] =>
+              (case dest_fact thy prem of
+                SOME (_, c, u) =>
+                  u aconv S andalso
+                    Sign.typ_instance thy (domain_type (Sign.the_const_type thy c), fastype_of u)
+              | NONE => false)
+          | _ => false);
+      in
+        if entailment then NONE
+        else if exists on_itself facts orelse
+          forall on_part facts andalso exists (fn (_, (C, _, _)) => C <> base) facts
+        then
+          SOME
+           {concept_only =
+              (case facts of
+                [fact as (i, (C, _, _))] =>
+                  if C = base andalso on_itself fact then SOME i else NONE
+              | _ => NONE)}
+        else NONE
+      end
+  | _ => NONE);
+
+(*what a declaration of concept_intro makes of a rule: an entry of the table, its fact; or an
+  introduction rule about an arbitrary structure, for the record*)
+datatype intro_rule =
+  Table_Rule of Form.fact
+| Arbitrary_Structure_Rule of {fact: Form.fact, concept_only: int option};
+
+(*that, and the shapes that a declaration of concept_intro refuses*)
 fun check_rule ctxt th =
   let
     val print = quote o Syntax.string_of_term ctxt;
@@ -2025,26 +2135,55 @@ fun check_rule ctxt th =
           error ("A concept_intro rule cannot have a conclusion that is not a concept fact. \
             \The conclusion of your rule must have the form \"concept_predicate structure\""));
     val form = Form.conclusion fact;
+  in
+    (case schematic_head form of
+      SOME head =>
+        (case arbitrary_structure_shape (Proof_Context.theory_of ctxt) (Form.thm_of fact) of
+          SOME {concept_only} =>
+            Arbitrary_Structure_Rule {fact = fact, concept_only = concept_only}
+        | NONE =>
+            error ("A concept_intro rule cannot have a conclusion about an arbitrary " ^
+              quote (Proof_Context.extern_const ctxt (Form.concept form)) ^
+              " structure. The " ^ Syntax.string_of_term ctxt head ^ " in your " ^
+              print (HOLogic.dest_Trueprop (Thm.concl_of th)) ^ " must not be a variable"))
+    | NONE =>
+        (case Form.inner form of
+          u as (_ $ arg) =>
+            if is_Var (Term.head_of u) then
+              let val show = Syntax.string_of_term ctxt in
+                error ("A concept_intro rule cannot have a conclusion about a variable applied \
+                  \to a term other than bound variables. The " ^ show (Term.head_of u) ^
+                  " in your " ^ print (HOLogic.dest_Trueprop (Thm.concl_of th)) ^
+                  " must not be applied to " ^ (if is_Var arg then show arg else print arg))
+              end
+            else Table_Rule fact
+        | _ => Table_Rule fact))
+  end;
+
+(*th as an introduction rule about an arbitrary structure; none for every other rule*)
+fun as_arbitrary_structure_rule ctxt th =
+  (case check_rule ctxt th of
+    Arbitrary_Structure_Rule rule => SOME rule
+  | Table_Rule _ => NONE)
+  handle ERROR _ => NONE;
+
+(*The declaration of th, which the attribute kind makes, into the record.  The warning of 7.2 of
+  CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md where the only concept premise is concept ?S: printed
+  on each application to the visible theory, not at an activation; written in a locale, once for
+  each interpretation that it has there.  i numbers the premises of th too, for the form keeps
+  them in their order; the text quotes the premise as the user wrote it*)
+fun register_arbitrary_structure_rule kind safety pos th {fact, concept_only} thy =
+  let
     val _ =
-      (case schematic_head form of
-        SOME head =>
-          error ("A concept_intro rule cannot have a conclusion about an arbitrary " ^
-            quote (Proof_Context.extern_const ctxt (Form.concept form)) ^
-            " structure. The " ^ Syntax.string_of_term ctxt head ^ " in your " ^
-            print (HOLogic.dest_Trueprop (Thm.concl_of th)) ^ " must not be a variable")
-      | NONE =>
-          (case Form.inner form of
-            u as (_ $ arg) =>
-              if is_Var (Term.head_of u) then
-                let val show = Syntax.string_of_term ctxt in
-                  error ("A concept_intro rule cannot have a conclusion about a variable applied \
-                    \to a term other than bound variables. The " ^ show (Term.head_of u) ^
-                    " in your " ^ print (HOLogic.dest_Trueprop (Thm.concl_of th)) ^
-                    " must not be applied to " ^ (if is_Var arg then show arg else print arg))
-                end
-              else ()
-          | _ => ()));
-  in fact end;
+      (case concept_only of
+        SOME i =>
+          if Context_Position.is_visible_global thy then
+            warning ("A " ^ kind ^ " rule whose only concept premise is " ^
+              quote (Syntax.string_of_term_global thy (nth (Thm.prems_of th) i)) ^
+              " performs poorly" ^ Position.here pos)
+          else ()
+      | NONE => ());
+  in add_arbitrary_structure_rule safety pos th fact thy end;
 
 
 
@@ -2282,8 +2421,8 @@ fun found_in_conclusion thy rule =
 
 in
 
-(*the result of the check; what a tool asks before it declares*)
-fun check_extraction ctxt th =
+(*the check of th as an extraction rule*)
+fun extraction_verdict ctxt th =
   let
     val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
     fun not_accepted found =
@@ -2309,38 +2448,50 @@ fun check_extraction ctxt th =
         | found => not_accepted found))
   end;
 
+(*the result of the check; what a tool asks before it declares.  An introduction rule about an
+  arbitrary structure is accepted in both modes: both attributes put it into the record (7.3 of
+  CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md)*)
+fun check_extraction ctxt th =
+  if is_some (as_arbitrary_structure_rule ctxt th) then Accepted else extraction_verdict ctxt th;
+
 end;
 
-(*the rules live in the theory (on_theory).  pos: where the attribute stands*)
+(*the rules live in the theory (on_theory), as introduction rules about an arbitrary structure
+  do.  pos: where the attribute stands*)
 fun register_extraction pos th =
   on_theory {kind = "concept_extraction", deleted = false} pos (fn thy =>
-    let
-      val ctxt = Proof_Context.init_global thy;
-      val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
-      val _ =
-        (case check_extraction ctxt th of
-          Accepted => ()
-        | Refused msg => error msg
-        | Not_Accepted {text, ...} =>
-            (if Config.get ctxt extraction_strict then error else warning) text);
-      val ancestors = length (Context.ancestors_of thy);
-      val name = Context.theory_long_name thy;
-    in
-      thy |> Extractions.map (fn (rules, declared) =>
-        let val number = the_default 0 (Symtab.lookup declared name) in
-          (Item_Net.update
-            {rule = Thm.trim_context rule, key = (ancestors, (name, number)),
-             name = if Thm.has_name_hint th then Thm.get_name_hint th else Thm_Name.empty,
-             deepens = Loop.can_deepen rule}
-            rules,
-           Symtab.update (name, number + 1) declared)
-        end)
+    let val ctxt = Proof_Context.init_global thy in
+      (case as_arbitrary_structure_rule ctxt th of
+        SOME arbitrary =>
+          register_arbitrary_structure_rule "concept_extraction" Unsafe pos th arbitrary thy
+      | NONE =>
+          let
+            val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
+            val _ =
+              (case extraction_verdict ctxt th of
+                Accepted => ()
+              | Refused msg => error msg
+              | Not_Accepted {text, ...} =>
+                  (if Config.get ctxt extraction_strict then error else warning) text);
+            val ancestors = length (Context.ancestors_of thy);
+            val name = Context.theory_long_name thy;
+          in
+            thy |> Extractions.map (fn (rules, declared) =>
+              let val number = the_default 0 (Symtab.lookup declared name) in
+                (Item_Net.update
+                  {rule = Thm.trim_context rule, key = (ancestors, (name, number)),
+                   name = if Thm.has_name_hint th then Thm.get_name_hint th else Thm_Name.empty,
+                   deepens = Loop.can_deepen rule}
+                  rules,
+                 Symtab.update (name, number + 1) declared)
+              end)
+          end)
     end);
 
 (*The rules of the theory that state the proposition of th, whatever the names of its
   variables, leave it, as a rule leaves the simpset by "simp del": a merge with a theory that
   still has such a rule brings it back, and what the rule has stored stays (2.3 of the entry
-  plan)*)
+  plan).  So does such an introduction rule about an arbitrary structure*)
 fun delete_extraction pos th =
   on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
     let
@@ -2348,10 +2499,12 @@ fun delete_extraction pos th =
       val stated =
         Item_Net.content (extraction_rules thy)
         |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
+      val (in_record, thy') = delete_arbitrary_structure_rule prop thy;
     in
-      thy
+      thy'
       |> Extractions.map (apfst (fold Item_Net.remove stated))
-      |> note_deletion "concept_extraction" pos (prop, th) {found = not (null stated)}
+      |> note_deletion "concept_extraction" pos (prop, th)
+          {found = not (null stated) orelse in_record}
     end);
 
 (*an attribute that its parser makes from the position of its name: it is defined on its whole
@@ -5031,31 +5184,45 @@ fun intro_rule_changed pos change thy =
   cache out (take_table_out), takes the rule in itself, and then puts the entries of the rule
   with the marks of the declaration.  Put first, they would hide the rule from what takes it
   apart.  What it takes out waits in Taken_Out.  On a level of a local theory it does nothing
-  but warn where speaks holds*)
+  but warn where speaks holds.  An introduction rule about an arbitrary structure goes into
+  the record, in the theory alone*)
 fun register_rule {safe} pos th context =
-  if on_level context then
-    (if speaks context then
-       warn_local_context {deleted = false, in_proofs = true} "A concept_intro rule" pos
-     else ();
-     context)
-  else
-    let
-      val fact = check_rule (Context.proof_of context) th;
-      val marks = {user = true, safety = if safe then Safe_By_User else Unsafe, pos = pos};
-    in
-      (case context of
-        Context.Theory thy =>
-          Context.Theory
-            (thy |> register_theory (rule_entries marks {rule = th, theorem = th})
-              |> intro_rule_changed pos {rule = th, safe = safe, delete = false})
-      | Context.Proof ctxt =>
-          let
-            val ctxt' =
-              ctxt |> take_table_out |> take_in th |-> (fn (products, (loops, stopped)) =>
-                (warn_loops ctxt NONE loops; warn_stopped ctxt stopped;
-                 Taken_Out.map (fn ths => ths @ products)));
-          in Context.Proof (fold (#2 oo add_contextual) (own_entries ctxt' marks fact) ctxt') end)
-    end;
+  let
+    val arbitrary = "concept_intro rule about an arbitrary structure";
+    val safety = if safe then Safe_By_User else Unsafe;
+  in
+    if on_level context then
+      (if speaks context then
+         if is_some (as_arbitrary_structure_rule (Context.proof_of context) th) then
+           warn_local_context {deleted = false, in_proofs = false} ("A " ^ arbitrary) pos
+         else warn_local_context {deleted = false, in_proofs = true} "A concept_intro rule" pos
+       else ();
+       context)
+    else
+      (case check_rule (Context.proof_of context) th of
+        Arbitrary_Structure_Rule rule =>
+          on_theory_as arbitrary {deleted = false} pos
+            (register_arbitrary_structure_rule "concept_intro" safety pos th rule #>
+              intro_rule_changed pos {rule = th, safe = safe, delete = false})
+            context
+      | Table_Rule fact =>
+          let val marks = {user = true, safety = safety, pos = pos} in
+            (case context of
+              Context.Theory thy =>
+                Context.Theory
+                  (thy |> register_theory (rule_entries marks {rule = th, theorem = th})
+                    |> intro_rule_changed pos {rule = th, safe = safe, delete = false})
+            | Context.Proof ctxt =>
+                let
+                  val ctxt' =
+                    ctxt |> take_table_out |> take_in th |-> (fn (products, (loops, stopped)) =>
+                      (warn_loops ctxt NONE loops; warn_stopped ctxt stopped;
+                       Taken_Out.map (fn ths => ths @ products)));
+                in
+                  Context.Proof (fold (#2 oo add_contextual) (own_entries ctxt' marks fact) ctxt')
+                end)
+          end)
+  end;
 
 (*The deletion, in the theory alone (on_theory): the entries of a context would need a set of
   deleted propositions that every lookup reads.  The rule is known by the proposition that th
@@ -5067,19 +5234,25 @@ fun register_rule {safe} pos th context =
   completion of an entry that stays), and it is then what those put, joined, except where the
   entry plan lists otherwise.  What th gave when it was taken apart stays (2.3 of the entry
   plan).  That registration speaks as every registration does: where the limit stops what a
-  completion gives when it is taken apart, it says so at the deletion*)
+  completion gives when it is taken apart, it says so at the deletion.  An introduction rule
+  about an arbitrary structure leaves the record*)
 fun delete_rule pos th =
   on_theory {kind = "concept_intro", deleted = true} pos (fn thy =>
     let
       val prop = rule_prop th;
-      val (found, thy') =
+      val (in_table, thy') =
         (case unregister_theory prop thy of
           SOME ({put_back, by_user}, thy') =>
             (true,
              thy' |> register_theory (K (put_back, []))
              |> by_user ? intro_rule_changed pos {rule = th, safe = false, delete = true})
         | NONE => (false, thy));
-    in note_deletion "concept_intro" pos (prop, th) {found = found} thy' end);
+      val (in_record, thy'') = delete_arbitrary_structure_rule prop thy';
+    in
+      thy''
+      |> in_record ? intro_rule_changed pos {rule = th, safe = false, delete = true}
+      |> note_deletion "concept_intro" pos (prop, th) {found = in_table orelse in_record}
+    end);
 
 (*"add" and "del" as the attribute iff of HOL has them*)
 val _ =
