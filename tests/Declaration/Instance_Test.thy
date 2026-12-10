@@ -470,6 +470,28 @@ ML \<open>
   val _ = I.check (named "group.inv (G :: 'a group)") "No selector equation for \"group.inv G\"";
 \<close>
 
+text \<open>The right side of the equation is rewritten by the selector Simpset: a field read in two
+  steps, by the source of m.of and by the value of group.sub, is one equation, and one under the
+  premise of the first step\<close>
+
+lemmas carrier_of = [[concept_selector "monoid.carrier (m.of G H)"]]
+lemmas monoid_res =
+  [[concept_selector "group.monoid (grp.res (ordered_group.group (og.triv int.group UNIV)) H)"]]
+
+ML \<open>
+  val _ =
+    \<^assert> (Thm.prop_of @{thm carrier_of} aconv
+      prop "monoid.carrier (m.of (G :: 'a group) H) = H");
+  val _ =
+    \<^assert> (Thm.prop_of @{thm monoid_res} aconv
+      prop ("concept (grp.res (ordered_group.group (og.triv int.group UNIV)) H) \<Longrightarrow> " ^
+        "group.monoid (grp.res (ordered_group.group (og.triv int.group UNIV)) H) = " ^
+        "group.monoid int.group"));
+\<close>
+
+lemma "x \<in> monoid.carrier (m.of G H) \<Longrightarrow> x \<in> H"
+  by (metis [[concept_selector "monoid.carrier (m.of G H)"]])
+
 text \<open>The trigger names an equation by a text that reads back to its term: where the system's
   text would be read at another type, with free variables for schematic ones, or not at all, as
   for a hidden constant\<close>
@@ -512,6 +534,10 @@ ML \<open>
     expect (Proof_Context.bind_term (("G", 0), \<^term>\<open>int.group\<close>) ctxt)
       (read "\<forall>H x y. monoid.mult (group.monoid (group.sub (G :: int group) H)) x y = x")
       eq_at_int;
+  (*a field read in two steps: the equation offered is the one to its value*)
+  val _ =
+    expect ctxt (read "\<forall>(G :: int group) H x. x \<in> monoid.carrier (m.of G H) \<longrightarrow> x \<in> H")
+      "monoid.carrier (m.of (G :: int group) H) = H";
   (*a hidden constant, which no text but the elaborated one reads*)
   val _ =
     expect ctxt

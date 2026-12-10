@@ -2584,11 +2584,18 @@ fun selector_equation ctxt t =
     SOME th => SOME (HOLogic.mk_obj_eq th)
   | NONE => source_equation ctxt t);
 
-(*the equation named by a term; the variables that the context does not fix are schematic*)
+(*the equation named by a term, its right side rewritten by the selector Simpset, so that a
+  field read in several steps is one equation; the variables that the context does not fix
+  are schematic*)
 fun named_equation ctxt t =
-  let val ctxt' = Proof_Context.augment t ctxt in
+  let
+    val ctxt' = Proof_Context.augment t ctxt;
+    fun onward th =
+      Conv.fconv_rule (Conv.concl_conv (Thm.nprems_of th)
+        (HOLogic.Trueprop_conv (Conv.arg_conv (selector_conv ctxt')))) th;
+  in
     (case selector_equation ctxt' t of
-      SOME th => Drule.zero_var_indexes (singleton (Variable.export ctxt' ctxt) th)
+      SOME th => Drule.zero_var_indexes (singleton (Variable.export ctxt' ctxt) (onward th))
     | NONE => error ("No selector equation for " ^ quote (Syntax.string_of_term ctxt t)))
   end;
 
