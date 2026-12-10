@@ -6,6 +6,8 @@ theory Items_Base
   imports Concept.Concept
 begin
 
+ML_file "../thread_messages.ML"
+
 concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
 concept 'a comm_monoid = "'a monoid"
 concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
@@ -131,14 +133,8 @@ fun place ctxt l s =
 fun honest l =
   forall (fn (prop, th) => R.canonical (Thm.prop_of (th ())) aconv R.canonical prop) l;
 
-(*the warnings that f prints on x (the lines of the trace are warnings too)*)
-fun warned f x =
-  let
-    val said = Unsynchronized.ref ([]: string list);
-    val y =
-      Unsynchronized.setmp Private_Output.warning_fn
-        (fn ss => Unsynchronized.change said (cons (clean (implode ss)))) f x;
-  in (y, rev (! said)) end;
+(*the warnings that f prints on x in this thread (the lines of the trace are warnings too)*)
+fun warned f x = Thread_Messages.warnings (fn () => f x);
 (*a theory with parents, made here and ended*)
 fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
 

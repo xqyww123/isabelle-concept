@@ -9,6 +9,8 @@ theory Arbitrary_Structure_Rules_Test
   imports Concept.Concept
 begin
 
+ML_file "../thread_messages.ML"
+
 concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
 concept 'a comm_monoid = "'a monoid"
 concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
@@ -86,17 +88,15 @@ fun declared text th thy =
       Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
   in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] th thy) end;
 
-(*f on x: its result or its error, and the warnings and tracing lines that it gives*)
+(*f on x: its result or its error, and the warnings and tracing lines that it gives in this
+  thread*)
 fun said f x =
   let
-    val warnings = Unsynchronized.ref ([]: string list);
-    val traces = Unsynchronized.ref ([]: string list);
-    fun keep r ss = Unsynchronized.change r (cons (clean (implode ss)));
-    val y =
-      Unsynchronized.setmp Private_Output.warning_fn (keep warnings)
-        (Unsynchronized.setmp Private_Output.tracing_fn (keep traces)
-          (fn x' => Exn.Res (f x') handle ERROR msg => Exn.Exn (ERROR (clean msg)))) x;
-  in (y, rev (! warnings), rev (! traces)) end;
+    val ((y, traces), warnings) =
+      Thread_Messages.warnings (fn () =>
+        Thread_Messages.tracing (fn () =>
+          Exn.Res (f x) handle ERROR msg => Exn.Exn (ERROR (clean msg))));
+  in (y, warnings, traces) end;
 
 fun record thy = R.arbitrary_structure_rules (Proof_Context.init_global thy);
 fun entry_of thy th =
