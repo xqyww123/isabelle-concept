@@ -2,6 +2,8 @@ theory Step_Bound_Test
   imports Node_Test
 begin
 
+ML_file "../thread_messages.ML"
+
 text \<open>The messages about several values of one field of an instance; the bound on the
   simplifier steps in each unit of work of the type layer.\<close>
 
@@ -348,21 +350,8 @@ text \<open>the unit that gives none for want of steps says so once, with what i
   term, a proposition, or the equation of the two terms it was to make the same.  Nothing without
   the option, and nothing from a unit that ends within its bound\<close>
 ML \<open>
-  (*what this thread traces while f runs; the hook is one for all threads, so the tracing of the
-    others is passed on*)
-  fun traced f =
-    let
-      val self = Isabelle_Thread.self ();
-      val messages = Unsynchronized.ref ([]: string list);
-      val pass = ! Private_Output.tracing_fn;
-      val _ =
-        Unsynchronized.setmp Private_Output.tracing_fn
-          (fn ss =>
-            if Isabelle_Thread.equal (Isabelle_Thread.self (), self)
-            then messages := Protocol_Message.clean_output (implode ss) :: ! messages
-            else pass ss)
-          f ();
-    in rev (! messages) end;
+  (*what this thread traces while f runs*)
+  fun traced f = #2 (Thread_Messages.tracing f);
   fun stopped s =
     "the selector Simpset stopped: it reached its bound of 150 simplifier steps.\n" ^
     "  simplifying: " ^ s;

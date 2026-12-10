@@ -6,6 +6,8 @@ theory Search_Test
   imports Search_Tidy_Test
 begin
 
+ML_file "../thread_messages.ML"
+
 text \<open>The tests state their facts in contexts and rely on the facts being taken as they come.\<close>
 
 declare [[auto_concept_extraction]]
@@ -101,48 +103,9 @@ struct
     let val (r, {goals, ...}) = Concept_Search.search_with_counts options ctxt (goal ctxt s)
     in string_of_int goals ^ " goals, " ^ result ctxt r end;
 
-  (*The result of f with what it traces, or with what it warns of, in this thread, in the
-    order of the messages.  The hook of a kind of message is replaced once for the session and
-    hands each message to the thread that asked for it: Unsynchronized.setmp on the hook in two
-    theories at a time would let one of them restore the hook of the other away, which then
-    captures nothing*)
-  local
-    fun hooked name (hook: (string list -> unit) Unsynchronized.ref) =
-      {hook = hook,
-       sinks =
-        Synchronized.var ("search tests: " ^ name)
-          ([]: (Isabelle_Thread.T * string list Unsynchronized.ref) list),
-       installed = Synchronized.var ("search tests: hook of " ^ name) false};
-    val tracing_hook = hooked "tracing" Private_Output.tracing_fn;
-    val warning_hook = hooked "warning" Private_Output.warning_fn;
-    fun capture {hook, sinks, installed} f =
-      let
-        fun install () =
-          Synchronized.change installed (fn is_there =>
-            (if is_there then ()
-             else
-               let val pass = ! hook in
-                 hook := (fn ss =>
-                   (case
-                     AList.lookup Isabelle_Thread.equal (Synchronized.value sinks)
-                       (Isabelle_Thread.self ())
-                    of
-                     SOME messages =>
-                       messages := Protocol_Message.clean_output (implode ss) :: ! messages
-                   | NONE => pass ss))
-               end;
-             true));
-        val self = Isabelle_Thread.self ();
-        val messages = Unsynchronized.ref ([]: string list);
-        fun leave () = Synchronized.change sinks (AList.delete Isabelle_Thread.equal self);
-        val _ = install ();
-        val _ = Synchronized.change sinks (cons (self, messages));
-        val result = \<^try>\<open>f () finally leave ()\<close>;
-      in (result, rev (! messages)) end;
-  in
-    fun captured f = capture tracing_hook f;
-    fun warned f = capture warning_hook f;
-  end;
+  (*the result of f with what it traces, or with what it warns of, in this thread*)
+  val captured = Thread_Messages.tracing;
+  val warned = Thread_Messages.warnings;
 
   (*what f traces in this thread*)
   fun traced f = #2 (captured f);
