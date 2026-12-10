@@ -269,6 +269,86 @@ ML \<open>
       \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (oh.of G H)))\<close>)) = 1);
 \<close>
 
+text \<open>Three levels, in a tower four levels high: og3 has ordered_group as its major parent.  Each
+  source below the given view is made of the one above it, under the condition of the given term;
+  a leaf of the bottom node is given a second time.  With a global instance as the given term
+  no source has a condition\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>o3_hom\<close>, args = [a, b],
+    parent = SOME ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>og_hom\<close>),
+    items =
+     [view "QA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>og3\<close>) [("ordered_group", "OA")],
+      view "QB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>og3\<close>) [("ordered_group", "OB")]]} #> snd\<close>
+
+setup \<open>fn thy =>
+  let
+    val ctxt = Proof_Context.init_global thy |> fold (Variable.declare_typ o TFree) [a, b];
+    val GT = Syntax.read_typ ctxt "'a og3" and HT = Syntax.read_typ ctxt "'b og3";
+    val ([g, h], ctxt) = Proof_Context.add_fixes
+      [(Binding.name "G", SOME GT, NoSyn), (Binding.name "H", SOME HT, NoSyn)] ctxt;
+  in
+    Concept_Type.define_instance ctxt
+      {family = NONE, name = I.qb "o3h" "of", define = true,
+       concept = ([TFree a, TFree b], \<^type_name>\<open>o3_hom\<close>),
+       params = [Free (g, GT), Free (h, HT)],
+       where_ =
+        Concept_Type.Clauses
+          (map (apfst I.path)
+            [("QA", "G"), ("QB", "H"), ("map", "\<lambda>x. undefined"),
+             ("MA.mult",
+              "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group (og3.ordered_group G))) x y")]),
+       premises = []} thy |> snd
+  end\<close>
+
+setup \<open>
+  I.def_global ("int", "o3h") ([I.intT, I.intT], \<^type_name>\<open>o3_hom\<close>)
+    [("QA", "int.og3"), ("QB", "int.og3"), ("map", "id")] #> snd\<close>
+
+lemma "concept G \<Longrightarrow> o3_hom.QA (o3h.of G H) = G" by simp
+lemma "concept G \<Longrightarrow> og_hom.OA (o3_hom.og_hom (o3h.of G H)) = og3.ordered_group G" by simp
+lemma
+  "concept G \<Longrightarrow>
+    group_hom.GA (og_hom.group_hom (o3_hom.og_hom (o3h.of G H))) =
+      ordered_group.group (og3.ordered_group G)"
+  by simp
+lemma
+  "concept G \<Longrightarrow>
+    monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (o3_hom.og_hom (o3h.of G H)))) =
+      group.monoid (ordered_group.group (og3.ordered_group G))"
+  by simp
+lemma
+  "concept H \<Longrightarrow>
+    monoid_hom.MB (group_hom.monoid_hom (og_hom.group_hom (o3_hom.og_hom (o3h.of G H)))) =
+      group.monoid (ordered_group.group (og3.ordered_group H))"
+  by simp
+lemma
+  "monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (o3_hom.og_hom int.o3h))) =
+    group.monoid (ordered_group.group (og3.ordered_group int.og3))"
+  by simp
+
+ML \<open>
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  val oh = \<^const_name>\<open>o3_hom.og_hom\<close> and gh = \<^const_name>\<open>og_hom.group_hom\<close>
+  and mh = \<^const_name>\<open>group_hom.monoid_hom\<close>;
+  val expected =
+    [[\<^const_name>\<open>o3_hom.QA\<close>], [\<^const_name>\<open>o3_hom.QB\<close>],
+     [oh, \<^const_name>\<open>og_hom.OA\<close>], [oh, \<^const_name>\<open>og_hom.OB\<close>],
+     [oh, gh, \<^const_name>\<open>group_hom.GA\<close>], [oh, gh, \<^const_name>\<open>group_hom.GB\<close>],
+     [oh, gh, mh, \<^const_name>\<open>monoid_hom.MA\<close>], [oh, gh, mh, \<^const_name>\<open>monoid_hom.MB\<close>]];
+  fun paths c = map #path (#sources (the (Concept_Type.get_instance thy c)));
+  val _ = \<^assert> (paths \<^const_name>\<open>o3h.of\<close> = expected);
+  val _ = \<^assert> (paths \<^const_name>\<open>int.o3h\<close> = expected);
+  fun nprems t = Thm.nprems_of (the (Concept_Type.source_equation ctxt t));
+  val _ =
+    \<^assert> (nprems
+      \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (o3_hom.og_hom (o3h.of G H))))\<close> = 1);
+  val _ =
+    \<^assert> (nprems
+      \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (o3_hom.og_hom int.o3h)))\<close> = 0);
+\<close>
+
 text \<open>Two levels again; the first passes a view with a qualifier, the second only the view of a
   major parent.  Neither source is under a condition: the first has none, and the second is
   made of the first\<close>
