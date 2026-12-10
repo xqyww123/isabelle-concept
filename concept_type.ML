@@ -130,6 +130,14 @@ sig
   val layers_of: theory -> parent -> string list
   val own_layer: theory -> {family: string, concept: string} -> string * covering option
   val covered_layer: theory -> {family: string, concept: string} -> covering option
+  datatype member_head = Own of string | Continued of string
+  type member =
+   {family: string, concept: string, head: member_head, pos: Position.T,
+    major_clauses: (string list * string) list}
+  val member_name: string -> string -> string
+  val add_member: member -> theory -> theory
+  val get_member: theory -> string -> member option
+  val members: theory -> (string * member) list
   val passed_to: theory -> string -> term list -> term list
   val define_instance: Proof.context ->
     {family: string option, name: binding, define: bool, concept: parent, params: term list,
@@ -314,21 +322,47 @@ fun commas_and [x] = x
 type provider =
   {member: string, shown: string, theory: string, pos: Position.T, layers: string list};
 
-(*family ~> a concept owning a type ~> the provider of its node.  Theories can be merged when
-  they agree on the provider of every node*)
+(*a member of a family by its name as written, a.D, whether or not it provides a node (5.6 of
+  the plan of zone C).  head: Own c, its own constant c; Continued c, it defines no constant and
+  continues the member whose constant is c.  pos: of its binding.  major_clauses: the clauses of
+  its declaration whose path walks the major chain only, each by its path and its term as
+  written*)
+datatype member_head = Own of string | Continued of string;
+type member =
+ {family: string, concept: string, head: member_head, pos: Position.T,
+  major_clauses: (string list * string) list};
+
+(*the name of the member of a family for a concept, or for a constant: a.D for D the base name*)
+fun member_name family c = family ^ "." ^ Long_Name.base_name c;
+
+(*a member as the table keeps it, with the theory where it is declared*)
+type kept = {member: member, theory: string};
+
+(*two entries of one name are one member: the same constant, or no constant and declared in
+  the same theory*)
+fun same_member ({member = m, theory}: kept, {member = m', theory = theory'}: kept) =
+  (case (#head m, #head m') of
+    (Own c, Own c') => c = c'
+  | (Continued _, Continued _) => theory = theory'
+  | _ => false);
+
+(*nodes: family ~> a concept owning a type ~> the provider of its node; members: by their names.
+  Theories can be merged when they agree on the provider of every node and on the member of
+  every name.  A name whose members a disagreement on a node lists in full, at the type of those
+  members, is not listed again*)
 structure Families = Theory_Data'
 (
-  type T = provider Symtab.table Symtab.table;
-  val empty = Symtab.empty;
+  type T = {nodes: provider Symtab.table Symtab.table, members: kept Symtab.table};
+  val empty = {nodes = Symtab.empty, members = Symtab.empty};
   fun merge (args: (theory * T) list) =
     let
       val keys =
-        fold (fn (_, tab) => Symtab.fold (fn (family, layers) =>
-          fold (fn layer => insert (op =) (family, layer)) (Symtab.keys layers)) tab) args [];
+        fold (fn (_, {nodes, ...}) => Symtab.fold (fn (family, layers) =>
+          fold (fn layer => insert (op =) (family, layer)) (Symtab.keys layers)) nodes) args [];
       (*the theories with a provider of the layer, each with it*)
       fun users (family, layer) =
-        args |> map_filter (fn (thy, tab) =>
-          Symtab.lookup tab family
+        args |> map_filter (fn (thy, {nodes, ...}) =>
+          Symtab.lookup nodes family
           |> Option.mapPartial (fn layers => Symtab.lookup layers layer)
           |> Option.map (pair (Context.theory_base_name thy)));
       (*a layer with several providers: the family with the last layer that these have in
@@ -357,6 +391,29 @@ structure Families = Theory_Data'
           | NONE => I)) keys []
         |> sort (prod_ord string_ord (rev_order o int_ord) o
             apply2 (fn ((family, _), (depth, _)) => (family, depth)));
+      (*every name with the theories that have it, in their order, each with its member*)
+      val held =
+        fold_rev (fn (thy, {members, ...}) =>
+          Symtab.fold (fn (name, kept) => Symtab.cons_list (name, (thy, kept))) members)
+          args Symtab.empty;
+      (*whether a disagreement on a node lists these holders of a name in full, at the type of
+        their members*)
+      fun listed name holders =
+        conflicts |> exists (fn ((_, layer), (_, used)) =>
+          holders |> forall (fn (thy, {member = {concept, ...}, ...}: kept) =>
+            #owner (the_entry thy concept) = layer andalso
+              (case AList.lookup (op =) used (Context.theory_base_name thy) of
+                SOME {shown, ...} => shown = name
+              | NONE => false)));
+      (*the names with several members, with the theories that have each, each with its
+        member, except those that a disagreement on a node lists; sorted by name*)
+      val clashes =
+        Symtab.dest held
+        |> map_filter (fn (name, holders) =>
+          (case distinct same_member (map #2 holders) of
+            _ :: _ :: _ => if listed name holders then NONE else SOME (name, holders)
+          | _ => NONE))
+        |> sort_by #1;
       val theories = map (Context.theory_base_name o #1) args;
       fun in_order names = filter (member (op =) names) theories;
       fun importing names =
@@ -364,39 +421,74 @@ structure Families = Theory_Data'
         else commas_and (map quote names) ^ " all import";
       fun part ((family, layer), _) =
         "the " ^ Long_Name.base_name layer ^ " part of the family " ^ quote family;
-      fun base ((family, layer), _) = quote (family ^ "." ^ Long_Name.base_name layer);
+      fun base ((family, layer), _) = quote (member_name family layer);
       fun uses indent (_, (_, used)) =
         in_order (map #1 used) |> map (fn name =>
           let val {shown, pos, theory, ...}: provider = the (AList.lookup (op =) used name) in
             indent ^ quote name ^ " uses " ^ quote shown ^ Position.here pos ^ " defined in " ^
               quote theory
           end);
-      val names = in_order (maps (map #1 o #2 o #2) conflicts);
+      fun holds indent (name, holders) =
+        holders |> map (fn (thy, {member = {pos, ...}, theory}: kept) =>
+          indent ^ quote (Context.theory_base_name thy) ^ " uses " ^ quote name ^
+            Position.here pos ^ " defined in " ^ quote theory);
+      val names =
+        in_order
+          (maps (map #1 o #2 o #2) conflicts @
+            maps (map (Context.theory_base_name o #1) o #2) clashes);
       fun cannot what =
         "Cannot merge theories " ^ commas_and (map quote names) ^ ": they disagree on " ^ what;
+      fun parts_of cs =
+        (case cs of
+          [_] => "1 part of a family"
+        | _ =>
+            string_of_int (length cs) ^ " parts of " ^
+              (case distinct (op =) (map (#1 o #1) cs) of
+                [family] => "the family " ^ quote family
+              | _ => "families"));
+      fun names_of [_] = "1 name"
+        | names_of ns = string_of_int (length ns) ^ " names";
+      val sections =
+        maps (fn c => ("  " ^ part c ^ " (common base: " ^ base c ^ ")") :: uses "    " c)
+          conflicts @
+        maps (fn n => ("  " ^ quote (#1 n)) :: holds "    " n) clashes;
     in
-      (case conflicts of
-        [] =>
-          fold (fn (_, tab) => fn tab' => Symtab.join (K (Symtab.merge (K true))) (tab', tab))
-            args empty
-      | [c] =>
+      (case (conflicts, clashes) of
+        ([], []) =>
+          fold (fn (_, {nodes, members}) => fn {nodes = nodes', members = members'} =>
+            {nodes = Symtab.join (K (Symtab.merge (K true))) (nodes', nodes),
+             members = Symtab.merge (K true) (members', members)}) args empty
+      | ([c], []) =>
           error (cat_lines
             ([cannot (part c)] @ uses "  " c @
               ["You must define " ^ base c ^ " in a theory that " ^ importing names ^
                 ", to serve as the common base"]))
-      | cs =>
+      | (cs, []) =>
           error (cat_lines
-            ([cannot (string_of_int (length cs) ^ " parts of " ^
-                (case distinct (op =) (map (#1 o #1) cs) of
-                  [family] => "the family " ^ quote family
-                | _ => "families"))] @
-              maps (fn c => ("  " ^ part c ^ " (common base: " ^ base c ^ ")") :: uses "    " c)
-                cs @
-              ["You must define each common base in a theory that " ^ importing names])))
+            ([cannot (parts_of cs)] @ sections @
+              ["You must define each common base in a theory that " ^ importing names]))
+      | ([], [n]) =>
+          error (cat_lines
+            ([cannot (quote (#1 n))] @ holds "  " n @
+              ["You must define " ^ quote (#1 n) ^ " only once, in a theory that " ^
+                importing names]))
+      | ([], ns) =>
+          error (cat_lines
+            ([cannot (names_of ns)] @ sections @
+              ["You must define each name only once, in a theory that " ^ importing names]))
+      | (cs, ns) =>
+          error (cat_lines
+            ([cannot (parts_of cs ^ " and " ^ names_of ns)] @ sections @
+              ["You must define each common base, and each name only once, in a theory that " ^
+                importing names])))
     end;
 );
 
-fun providers thy family = the_default Symtab.empty (Symtab.lookup (Families.get thy) family);
+fun map_nodes f = Families.map (fn {nodes, members} => {nodes = f nodes, members = members});
+fun map_members f = Families.map (fn {nodes, members} => {nodes = nodes, members = f members});
+
+fun providers thy family =
+  the_default Symtab.empty (Symtab.lookup (#nodes (Families.get thy)) family);
 
 
 (* what other packages see *)
@@ -3354,6 +3446,18 @@ fun covered_layer thy {family, concept} =
   get_first (covering thy family)
     (layers_of thy (map TFree (#args (the_entry thy concept)), concept));
 
+(*a member declared in this theory, by its name a.D*)
+fun add_member (member as {family, concept, ...}: member) thy =
+  map_members
+    (Symtab.update
+      (member_name family concept, {member = member, theory = Context.theory_base_name thy}))
+    thy;
+
+fun get_member thy name =
+  Option.map (#member: kept -> member) (Symtab.lookup (#members (Families.get thy)) name);
+
+fun members thy = map (apsnd (#member: kept -> member)) (Symtab.dest (#members (Families.get thy)));
+
 
 (*the parameters of an instance as a member of its family takes them: each a structure under the
   views to the type of the member's parameter, where there are such views.  Where the member has
@@ -3844,7 +3948,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
          {member = cname, shown = xname, theory = Context.theory_base_name thy,
           pos = Binding.pos_of b, layers = layers_of thy p_D};
         fun provide f =
-          Families.map (Symtab.map_default (f, Symtab.empty)
+          map_nodes (Symtab.map_default (f, Symtab.empty)
             (fold (fn layer => Symtab.default (layer, provider)) (#layers provider)));
       in
         ({instance = instance_of thy2 instance, term = lhs},

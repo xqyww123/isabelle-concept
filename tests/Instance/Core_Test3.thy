@@ -881,4 +881,28 @@ lemma "nmon nr.nmon" by (rule nr.nmon)
 lemma "nmon.monoid nr.nmon = nr.monoid" by simp
 lemma "rmon nr.monoid" by (rule nr.rmon)
 
+
+section \<open>The table of the members\<close>
+
+text \<open>The command enters each member of a family into the table of the type layer by its name
+  as written: with its own constant, or with the constant of the member that it continues, and
+  with the clauses of its declaration whose path walks the major chain only, as written.  An
+  instance in no family is not entered.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  fun head name = Option.map #head (Concept_Type.get_member thy name);
+  fun major_clauses name = Option.map #major_clauses (Concept_Type.get_member thy name);
+  val _ = \<^assert> (head "z.monoid" = SOME (Concept_Type.Own \<^const_name>\<open>z.monoid\<close>));
+  val _ =
+    \<^assert> (head "z.comm_group" = SOME (Concept_Type.Continued \<^const_name>\<open>z.group\<close>));
+  val _ = \<^assert> (head "nr.rmon" = SOME (Concept_Type.Continued \<^const_name>\<open>nr.monoid\<close>));
+  val _ = \<^assert> (major_clauses "v.group" = SOME [(["monoid"], "zint")]);
+  val _ = \<^assert> (major_clauses "z.monoid" = SOME []);
+  val _ = \<^assert> (is_none (Concept_Type.get_member thy "natm.monoid"));
+  val _ =
+    \<^assert> (Concept_Type.members thy |> forall (fn (_, {family, ...}) =>
+      Concept_Instance.is_family thy family));
+\<close>
+
 end

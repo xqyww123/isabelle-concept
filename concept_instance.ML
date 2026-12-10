@@ -235,35 +235,18 @@ val _ =
 
 (* the members *)
 
-(*TEMPORARY: the members of the families by their names as they are written, a.d for the
-  concept d in the family a.  The type layer is to keep this table and to check, where theories
-  are merged, that a name means one member (5.6); until then they are merged unchecked.
-  head: the constant at the head of its structure term, its own or, for a member that defines
-  none, that of the member that it continues; major_clauses: the clauses of its declaration
-  whose path walks the major chain only, each by its path and its term as they are written*)
-datatype member_head = Own of string | Continued of string;
-type member =
- {family: string, concept: string, head: member_head, pos: Position.T,
-  major_clauses: (string list * string) list};
-
-structure Members = Theory_Data
-(
-  type T = member Symtab.table;
-  val empty = Symtab.empty;
-  val merge = Symtab.merge (K true);
-);
-
 (*the name of a member as it is written, by its concept or by its constant*)
-fun member_name a c = a ^ "." ^ Long_Name.base_name c;
+val member_name = Concept_Type.member_name;
 
 fun members_of_family thy a =
-  Symtab.fold (fn (name, {family, ...}: member) => family = a ? cons name) (Members.get thy) [];
+  fold (fn (name, {family, ...}: Concept_Type.member) => family = a ? cons name)
+    (Concept_Type.members thy) [];
 
 (*the constant of the member that a member that defines no constant continues; none for any
   other name*)
 fun continued_of thy name =
-  (case Symtab.lookup (Members.get thy) name of
-    SOME {head = Continued c, ...} => SOME c
+  (case Concept_Type.get_member thy name of
+    SOME {head = Concept_Type.Continued c, ...} => SOME c
   | _ => NONE);
 
 (*a concept without a type of its own*)
@@ -306,7 +289,7 @@ fun place thy a pos D =
         val other = quote (member_name a provider);
         val l = Long_Name.base_name layer;
         val taken =
-          Symtab.lookup (Members.get thy) (member_name a provider)
+          Concept_Type.get_member thy (member_name a provider)
           |> Option.mapPartial (fn {concept = C, pos = pos', major_clauses, ...} =>
             major_clauses
             |> map_filter (fn clause as (path, _) =>
@@ -333,7 +316,7 @@ fun place thy a pos D =
     fun continues ({layer, member, exact}: Concept_Type.covering) =
       if exact then Continues {layer = layer, member = member} else deeper layer member;
     val _ =
-      Symtab.defined (Members.get thy) xname andalso
+      is_some (Concept_Type.get_member thy xname) andalso
         error (cannot ^ " because it has already been defined");
     val (layer, own) = Concept_Type.own_layer thy query;
   in
@@ -1365,13 +1348,13 @@ fun finish_member lthy
 
 (* the command *)
 
-(*TEMPORARY, see Members: the name of a member is entered*)
+(*a member of a family is entered into the type layer's table*)
 fun enter_member ({concept = (_, D), binding = b, member, ...}: reading) head =
   (case member of
     SOME {family = a, major_clauses, ...} =>
-      Members.map (Symtab.update (member_name a D,
+      Concept_Type.add_member
         {family = a, concept = D, head = head, pos = Binding.pos_of b,
-         major_clauses = major_clauses}))
+         major_clauses = major_clauses}
   | NONE => I);
 
 (*the approved text where premises of the equation s of rewrites, read as prop, have concept
@@ -1474,7 +1457,8 @@ fun member_cmd rewrites
         |> Concept_Type.define_instance context
             {family = SOME a, name = b', define = false, concept = concept, params = params,
              where_ = wheres, premises = []}
-        |> (fn ({term, ...}, thy') => (term, enter_member reading (Continued c_P) thy')));
+        |> (fn ({term, ...}, thy') =>
+            (term, enter_member reading (Concept_Type.Continued c_P) thy')));
 
     (* the obligation (step 3): under concept s, unless the hidden field of s is True *)
 
@@ -1517,7 +1501,7 @@ fun defined_cmd rewrites
             {family = Option.map #family member, name = b', define = true, concept = concept,
              params = params, where_ = wheres, premises = map formula table}
         |> (fn ({instance, term}, thy') =>
-            ((instance, term), enter_member reading (Own (#name instance)) thy')));
+            ((instance, term), enter_member reading (Concept_Type.Own (#name instance)) thy')));
 
     (* the obligation (step 3) *)
 
@@ -1658,7 +1642,7 @@ fun member_concept thy x =
   (case Concept_Type.get_instance thy x of
     SOME {family = SOME _, concept = (_, D), ...} => SOME D
   | SOME _ => NONE
-  | NONE => Option.map #concept (Symtab.lookup (Members.get thy) x));
+  | NONE => Option.map #concept (Concept_Type.get_member thy x));
 
 (*The lookup chain of the context of an instance after its own prefixes: for an instance in a
   concept the prefixes of its host and of the host's parent chain; for a member of a family
@@ -1675,10 +1659,11 @@ fun instance_chain thy x =
         val c = the_default x (continued_of thy x);
         (*each by the name of its context, with its concept*)
         val same_head =
-          Symtab.fold (fn (name, {concept, head, ...}: member) =>
+          fold (fn (name, {concept, head, ...}: Concept_Type.member) =>
             (case head of
-              Own c' => c' = c ? cons (c', concept)
-            | Continued c' => c' = c ? cons (name, concept))) (Members.get thy) [];
+              Concept_Type.Own c' => c' = c ? cons (c', concept)
+            | Concept_Type.Continued c' => c' = c ? cons (name, concept)))
+            (Concept_Type.members thy) [];
       in
         Concept_Package.parent_chain thy D |> maps (fn C =>
           same_head
