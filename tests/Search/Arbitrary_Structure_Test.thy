@@ -1,12 +1,13 @@
 (*introduction rules about an arbitrary structure in the search
   (CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.2, 3.3, 8.5): lemmas whose conclusion is a
-  concept fact D ?S on a variable for the structure, kept in a record beside the intro table.
-  At a goal, the search reads the record after the entries, so only where no step of an entry
-  closes the goal at once; has_applicable_rule counts the lemmas of the record registered as
-  safe.  The concepts and the lemmas fdc, cfI, crI and cgI are those of the measurement of
-  concept B2 (ai-artifacts/concept_B_prototype/port/b2cond/bench/lib/Lib_Base.thy); its checks
-  b, c, e and f of the search side (port/b2cond/bench/ways/Ways_Check.thy) are here, with their
-  expected values under the plan*)
+  concept fact D ?S on a variable for the structure, kept in the record: entries of the intro
+  table under a key of their own.  At a goal, the search reads the record after the entries at
+  the goal's key, so only where no step of an entry closes the goal at once; has_applicable_rule
+  counts the lemmas of the record registered as safe.  The concepts and the lemmas fdc, cfI, crI
+  and cgI are those of the measurement of concept B2
+  (ai-artifacts/concept_B_prototype/port/b2cond/bench/lib/Lib_Base.thy); its checks b, c, e and f
+  of the search side (port/b2cond/bench/ways/Ways_Check.thy) are here, with their expected values
+  under the plan*)
 theory Arbitrary_Structure_Test
   imports Closing_Test
 begin

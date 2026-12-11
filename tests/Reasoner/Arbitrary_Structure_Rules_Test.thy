@@ -119,7 +119,8 @@ fun safety_of thy th =
   | SOME R.Safe_By_System => "safe by the system"
   | NONE => "not in the record");
 
-(*what a declaration does with th: "record", "table", or "neither", or its error*)
+(*what a declaration does with th: "record"; "table", an entry of the intro table at another
+  key than that of the record; "neither"; or its error*)
 fun outcome text th =
   (case said (declared text th) base of
     (Exn.Res thy, _, _) =>
@@ -187,7 +188,8 @@ text \<open>Catches: a shape that the plan takes refused, or one that it refuses
   D ?S at every type, a premise of the predicate concept on a view, a premise on another variable
   or on an index with the structure in it); a part that is a component under an index not counted;
   concept_extraction not doing what concept_intro does, also where it took the rule as an
-  extraction rule before (6.8); the rule put into the intro table.\<close>
+  extraction rule before (6.8); the rule put at another key of the intro table (that of its
+  structure).\<close>
 
 ML \<open>
   val _ = AR.note "== which rules go into the record";

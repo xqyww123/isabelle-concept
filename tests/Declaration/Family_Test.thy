@@ -124,6 +124,22 @@ ML \<open>
       "The component \"carrier\" of \"zn.monoid2\" has been defined as \"{x. 0 \<le> x}\", but here you specified a different value \"UNIV\"");
 \<close>
 
+text \<open>a value of the member that the selector Simpset changes is shown as it is changed: \<open>z.og\<close>
+  has \<open>ord = int.order\<close>, so its \<open>ord.le\<close> is shown as \<open>(\<le>)\<close>, not as
+  \<open>order.le int.order\<close>\<close>
+
+ML \<open>
+  val differs =
+    I.error_of (Concept_Type.define_instance (Proof_Context.init_global \<^theory>)
+      {family = SOME "z", name = I.qb "z" "og2", define = false,
+       concept = ([I.intT], \<^type_name>\<open>ordered_group\<close>), params = [],
+       where_ = Concept_Type.Clauses [(I.path "ord.le", "(<)")], premises = []}) \<^theory>;
+  val _ = writeln differs;
+  val _ =
+    \<^assert> (differs =
+      "The component \"ord.le\" of \"z.og2\" has been defined as \"(\<le>)\", but here you specified a different value \"(<)\"");
+\<close>
+
 subsection \<open>Members with parameters\<close>
 
 text \<open>a parameter that is a structure is put under the views to the type that the member

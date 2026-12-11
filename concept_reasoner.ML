@@ -873,11 +873,14 @@ fun forget_names props (work: kept_work) : kept_work =
 
 in
 
-(*the rows of registrations under one source; equations: the note of each entry, those of the
-  completion that stores it, none for a registration in its own right*)
+(*the row of a registration at a place, under a source; equations: the note of the entry, those
+  of the completion that stores it, none for a registration in its own right*)
+fun row_at at source equations r : row =
+  (at, (source, map_rules Thm.trim_context (entry_of equations r)));
+
+(*the rows of registrations under one source, each at the place of its fact*)
 fun rows_of source equations (registrations: registration list) : row list =
-  registrations |> map (fn r =>
-    (place r, (source, map_rules Thm.trim_context (entry_of equations r))));
+  map (fn r => row_at (place r) source equations r) registrations;
 
 (*the entries of rows put into a table: where the table has the entry, or the rows give it
   twice, the two are joined*)
@@ -1238,13 +1241,8 @@ fun arbitrary_structure_rules ctxt =
 
 (*the rule th, in the form fact, declared at pos with the mark safety*)
 fun add_arbitrary_structure_rule safety pos th fact =
-  let
-    val s: stored =
-      {concept = Form.concept (Form.conclusion fact),
-       rules = Unmasked (Thm.trim_context (Form.thm_of fact)), user = true, safety = safety,
-       pos = pos, equations = []};
-    val place = (arbitrary_structure_key, entry_prop fact);
-  in write_theory (K ([(place, (Rule (rule_prop th), s))], [])) end;
+  write_theory (K ([row_at (arbitrary_structure_key, entry_prop fact) (Rule (rule_prop th)) []
+    {fact = fact, user = true, safety = safety, mask = NONE, pos = pos, base = false}], []));
 
 (*the rule that states prop leaves the table where it is one of them, as a rule leaves the
   simpset by "simp del"; another rule of its form stays.  Whether there was one*)
@@ -1254,9 +1252,9 @@ fun delete_arbitrary_structure_rule prop thy =
       exists (fn (source, _) => eq_source (source, Rule prop)) (source_rows e);
   in
     if Termtab.exists declares (entries_of (theory_part thy) arbitrary_structure_key) then
-      (case unregister_theory prop thy of
-        SOME ({put_back, ...}, thy') => (true, write_theory (K (put_back, [])) thy')
-      | NONE => (false, thy))
+      (*an entry has the rule among its sources, so unregister_theory finds it*)
+      let val ({put_back, ...}, thy') = the (unregister_theory prop thy)
+      in (true, write_theory (K (put_back, [])) thy') end
     else (false, thy)
   end;
 
