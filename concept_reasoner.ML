@@ -1620,8 +1620,9 @@ val extraction_limit = Attrib.setup_config_int \<^binding>\<open>concept_extract
 (*concept_extraction_limit_in_nested (default 50)
   The same limit as concept_extraction_limit, for concept extraction inside the run of
   another tool: on a premise that the simplifier assumes while it works on a goal (a fact
-  given by "using" becomes one), and on the premises of the goal of concept_fact.  What this
-  limit stops is said only where concept_extraction_trace is on.*)
+  given by "using" becomes one), on the premises of the goal of concept_fact, and on a fact
+  that use_concept proves, with its premises, when it decides which rules of the concept need
+  a copy there.  What this limit stops is said only where concept_extraction_trace is on.*)
 val extraction_limit_in_nested =
   Attrib.setup_config_int \<^binding>\<open>concept_extraction_limit_in_nested\<close> (K 50);
 val extraction_trace = Attrib.setup_config_bool \<^binding>\<open>concept_extraction_trace\<close> (K false);

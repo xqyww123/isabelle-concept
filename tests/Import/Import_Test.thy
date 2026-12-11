@@ -1474,8 +1474,78 @@ proof -
       (Test.fact \<^context> "S.twice" "?x \<in> A");
     val _ = Test.check "use_concept on an instance in a concept: a rule through such an instance"
       (Test.fact \<^context> "S.sub.twice" "concept (monoid.sub (monoid.sub M A) ?H)");
+    val _ = Test.check
+      "use_concept on an instance in a concept: no copy of a rule that matches on the host, a monoid in the proof"
+      (null (filter (String.isSubstring "\<in> A") (Test.simp_rules \<^context> "monoid.mult M")));
   \<close>
   show ?thesis by (rule monoid.sub.one_in[OF sub])
+qed
+
+text \<open>the same with a rule of comm_monoid: it matches on the host M, so the call asks in the
+  proof whether M is a comm_monoid; where the proof has it, no copy, else the copy\<close>
+
+lemma
+  fixes M :: "int monoid" and A :: "int set"
+  assumes c [extract_concepts]: "comm_monoid (monoid.sub M A)"
+    and m [extract_concepts]: "comm_monoid M"
+  shows True
+proof -
+  use_concept "comm_monoid (monoid.sub M A)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept: no copy of a rule of comm_monoid on the host, a comm_monoid in the proof"
+      (null (filter (String.isSubstring "\<in> A")
+        (Test.simp_rules \<^context> "monoid.mult M (monoid.mult M (monoid.one M)")));
+  \<close>
+  show ?thesis ..
+qed
+
+lemma
+  fixes M :: "int monoid" and A :: "int set"
+  assumes c [extract_concepts]: "comm_monoid (monoid.sub M A)"
+  shows True
+proof -
+  use_concept "comm_monoid (monoid.sub M A)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept: the copy of that rule where the host is no comm_monoid in the proof"
+      (length (filter (String.isSubstring "\<in> A")
+        (Test.simp_rules \<^context> "monoid.mult M (monoid.mult M (monoid.one M)")) = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a fact with a premise: where the call asks, the premise is taken apart, and a rule of
+  concept extraction of the theory gives comm_monoid M from it, so no copy; with a premise that
+  does not give it, the copy\<close>
+
+consts cmp :: "'a monoid \<Rightarrow> bool"
+
+lemma cmp_comm_monoid [concept_extraction]: "cmp M \<Longrightarrow> comm_monoid M"
+  sorry
+
+lemma
+  fixes M :: "int monoid" and A :: "int set"
+  shows True
+proof -
+  use_concept "cmp M \<Longrightarrow> comm_monoid (monoid.sub M A)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept on a fact with a premise that gives the host a comm_monoid: no copy"
+      (null (filter (String.isSubstring "\<in> A")
+        (Test.simp_rules \<^context> "monoid.mult M (monoid.mult M (monoid.one M)")));
+  \<close>
+  show ?thesis ..
+qed
+
+lemma
+  fixes M :: "int monoid" and A :: "int set"
+  shows True
+proof -
+  use_concept "monoid M \<Longrightarrow> comm_monoid (monoid.sub M A)" sorry
+  ML_val \<open>
+    val _ = Test.check "use_concept on a fact with a premise that does not: the copy"
+      (length (filter (String.isSubstring "\<in> A")
+        (Test.simp_rules \<^context> "monoid.mult M (monoid.mult M (monoid.one M)")) = 1);
+  \<close>
+  show ?thesis ..
 qed
 
 text \<open>the fact has a hypothesis with a free variable by the name of a variable of a rule\<close>
@@ -1984,6 +2054,123 @@ in
     (String.isSubstring "\"xc_n xc_zn\" cannot fill the premise, which needs a fact of \"xc_m\""
       refused);
 end
+\<close>
+
+section \<open>A rule that matches on another structure\<close>
+
+text \<open>(5.3, "the criterion") at the view v, the copy of a rule of gc that names the carrier
+  alone is an instance of the rule on the major parent of the host, which is no gc: the copy
+  is declared, so the rule takes effect there.  A rule of gm matches on that parent, which is
+  a gm: no copy, the rule as it is applies.  The simp rule is also the case where the
+  simplifier renames the variables of what the judgement compares\<close>
+
+concept 'a gm = carrier :: "'a set" + one :: 'a
+concept 'a gc = "'a gm" + assumes one_in: "one \<in> carrier"
+concept 'a gt = carrier :: "'a set"
+concept 'a gr = "'a gm" + v: "'a gc" where carrier = carrier
+
+consts gfz :: "'a set \<Rightarrow> 'a"
+consts gfy :: "'a set \<Rightarrow> 'a"
+consts gwr :: "'a set \<Rightarrow> 'a gt"
+
+lemma (in gc) gz [simp]: "gfz (gm.carrier \<S>) = gm.one \<S>"
+  sorry
+lemma (in gc) gi [concept_intro]: "gt (gwr (gm.carrier \<S>))"
+  sorry
+lemma (in gm) gy [simp]: "gfy (gm.carrier \<S>) = gm.one \<S>"
+  sorry
+
+text \<open>elim rules that consume two premises of their own, the second on the carrier alone:
+  the judgement reads both, by the count that the rule and its copy keep\<close>
+
+consts gq :: "'a \<Rightarrow> bool"
+
+lemma (in gm) gyE [consumes 3, elim]:
+  "gq c \<Longrightarrow> gfy (gm.carrier \<S>) = a \<Longrightarrow> (a = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
+  sorry
+lemma (in gc) gzE [consumes 3, elim]:
+  "gq c \<Longrightarrow> gfz (gm.carrier \<S>) = a \<Longrightarrow> (a = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
+  sorry
+
+ML \<open>
+val _ = Test.check "gr.v: the copy of an elim rule of gc that matches on that parent by its second premise"
+  (Test.has \<^context> "gr.v" "gq ?c; gfz (gm.carrier (gr.gm ?");
+\<close>
+
+ML \<open>
+val _ = Test.check "gr.v: the copy of a simp rule that matches on the major parent of the host"
+  (Test.has \<^context> "gr.v" "\<Longrightarrow> gfz (gm.carrier (gr.gm ?");
+val _ = Test.check "gr.v: the copy of a concept_intro rule that matches on it"
+  (Test.has \<^context> "gr.v" "gt (gwr (gm.carrier (gr.gm ?");
+val _ = Test.check "gr.v: simp proves it in the words of the host"
+  (Test.by_simp \<^context> "gr R \<Longrightarrow> gfz (gm.carrier (gr.gm R)) = gm.one (gr.v R)");
+val _ = Test.check "gr.v: and in the words of the view"
+  (Test.by_simp \<^context> "gr R \<Longrightarrow> gfz (gm.carrier (gr.v R)) = gm.one (gr.v R)");
+val _ = Test.check "gr.v: concept_fact proves the conclusion of the concept_intro rule"
+  (Test.provable \<^context> "gr R \<Longrightarrow> gt (gwr (gm.carrier (gr.gm R)))");
+val _ = Test.check "gr.v: no copy of a rule of gm, which matches on a gm"
+  (not (Test.has \<^context> "gr.v" "gfy"));
+val _ = Test.check "gr.v: the rule of gm as it is applies"
+  (Test.by_simp \<^context> "gr R \<Longrightarrow> gfy (gm.carrier (gr.gm R)) = gm.one (gr.gm R)");
+\<close>
+
+text \<open>the major parent of the host of the view gr2 is a gc by a rule of the theory, which a
+  search finds there: the copy of a rule of gc declared afterwards is not declared at gr2.v, and
+  the rule as it is applies; at gr.v the copy is declared\<close>
+
+concept 'a gr2 = "'a gm" + v: "'a gc" where carrier = carrier
+
+consts gfx :: "'a set \<Rightarrow> 'a"
+
+lemma gr2_gc [concept_intro]: "gr2 S \<Longrightarrow> gc (gr2.gm S)"
+  sorry
+lemma (in gc) gx [simp]: "gfx (gm.carrier \<S>) = gm.one \<S>"
+  sorry
+
+ML \<open>
+val _ = Test.check "gr2.v: no copy of a rule of gc where a search finds the parent a gc"
+  (not (Test.has \<^context> "gr2.v" "gfx"));
+val _ = Test.check "gr2.v: the rule of gc as it is applies"
+  (Test.by_simp \<^context> "gr2 R \<Longrightarrow> gfx (gm.carrier (gr2.gm R)) = gm.one (gr2.gm R)");
+val _ = Test.check "gr.v: the copy of that rule"
+  (Test.has \<^context> "gr.v" "gfx (gm.carrier (gr.gm ?");
+\<close>
+
+text \<open>an instance in the concept gr2 with the components of its major parent: a rule of gc
+  matches there on gr2.gm S, which a search finds a gc: no copy.  The search does not need the
+  premise of the concept: the fact of the instance gives gr2 S and gc (gr2.gm S) by itself\<close>
+
+concept_instance (in gr2) gk: gc
+  where carrier = "gm.carrier (gr2.gm \<S>)"  one = "gm.one (gr2.gm \<S>)"
+  sorry
+
+import_concept (in gr2) gk
+
+consts gfu :: "'a set \<Rightarrow> 'a"
+
+lemma (in gc) gu [simp]: "gfu (gm.carrier \<S>) = gm.one \<S>"
+  sorry
+
+ML \<open>
+val _ = Test.check "gr2.gk: opened" (Test.is_open \<^context> "gr2.gk");
+val _ = Test.check "gr2.gk: no copy of a rule of gc that matches on gr2.gm, which a search finds a gc"
+  (not (Test.has \<^context> "gr2.gk" "gfu"));
+val _ = Test.check "gr.v: the copy of that rule, for comparison"
+  (Test.has \<^context> "gr.v" "gfu (gm.carrier (gr.gm ?");
+\<close>
+
+text \<open>at an instance in a concept that keeps the operations of the host, a rule that names
+  them alone matches on the host, which is a monoid: no copy (5.3, "what an import brings":
+  no rule twice under the premise concept (...)), neither there nor at the instances of the
+  concept\<close>
+
+ML \<open>
+val _ = Test.check "monoid.sub: no copy of l_three, which matches on the host"
+  (not (Test.has \<^context> "monoid.sub"
+    "monoid.mult ?S (monoid.one ?S) (monoid.mult ?S (monoid.one ?S) (monoid.mult ?S (monoid.one ?S) ?x)) = ?x"));
+val _ = Test.check "zint: no copy of the row of l_three through monoid.sub"
+  (not (Test.has \<^context> "zint"
+    "concept (monoid.sub zint ?H); ?x \<in> ?H\<rbrakk> \<Longrightarrow> 0 + (0 + (0 + ?x)) = ?x"));
 \<close>
 
 ML \<open>

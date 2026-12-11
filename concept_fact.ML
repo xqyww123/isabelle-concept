@@ -17,6 +17,7 @@ sig
     term -> found Concept_Reasoner.result
   val prove: Proof.context -> found -> thm
   val unconditional_fact: Concept_Search.closing -> Proof.context -> term -> thm option
+  val bounded_simplifier: Proof.context -> Concept_Search.closing
   val solver_in_simp: bool Config.T
   val concept_fact_tac:
     {instantiate: bool, conditions: bool, max_distance: int option, warn_goal_limit: bool} ->

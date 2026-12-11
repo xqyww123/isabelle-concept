@@ -13,14 +13,16 @@ First version (11.5 of the plan): no case split.
 signature CONCEPT_IMPORT =
 sig
   type declaration = {copy: thm, plain: thm lazy, source: Token.src}
+  type judged =
+   {general: thm, copy: thm, source: Token.src, header: bool,
+    fixed: unit -> thm, holds: term -> bool}
   type handler =
-   {needed: Proof.context -> {general: thm, copy: thm, source: Token.src, header: bool} -> bool,
+   {needed: Proof.context -> judged -> bool,
     declare: declaration list -> Context.generic -> Context.generic,
     gathered: bool, plain: bool}
   val is_deletion: Token.src -> bool
   val apply_attribute: declaration list -> Context.generic -> Context.generic
-  val changed_part: (Proof.context -> thm -> term list) -> Proof.context ->
-    {general: thm, copy: thm, source: Token.src, header: bool} -> bool
+  val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
   val add_handler: xstring -> handler -> Context.generic -> Context.generic
   datatype id = Own of serial | Made of string * id
   type row =
@@ -71,14 +73,22 @@ type row =
 (*a declaration of a copy.  plain: the copy as the selector Simpset alone rewrites it*)
 type declaration = {copy: thm, plain: thm lazy, source: Token.src};
 
+(*What a handler judges at a place: a declaration source of the row general on its copy;
+  header: the row is a header row.  fixed: the copy with the variables of the place fixed,
+  which no function renames; holds: whether a concept fact in those variables holds there
+  without a condition*)
+type judged =
+ {general: thm, copy: thm, source: Token.src, header: bool,
+  fixed: unit -> thm, holds: term -> bool};
+
 (*How the declarations of one attribute are imported.  needed: whether a site needs the
-  declaration on the copy, the row being the general form; it runs in the context of the
-  theory.  declare: on a theory, on a level of an open block, on the context of a proof.
-  gathered: the additions are handed over together, before the next deletion and at the end
-  of a call; else one by one, in the order of the rows.  plain: it declares the plain form of
-  a copy as well, which the site then holds beside the copy*)
+  declaration on the copy; it runs in the context of the theory.  declare: on a theory, on a
+  level of an open block, on the context of a proof.  gathered: the additions are handed over
+  together, before the next deletion and at the end of a call; else one by one, in the order
+  of the rows.  plain: it declares the plain form of a copy as well, which the site then holds
+  beside the copy*)
 type handler =
- {needed: Proof.context -> {general: thm, copy: thm, source: Token.src, header: bool} -> bool,
+ {needed: Proof.context -> judged -> bool,
   declare: declaration list -> Context.generic -> Context.generic,
   gathered: bool, plain: bool};
 
@@ -381,16 +391,53 @@ fun left_sides ctxt th = map (#1 o #2) (rewrite_rules ctxt th);
 fun is_trivial th =
   (case Thm.concl_of th of \<^Const_>\<open>Trueprop for \<^Const_>\<open>True\<close>\<close> => true | _ => false);
 
-(*A copy is needed where some part of it, as part gives them, is an instance of no part of the
-  general form: there the rule as it is does not apply.  A copy that has become trivial is
-  never needed*)
-fun changed_part part ctxt {general, copy, source = _: Token.src, header = _: bool} =
+val structure_marker = Name.internal "concept_structure";
+
+(*The parts of the general form of a row, as part gives them, with the structure term ?S of
+  its first premise C ?S as the variable named structure_marker, which the part function has
+  not renamed; and C*)
+fun marked_parts part ctxt general =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val generals = part ctxt general;
+    val (C, s) = the (dest_fact thy (Thm.major_prem_of general));
+    val (xi, T) = Term.dest_Var s;
+    val marked =
+      Thm.instantiate
+        (TVars.empty, Vars.make [((xi, T), Thm.cterm_of ctxt (Free (structure_marker, T)))])
+        (Thm.transfer thy general)
+      |> Rule_Cases.save general;
+    fun unmark (Free (x, U)) =
+          if x = structure_marker then Var ((structure_marker, 0), U) else Free (x, U)
+      | unmark t = t;
+  in (map (Term.map_aterms unmark) (part ctxt marked), C) end;
+
+(*A copy is needed where some part of it, as part gives them, is an instance of no part of the
+  general form, or only of parts that put the structure term ?S of the rule on terms w where
+  C w does not hold: there the rule as it is does not apply (5.3, "the criterion").  The
+  fact that fills the rule holds there, so a part on its structure term counts.  The plain
+  comparison comes first: it decides most judgements without the marked form, and it keeps
+  every copy that it alone declares.  A copy that has become trivial is never needed*)
+fun needed_by_part part ctxt ({general, copy, fixed, holds, ...}: judged) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun unmatched generals t = not (exists (fn g => Pattern.matches thy (g, t)) generals);
+    (*of a part of the copy that the general form matches only where it puts ?S on a term,
+      these terms*)
+    fun elsewhere generals t =
+      let
+        val ons =
+          generals |> map_filter (fn g =>
+            try (Pattern.match thy (g, t)) (Vartab.empty, Vartab.empty)
+            |> Option.map (fn (_, tenv) =>
+                Option.map #2 (Vartab.lookup tenv (structure_marker, 0))));
+      in if exists is_none ons then NONE else SOME (map the ons) end;
   in
     not (is_trivial copy) andalso
-    part ctxt copy |> exists (fn t => not (exists (fn g => Pattern.matches thy (g, t)) generals))
+    (exists (unmatched (part ctxt general)) (part ctxt copy) orelse
+      let val (generals, C) = marked_parts part ctxt general in
+        part ctxt (fixed ()) |> map_filter (elsewhere generals)
+        |> exists (forall (fn w => not (holds (HOLogic.mk_Trueprop (Concept_Type.holds C w)))))
+      end)
   end;
 
 (*not declared though changed: a rewrite rule with the same sides, or with a variable in its
@@ -413,21 +460,21 @@ fun addition needed : handler =
   where its left-hand side no longer shows of which instance it is*)
 val simp_handler =
   addition (fn ctxt => fn arg =>
-    changed_part left_sides ctxt arg andalso sound_rewrite_rules ctxt (#copy arg) andalso
+    needed_by_part left_sides ctxt arg andalso sound_rewrite_rules ctxt (#copy arg) andalso
     (not (#header arg) orelse
       forall Concept_Package.left_shows_instance (Simplifier.mksimps ctxt (#copy arg))));
 
 val intro_handler =
   addition (fn ctxt => fn arg =>
-    changed_part matching_position ctxt arg andalso no_premise_is_conclusion (#copy arg));
+    needed_by_part matching_position ctxt arg andalso no_premise_is_conclusion (#copy arg));
 
 val elim_handler =
   addition (fn ctxt => fn arg =>
-    changed_part matching_position ctxt arg andalso Thm.nprems_of (#copy arg) > 0);
+    needed_by_part matching_position ctxt arg andalso Thm.nprems_of (#copy arg) > 0);
 
 val dest_handler =
   addition (fn ctxt => fn arg =>
-    changed_part first_premise ctxt arg andalso Thm.nprems_of (#copy arg) > 0 andalso
+    needed_by_part first_premise ctxt arg andalso Thm.nprems_of (#copy arg) > 0 andalso
     no_premise_is_conclusion (#copy arg));
 
 (*"rule del" only; the cong rules of this base are plain ones, which are not imported: the
@@ -441,7 +488,7 @@ val cong_handler : handler =
   position of the command, in both forms; in a proof the attribute puts them*)
 val concept_intro_handler : handler =
   {needed = fn ctxt => fn arg =>
-    not (is_deletion (#source arg)) andalso changed_part conclusion ctxt arg,
+    not (is_deletion (#source arg)) andalso needed_by_part conclusion ctxt arg,
    declare = fn declarations => fn context =>
     let
       val (deletions, additions) = List.partition (is_deletion o #source) declarations;
@@ -503,6 +550,56 @@ val _ =
 
 (** the copy of a rule at a site **)
 
+(*the concepts on the lookup chain of D, each with its structure term, t under views of major
+  parents, and the steps to it; the root first*)
+fun group_terms thy (D, t) =
+  let val below = Concept_Type.below_major_views thy t in
+    Concept_Package.along_parent_edges
+      (fn u => Concept_Type.below_major_views thy u aconv below) thy (D, t)
+    |> rev
+  end;
+
+(*the propositions that hold where props do without a search: each, and what a concept fact
+  among them gives along its lookup chain*)
+fun given_by thy props =
+  props |> maps (fn prop =>
+    prop ::
+      (case dest_fact thy prop of
+        SOME fact =>
+          group_terms thy fact
+          |> map (fn (A, u, _) => HOLogic.mk_Trueprop (Concept_Type.holds A u))
+      | NONE => []));
+
+(*theorems taken apart into a context plainly (no safe intro rules, no notation, no masks),
+  at a kind of call of the reasoner (Concept_Reasoner.site)*)
+val taking_apart =
+  Concept_Reasoner.destruct_assms {safe_intro = false, notation = false, masked_entries = false};
+
+(*Whether a concept fact holds at a place without a condition (5.3, "the criterion"), where
+  props hold: it is among what they give without a search, or a search without conditions
+  finds it in context, closed as Concept_Fact.bounded_simplifier closes.  A goal is searched
+  once*)
+fun holds_at thy (props: term list lazy) (context: Proof.context lazy) : term -> bool =
+  let
+    val known = Lazy.lazy (fn () => given_by thy (Lazy.force props));
+    val answers = Synchronized.var "Concept_Import.holds_at" (Termtab.empty: bool Termtab.table);
+    fun search goal =
+      let val {context = ctxt, fix, ...} = Concept_Type.fix_schematics (Lazy.force context) [goal]
+      in
+        is_some
+          (Concept_Search.search_unconditional (Concept_Fact.bounded_simplifier ctxt) ctxt
+            (fix goal))
+      end;
+  in
+    fn goal =>
+      member (op aconv) (Lazy.force known) goal orelse
+      (case Termtab.lookup (Synchronized.value answers) goal of
+        SOME answer => answer
+      | NONE =>
+          let val answer = search goal
+          in Synchronized.change answers (Termtab.update (goal, answer)); answer end)
+  end;
+
 (*What gives the concept fact of a site, or the concept fact that of_concept is given.
   theorem: prems ==> D t; a site has at most one premise, q.  view: the premise is that of the
   host, which is what is taken apart; ambient: see prepared*)
@@ -513,20 +610,24 @@ fun place_of_site ({theorem, kind, ...}: site) : place =
    ambient = (case kind of Body (_, prem) => SOME prem | _ => NONE)};
 
 (*A place as a call has prepared it, from the theory alone, where the schematic variables of
-  the theorem are fixed and its premises assumed.  fact: D t there; export: the premises come
-  back in front, and the variables are schematic again; in_front: the number of these premises;
-  thaw: the same for a term; ambient: at an instance in a concept, the premise of the concept,
-  in the variables of what is exported; maxidx: above it no variable of what is exported comes
-  from the place*)
+  the theorem are fixed and its premises assumed.  fact: D t there; discharge: the premises come
+  back in front; export: so, and the variables are schematic again; in_front: the number of
+  these premises; thaw: the variables of a term schematic again; ambient: at an instance in a
+  concept, the premise of the concept, in the variables of what is exported; maxidx: above it
+  no variable of what is exported comes from the place*)
 type prepared =
- {concept: string, term: term, fact: thm, in_front: int,
+ {concept: string, term: term, fact: thm, in_front: int, discharge: thm -> thm,
   export: thm -> thm, thaw: term -> term, ambient: cterm option, maxidx: int};
 
 (*The place with the contexts in which copies are made (4.1 of the plan of the copy reuse).
   apart: the concept fact, at a view that of the host, is taken apart with the premises that
   are concept facts, so that what they give is in the intro table, and the other premises are
-  premises of the rewriting; whole: neither*)
-type parts = {prepared: prepared, whole: Proof.context, apart: Proof.context lazy};
+  premises of the rewriting; whole: neither.  holds: whether a concept fact holds there, in
+  the variables of the place fixed: at a site from the theory, as in apart, with the premises
+  in force and at an instance in a concept the premise of the concept taken apart; in a proof
+  in its context (proof_parts)*)
+type parts =
+ {prepared: prepared, whole: Proof.context, apart: Proof.context lazy, holds: term -> bool};
 
 (*declared: theorems besides that of the place, as a rule given in a proof*)
 fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
@@ -537,7 +638,7 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
       rule is fixed by the name of one*)
     val ctxt0 =
       Proof_Context.init_global thy |> fold Variable.declare_thm (theorem :: declared);
-    val {context = ctxt1, freeze, thaw, thaw_thm, ...} =
+    val {context = ctxt1, fix, freeze, thaw, thaw_thm, ...} =
       Concept_Type.fix_schematics ctxt0 [Thm.prop_of theorem];
     val theorem' = freeze theorem;
     val (D, t) =
@@ -558,26 +659,31 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
       ||> filter_out (is_some o dest_fact thy o Thm.prop_of);
     fun apart () =
       ctxt2
-      |> Concept_Reasoner.destruct_assms
-          {safe_intro = false, notation = false, masked_entries = false}
-          Concept_Reasoner.Theory_Level (if view then map #2 assumed else fact :: concept_prems)
+      |> taking_apart Concept_Reasoner.Theory_Level
+          (if view then map #2 assumed else fact :: concept_prems)
       |> not (view orelse null other_prems) ? Simplifier.add_prems other_prems;
+    val discharge = Drule.implies_intr_list (map #1 assumed);
     val prepared =
-      {concept = D, term = t, fact = fact, in_front = length assumed,
-       export = Drule.implies_intr_list (map #1 assumed) #> thaw_thm,
+      {concept = D, term = t, fact = fact, in_front = length assumed, discharge = discharge,
+       export = discharge #> thaw_thm,
        thaw = thaw,
        ambient = Option.map (Thm.cterm_of ctxt0) ambient,
        maxidx = Thm.maxidx_of theorem};
-  in {prepared = prepared, whole = ctxt2, apart = Lazy.lazy apart} end;
-
-(*the concepts on the lookup chain of D, each with its structure term, t under views of major
-  parents, and the steps to it; the root first*)
-fun group_terms thy (D, t) =
-  let val below = Concept_Type.below_major_views thy t in
-    Concept_Package.along_parent_edges
-      (fn u => Concept_Type.below_major_views thy u aconv below) thy (D, t)
-    |> rev
-  end;
+    val apart = Lazy.lazy apart;
+    val ambient' = Option.map fix ambient;
+    val holds =
+      holds_at thy
+        (Lazy.value (Thm.prop_of fact :: map (Thm.term_of o #1) assumed @ the_list ambient'))
+        (Lazy.lazy (fn () =>
+          let
+            val ctxt = Lazy.force apart;
+            val concept_prem = map (Thm.assume o Thm.cterm_of ctxt) (the_list ambient');
+          in
+            ctxt
+            |> taking_apart Concept_Reasoner.Host_Premise concept_prem
+            |> Concept_Search.with_premises (map #2 assumed @ concept_prem)
+          end));
+  in {prepared = prepared, whole = ctxt2, apart = apart, holds = holds} end;
 
 (*The groups of a site, the root first: each concept on the lookup chain of D with its
   structure term, t under views of major parents, and its fact there*)
@@ -594,12 +700,13 @@ fun groups thy ({concept = D, term = t, fact, ...}: prepared) =
   stands there; for a row made at a site it is given in the variables of the row, and goes
   with the rule as a premise in front, so that it is instantiated as the rule is.  The
   variables of the rule are put apart from those that the site has once the copy is exported.
-  hosted: what a row of the host has, with the term in its variables: the copy, at an instance
-  in a concept under the premise of the concept.  plain: the copy rewritten by the selector
-  Simpset alone.  None where the fact does not fill the premise*)
-type made = {copy: thm, hosted: (thm * term) lazy, plain: thm lazy};
+  fixed: the copy discharged but not exported, the premises of the place in front and its
+  variables still fixed.  hosted: what a row of the host has, with the term in its variables:
+  the copy, at an instance in a concept under the premise of the concept.  plain: the copy
+  rewritten by the selector Simpset alone.  None where the fact does not fill the premise*)
+type made = {copy: thm, fixed: unit -> thm, hosted: (thm * term) lazy, plain: thm lazy};
 
-fun make_copy more ctxt ({in_front, export, thaw, ambient, maxidx, ...}: prepared)
+fun make_copy more ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: prepared)
     i (u, in_row, fact) rule : made option =
   let
     val carried =
@@ -631,18 +738,19 @@ fun make_copy more ctxt ({in_front, export, thaw, ambient, maxidx, ...}: prepare
         |> Drule.zero_var_indexes
         |> Conjunction.elim
         ||> (Thm.term_of o Drule.dest_term);
+      (*the variables of the place stay fixed*)
       fun rewritten ss =
         let
           val {context = ctxt', freeze, thaw_thm, ...} =
             Concept_Type.fix_schematics ctxt [Thm.prop_of filled];
           val frozen = freeze filled;
-        in
-          export (thaw_thm (the_default frozen (Concept_Type.selector_simplify ctxt' ss frozen)))
-        end;
-      val exported = rewritten more;
+        in thaw_thm (the_default frozen (Concept_Type.selector_simplify ctxt' ss frozen)) end;
+      val within = rewritten more;
+      val exported = export within;
       val (copy, landing') = normal exported |>> tagged gone;
     in
       {copy = copy,
+       fixed = fn () => tagged gone (discharge within),
        hosted =
         (case ambient of
           NONE => Lazy.value (copy, landing')
@@ -653,32 +761,65 @@ fun make_copy more ctxt ({in_front, export, thaw, ambient, maxidx, ...}: prepare
         if null (Simplifier.dest_simps more) then Lazy.value copy
         else
           Lazy.lazy (fn () =>
-            tagged gone (#1 (normal (rewritten Simplifier.empty_ss))))}
+            tagged gone (#1 (normal (export (rewritten Simplifier.empty_ss)))))}
     end)
   end;
 
 
 (* the copies of a call in a proof (4 of the plan of the copy reuse) *)
 
+(*Whether a concept fact holds at a fact in a proof, in the context of the proof: the variables
+  of the fact fixed there anew; the fact and its premises taken apart together, in one internal
+  call of the reasoner, as Concept_Fact takes apart the premises of a subgoal; the premises in
+  force*)
+fun proof_holds ctxt ({thaw, ...}: prepared) fact =
+  let
+    val fixing = Lazy.lazy (fn () => Concept_Type.fix_schematics ctxt [Thm.prop_of fact]);
+    fun fix t = #fix (Lazy.force fixing) t;
+    val holds =
+      holds_at (Proof_Context.theory_of ctxt)
+        (Lazy.lazy (fn () => map fix (Thm.concl_of fact :: Thm.prems_of fact)))
+        (Lazy.lazy (fn () =>
+          let
+            val {context = ctxt', freeze, ...} = Lazy.force fixing;
+            val fact' = freeze fact;
+            val prems = map (Thm.assume o Thm.cterm_of ctxt') (Thm.prems_of fact');
+          in
+            ctxt'
+            |> taking_apart Concept_Reasoner.Internal_Call
+                (Drule.implies_elim_list fact' prems :: prems)
+            |> Concept_Search.with_premises prems
+          end));
+  in holds o fix o thaw end;
+
 (*The place of a fact in a proof: taken apart later where the fact has no premise and no
   schematic variable, else at once: a premise that is no concept fact is a premise of the
   rewriting only where the fact is taken apart, and is used there without a search*)
-fun proof_parts thy declared fact =
+fun proof_parts ctxt declared fact =
   let
-    val parts = prepare_parts thy declared {theorem = fact, view = false, ambient = NONE};
+    val {prepared, whole, apart, ...} =
+      prepare_parts (Proof_Context.theory_of ctxt) declared
+        {theorem = fact, view = false, ambient = NONE};
     (*the maxidx of a theorem only bounds the indexes of its variables*)
     val later = Thm.nprems_of fact = 0 andalso Term.maxidx_of_term (Thm.prop_of fact) < 0;
-  in (if later then () else ignore (Lazy.force (#apart parts)); parts) end;
+  in
+    (if later then () else ignore (Lazy.force apart);
+     {prepared = prepared, whole = whole, apart = apart, holds = proof_holds ctxt prepared fact})
+  end;
 
 (*One form of the copy of a rule, with ss merged into the selector Simpset (3.4 of that plan):
-  the copy alone, so that nothing made where the counter is leaves the step.  It is made where
-  the fact is not taken apart; where a search starts there, whatever the making ends with, it
-  is made again where the fact is taken apart, as is every form after it.  For a fact taken
-  apart later, a making without a search is kept because within a making, outside a search,
-  only the mksimps handler of the reasoner reads what taking the fact apart writes, and it
-  writes only there (T2, 4.2 of that plan)*)
-fun form_at ss ({prepared, whole, apart}: parts) i arg rule =
-  let fun made ctxt = Option.map #copy (make_copy ss ctxt prepared i arg rule) in
+  the copy, and fixed (see made), which needs no context, so that nothing made where the
+  counter is leaves the step.  It is made where the fact is not taken apart; where a search
+  starts there, whatever the making ends with, it is made again where the fact is taken apart,
+  as is every form after it.  For a fact taken apart later, a making without a search is kept
+  because within a making, outside a search, only the mksimps handler of the reasoner reads
+  what taking the fact apart writes, and it writes only there (T2, 4.2 of that plan)*)
+fun form_at ss ({prepared, whole, apart, ...}: parts) i arg rule =
+  let
+    fun made ctxt =
+      make_copy ss ctxt prepared i arg rule
+      |> Option.map (fn {copy, fixed, ...} => {copy = copy, fixed = fixed});
+  in
     if Lazy.is_finished apart then made (Lazy.force apart)
     else
       let
@@ -690,15 +831,15 @@ fun form_at ss ({prepared, whole, apart}: parts) i arg rule =
 (*A copy for a call in a proof: plain made when it is read; hosted, which only a site reads,
   where the fact is taken apart*)
 fun proof_copy more (parts: parts) i arg rule : made option =
-  form_at more parts i arg rule |> Option.map (fn copy =>
-    {copy = copy,
+  form_at more parts i arg rule |> Option.map (fn {copy, fixed} =>
+    {copy = copy, fixed = fixed,
      hosted =
       Lazy.lazy (fn () =>
         make_copy more (Lazy.force (#apart parts)) (#prepared parts) i arg rule
         |> the |> #hosted |> Lazy.force),
      plain =
       if null (Simplifier.dest_simps more) then Lazy.value copy
-      else Lazy.lazy (fn () => the (form_at Simplifier.empty_ss parts i arg rule))});
+      else Lazy.lazy (fn () => #copy (the (form_at Simplifier.empty_ss parts i arg rule)))});
 
 
 
@@ -752,9 +893,11 @@ fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
   of another kind makes no row.  It gives the steps, the facts to bind, what is held and made and
   named afterwards, the rows for the host, and the keys of the copies held since this call.
   make: how a copy is made, as make_copy at the place, given the number of the premise, the
-  term with whether it is that of a row, and the fact*)
+  term with whether it is that of a row, and the fact.  holds: whether a concept fact holds at
+  the place, for the handlers*)
 fun import_rows thy
     {prepared: prepared, make: int -> term * bool * thm -> thm -> made option,
+     holds: term -> bool,
      todo: (string * term * thm lazy * row) list, concepts: string list,
      kind: kind, name, prefix: (string * bool) list option, stored_facts,
      full_name: binding -> string, named: string Symtab.table, copies: site_copy Termtab.table,
@@ -789,9 +932,11 @@ fun import_rows thy
               (source,
                 (case (get_handler thy source, is_deletion source, copy) of
                   (SOME _, true, _) => Delete
-                | (SOME {needed, ...}, false, SOME {copy, ...}) =>
+                | (SOME {needed, ...}, false, SOME {copy, fixed, ...}) =>
                     if is_some export orelse
-                      needed ctxt {general = rule, copy = copy, source = source, header = header}
+                      needed ctxt
+                        {general = rule, copy = copy, source = source, header = header,
+                         fixed = fixed, holds = holds}
                     then Add else Skip
                 | (NONE, _, SOME _) => if is_some export then Attribute else Skip
                 | _ => Skip)));
@@ -1205,7 +1350,7 @@ fun process thy valid (site: site) taken =
       record (own (held @ blocked)) taken)
     else
       let
-        val {prepared, apart, ...} = prepare_parts thy [] (place_of_site site);
+        val {prepared, apart, holds, ...} = prepare_parts thy [] (place_of_site site);
         val groups = groups thy prepared;
         (*the rows offered to the ways: not those that come from elsewhere*)
         val elsewhere = provided_elsewhere thy (#thaw prepared (#term prepared));
@@ -1219,6 +1364,7 @@ fun process thy valid (site: site) taken =
         val {steps, bound, copies, made, named, rows, keys} =
           import_rows thy
            {prepared = prepared, make = make_copy (import_simpset thy) (Lazy.force apart) prepared,
+            holds = holds,
             todo = todo, concepts = map #1 groups,
             kind = #kind site, name = #name site, prefix = SOME (#prefix site),
             stored_facts = Global_Theory.facts_of thy, full_name = Sign.full_name thy,
@@ -1845,11 +1991,11 @@ fun copy_at ctxt first pos i rule fact =
       SOME copy => SOME copy
     | NONE =>
         let
-          val parts = proof_parts thy [rule] fact;
+          val parts = proof_parts ctxt [rule] fact;
           val {term, fact = fact', ...} = #prepared parts;
         in
           (case form_at (import_simpset thy) parts i (term, false, fact') rule of
-            SOME th => SOME th
+            SOME {copy, ...} => SOME copy
           | NONE => (Concept_Package.refuse_fill ctxt first pos i rule fact; NONE))
         end)
   end;
@@ -2038,7 +2184,7 @@ fun import_at prefix pos fact ctxt =
     | SOME [] => ctxt
     | SOME waiting =>
         let
-          val parts = proof_parts thy [] fact;
+          val parts = proof_parts ctxt [] fact;
           val prepared = #prepared parts;
           fun above (A, u) = AList.lookup same_group waiting (A, #thaw prepared u);
           val groups =
@@ -2059,7 +2205,8 @@ fun import_at prefix pos fact ctxt =
               declared_above thy (is_some prefix) (the (above (A, u))) row);
           val {steps, bound, ...} =
             import_rows thy
-             {prepared = prepared, make = proof_copy (import_simpset thy) parts, todo = todo,
+             {prepared = prepared, make = proof_copy (import_simpset thy) parts,
+              holds = #holds parts, todo = todo,
               concepts = map #1 groups, kind = Apart, name = "",
               prefix = Option.map (fn b => [(Binding.name_of b, true)]) prefix,
               stored_facts = Proof_Context.facts_of ctxt,
