@@ -2077,12 +2077,12 @@ fun match ctxt trace prop =
   let val rule = Intro.match_rule ctxt {trace = trace} prop
   in fn entry => Option.map (pair entry) (rule entry) end;
 
-(*Whether a rule can be used on a goal: an entry, or a lemma of the record that the user
-  registered as safe, that gives the goal as it is written, or its form, and none of whose
-  concept premises at that match is a goal under construction, as their forms tell; a premise
-  is compared without its hypotheses, and one under parameters is not compared.  No rule is
-  tried and no premise is proved; making a form runs the selector Simpset, which may start a
-  search for a condition of an equation*)
+(*Whether a rule can be used on a goal: an entry at its key, or a rule about an arbitrary
+  structure that the user declared safe, that gives the goal as it is written, or its form, and
+  none of whose concept premises at that match is a goal under construction, as their forms
+  tell; a premise is compared without its hypotheses, and one under parameters is not
+  compared.  No rule is tried and no premise is proved; making a form runs the selector Simpset,
+  which may start a search for a condition of an equation*)
 fun has_applicable_rule ctxt under_construction goal =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2283,10 +2283,11 @@ exception Unknown_Closing;
   first step that closes the goal at once, with no goal and its conditions holding as they are
   written, is the only step of the goal: its solution leaves nothing, and every other solution
   leaves at least that, so the kernel would drop the others before they told a goal; left out,
-  those with goals judge no depth for the cache.  The lemmas of the record, whose conclusions
-  have a variable for the structure, are rules like the entries, matched after them, so only
-  where no step of an entry closes the goal at once.  Otherwise the steps come in this order:
-  those without goals; those with goals; the step from the goal of the form*)
+  those with goals judge no depth for the cache.  The rules about an arbitrary structure, whose
+  conclusions have a variable for the structure, are entries under a key of their own, matched
+  after those at the key of the goal, so only where no step of these closes the goal at once.
+  Otherwise the steps come in this order: those without goals; those with goals; the step from
+  the goal of the form*)
 fun steps {close, close_known, memo_empty, values, made, discharged, trace} ctxt names situation
     (goal as {prop, ...}: goal) =
   let

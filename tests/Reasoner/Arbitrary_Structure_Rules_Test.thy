@@ -1,7 +1,8 @@
 (*Introduction rules about an arbitrary structure (CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md):
-  what concept_intro and concept_extraction put into the record, delete and say (3.1, 3.3, 7.2,
-  7.3, 7.5, 8.5), and what concept_fact proves with them: the checks a, d, g, h and 0 of the
-  measurement port/b2cond/bench/ways/Ways_Check.thy, with the values the plan gives.  Each check
+  what concept_intro and concept_extraction put into the record (entries of the intro table under
+  a key of their own), delete and say (3.1, 3.3, 7.2, 7.3, 7.5, 8.5), and what concept_fact
+  proves with them: the checks a, d, g, h and 0 of the measurement
+  port/b2cond/bench/ways/Ways_Check.thy, with the values the plan gives.  Each check
   is an assertion; what is checked goes to arbitrary_structure_rules_test.out next to this
   theory.  The declarations in the theory alone, and those in proofs and local contexts, are in
   Local_Context_Warn_Test*)
@@ -52,6 +53,14 @@ axiomatization q :: "'a ring \<Rightarrow> bool" and qm :: "'a monoid \<Rightarr
     and gI_bad: "(\<And>i. comm_group (graded.comp Gr (gf Gr i))) \<Longrightarrow> graded Gr"
     and iso: "group G \<Longrightarrow> giso G H \<Longrightarrow> group H"
     and no_concept: "qm M \<Longrightarrow> comm_monoid M"
+
+text \<open>A rule about one structure, for the table at its key; and two statements of one rule
+  about an arbitrary structure, concept on R and on its major view: one form\<close>
+axiomatization zr :: "int ring" where fz: "q zr \<Longrightarrow> field zr"
+  and fdc_r: "concept R \<Longrightarrow> domain R \<Longrightarrow>
+    finite (monoid.carrier (ring.monoid R)) \<Longrightarrow> field R"
+  and fdc_v: "concept (ring.monoid R) \<Longrightarrow> domain R \<Longrightarrow>
+    finite (monoid.carrier (ring.monoid R)) \<Longrightarrow> field R"
 
 ML \<open>
 structure AR =
@@ -218,14 +227,25 @@ ML \<open>
   val _ =
     AR.check "concept_intro, gI_bad: an index with ?Gr in it"
       (AR.outcome "concept_intro" (AR.thm "gI_bad")) (refused "graded" "?Gr");
-  (*the record is no part of the intro table*)
+  (*the record is a part of the intro table: entries of the theory, under a key that no goal
+    has*)
   val fdc = AR.thm "fdc";
   val t = AR.declared "concept_intro" fdc AR.base;
   val _ =
-    AR.check "fdc: not among the entries of the theory"
+    AR.check "fdc: among the entries of the theory"
       (Bool.toString
         (member (op aconv) (Concept_Reasoner.theory_propositions t)
           (Concept_Reasoner.rule_prop fdc)))
+      "true";
+  val _ =
+    AR.check "fdc: not among the entries at the key of the goal field ?R"
+      (Bool.toString
+        (exists (fn {rule, ...} => Concept_Reasoner.rule_prop rule aconv
+            Concept_Reasoner.rule_prop fdc)
+          (Concept_Reasoner.entries_for (Proof_Context.init_global t)
+            (Syntax.read_prop
+              (Proof_Context.set_mode Proof_Context.mode_schematic (Proof_Context.init_global t))
+              "field (?R :: 'a ring)"))))
       "false";
   val _ =
     AR.check "fdc: an entry of the user, of field"
@@ -332,7 +352,8 @@ ML \<open>
 section \<open>Deletion (3.1)\<close>
 
 text \<open>Catches: one attribute not deleting what the other declared; a deletion that finds the
-  rule warning that it is not declared; a deletion that a merge does not undo.\<close>
+  rule warning that it is not declared; a deletion that a merge does not undo; concept_extraction
+  del deleting a rule of concept_intro about a structure.\<close>
 
 ML \<open>
   val _ = AR.note "== deletion";
@@ -358,6 +379,40 @@ ML \<open>
   val _ =
     AR.check "concept_intro !, then concept_intro del"
       (deleted "concept_intro !" "concept_intro del") "false, 0 warnings";
+  (*fz is a rule about the structure zr: an entry at its key, which concept_extraction never
+    declares*)
+  val fz = AR.thm "fz";
+  val _ =
+    AR.check "fz: concept_intro, then concept_extraction del"
+      (AR.declared "concept_intro" fz AR.base
+       |> #1 o AR.said (AR.declared "concept_extraction del" fz) |> Exn.release
+       |> (fn thy => member (op aconv) (Concept_Reasoner.theory_propositions thy)
+            (Concept_Reasoner.rule_prop fz))
+       |> Bool.toString)
+      "true";
+  (*fdc_r and fdc_v have one form, so one entry, with both declarations as its sources: either
+    deletion leaves the entry of the other*)
+  val fdc_r = AR.thm "fdc_r" and fdc_v = AR.thm "fdc_v";
+  fun entries thy = map (Thm.prop_of o #rule) (AR.record thy);
+  val both = AR.base |> AR.declared "concept_intro" fdc_r |> AR.declared "concept_extraction" fdc_v;
+  val _ =
+    AR.check "fdc_r and fdc_v: one entry"
+      (string_of_int (length (entries both)) ^ ", " ^
+        Bool.toString (entries both = entries (AR.declared "concept_intro" fdc_r AR.base)))
+      "1, true";
+  fun left delete th =
+    AR.said (AR.declared delete th) both |> #1 |> Exn.release |> entries |> length
+    |> string_of_int;
+  val _ =
+    AR.check "fdc_r and fdc_v, concept_intro del of fdc_r" (left "concept_intro del" fdc_r) "1";
+  val _ =
+    AR.check "fdc_r and fdc_v, concept_extraction del of fdc_v"
+      (left "concept_extraction del" fdc_v) "1";
+  val _ =
+    AR.check "fdc_r and fdc_v, both deleted"
+      (both |> AR.declared "concept_intro del" fdc_r |> AR.declared "concept_extraction del" fdc_v
+       |> entries |> length |> string_of_int)
+      "0";
   val (_, warnings, _) = AR.said (AR.declared "concept_intro del" fdc) AR.base;
   val _ =
     AR.check "concept_intro del of a rule not declared"

@@ -372,10 +372,13 @@ val form_equation = Form.equation;
 
 (*The key of an entry and of a goal is read off the structure term itself: the constant at its
   head, a view of a major parent included; a variable of the context; one key for all structures
-  with a schematic variable at the head, under which the table has nothing (insert).  No constant
-  has a name like the last two*)
+  with a schematic variable at the head, under which the table has nothing (insert).  The rules of
+  the user about an arbitrary structure have a key of their own, read off no term: no goal has
+  it, and every goal reads it after its own (arbitrary_structure_rules).  No constant has a name
+  like the last three*)
 
 val schematic_key = "?";
+val arbitrary_structure_key = "?rules";
 
 fun key_of t =
   (case Term.head_of t of
@@ -828,7 +831,8 @@ fun fact_place fact = (key_of (Form.structure_term (Form.conclusion fact)), entr
 
 fun place ({fact, ...}: registration) = fact_place fact;
 
-(*nothing about an arbitrary structure enters: it would serve every goal*)
+(*nothing enters at the key of a schematic structure: it would serve every goal.  The rules
+  about an arbitrary structure have a key of their own*)
 fun insert_by join (key, prop) e tab =
   if key = schematic_key then tab
   else Symtab.update (key, join_into join (prop, e) (entries_of tab key)) tab;
@@ -913,9 +917,10 @@ fun table_entries tab =
   completions of these put, and so on.  They leave the table with their sources.  It gives the
   rows that sources which stay put at the candidates: the declaration of another rule, what was
   given, the completion of an entry that is no candidate.  These are to be registered again
-  (delete_rule).  by_user: whether a user declared the rule.  None where no entry has the rule
-  among its sources.  A merge with a theory that still has the rule brings it back.  A candidate
-  that no source which stays puts leaves the names of the work*)
+  (delete_rule), or written again (delete_arbitrary_structure_rule).  by_user: whether a user
+  declared the rule.  None where no entry has the rule among its sources.  A merge with a theory
+  that still has the rule brings it back.  A candidate that no source which stays puts leaves
+  the names of the work*)
 fun unregister_theory rule thy =
   let
     val {entries, recorded, completed, work} = Static.get thy;
@@ -1217,49 +1222,45 @@ fun entries_for ctxt goal =
 (*those without premises under the key of the structure term t, in no order*)
 fun entries_without_premises ctxt t = entries_at ctxt Logic.no_prems (key_of t);
 
-end;
-
 
 (* introduction rules about an arbitrary structure *)
 
 (*The rules of the user whose conclusion is a concept fact D ?S on a bare structure variable
-  (3.1 and 3.3 of CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md), declared in a theory: the table
-  keeps nothing under the key of such a structure (insert_by).  Each in its form, by the
-  proposition of the declared theorem (rule_prop); two of one proposition are joined as the
-  entries of the table are, in a merge too*)
-structure Arbitrary_Structure_Rules = Theory_Data
-(
-  type T = stored Termtab.table;
-  val empty = Termtab.empty;
-  fun merge data =
-    Termtab.join (fn _ => fn (s, s') =>
-      if pointer_eq (s, s') then raise Termtab.SAME else join_entries (s, s')) data;
-);
+  (3.1 and 3.3 of CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md), declared in a theory: entries of
+  the part of the theory under arbitrary_structure_key, each in its form, with the declaration
+  as its source.  They are written, and written back, with no completion: a bare structure
+  variable has no constant for the left side of an equation (completions).  Nor is the theorem
+  taken apart*)
 
-(*all of them, in the order of their theorems*)
+(*all of them, of the theory and of the context, in the order of their theorems*)
 fun arbitrary_structure_rules ctxt =
-  Termtab.fold (cons o handed_out ctxt o #2)
-    (Arbitrary_Structure_Rules.get (Proof_Context.theory_of ctxt)) []
-  |> in_rule_order;
+  in_rule_order (entries_at ctxt (K true) arbitrary_structure_key);
 
 (*the rule th, in the form fact, declared at pos with the mark safety*)
 fun add_arbitrary_structure_rule safety pos th fact =
   let
-    val prop = rule_prop th;
     val s: stored =
       {concept = Form.concept (Form.conclusion fact),
        rules = Unmasked (Thm.trim_context (Form.thm_of fact)), user = true, safety = safety,
        pos = pos, equations = []};
-  in Arbitrary_Structure_Rules.map (join_into join_entries (prop, s)) end;
+    val place = (arbitrary_structure_key, entry_prop fact);
+  in write_theory (K ([(place, (Rule (rule_prop th), s))], [])) end;
 
-(*the rule that states prop leaves the record, as a rule leaves the simpset by "simp del";
-  whether there was one*)
+(*the rule that states prop leaves the table where it is one of them, as a rule leaves the
+  simpset by "simp del"; another rule of its form stays.  Whether there was one*)
 fun delete_arbitrary_structure_rule prop thy =
-  let val rules = Arbitrary_Structure_Rules.get thy in
-    if Termtab.defined rules prop then
-      (true, Arbitrary_Structure_Rules.put (Termtab.delete prop rules) thy)
+  let
+    fun declares (_, e) =
+      exists (fn (source, _) => eq_source (source, Rule prop)) (source_rows e);
+  in
+    if Termtab.exists declares (entries_of (theory_part thy) arbitrary_structure_key) then
+      (case unregister_theory prop thy of
+        SOME ({put_back, ...}, thy') => (true, write_theory (K (put_back, [])) thy')
+      | NONE => (false, thy))
     else (false, thy)
   end;
+
+end;
 
 (*for tests: the note of the entry of the theory with this proposition*)
 fun entry_note thy prop =
@@ -2119,7 +2120,7 @@ fun arbitrary_structure_shape thy rule =
   | _ => NONE);
 
 (*what a declaration of concept_intro makes of a rule: an entry of the table, its fact; or an
-  introduction rule about an arbitrary structure, for the record*)
+  introduction rule about an arbitrary structure, under arbitrary_structure_key*)
 datatype intro_rule =
   Table_Rule of Form.fact
 | Arbitrary_Structure_Rule of {fact: Form.fact, concept_only: int option};
@@ -2167,7 +2168,7 @@ fun as_arbitrary_structure_rule ctxt th =
   | Table_Rule _ => NONE)
   handle ERROR _ => NONE;
 
-(*The declaration of th, which the attribute kind makes, into the record.  The warning of 7.2 of
+(*The declaration of th, which the attribute kind makes, into the table.  The warning of 7.2 of
   CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md where the only concept premise is concept ?S: printed
   on each application to the visible theory, not at an activation; written in a locale, once for
   each interpretation that it has there.  i numbers the premises of th too, for the form keeps
@@ -2449,7 +2450,7 @@ fun extraction_verdict ctxt th =
   end;
 
 (*the result of the check; what a tool asks before it declares.  An introduction rule about an
-  arbitrary structure is accepted in both modes: both attributes put it into the record (7.3 of
+  arbitrary structure is accepted in both modes: both attributes put it into the table (7.3 of
   CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md)*)
 fun check_extraction ctxt th =
   if is_some (as_arbitrary_structure_rule ctxt th) then Accepted else extraction_verdict ctxt th;
@@ -2491,7 +2492,8 @@ fun register_extraction pos th =
 (*The rules of the theory that state the proposition of th, whatever the names of its
   variables, leave it, as a rule leaves the simpset by "simp del": a merge with a theory that
   still has such a rule brings it back, and what the rule has stored stays (2.3 of the entry
-  plan).  So does such an introduction rule about an arbitrary structure*)
+  plan).  So does such an introduction rule about an arbitrary structure, whichever attribute
+  declared it*)
 fun delete_extraction pos th =
   on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
     let
@@ -5185,7 +5187,7 @@ fun intro_rule_changed pos change thy =
   with the marks of the declaration.  Put first, they would hide the rule from what takes it
   apart.  What it takes out waits in Taken_Out.  On a level of a local theory it does nothing
   but warn where speaks holds.  An introduction rule about an arbitrary structure goes into
-  the record, in the theory alone*)
+  the table, in the theory alone*)
 fun register_rule {safe} pos th context =
   let
     val arbitrary = "concept_intro rule about an arbitrary structure";
@@ -5235,7 +5237,7 @@ fun register_rule {safe} pos th context =
   entry plan lists otherwise.  What th gave when it was taken apart stays (2.3 of the entry
   plan).  That registration speaks as every registration does: where the limit stops what a
   completion gives when it is taken apart, it says so at the deletion.  An introduction rule
-  about an arbitrary structure leaves the record*)
+  about an arbitrary structure leaves the table so too*)
 fun delete_rule pos th =
   on_theory {kind = "concept_intro", deleted = true} pos (fn thy =>
     let
@@ -5247,12 +5249,7 @@ fun delete_rule pos th =
              thy' |> register_theory (K (put_back, []))
              |> by_user ? intro_rule_changed pos {rule = th, safe = false, delete = true})
         | NONE => (false, thy));
-      val (in_record, thy'') = delete_arbitrary_structure_rule prop thy';
-    in
-      thy''
-      |> in_record ? intro_rule_changed pos {rule = th, safe = false, delete = true}
-      |> note_deletion "concept_intro" pos (prop, th) {found = in_table orelse in_record}
-    end);
+    in thy' |> note_deletion "concept_intro" pos (prop, th) {found = in_table} end);
 
 (*"add" and "del" as the attribute iff of HOL has them*)
 val _ =
