@@ -104,15 +104,34 @@ fun out s =
 (** the procedures **)
 
 (*the stand-in for the solver concept_fact: its calls, and how deep they nest at most;
-  inner: what it does to its context before it searches*)
-val calls = Unsynchronized.ref 0;
-val depth = Unsynchronized.ref 0;
-val deepest = Unsynchronized.ref 0;
-val inner = Unsynchronized.ref (I: Proof.context -> Proof.context);
-fun reset () = (calls := 0; depth := 0; deepest := 0; inner := I);
+  inner: what it does to its context before it searches.  Each thread has its own, so that
+  theories that import this one and run at the same time count apart: a search runs in the
+  thread that starts it*)
+type standin =
+ {calls: int Unsynchronized.ref, depth: int Unsynchronized.ref, deepest: int Unsynchronized.ref,
+  inner: (Proof.context -> Proof.context) Unsynchronized.ref};
+
+val standin_var: standin Thread_Data.var = Thread_Data.var ();
+
+fun reset () =
+  Thread_Data.put standin_var
+    (SOME
+      {calls = Unsynchronized.ref 0, depth = Unsynchronized.ref 0,
+       deepest = Unsynchronized.ref 0, inner = Unsynchronized.ref I});
+
+fun standin () =
+  (case Thread_Data.get standin_var of
+    SOME s => s
+  | NONE => (reset (); the (Thread_Data.get standin_var)));
+
+fun calls () = ! (#calls (standin ()));
+fun deepest () = ! (#deepest (standin ()));
+fun inner () = ! (#inner (standin ()));
+fun set_inner f = #inner (standin ()) := f;
 
 fun counted f =
   let
+    val {calls, depth, deepest, ...} = standin ();
     val d = ! depth + 1;
     val _ = (calls := ! calls + 1; depth := d; if d > ! deepest then deepest := d else ());
   in
@@ -122,7 +141,7 @@ fun counted f =
 
 fun fact_proc ctxt ct =
   counted (fn () =>
-    Concept_Fact.unconditional_fact (Concept_Search.simplifier NONE) (! inner ctxt)
+    Concept_Fact.unconditional_fact (Concept_Search.simplifier NONE) (inner () ctxt)
       (HOLogic.mk_Trueprop (Thm.term_of ct))
     |> Option.map (fn th => th RS @{thm Eq_TrueI}));
 
@@ -211,8 +230,8 @@ fun shown ctxt (I.Found {value, cut_short}) =
 fun case_of label {count} bounds closing ctxt0 s =
   \<^try>\<open>let
     val ctxt = bounded bounds ctxt0;
-    val inner = ! GBT.inner;
-    val _ = (GBT.reset (); GBT.inner := inner);
+    val inner = GBT.inner ();
+    val _ = (GBT.reset (); GBT.set_inner inner);
     val (r, {goals, ...}) =
       Timeout.apply (Time.fromSeconds 20)
         (Concept_Search.search_with_counts {max_distance = NONE, closing = closing} ctxt)
@@ -224,8 +243,8 @@ fun case_of label {count} bounds closing ctxt0 s =
   in
     GBT.out (label ^ ": " ^ shown ctxt r ^ "; goals " ^ string_of_int goals ^
       (if count then
-        "; the stand-in: calls " ^ string_of_int (! GBT.calls) ^ ", greatest nesting " ^
-        string_of_int (! GBT.deepest)
+        "; the stand-in: calls " ^ string_of_int (GBT.calls ()) ^ ", greatest nesting " ^
+        string_of_int (GBT.deepest ())
        else ""))
   end
   catch exn => GBT.out (label ^ ": RAISED " ^ General.exnName exn)\<close>;
@@ -277,10 +296,10 @@ fun run_all ctxt0 =
       "m (pc a)";
     (*the bounds are those of the outermost search: the stand-in starts its searches in a
       context where both are 1*)
-    GBT.inner := bounded {goals = 1, closing_goals = 1, depth = 100};
+    GBT.set_inner (bounded {goals = 1, closing_goals = 1, depth = 100});
     case_of "P1 doubled, the searches inside started under other bounds" counting
       {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pc a)";
-    GBT.inner := I;
+    GBT.set_inner I;
     (*a closing that runs away does not take the call: the trying of pt_c runs first, and
       pt_u proves the goal, with m (pu a) one goal more*)
     case_of "a rule whose closing runs away beside one that proves the goal" counting

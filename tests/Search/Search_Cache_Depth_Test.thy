@@ -36,10 +36,10 @@ proof -
           val c = GBT_Cases.bounded {goals = huge, closing_goals = huge, depth = d} p1;
           val _ = GBT.reset ();
           val (r, made) = in_table run c;
-          val calls_with = ! GBT.calls;
+          val calls_with = GBT.calls ();
           val _ = GBT.reset ();
           val r' = run (without_cache c);
-          val calls_without = ! GBT.calls;
+          val calls_without = GBT.calls ();
         in
           if r = r' then (made, calls_with, calls_without, r)
           else error ("8, the depth bound " ^ string_of_int d ^ ":\n" ^ r ^ "\n" ^ r')
