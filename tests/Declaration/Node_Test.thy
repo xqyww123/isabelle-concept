@@ -1088,4 +1088,111 @@ ML \<open>
        "qg.u (dq.q (S :: 'a dq)) = ee.v (dq.E S)"]);
 \<close>
 
+text \<open>The equations of an instance with its sources (instance_equations), for the completion
+  of the intro table: for each source, in the order stored, the equation that the selector
+  simproc makes at the views of its path on the instance; for a source of the type of the
+  instance, at the view of the major parent of that type, where it has one.  Each premise is
+  concept _, and the parameters are schematic\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  (*th is at a view, and the equation that the selector simprocs give at its left side, its
+    variables fixed as in a goal, is th so fixed*)
+  fun made_by_simproc th =
+    let
+      val ((_, [th']), ctxt') = Variable.import true [th] ctxt;
+      val prop = Thm.prop_of th';
+      val lhs = #1 (HOLogic.dest_eq (HOLogic.dest_Trueprop (Logic.strip_imp_concl prop)));
+    in
+      is_some (Concept_Type.dest_view thy lhs) andalso
+      (case Concept_Type.selector_equation ctxt' lhs of
+        SOME eq => Thm.prop_of eq aconv prop
+      | NONE => false)
+    end;
+  fun concept_premise (Const (\<^const_name>\<open>Trueprop\<close>, _) $ (Const (c, _) $ _)) =
+        c = \<^const_name>\<open>concept\<close>
+    | concept_premise _ = false;
+  (*the equations of the instance are props, read together, in this order, up to the names of
+    the schematic variables; none has a hypothesis or a free variable, each premise is
+    concept _, and each is made by the selector simprocs*)
+  fun instance_equations_are name props =
+    let
+      val eqs = Concept_Type.instance_equations thy name;
+      fun closed th =
+        null (Thm.hyps_of th) andalso
+        null (Term.add_frees (Thm.prop_of th) []) andalso
+        null (Term.add_tfrees (Thm.prop_of th) []) andalso
+        forall concept_premise (Thm.prems_of th);
+    in
+      forall closed eqs andalso forall made_by_simproc eqs andalso
+      eq_list (Pattern.equiv thy)
+        (map Thm.prop_of eqs, map Logic.varify_global (Syntax.read_props ctxt props))
+    end;
+  (*a source that a clause gives, through the view of a major parent: both sides have the
+    hidden field True, so there is no premise*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>int.og3\<close>
+      ["ordered_group.ord (og3.ordered_group int.og3) = int.order"]);
+  (*the source that a clause gives at v, under concept G; after it, the one that the node
+    equation of ee makes of it at od, without premise*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>ee.of\<close>
+      ["concept (G :: 'a ordered_group) \<Longrightarrow> ee.v (ee.of G (H :: 'a set)) = G",
+       "ee.od (ee.of (G :: 'a ordered_group) (H :: 'a set)) = ordered_group.ord G"]);
+  (*two sources made by node equations, each after the one that it is made of*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>he.of\<close>
+      ["concept (K :: ('a, 'b) hw) \<Longrightarrow> he.v (he.of K) = K",
+       "he.d (he.of (K :: ('a, 'b) hw)) = hw.h K",
+       "he.mh (he.of (K :: ('a, 'b) hw)) = group_hom.monoid_hom (hw.h K)"]);
+  (*a source of the type of the instance: the equation at the view of the major parent of that
+    type, under the premise of the source.  The equation of the instance itself with its
+    source, which simp does not use, is not among them*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>cg.of\<close>
+      ["concept (G :: 'a group) \<Longrightarrow> " ^
+       "group.monoid (cg.of G (H :: 'a set)) = group.monoid G"]);
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>cg.int\<close>
+      ["group.monoid cg.int = group.monoid int.group"]);
+  (*ee, the concept owning the type of int.eer, has no major parent: the source of that type
+    gives none*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>int.eer\<close>
+      ["ee.v int.eer = int.og", "ee.od int.eer = ordered_group.ord int.og"]);
+  (*instances with a premise: concept of the instance where the hidden field of the left side
+    is not True, and concept of the source unless the implication of the instance gives it.
+    Below a view with a qualifier the left side has no condition, and the implication is not
+    used*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>grp.res\<close>
+      ["concept (grp.res (G :: 'a group) (H :: 'a set)) \<Longrightarrow> " ^
+       "group.monoid (grp.res G H) = group.monoid G"]);
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>grp.res2\<close>
+      ["concept (grp.res2 (G :: 'a group) (H :: 'a set)) \<Longrightarrow> " ^
+       "concept G \<Longrightarrow> group.monoid (grp.res2 G H) = group.monoid G"]);
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>og.r\<close>
+      ["concept (G :: 'a order) \<Longrightarrow> ordered_group.ord (og.r G (H :: 'a set)) = G"]);
+  val _ =
+    \<^assert> (map (map Thm.nprems_of o Concept_Type.instance_equations thy)
+        [\<^const_name>\<open>grp.res\<close>, \<^const_name>\<open>grp.res2\<close>, \<^const_name>\<open>og.r\<close>] =
+      [[1], [2], [1]]);
+  (*none for an instance without sources, and for a name that is no instance constant: a view,
+    a constant that is no structure, a declaration without define, which makes no constant*)
+  fun no_equations thy' name = null (Concept_Type.instance_equations thy' name);
+  val _ = \<^assert> (no_equations thy \<^const_name>\<open>int.group\<close>);
+  val _ = \<^assert> (no_equations thy \<^const_name>\<open>group_hom.GA\<close>);
+  val _ = \<^assert> (no_equations thy \<^const_name>\<open>plus\<close>);
+  val (_, thy') =
+    Concept_Type.define_instance (Proof_Context.init_global thy)
+      {family = SOME "z", name = I.qb "z" "group2", define = false,
+       concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
+       where_ = Concept_Type.Clauses (map (apfst I.path) [("inv", "uminus"), ("one", "0")]),
+       premises = []} thy;
+  val _ = \<^assert> (no_equations thy' (Sign.full_name thy' (I.qb "z" "group2")));
+\<close>
+
 end

@@ -43,6 +43,7 @@ sig
   val has_node_equation: theory -> string -> bool
   val provided_nodes: theory -> string -> {views: string list, concept: string} list
   val concept_equations: theory -> string -> thm list
+  val instance_equations: theory -> string -> thm list
   val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
@@ -1364,13 +1365,17 @@ val lhs_of = #1 o HOLogic.dest_eq o concl_of;
 fun trans th1 th2 = @{thm trans} OF [th1, th2];
 fun sym th = th RS @{thm sym};
 
-(*f x = f y from x = y*)
+(*f x = f y from x = y, whose variables may be schematic*)
 fun cong ctxt f th =
   let
     val T = fastype_of (lhs_of (Thm.prop_of th));
     val z = singleton (Name.variant_list (Term.add_free_names (f (Const ("", T))) [])) "z";
     val g = lambda (Free (z, T)) (f (Free (z, T)));
-  in Drule.infer_instantiate ctxt [(("f", 0), Thm.cterm_of ctxt g)] @{thm arg_cong} OF [th] end;
+    val i = Term.maxidx_of_term g + 1;
+  in
+    Drule.infer_instantiate ctxt [(("f", i), Thm.cterm_of ctxt g)]
+      (Thm.incr_indexes i @{thm arg_cong}) OF [th]
+  end;
 
 (*s = t from x = y, where eq_x is f x = s and eq_y is f y = t*)
 fun through ctxt f (eq_x, eq_y) th = trans (sym eq_x) (trans (cong ctxt f th) eq_y);
@@ -2665,10 +2670,7 @@ fun source_at thy t =
 fun source_equation ctxt t =
   source_at (Proof_Context.theory_of ctxt) t |> Option.map
     (fn (x, At_Views source) => at_source ctxt x t source
-      | (x, Of_Whole source) =>
-          at_source ctxt x x source RS
-            Drule.infer_instantiate' ctxt
-              [NONE, NONE, SOME (Thm.cterm_of ctxt (Term.head_of t))] @{thm arg_cong});
+      | (x, Of_Whole source) => cong ctxt (fn u => Term.head_of t $ u) (at_source ctxt x x source));
 
 
 (*nx = r for views nx of a view of a structure and the term r that the header gives them as,
@@ -2734,6 +2736,25 @@ fun concept_equations thy name =
         |> map (Drule.export_without_context o HOLogic.mk_obj_eq)
       end;
   in maps (map (stored_in thy o #2) o #nodes) views @ maps leaf_equations views end;
+
+(*The equations of an instance with its sources, one declaration to the completion of the intro
+  table (7.2 of the design of the type layer), each as the selector simproc makes it at the term
+  that it rewrites (source_equation): the views of each source stored on c ?xs, in order; for a
+  source of the type of the instance, the view of the major parent of that type on c ?xs, where
+  it has one.  Views above these follow by congruence and are left out.  Each premise is
+  concept _; the parameters are schematic.  None for a name that is no instance constant*)
+fun instance_equations thy name =
+  (case get_instance_entry thy name of
+    NONE => []
+  | SOME {sources, ...} =>
+      let
+        val ctxt = Proof_Context.init_global thy;
+        fun rewritten ({path, fields, ...}: stored source_of) =
+          let val t = lhs_of (stored_prop fields)
+          in if null path then major_step thy t else SOME t end;
+      in
+        map_filter rewritten sources |> map_filter (source_equation ctxt)
+      end);
 
 
 (** the simprocs **)
