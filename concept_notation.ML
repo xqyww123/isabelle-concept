@@ -49,7 +49,7 @@ sig
   val declare_own: {concept: string, key: string, term: term} -> theory -> theory
   val declare_notation: {concept: string, name: string, term: term, mixfix: mixfix} ->
     theory -> theory
-  datatype category = Own | Major | View of string
+  datatype category = Own | Major | View of string | Edge | Assumption | Import
   type entry =
    {key: string, term: term, pattern: typ, category: category, concept: string, id: id option}
   val table: theory -> string -> entry list
@@ -820,6 +820,8 @@ fun structure_of thy name = Free ("\<S>", #scheme (Concept_Type.the_info thy nam
 type id = {theory: string, build: int};
 type own = {key: string, term: term, id: id};
 
+fun next_build (ids: id list) = fold (Integer.max o #build) ids ~1 + 1;
+
 (*schematic type variables renamed in order of occurrence, from 'a on, apart from the type
   frees*)
 fun canonical_renaming vars frees =
@@ -856,7 +858,7 @@ fun normal_entry thy concept term =
 fun declare_own {concept, key, term} thy =
   let
     val term' = normal_entry thy concept term;
-    val build = fold (Integer.max o #build o #id) (own_entries thy concept) ~1 + 1;
+    val build = next_build (map #id (own_entries thy concept));
     fun entry (theory, _) : own = {key = key, term = term', id = {theory = theory, build = build}};
   in
     thy
@@ -876,10 +878,35 @@ fun declare_notation {concept, name, term, mixfix} thy =
 
 
 
+(*An import in the block of a concept of an instance in it without parameters (6.3.2 class 5):
+  the concept of the instance, its instance term over \<S>, and its identity, whose build
+  position orders the imports of the concept; a merge of theories does not reorder them*)
+type import = {concept: string, term: term, id: id};
+
+structure Imports = Theory_Data
+(
+  type T = import list Symtab.table;  (*by the importing concept*)
+  val empty = Symtab.empty;
+  val merge = Symtab.merge_list (fn (i: import, j: import) => #id i = #id j);
+);
+
+(*the imports of a concept, by build position, the same position by theory*)
+fun imports thy name =
+  these (Symtab.lookup (Imports.get thy) name)
+  |> sort (prod_ord int_ord string_ord o apply2 (fn {id = {build, theory}, ...}: import => (build, theory)));
+
+(*the theory data that the tables are computed from, and when two values are the same*)
+fun table_data thy = (Own_Entries.get thy, Imports.get thy);
+fun same_table_data ((a1, b1), (a2, b2)) = pointer_eq (a1, a2) andalso pointer_eq (b1, b2);
+
+
+
 (** static notation tables **)
 
-(*where an entry of a table comes from: the concept itself, its major parent, a view*)
-datatype category = Own | Major | View of string;
+(*where an entry of a table comes from: the concept itself, its major parent, a view, an
+  assumption of its header that says the structure under views of major parents (an edge), one
+  that says another structure, an import in its block*)
+datatype category = Own | Major | View of string | Edge | Assumption | Import;
 
 (*concept: the one that declares the entry; pattern: the type of the term*)
 type entry =
@@ -927,41 +954,76 @@ fun lacking (entries: entry list) =
   let val keys = map (key_of o entry_key) entries
   in fn entry => not (member (op =) keys (key_of (entry_key entry))) end;
 
+fun owner_of thy name = #owner (Concept_Type.the_info thy name);
+
+(*the concept d at the type arguments that its structure has in the term u*)
+fun parent_at thy d u : Concept_Type.parent =
+  (map #2 (Concept_Type_Notation_Table.parameters_at thy d (fastype_of u)), d);
+
+(*The assumptions of the header of a concept that say another structure (6.3.2 class 4), in
+  their order: each whose stated proposition is a concept fact D u as a whole, with D and u over
+  \<S>.  A component's rule is C ?S ==> the proposition, its outer !! opened into schematic
+  variables (Concept_Package, local_form): one under ==>, an equation or a conjunction of the
+  meta-logic is no concept fact (dest_fact); one under !! leaves a schematic variable in u*)
+fun other_structure_facts thy name =
+  (case Concept_Package.get_concept thy name of
+    NONE => []
+  | SOME {components, ...} =>
+      components |> map_filter (fn {kind = Concept_Package.Plain, rule, ...} =>
+          let
+            val (premise, prop) = Logic.dest_implies (Thm.prop_of rule);
+            val (_, _, v) = the (Concept_Package.dest_fact thy premise);
+            val env = Pattern.match thy (v, structure_of thy name) (Vartab.empty, Vartab.empty);
+          in
+            (case Concept_Package.dest_fact thy (Envir.subst_term env prop) of
+              SOME (d, _, u) =>
+                if is_some (Concept_Type.get_info thy d) andalso not (Term.exists_subterm is_Var u)
+                then SOME (d, u) else NONE
+            | NONE => NONE)
+          end
+        | _ => NONE));
+
 (*What a concept gets from its sources, at its type arguments, before its own entries displace
-  any (6.16 invariant 1): what its major parent brings; each view, from left to right, adds the
-  symbols of its concept on keys that are not there yet.*)
-fun compute_inherited table thy name : entry list =
+  any (6.3.2, 6.3.3).  The sources that say \<S>, its major parent and the edges of its header,
+  are those of the type world's table (one function, 10.4 item 9), in no order between them: two
+  terms on a key stay, a conflict reported where the key is read; where the owner of the type of
+  the major parent's structure has a key name, a source on another type brings nothing on it.
+  Then on keys that are not there yet, the first coming first: the symbols of each view, from
+  left to right; of each other assumption of the header, in its order; given imported, the table
+  without imports, of each import in its block, by build position (an import may be of an
+  instance of the concept itself or of a concept below it, whose tables would need this one).*)
+fun compute_inherited (table, imported) thy name : entry list =
   let
-    val {parent, owner, views, ...} = Concept_Type.the_info thy name;
+    val {parent, views, ...} = Concept_Type.the_info thy name;
     val S = structure_of thy name;
-    val major =
-      (case parent of
-        NONE => []
-      | SOME (p as (_, parent_name)) =>
-          let
-            (*a concept without a type of its own has the table of its major parent as it is*)
-            val u =
-              if owner = name then
-                (case views of
-                  {name = view, qualifier = NONE, ...} :: _ => Concept_Type.apply_views thy [view] S
-                | _ => raise Fail ("table: no view of the major parent: " ^ name))
-              else S;
-          in compose thy p u Major (table thy parent_name) end);
+    val {above, sources, ...} = Concept_Type_Notation_Table.part_of thy name;
+    val blocked = (case above of SOME O => map #key (table thy O) | NONE => []);
+    val parents =
+      sources |> maps (fn {concept = d, views = vs, inst, level} =>
+        compose thy (map #2 inst, d) (Concept_Type.apply_views thy vs S)
+          (if SOME d = Option.map #2 parent then Major else Edge) (table thy d)
+        |> not level ? filter_out (member (op =) blocked o #key));
+    fun add more entries = entries @ filter (lacking entries) (filter (is_symbol_key o #key) more);
     fun add_view ({name = view, qualifier = SOME _, parent = p as (_, view_concept), ...}:
-          Concept_Type.view) entries =
-          let
-            val u = Concept_Type.apply_views thy [view] S;
-            val more =
-              compose thy p u (View view) (table thy view_concept)
-              |> filter (is_symbol_key o #key) |> filter (lacking entries);
-          in entries @ more end
-      | add_view _ entries = entries;
-  in fold add_view views major end;
+          Concept_Type.view) =
+          add (compose thy p (Concept_Type.apply_views thy [view] S) (View view) (table thy view_concept))
+      | add_view _ = I;
+    fun add_assumption (d, u) = add (compose thy (parent_at thy d u) u Assumption (table thy d));
+    fun add_import base ({concept = d, term = u, ...}: import) =
+      add (compose thy (parent_at thy d u) u Import (base thy d));
+  in
+    parents
+    |> fold add_view views
+    |> fold add_assumption (other_structure_facts thy name)
+    |> (case imported of
+        NONE => I
+      | SOME base => fold (add_import base) (imports thy name))
+  end;
 
 (*The table of a concept, in the order of 6.8 P2.  Its own entries come first, by build position
   from the largest, the same position by theory, and displace what it gets on the same key; an
   entry that comes twice is kept once.*)
-fun compute_table table thy name : entry list =
+fun compute_table tables thy name : entry list =
   let
     val own =
       own_entries thy name
@@ -971,12 +1033,18 @@ fun compute_table table thy name : entry list =
         {key = key, term = term, pattern = fastype_of term, category = Own, concept = name,
          id = SOME id});
   in
-    own @ filter (lacking own) (compute_inherited table thy name)
+    own @ filter (lacking own) (compute_inherited tables thy name)
     |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
   end;
 
-val table = theory_cache "Concept_Notation.table" Own_Entries.get pointer_eq compute_table;
-val inherited = compute_inherited table;
+(*the table a concept would have if no block had imports: what an import brings (6.3.2 class 5)*)
+val table_without_imports =
+  theory_cache "Concept_Notation.table_without_imports" Own_Entries.get pointer_eq
+    (fn base => compute_table (base, NONE));
+val table =
+  theory_cache "Concept_Notation.table" table_data same_table_data
+    (fn table => compute_table (table, SOME table_without_imports));
+val inherited = compute_inherited (table, SOME table_without_imports);
 
 
 
@@ -1031,8 +1099,6 @@ fun instance_entries thy key K =
 (** the sources at a position **)
 
 (* structures and the concepts on them *)
-
-fun owner_of thy name = #owner (Concept_Type.the_info thy name);
 
 (*a pre-term without the position constraints around it: parameters in a check, position types
   in a parsed term as a stored bracket has it*)
@@ -1098,7 +1164,7 @@ val concepts_of_owner =
   theory_cache "Concept_Notation.concepts_of_owner" Own_Entries.get pointer_eq (fn _ => fn thy => fn owner =>
     Symtab.keys (Own_Entries.get thy) |> filter (fn c => owner_of thy c = owner));
 val concepts_with_key =
-  theory_cache "Concept_Notation.concepts_with_key" Own_Entries.get pointer_eq (fn _ => fn thy => fn key =>
+  theory_cache "Concept_Notation.concepts_with_key" table_data same_table_data (fn _ => fn thy => fn key =>
     Symtab.keys (Own_Entries.get thy) |> filter (fn c => exists (fn e => #key e = key) (table thy c)));
 
 (*the concepts on a type: its owner, and the concepts without leaves of their own whose type
@@ -1823,6 +1889,12 @@ fun final_message ctxt
       exists (fn g => exists (fn h =>
         not (term_instance thy (#term g, #term h)) andalso not (term_instance thy (#term h, #term g))
           andalso not (precedes thy key g h) andalso not (precedes thy key h g)) matching) matching;
+    (*two terms of one table on one key, the same type pattern (6.3.3 item 2)*)
+    val two_terms =
+      exists (fn g => exists (fn h =>
+        is_some (#concept g) andalso #concept g = #concept h andalso
+        not (#term g aconv #term h) andalso
+        canonical_tvars (pattern_of g) = canonical_tvars (pattern_of h)) matching) matching;
     val here = here positions;
     val what = if symbol then "Ambiguous notation " else "Ambiguous name ";
     (*the key is excluded in the candidate lines: Isabelle's own reading of the name prints
@@ -1905,11 +1977,12 @@ fun final_message ctxt
       end
     else if unordered_pair andalso
       (not symbol orelse not (forall (fn g => #concept g = #concept (hd matching)) matching) orelse
-        is_some (both ()))
+        two_terms orelse is_some (both ()))
     then
       (*two meanings: of different concepts, by type (R2.2, 6.3.9) or on one structure (R1); or
-        of one concept bound in two theories (6.12 (6)); of a name, always, as two entries of one
-        name in one table are a conflict that no command wrote; printed by zone D's printing*)
+        of one concept bound in two theories (6.12 (6)); of a name, always, and of one symbol
+        key of one table, as two entries of one key in one table are a conflict that no command
+        wrote; printed by zone D's printing*)
       let
         (*the candidate applied to the structure, at the type of the occurrence, for D's
           printing, which then prints the candidates apart: without copies the candidate already
@@ -2041,7 +2114,8 @@ fun ancestors thy name =
 
 
 (*A binding that a command writes for the concept c: refused where it would give a key a second
-  meaning on c's type.  Not refused: c binds again what it bound itself (the newer one
+  meaning on c's type, and for a name that c has declared in this theory.  Not refused: c binds
+  again a symbol that it bound, or a name that it bound in another theory (the newer one
   supersedes); a concept that owns its type binds again what comes from a type above.*)
 fun check_binding thy {concept = c, key, term} =
   let
@@ -2052,32 +2126,43 @@ fun check_binding thy {concept = c, key, term} =
       (case head_of t of
         Const (d, _) => Proof_Context.extern_const ctxt d
       | t' => Syntax.string_of_term ctxt t');
-    fun refuse (t, d) second =
+    fun refuse (t, d) middle =
       error (cat_lines
-        [(if symbol then "The notation " ^ quote (written_key thy key) else "The name " ^ quote key) ^
-          " is already bound to " ^ quote (bound_to t) ^ " in concept " ^ quote (name_of d),
-         second,
-         if symbol then "Please use a different symbol" else "Please use a different name"]);
+        ([(if symbol then "The notation " ^ quote (written_key thy key) else "The name " ^ quote key) ^
+          " is already bound to " ^ quote (bound_to t) ^ " in concept " ^ quote (name_of d)] @
+         middle @
+         [if symbol then "Please use a different symbol" else "Please use a different name"]));
     val term = normal_entry thy c term;
     val P = fastype_of term;
     val owner = owner_of thy c;
     val S = structure_of thy c;
+
+    (*a name that c has declared in this theory already (6.11); a symbol may be bound again*)
+    val _ =
+      if symbol then ()
+      else
+        (case AList.lookup (op =) (these (Symtab.lookup (Own_Entries.get thy) c)) (key, NONE) of
+          SOME versions =>
+            (case Superseding.declared_in thy versions of
+              ({term = t, ...}: own) :: _ => refuse (t, c) []
+            | [] => ())
+        | NONE => ());
 
     (*what a concept that shares its type has already*)
     val _ =
       if c = owner then ()
       else
         table thy c
-        |> filter (fn e => #key e = key andalso #concept e <> c andalso rebinds thy symbol (#term e) term)
+        |> filter (fn e => #key e = key andalso #category e <> Own andalso rebinds thy symbol (#term e) term)
         |> (fn [] => ()
              | e :: _ =>
                 refuse (#term e, #concept e)
-                  ("Concept " ^ quote (name_of c) ^ " inherits this " ^
+                  ["Concept " ^ quote (name_of c) ^ " inherits this " ^
                     (if symbol then "notation and cannot bind it to another term" ^
                       (if strict_instance thy (all_schematic P, all_schematic (#pattern e))
                        then ", not even at the type " ^ quote (string_of_type ctxt {sorts = false} P)
                        else "")
-                     else "name and cannot define it again")));
+                     else "name and cannot define it again")]);
 
     (*what another concept has declared itself: a refinement that would get this entry too, by
       any route (invariant 1 from the other side, marks plan 6.4 item 3); one on the same type
@@ -2094,15 +2179,19 @@ fun check_binding thy {concept = c, key, term} =
           | own =>
               let
                 val O = owner_of thy d;
+                (*what d gets from c, but not by its own imports: those never fill a key that d has
+                  declared (3.3 item 3)*)
                 val got =
                   if O = d then []
-                  else inherited thy_with d |> filter (fn e => #key e = key andalso #concept e = c);
+                  else
+                    inherited thy_with d
+                    |> filter (fn e => #key e = key andalso #concept e = c andalso #category e <> Import);
               in
                 (case get_first (fn t => find_first (fn e => rebinds thy symbol (#term t) (#term e)) own) got of
                   SOME e =>
                     refuse (#term e, d)
-                      ("Concept " ^ quote (name_of d) ^ " inherits from " ^ quote (name_of c) ^
-                        " and would then have two meanings for it")
+                      ["Concept " ^ quote (name_of d) ^ " inherits from " ^ quote (name_of c) ^
+                        " and would then have two meanings for it"]
                 | NONE =>
                     if O <> owner orelse member (op =) (ancestors thy d) c then ()
                     else
@@ -2114,9 +2203,9 @@ fun check_binding thy {concept = c, key, term} =
                         NONE => ()
                       | SOME e =>
                           refuse (#term e, d)
-                            ("Concept " ^ quote (name_of c) ^ " has the same type " ^
+                            ["Concept " ^ quote (name_of c) ^ " has the same type " ^
                               quote (string_of_type ctxt {sorts = false} (fastype_of S)) ^
-                              " and cannot bind it to another term")))
+                              " and cannot bind it to another term"]))
               end));
   in () end;
 
@@ -3229,8 +3318,8 @@ fun compute_printing_table (_: theory -> string -> row list Symtab.table) thy (_
 
 val printing_tables =
   theory_cache "Concept_Notation.printing_table"
-    (fn thy => (Own_Entries.get thy, Templates.get thy, Instance_Entries.get thy))
-    (fn ((a1, b1, c1), (a2, b2, c2)) => pointer_eq (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2))
+    (fn thy => (table_data thy, Templates.get thy, Instance_Entries.get thy))
+    (fn ((a1, b1, c1), (a2, b2, c2)) => same_table_data (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2))
     compute_printing_table;
 fun printing_table thy = printing_tables thy "";
 
@@ -3815,6 +3904,25 @@ fun instance_declared ({name, ...}: Concept_Instance.declared) lthy =
 
 
 
+(*import_concept in the block of a concept of an instance in it without parameters: its instance
+  term over \<S> is a source of the concept's table (6.3.2 class 5); the site's theorem is
+  concept t ==> D t*)
+fun body_opened ({concept, theorem}: Concept_Import.body_opened) =
+  Local_Theory.background_theory (fn thy =>
+    (case Concept_Package.dest_fact thy (Thm.concl_of theorem) of
+      SOME (d, _, t) =>
+        (case (Term.add_vars t [], Term.add_frees t []) of
+          ([v], []) =>
+            let
+              val u = Envir.subst_term (Pattern.match thy (Var v, structure_of thy concept) (Vartab.empty, Vartab.empty)) t;
+              val build = next_build (map #id (imports thy concept));
+              val import = {concept = d, term = u, id = {theory = Context.theory_long_name thy, build = build}};
+            in Imports.map (Symtab.cons_list (concept, import)) thy end
+        | _ => thy)
+    | NONE => thy));
+
+
+
 (** aliases (6.1 consequence 3) **)
 
 (*The concept mechanism takes over the parsing of the bare name here (the wording of the alias
@@ -3898,6 +4006,7 @@ val setup =
     Concept_Package.Declared.add 0 declared #>
     Concept_Package.Defined.add 0 defined #>
     Concept_Instance.Declared.add 0 instance_declared #>
+    Concept_Import.Body_Opened.add 0 body_opened #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
       (case (declare, Concept_Package.place_of lthy) of
         (SOME _, _) => declare

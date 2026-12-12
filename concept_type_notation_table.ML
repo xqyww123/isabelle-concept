@@ -70,6 +70,7 @@ sig
     sources: source list}
   val get_part: theory -> string -> part option
   val parameters_at: theory -> string -> typ -> (typ * typ) list
+  val part_of: theory -> string -> part
   type entry =
    {concept: string, key: string, params: string list, rhs: typ, pos: Position.T,
     id: Superseding.id}
