@@ -7394,7 +7394,7 @@ ML \<open>
       (SOME
         ["proved; goals 91; steps 0; closings 0 held, 1 open; searches 1"]);
 
-  (*V8: concept_fact (distance: 0), (D) fails, L1 open, ringI unmarked.  The toy's own expectation:
+  (*V8: concept_fact distance: 0, (D) fails, L1 open, ringI unmarked.  The toy's own expectation:
     Failed x3 with 1 closing (open); at_match tells no goal of ringI's step, lazy and single tell P.
     Measured: at the match failed, 2 goals, closings 0 held, 1 open; tried at the Done failed, 4
     goals, closings 0 held, 1 open; in one search without the memo used at the match failed, 4

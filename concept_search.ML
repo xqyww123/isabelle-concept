@@ -3283,7 +3283,7 @@ fun trace_unproved trace ctxt prop leaps cut (unproved: (goal, rule) Kernel.unpr
         SOME d =>
           " has no solution up to distance " ^ string_of_int (leaps - 1) ^
           ". The nearest branch cut by this limit is at distance " ^ string_of_int d ^
-          " (please try \"concept_fact (distance: " ^ string_of_int d ^ ")\")"
+          " (please try \"concept_fact distance: " ^ string_of_int d ^ "\")"
       | NONE => " has no solution"));
     unproved
     |> maps (fn {goal, needs} => map_filter (line goal) needs)

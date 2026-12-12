@@ -470,7 +470,7 @@ proof -
     val expected_line =
       "concept_fact: the goal \"cgrp (sub G H)\" has no solution up to distance 0. " ^
       "The nearest branch cut by this limit is at distance 1 " ^
-      "(please try \"concept_fact (distance: 1)\")";
+      "(please try \"concept_fact distance: 1\")";
     val _ =
       if member (op =) traced_lines expected_line then ()
       else error (cat_lines ("Traced:" :: traced_lines));
