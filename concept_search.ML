@@ -1350,6 +1350,7 @@ sig
   val rewriting_and_lookup: simpset option -> int option -> closing
   val simplifier: int option -> closing
   val with_premises: thm list -> Proof.context -> Proof.context
+  (*for zone E: Concept_Type's, under the names it reads here*)
   exception Search_Needed
   val with_search_counter: int Unsynchronized.ref -> Proof.context -> Proof.context
   val cache_for_tests: bool Config.T
@@ -2908,6 +2909,9 @@ structure Premises = Proof_Data
   in it; whoever assumed them discharges them*)
 val with_premises = Premises.put;
 
+exception Search_Needed = Concept_Type.Search_Needed;
+val with_search_counter = Concept_Type.with_search_counter;
+
 (*the theorems of the outermost hypotheses in force of a search that starts in a context: the
   premises put by with_premises, then those that the simplifier has assumed there, each once:
   the simplifier of a closing assumes again, from the subgoal, what the simpset of the call has
@@ -3842,18 +3846,6 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         no_plan, ! book)
     end;
 
-(*a counter of the searches that a context would start: where one is put, no search is made;
-  the counter goes up and Search_Needed is raised (for zone E, whether a making needs one)*)
-exception Search_Needed;
-
-structure Search_Counter = Proof_Data
-(
-  type T = int Unsynchronized.ref option;
-  fun init _ = NONE;
-);
-
-fun with_search_counter counter = Search_Counter.put (SOME counter);
-
 
 
 (** the cache of the searches (WITH_CONCEPT_CACHE_PLAN.md) **)
@@ -4062,8 +4054,8 @@ fun run args ctxt0 prop =
     (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []}, K ())
   else
     (if is_some (Around.get ctxt0) then Concept_Type.note_search ctxt0 else ();
-     case Search_Counter.get ctxt0 of
-      SOME counter => (Unsynchronized.inc counter; raise Search_Needed)
+     case Concept_Type.Search_Counter.get ctxt0 of
+      SOME counter => (Unsynchronized.inc counter; raise Concept_Type.Search_Needed)
     | NONE =>
         if is_some (Around.get ctxt0) then cached args (around_of args ctxt0) ctxt0 prop
         else

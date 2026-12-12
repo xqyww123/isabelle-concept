@@ -311,19 +311,44 @@ fun of_thm hold ctxt th0 =
             SOME (Form {equation = SOME eq, ...}) => Lazy.force eq
           | _ => Thm.reflexive ct);
         fun prem_conv ctxt' = Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv I) ctxt';
-        (*the premises are assumed, and discharged again: they stay premises.  Premises held
-          change the tables of the context: where there are any, the conversion runs without a
-          table of the concept cache (4.11 of the plan of the cache)*)
-        fun conclusion ctxt' th1 =
+        (*the premises are assumed, and discharged again: they stay premises; held: whether they
+          are held as true meanwhile.  Premises held change the tables of the context: where
+          there are any, the conversion runs without a table of the concept cache (4.11 of the
+          plan of the cache)*)
+        fun conclusion_with held ctxt' th1 =
           let
             val prems = Thm.cprems_of th1;
             val assumed = map Thm.assume prems;
+            val selector = if held then hold assumed else I;
           in
             Drule.implies_elim_list th1 assumed
-            |> without_cache_where (not (null prems))
-                (fn ctxt'' => Conv.fconv_rule (fact_conv (hold assumed) ctxt'')) ctxt'
+            |> without_cache_where (held andalso not (null prems))
+                (fn ctxt'' => Conv.fconv_rule (fact_conv selector ctxt'')) ctxt'
             |> Drule.implies_intr_list prems
           end;
+        (*Held premises reach the selector Simpset only through its prover, through procedures
+          other than the selector simprocs and through extended rules
+          (Concept_Type.unless_prover_called).  Where neither of the last two is in the
+          selector Simpset, no counter of the package is open and no Search_Counter is put, the
+          conclusion is brought into its form with nothing held, and that run is kept where it
+          did not call the prover.  Else, and where it did, whatever it then gave or raised, the
+          premises are held.  Under those counters the count must be that of the held run:
+          holding the premises is work they count, steps of the selector Simpset on the premises
+          and searches started where they enter the lookup table.  An exception raised before
+          any call passes: the held run would take the same steps and raise it too*)
+        fun conclusion ctxt' th1 =
+          if Thm.no_prems th1 orelse not (Concept_Type.outside_work ctxt') orelse
+            is_some (Concept_Type.Search_Counter.get ctxt') orelse
+            Concept_Type.selector_has_procedure ctxt' orelse
+            Concept_Type.selector_has_extended_rule ctxt'
+          then conclusion_with true ctxt' th1
+          else
+            (case
+              Concept_Type.unless_prover_called (fn ctxt'' => conclusion_with false ctxt'' th1)
+                ctxt'
+             of
+              SOME result => Exn.release result
+            | NONE => conclusion_with true ctxt' th1);
       in
         Concept_Type.fixing ctxt (Thm.prop_of th :: Thm.hyps_of th)
           (fn ctxt' => fn freeze => fn _ =>
@@ -4352,10 +4377,6 @@ structure Premise_Registrations = Proof_Data
 (*the premise as a run assumes it (Method.insert_tac, Raw_Simplifier.rules_of_prem)*)
 fun premise_key th = Thm.prop_of (Thm.forall_intr_vars th);
 
-(*no counter of the package is open: a merge would hide work that a counter counts*)
-fun outside_work ctxt =
-  is_none (Simp_Steps.count ctxt) andalso is_none (Concept_Type.Goal_Count.count ctxt);
-
 (*said under the trace where a fact is not taken apart, with what stopped it*)
 fun trace_not_taken_apart ctxt shown exn =
   if Config.get ctxt extraction_trace then
@@ -4391,7 +4412,7 @@ fun work_of_premise ctxt P () : premise_work option =
   One that is there stays, so that "using h" in a step finds that of h.  The key is certified
   only when the work is done*)
 fun register_premises ths ctxt =
-  if not (outside_work ctxt) then ctxt
+  if not (Concept_Type.outside_work ctxt) then ctxt
   else
     let
       val settings = settings_of ctxt;
@@ -4403,14 +4424,14 @@ fun register_premises ths ctxt =
     in Premise_Registrations.map (fold register ths) ctxt end;
 
 (*the work that a run may merge for the part th that the handler of simp got: th has one
-  hypothesis, registered; no counter is open and the simplifier has no premises; the settings
-  are those of the entry*)
+  hypothesis, registered; no counter is open, for a merge would hide work that a counter counts;
+  the simplifier has no premises; the settings are those of the entry*)
 fun registered_work ctxt th =
   (case Thm.hyps_of th of
     [P] =>
       (case Termtab.lookup (Premise_Registrations.get ctxt) P of
         SOME (Registered {settings, work}) =>
-          if outside_work ctxt andalso null (Simplifier.prems_of ctxt) andalso
+          if Concept_Type.outside_work ctxt andalso null (Simplifier.prems_of ctxt) andalso
             settings = settings_of ctxt
           then Option.map (pair P) (Lazy.force work)
           else NONE

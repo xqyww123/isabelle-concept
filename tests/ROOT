@@ -156,8 +156,10 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     extract_concepts gives (ai-artifacts/WITH_CONCEPT_CACHE_PLAN.md 4.10, 6.2); the names of
     the item rules of a concept (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 3); the introduction
     rules about an arbitrary structure, what declares and deletes them and what concept_fact
-    proves with them (ai-artifacts/CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1, 3.3, 8.5).
-    The proofs are checked in place, so that the warnings in them are counted under their
+    proves with them (ai-artifacts/CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1, 3.3, 8.5);
+    the guard of Form.of_thm, which first brings a theorem with premises into its form with
+    nothing held (G_World and the theories after it; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md
+    6.4).  The proofs are checked in place, so that the warnings in them are counted under their
     section.
   "
   options [parallel_proofs = 0]
@@ -169,6 +171,14 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Attribute_Table_Test
     Item_Rule_Names_Test
     Arbitrary_Structure_Rules_Test
+    G_World
+    G1_Held
+    G2_Counter
+    G3_Search_Counter
+    G5_Wasted
+    G6_Extended_Held
+    G7_Procedure_Held
+    G8_Entry
 
 session Concept_Item_Rules_Test in "Item_Rules" = Concept +
   description "

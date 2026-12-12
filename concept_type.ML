@@ -96,11 +96,18 @@ sig
   val selector_simp_step_limit: int Config.T
   exception STOP
   structure Goal_Count: BOUNDED_COUNT
+  val outside_work: Proof.context -> bool
+  exception Search_Needed
+  structure Search_Counter: PROOF_DATA where type T = int Unsynchronized.ref option
+  val with_search_counter: int Unsynchronized.ref -> Proof.context -> Proof.context
   val note_search: Proof.context -> unit
   val searches_started: (Proof.context -> 'a) -> Proof.context -> 'a * bool
   val noting_searches: (Proof.context -> Proof.context) -> Proof.context ->
     Proof.context * bool
   val outside_searches: Proof.context -> Proof.context
+  val unless_prover_called: (Proof.context -> 'a) -> Proof.context -> 'a Exn.result option
+  val selector_has_procedure: Proof.context -> bool
+  val selector_has_extended_rule: Proof.context -> bool
   val condition_solver_step_limit: int Config.T
   val put_closing_simpset: closing_simpset -> Proof.context -> Proof.context
   val closing_rewrite: Proof.context -> closing_simpset -> cterm -> thm option
@@ -1584,6 +1591,23 @@ val selector_simp_step_limit =
 exception STOP;
 structure Goal_Count = Bounded_Count(exception EXCEEDED = STOP);
 
+(*no counter of the package (Simp_Steps, Goal_Count) is open*)
+fun outside_work ctxt =
+  is_none (Simp_Steps.count ctxt) andalso is_none (Goal_Count.count ctxt);
+
+(*a counter of the searches that a context would start: where one is put, no search is made;
+  the counter goes up and Search_Needed is raised (for zone E, whether a making needs one).
+  Declared here, so that the reasoner can tell whether one is put*)
+exception Search_Needed;
+
+structure Search_Counter = Proof_Data
+(
+  type T = int Unsynchronized.ref option;
+  fun init _ = NONE;
+);
+
+fun with_search_counter counter = Search_Counter.put (SOME counter);
+
 (*Whether a search inside another one (a search of a call that started earlier) has started
   under f: what f gives, and whether one has.  Such a search notes itself at its entrance
   (note_search), also where the cache of the searches gives its result; every searches_started
@@ -1610,6 +1634,35 @@ fun noting_searches f ctxt =
 (*the context of the outermost search of a call: no searches_started around it hears of the
   searches inside it, which are not inside a search of a call that started earlier*)
 val outside_searches = Searches_Started.put [];
+
+(*Whether the simplifier has called its prover under f: none where it has, whatever f then did;
+  else what f gives or raises.  The prover is the subgoaler of the selector Simpset, which closes
+  the conditions of a conditional rewrite rule, of a congruence rule, of the conditional result of
+  a procedure.  Its first call under f is noted on every run around that has not returned
+  (note_prover) and raises Prover_Called, which ends the run.  A run of f with no premise held
+  is kept only where the prover was not called: held premises reach a run only through the
+  prover, which closes conditions, through procedures other than the selector simprocs and
+  through extended rules, whose condition solvers close conditions without it; the caller
+  refuses the last two beforehand.  Interrupts pass*)
+exception Prover_Called;
+
+structure Provers_Called = Proof_Data
+(
+  type T = {called: bool Unsynchronized.ref, active: bool Unsynchronized.ref} list;
+  fun init _ = [];
+);
+
+fun note_prover ctxt =
+  (case filter (! o #active) (Provers_Called.get ctxt) of
+    [] => ()
+  | runs => (List.app (fn {called, ...} => called := true) runs; raise Prover_Called));
+
+fun unless_prover_called f ctxt =
+  let
+    val run = {called = Unsynchronized.ref false, active = Unsynchronized.ref true};
+    val result = Exn.result f (Provers_Called.map (cons run) ctxt);
+    val _ = #active run := false;
+  in if ! (#called run) then NONE else SOME result end;
 
 fun bounded simplifying f ctxt =
   let val n = Config.get ctxt selector_simp_step_limit in
@@ -1663,7 +1716,9 @@ fun rewrites_all_args cong =
   for.  heads: the constants at the head of a left side of its rewrite rules, simprocs and
   congruence rules, each with its type there and where the left side comes from; others: of
   each left side that is not that of a selector simproc, its constants with their types, by the
-  constant at its head.
+  constant at its head; procedure: whether some left side is that of a procedure other than a
+  selector simproc; extended: whether the simpset has an extended cong rule, a relation simp or
+  a condition solver (Simplifier.dest_extended, which dest_ss does not show).
   None when some left side has no constant at its head.  own: the constants whose selector
   simprocs the package has added (map_selector_simpset_own): a simproc named as the constant
   at the head of its left side is the selector simproc of that constant only then*)
@@ -1700,7 +1755,16 @@ fun with_heads own ss =
            {heads = Symtab.make_list (map the consts),
             others =
               Symtab.make_list (lhss |> map_filter (fn (_, Selector_Simproc) => NONE
-                | (t, _) => SOME (dest_Const_name (Term.head_of t), Term.add_consts t [])))}
+                | (t, _) => SOME (dest_Const_name (Term.head_of t), Term.add_consts t []))),
+            procedure = exists (fn (_, Procedure _) => true | _ => false) lhss,
+            extended =
+              let
+                val {extended_congs, relation_simps, condition_solvers} =
+                  Simplifier.dest_extended ss;
+              in
+                not (null extended_congs) orelse not (null relation_simps) orelse
+                not (null condition_solvers)
+              end}
         else NONE
       end;
   in (ss, own, Lazy.lazy heads) end;
@@ -1711,7 +1775,7 @@ fun with_heads own ss =
   theory would prove conditions and facts of their own, as linear arithmetic does.  The
   selector simprocs are added to it.  Under these congruence rules the simplifier assumes one
   side while it rewrites the other, and what it assumes becomes rewrite rules there, as in
-  simp*)
+  simp.  Its subgoaler is HOL's, asm_simp_tac, with each call noted (unless_prover_called)*)
 val selector_simpset_init =
   let
     val ctxt = Context.the_local_context ();
@@ -1721,6 +1785,7 @@ val selector_simpset_init =
     Simplifier.clear_simpset ctxt
     |> Simplifier.set_safe_solver Simpdata.safe_solver
     |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
+    |> Simplifier.set_subgoaler (fn ctxt' => (note_prover ctxt'; Simplifier.asm_simp_tac ctxt'))
     |> fold Simplifier.add_eqcong congs |> Simplifier.simpset_of
   end;
 
@@ -1729,7 +1794,7 @@ structure Selector_Simpset = Generic_Data
   type T =
     simpset * Symtab.set *
     {heads: (typ * left_side_origin) list Symtab.table,
-     others: (string * typ) list list Symtab.table}
+     others: (string * typ) list list Symtab.table, procedure: bool, extended: bool}
       option lazy;
   val empty = with_heads Symtab.empty selector_simpset_init;
   fun merge (data as (ss1, own1, _), (ss2, own2, _)) =
@@ -1769,6 +1834,16 @@ end;
 
 (*what the package asks of the left sides of the selector Simpset of a context (with_heads)*)
 fun selector_heads ctxt = Lazy.force (#3 (Selector_Simpset.get (Context.Proof ctxt)));
+
+(*whether some left side of the selector Simpset is that of a procedure other than the selector
+  simprocs; true where some left side has no constant at its head*)
+fun selector_has_procedure ctxt =
+  (case selector_heads ctxt of SOME {procedure, ...} => procedure | NONE => true);
+
+(*whether the selector Simpset has an extended cong rule, a relation simp or a condition solver;
+  true where some left side has no constant at its head*)
+fun selector_has_extended_rule ctxt =
+  (case selector_heads ctxt of SOME {extended, ...} => extended | NONE => true);
 
 (*whether the entries that rewrite a term may change t, modulo beta and eta,
   read off the ordinary rewrite rules, simprocs, congprocs and congruence rules of the
