@@ -366,11 +366,11 @@ fun map_concept f
 fun map_entailment f ({distance, entailment}: 'a entailment_of) : 'b entailment_of =
   {distance = distance, entailment = f entailment};
 
-(*prefixes: by the name of a concept or an instance, the prefixes under which a declaration or a
-  block has stored facts of it, each with the number of ancestors of the theory that stored facts
-  under it.  given: by the name of a concept, the concepts of the concept facts that a fact of it
-  gives along parent edges (concepts_given), itself included; made where the concept is declared,
-  which is right since the edges of a concept are written there alone and do not change*)
+(*prefixes: by the name of a concept or an instance, the prefixes under which its declaration and
+  its blocks store, each with the number of ancestors of the theory.  given: by the name of a
+  concept, the concepts of the concept facts that a fact of it gives along parent edges
+  (concepts_given), itself included; made where the concept is declared, which is right since the
+  edges of a concept are written there alone and do not change*)
 structure Data = Theory_Data
 (
   type T =
@@ -404,8 +404,8 @@ fun block_prefix thy path =
   (length (Context.ancestors_of thy),
     Long_Name.qualifier (Name_Space.full_name (block_naming path (Sign.naming_of thy)) unnamed));
 
-(*that facts of a concept or an instance are stored under the prefix of a path in this theory,
-  for the lookup chain of its blocks*)
+(*that a concept, an instance or a block of one stores under the prefix of a path in this
+  theory, for the lookup chain of its blocks*)
 fun record_prefix name path thy =
   thy |> Data.map (fn {concepts, entailments, prefixes, given} =>
     {concepts = concepts, entailments = entailments,
@@ -1221,15 +1221,14 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
 
 (* the lookup chain *)
 
-(*the prefixes under which a declaration or a block has stored facts of a concept or an
-  instance: that of a theory with more ancestors first, so a theory before those it imports; then
-  by name*)
+(*the prefixes under which the declaration and the blocks of a concept or an instance store: that
+  of a theory with more ancestors first, so a theory before those it imports; then by name*)
 fun recorded_prefixes thy name =
   Symtab.lookup_list (#prefixes (Data.get thy)) name
   |> sort (prod_ord (rev_order o int_ord) string_ord) |> map #2;
 
-(*the prefixes that resolve a short name in a block first: that of the block, which is there
-  before the block stores a fact, then those recorded under its name*)
+(*the prefixes that resolve a short name in a block first: that of the block in this theory,
+  then those recorded under its name*)
 fun own_prefixes thy path name =
   let val (_, own) = block_prefix thy path
   in own :: remove (op =) own (recorded_prefixes thy name) end;
@@ -1450,7 +1449,7 @@ val check_family_name = check_not_concept "a family";
 
 (*the facts of a block are stored in the theory in their global forms and bound nowhere else;
   the caller gets the local forms, as from the stock notes*)
-fun notes (block as {whose, path, ...}: block) kind facts lthy =
+fun notes (block as {whose, ...}: block) kind facts lthy =
   let
     val _ =
       (case whose of
@@ -1478,13 +1477,9 @@ fun notes (block as {whose, path, ...}: block) kind facts lthy =
     val to = block_morphism block lthy;
     fun stored_at ctxt = Attrib.map_facts ((map o map) (Token.transform (to ctxt))) global_thms;
     val global_facts = stored_at (Proof_Context.init_global thy);
-    (*with the prefix of the block, for the lookup chain of later blocks; it is recorded in the
-      naming of the theory, not in that of the block, which the theory has while the facts are
-      stored*)
     val (stored, lthy2) =
       lthy1
-      |> Local_Theory.background_theory_result (storing (Attrib.global_notes kind global_facts))
-      ||> Local_Theory.raw_theory (record_prefix (whose_name whose) path);
+      |> Local_Theory.background_theory_result (storing (Attrib.global_notes kind global_facts));
     (*what the remaining attributes declare, at every level, for the theorems that are stored*)
     val lthy3 =
       lthy2 |> Local_Theory.map_contexts (fn _ => fn ctxt =>
@@ -1587,8 +1582,11 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
     : Named_Target.other_target =
   let
     val fixes' = map (fn (x, T) => (Binding.name x, SOME T, NoSyn)) fixes;
-    fun setup thy =
+    fun setup thy0 =
       let
+        (*the prefix of the block, for the lookup chain of later blocks: recorded where the block
+          is opened, whatever it stores, while the theory has its own naming*)
+        val thy = record_prefix (whose_name whose) path thy0;
         val ctxt =
           Proof_Context.init_global thy
           |> fold (Variable.declare_term o Free) fixes
