@@ -1394,14 +1394,41 @@ fun check_conjoined ctxt s prop =
             " inside a conjunction. Please write " ^ pronoun ^ " as a premise of its own")
       end);
 
-(*The equations of rewrites that are kept (step 3), of the instance with the structure term t.
-  An equation is read in the context of the obligation, where the constant at the head of t,
-  below views of major parents, has the type that it has in t: else, on an instance with a
-  type variable that no parameter has, the equation would speak of another type than its
-  premise.  It is redundant where its two sides are the same term once the
-  arguments of the constant at the head of each are rewritten by the selector Simpset, in the
-  context judging: the approved warning, and the equation is left out*)
-fun read_rewrites ctxt t judging rewrites =
+(*the approved text where the left side of the equation s of rewrites, read as prop with the
+  sides given, is, under views of major parents, the structure term t of the instance named
+  xname (8.2): an error, which names the where clause to write instead*)
+fun check_left_side ctxt (xname, t) s prop sides =
+  sides |> Option.app (fn (lhs, rhs) =>
+    let val thy = Proof_Context.theory_of ctxt in
+      (case Concept_Type.strip_major_views thy lhs of
+        (_ :: _, u) =>
+          if u aconv t then
+            let
+              val part =
+                Long_Name.base_name (#1 (the (Concept_Type.owner_of_type thy (fastype_of lhs))));
+              val suffix =
+                (case Logic.strip_imp_prems prop of
+                  [] => ""
+                | [_] => ", if the rewriting holds without its premise"
+                | _ => ", if the rewriting holds without its premises");
+            in
+              error ("The rewriting " ^ quoted s ^ " cannot have the " ^ part ^ " part of " ^
+                quote xname ^ " as its left side\nPlease write the where clause " ^
+                quote (part ^ " = " ^ Syntax.string_of_term ctxt rhs) ^ " instead" ^ suffix)
+            end
+          else ()
+      | _ => ())
+    end);
+
+(*The equations of rewrites that are kept (step 3), of the instance named xname with the
+  structure term t.  An equation is read in the context of the obligation, where the constant
+  at the head of t, below views of major parents, has the type that it has in t: else, on an
+  instance with a type variable that no parameter has, the equation would speak of another
+  type than its premise.  One whose left side is t under views of major parents is refused.
+  It is redundant where its two sides are the same term once the arguments of the constant at
+  the head of each are rewritten by the selector Simpset, in the context judging: the approved
+  warning, and the equation is left out*)
+fun read_rewrites ctxt (xname, t) judging rewrites =
   let
     val (c, T) =
       dest_Const (Term.head_of (Concept_Type.below_major_views (Proof_Context.theory_of ctxt) t));
@@ -1413,9 +1440,11 @@ fun read_rewrites ctxt t judging rewrites =
     rewrites |> map_filter (fn (binding: Attrib.binding, s) =>
       let
         val prop = Syntax.read_prop reading s;
+        val sides = try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl) prop;
+        val _ = check_left_side reading (xname, t) s prop sides;
         val _ = check_conjoined reading s prop;
         val redundant =
-          (case try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl) prop of
+          (case sides of
             SOME (lhs, rhs) => normal lhs aconv normal rhs
           | NONE => false);
       in
@@ -1493,7 +1522,7 @@ fun member_cmd rewrites
           |>> (fn [(_, [th])] => SOME th | _ => NONE));
     val concept_s =
       (case assumed of SOME th => th | NONE => the (Concept_Type.concept_holds ctxt s));
-    val equations = read_rewrites ctxt s ctxt rewrites;
+    val equations = read_rewrites ctxt (Binding.long_name_of b', s) ctxt rewrites;
     val ds = HOLogic.mk_Trueprop (Concept_Package.holds D s);
   in
     ctxt |> state_obligation
@@ -1581,7 +1610,7 @@ fun defined_cmd rewrites
     (*the context that judges an equation assumes the implications which the type layer gets
       after the proof*)
     val judging = ctxt |> Concept_Type.assume_implications (map #prop implications);
-    val equations = read_rewrites ctxt x judging rewrites;
+    val equations = read_rewrites ctxt (Binding.long_name_of b', x) judging rewrites;
 
     val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
   in

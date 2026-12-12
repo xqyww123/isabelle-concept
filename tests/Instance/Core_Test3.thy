@@ -928,4 +928,100 @@ ML \<open>
       Concept_Instance.is_family thy family));
 \<close>
 
+
+section \<open>A rewriting whose left side is a part of the instance\<close>
+
+text \<open>An equation of rewrites whose left side, as read, is the structure term of the instance
+  under views of major parents, one or several or a composite name, with premises or not, is
+  refused in both modes, before the other checks of the equation; the text names the part by
+  the owner concept of its type and the where clause to write instead
+  (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7).  Not looked at: a part on the right side, the
+  instance itself on the left, a view of another term, the instance's constant on other
+  arguments, the view of a component, and an equation under a quantifier.\<close>
+
+definition under :: "'a group \<Rightarrow> 'a monoid" where "under G = group.monoid G"
+
+ML \<open>
+  val thy = \<^theory>;
+  fun declared opening concept clauses eq =
+    complaint thy (opening ^ "concept_instance e: " ^ concept ^ clauses ^
+      "\n  rewrites \"" ^ eq ^ "\"");
+  val group_fields = fields ^ "  inv = \"uminus\"";
+  val on_ints = declared "" "\"int group\"" group_fields;
+  val on_marked = declared "" "\"int marked\"" " where monoid = zint  inv = \"uminus\"  mark = \"0\"";
+
+  (*one view, at the equation; in strict mode the same*)
+  val one_view =
+    "The rewriting \"group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = zint\" instead";
+  val msg = on_ints "group.monoid e = zint";
+  val _ = check msg one_view;
+  val _ = \<^assert> (places_of msg = ["2"]);
+  val _ =
+    check (declared "declare [[concept_strict_mode]]\n" "\"int group\"" group_fields
+      "group.monoid e = zint") one_view;
+
+  (*with premises*)
+  val _ = check (on_ints "0 < (n::int) \<Longrightarrow> group.monoid e = zint")
+    "The rewriting \"0 < (n::int) \<Longrightarrow> group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = zint\" instead, if the rewriting holds without its premise";
+  val _ = check (on_ints "0 < (n::int) \<Longrightarrow> n < 5 \<Longrightarrow> group.monoid e = zint")
+    "The rewriting \"0 < (n::int) \<Longrightarrow> n < 5 \<Longrightarrow> group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = zint\" instead, if the rewriting holds without its premises";
+
+  (*this check comes first: no warning on the conjunction in its premise*)
+  val (msg, warnings) =
+    capturing "The rewriting" on_ints "comm_group K \<and> 0 < (n::int) \<Longrightarrow> group.monoid e = zint";
+  val _ = check msg
+    "The rewriting \"comm_group K \<and> 0 < (n::int) \<Longrightarrow> group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = zint\" instead, if the rewriting holds without its premise";
+  val _ = \<^assert> (null warnings);
+
+  (*several views, and a composite name; the part is the outermost one*)
+  val _ = check (on_marked "group.monoid (marked.group e) = zint")
+    "The rewriting \"group.monoid (marked.group e) = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = zint\" instead";
+  val _ = check (on_marked "marked.monoid e = zint")
+    "The rewriting \"marked.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = zint\" instead";
+  val _ = check (on_marked "marked.group e = zg")
+    "The rewriting \"marked.group e = zg\"⌂ cannot have the group part of \"e\" as its left side\n\
+    \Please write the where clause \"group = zg\" instead";
+
+  (*the part is named by the owner concept of its type, not by the view*)
+  val _ = check (declared "" "\"int cmark\"" " where group = zh2  cm = \"0\"" "cmark.comm_group e = zh2")
+    "The rewriting \"cmark.comm_group e = zh2\"⌂ cannot have the group part of \"e\" as its left side\n\
+    \Please write the where clause \"group = zh2\" instead";
+
+  (*an instance with a parameter: its constant on the parameter, and on another argument*)
+  fun on_param eq =
+    complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\"  inv = \"group.inv K\"\n\
+      \  rewrites \"" ^ eq ^ "\"\n  if K: \"'a group\"");
+  val _ = check (on_param "group.monoid (e K) = group.monoid K")
+    "The rewriting \"group.monoid (e K) = group.monoid K\"⌂ cannot have the monoid part of \"e\" as its left side\n\
+    \Please write the where clause \"monoid = group.monoid K\" instead";
+  val _ = check (on_param "group.monoid (e L) = group.monoid L") "no error";
+
+  (*a nested instance*)
+  val _ =
+    check (complaint thy ("concept_instance (in group) sub9: group = \"\<S>\"\n\
+      \  rewrites \"group.monoid (group.sub9 \<S>) = group.monoid \<S>\""))
+    "The rewriting \"group.monoid (group.sub9 \<S>) = group.monoid \<S>\"⌂ cannot have the monoid part of \"group.sub9\" as its left side\n\
+    \Please write the where clause \"monoid = group.monoid \<S>\" instead";
+
+  (*a member that defines no constant: its structure term is the member that it continues*)
+  val _ = check (complaint thy "concept_instance t: comm_group\n  rewrites \"group.monoid t.group = t.monoid\"")
+    "The rewriting \"group.monoid t.group = t.monoid\"⌂ cannot have the monoid part of \"t.comm_group\" as its left side\n\
+    \Please write the where clause \"monoid = t.monoid\" instead";
+
+  (*not looked at*)
+  val _ = check (on_ints "under e = group.monoid e") "no error";
+  val _ = check (on_ints "e = zg") "no error";
+  val _ = check (on_ints "group.monoid zg = zint") "no error";
+  val _ = check (on_ints "\<And>n::int. group.monoid e = zint") "no error";
+  val _ =
+    check (declared "" "holder" " where carrier = \"UNIV :: int set\"  part = zint" "holder.part e = zint")
+      "no error";
+\<close>
+
 end
