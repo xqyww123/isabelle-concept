@@ -246,6 +246,52 @@ ML_val \<open>
       not (exists (String.isSubstring "tag_m ") from_cv));
 \<close>
 
+text \<open>a node that the closure of the node equations supplies: gh8 gives the node m8 of its view GA
+  by MA; dd8 gives the node GA of its view h by its view G.  The rule of g8 gives gh8 a row made
+  at GA, which is not made at h.  The closure supplies the node h.mh8.MA (MA of the major parent
+  of gh8), on which the rows of m8 are not made either; the rows that the view MB, no node, makes
+  are\<close>
+
+consts tag_g8 :: "'a \<Rightarrow> bool"
+
+concept 'a g8 = "'a m8" + inv8 :: "'a \<Rightarrow> 'a"
+concept ('a, 'b) mh8 = MA: "'a m8" + MB: "'b m8" + f8 :: "'a \<Rightarrow> 'b"
+concept ('a, 'b) gh8 = "('a, 'b) mh8" + GA: "'a g8" where m8 = MA
+concept ('a, 'b) dd8 = G: "'a g8" + h: "('a, 'b) gh8" where GA = G
+
+lemma (in g8) g_rule [simp, concept_export]: "tag_g8 (g8.inv8 \<S>) = True"
+  sorry
+
+ML_val \<open>
+  val thy = \<^theory>;
+  val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "dd8.h");
+  val _ = XTest.out ("  nodes of dd8.h: " ^
+    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
+  val rows = Concept_Import.rows_of thy (Sign.intern_const thy "dd8");
+  fun made_at suffix (Concept_Import.Made (s, id)) = String.isSuffix suffix s orelse made_at suffix id
+    | made_at _ _ = false;
+  fun at_h ({id, ...}: Concept_Import.row) =
+    (case id of Concept_Import.Made (s, _) => String.isSuffix "dd8.h" s | _ => false);
+  fun at_g ({id, ...}: Concept_Import.row) =
+    (case id of Concept_Import.Made (s, _) => String.isSuffix "dd8.G" s | _ => false);
+  fun shown ({rule, ...}: Concept_Import.row) =
+    XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of rule)));
+  val made_at_g = map shown (filter at_g rows);
+  val _ = List.app (fn s => XTest.out ("  row of dd8 made at G: " ^ s)) made_at_g;
+  val _ = XTest.check "dd8.h: the supplied node h.mh8.MA is among its nodes"
+    (exists (fn {views, ...} => exists (String.isSuffix "mh8.MA") views) nodes);
+  val _ = XTest.check "dd8.h: no rows that came through the written node GA, where gh8 has one"
+    (exists (made_at "gh8.GA" o #id) (Concept_Import.rows_of thy (Sign.intern_const thy "gh8"))
+      andalso not (exists (fn r => at_h r andalso made_at "gh8.GA" (#id r)) rows));
+  val _ = XTest.check "dd8.h: no rows that came through the supplied node mh8.MA"
+    (not (exists (fn r => at_h r andalso made_at "mh8.MA" (#id r)) rows));
+  val _ = XTest.check "dd8.h: the rows that came through the view MB, no node, are made"
+    (exists (fn r => at_h r andalso made_at "mh8.MB" (#id r)) rows);
+  val _ = XTest.check "dd8.G: the rows of g8 and m8 are made there"
+    (exists (String.isSubstring "tag_g8") made_at_g andalso
+      exists (String.isSubstring "tag_m ") made_at_g);
+\<close>
+
 ML_val \<open>XTest.finish ()\<close>
 
 end
