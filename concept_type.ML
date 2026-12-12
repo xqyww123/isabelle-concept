@@ -192,8 +192,9 @@ datatype slot = Leaf of int | Given of string * term;
 
 (*a view with a qualifier.  const: at the declaring concept's own type arguments; parent: at
   the same; slots: one per leaf of the parent; def: C.q ?S == its canonical term; nodes: the
-  node equations, N (C.q ?S) = r, for each node below the view that the header gives as a
-  whole by a term r whose hidden field is True, by the constants of the views N from the view
+  node equations, N (C.q ?S) = r: first one for each node below the view that the header gives
+  as a whole by a term r whose hidden field is True, then those that the node equations of the
+  views below make of them (closed_sources); each by the constants of the views N from the view
   to the node, the one applied first at the head, the name that the selector Simpset gives the
   node*)
 type view_entry =
@@ -2188,12 +2189,12 @@ fun strip_views thy w =
   in strip [] w end;
 
 (*The nodes of a structure that another structure provides: for the constant of a view with a
-  qualifier, the nodes that its header gives as a whole, which have node equations, each by the
-  name that the selector Simpset gives it; for an instance, by its name, the node that the
-  clause walking the major chain alone that the definition takes gives (the one with the fewest
-  steps; the command kept it), by its path as written.  Each by the constants of the views from
-  the structure to the node, the one applied first at the head, with the concept owning the type
-  of the node.
+  qualifier, the nodes that have node equations, those that its header gives as a whole and
+  those made of them, each by the name that the selector Simpset gives it, the written ones
+  first; for an instance, by its name, the node that the clause walking the major chain alone
+  that the definition takes gives (the one with the fewest steps; the command kept it), by its
+  path as written.  Each by the constants of the views from the structure to the node, the one
+  applied first at the head, with the concept owning the type of the node.
   None for any other name, and for a member of a family that defines no constant of its own*)
 fun provided_nodes thy name =
   let fun at views t = {views = views, concept = #2 (concept_of_structure thy t)} in
@@ -2208,10 +2209,10 @@ fun provided_nodes thy name =
         | NONE => []))
   end;
 
-(*The views with a qualifier on a path of views that have a node equation N (c ?S) = r ?S whose
-  right side is the structure under views: for each, the views before c, the views M after
-  it, N, the views of r, and the equation.  The node N of c has two names then, and the
-  selector Simpset writes it by the second*)
+(*The views with a qualifier on a path of views that have a node equation N (c ?S) = r ?S,
+  written or made, whose right side is the structure under views: for each, the views before
+  c, the views M after it, N, the views of r, and the equation.  The node N of c has two names
+  then, and the selector Simpset writes it by the second*)
 fun node_equations_on thy (views: string list) =
   (0 upto length views - 1) |> maps (fn j =>
     let val (prefix, c :: M) = chop j views in
@@ -2281,6 +2282,22 @@ fun source_of_leaves ctxt (nx, s) eqs =
     |> Thm.implies_intr cs |> Thm.implies_intr cx
   end;
 
+(*r = N' cy, where the node equation node, N (c ?S) = r ?S, has N' cy on its left*)
+fun pulled_back ctxt N' node cy =
+  sym (instantiate_at ctxt lhs_of (apply_views (Proof_Context.theory_of ctxt) N' cy) node);
+
+(*M' (r y) = nx, where the node equation node, N (c ?S) = r ?S, has N (c y) on its left and
+  nx is M' (N (c y)), M' its last n views*)
+fun moved_back ctxt n node nx =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val (views, x) = strip_views thy nx;
+    val (to_node, M') = chop (length views - n) views;
+  in
+    cong ctxt (apply_views thy M')
+      (sym (instantiate_at ctxt lhs_of (apply_views thy to_node x) node))
+  end;
+
 (*The leaf equations of r and of N' k, where cy is a node at or below a view c with a qualifier
   of an instance, k is its source, and the node equation node of c, N (c ?S) = r ?S, has N' cy
   on its left: r is what it makes of N' cy.  From eqs, the leaf equations of cy and k.  An
@@ -2297,8 +2314,7 @@ fun pulled_equations ctxt N' node eqs (cy, k) =
     val cz = Thm.cterm_of ctxt z;
     val on_z = map (fn {acc, owner, ...}: flat_leaf => app_at thy owner acc z) (leaves_of thy z);
     val Nz = apply_views thy N' z;
-    (*r = N' cy*)
-    val back = sym (instantiate_at ctxt lhs_of (apply_views thy N' cy) node);
+    val back = pulled_back ctxt N' node cy;
     fun leaf ({acc, owner, ...}: flat_leaf) =
       let
         val f = app_at thy owner acc;
@@ -2316,24 +2332,115 @@ fun pulled_equations ctxt N' node eqs (cy, k) =
 fun moved_equations ctxt n node eqs nx =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val (views, x) = strip_views thy nx;
-    val (to_node, M') = chop (length views - n) views;
-    (*r y = N (c y)*)
-    val back = sym (instantiate_at ctxt lhs_of (apply_views thy to_node x) node);
+    val back = moved_back ctxt n node nx;
   in
     map2 (fn {acc, owner, ...}: flat_leaf => fn eq =>
-        trans (cong ctxt (app_at thy owner acc o apply_views thy M') back) eq)
+        trans (cong ctxt (app_at thy owner acc) back) eq)
       (leaves_of thy nx) eqs
   end;
 
-(*how the leaf equations of a source come about.  Read: off the instance, as the origin of its
-  values says.  The other two: from those of source i of the same list, which is at or below
-  a view c with a qualifier, by the node equation node of a node N below c.  Pulled (i, N',
+(*pulled_equations for the whole node, from eq: cy = k.  r = N' cy = N' k, by the node
+  equation and congruence; the node equation has no condition, so none is added*)
+fun pulled_equation ctxt N' node eq =
+  trans (pulled_back ctxt N' node (lhs_of (Thm.prop_of eq)))
+    (cong ctxt (apply_views (Proof_Context.theory_of ctxt) N') eq);
+
+(*moved_equations for the whole node, from eq: nx = k.  M' (r y) = M' (N (c y)) = k*)
+fun moved_equation ctxt n node eq =
+  trans (moved_back ctxt n node (lhs_of (Thm.prop_of eq))) eq;
+
+(*how the equations of a source come about: at an instance its leaf equations, at a declaration
+  its whole node equation.  Read: the source is given, and carries what its caller reads it
+  by: at an instance the origin of its values; at a declaration nothing, as prove_node reads
+  it.  The other two: made from those of source i of the same list, which is at or below a
+  view c with a qualifier, by the node equation node of a node N below c.  Pulled (i, N',
   node): source i is at a node M above N, N = M @ N', and this one is the node N' of its
   term; Moved (i, n, node): source i is at N or at a node below it, by n views M', and this
   one is the same node by its other name*)
-datatype leaves =
-  Read of origin | Pulled of int * string list * thm | Moved of int * int * thm;
+datatype 'a leaves =
+  Read of 'a | Pulled of int * string list * thm | Moved of int * int * thm;
+
+(*The closure of the given sources of a structure, the given ones first: of an instance, whose
+  paths start at it; or of c S, the node equations N (c ?S) = r of a view c being its sources,
+  those that the header writes given.  A view c' with a qualifier on the path of a source,
+  where the header of the concept of c' gives a node N below c' as a term r of the structure
+  under views: the node equation takes N of c' to r, so that node has two names, and the
+  selector Simpset writes it by the second.  The path is prefix @ [c'] @ M, the term K.
+  - Moved: M is N or leads below it, M = N @ M'.  The node of the source is the node M' of r
+    by its other name: K is its source there too.
+  - Pulled: M ends above N, N = M @ N', N' not empty.  The node of r is the node N' of the
+    source: N' of K is its source.
+  And so on from the sources that are made, each after the one that it is made of: the
+  sources are closed under both.  One path may be made several times, with other terms;
+  which of them is stored is decided once all are made (kept_sources).  So the sources made
+  follow the routes to a path, not the paths: headers that give two nodes by one, k of them
+  one inside another, make 2^(k + 1) - 2 where k are stored.  The closure ends: each pull or
+  move replaces a view with a qualifier by views declared before it*)
+fun closed_sources thy given =
+  let
+    fun moved_to i (views, K) =
+      moved_paths thy views |> map (fn (path, (n, node)) =>
+        (Moved (i, n, stored_in thy node), (path, K)));
+    fun pulled_from i (views, K) =
+      node_equations_on thy views |> map_filter (fn (prefix, M, N, r_views, node) =>
+        if is_prefix (op =) M N andalso length M < length N then
+          let val N' = drop (length M) N in
+            SOME (Pulled (i, N', stored_in thy node), (prefix @ r_views, apply_views thy N' K))
+          end
+        else NONE);
+    fun derived i source = moved_to i source @ pulled_from i source;
+    fun with_derived done [] = done
+      | with_derived done ((source as (_, path_term)) :: rest) =
+          let
+            (*a made source gives way to a given one at its path, and to one with its path and
+              its term*)
+            fun known sources (path, t) =
+              sources |> exists (fn (leaves, (path', t')) =>
+                path' = path andalso (case leaves of Read _ => true | _ => t' aconv t));
+            val further =
+              fold (fn made as (_, path_term') => fn further =>
+                if known (done @ source :: rest @ further) path_term' then further
+                else further @ [made])
+              (derived (length done) path_term) [];
+          in with_derived (done @ [source]) (rest @ further) end;
+  in with_derived [] given end;
+
+(*Of a closure of the sources of a structure x, each with its theorem, the ones stored, in
+  order: those that are given; of those that are made, the ones at a node by the name that the
+  selector Simpset gives it, where no source of the closure at a proper, non-empty prefix of
+  the path has an equation without premise on x: whose term and whose path applied to x both
+  have the hidden field True, the two tests of at_source_fixed.  A made source that can be
+  moved again is only a step on the way.  Simp uses a source without premise first at every
+  term that passes its path, and never reaches the node below it; it reaches that node below
+  any other source whenever it cannot prove that source's premise.  At a declaration no node
+  equation has a premise: the made ones stored are those that lie below no other.
+  Where several are made for one path, with other terms: the first whose term needs no
+  condition, its hidden field being True, else the first.  So where some source of the closure
+  at a path has no premise, the one stored there has none, which the rule above relies on.
+  The order of the clauses decides only between terms of which all need a condition, or none*)
+fun kept_sources ctxt x closure =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun made (Read _, _) = false
+      | made _ = true;
+    fun without_premise (path, t) =
+      is_some (concept_holds ctxt t) andalso
+      is_some (concept_holds ctxt (apply_views thy path x));
+    fun reached (source as (_, (path, _))) =
+      not (made source) orelse
+      null (moved_paths thy path) andalso
+      not (closure |> exists (fn ((_, path_term' as (path', _)), _) =>
+        not (null path') andalso length path' < length path andalso
+        is_prefix (op =) path' path andalso without_premise path_term'));
+    val candidates = filter (reached o #1) closure;
+    fun kept (source as (_, (path, t)), _) =
+      not (made source) orelse
+      let
+        val terms =
+          candidates |> map_filter (fn (source' as (_, (path', t')), _) =>
+            if made source' andalso path' = path then SOME t' else NONE);
+      in t aconv the_default (hd terms) (find_first (is_some o concept_holds ctxt) terms) end;
+  in filter kept candidates end;
 
 (*concept nx ==> concept s ==> nx = s for views nx of an instance x that is entered in the theory
   and their sources s, each with the way to its leaf equations, a source after the one that it
@@ -3502,17 +3609,28 @@ fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
         (*the nodes below the view that a clause gives as a whole by a term whose hidden field
           is True: the node is that term.  The node is taken by the name that the selector
           Simpset gives it: by the path as the clause has it, the node equations of the views
-          on the path would rewrite the left side first, and this one would never apply*)
+          on the path would rewrite the left side first, and this one would never apply.  The
+          other names of the nodes below get node equations too: the written ones are closed as
+          the sources of an instance are, and stored as kept_sources says.  A made one is proved
+          by inference along its route, which cannot fail: node equations have no condition*)
         val ctxt'' = Proof_Context.init_global thy'';
-        val nodes =
+        val written =
           read |> map_filter (fn (Given_Node (_, _, views, _), r) =>
-              if is_some (concept_holds ctxt'' r)
-              then
-                let val N = normal_path thy'' views
-                in SOME (N, store (prove_node thy'' [s_name] (apply_views thy'' N (c $ S), r))) end
+              if is_some (concept_holds ctxt'' r) then SOME (normal_path thy'' views, r)
               else NONE
             | _ => NONE)
           |> distinct (eq_fst (op =));
+        val closure = closed_sources thy'' (map (pair (Read ())) written);
+        fun equation (Read _, (N, r)) eqs =
+              let val nx = apply_views thy'' N (c $ S)
+              in eqs @ [instantiate_at ctxt'' lhs_of nx (prove_node thy'' [s_name] (nx, r))] end
+          | equation (Pulled (i, N', node), _) eqs =
+              eqs @ [pulled_equation ctxt'' N' node (nth eqs i)]
+          | equation (Moved (i, n, node), _) eqs =
+              eqs @ [moved_equation ctxt'' n node (nth eqs i)];
+        val nodes =
+          kept_sources ctxt'' (c $ S) (closure ~~ fold equation closure [])
+          |> map (fn ((_, (N, _)), th) => (N, store (Drule.export_without_context th)));
       in (view_consts @ [c], put_nodes cname nodes name thy'') end;
 
     val (_, thy2) =
@@ -3953,86 +4071,19 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         (*the instance is entered first: that it agrees with its sources is read of it*)
         val thy2 = put_instance (entry [] NONE) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
-        (*A view c with a qualifier on the path of a source, where the header of the concept of
-          c gives a node N below c as a term r of the structure under views: the node equation
-          takes N of c of the instance to r of the instance, so that node has two names, and
-          the selector Simpset writes it by the second.  The path is prefix @ [c] @ M, the
-          term K.
-          - Moved: M is N or leads below it, M = N @ M'.  The node of the source is the node M'
-            of r by its other name: K is its source there too, the left sides of the leaf
-            equations moved by the node equation.
-          - Pulled: M ends above N, N = M @ N', N' not empty.  The node of r is the node N' of
-            the source: N' of K is its source, the leaf equations pulled through the node
-            equation.
-          And so on from the sources that are made: the sources of the instance are closed
-          under both.  One path may be made several times, with other terms; which of them
-          is stored is decided below (kept).  So the sources made follow the routes to a path,
-          not the paths: headers that give two nodes by one, k of them one inside another,
-          make 2^(k + 1) - 2 where k are stored*)
-        fun moved_to i (views, K) =
-          moved_paths thy2 views |> map (fn (path, (n, node)) =>
-            (Moved (i, n, stored_in thy2 node), (path, K)));
-        fun pulled_from i (views, K) =
-          node_equations_on thy2 views |> map_filter (fn (prefix, M, N, r_views, node) =>
-            if is_prefix (op =) M N andalso length M < length N then
-              let val N' = drop (length M) N in
-                SOME
-                 (Pulled (i, N', stored_in thy2 node),
-                  (prefix @ r_views, apply_views thy2 N' K))
-              end
-            else NONE);
-        fun derived i source = moved_to i source @ pulled_from i source;
-        fun with_derived done [] = done
-          | with_derived done ((source as (_, path_term)) :: rest) =
-              let
-                (*a made source gives way to a given one at its path, and to one with its
-                  path and its term*)
-                fun known sources (path, t) =
-                  sources |> exists (fn (leaves, (path', t')) =>
-                    path' = path andalso (case leaves of Read _ => true | _ => t' aconv t));
-                val further =
-                  fold (fn made as (_, path_term') => fn further =>
-                    if known (done @ source :: rest @ further) path_term' then further
-                    else further @ [made])
-                  (derived (length done) path_term) [];
-              in with_derived (done @ [source]) (rest @ further) end;
         (*the sources that the clauses and the family give, then those that node equations make
-          of them, on terms; their equations are proved together*)
+          of them, on terms; their equations are proved together, then those kept are stored*)
         val all_sources =
-          with_derived [] (sourced |> map (fn (views, t, origin) => (Read origin, (views, t))));
+          closed_sources thy2
+            (sourced |> map (fn (views, t, origin) => (Read origin, (views, t))));
         fun proved leaves_sources =
           prove_sources ctxt2 lhs agreed'
             (leaves_sources |> map (fn (leaves, (views, t)) =>
               (leaves, (apply_views thy2 views lhs, t))))
           |> map (store o Drule.export_without_context);
-        (*Kept: the sources that are given; of those that are made, the ones at a node by the
-          name that the selector Simpset gives it, where no node on the way to it has a source.
-          A made source that can be moved again is only a step on the way; one below a source
-          is reached only where the equation of that source cannot be used, which is left as
-          it is (plan of the type layer, section 13).  Where several are made for one path,
-          with other terms: the first whose term needs no condition, its hidden field being
-          True, else the first.  Decided once all are made: the order of the clauses decides
-          only between terms of which all need a condition, or none*)
-        fun made (Read _, _) = false
-          | made _ = true;
-        fun reached (source as (_, (views, _))) =
-          not (made source) orelse
-          null (moved_paths thy2 views) andalso
-          not (all_sources |> exists (fn (_, (path', _)) =>
-            not (null path') andalso length path' < length views andalso
-            is_prefix (op =) path' views));
-        val candidates = filter (reached o #1) (all_sources ~~ proved all_sources);
-        fun kept (source as (_, (path, t)), _) =
-          not (made source) orelse
-          let
-            val terms =
-              candidates |> map_filter (fn (source' as (_, (path', t')), _) =>
-                if made source' andalso path' = path then SOME t' else NONE);
-          in
-            t aconv the_default (hd terms) (find_first (is_some o concept_holds ctxt2) terms)
-          end;
         val sources =
-          filter kept candidates |> map (fn ((leaves, (views, t)), th) =>
+          kept_sources ctxt2 lhs (all_sources ~~ proved all_sources)
+          |> map (fn ((leaves, (views, t)), th) =>
             {path = views, term = t, fields = th, forward = NONE,
              by_major = (case leaves of Read _ => SOME views = major_views | _ => false)}
             : stored source_of);

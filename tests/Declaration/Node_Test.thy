@@ -481,6 +481,18 @@ ML \<open>
        "  v.o1.le = order.le (pair_order.o1 G)\n" ^
        "  v.o2.le = order.le (pair_order.o2 G)\n" ^
        "The specifications must be identical in term");
+  (*nor can a header give the view by a view whose two nodes may differ: the closure of its
+    node equations would reach od by two terms*)
+  val twice =
+    error_of thy
+      {no_type_reuse = false, name = Binding.name "pe", args = [a], parent = NONE,
+       items =
+        [view "p" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pair_order\<close>) [],
+         view "e" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>eo3\<close>) [("v", "p")]]};
+  val _ =
+    I.check twice
+      ("The component \"e.od.carrier\" is specified twice: by \"e.v.o1.carrier\" and by " ^
+       "\"e.v.o2.carrier\"");
 \<close>
 
 
@@ -544,12 +556,14 @@ lemma "concept G \<Longrightarrow> monoid_hom.MA (he.mh (he.of3 G H)) = group.mo
 lemma "concept H \<Longrightarrow> monoid_hom.MB (he.mh (he.of3 G H)) = group.monoid H" by simp
 
 
-text \<open>A source that is moved is pulled from all the same: gw gives the ordered group of its ee
-  as its own, so the source of int.gw at that view is moved to gw.w; the order od of the ee is
-  below the part that the move takes away, and gets its source by the node equation of ee.
-  A header's node equation whose node ends at a view with a node equation of its own leaves
-  the other name of that node without an equation on a variable: a gap that is known and not
-  closed (plan of the type layer, section 13).\<close>
+text \<open>A header's node equation whose node ends at a view with a node equation of its own is
+  closed at the declaration: gw gives the ordered group of its ee as its own, so the order od
+  of the ee, the other name of the order of that group, is the order of gw.w on a variable
+  too.  A source that is moved is pulled from all the same: the source of int.gw at the view
+  v of its ee is moved to gw.w, and the order od of the ee gets its source by the node
+  equation of ee.  That source can be moved again, to the order of gw.w, which lies below the
+  source at gw.w; that source has no premise, so the order of gw.w is reached only through it
+  and nothing is stored there.\<close>
 
 ML \<open>
   fun simp_proves ctxt s =
@@ -569,20 +583,216 @@ setup \<open>I.def_global ("int", "gw") ([I.intT], \<^type_name>\<open>gw\<close
 lemma "ordered_group.ord (ee.v (gw.c int.gw)) = int.order" by simp
 lemma "ee.od (gw.c int.gw) = int.order" by simp
 
+lemmas node_od = [[concept_selector "ee.od (gw.c S)"]]
+
 ML \<open>
   val thy = \<^theory>;
+  val ctxt = \<^context>;
   val _ =
     \<^assert> (map #path (#sources (the (Concept_Type.get_instance thy \<^const_name>\<open>int.gw\<close>))) =
-      [[\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>gw.w\<close>],
-       [\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.od\<close>]]);
-  (*the known gap*)
+      [[\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>gw.w\<close>]]);
+  (*the node equation that the declaration makes: by the user's simp, the selector Simpset and
+    the attribute; both names of the order reach one term*)
+  val _ = \<^assert> (simp_proves ctxt "ee.od (gw.c S) = ordered_group.ord (gw.w S)");
   val _ =
-    \<^assert> (not (simp_proves \<^context> "ordered_group.ord (ee.v (gw.c S)) = ee.od (gw.c S)"));
+    \<^assert> (simp_proves ctxt "ordered_group.ord (ee.v (gw.c S)) = ee.od (gw.c S)");
+  val _ =
+    \<^assert> (Thm.term_of (Thm.rhs_of (the (Concept_Type.selector_rewrite ctxt
+        (Thm.cterm_of ctxt (Syntax.read_term ctxt "ee.od (gw.c (S :: 'a gw))"))))) aconv
+      Syntax.read_term ctxt "ordered_group.ord (gw.w (S :: 'a gw))");
+  val _ =
+    \<^assert> (Thm.prop_of @{thm node_od} aconv
+      Logic.varify_global
+        (Syntax.read_prop ctxt "ee.od (gw.c (S :: 'a gw)) = ordered_group.ord (gw.w S)"));
+  (*the written node first, then the one made of it, each by the constants of its views*)
+  val _ =
+    \<^assert> (map #views (Concept_Type.provided_nodes thy \<^const_name>\<open>gw.c\<close>) =
+      [[\<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>ee.od\<close>]]);
 \<close>
 
-text \<open>What is stored does not depend on the order of the clauses: a made source below a source
-  is not stored, whichever of the two the clauses give first.  Below the source of d, GA of d
-  is reached only through that source, under its condition.\<close>
+text \<open>An instance that gives the ordered group of the ee of gw by a parameter: the source at gw.w
+  needs concept G, so the source that the order od of the ee gets, moved to the order of gw.w,
+  is stored below it.  Simp reaches that order whenever it cannot prove concept G.\<close>
+
+setup \<open>I.def_sub ("gw", "k") \<^type_name>\<open>gw\<close> "'a ordered_group" [("c.v", "G")] [] #> snd\<close>
+
+lemma "ee.od (gw.c (gw.k G H)) = ordered_group.ord G" by simp
+lemma "ordered_group.ord (ee.v (gw.c (gw.k G H))) = ordered_group.ord G" by simp
+lemma "ordered_group.ord (gw.w (gw.k G H)) = ordered_group.ord G" by simp
+lemma "concept G \<Longrightarrow> gw.w (gw.k G H) = G" by simp
+
+ML \<open>
+  val _ =
+    \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>gw.k\<close>))) =
+      [[\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>gw.w\<close>],
+       [\<^const_name>\<open>gw.w\<close>, \<^const_name>\<open>ordered_group.ord\<close>]]);
+\<close>
+
+text \<open>A header two levels above gw: qg gives the ordered group of its gw as its own, and dq gives
+  the ee of the gw of its qg as a whole.  The declaration of dq pulls that node equation through
+  the node equations of gw.c, to gw.w and to the order of gw.w, and moves both by the node
+  equation of qg.g, to qg.u and to the order of qg.u.  The two that are pulled can be moved
+  again, so they are only steps on the way; the order of qg.u lies below the node equation at
+  qg.u, which has no premise, so it is not stored either.  Both names of the order reach one
+  term.\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>qg\<close>, args = [a], parent = NONE,
+    items =
+     [view "u" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [],
+      view "g" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>gw\<close>) [("w", "u")]]} #> snd\<close>
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>dq\<close>, args = [a], parent = NONE,
+    items =
+     [view "E" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ee\<close>) [],
+      view "q" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>qg\<close>) [("g.c", "E")]]} #> snd\<close>
+
+lemma "qg.u (dq.q S) = ee.v (dq.E S)" by simp
+lemma "ordered_group.ord (qg.u (dq.q S)) = ee.od (dq.E S)" by simp
+lemma "ordered_group.ord (gw.w (qg.g (dq.q S))) = ee.od (gw.c (qg.g (dq.q S)))" by simp
+
+ML \<open>
+  val _ =
+    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>dq.q\<close>) =
+      [[\<^const_name>\<open>qg.g\<close>, \<^const_name>\<open>gw.c\<close>], [\<^const_name>\<open>qg.u\<close>]]);
+\<close>
+
+text \<open>A header in the composition shape: the hom g of hcomp starts at the group GB of f, so the
+  monoid MA of g is the monoid MB of f.  hce gives g of its hcomp by its own hom h.  Its
+  declaration reaches the monoid MB of f by two routes, with two terms, and stores one of them;
+  both names of that monoid reach the monoid MA of h.  Which of the two terms is stored is left
+  open, and not tested.\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>hcomp\<close>,
+    args = [a, b, ("'c", \<^sort>\<open>type\<close>)], parent = NONE,
+    items =
+     [view "f" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) [],
+      view "g" ([\<^typ>\<open>'b\<close>, \<^typ>\<open>'c\<close>], \<^type_name>\<open>group_hom\<close>) [("GA", "group_hom.GB f")]]}
+  #> snd\<close>
+
+lemma
+  "monoid_hom.MA (group_hom.monoid_hom (hcomp.g S)) =
+    monoid_hom.MB (group_hom.monoid_hom (hcomp.f S))"
+  by simp
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>hce\<close>,
+    args = [a, b, ("'c", \<^sort>\<open>type\<close>)], parent = NONE,
+    items =
+     [view "h" ([\<^typ>\<open>'b\<close>, \<^typ>\<open>'c\<close>], \<^type_name>\<open>group_hom\<close>) [],
+      view "d" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>, \<^typ>\<open>'c\<close>], \<^type_name>\<open>hcomp\<close>) [("g", "h")]]}
+  #> snd\<close>
+
+lemma
+  "monoid_hom.MB (group_hom.monoid_hom (hcomp.f (hce.d S))) =
+    monoid_hom.MA (group_hom.monoid_hom (hce.h S))"
+  by simp
+lemma
+  "group.monoid (group_hom.GB (hcomp.f (hce.d S))) =
+    monoid_hom.MA (group_hom.monoid_hom (hce.h S))"
+  by simp
+
+ML \<open>
+  val mh = \<^const_name>\<open>group_hom.monoid_hom\<close>;
+  val _ =
+    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>hcomp.g\<close>) =
+      [[\<^const_name>\<open>group_hom.GA\<close>], [mh, \<^const_name>\<open>monoid_hom.MA\<close>]]);
+  val _ =
+    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>hce.d\<close>) =
+      [[\<^const_name>\<open>hcomp.g\<close>], [\<^const_name>\<open>hcomp.f\<close>, \<^const_name>\<open>group_hom.GB\<close>],
+       [\<^const_name>\<open>hcomp.f\<close>, mh, \<^const_name>\<open>monoid_hom.MB\<close>]]);
+\<close>
+
+text \<open>A header that gives the top of a tower of homs as a whole: the declaration closes its node
+  equation through every level below it, each level by the name of the endpoint\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>goh\<close>, args = [a, b], parent = NONE,
+    items =
+     [view "OG" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [],
+      view "k" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>og_hom\<close>) [("OA", "OG")]]} #> snd\<close>
+
+lemma "group_hom.GA (og_hom.group_hom (goh.k S)) = ordered_group.group (goh.OG S)" by simp
+lemma
+  "monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (goh.k S))) =
+    group.monoid (ordered_group.group (goh.OG S))"
+  by simp
+lemma
+  "group.monoid (group_hom.GA (og_hom.group_hom (goh.k S))) =
+    monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (goh.k S)))"
+  by simp
+
+ML \<open>
+  val gh = \<^const_name>\<open>og_hom.group_hom\<close> and mh = \<^const_name>\<open>group_hom.monoid_hom\<close>;
+  val _ =
+    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>goh.k\<close>) =
+      [[\<^const_name>\<open>og_hom.OA\<close>], [gh, \<^const_name>\<open>group_hom.GA\<close>],
+       [gh, mh, \<^const_name>\<open>monoid_hom.MA\<close>]]);
+\<close>
+
+text \<open>A header that gives both endpoints of a hom: the monoids of the hom are those of the
+  endpoints.  An instance that gives the hom as a whole by a parameter reaches them without
+  its premise; one that gives the endpoints of the hom by parameters stores the monoid below
+  each of them too, as the source of the endpoint needs a premise\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>gp\<close>, args = [a, b], parent = NONE,
+    items =
+     [view "G" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [],
+      view "H" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>group\<close>) [],
+      view "h" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) [("GA", "G"), ("GB", "H")]]}
+  #> snd\<close>
+
+lemma "monoid_hom.MA (group_hom.monoid_hom (gp.h S)) = group.monoid (gp.G S)" by simp
+lemma "monoid_hom.MB (group_hom.monoid_hom (gp.h S)) = group.monoid (gp.H S)" by simp
+
+ML \<open>
+  (*an instance gp.name with parameters of these names and types*)
+  fun gp_instance name params clauses thy =
+    let
+      val ctxt = Proof_Context.init_global thy |> fold (Variable.declare_typ o TFree) [a, b];
+      val Ts = map (Syntax.read_typ ctxt o #2) params;
+      val (xs, ctxt) =
+        Proof_Context.add_fixes
+          (map2 (fn (x, _) => fn T => (Binding.name x, SOME T, NoSyn)) params Ts) ctxt;
+    in
+      Concept_Type.define_instance ctxt
+        {family = NONE, name = I.qb "gp" name, define = true,
+         concept = ([TFree a, TFree b], \<^type_name>\<open>gp\<close>), params = map Free (xs ~~ Ts),
+         where_ = Concept_Type.Clauses (map (apfst I.path) clauses), premises = []} thy |> snd
+    end;
+\<close>
+
+setup \<open>
+  gp_instance "of" [("F", "('a, 'b) group_hom")] [("h", "F")] #>
+  gp_instance "of2" [("K", "'a group"), ("L", "'b group")]
+    [("h.GA", "K"), ("h.GB", "L"), ("h.map", "\<lambda>x. undefined")]\<close>
+
+lemma
+  "monoid_hom.MA (group_hom.monoid_hom (gp.h (gp.of F))) = monoid_hom.MA (group_hom.monoid_hom F)"
+  by simp
+
+ML \<open>
+  val thy = \<^theory>;
+  fun paths c = map #path (#sources (the (Concept_Type.get_instance thy c)));
+  val G = \<^const_name>\<open>gp.G\<close> and H = \<^const_name>\<open>gp.H\<close> and h = \<^const_name>\<open>gp.h\<close>
+  and monoid = \<^const_name>\<open>group.monoid\<close>;
+  val _ = \<^assert> (map #views (Concept_Type.provided_nodes thy h) =
+    [[\<^const_name>\<open>group_hom.GA\<close>], [\<^const_name>\<open>group_hom.GB\<close>],
+     [\<^const_name>\<open>group_hom.monoid_hom\<close>, \<^const_name>\<open>monoid_hom.MA\<close>],
+     [\<^const_name>\<open>group_hom.monoid_hom\<close>, \<^const_name>\<open>monoid_hom.MB\<close>]]);
+  val _ = \<^assert> (paths \<^const_name>\<open>gp.of\<close> = [[h], [G], [H]]);
+  val _ =
+    \<^assert> (paths \<^const_name>\<open>gp.of2\<close> =
+      [[h, \<^const_name>\<open>group_hom.GA\<close>], [h, \<^const_name>\<open>group_hom.GB\<close>], [G], [H],
+       [G, monoid], [H, monoid]]);
+\<close>
+
+text \<open>What is stored does not depend on the order of the clauses: both instances store the same
+  sources, whichever of the two clauses comes first.  The sources at d and at mh, Hm and its
+  monoid_hom, need concept Hm, so the sources made below them, at GA of d and at MA of mh, are
+  stored too, and hold without that premise.\<close>
 
 ML \<open>
   fun he_instance name clauses thy =
@@ -610,11 +820,17 @@ ML \<open>
   val ctxt = \<^context>;
   fun paths c = map #path (#sources (the (Concept_Type.get_instance thy c)));
   val v = \<^const_name>\<open>he.v\<close> and h = \<^const_name>\<open>hw.h\<close> and d = \<^const_name>\<open>he.d\<close>
-  and GA = \<^const_name>\<open>group_hom.GA\<close> and mh = \<^const_name>\<open>he.mh\<close>;
-  val _ = \<^assert> (paths \<^const_name>\<open>he.o1\<close> = [[v, h, GA], [v, h], [d], [mh]]);
-  val _ = \<^assert> (paths \<^const_name>\<open>he.o2\<close> = [[v, h], [v, h, GA], [d], [mh]]);
-  val _ = \<^assert> (not (simp_proves ctxt "group_hom.GA (he.d (he.o1 Hm)) = group_hom.GA Hm"));
-  val _ = \<^assert> (not (simp_proves ctxt "group_hom.GA (he.d (he.o2 Hm)) = group_hom.GA Hm"));
+  and GA = \<^const_name>\<open>group_hom.GA\<close> and mh = \<^const_name>\<open>he.mh\<close>
+  and MA = \<^const_name>\<open>monoid_hom.MA\<close>;
+  val _ =
+    \<^assert> (paths \<^const_name>\<open>he.o1\<close> = [[v, h, GA], [v, h], [d, GA], [d], [mh], [mh, MA]]);
+  val _ =
+    \<^assert> (paths \<^const_name>\<open>he.o2\<close> = [[v, h], [v, h, GA], [d], [d, GA], [mh], [mh, MA]]);
+  val _ =
+    ["he.o1", "he.o2"] |> List.app (fn c =>
+      (\<^assert> (simp_proves ctxt ("group_hom.GA (he.d (" ^ c ^ " Hm)) = group_hom.GA Hm"));
+       \<^assert> (simp_proves ctxt
+        ("monoid_hom.MA (he.mh (" ^ c ^ " Hm)) = monoid_hom.MA (group_hom.monoid_hom Hm)"))));
 \<close>
 
 text \<open>A source above the node of a node equation, but below the view: the clause gives the
@@ -645,7 +861,9 @@ lemma "el.od (xo.w S) = xo.od2 S" by simp
 
 text \<open>Two clauses of which one gives a node below the other make one path, gw.w, with two
   terms.  The one whose hidden field is True is stored, whichever clause comes first: its
-  equation has no condition.  A source that a clause gives keeps its path.\<close>
+  equation has no condition.  A source that a clause gives keeps its path; gw.p3 stores the
+  order of gw.w below it, made by the node equation that the declaration of gw makes, as the
+  source at gw.w needs concept G.\<close>
 
 setup \<open>
   I.def_sub ("gw", "p1") \<^type_name>\<open>gw\<close> "'a ordered_group" [("c", "ee.of G H"), ("c.v", "G")] [] #> snd #>
@@ -669,6 +887,14 @@ ML \<open>
     filter (fn {path, ...} => path = [\<^const_name>\<open>gw.w\<close>])
       (#sources (the (Concept_Type.get_instance thy \<^const_name>\<open>gw.p3\<close>)));
   val _ = \<^assert> (length at_w3 = 1 andalso #term (hd at_w3) aconv \<^term>\<open>G :: 'a ordered_group\<close>);
+  fun paths c = map #path (#sources (the (Concept_Type.get_instance thy c)));
+  val gw_w = \<^const_name>\<open>gw.w\<close> and gw_c = \<^const_name>\<open>gw.c\<close>;
+  val _ =
+    \<^assert> (paths \<^const_name>\<open>gw.p1\<close> = [[gw_c], [gw_c, \<^const_name>\<open>ee.v\<close>], [gw_w]]);
+  val _ =
+    \<^assert> (paths \<^const_name>\<open>gw.p3\<close> =
+      [[gw_w], [gw_c], [gw_w, \<^const_name>\<open>ordered_group.ord\<close>]]);
+  val _ = \<^assert> (simp_proves ctxt "ordered_group.ord (gw.w (gw.p3 G H)) = ordered_group.ord G");
 \<close>
 
 text \<open>A source of the instance's own type, at the empty path, is no source on the way to the
@@ -688,6 +914,28 @@ ML \<open>
   val _ =
     \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>int.eer\<close>))) =
       [[], [\<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>ee.od\<close>]]);
+\<close>
+
+text \<open>A source whose path has views of major parents only, and whose term has the hidden field
+  True, still has a premise on an instance with a premise: those views keep the hidden field of
+  the instance.  So a refinement of ee with a type of its own, whose instance takes all of ee
+  from ee.of and gives v again, stores the source made below it, which needs no premise.\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>eeo\<close>, args = [a],
+    parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ee\<close>), items = [field "tag" \<^typ>\<open>'a set\<close>]}
+  #> snd\<close>
+setup \<open>
+  I.def_sub ("eeo", "p") \<^type_name>\<open>eeo\<close> "'a ordered_group"
+    [("ee", "ee.of G H"), ("v", "G"), ("tag", "H")] ["finite H"] #> snd\<close>
+
+lemma "ee.od (eeo.ee (eeo.p G H)) = ordered_group.ord G" by simp
+
+ML \<open>
+  val E = \<^const_name>\<open>eeo.ee\<close>;
+  val _ =
+    \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>eeo.p\<close>))) =
+      [[E], [E, \<^const_name>\<open>ee.v\<close>], [E, \<^const_name>\<open>ee.od\<close>]]);
 \<close>
 
 
@@ -737,6 +985,12 @@ ML \<open>
   val _ =
     if map #2 results = [false, true, true, false, true, true] then ()
     else error (commas (map (fn (name, holds) => name ^ ": " ^ Value.print_bool holds) results));
+  (*both names of the part reach the term stored at gw.w, under concept G too*)
+  val _ =
+    ["gw.p4", "gw.p5"] |> List.app (fn c =>
+      let val prop = "ee.v (gw.c (" ^ c ^ " G H)) = gw.w (" ^ c ^ " G H)" in
+        \<^assert> (simp_proves ctxt prop andalso simp_proves ctxt ("concept G \<Longrightarrow> " ^ prop))
+      end);
 \<close>
 
 end
