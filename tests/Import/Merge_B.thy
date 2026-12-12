@@ -14,4 +14,7 @@ concept_instance ti: two
   where carrier = "UNIV :: nat set"  plus = "min"
   by auto
 
+lemma (in mgh) mb [intro]: "mtag_b (mg.mm (mgh.GA \<S>))"
+  sorry
+
 end

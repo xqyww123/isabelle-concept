@@ -643,7 +643,24 @@ ML \<open>
 val _ = Test.check "ok [simp del, simp]: the theory has the rule, and m5 its copy"
   (length (Test.simp_rules \<^context> "good (marked.carrier ?\<S>) (marked.point ?\<S>)") = 1 andalso
    length (Test.simp_rules \<^context> "good {0..5} 0") = 1);
+val marked_rows = length (Test.rows \<^context> "marked");
 \<close>
+
+text \<open>a row taken back gets the deletion that takes it back, and no other: rule del does not
+  know the rule of the package for ok\<close>
+
+declare (in marked) ok [simp del, rule del]
+
+ML \<open>
+val _ = Test.check "ok [simp del, rule del]: the row of the package taken back has simp del alone"
+  (case drop marked_rows (Test.rows \<^context> "marked") of
+    [{header = true, sources = [src], ...}, {header = false, sources = [_, _], ...}] =>
+      Concept_Import.is_deletion src andalso
+        Long_Name.base_name (#1 (Token.name_of_src src)) = "simp"
+  | _ => false);
+\<close>
+
+declare (in marked) ok [simp]
 
 
 section \<open>of_concept\<close>
@@ -1158,12 +1175,136 @@ val _ = Test.check "nonempty [simp del], a negation: the rule of the package and
     length (Test.simp_rules \<^context> "{0..5} \<noteq> {} \<equiv> True") = 1);
 \<close>
 
+text \<open>an equation in the header, the same: its rule of the package is no rule that the simplifier
+  makes of the assumption, so that a deletion of the assumption leaves it\<close>
+
+consts eqa :: nat  eqb :: nat
+
+concept 'a eqp = u :: 'a + v :: 'a
+  + assumes uv: "u = v"
+
+concept_instance eqi: eqp where u = eqa  v = eqb
+  sorry
+
+ML \<open>
+val _ = Test.check "eqp: the rule of the package for the equation and its copy at eqi are simp rules"
+  (length (Test.simp_rules \<^context> "eqp.u ?\<S> = eqp.v ?\<S> \<equiv> True") = 1 andalso
+    length (Test.simp_rules \<^context> "eqa = eqb \<equiv> True") = 1);
+\<close>
+
+declare (in eqp) uv [simp del]
+
+ML \<open>
+val _ = Test.check "uv [simp del], an equation: the rule of the package and its copy at eqi stay"
+  (length (Test.simp_rules \<^context> "eqp.u ?\<S> = eqp.v ?\<S> \<equiv> True") = 1 andalso
+    length (Test.simp_rules \<^context> "eqa = eqb \<equiv> True") = 1);
+\<close>
+
 declare (in pointed) inside [iff del]
 
 ML \<open>
 val _ = Test.check "inside [iff del]: the rule of the package and its copy at pn are gone"
   (null (Test.simp_rules \<^context> "pointed.point ?\<S> \<in> pointed.carrier ?\<S> \<equiv> True") andalso
     null (Test.simp_rules \<^context> "3 \<in> {0..5} \<equiv> True"));
+\<close>
+
+text \<open>a deletion in the context of a concept finds the other own rows as a deletion in a
+  theory does: another row of the same rewrite rule is taken back, so that its copies go too,
+  and the theory can add it again; tag_stated itself was never a simp rule, so that no site
+  holds a copy of it\<close>
+
+consts tagd :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in pointed) tag_stated: "tagd (pointed.carrier \<S>) (pointed.point \<S>)"
+  sorry
+
+lemma (in pointed) tag_eq [simp]: "tagd (pointed.carrier \<S>) (pointed.point \<S>) = True"
+  sorry
+
+ML \<open>
+val _ = Test.check "tag_eq: its copy at pn is a simp rule"
+  (length (Test.simp_rules \<^context> "tagd {0..5} 3 \<equiv> True") = 1);
+val pointed_rows = length (Test.rows \<^context> "pointed");
+\<close>
+
+declare (in pointed) tag_stated [simp del]
+
+ML \<open>
+val _ = Test.check "tag_stated [simp del]: the rule of tag_eq is no simp rule"
+  (null (Test.simp_rules \<^context> "tagd (pointed.carrier ?\<S>) (pointed.point ?\<S>)"));
+val _ = Test.check "tag_stated [simp del]: the copy of tag_eq at pn is none"
+  (null (Test.simp_rules \<^context> "tagd {0..5} 3"));
+val _ = Test.check "tag_stated [simp del]: a row of tag_eq with the deletion, then that of tag_stated"
+  (case drop pointed_rows (Test.rows \<^context> "pointed") of
+    [{rule, sources = [src], ...}, {rule = rule', sources = [_], ...}] =>
+      String.isSuffix "= True" (Test.shown \<^context> rule) andalso
+        Concept_Import.is_deletion src andalso
+        not (String.isSuffix "= True" (Test.shown \<^context> rule'))
+  | _ => false);
+\<close>
+
+declare pointed.tag_eq [simp]
+
+ML \<open>
+val _ = Test.check "pointed.tag_eq [simp] in the theory after it: recorded, the copy at pn is back"
+  (length (Test.simp_rules \<^context> "tagd {0..5} 3 \<equiv> True") = 1);
+\<close>
+
+text \<open>the same inside one command: the deletion takes back the row that a fact before it in
+  the same note records, as in a theory\<close>
+
+consts tage :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in pointed) tage_eq: "tage (pointed.carrier \<S>) (pointed.point \<S>) = True"
+  sorry
+
+lemma (in pointed) tage_stated: "tage (pointed.carrier \<S>) (pointed.point \<S>)"
+  sorry
+
+declare (in pointed) tage_eq [simp] tage_stated [simp del]
+
+ML \<open>
+val _ = Test.check "tage_eq [simp] tage_stated [simp del] in one command: the rule is no simp rule"
+  (null (Test.simp_rules \<^context> "tage (pointed.carrier ?\<S>) (pointed.point ?\<S>)"));
+val _ = Test.check "tage_eq [simp] tage_stated [simp del] in one command: the copy at pn is none"
+  (null (Test.simp_rules \<^context> "tage {0..5} 3"));
+\<close>
+
+text \<open>a restatement of an assumption of the header with other variable names is another rule
+  to the simplifier: its deletion keeps the rule of the package, and the copies of it\<close>
+
+consts rf0 :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+
+concept 'a rfx = r :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes rf_refl: "r x x"
+
+concept_instance rfi: rfx
+  where r = rf0
+  sorry
+
+lemma (in rfx) rf_refl_again: "rfx.r \<S> y y"
+  sorry
+
+ML \<open>
+val _ = Test.check "rfx: the rule of the package and its copy at rfi are simp rules"
+  (length (Test.simp_rules \<^context> "rfx.r ?\<S> ?x ?x \<equiv> True") = 1 andalso
+    length (Test.simp_rules \<^context> "rf0 ?x ?x \<equiv> True") = 1);
+\<close>
+
+declare (in rfx) rf_refl_again [simp del]
+
+ML \<open>
+val _ = Test.check "rf_refl_again [simp del]: the rule of the package and its copy at rfi stay"
+  (length (Test.simp_rules \<^context> "rfx.r ?\<S> ?x ?x \<equiv> True") = 1 andalso
+    length (Test.simp_rules \<^context> "rf0 ?x ?x \<equiv> True") = 1);
+\<close>
+
+declare (in rfx) rf_refl [simp del]
+
+ML \<open>
+val _ = Test.check "rf_refl [simp del]: the rule of the package and its copy at rfi are gone"
+  (null (Test.simp_rules \<^context> "rfx.r ?\<S> ?x ?x") andalso
+    null (Test.simp_rules \<^context> "rf0 ?x ?x"));
 \<close>
 
 
@@ -1915,6 +2056,38 @@ concept_instance (in xl_b) sub: xl_b
 
 import_concept (in xl_b) sub
 
+text \<open>into the concept itself (the block imports into its own structure variable): a
+  declaration whose handler acts there, on a rule that a node equation rewrites.  The attribute
+  xl_own_boom fails on a theorem with a constant named MA, which only the copy at the concept
+  itself has\<close>
+
+concept 'a xl_m = carrier :: "'a set" + one :: 'a
+concept 'a xl_g = "'a xl_m" + inv :: "'a \<Rightarrow> 'a"
+concept ('a, 'b) xl_mh = MA: "'a xl_m" + MB: "'b xl_m" + f :: "'a \<Rightarrow> 'b"
+concept ('a, 'b) xl_gh = "('a, 'b) xl_mh" + GA: "'a xl_g" where xl_m = MA
+
+consts xl_tag :: "'a xl_m \<Rightarrow> bool"
+
+lemma (in xl_gh) d: "xl_tag (xl_g.xl_m (xl_gh.GA \<S>))"
+  sorry
+
+ML \<open>
+val _ =
+  Theory.setup
+    (Attrib.setup \<^binding>\<open>xl_own_boom\<close>
+      (Scan.succeed (Thm.declaration_attribute (fn th => fn context =>
+        if Term.exists_Const (fn (c, _) => Long_Name.base_name c = "MA") (Thm.prop_of th)
+        then error "boom" else context)))
+      "fails on a theorem with a constant named MA" #>
+     Context.theory_map
+      (Concept_Import.add_handler "xl_own_boom"
+        {needed = Concept_Import.needed_by_part (fn _ => fn th => [Thm.concl_of th]),
+         declare = Concept_Import.apply_attribute, gathered = false, plain = false,
+         part = fn _ => fn th => [Thm.concl_of th],
+         known_by = fn _ => fn th => [Thm.full_prop_of th],
+         at_own = Concept_Import.Itself}))
+\<close>
+
 ML \<open>
 local
   fun line_under label text parts =
@@ -1946,6 +2119,14 @@ in
       ["boom",
        "The above error occurred while importing the rule \"xl_b.d\" (line ",
        ") into the instance \"xl_b.sub\" (line "];
+  val own_text = "declare (in xl_gh) d [xl_own_boom]";
+  val _ = Test.out ("  the error into the concept itself: " ^ Test.error_of \<^theory> own_text);
+  val _ =
+    line_under "the line under an error: into the concept itself" own_text
+      ["boom",
+       "The above error occurred while importing the rule \"xl_gh.d\" (line ",
+       ") into concept \"xl_gh\" (line ",
+       ") itself"];
 end
 \<close>
 

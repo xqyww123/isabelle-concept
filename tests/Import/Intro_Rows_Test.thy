@@ -192,6 +192,37 @@ ML_val \<open>
     (not (ITest.provable \<^context> "m5 (units5' (units5 zm5))"));
 \<close>
 
+text \<open>the same deletion written in the block: a restatement with other names of variables takes
+  back the row of the theory's rule, which the intro table knows as the same rule\<close>
+
+consts unitsb :: "'a m5 \<Rightarrow> 'a m5"
+
+lemma units_rb [concept_intro]: "r5 R \<Longrightarrow> m5 (unitsb (r5.m5 R))"
+  sorry
+
+lemma (in r5) units_rb_again: "m5 (unitsb (r5.m5 \<S>))"
+  sorry
+
+ML \<open>
+  val _ = ITest.check "units_rb: the copy at zr5 is there"
+    (ITest.provable \<^context> "m5 (unitsb zm5)");
+  val r5_rows = length (ITest.rows \<^context> "r5");
+\<close>
+
+declare (in r5) units_rb_again [concept_intro del]
+
+ML_val \<open>
+  val _ = ITest.check "units_rb_again [concept_intro del] in the block: the copy at zr5 is gone"
+    (not (ITest.provable \<^context> "m5 (unitsb zm5)"));
+  val _ = ITest.check "units_rb_again [concept_intro del] in the block: a row of units_rb with the deletion, then its own"
+    (case drop r5_rows (ITest.rows \<^context> "r5") of
+      [{rule, sources = [src], ...}, {rule = rule', sources = [_], ...}] =>
+        String.isSubstring "unitsb (r5.m5 ?R)" (ITest.shown \<^context> rule) andalso
+          Concept_Import.is_deletion src andalso
+          String.isSubstring "unitsb (r5.m5 ?\<S>)" (ITest.shown \<^context> rule')
+    | _ => false);
+\<close>
+
 text \<open>the case of the hook inside a completion (reviews of 2026-12-07, BC2, AD1, AD3): a user's
   rule has the proposition of a copy that a view declares and holds.  When the rule upstream is
   deleted, the view deletes its copy, the reasoner calls the hook for the user's rule, and the

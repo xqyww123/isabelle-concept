@@ -69,6 +69,7 @@ sig
   structure Declared: HOOKS where type arg = string and type state = theory
   val storing_target_facts: theory -> bool
   val save_hint: thm -> thm -> thm
+  val as_stored: Attrib.fact list -> (string * thm list) list -> Attrib.fact list
   val shift_consumes: int -> thm -> thm
   type noted = {concept: string, kind: string, facts: Attrib.fact list}
   structure Noted: HOOKS where type arg = noted and type state = local_theory

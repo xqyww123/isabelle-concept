@@ -14,6 +14,8 @@ session Concept_Import_Test in "Import" = Concept +
   theories
     Import_Test
     Intro_Rows_Test
+    Theory_Rows_Test
+    Own_Import_Test
     Exclusion_Test
     Merge_C
     Merge2_C
