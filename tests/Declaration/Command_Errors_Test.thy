@@ -112,6 +112,39 @@ ML \<open>
     "'a e44 = \"'a group\" + o: \"'a order\" where carrier = carrier\n carrier\n + f :: nat",
     "'a e45 = \"'a group\" + o: \"'a order\" where carrier = carrier le\n + f :: nat",
     "'a e46 = \"'a group\" + assumes a: \"x = x\" \"y = y\"\n and a: \"z = z\""];
+  (*the for at the end of an assumes clause (ai-artifacts/CONCEPT_DESIGN_A_DECLARATION.md 1.4,
+    1.6 and 12.1; numbered as in design.md 6.2 and 8 in
+    ai-artifacts/concept_A_header_for_design_2026-12-12), across lines where a
+    mark falls.  f1a: the x of a has no type without the for that f1b gives it.  Bad syntax:
+    f2, f3, a for before any assumption; f4, an assumption after the for, marked at the colon
+    after its name, which is read as a variable; f5, a clause without +; f6, an item after a
+    clause, marked at the item; f6b, a for after an item.  Isabelle's own texts: f7a, f7b, the
+    list of variables; f8a, f8b, a variable twice.  f9: a type variable written in the for; f10:
+    a type that the for leaves open, as without it; f12: a name again in another clause;
+    f13a to f13c: (structure) on a variable of the for; f15: the name of the concept as a
+    variable of the for, which e5 refuses without it; f16: (is ...)*)
+  val _ = say "\n== the for of an assumes clause";
+  val _ = List.app try_command
+   ["'a f1a = \"'a group\" + assumes a: \"x = x\" and b: \"x + (1::nat) = 2\"",
+    "'a f1b = \"'a group\" + assumes a: \"x = x\" and b: \"x + (1::nat) = 2\" for x",
+    "'a f2 = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes\n for x a: \"0 \<le> norm x\"",
+    "'a f3 = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes\n for x",
+    "'a f4 = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for x\n and b\n : \"norm x = norm x\"",
+    "'a f5 = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for x\n assumes b: \"norm x = norm x\"",
+    "'a f6 = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\"\n +\n y :: nat",
+    "'a f6b = \"'a group\" + norm :: \"'a \<Rightarrow> nat\"\n for x",
+    "'a f7a = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for\n begin end",
+    "'a f7b = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for x ::\n begin end",
+    "'a f8a = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for x and x",
+    "'a f8b = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for x x",
+    "'a f9 = \"'a group\" + assumes a: \"x = x\" for x :: 'b",
+    "'a f10 = \"'a group\" + assumes a: \"length xs = 0\" for xs",
+    "'a f12 = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\"\n + assumes a: \"norm x = norm x\" for x",
+    "'a f13a = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G :: \"'a group\"\n (structure)",
+    "'a f13b = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for H :: \"'a set\"\n (structure)",
+    "'a f13c = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G\n (structure)",
+    "'a f15 = \"'a group\" + assumes a: \"f15 \<S>\" for f15",
+    "'a f16 = \"'a group\" + assumes a: \"x = x\" (is \"?P\") for x :: 'a"];
   (*a name that the concept has by its declaration, declared again in a block of the theory
     that declares the concept: a lemma, on a line of its own, with the name of the rule of a
     parent or of equality, or of an assumption; a constant with the name of the view of the

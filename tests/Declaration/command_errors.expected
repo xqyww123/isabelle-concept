@@ -31,6 +31,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e13 = "'a group" + o: "'a order" (infixl "+" 65) where carrier = carrier
     Bad syntax (line 1). The correct syntax of concept is:
@@ -38,6 +39,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e14 = "'a group" + assumes a: "?x = (?x :: 'a)"
     Unbound schematic variable: ?x
@@ -53,6 +55,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e19 = "'a group" + assumes a: "x = x" and [simp]: "y = y"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -60,6 +63,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e20 = "'a group" + assumes a: "x = x" and
     Bad syntax (line 1). The correct syntax of concept is:
@@ -67,6 +71,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e21 = "'a group" + assumes "x = x"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -74,6 +79,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e22
     Bad syntax (line 1). The correct syntax of concept is:
@@ -81,6 +87,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e23 = assumes a: "x = x"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -88,6 +95,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e24 = "'a group" + assumes a: "x = x" + x :: nat
     Bad syntax (line 1). The correct syntax of concept is:
@@ -95,6 +103,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e25 = "'a group" + "'a order"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -102,6 +111,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e26 = "'a group" where carrier = carrier
     Bad syntax (line 1). The correct syntax of concept is:
@@ -109,6 +119,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e27 = "'a group" + x.y :: nat
     Bad syntax (line 1). The correct syntax of concept is:
@@ -116,6 +127,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e28 = "'a group" + o: "'a order" where a = b c
     Bad syntax (line 1). The correct syntax of concept is:
@@ -123,6 +135,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e33 = "'a group" + group: "'a group" where carrier = carrier
     You cannot name a component as "group" (line 1) as it clashes with the group concept of "e33"
@@ -155,6 +168,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   (overloaded) 'a e53 = "'a group"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -162,6 +176,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e54 = "'a group" + e54 :: 'a
     You cannot name a component as "e54" (line 1) as it is the name of the concept itself
@@ -185,6 +200,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e31 = "'a group" + assumes a: "x = (x :: 'a)" begin end
     no error
@@ -194,6 +210,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e40 = "'a group"
  + group: "'a group" where carrier = carrier
@@ -208,6 +225,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e43 = "'a group" + assumes
  "x = x"
@@ -217,6 +235,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e44 = "'a group" + o: "'a order" where carrier = carrier
  carrier
@@ -226,6 +245,7 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e45 = "'a group" + o: "'a order" where carrier = carrier le
  + f :: nat
@@ -234,10 +254,105 @@
         + ord: "'a order" where carrier = carrier
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
   'a e46 = "'a group" + assumes a: "x = x" "y = y"
  and a: "z = z"
     The name "a" (line 2) is already used by another assumption (line 1): "x = x", "y = y"
+
+== the for of an assumes clause
+  'a f1a = "'a group" + assumes a: "x = x" and b: "x + (1::nat) = 2"
+    The assumption "a" (line 1) needs a type annotation on the term "x"
+  'a f1b = "'a group" + assumes a: "x = x" and b: "x + (1::nat) = 2" for x
+    no error
+  'a f2 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes
+ for x a: "0 \<le> norm x"
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
+  'a f3 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes
+ for x
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
+  'a f4 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x
+ and b
+ : "norm x = norm x"
+    Bad syntax (line 3). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
+  'a f5 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x
+ assumes b: "norm x = norm x"
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
+  'a f6 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x"
+ +
+ y :: nat
+    Bad syntax (line 3). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
+  'a f6b = "'a group" + norm :: "'a \<Rightarrow> nat"
+ for x
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
+  'a f7a = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for
+ begin end
+    Outer syntax error (line 2): name expected,
+    but keyword begin (line 2) was found
+  'a f7b = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x ::
+ begin end
+    Outer syntax error (line 2): type expected,
+    but keyword begin (line 2) was found
+  'a f8a = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x and x
+    Duplicate fixed variable(s): "x"
+  'a f8b = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x x
+    Duplicate fixed variable(s): "x"
+  'a f9 = "'a group" + assumes a: "x = x" for x :: 'b
+    Extra type variable 'b in concept "f9": every type variable must be a type parameter of the concept
+  'a f10 = "'a group" + assumes a: "length xs = 0" for xs
+    The assumption "a" (line 1) needs a type annotation on the term "xs"
+  'a f12 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x"
+ + assumes a: "norm x = norm x" for x
+    The name "a" (line 2) is already used by another assumption (line 1): "0 \<le> norm x"
+  'a f13a = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for G :: "'a group"
+ (structure)
+    The structure "G" (line 2) is marked in "for", which is not allowed
+  'a f13b = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for H :: "'a set"
+ (structure)
+    The variable "H" marked with "(structure)" (line 2) must have a concept type, but its type is "'a set"
+  'a f13c = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for G
+ (structure)
+    The variable "G" marked with "(structure)" (line 2) must be annotated with its type
+  'a f15 = "'a group" + assumes a: "f15 \<S>" for f15
+    no error
+  'a f16 = "'a group" + assumes a: "x = x" (is "?P") for x :: 'a
+    Illegal term bindings in context element
 
 == names declared again in a block
   context og5 begin

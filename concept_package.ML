@@ -13,7 +13,9 @@ sig
   type header =
    {no_type_reuse: bool, args: (string * string option) list, name: binding,
     major: string option, items: item list,
-    assumes: (Attrib.binding * (string * string list) list) list}
+    assumes:
+      ((Attrib.binding * (string * string list) list) list *
+        (binding * string option * mixfix) list) list}
   val name: binding parser
   val path: (string * Position.T) list parser
   val header: header parser
@@ -111,13 +113,16 @@ struct
 type clause = (string * Position.T) list * string;
 
 (*what follows = in a header: the major parent, a type, if any; then named items, each a field
-  or a parent with a qualifier, which only its type tells apart; then the assumptions*)
+  or a parent with a qualifier, which only its type tells apart; then the assumes clauses, each
+  with its assumptions and the variables of its for*)
 type item =
  {name: binding, typ: string, mixfix: mixfix, where_: (Position.T * clause list) option};
 type header =
  {no_type_reuse: bool, args: (string * string option) list, name: binding,
   major: string option, items: item list,
-  assumes: (Attrib.binding * (string * string list) list) list};
+  assumes:
+    ((Attrib.binding * (string * string list) list) list *
+      (binding * string option * mixfix) list) list};
 
 (*the approved text of a command, at a position: the lines of its correct use after the first*)
 fun bad_syntax command example pos =
@@ -137,6 +142,7 @@ val concept_syntax =
     "    + ord: \"'a order\" where carrier = carrier",
     "    + norm :: \"'a \<Rightarrow> real\"",
     "    + assumes mono: \"x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z\"",
+    "    + assumes nonneg: \"0 \<le> norm x\" and zero: \"norm x = 0 \<longleftrightarrow> x = \<one>\" for x",
     "The parent has no name; every component and every assumption has one"];
 
 fun cut parser = cut_with concept_syntax parser;
@@ -169,8 +175,9 @@ val item: item parser =
 
 val assumption = name -- Parse.opt_attribs --| Parse.$$$ ":" -- cut (Scan.repeat1 Parse.propp);
 
-(*each assumption is cut on its own: the one after "and" too*)
-val assumes = Parse.$$$ "assumes" |-- Parse.and_list1 (cut assumption);
+(*each assumption is cut on its own: the one after "and" too.  The for ends the clause: an
+  "and" after it joins variables, as in assume ... for*)
+val assumes = Parse.$$$ "assumes" |-- Parse.and_list1 (cut assumption) -- Parse.for_fixes;
 
 (*the option no_type_reuse in parentheses before the type parameters: "(" followed by anything
   but a type variable.  It is read as a name and not a keyword, so that another word in its
@@ -186,7 +193,7 @@ val header: header parser =
   no_type_reuse -- cut Parse.type_args_constrained -- cut name --| cut (Parse.$$$ "=") --
   cut (item >> (fn it => (NONE, [it])) || Parse.typ >> (fn T => (SOME T, []))) --
   Scan.repeat (Parse.$$$ "+" |-- item) --
-  Scan.optional (Parse.$$$ "+" |-- cut assumes) []
+  Scan.repeat (Parse.$$$ "+" |-- cut assumes)
   >> (fn (((((no_reuse, args), b), (major, first)), items), asms) =>
     {no_type_reuse = no_reuse, args = args, name = b, major = major, items = first @ items,
      assumes = asms});
@@ -271,51 +278,96 @@ fun conjoined_concept_facts ctxt prem =
     [_] => []
   | conjuncts => filter (Concept.is_concept_prop ctxt) conjuncts);
 
-(*the assumptions as closed propositions over the structure S alone, with the
-  context in which they are read: there S, the fields and the parents with a
-  qualifier are variables.  Each is parsed and closed over its other free
-  variables on its own, then all are checked together.  The arguments of their
-  attributes are read in that context too (define)*)
-fun read_assumptions thy name (assumes: (Attrib.binding * (string * string list) list) list) =
+(*(structure) on a variable of a for, with the texts of zone D: its shared refusal replaces this*)
+fun refuse_structure_vars ctxt =
+  List.app (fn (b, raw_T, mx as Structure _) =>
+      let
+        val x = quote (Binding.name_of b);
+        val here = Position.here (Mixfix.pos_of mx);
+        val marked = "The variable " ^ x ^ " marked with " ^ quote "(structure)" ^ here;
+      in
+        (case Option.map (Syntax.read_typ ctxt) raw_T of
+          NONE => error (marked ^ " must be annotated with its type")
+        | SOME T =>
+            if is_some (dest_written (Proof_Context.theory_of ctxt) T) then
+              error ("The structure " ^ x ^ here ^ " is marked in " ^ quote "for" ^
+                ", which is not allowed")
+            else
+              error (marked ^ " must have a concept type, but its type is " ^
+                quote (Syntax.string_of_typ ctxt T)))
+      end
+    | _ => ());
+
+(*the assumptions as closed propositions over the structure S alone, in the order of the
+  header, with the context in which they are read: there S, the fields and the parents with a
+  qualifier are variables.  A clause is read there with the variables of its for fixed.  Each
+  proposition is parsed and closed over its undeclared variables on its own; those of a clause
+  are checked together, then each is closed over the variables of the for.  The arguments of
+  the attributes are read in the context of the header (define)*)
+fun read_assumptions thy name
+    (clauses:
+      ((Attrib.binding * (string * string list) list) list *
+        (binding * string option * mixfix) list) list) =
   let
     val cname = Long_Name.base_name name;
     val reading as {context = ctxt, S, substitution} =
       Concept_Type.header_context thy name;
-    val _ = assumes |> List.app (fn (_, props) =>
+    val _ = maps #1 clauses |> List.app (fn (_, props) =>
       if forall (null o #2) props then () else error "Illegal term bindings in context element");
     val _ =
       check_assumption_names
-        (assumes |> map (fn (a, props) =>
+        (maps #1 clauses |> map (fn (a, props) =>
           (#1 a, map (Input.string_of o Syntax.read_input o #1) props)));
-    val parsed = map (map (Syntax.parse_prop ctxt o #1) o #2) assumes;
-    (*the concept has no predicate yet: its name would be closed as a variable*)
-    val _ = (assumes ~~ parsed) |> List.app (fn ((a, _), props) =>
-      if exists (fn prop => member (op =) (Variable.add_free_names ctxt prop []) cname) props then
-        error ("The assumption " ^ at (#1 a) ^ " uses " ^ quote cname ^
-          " itself, which is a circular reference")
-      else ());
-    (*the type variables that the user wrote*)
-    val written = filter (String.isPrefix "'") ((fold o fold) Term.add_tfree_names parsed []);
-    val closed =
-      (map o map) (Specification.close_form ctxt [] []) (Specification.dummy_frees ctxt [] parsed);
-    val checked = unflat closed (Syntax.check_props ctxt (flat closed));
     (*a type variable that is no type parameter: written, or left by type inference*)
     val determined = Term.add_tfreesT (fastype_of S) [];
-    val _ = (assumes ~~ checked) |> List.app (fn ((a, _), props) =>
-      props |> List.app (fn prop =>
-        (case subtract (op =) determined (Term.add_tfrees prop []) of
-          [] => ()
-        | extra =>
-            (case filter (member (op =) written o #1) extra of
-              [] =>
-                error ("The assumption " ^ at (#1 a) ^ " " ^
-                  Undetermined_Types.message ctxt (Undetermined_Types.to_annotate determined prop))
-            | named => Concept_Type.extra_type_variables cname named))));
     val export = Concept_Type.substitute substitution;
-  in
-    (reading,
-      map2 (fn (a, _) => fn props => (a, map export props)) assumes checked)
-  end;
+    fun read_clause (assumes, vars) =
+      let
+        val _ = refuse_structure_vars ctxt vars;
+        (*fixed as in a proof body (Variable.focus_params): a variable of the for hides a name
+          of the header, as \<And> does*)
+        val (xs, clause_ctxt) = ctxt
+          |> Variable.set_body true
+          |> Proof_Context.add_fixes_cmd vars
+          ||> Variable.restore_body ctxt;
+        val parsed = map (map (Syntax.parse_prop clause_ctxt o #1) o #2) assumes;
+        (*the concept has no predicate yet: its name would be closed as a variable*)
+        val _ = (assumes ~~ parsed) |> List.app (fn ((a, _), props) =>
+          if exists (fn prop => member (op =) (Variable.add_free_names clause_ctxt prop []) cname)
+            props
+          then
+            error ("The assumption " ^ at (#1 a) ^ " uses " ^ quote cname ^
+              " itself, which is a circular reference")
+          else ());
+        (*the type variables that the user wrote, in the propositions and in the for*)
+        val written =
+          filter (String.isPrefix "'")
+            (fold Term.add_tfree_namesT (map_filter (Variable.default_type clause_ctxt) xs)
+              ((fold o fold) Term.add_tfree_names parsed []));
+        val closed =
+          (map o map) (Specification.close_form clause_ctxt [] [])
+            (Specification.dummy_frees clause_ctxt [] parsed);
+        val checked = Syntax.check_props clause_ctxt (flat closed);
+        (*the variables of the for with the types that the check gave them, each bound by the
+          name that the user wrote (Proof.gen_assume)*)
+        val params =
+          #1 (fold_map Proof_Context.inferred_param xs
+            (fold Variable.declare_term checked clause_ctxt));
+        val close = Logic.close_prop (map (Binding.name_of o #1) vars ~~ map Free params) [];
+        val propss = unflat closed (map close checked);
+        val _ = (assumes ~~ propss) |> List.app (fn ((a, _), props) =>
+          props |> List.app (fn prop =>
+            (case subtract (op =) determined (Term.add_tfrees prop []) of
+              [] => ()
+            | extra =>
+                (case filter (member (op =) written o #1) extra of
+                  [] =>
+                    error ("The assumption " ^ at (#1 a) ^ " " ^
+                      Undetermined_Types.message ctxt
+                        (Undetermined_Types.to_annotate determined prop))
+                | named => Concept_Type.extra_type_variables cname named))));
+      in map2 (fn (a, _) => fn props => (a, map export props)) assumes propss end;
+  in (reading, maps read_clause clauses) end;
 
 
 (** concepts **)
@@ -1243,7 +1295,8 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
   let
     val ({name, parent, views, ...}, thy1) = declare_type header thy;
     val assumes' =
-      map (apfst (apsnd (map (Attrib.check_src (Proof_Context.init_global thy1))))) assumes;
+      (map o apfst o map o apfst o apsnd o map)
+        (Attrib.check_src (Proof_Context.init_global thy1)) assumes;
     val (reading as {S, ...}, assumptions) =
       read_assumptions thy1 name assumes';
     val base = Concept_Type.base_name thy1;
@@ -1261,7 +1314,7 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
               quote (Binding.name_of b))
           else ()
         end);
-    val _ = assumes |> List.app (fn ((a, _), _) =>
+    val _ = maps #1 assumes |> List.app (fn ((a, _), _) =>
       check_reserved_name "an assumption" [item_rules] a);
     fun part c = Concept_Type.apply_views thy1 [c] S;
     (*the major parent holds of its view of S, or of S itself for a concept without a type of
