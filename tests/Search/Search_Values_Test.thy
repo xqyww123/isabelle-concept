@@ -592,10 +592,10 @@ fun check () =
         "found: grp (kb2 ta) by sb_lq2 [cond sb ta ?g, cond lq ?g]; conditions [sb ta ?g, lq ?g]"),
       ("a run that reached its bound, the trace",
         "the simplification of 2 conditions stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: sb ta ?g\n  simplifying: lq ?g"),
+          "steps\n  simplifying: sb ta ?g\n  simplifying: lq ?g"),
       ("two sets, one that reached its bound, the trace",
         "the simplification of 2 conditions stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: sq ta ?r\n  simplifying: lq ?r"),
+          "steps\n  simplifying: sq ta ?r\n  simplifying: lq ?r"),
       ("the same goal at two entries, the result",
         "found: grp (kv2 ta) by vb2 [(grp (kc2 ta) by kc2_r [(grp (kb2 ta) by sb_lq2 " ^
           "[cond sb ta ?g, cond lq ?g])])] | va2 [cond sq ta ?r, (grp (kb2 ?r) by sb_lq2 " ^
@@ -605,7 +605,7 @@ fun check () =
         "found: grp (kv3 ta) by wa3 [cond pv ta]; conditions [pv ta]; goals 6"),
       ("the same goal at two entries, the trace",
         "the simplification of 2 conditions stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: sb ta ?g\n  simplifying: lq ?g"),
+          "steps\n  simplifying: sb ta ?g\n  simplifying: lq ?g"),
       ("one premise, a ground goal: the search",
         "found: grp (kw ta) by sbv [cond sb ta tb = True]; conditions []"),
       ("one premise, a ground goal: the method", "the method leaves []"),

@@ -138,7 +138,7 @@ proof -
         first, under the premise as written*)
       ("the trace where both runs reach a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
-          "step.\n  simplifying: (\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True) \<Longrightarrow> " ^
+          "step\n  simplifying: (\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True) \<Longrightarrow> " ^
           "(\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace (Concept_Search.simplifier (SOME 1))
           (C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True"]) "cgrp (wjw2 G)"),
@@ -146,7 +146,7 @@ proof -
         term with itself, which the simplifier takes a step on*)
       ("the trace where only the second run reaches a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
-          "step.\n  simplifying: (\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> wgmark i \<and> " ^ shown ^ " = " ^
+          "step\n  simplifying: (\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> wgmark i \<and> " ^ shown ^ " = " ^
           shown ^ ") \<Longrightarrow> (\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace (Concept_Search.simplifier (SOME 1))
           (C.assuming ctxt
@@ -156,7 +156,7 @@ proof -
         it, wq2_eq takes a step and reaches the bound, which the trace says*)
       ("the trace where only the second attempt at a condition reaches a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
-          "step.\n  simplifying: wq2 (okcore G)",
+          "step\n  simplifying: wq2 (okcore G)",
         C.trace (Concept_Search.simplifier (SOME 1)) (Simplifier.add_simp @{thm wq2_eq} ctxt)
           "cgrp (wqr G)")];
   \<close>

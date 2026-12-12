@@ -648,7 +648,7 @@ proof -
         C.trace C.full (C.assuming ctxt ["a \<in> mon.carrier (grp.mon G)"]) "grp (sub G {a})"),
       ("the bound",
         "the simplification of a condition stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: lf 0 = 1",
+          "steps\n  simplifying: lf 0 = 1",
         C.trace C.full (Simplifier.add_simp @{thm lf_loop} ctxt) "grp (loopy G)"),
       ("no trace without the option", "",
         C.trace' false C.full (C.assuming ctxt ["cyclic H"]) "cgrp (dir G H)"),
@@ -668,7 +668,7 @@ proof -
         bound when it is read*)
       ("a bound reached when the condition is read",
         "the simplification of a condition stopped: it reached its bound of 400 simplifier " ^
-          "steps.\n  simplifying: lf 0 = 1",
+          "steps\n  simplifying: lf 0 = 1",
         C.trace C.full (Simplifier.add_simp @{thm lf_loop} ctxt) "grp (tb G H)"),
       ("a condition that the selector Simpset makes true is not traced", "",
         C.trace C.full ctxt "grp (tru G)"),

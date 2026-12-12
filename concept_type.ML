@@ -1618,7 +1618,7 @@ fun bounded simplifying f ctxt =
         (if Config.get ctxt trace then
           tracing ("the selector Simpset stopped: it reached its bound of " ^
             string_of_int n ^ (if n = 1 then " simplifier step" else " simplifier steps") ^
-            ".\n  simplifying: " ^ Syntax.string_of_term ctxt (simplifying ()))
+            "\n  simplifying: " ^ Syntax.string_of_term ctxt (simplifying ()))
          else ();
          NONE)
     | result => result)

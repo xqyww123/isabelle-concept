@@ -353,7 +353,7 @@ ML \<open>
   (*what this thread traces while f runs*)
   fun traced f = #2 (Thread_Messages.tracing f);
   fun stopped s =
-    "the selector Simpset stopped: it reached its bound of 150 simplifier steps.\n" ^
+    "the selector Simpset stopped: it reached its bound of 150 simplifier steps\n" ^
     "  simplifying: " ^ s;
   val thy = \<^theory>;
   val ctxt = \<^context>;

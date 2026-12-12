@@ -1635,7 +1635,7 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at
         "the simplification of " ^
         (case cs of [_] => "a condition" | _ => string_of_int (length cs) ^ " conditions") ^
         " stopped: it reached its bound of " ^ string_of_int n ^ " " ^ unit ^
-        (if n = 1 then "" else "s") ^ "." ^
+        (if n = 1 then "" else "s") ^
         implode (map (fn c => "\n  simplifying: " ^ show c) cs);
       fun line (cs, Solved name) =
             cat_lines (cs |> map (fn c =>
