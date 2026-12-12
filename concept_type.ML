@@ -79,6 +79,8 @@ sig
   val trace: bool Config.T
   val selector_rewrite: Proof.context -> cterm -> thm option
   val selector_conv: Proof.context -> conv
+  val has_node_leaf_redex: theory -> term -> bool
+  val node_leaf_conv: Proof.context -> conv
   val selector_full_conv: Proof.context -> conv
   val selector_simp_tac: Proof.context -> thm list -> int -> tactic
   val selector_simpset_init: simpset
@@ -1765,9 +1767,13 @@ end;
 (*what the package asks of the left sides of the selector Simpset of a context (with_heads)*)
 fun selector_heads ctxt = Lazy.force (#3 (Selector_Simpset.get (Context.Proof ctxt)));
 
-(*false only where the entries that rewrite a term leave t as it is, modulo beta and eta:
-  every left side of the selector Simpset has a constant at its head, and no constant of t is
-  among its heads at an instance of one of its types there*)
+(*whether the entries that rewrite a term may change t, modulo beta and eta,
+  read off the ordinary rewrite rules, simprocs, congprocs and congruence rules of the
+  selector Simpset (with_heads): false where each of their left sides has a
+  constant at its head and no constant of t is among those heads at an
+  instance of one of its types there.  The extended congruence rules and the
+  rules of relations are not read: a term that only they rewrite counts as not
+  rewritable*)
 fun may_rewrite ctxt t =
   (case selector_heads ctxt of
     SOME {heads, ...} =>
@@ -2707,6 +2713,110 @@ fun register c kind thy =
   end;
 
 val _ = Theory.setup (register concept_const Predicate);
+
+
+(** simp rules in the writing that simp gives **)
+
+(*a structure whose head below the views of major parents is a view with a
+  qualifier*)
+fun on_view thy w =
+  (case dest_head thy (below_major_views thy w) of
+    SOME (View_Head _, _, _) => true
+  | _ => false);
+
+(*The equations of this layer that need no context and are fixed before a
+  term with their left side can be written: the node equation of a view that
+  has no source; the value of a leaf on a view with a qualifier.  Whether t is
+  where the selector simproc looks for one of the two, by the theory alone.
+  Not a leaf applied to further arguments, which the simproc reduces at
+  constructor arguments*)
+fun node_leaf_redex thy t =
+  (case t of
+    Const (c, _) $ w =>
+      (case get_kind thy c of
+        SOME (View_Const _) =>
+          is_some (node_at thy t) andalso is_none (source_at thy t)
+      | SOME (Leaf_Sel _) => on_view thy w
+      | _ => false)
+  | _ => false);
+
+(*the step of the selector simproc, where node_leaf_redex holds*)
+fun node_leaf_step ctxt ct =
+  if node_leaf_redex (Proof_Context.theory_of ctxt) (Thm.term_of ct)
+  then selector_proc ctxt ct
+  else NONE;
+
+(*whether node_leaf_conv may rewrite t, a test that costs little*)
+fun has_node_leaf_redex thy = Term.exists_subterm (node_leaf_redex thy);
+
+(*ct rewritten by node_leaf_step bottom-up to the end, as simp does; beta
+  redexes are contracted on the way.  By rewr_conv: the walk needs an equation
+  whose left side is the term itself, and the schematic variables of the
+  step's equation need not be those of ct*)
+fun node_leaf_conv ctxt =
+  Merely_Rewrite.bottom_fixpoint_conv Merely_Rewrite.default_options
+    (fn ctxt' => fn ct =>
+      (case node_leaf_step ctxt' ct of
+        SOME th => Conv.rewr_conv th ct
+      | NONE => Conv.no_conv ct))
+    ctxt;
+
+(*a side of a rule: every proper subterm by node_leaf_conv, the side itself
+  kept, then beta normal; again where the beta step changes the side, which
+  can bring a term where node_leaf_redex holds below it*)
+fun side_conv ctxt ct =
+  (Conv.sub_conv node_leaf_conv ctxt then_conv
+    Conv.try_conv (Conv.changed_conv (Thm.beta_conversion true) then_conv
+      side_conv ctxt)) ct;
+
+(*The rules that the mksimps function makes of a theorem without hypotheses,
+  each side of each rule by side_conv: that is the form that simp has given a
+  term when it tries its rules there, since it rewrites the subterms first and
+  tries the rules before the selector simproc.  So a left side meets a goal
+  that simp has rewritten, except in the branches of if and case, which simp
+  leaves until the condition is decided; a right side is what simp would
+  rewrite it to.  None where nothing changes.  A rule whose two sides become
+  one term states what the equations of this layer give: it stays as it is
+  written*)
+fun normalized_rules ctxt th =
+  if not (null (Thm.hyps_of th)) orelse
+    not (has_node_leaf_redex (Proof_Context.theory_of ctxt) (Thm.concl_of th))
+  then NONE
+  else
+    let
+      val rules = #1 (Simplifier.get_mksimps_context ctxt th ctxt);
+      fun normal rule =
+        (case Thm.concl_of rule of
+          Const (\<^const_name>\<open>Pure.eq\<close>, _) $ _ $ _ =>
+            let
+              val rule' =
+                Conv.fconv_rule
+                  (Conv.concl_conv ~1 (Conv.binop_conv (side_conv ctxt))) rule;
+            in
+              if op aconv (Logic.dest_equals (Thm.concl_of rule')) then rule
+              else rule'
+            end
+        | _ => rule);
+      val rules' = map normal rules;
+    in
+      if eq_list Thm.eq_thm_prop (rules, rules') then NONE
+      else SOME (rules', ctxt)
+    end;
+
+(*in the simpset only: in the selector Simpset it would rewrite the rules of
+  that simpset by themselves.  Not kept by clear_simpset: without the selector
+  simproc, as in simp only:, a rule meets the goal as written.  Theorems with
+  hypotheses are left as they are: the premises that simp assumes, and facts
+  that use an assumption of their context*)
+val _ =
+  Theory.setup (Context.theory_map (Simplifier.map_simpset
+    (Simplifier.add_mksimps_handler
+      ("concept_normalize",
+        Simplifier.make_mksimps_handler
+         {patterns =
+           [HOLogic.mk_Trueprop (Free ("P", HOLogic.boolT)),
+            Logic.mk_equals (Free ("x", TFree ("'a", [])), Free ("y", TFree ("'a", [])))],
+          priority = ~1, kept_by_clear_simpset = false, handler = normalized_rules}))));
 
 
 (** text that reads back **)
