@@ -837,7 +837,7 @@ fun make_copy more ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ..
       fun tagged n =
         Rule_Cases.save rule
         #> Concept_Package.shift_consumes n
-        #> Thm.has_name_hint rule ? Thm.put_name_hint (Thm.get_name_hint rule);
+        #> Concept_Package.save_hint rule;
       val landing = Drule.mk_term (Thm.cterm_of ctxt (thaw u'));
       (*the variables from zero, those of the term with them*)
       fun normal th =

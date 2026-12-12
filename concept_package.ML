@@ -68,6 +68,7 @@ sig
   val note_fact: string -> binding -> thm list -> theory -> theory
   structure Declared: HOOKS where type arg = string and type state = theory
   val storing_target_facts: theory -> bool
+  val save_hint: thm -> thm -> thm
   val shift_consumes: int -> thm -> thm
   type noted = {concept: string, kind: string, facts: Attrib.fact list}
   structure Noted: HOOKS where type arg = noted and type state = local_theory
@@ -269,13 +270,16 @@ fun conjoined_concept_facts ctxt prem =
     [_] => []
   | conjuncts => filter (Concept.is_concept_prop ctxt) conjuncts);
 
-(*the assumptions as closed propositions over the structure S alone, with S.  They are read
-  where S, the fields and the parents with a qualifier are variables: each is parsed and closed
-  over its other free variables on its own, then all are checked together*)
+(*the assumptions as closed propositions over the structure S alone, with the
+  context in which they are read: there S, the fields and the parents with a
+  qualifier are variables.  Each is parsed and closed over its other free
+  variables on its own, then all are checked together.  The arguments of their
+  attributes are read in that context too (define)*)
 fun read_assumptions thy name (assumes: (Attrib.binding * (string * string list) list) list) =
   let
     val cname = Long_Name.base_name name;
-    val {context = ctxt, S, substitution} = Concept_Type.header_context thy name;
+    val reading as {context = ctxt, S, substitution} =
+      Concept_Type.header_context thy name;
     val _ = assumes |> List.app (fn (_, props) =>
       if forall (null o #2) props then () else error "Illegal term bindings in context element");
     val _ =
@@ -307,7 +311,10 @@ fun read_assumptions thy name (assumes: (Attrib.binding * (string * string list)
                   Undetermined_Types.message ctxt (Undetermined_Types.to_annotate determined prop))
             | named => Concept_Type.extra_type_variables cname named))));
     val export = Concept_Type.substitute substitution;
-  in (S, map2 (fn (a, _) => fn props => (a, map export props)) assumes checked) end;
+  in
+    (reading,
+      map2 (fn (a, _) => fn props => (a, map export props)) assumes checked)
+  end;
 
 
 (** concepts **)
@@ -897,6 +904,11 @@ fun as_stored (facts: Attrib.fact list) (stored: (string * thm list) list) : Att
       (a, map2 (fn (_, atts) => fn ths' => (ths', atts)) thms (unflat (map #1 thms) ths)))
     facts stored;
 
+(*the name hint of th, where it has one, on a theorem that is made of th: the
+  rules of the kernel keep no tags*)
+fun save_hint th =
+  Thm.has_name_hint th ? Thm.put_name_hint (Thm.get_name_hint th);
+
 
 (** the facts of instances **)
 
@@ -1000,12 +1012,15 @@ fun left_shows_instance th =
         subset (op =) (fold Term.add_tvars prems [], fold Term.add_tvars shown [])
       end);
 
-(*the predicate of the declared concept b over the structure S, with its definition, its rules
-  and its construction rule.  parents: the conjuncts of the parents, the major one first, or
-  the predicate concept for a concept without one: the name of the fact, none for the rule to
-  the predicate concept; what the conjunct says; the conjunct.  assumptions: closed
-  propositions over S*)
-fun define b S (parents: (string option * kind * term) list)
+(*the predicate of the declared concept b over the structure S, with its
+  definition, its rules and its construction rule.  The context in which the
+  header is read comes with S and with what its variables stand for
+  (read_assumptions).  parents: the conjuncts of the parents, the major one
+  first, or the predicate concept for a concept without one: the name of the
+  fact, none for the rule to the predicate concept; what the conjunct says; the
+  conjunct.  assumptions: closed propositions over S*)
+fun define b {context = header_ctxt, S, substitution}
+    (parents: (string option * kind * term) list)
     (assumptions: (Attrib.binding * term list) list) thy =
   let
     val name = Sign.full_name thy b;
@@ -1029,14 +1044,51 @@ fun define b S (parents: (string option * kind * term) list)
       |> Global_Theory.add_def (Thm.def_binding b, Logic.mk_equals (head, body));
     val ctxt1 = Proof_Context.init_global thy1 |> Variable.declare_term S;
 
-    (* the conjuncts as rules C ?S ==> ... *)
+    (* the context of the header, with the concept assumed of S *)
 
-    val holds_S = Thm.assume (Thm.cterm_of ctxt1 (HOLogic.mk_Trueprop head));
+    (*A term that is read there leaves it at once, as the propositions of the
+      header have left it (read_assumptions): in an argument of an attribute
+      too, the short name of a field is the field.  Proof_Context.transfer lets
+      the context read the predicate, which is declared since.  The check comes
+      after the standard ones*)
+    val ([holds_S], ctxt2) =
+      Proof_Context.transfer thy1 header_ctxt
+      |> Context.proof_map
+          (Syntax_Phases.term_check 101 "concept_header"
+            (K (map (Concept_Type.substitute substitution))))
+      |> Assumption.add_assumes [Thm.cterm_of ctxt1 (HOLogic.mk_Trueprop head)];
+    (*What leaves that context for the theory leaves by this one morphism: the
+      rules of the components, the facts of the assumptions, the arguments of
+      their attributes.  So a fact that no attribute changes is the rule of its
+      component.  A theorem has its variables from index 0, as global facts
+      have, and keeps its name hint*)
+    val to_theory =
+      let
+        val export =
+          Proof_Context.export_morphism ctxt2 (Proof_Context.init_global thy1)
+          |> Morphism.set_context thy1;
+      in
+        Morphism.morphism "Concept_Package.define"
+         {binding = [K (Morphism.binding export)],
+          typ = [K (Morphism.typ export)],
+          term = [K (Morphism.term export)],
+          fact = [K (map (fn th =>
+            Morphism.thm export th |> Drule.zero_var_indexes |> save_hint th))]}
+        |> Morphism.set_context thy1
+      end;
+
+    (* the conjuncts: their local forms, and their rules C ?S ==> ... *)
+
     val facts = conjuncts (length parents + length atoms) (rewrite_rule ctxt1 [def] holds_S);
     val (parent_facts, atom_facts) = chop (length parents) facts;
-    fun global th =
-      th |> Thm.implies_intr (Thm.cprop_of holds_S) |> Goal.norm_result ctxt1
-      |> Drule.export_without_context;
+    (*the local form of a conjunct, from its statement of the meta level: S
+      fixed, C S a hypothesis, the outer quantifiers opened as the notes of a
+      block open them*)
+    val local_form = Goal.norm_result ctxt2;
+    val parent_locals = map local_form parent_facts;
+    val assumption_locals =
+      map2 (fn (_, eq) => local_form o Thm.equal_elim (Thm.symmetric eq))
+        atoms atom_facts;
     (*D u for a concept D other than the base, u being S under views of major parents: an
       edge*)
     fun edge prop =
@@ -1048,13 +1100,14 @@ fun define b S (parents: (string option * kind * term) list)
       | NONE => NONE);
     val parent_components : component list =
       map2 (fn (a, kind, _) => fn th =>
-        {kind = kind, name = Option.map (rpair 0 o full) a, rule = global th})
-        parents parent_facts;
+        {kind = kind, name = Option.map (rpair 0 o full) a,
+         rule = Morphism.thm to_theory th})
+        parents parent_locals;
     val assumption_components : component list =
-      @{map 3} (fn (_, thm_name, prop) => fn (_, eq) => fn th =>
-        {kind = (case edge prop of SOME e => Edge e | NONE => Plain), name = SOME thm_name,
-         rule = global (Thm.equal_elim (Thm.symmetric eq) th)})
-        props atoms atom_facts;
+      map2 (fn (_, thm_name, prop) => fn th =>
+        {kind = (case edge prop of SOME e => Edge e | NONE => Plain),
+         name = SOME thm_name, rule = Morphism.thm to_theory th})
+        props assumption_locals;
 
     (* construction rule *)
 
@@ -1076,24 +1129,28 @@ fun define b S (parents: (string option * kind * term) list)
 
     (*a theorem under the name of the assumption that it is made of*)
     fun hinted name = fold Thm.put_name_hint (the_list name);
-    (*the assumptions first, as their attributes leave them: evaluated as the notes of a block
-      are, so that the theory stores each theorem with the attributes that only declare.  The
-      attributes are read where S is fixed, and their arguments leave that context as the
-      theorems do: S becomes ?S*)
-    val ctxt2 =
-      ctxt1
-      |> Proof_Context.add_fixes [(Binding.name (#1 (dest_Free S)), SOME (fastype_of S), NoSyn)]
-      |> #2;
-    val to_theory =
-      Proof_Context.export_morphism ctxt2 (Proof_Context.init_global thy1)
-      |> Morphism.set_context thy1;
+    (*The assumptions first, as their attributes leave them: evaluated as the
+      notes of a block are, on the local forms, so that an attribute that
+      changes a theorem acts on the assumption as it is written, and the theory
+      stores each theorem with the attributes that only declare.  A theorem and
+      the arguments of these attributes then leave together: S becomes ?S in
+      both*)
     val assumption_groups =
       evaluate ctxt2
-        (map2 (fn ((a, atts), _) => fn cs =>
-            ((Binding.qualify true cname a, atts),
-              [(map (fn {rule, name, ...}: component => hinted name rule) cs, [])]))
-          assumptions (unflat (map #2 assumptions) assumption_components))
-      |> map (Attrib.map_facts ((map o map) (Token.transform to_theory)));
+        (map2 (fn ((a, atts), _) => fn ths =>
+            ((Binding.qualify true cname a, atts), [(ths, [])]))
+          assumptions
+          (unflat (map #2 assumptions)
+            (map2 (fn {name, ...}: component => hinted name)
+              assumption_components assumption_locals)))
+      |> map (Attrib.transform_facts to_theory);
+    (*The attributes that are left, once in a context of the theory that is
+      dropped: one that refuses the stored theorem only where a user writes it,
+      as cong does, says so there; in the theory it would pass without a word*)
+    val _ =
+      Attrib.local_notes ""
+        (map (apfst (K Binding.empty_atts)) (flat assumption_groups))
+        (Context_Position.not_really (Proof_Context.init_global thy1));
     val (stored, thy3) =
       thy1 |> storing (Attrib.global_notes "" (flat assumption_groups));
     (*An assumption that is no concept fact, has the structure in it and, in its global form,
@@ -1127,8 +1184,11 @@ fun define b S (parents: (string option * kind * term) list)
       (case hd parent_components of
         {kind = Major P, rule, ...} => (P, rule)
       | {kind = View (_, P), ...} =>
-          let val to_concept = #entailment (the (entailment thy3 P base))
-          in (base, global (Concept_Type.concept_at ctxt1 S (hd parent_facts RS to_concept))) end
+          let
+            val to_concept = #entailment (the (entailment thy3 P base));
+            val at_S =
+              Concept_Type.concept_at ctxt1 S (hd parent_facts RS to_concept);
+          in (base, Morphism.thm to_theory (local_form at_S)) end
       | _ => raise Fail "define: the first conjunct is that of no parent");
     val table = entailments thy3 (first :: edges);
     val to_base = #entailment (the (Symtab.lookup table base));
@@ -1183,7 +1243,8 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
     val ({name, parent, views, ...}, thy1) = declare_type header thy;
     val assumes' =
       map (apfst (apsnd (map (Attrib.check_src (Proof_Context.init_global thy1))))) assumes;
-    val (S, assumptions) = read_assumptions thy1 name assumes';
+    val (reading as {S, ...}, assumptions) =
+      read_assumptions thy1 name assumes';
     val base = Concept_Type.base_name thy1;
     (*a parent with a qualifier that is the name of a fact of the concept: equality, where the
       concept has a type of its own, and item_rules.  The name of the major parent is refused by
@@ -1214,7 +1275,7 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
       views |> map_filter (fn {name = c, qualifier = SOME q, parent = (_, P), ...} =>
           SOME (SOME q, View (c, P), holds P (part c))
         | _ => NONE);
-  in define b S (major :: qualified) assumptions thy1 end;
+  in define b reading (major :: qualified) assumptions thy1 end;
 
 
 (** the block **)
@@ -1353,8 +1414,7 @@ fun export redeclared (name_pos, th) lthy =
       Local_Theory.global_form_result (Generic_Target.thm_definition (name_pos, th')) lthy
       |>> (fn (_, global) =>
         (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th,
-          Rule_Cases.save th' global
-          |> Thm.has_name_hint th ? Thm.put_name_hint (Thm.get_name_hint th)))
+          Rule_Cases.save th' global |> save_hint th))
   | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
 
 (*the standard morphism from the working context to a target context, the theory or a level of
