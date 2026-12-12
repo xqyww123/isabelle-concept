@@ -378,9 +378,6 @@ fun check_parameters a pos D layer member names names' =
 
 (** the declaration of an instance **)
 
-(*what the command does not do yet stands at a comment marked TEMPORARY*)
-
-
 (* reading (step 1) *)
 
 (*an instance as users write it: the constant of an instance, or a member of a family that
@@ -625,10 +622,9 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     (* types *)
 
     fun major_only path = is_some (major_walk thy D (map #1 path));
-    (*TEMPORARY: a structure term in an if clause is to be read as the concept of its head
-      holding of it, by zone D's reading of a structure term where a proposition stands
-      (CONCEPT_DESIGN_C_INSTANCE.md 12), which is not loaded yet; until then it ends in the type
-      error of Trueprop*)
+    (*a structure term in an if clause reads as the concept of its head holding of it, by zone
+      D's reading of a structure term where a proposition stands (CONCEPT_DESIGN_C_INSTANCE.md
+      12)*)
     val raw_conditions =
       ifs |> map (fn (a, Structure (_, C)) =>
           HOLogic.mk_Trueprop (Concept_Package.holds C (K_of a))

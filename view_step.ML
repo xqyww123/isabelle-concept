@@ -29,7 +29,6 @@ sig
   val needs_step: Proof.context -> term list -> bool
   val check: Proof.context -> term list -> term list
   val hide: Proof.context -> term -> term
-  val setup: theory -> theory
 end;
 
 structure Concept_View_Step: CONCEPT_VIEW_STEP =
@@ -37,8 +36,7 @@ struct
 
 (** options **)
 
-(*zone D's display switch (SPEC_v4 3.6): on, every view prints; declared here until zone D's
-  code exists*)
+(*zone D's display switch (SPEC_v4 3.6): on, every view prints*)
 val show_concepts = Attrib.setup_config_bool \<^binding>\<open>show_concepts\<close> (K false);
 
 (*for tests only: off, reading does not run the step; the design has no such switch*)
@@ -773,14 +771,5 @@ fun hide ctxt t0 =
           | _ => t);
       in tr t0 p1 end
   end;
-
-
-
-(** registration **)
-
-val setup =
-  Context.theory_map
-    (Syntax_Phases.term_check ~200 "concept_view_step" check #>
-     Syntax_Phases.term_uncheck 2 "concept_view_hiding" (map o hide));
 
 end;

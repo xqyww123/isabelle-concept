@@ -121,8 +121,9 @@ ML \<open>
     clause, marked at the item; f6b, a for after an item.  Isabelle's own texts: f7a, f7b, the
     list of variables; f8a, f8b, a variable twice.  f9: a type variable written in the for; f10:
     a type that the for leaves open, as without it; f12: a name again in another clause;
-    f13a to f13c: (structure) on a variable of the for; f15: the name of the concept as a
-    variable of the for, which e5 refuses without it; f16: (is ...)*)
+    f13a to f13d: (structure) on a variable of the for, in f13d of the type of a refinement,
+    an abbreviation of a concept type; f15: the name of the concept as a variable of the for,
+    which e5 refuses without it; f16: (is ...)*)
   val _ = say "\n== the for of an assumes clause";
   val _ = List.app try_command
    ["'a f1a = \"'a group\" + assumes a: \"x = x\" and b: \"x + (1::nat) = 2\"",
@@ -143,6 +144,7 @@ ML \<open>
     "'a f13a = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G :: \"'a group\"\n (structure)",
     "'a f13b = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for H :: \"'a set\"\n (structure)",
     "'a f13c = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G\n (structure)",
+    "'a f13d = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G :: \"'a comm_group\"\n (structure)",
     "'a f15 = \"'a group\" + assumes a: \"f15 \<S>\" for f15",
     "'a f16 = \"'a group\" + assumes a: \"x = x\" (is \"?P\") for x :: 'a"];
   (*a name that the concept has by its declaration, declared again in a block of the theory

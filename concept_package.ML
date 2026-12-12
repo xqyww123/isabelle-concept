@@ -77,6 +77,10 @@ sig
   type noted = {concept: string, kind: string, facts: Attrib.fact list}
   structure Noted: HOOKS where type arg = noted and type state = local_theory
   val auto_extraction: bool Config.T
+  structure For_Variables: HOOKS
+    where type arg = Proof.context * string * (binding * string option * mixfix) list
+    and type state = unit
+  structure Clause_Reading: HOOKS where type arg = unit and type state = Proof.context
   val declare: header -> theory -> concept * theory
   datatype place = In_Concept of string | In_Instance of string | Outside
   val place_of: Proof.context -> place
@@ -279,25 +283,16 @@ fun conjoined_concept_facts ctxt prem =
     [_] => []
   | conjuncts => filter (Concept.is_concept_prop ctxt) conjuncts);
 
-(*(structure) on a variable of a for, with the texts of zone D: its shared refusal replaces this*)
-fun refuse_structure_vars ctxt =
-  List.app (fn (b, raw_T, mx as Structure _) =>
-      let
-        val x = quote (Binding.name_of b);
-        val here = Position.here (Mixfix.pos_of mx);
-        val marked = "The variable " ^ x ^ " marked with " ^ quote "(structure)" ^ here;
-      in
-        (case Option.map (Syntax.read_typ ctxt) raw_T of
-          NONE => error (marked ^ " must be annotated with its type")
-        | SOME T =>
-            if is_some (dest_written (Proof_Context.theory_of ctxt) T) then
-              error ("The structure " ^ x ^ here ^ " is marked in " ^ quote "for" ^
-                ", which is not allowed")
-            else
-              error (marked ^ " must have a concept type, but its type is " ^
-                quote (Syntax.string_of_typ ctxt T)))
-      end
-    | _ => ());
+(*the variables of a for as written, with the keyword as written, before they are fixed: zone D,
+  whose file is loaded after this one, refuses (structure) on them (CONCEPT_DESIGN_A_DECLARATION.md
+  1.4)*)
+structure For_Variables =
+  Hooks(type arg = Proof.context * string * (binding * string option * mixfix) list
+    type state = unit);
+
+(*the context in which the propositions of a clause are checked together: zone D's, where each
+  is a statement of its own (CONCEPT_DESIGN_A_DECLARATION.md 2.2)*)
+structure Clause_Reading = Hooks(type arg = unit type state = Proof.context);
 
 (*the assumptions as closed propositions over the structure S alone, in the order of the
   header, with the context in which they are read: there S, the fields and the parents with a
@@ -324,7 +319,7 @@ fun read_assumptions thy name
     val export = Concept_Type.substitute substitution;
     fun read_clause (assumes, vars) =
       let
-        val _ = refuse_structure_vars ctxt vars;
+        val _ = For_Variables.invoke (Context.Proof ctxt) (ctxt, "for", vars) ();
         (*fixed as in a proof body (Variable.focus_params): a variable of the for hides a name
           of the header, as \<And> does*)
         val (xs, clause_ctxt) = ctxt
@@ -348,7 +343,9 @@ fun read_assumptions thy name
         val closed =
           (map o map) (Specification.close_form clause_ctxt [] [])
             (Specification.dummy_frees clause_ctxt [] parsed);
-        val checked = Syntax.check_props clause_ctxt (flat closed);
+        val checked =
+          Syntax.check_props (Clause_Reading.invoke (Context.Proof clause_ctxt) () clause_ctxt)
+            (flat closed);
         (*the variables of the for with the types that the check gave them, each bound by the
           name that the user wrote (Proof.gen_assume)*)
         val params =

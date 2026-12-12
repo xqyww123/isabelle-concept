@@ -349,6 +349,9 @@
   'a f13c = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for G
  (structure)
     The variable "G" marked with "(structure)" (line 2) must be annotated with its type
+  'a f13d = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for G :: "'a comm_group"
+ (structure)
+    The structure "G" (line 2) is marked in "for", which is not allowed
   'a f15 = "'a group" + assumes a: "f15 \<S>" for f15
     no error
   'a f16 = "'a group" + assumes a: "x = x" (is "?P") for x :: 'a

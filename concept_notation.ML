@@ -4110,6 +4110,9 @@ val setup =
     Concept_Instance.Declared.add 5 nested_instance_declared #>
     Concept_Instance.Defined.add 0 nested_instance_defined #>
     Concept_Instance.Link_Reading.add 0 (fn () => type_fit_reading) #>
+    Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>
+    Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
+      refuse_structure_in_for ctxt keyword vars) #>
     Concept_Import.Body_Opened.add 0 body_opened #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
       (case (declare, Concept_Package.place_of lthy) of

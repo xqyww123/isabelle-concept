@@ -228,4 +228,31 @@ ML \<open>
   val _ = \<^assert> (HF.binders hfs = [("\<S>", \<^typ>\<open>nat\<close>)]);
 \<close>
 
+
+section \<open>A mark in a proposition of a clause governs that proposition only\<close>
+
+text \<open>Each proposition of a clause is checked as a statement of its own, the type inference shared
+  (CONCEPT_DESIGN_A_DECLARATION.md 2.2).  hfm has no mult of its own.  Governing the whole clause,
+  the mark on G, written first, would give mult in b the structure G.  c is the proposition of b
+  alone in its clause\<close>
+
+concept 'a hfm = "'a order"
+  + assumes a: "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult x x = x"
+    and b: "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult x x = x" for G H :: "'a monoid"
+  + assumes c: "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult x x = x" for H :: "'a monoid"
+
+ML \<open>
+  (*mult on the variable of the outer of two quantifiers*)
+  val on_outer =
+    Term.exists_subterm (fn Const (\<^const_name>\<open>monoid.mult\<close>, _) $ Bound 1 => true | _ => false);
+  val _ =
+    \<^assert> (case HF.conjuncts \<^theory> \<^const_name>\<open>hfm\<close> of
+      [a, b, c] =>
+        (*in a the mark governs: mult is that of G*)
+        HF.names a = ["G", "x"] andalso on_outer a andalso
+        (*b has no G and reads as c*)
+        HF.names b = ["H", "x"] andalso on_outer b andalso b aconv c
+    | _ => false);
+\<close>
+
 end
