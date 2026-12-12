@@ -14,7 +14,7 @@ signature CONCEPT_IMPORT =
 sig
   type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool}
   type judged =
-   {general: thm, copy: thm, source: Token.src, header: bool,
+   {general: thm, copy: thm, source: Token.src, header: bool, at_view: bool,
     fixed: unit -> thm, holds: term -> bool}
   datatype at_own = Nothing | Itself | Another of handler
   withtype handler =
@@ -83,11 +83,11 @@ type row =
 type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool};
 
 (*What a handler judges at a place: a declaration source of the row general on its copy;
-  header: the row is a header row.  fixed: the copy with the variables of the place fixed,
-  which no function renames; holds: whether a concept fact in those variables holds there
-  without a condition*)
+  header: the row is a header row; at_view: the place is a view of a concept.  fixed: the copy
+  with the variables of the place fixed, which no function renames; holds: whether a concept
+  fact in those variables holds there without a condition*)
 type judged =
- {general: thm, copy: thm, source: Token.src, header: bool,
+ {general: thm, copy: thm, source: Token.src, header: bool, at_view: bool,
   fixed: unit -> thm, holds: term -> bool};
 
 (*How the declarations of one attribute are imported.  needed: whether a site needs the
@@ -580,11 +580,14 @@ val cong_handler : handler =
    gathered = false, plain = false, part = cong_left, known_by = as_stated, at_own = Itself};
 
 (*the rules of an import go into the theory by the one writing of the reasoner, at the
-  position of the command, in both forms; in a proof the attribute puts them.  At the concept's
-  own structure variable none: there the intro table puts the entries in form*)
+  position of the command, in both forms; in a proof the attribute puts them.  At a view none
+  is needed: the completion of the intro table gives what a copy there would (4.3 of
+  CONCEPT_DESIGN_E_IMPORT.md).  At the concept's own structure variable none: there the intro
+  table puts the entries in form*)
 val concept_intro_handler : handler =
   {needed = fn ctxt => fn arg =>
-    not (is_deletion (#source arg)) andalso needed_by_part conclusion ctxt arg,
+    not (#at_view arg) andalso not (is_deletion (#source arg)) andalso
+      needed_by_part conclusion ctxt arg,
    declare = fn declarations => fn context =>
     let
       val (deletions, additions) = List.partition (is_deletion o #source) declarations;
@@ -1095,6 +1098,7 @@ fun import_rows thy
      made: (thm * term) Termtab.table} =
   let
     val ctxt = Proof_Context.init_global thy;
+    val at_view = (case kind of View _ => true | _ => false);
     (*whether the handler of a declaration reads the plain form of the copy*)
     fun takes_plain source =
       (case handler source of SOME {plain, ...} => plain | NONE => false);
@@ -1130,7 +1134,7 @@ fun import_rows thy
                     if is_some export orelse
                       needed ctxt
                         {general = rule, copy = copy, source = source, header = header,
-                         fixed = fixed, holds = holds}
+                         at_view = at_view, fixed = fixed, holds = holds}
                     then Add else Skip
                 | (NONE, _, SOME _) => if is_some export then Attribute else Skip
                 | _ => Skip)));

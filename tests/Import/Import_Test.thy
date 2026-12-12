@@ -2452,7 +2452,9 @@ text \<open>(5.3, "the criterion") at the view v, the copy of a rule of gc that 
   alone is an instance of the rule on the major parent of the host, which is no gc: the copy
   is declared, so the rule takes effect there.  A rule of gm matches on that parent, which is
   a gm: no copy, the rule as it is applies.  The simp rule is also the case where the
-  simplifier renames the variables of what the judgement compares\<close>
+  simplifier renames the variables of what the judgement compares.  The concept_intro rule gets
+  no copy at the view: the completion of the intro table gives it (4.3 of
+  CONCEPT_DESIGN_E_IMPORT.md)\<close>
 
 concept 'a gm = carrier :: "'a set" + one :: 'a
 concept 'a gc = "'a gm" + assumes one_in: "one \<in> carrier"
@@ -2490,8 +2492,8 @@ val _ = Test.check "gr.v: the copy of an elim rule of gc that matches on that pa
 ML \<open>
 val _ = Test.check "gr.v: the copy of a simp rule that matches on the major parent of the host"
   (Test.has \<^context> "gr.v" "\<Longrightarrow> gfz (gm.carrier (gr.gm ?");
-val _ = Test.check "gr.v: the copy of a concept_intro rule that matches on it"
-  (Test.has \<^context> "gr.v" "gt (gwr (gm.carrier (gr.gm ?");
+val _ = Test.check "gr.v: no copy of the concept_intro rule, which the completion gives"
+  (not (Test.has \<^context> "gr.v" "gt (gwr (gm.carrier (gr.gm ?"));
 val _ = Test.check "gr.v: simp proves it in the words of the host"
   (Test.by_simp \<^context> "gr R \<Longrightarrow> gfz (gm.carrier (gr.gm R)) = gm.one (gr.v R)");
 val _ = Test.check "gr.v: and in the words of the view"
@@ -2502,6 +2504,22 @@ val _ = Test.check "gr.v: no copy of a rule of gm, which matches on a gm"
   (not (Test.has \<^context> "gr.v" "gfy"));
 val _ = Test.check "gr.v: the rule of gm as it is applies"
   (Test.by_simp \<^context> "gr R \<Longrightarrow> gfy (gm.carrier (gr.gm R)) = gm.one (gr.gm R)");
+\<close>
+
+text \<open>a rule marked concept_export keeps its concept_intro at the view: its named copy there
+  carries it (4.3 of CONCEPT_DESIGN_E_IMPORT.md)\<close>
+
+consts gwe :: "'a set \<Rightarrow> 'a gt"
+
+lemma (in gc) gie [concept_export, concept_intro]: "gt (gwe (gm.carrier \<S>))"
+  sorry
+
+ML \<open>
+val _ = Test.check "gr.v: the copy of a concept_intro rule marked concept_export, with its concept_intro"
+  (exists (fn {copy, sources, ...} =>
+      String.isSubstring "gt (gwe (gm.carrier (gr.gm ?" (Test.shown \<^context> copy) andalso
+      exists (fn src => Long_Name.base_name (#1 (Token.name_of_src src)) = "concept_intro") sources)
+    (Concept_Import.copies_at \<^theory> (the (Test.site \<^context> "gr.v"))));
 \<close>
 
 text \<open>the major parent of the host of the view gr2 is a gc by a rule of the theory, which a
