@@ -760,11 +760,17 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
       whose path walks the major chain only gives such a node: its term must be the constant of
       the node that the path names, on the parameters of the member; the clause then says
       nothing.  Else the approved text.  The term is compared as it is written, before types:
-      a parameter stands with or without views of major parents, and types that do not fit
-      are those of the member that is continued, which the type layer reports.  Zone D reads
-      none of the names compared: the constant stands under its family, a view of a major
-      parent under its concept, and the parameters are fixed*)
+      a parameter stands with or without views of major parents, written one by one or as a
+      composite name, and types that do not fit are those of the member that is continued,
+      which the type layer reports.  Zone D reads none of the names compared: the constant
+      stands under its family, a view of a major parent or a composite name under its concept,
+      and the parameters are fixed*)
     val param_names = map (#1 o dest_Free) params;
+    fun parameter t =
+      (case Concept_Type.below_major_views thy t of
+        Const (c, _) $ u => if Concept_Type.is_composite_name thy c then parameter u else NONE
+      | Free (x, _) => SOME x
+      | _ => NONE);
     fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
       let
         val own =
@@ -774,10 +780,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
         val (head, args) = strip_comb (Type.strip_constraints (Syntax.parse_term context rhs));
         val on_params =
           (case head of
-            Const (c, _) =>
-              SOME c = own andalso
-                map (try (#1 o dest_Free) o Concept_Type.below_major_views thy) args =
-                  map SOME param_names
+            Const (c, _) => SOME c = own andalso map parameter args = map SOME param_names
           | _ => false);
         val xname = member_name a D;
       in
@@ -1137,7 +1140,7 @@ fun pretty_member thy {family = a, concept = D, continued = c_P} fact =
     Pretty.chunks
      [Pretty.str
         ("Defined no new constant: " ^ Long_Name.base_name D ^ " shares the type of " ^
-          Long_Name.base_name P ^ ", so the existing " ^ member_name a c_P ^ " is used."),
+          Long_Name.base_name P ^ ", so the existing " ^ member_name a c_P ^ " is used"),
       Pretty.str "Proved the concept fact",
       Pretty.block
        [Pretty.str "  ", Pretty.str (member_name a D ^ ":"), Pretty.brk 1,

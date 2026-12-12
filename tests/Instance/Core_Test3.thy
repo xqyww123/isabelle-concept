@@ -91,7 +91,7 @@ ML \<open>
            continued = \<^const_name>\<open>z.group\<close>} @{thm z.comm_group})))
       (cat_lines
         ["Defined no new constant: comm_group shares the type of group, " ^
-          "so the existing z.group is used.",
+          "so the existing z.group is used",
          "Proved the concept fact", "  z.comm_group: comm_group z.group"]);
 \<close>
 
@@ -325,6 +325,24 @@ ML \<open>
   val thy = \<^theory>;
   val _ =
     \<^assert> (const_type thy \<^const_name>\<open>s.tagged\<close> = \<^typ>\<open>'a group \<Rightarrow> 'a set \<Rightarrow> 'a tagged\<close>);
+\<close>
+
+text \<open>The views over a structure may be written as a composite name: marked.monoid G is
+  group.monoid (marked.group G).\<close>
+
+concept 'a mtag = "'a monoid" + mtg :: nat
+
+concept_instance s: "'a mtag"
+  where monoid = "s.monoid (marked.monoid G) H"  mtg = "0"
+  if G: "'a marked" and sub: "monoid (s.monoid (group.monoid (marked.group G)) H)"
+  for H
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>s.mtag\<close> = \<^typ>\<open>'a marked \<Rightarrow> 'a set \<Rightarrow> 'a mtag\<close>);
 \<close>
 
 text \<open>The type of a for variable comes from the member that is continued alone, which takes
@@ -646,7 +664,7 @@ ML \<open>
   val _ = check msg "no error";
   val _ = check (cat_lines printed) (cat_lines
       ["Defined no new constant: comm_monoid shares the type of monoid, so the existing " ^
-         "u.monoid is used.",
+         "u.monoid is used",
        "Proved the concept fact",
        "  u.comm_monoid: Core_Test3.comm_monoid u.monoid"]);
 
