@@ -498,6 +498,8 @@ proof -
       (calls := 0; ticks := 0;
        S.search (Config.put Concept_Search.goal_limit limit ctxt) NONE s ^ counts ());
     val carrier = "mon.carrier (grp.mon G)";
+    (*the same as the trace prints it to the user, in the notation of concepts*)
+    val carrier_in_trace = "carrier\<^bsub>G\<^esub>";
     val trivial = carrier ^ " \<subseteq> " ^ carrier;
     (*a goal on sub G A where the selector Simpset makes the carrier of A: sub_grp on the goal
       as it is written, its condition as the selector Simpset reads it; grp G is discharged at
@@ -569,7 +571,7 @@ proof -
         search 2 "grp (sub G (core G))"),
       (*the trace tells that the goal was also tried in its form*)
       ("the form of that goal",
-        "grp (sub G (core G)) ~> grp (sub G (" ^ carrier ^ "))",
+        "grp (sub G (core G)) ~> grp (sub G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "grp (sub G (core G))")),
       (*center_comm is used before nothing proves grp G'; the condition is simplified too.
         Five goals: the goal; cgrp (center G') and grp G' inside; and the two inside once more
@@ -829,7 +831,7 @@ proof -
           "(grp (uf G 1) by uf_grp), (grp (uf G 2) by uf_grp)])]; conditions []; calls 3",
         search 21 "cgrp (st G)"),
       ("the forms of its goals",
-        "grp (boxn G (s1core G)) ~> grp (boxn G (" ^ carrier ^ "))",
+        "grp (boxn G (s1core G)) ~> grp (boxn G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "cgrp (st G)")),
       (*This search has cgrp (ub G 0) under way, by ub_f, when the search inside for
         cgrp (uq G 0), started to give the premise of ua_0 its form, proves it.  The second
@@ -840,7 +842,7 @@ proof -
           "(grp (uf G 1) by uf_grp), (grp (uf G 2) by uf_grp)])]; conditions []; calls 1",
         search 13 "cgrp (ut G 0)"),
       ("the form of its goal",
-        "grp (boxd G (u1core G 0)) ~> grp (boxd G (" ^ carrier ^ "))",
+        "grp (boxd G (u1core G 0)) ~> grp (boxd G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "cgrp (ut G 0)")),
       (*the same where the goal under way stands above the one the search inside proves: ub_d
         has the premise grp (ud G), and ud_b has cgrp (ub G 1) again*)
@@ -898,7 +900,7 @@ proof -
           " |- grp (box G (mcore G G')); calls 3",
         proving 6 "grp (box G (mcore G G'))"),
       ("the form of that goal",
-        "grp (box G (mcore G G')) ~> grp (box G (" ^ carrier ^ "))",
+        "grp (box G (mcore G G')) ~> grp (box G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "grp (box G (mcore G G'))")),
       (*A fact proved where the simplifier has assumed a premise is taken only where that
         premise is assumed.  Under cgrp (center G') the search inside proves cgrp (lloc G G'):
@@ -957,7 +959,7 @@ proof -
         was given its form shows in the trace.  Only the outermost search traces: the goals of
         L are not shown*)
       ("the forms of its goals",
-        "grp (box G (vcore G 0)) ~> grp (box G (" ^ carrier ^ "))",
+        "grp (box G (vcore G 0)) ~> grp (box G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "cgrp (vt G 0)")),
       ("its theorem",
         "cgrp (vt G 0) by vt_h [(grp (box G (vcore G 0)) by box_grp" ^
@@ -1017,7 +1019,7 @@ proof -
           "by box_grp)]; conditions []; calls 1",
         search 5 "cgrp (lt2 G)"),
       ("the form of its premise",
-        "grp (box G (x2core G)) ~> grp (box G (" ^ carrier ^ "))",
+        "grp (box G (x2core G)) ~> grp (box G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "cgrp (lt2 G)")),
       (*kz_a; cgrp (ka G) by ka_b and ka_q; cgrp (kb G) by kb_p.  For the premise of kb_p the
         search inside wants cgrp (kx G), whose two rules meet cgrp (ka G) and cgrp (kb G), both
@@ -1141,8 +1143,8 @@ ML \<open>
       proving \<^context> 11 "grp (box (box (G0 :: 'a grp) (ycore G0 ?y)) (ycore G0 ?y))"),
     ("the forms of that goal and of the premise of box_grp",
       "grp (box (box G0 (ycore G0 ?y)) (ycore G0 ?y)) ~> " ^
-        "grp (box (box G0 (mon.carrier (grp.mon G0))) (mon.carrier (grp.mon G0))); " ^
-        "grp (box G0 (ycore G0 ?y)) ~> grp (box G0 (mon.carrier (grp.mon G0)))",
+        "grp (box (box G0 carrier\<^bsub>G0\<^esub>) carrier\<^bsub>G0\<^esub>); " ^
+        "grp (box G0 (ycore G0 ?y)) ~> grp (box G0 carrier\<^bsub>G0\<^esub>)",
       S.forms \<^context> (fn ctxt' =>
         S.search ctxt' NONE "grp (box (box (G0 :: 'a grp) (ycore G0 ?y)) (ycore G0 ?y))")),
     (*foo_grp leaves a variable in two premises.  This search proves cgrp (yc G0 ?y) with the

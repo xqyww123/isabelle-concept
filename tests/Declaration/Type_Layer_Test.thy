@@ -105,15 +105,22 @@ ML \<open>
       dest_Const_name (Term.head_of (Syntax.read_term ctxt "concept (G :: 'a group)")));
 \<close>
 
-text \<open>a field of a monoid does not apply to a group; a type that is no concept's has no
-  predicate\<close>
+text \<open>a field of a monoid does not apply to a group: the term does not certify; written in a
+  text, it reads with the view of the major parent put in between.  A type that is no concept's
+  has no predicate\<close>
 
 ML \<open>
   fun read_error s =
     (case Exn.result (Syntax.read_term \<^context>) s of
       Exn.Res _ => error "Accepted"
     | Exn.Exn exn => Runtime.exn_message exn);
-  val _ = \<^assert> (String.isSubstring "Clash of types" (read_error "monoid.mult (G :: 'a group)"));
+  val _ =
+    \<^assert> (not (can (Thm.cterm_of \<^context>)
+      (Const (\<^const_name>\<open>monoid.mult\<close>, \<^typ>\<open>'a monoid \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>) $
+        Free ("G", \<^typ>\<open>'a group\<close>))));
+  val _ =
+    \<^assert> (Syntax.read_term \<^context> "monoid.mult (G :: 'a group)" aconv
+      Syntax.read_term \<^context> "monoid.mult (group.monoid (G :: 'a group))");
   (*the message prints the type with markup: compared by its fixed part*)
   val _ = \<^assert> (String.isSubstring "No type arity " (read_error "concept (0::nat)"));
 \<close>

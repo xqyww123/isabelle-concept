@@ -634,17 +634,18 @@ proof -
     val ctxt = \<^context>;
     (*CHANGED in every closed case: the sentence names the solver of the closing, here
       rewriting and lookup, and shows the subgoal, the condition under the premises of the
-      simplifier; the sentences of a lookup and of a simplification and a lookup are gone*)
+      simplifier; the sentences of a lookup and of a simplification and a lookup are gone.  The
+      trace prints the condition as the user sees it, in the notation of concepts*)
     val _ = S.expect
      [("a premise",
         "a condition was closed by rewriting and lookup:\n  condition: cyclic H \<Longrightarrow> cyclic H",
         C.trace C.full (C.assuming ctxt ["cyclic H"]) "cgrp (dir G H)"),
       ("the simplifier",
-        "a condition was closed by rewriting and lookup:\n  condition: {} \<subseteq> mon.carrier (grp.mon G)",
+        "a condition was closed by rewriting and lookup:\n  condition: {} \<subseteq> carrier\<^bsub>G\<^esub>",
         C.trace C.full ctxt "grp (sub G {})"),
       ("the simplifier and a premise",
         "a condition was closed by rewriting and lookup:\n" ^
-          "  condition: a \<in> mon.carrier (grp.mon G) \<Longrightarrow> {a} \<subseteq> mon.carrier (grp.mon G)",
+          "  condition: a \<in> carrier\<^bsub>G\<^esub> \<Longrightarrow> {a} \<subseteq> carrier\<^bsub>G\<^esub>",
         C.trace C.full (C.assuming ctxt ["a \<in> mon.carrier (grp.mon G)"]) "grp (sub G {a})"),
       ("the bound",
         "the simplification of a condition stopped: it reached its bound of 400 simplifier " ^
@@ -659,7 +660,7 @@ proof -
         REVIEW: as for the search on this goal above*)
       ("a condition closed as it is given to the user",
         "a condition was closed by rewriting and lookup:\n" ^
-          "  condition: a \<in> H \<Longrightarrow> a \<in> mon.carrier (grp.mon (pam.grp G H))",
+          "  condition: a \<in> H \<Longrightarrow> a \<in> carrier\<^bsub>grp (pam.grp G H)\<^esub>",
         C.trace C.full (C.assuming ctxt ["a \<in> H"]) "cgrp (tw (pam.grp G H) H a)"),
       (*tock_grp closes cyclic H at its step, but tock_free solves the goal*)
       ("a closing outside the result is not traced", "",
@@ -678,7 +679,7 @@ proof -
       (*the search inside closes distinct [1 .. 8]: that is no condition of the result*)
       ("the conditions of the result only, not those of a search inside",
         "a condition was closed by rewriting and lookup:\n" ^
-          "  condition: mon.carrier (grp.mon G) \<subseteq> mon.carrier (grp.mon G)",
+          "  condition: carrier\<^bsub>G\<^esub> \<subseteq> carrier\<^bsub>G\<^esub>",
         C.trace C.full ctxt "grp (sub G (ncore G))")];
   \<close>
 
@@ -829,7 +830,7 @@ proof -
         C.trace C.lookup ctxt "cgrp (dir G H)"),
       ("the trace: the simplifier and a fact",
         "a condition was closed by rewriting and lookup:\n" ^
-          "  condition: {a} \<subseteq> mon.carrier (grp.mon G)",
+          "  condition: {a} \<subseteq> carrier\<^bsub>G\<^esub>",
         C.trace C.full ctxt "grp (sub G {a})")];
   \<close>
   show ?thesis ..

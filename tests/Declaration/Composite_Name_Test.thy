@@ -44,10 +44,10 @@ ML \<open>
   val _ = \<^assert> (composite (full "ct5" ^ ".ct1") andalso composite (full "ct5" ^ ".ct3"));
   val _ = \<^assert> (not (composite (full "ct5" ^ ".ct4") orelse composite (full "ct5" ^ ".c5")));
 
-  (*printing never folds it*)
+  (*printing never folds it into the composite name; it hides the view ct4.ct3*)
   val _ =
     check (Protocol_Message.clean_output (Syntax.string_of_term ctxt (read "ct5.ct1 (S :: 'a ct5)")))
-      "ct2.ct1 (ct4.ct3 (ct5.ct4 S))";
+      "ct2.ct1 (ct5.ct4 S)";
 
   (*a theorem has the chain of views*)
   val c = Const (full "ct5" ^ ".ct1", \<^typ>\<open>'a ct5 \<Rightarrow> 'a ct1\<close>) $ Free ("S", \<^typ>\<open>'a ct5\<close>);

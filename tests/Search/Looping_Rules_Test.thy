@@ -228,7 +228,7 @@ proof -
     val _ = Looping.expect "no rule on the way" [] (named []);
 
     (*a rule that the system made where a concept was declared is shown with the position of
-      that declaration*)
+      that declaration, as the user sees it: the view of the major parent hidden*)
     val view_rule =
       Concept_Reasoner.entries_for ctxt (S.goal ctxt "mon (grp.mon G)")
       |> find_first (not o #user) |> the;
@@ -236,7 +236,7 @@ proof -
       Looping.expect "a view rule of a declaration twice"
         ["",
         "The following rule may loop:",
-        "  \"grp ?\<S> \<Longrightarrow> mon (grp.mon ?\<S>)\"<here>"]
+        "  \"grp ?\<S> \<Longrightarrow> mon ?\<S>\"<here>"]
         [clean (Concept_Search.may_loop ctxt [view_rule, view_rule])];
   \<close>
   show ?thesis ..

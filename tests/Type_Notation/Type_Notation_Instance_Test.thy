@@ -263,7 +263,7 @@ ML \<open>
     (cat_lines
      ["Ambiguous type name \"tr\"",
       "Candidates:",
-      "  monoid.tr    (from \"monoid group.gm \<S>\")",
+      "  monoid.tr    (from \"monoid gm\")",
       "  group.tr     (from \"group \<S>\")",
       "Please write one of the above candidate types",
       "Failed to parse type"]);
@@ -279,9 +279,19 @@ ML \<open>
       "Please write \"Nat.nat\" instead"]);
 \<close>
 
+text \<open>a datatype named tr there is refused: its generated case_tr is a name of monoid, which
+  the instance context may not bind to another term\<close>
+
+ML \<open>
+  val _ = check (run_in \<^theory> "context group.gm begin datatype tr = G3 end")
+    (cat_lines
+     ["The name \"case_tr\" is already bound to \"monoid.case_tr\" in concept \"monoid\"",
+      "The instance context \"group.gm\" cannot bind it to another term",
+      "Please use a different name"]);
+\<close>
+
 text \<open>a type declared there with that name: neither structure provides the name from there
-  to the end of the block; its recursive occurrence is the new type.  Not tr: the generated
-  case_tr is a name of monoid, which concept D refuses to bind again there\<close>
+  to the end of the block; its recursive occurrence is the new type (not tr, refused above)\<close>
 
 context group.gm begin
 datatype q = G1 | G2 q
@@ -310,7 +320,7 @@ ML \<open>
     (cat_lines
      ["Ambiguous type name \"tr\"",
       "Candidates:",
-      "  monoid.tr    (from \"monoid comm_group.cgm \<S>\")",
+      "  monoid.tr    (from \"monoid cgm\")",
       "  group.tr     (from \"comm_group \<S>\")",
       "Please write one of the above candidate types",
       "Failed to parse type"]);

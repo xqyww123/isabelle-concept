@@ -48,9 +48,10 @@ ML \<open>
   fun distance c d = Option.map #distance (Concept_Package.entailment thy c d);
 
   (*without a major parent the first conjunct is the predicate concept; a major parent is on
-    its view, or on the structure itself for a concept without a type of its own*)
+    its view, or on the structure itself for a concept without a type of its own.  The first as
+    the user sees it: a field on the structure in the notation of concepts*)
   val _ = check (printed (#def (Concept_Package.the_concept thy \<^const_name>\<open>order\<close>)))
-    "order ?\<S> \<equiv> concept ?\<S> \<and> (\<forall>x. x \<in> order.carrier ?\<S> \<longrightarrow> order.le ?\<S> x x)";
+    "order ?\<S> \<equiv> concept ?\<S> \<and> (\<forall>x. x \<in> carrier\<^bsub>?\<S>\<^esub> \<longrightarrow> le\<^bsub>?\<S>\<^esub> x x)";
   val _ = check (show (#def (Concept_Package.the_concept thy \<^const_name>\<open>comm_group\<close>)))
     ("comm_group ?\<S> \<equiv> Command_Test.group ?\<S> \<and> (\<forall>x y. x \<in> monoid.carrier (group.monoid ?\<S>) \<longrightarrow> " ^
       "y \<in> monoid.carrier (group.monoid ?\<S>) \<longrightarrow> " ^
@@ -833,7 +834,7 @@ ML \<open>
 
 text \<open>constants that a block defines or abbreviates: the hook Defined hears of each that is not
   concealed, in order, with its mixfix and the constant on its parameters; after the command its
-  short name is a free variable\<close>
+  short name reads, in a block of the concept, as the constant on its parameters\<close>
 ML \<open>
   val defined = Unsynchronized.ref ([]: (string * bool * term) list);
   val _ =
@@ -858,12 +859,10 @@ lemma pw_one:
   "pointed.pw \<S> x (Suc 0) = monoid.mult (pointed.monoid \<S>) x (monoid.one (pointed.monoid \<S>))"
   using pointed_axiom by (simp add: pw.simps)
 local_setup \<open>fn lthy =>
-  let
-    fun free s =
-      (case Syntax.read_term lthy s of Free (x, _) => not (Variable.is_fixed lthy x) | _ => false);
-  in
-    \<^assert> (free "dbl" andalso free "sq");
-    \<^assert> (case Syntax.read_term lthy "pointed.dbl \<S>" of Const _ $ Free _ => true | _ => false);
+  let val read = Syntax.read_term lthy in
+    \<^assert> (read "dbl" aconv read "pointed.dbl \<S>");
+    \<^assert> (read "sq" aconv read "pointed.sq \<S>");
+    \<^assert> (case read "pointed.dbl \<S>" of Const _ $ Free _ => true | _ => false);
     lthy
   end\<close>
 end

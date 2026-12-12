@@ -82,6 +82,8 @@ proof -
       end;
     val marked = C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i"];
     val shown = "mon.carrier (grp.mon G)";
+    (*the same as the trace prints it to the user, in the notation of concepts*)
+    val shown_in_trace = "carrier\<^bsub>G\<^esub>";
     val joined = "[\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G]";
     val _ = S.expect
      [(*at the end: the run under the premise as written, then the one under its form*)
@@ -129,8 +131,8 @@ proof -
         premise as written*)
       ("the trace of a condition closed under the premise in its form",
         "a condition was closed by concept_fact lookup:\n  condition: " ^
-          "(\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G) \<Longrightarrow> " ^
-          "(\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
+          "(\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G) " ^
+          "\<Longrightarrow> (\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace C.lookup
           (C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G"])
           "cgrp (wjw2 G)"),
@@ -139,15 +141,16 @@ proof -
       ("the trace where both runs reach a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
           "step\n  simplifying: (\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True) \<Longrightarrow> " ^
-          "(\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
+          "(\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace (Concept_Search.simplifier (SOME 1))
           (C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True"]) "cgrp (wjw2 G)"),
       (*only the second run reaches the bound: the form of the premise has an equation of a
         term with itself, which the simplifier takes a step on*)
       ("the trace where only the second run reaches a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
-          "step\n  simplifying: (\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> wgmark i \<and> " ^ shown ^ " = " ^
-          shown ^ ") \<Longrightarrow> (\<And>i. i \<in> " ^ shown ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
+          "step\n  simplifying: (\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> wgmark i \<and> " ^
+          shown_in_trace ^ " = " ^ shown_in_trace ^ ") \<Longrightarrow> (\<And>i. i \<in> " ^ shown_in_trace ^
+          " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace (Concept_Search.simplifier (SOME 1))
           (C.assuming ctxt
             ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> okcore G = mon.carrier (grp.mon G)"])

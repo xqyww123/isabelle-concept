@@ -6,6 +6,7 @@ theory Concept
     and "print_instances_of_concept" "print_instances_of_family" :: diag
     and "import_concept" :: thy_decl
     and "use_concept" :: prf_goal % "proof"
+  abbrevs "=_{}" = "\<^sub>\<emptyset>"
 begin
 
 text \<open>The predicate of all concept types: it reads the hidden field of a structure.  Every type
@@ -28,6 +29,68 @@ ML_file \<open>concept_instance.ML\<close>
 ML_file \<open>concept_import.ML\<close>
 ML_file \<open>concept_type_notation_table.ML\<close>
 ML_file \<open>concept_type_notation.ML\<close>
+
+text \<open>The structure that a symbol is written with: \<open>x \<otimes>\<^bsub>R\<^esub> y\<close>.  It is a nonterminal of its own,
+  beside Isabelle's \<open>index\<close>.\<close>
+
+nonterminal concept_index
+
+syntax
+  "_concept_noindex" :: concept_index  (\<open>\<close>)
+  "_concept_index" :: "logic \<Rightarrow> concept_index"  (\<open>(\<open>unbreakable notation=\<open>index\<close>\<close>\<^bsub>_\<^esub>)\<close>)
+  "_concept_original" :: concept_index  (\<open>(\<open>unbreakable notation=\<open>index\<close>\<close>\<^sub>\<emptyset>)\<close>)
+
+text \<open>The structure that a name is written with: \<open>carrier\<^bsub>K\<^esub>\<close>.\<close>
+
+open_bundle concept_name_subscript_syntax
+begin
+
+syntax
+  "_concept_name_index" :: "id_position \<Rightarrow> logic \<Rightarrow> logic"
+    (\<open>(\<open>unbreakable notation=\<open>index\<close>\<close>_\<^bsub>_\<^esub>)\<close> [1000, 0] 1000)
+
+text \<open>\<open>inv\<^sub>\<emptyset>\<close> is \<open>CONST inv\<close>: two more productions of Pure's syntax constant behind \<open>CONST\<close>.\<close>
+
+syntax
+  "_context_const" :: "id_position \<Rightarrow> logic"
+    (\<open>(\<open>unbreakable notation=\<open>index\<close>\<close>_\<^sub>\<emptyset>)\<close> [1000] 1000)
+  "_context_const" :: "id_position \<Rightarrow> aprop"
+    (\<open>(\<open>unbreakable notation=\<open>index\<close>\<close>_\<^sub>\<emptyset>)\<close> [1000] 1000)
+
+end
+
+text \<open>Marks of implicit structures written in a term (marks plan 3.4, 7.1): \<open>C K \<lbrakk>structure\<rbrakk>\<close>, and the
+  annotation \<open>t \<lbrakk>structure: C K\<rbrakk>\<close>, which binds as a type constraint \<open>t :: T\<close> does.\<close>
+
+notation Pure.implicit_structure (\<open>_ \<lbrakk>structure\<rbrakk>\<close> [999] 999)
+
+setup \<open>
+  Sign.syntax_global true Syntax.mode_default
+   [(Lexicon.mark_const Proof_Context.implicit_structure_annotationN,
+      Simple_Syntax.read_typ "logic \<Rightarrow> logic \<Rightarrow> logic",
+      Mixfix (Input.string "_ \<lbrakk>structure: _\<rbrakk>", [4, 0], 3, Position.no_range)),
+    (Lexicon.mark_const Proof_Context.implicit_structure_annotationN,
+      Simple_Syntax.read_typ "prop' \<Rightarrow> logic \<Rightarrow> prop'",
+      Mixfix (Input.string "_ \<lbrakk>structure: _\<rbrakk>", [4, 0], 3, Position.no_range))]
+\<close>
+
+text \<open>The printing marker of a hidden view: prints its second argument.\<close>
+
+consts hidden_view :: "('a \<Rightarrow> 'b) \<Rightarrow> 'a \<Rightarrow> 'b"
+
+text \<open>The marker of the \<open>\<emptyset>\<close> index in a trigger: \<open>x \<otimes>\<^sub>\<emptyset> y\<close>.  Zone D's reading always replaces
+  the trigger, so it never stays in a checked term.\<close>
+
+consts concept_original :: 'a
+
+print_translation \<open>
+  [(\<^const_syntax>\<open>hidden_view\<close>, fn _ => fn ts => (case ts of [_, t] => t | _ => raise Match))]
+\<close>
+
+ML_file \<open>view_step.ML\<close>
+ML_file \<open>concept_notation.ML\<close>
+
+setup \<open>Concept_Notation.setup\<close>
 
 text \<open>An implication and a bounded quantification at the head of a conclusion are opened by
   extraction rules: what they add as a premise stays on what is taken out.\<close>

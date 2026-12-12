@@ -209,7 +209,7 @@ val _ = Test.check "another fact meets its premise as written; the result rewrit
   (Test.fact \<^context> "other_first" "3 + 0 = 3");
 val _ = Test.check "a fact in the rewritten form does not fit the premise as written"
   (Test.error_of \<^theory> "lemmas x = monoid.r_one'[xOF gz h3']" =
-    "\"3 \<in> UNIV\" (line 1) cannot fill premise 2, which is \"?x \<in> monoid.carrier ?\<S>\"");
+    "\"3 \<in> UNIV\" (line 1) cannot fill premise 2, which is \"?x \<in> carrier\<^bsub>?\<S>\<^esub>\"");
 val _ = Test.check "two concept premises: the first by the copy, the second filled"
   (Test.fact \<^context> "two_both" "P2 (group.monoid zg) zint");
 val _ = Test.check "two concept premises, the first skipped"

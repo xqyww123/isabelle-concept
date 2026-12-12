@@ -388,7 +388,7 @@ ML \<open>
   val shown = Protocol_Message.clean_output (Pretty.string_of (Pretty.chunks (Local_Theory.pretty \<^context>)));
   val _ = \<^assert> (String.isSubstring "instance group.sub" shown);
   val _ = \<^assert> (String.isSubstring "fixes \<S> :: \"'a group\"\n  and H :: \"'a set\"" shown);
-  val _ = \<^assert> (String.isSubstring "assumes \"concept (group.sub" shown);
+  val _ = \<^assert> (String.isSubstring "assumes \"concept (sub\<^bsub>\<S>\<^esub> H)" shown);
   val _ = \<^assert> (not (String.isSubstring "sub_axiom" shown));
 \<close>
 end

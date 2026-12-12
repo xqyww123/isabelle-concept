@@ -32,7 +32,7 @@ The assignment of the component "ord.carrier" uses "ord" itself, which is a circ
 an undefined name:
 The assignment of the component "ord.carrier" uses undefined constant "foo"
 others, the type of a leaf:
-The component "carrier" of "int.e14" expects type "nat set", but the assigned value "monoid.carrier (group.monoid int.group)" has type "int set"
+The component "carrier" of "int.e14" expects type "nat set", but the assigned value "monoid.carrier int.group" has type "int set"
 named clause, an undefined name:
 h: "foo" uses undefined constant "foo"
 named clause, an undetermined type:

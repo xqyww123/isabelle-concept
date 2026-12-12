@@ -28,7 +28,9 @@ proof -
         "found: " ^ written ^ " by grp.mon [(grp (pam.grp (pam.grp G K1) K2) by pam_grp " ^
           "[(grp (pam.grp G K1) by pam_grp)])]; conditions []",
         S.search ctxt (SOME 0) written),
-      ("its form", written ^ " ~> " ^ form, forms written),
+      (*the trace prints the two as the user sees them, the views of major parents hidden*)
+      ("its form", "mon (pam.grp (pam.grp G K1) K2) ~> mon (pam.mon (pam.mon G K1) K2)",
+        forms written),
       ("the form alone is not proved", "no plan", S.search ctxt NONE form)];
   \<close>
   show ?thesis ..
@@ -233,9 +235,10 @@ proof -
           "by form [(kc a by k)]), cond wish a]; conditions [wish a]",
         S.counted ctxt "kc (top a b)"),
       (*the second way of writing the goal is tried through its form only, which the count of
-        goals above pins; the trace does not tell of it (the owner, 2026-12-05)*)
+        goals above pins; the trace does not tell of it (the owner, 2026-12-05).  The trace
+        prints the view l on its structure in the notation of concepts*)
       ("the trace tells of the first way of writing the goal alone",
-        "kc (two.l (pk.two a b)) ~> kc a",
+        "kc l\<^bsub>pk.two a b\<^esub> ~> kc a",
         forms "kc (top a b)"),
       ("the goal of the rule alone",
         "8 goals, found: kc (two.l (pk.two a b)) by form [(kc a by k)]; conditions []",
@@ -458,7 +461,7 @@ proof -
             (Concept_Search.has_applicable_rule ctxt [S.goal ctxt "grp G"]
               (S.goal ctxt "cgrp (lav G)"))),
       ("a goal whose form the call has proved is not told where that form is under way around",
-        "grp (box G (ac G)) ~> grp (box G (mon.carrier (grp.mon G))); " ^
+        "grp (box G (ac G)) ~> grp (box G carrier\<^bsub>G\<^esub>); " ^
           "cgrp (law G) ~> cgrp (la G)",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "cgrp (tt G)"))];
   \<close>
@@ -682,7 +685,7 @@ proof -
         S.result ctxt
           (Concept_Search.search {max_distance = NONE, closing = Concept_Search.lookup_only} ctxt
             (S.goal ctxt "kc (uu a)"))),
-      ("the form of that premise has no parameter", "kc (two.l (pk.two a x)) ~> kc a",
+      ("the form of that premise has no parameter", "kc l\<^bsub>pk.two a x\<^esub> ~> kc a",
         S.forms ctxt (fn ctxt' =>
           S.result ctxt'
             (Concept_Search.search {max_distance = NONE, closing = Concept_Search.lookup_only}

@@ -649,15 +649,16 @@ proof -
         "1 goals, found: mon (pam.mon (grp.mon G) H) by " ^
           "{grp ?G \<Longrightarrow> mon (pam.mon (grp.mon ?G) ?H)}; conditions []",
         S.counted ctxt "mon (pam.mon (grp.mon G) H)")];
-    (*with concept_fact_trace a search says which goals it has also tried in their forms*)
+    (*with concept_fact_trace a search says which goals it has also tried in their forms; the
+      trace prints them as the user sees them, the views of major parents hidden*)
     fun forms s = S.forms ctxt (fn ctxt' => S.search ctxt' NONE s);
     val _ = S.expect
      [("the trace: a goal and its form",
-        "mon (grp.mon (pam.grp G H)) ~> mon (pam.mon (grp.mon G) H)",
+        "mon (pam.grp G H) ~> mon (pam.mon G H)",
         forms "mon (grp.mon (pam.grp G H))"),
       ("the trace: a goal that is its form", "", forms "mon (pam.mon (grp.mon G) H)"),
       ("the trace: a form with conditions",
-        "mon (grp.mon (gam.grp G H)) ~> mon (gam.mon (grp.mon G) H)",
+        "mon (gam.grp G H) ~> mon (gam.mon G H)",
         forms "mon (grp.mon (gam.grp G H))")];
   \<close>
 

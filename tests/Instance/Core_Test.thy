@@ -153,7 +153,7 @@ ML \<open>
         \<^prop>\<open>group.inv zg x = - x\<close> []
       |> exists (fn (((name, _), _), origin) =>
         origin = Sledgehammer_MePo.From_Trigger andalso
-        name = "[[concept_selector \"group.inv zg\"]]"));
+        name = "[[concept_selector \"inv\<^bsub>zg\<^esub>\"]]"));
 \<close>
 
 lemma "group.inv zg x = - x" by (metis [[concept_selector "group.inv zg"]])

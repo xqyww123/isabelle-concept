@@ -643,7 +643,7 @@ ML \<open>
     without what the paths say of the types, and the type layer reports the leaf*)
   val _ = check (error_of "e: group where inv = \"uminus :: int \<Rightarrow> int\"  others = natle")
     ("The component \"carrier\"⌂ of \"e\" expects type \"int set\", but the assigned value " ^
-      "\"two_orders.carrier natle\" has type \"nat set\"");
+      "\"carrier\<^bsub>natle\<^esub>\" has type \"nat set\"");
 
   (*a member by = t, where t is of another type than the member that is continued and gives
     no field that this member does not: t is as if it were not written*)
