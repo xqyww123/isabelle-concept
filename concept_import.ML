@@ -381,12 +381,21 @@ fun first_premise ctxt th = take 1 (own_prems (Proof_Context.theory_of ctxt) th)
 
 fun conclusion (_: Proof.context) th = [Thm.concl_of th];
 
-(*the rewrite rules that the simplifier makes of a theorem, as (premises, (lhs, rhs))*)
+(*the rewrite rules that the simplifier makes of a theorem: an equation, or a statement of a
+  registered relation, read as the simplifier reads it (Simplifier.mksimps leaves out the
+  latter).  bound: what a match binds, the left side, and of a relation its instance*)
 fun rewrite_rules ctxt th =
-  Simplifier.mksimps ctxt th
-  |> map (fn eq => (Thm.prems_of eq, Logic.dest_equals (Thm.concl_of eq)));
+  #1 (Raw_Simplifier.mksimps_context th ctxt) |> map (fn rule =>
+    let
+      val (lhs, rhs, bound) =
+        (case Thm.concl_of rule of
+          \<^Const_>\<open>Pure.eq _ for lhs rhs\<close> => (lhs, rhs, [lhs])
+        | concl =>
+            let val (U, (lhs, rhs)) = the (Cong_Entailment.read_statement ctxt concl)
+            in (lhs, rhs, [U, lhs]) end);
+    in {prems = Thm.prems_of rule, lhs = lhs, rhs = rhs, bound = bound} end);
 
-fun left_sides ctxt th = map (#1 o #2) (rewrite_rules ctxt th);
+fun left_sides ctxt th = map #lhs (rewrite_rules ctxt th);
 
 fun is_trivial th =
   (case Thm.concl_of th of \<^Const_>\<open>Trueprop for \<^Const_>\<open>True\<close>\<close> => true | _ => false);
@@ -411,16 +420,13 @@ fun marked_parts part ctxt general =
       | unmark t = t;
   in (map (Term.map_aterms unmark) (part ctxt marked), C) end;
 
-(*A copy is needed where some part of it, as part gives them, is an instance of no part of the
-  general form, or only of parts that put the structure term ?S of the rule on terms w where
-  C w does not hold: there the rule as it is does not apply (5.3, "the criterion").  The
-  fact that fills the rule holds there, so a part on its structure term counts.  The plain
-  comparison comes first: it decides most judgements without the marked form, and it keeps
-  every copy that it alone declares.  A copy that has become trivial is never needed*)
-fun needed_by_part part ctxt ({general, copy, fixed, holds, ...}: judged) =
+(*Whether some part of the copy, as part gives them, is an instance of parts of the general form
+  only where they put the structure term ?S of the rule on terms w where C w does not hold:
+  there the rule as it is does not apply (5.3, "the criterion").  The fact that fills the rule
+  holds there, so a part on its structure term counts*)
+fun on_other_structure part ctxt ({general, fixed, holds, ...}: judged) =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun unmatched generals t = not (exists (fn g => Pattern.matches thy (g, t)) generals);
     (*of a part of the copy that the general form matches only where it puts ?S on a term,
       these terms*)
     fun elsewhere generals t =
@@ -431,22 +437,33 @@ fun needed_by_part part ctxt ({general, copy, fixed, holds, ...}: judged) =
             |> Option.map (fn (_, tenv) =>
                 Option.map #2 (Vartab.lookup tenv (structure_marker, 0))));
       in if exists is_none ons then NONE else SOME (map the ons) end;
+    val (generals, C) = marked_parts part ctxt general;
+  in
+    part ctxt (fixed ()) |> map_filter (elsewhere generals)
+    |> exists (forall (fn w => not (holds (HOLogic.mk_Trueprop (Concept_Type.holds C w)))))
+  end;
+
+(*A copy is needed where some part of it is an instance of no part of the general form, or
+  on_other_structure.  The plain comparison comes first: it decides most judgements without the
+  marked form, and it keeps every copy that it alone declares.  A copy that has become trivial
+  is never needed*)
+fun needed_by_part part ctxt (arg as {general, copy, ...}: judged) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun unmatched generals t = not (exists (fn g => Pattern.matches thy (g, t)) generals);
   in
     not (is_trivial copy) andalso
     (exists (unmatched (part ctxt general)) (part ctxt copy) orelse
-      let val (generals, C) = marked_parts part ctxt general in
-        part ctxt (fixed ()) |> map_filter (elsewhere generals)
-        |> exists (forall (fn w => not (holds (HOLogic.mk_Trueprop (Concept_Type.holds C w)))))
-      end)
+      on_other_structure part ctxt arg)
   end;
 
 (*not declared though changed: a rewrite rule with the same sides, or with a variable in its
-  premises that its left side has not*)
+  premises that a match does not bind*)
 fun sound_rewrite_rules ctxt copy =
-  rewrite_rules ctxt copy |> forall (fn (prems, (lhs, rhs)) =>
+  rewrite_rules ctxt copy |> forall (fn {prems, lhs, rhs, bound} =>
     not (lhs aconv rhs) andalso
-    subset (op =) (fold Term.add_vars prems [], Term.add_vars lhs []) andalso
-    subset (op =) (fold Term.add_tvars prems [], Term.add_tvars lhs []));
+    subset (op =) (fold Term.add_vars prems [], fold Term.add_vars bound []) andalso
+    subset (op =) (fold Term.add_tvars prems [], fold Term.add_tvars bound []));
 
 (*not declared though changed: a rule that hands the goal back*)
 fun no_premise_is_conclusion copy =
@@ -477,12 +494,30 @@ val dest_handler =
     needed_by_part first_premise ctxt arg andalso Thm.nprems_of (#copy arg) > 0 andalso
     no_premise_is_conclusion (#copy arg));
 
-(*"rule del" only; the cong rules of this base are plain ones, which are not imported: the
-  handler of cong is put in at the change of the base to extended cong*)
+(*"rule del" only*)
 val none_handler : handler =
   {needed = K (K false), declare = apply_attribute, gathered = false, plain = false};
+
+(*the left side of an extended cong rule; none for another theorem*)
+fun cong_left ctxt th =
+  (case Simplifier.read_cong ctxt NONE th of
+    Simplifier.Extended {lhs, ...} => [lhs]
+  | _ => []);
+
+(*An extended cong rule is imported where its copy is one too, and the general rule does not do
+  at the left side of the copy what the copy does, or does it only on a structure where its
+  concept does not hold.  So a plain cong rule never is, nor a theorem that registers a
+  relation*)
 val cong_handler : handler =
-  {needed = K (K false), declare = K I, gathered = false, plain = false};
+  {needed = fn ctxt => fn arg =>
+    not (is_deletion (#source arg)) andalso not (null (cong_left ctxt (#copy arg))) andalso
+    (not (Simplifier.covers_extended_cong ctxt (#general arg) (#copy arg)) orelse
+      on_other_structure cong_left ctxt arg),
+   declare =
+    fold (fn {copy, source, ...} => fn context =>
+      if is_deletion source then Simplifier.del_extended_cong copy context
+      else the_default context (Simplifier.add_extended_cong copy context)),
+   gathered = false, plain = false};
 
 (*the rules of an import go into the theory by the one writing of the reasoner, at the
   position of the command, in both forms; in a proof the attribute puts them*)
@@ -691,9 +726,81 @@ fun groups thy ({concept = D, term = t, fact, ...}: prepared) =
   group_terms thy (D, t) |> map (fn (A, u, steps) =>
     (A, u, Lazy.lazy (fn () => Concept_Package.by_steps thy steps fact)));
 
+(*A filled rule that is an extended cong rule, with a premise a = ?X by which an argument a
+  that the place has filled may change (the structure of the rule, its subscript): ?X becomes
+  a with the variables of the place in it renamed, and the premise becomes an equation of each
+  of them with its new name.  The rewriting then takes both sides of the conclusion alike, and
+  the new names keep the subscript from being frozen (5.3, the subscript premise).  The rule,
+  with the equations as (variable of the place, new variable), made when forced; none where
+  there is no such premise*)
+fun subscript_premises ctxt thaw th =
+  let
+    (*a = ?x, a without a variable of the rule*)
+    fun equation (\<^Const_>\<open>Trueprop for \<^Const_>\<open>HOL.eq _ for a \<open>Var x\<close>\<close>\<close>) =
+          if Term.exists_subterm is_Var a then NONE else SOME (a, x)
+      | equation _ = NONE;
+    (*premise k: a = ?x made a = a'' from equations of the variables of a*)
+    fun renamed (k, (a, x)) (th, eqs) =
+      let
+        val frees = Term.add_frees a [];
+        val idx = Thm.maxidx_of th + 1;
+        (*the names that the place gives the variables, primed; free while the equation is
+          proved*)
+        val names =
+          Name.variant_list (Term.add_free_names (Thm.prop_of th) [])
+            (map (fn v => Term.term_name (thaw (Free v)) ^ "'") frees);
+        val pairs = frees ~~ map2 (fn n => fn (_, T) => ((n, idx), T)) names frees;
+        val a'' = Term.subst_free (map (fn (v, y) => (Free v, Var y)) pairs) a;
+        val hyps =
+          map2 (fn v => fn n => HOLogic.mk_Trueprop (HOLogic.mk_eq (Free v, Free (n, #2 v))))
+            frees names
+          |> map (Thm.cterm_of ctxt);
+        val eq =
+          fold (fn h => fn th' => Thm.combination th' (Thm.assume h RS @{thm eq_reflection}))
+            hyps (Thm.reflexive (Thm.cterm_of ctxt (fold_rev (Term.lambda o Free) frees a)))
+          |> Conv.fconv_rule (Thm.beta_conversion true)
+          |> (fn th' => th' RS @{thm meta_eq_to_obj_eq})
+          |> fold_rev Thm.implies_intr hyps
+          |> Thm.adjust_maxidx_thm ~1
+          |> Thm.generalize (Names.empty, Names.make_set names) idx;
+        (*instantiated first, so that the resolution keeps the new variables at idx*)
+        val th' = Thm.instantiate (TVars.empty, Vars.make [(x, Thm.cterm_of ctxt a'')]) th;
+      in (eq RSN (k + 1, th'), pairs @ eqs) end;
+  in
+    (case
+      map_index I (Thm.prems_of th)
+      |> map_filter (fn (k, t) => Option.map (pair k) (equation t)) of
+      [] => NONE
+    | candidates =>
+        (case Simplifier.read_cong ctxt NONE th of
+          Simplifier.Extended {premises, ...} =>
+            (case filter (fn (k, _) => exists (fn {index, ...} => index = k) premises) candidates of
+              [] => NONE
+            (*from the last, so that the numbers of the premises before stay*)
+            | subscripts => SOME (Lazy.lazy (fn () => fold_rev renamed subscripts (th, []))))
+        | _ => NONE))
+  end;
+
+(*after the rewriting, an equation of subscript_premises is discharged, its new variable being
+  the old one: where that occurs nowhere else, or, with all, every equation*)
+fun settled {all} eqs th =
+  fold (fn (v, y) => fn th =>
+    let
+      val prems = Thm.prems_of th;
+      val own = HOLogic.mk_Trueprop (HOLogic.mk_eq (Free v, Var y));
+      fun has t = Term.exists_subterm (fn u => u = Var y) t;
+    in
+      (case find_index (fn t => t aconv own) prems of
+        ~1 => th
+      | k =>
+          if not all andalso (has (Thm.concl_of th) orelse exists has (nth_drop k prems)) then th
+          else @{thm refl} RSN (k + 1, th))
+    end) eqs th;
+
 (*The copy of a rule (5.3, "the function"), made in the context ctxt of the place: its first
   concept premise filled by the fact of its group, its own variables fixed, rewritten once by
-  the selector Simpset with more merged into it, exported.  The tags of the rule are kept,
+  the selector Simpset with more merged into it (for a cong rule with a subscript premise, the
+  first form that is still a cong rule: see rewritten), exported.  The tags of the rule are kept,
   with what it consumes less the premise that is gone, and its name hint.  Where the steps of
   the rewriting do not suffice the rule stays as it is filled.  i: the number of the concept
   premise that is filled, the first for a row.  u: the term on which the rule of the concept
@@ -739,12 +846,33 @@ fun make_copy more ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ..
         |> Conjunction.elim
         ||> (Thm.term_of o Drule.dest_term);
       (*the variables of the place stay fixed*)
-      fun rewritten ss =
+      fun rewrite ss th =
         let
           val {context = ctxt', freeze, thaw_thm, ...} =
-            Concept_Type.fix_schematics ctxt [Thm.prop_of filled];
-          val frozen = freeze filled;
+            Concept_Type.fix_schematics ctxt [Thm.prop_of th];
+          val frozen = freeze th;
         in thaw_thm (the_default frozen (Concept_Type.selector_simplify ctxt' ss frozen)) end;
+      val subscripted = subscript_premises ctxt thaw filled;
+      fun is_cong th = not (null (cong_left ctxt th));
+      (*a rule with a subscript premise: the first form that is an extended cong rule, of the
+        rule as filled, its subscript premises made equations (5.3), and those equations
+        discharged; else the first.  All carry the same premises of the place, so they are
+        judged alike before the export*)
+      fun rewritten ss =
+        let val first = rewrite ss filled in
+          (case subscripted of
+            NONE => first
+          | SOME stepped =>
+              if is_cong first then first
+              else
+                let
+                  val (th, eqs) = Lazy.force stepped;
+                  val th' = rewrite ss th;
+                in
+                  map (fn all => settled {all = all} eqs th') [false, true]
+                  |> distinct Thm.eq_thm_prop |> find_first is_cong |> the_default first
+                end)
+        end;
       val within = rewritten more;
       val exported = export within;
       val (copy, landing') = normal exported |>> tagged gone;

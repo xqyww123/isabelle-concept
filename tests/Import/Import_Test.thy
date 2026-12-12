@@ -962,7 +962,7 @@ val _ = Test.check "b1.part: the second way takes nothing"
 section \<open>The other handlers\<close>
 
 text \<open>iff, elim (with and without a count of what it consumes), dest, rule del and cong.
-  The stub of cong declares nothing, also for a marked rule.  Not tested: that concept_intro
+  A plain cong rule is not imported; a marked one keeps its name.  Not tested: that concept_intro
   does nothing on the levels of an open block, which cannot be observed, and the mark
   Safe_By_User of a copy of a rule with !.\<close>
 
@@ -2171,6 +2171,243 @@ val _ = Test.check "monoid.sub: no copy of l_three, which matches on the host"
 val _ = Test.check "zint: no copy of the row of l_three through monoid.sub"
   (not (Test.has \<^context> "zint"
     "concept (monoid.sub zint ?H); ?x \<in> ?H\<rbrakk> \<Longrightarrow> 0 + (0 + (0 + ?x)) = ?x"));
+\<close>
+
+section \<open>Extended cong rules\<close>
+
+text \<open>a relation registered in the theory.  A cong rule of a concept for it is imported where
+  the operation is rewritten, and registered as an extended cong rule; a copy that is no
+  extended cong rule is not made; a deletion follows.  A simp rule of the relation is read by
+  its sides\<close>
+
+definition ueqx :: "'a \<Rightarrow> 'a \<Rightarrow> bool" where "ueqx x y \<longleftrightarrow> x = y"
+
+lemma ueqx_refl: "ueqx x x"
+  and ueqx_trans [trans]: "ueqx x y \<Longrightarrow> ueqx y z \<Longrightarrow> ueqx x z"
+  by (simp_all add: ueqx_def)
+
+declare ueqx_refl [cong "ueqx"]
+
+lemma ueqx_cong [cong "ueqx"]: "ueqx x x' \<Longrightarrow> ueqx y y' \<Longrightarrow> ueqx x y = ueqx x' y'"
+  by (simp add: ueqx_def)
+
+consts opx :: "nat \<Rightarrow> nat \<Rightarrow> nat"
+
+concept 'a xc = carrier :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  + assumes idem: "ueqx (op x x) x"
+
+lemma (in xc) op_cong [cong "ueqx"]:
+  "ueqx x x' \<Longrightarrow> ueqx y y' \<Longrightarrow> ueqx (xc.op \<S> x y) (xc.op \<S> x' y')"
+  sorry
+
+lemma (in xc) op_idem [simp]: "ueqx (xc.op \<S> x x) x"
+  sorry
+
+concept_instance xn: xc
+  where carrier = "UNIV :: nat set"  op = opx
+  sorry
+
+concept_instance (in xc) xs: xc
+  where carrier = A  op = "xc.op \<S>"
+  if s: "A \<subseteq> xc.carrier \<S>"
+  for A :: "'a set"
+  sorry
+
+import_concept (in xc) xs
+
+ML \<open>
+fun extended_congs ctxt =
+  maps #2 (#extended_congs (Raw_Simplifier.dest_extended (simpset_of ctxt)))
+  |> map (Test.shown ctxt o Thm.transfer' ctxt);
+val _ = Test.out ("  extended cong rules: " ^ commas (extended_congs \<^context>));
+val _ = Test.check "xn: the copy of the cong rule is held"
+  (Test.has \<^context> "xn" "ueqx (opx ?x ?y) (opx ?x' ?y')");
+val _ = Test.check "xn: and registered as an extended cong rule of opx"
+  (exists (String.isSubstring "ueqx (opx ?x ?y) (opx ?x' ?y')") (extended_congs \<^context>));
+val _ = Test.check "xn: the simp rule of the relation is held"
+  (Test.has \<^context> "xn" "ueqx (opx ?x ?x) ?x");
+val _ = Test.check "xn: the two copies rewrite under the relation"
+  (can (Goal.prove \<^context> ["a", "b"] []
+    \<^prop>\<open>ueqx (opx (opx a a) b) (opx a b)\<close>) (fn {context, ...} => simp_tac context 1));
+val _ = Test.check "xc.xs: no copy of the cong rule, which has the parameter only in a condition and so is no extended cong rule"
+  (not (Test.has \<^context> "xc.xs" "ueqx (xc.op"));
+\<close>
+
+text \<open>a cong rule with a premise on its subscript (5.3, the subscript premise): at a global
+  instance without parameters it is the copy above; at one with parameters the subscript is
+  renamed, one equation of each parameter; an equation whose parameter the rewriting takes out
+  is gone\<close>
+
+consts opw :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat"
+
+lemma (in xc) op_cong_sub [cong "ueqx"]:
+  "\<S> = G' \<Longrightarrow> ueqx x x' \<Longrightarrow> ueqx y y' \<Longrightarrow> ueqx (xc.op \<S> x y) (xc.op G' x' y')"
+  sorry
+
+concept_instance xw: xc
+  where carrier = "{j}"  op = "opw k"
+  for k j :: nat
+  sorry
+
+import_concept xw
+
+ML \<open>
+fun copy_with ctxt site part =
+  (case Test.site ctxt site of
+    SOME full =>
+      Concept_Import.copies_at (Proof_Context.theory_of ctxt) full
+      |> map #copy |> filter (String.isSubstring part o Test.shown ctxt)
+  | NONE => []);
+val _ = Test.check "xn: the copy of the rule with a subscript premise is that of op_cong"
+  (let
+    val copies = map #copy (Concept_Import.copies_at \<^theory> (the (Test.site \<^context> "xn")));
+    fun named n = filter (fn th => String.isSuffix n (#1 (Thm.get_name_hint th))) copies;
+  in
+    (case (named ".op_cong_sub", named ".op_cong") of
+      ([th], [th']) => Thm.eq_thm_prop (th, th')
+    | _ => false)
+  end);
+val _ = Test.check "xw: simp rewrites the subscript under the copy of the rule with a subscript premise"
+  (can (Goal.prove \<^context> ["k", "a", "b"] []
+    \<^prop>\<open>ueqx (opw (k + 0) (opw k a a) b) (opw k a b)\<close>) (fn {context, ...} => simp_tac context 1));
+val _ = Test.check "xw: the copy keeps an equation of the parameter of the subscript, and no other"
+  (let val ths = copy_with \<^context> "xw" "ueqx (opw" in
+    Test.out ("  copies at xw: " ^ commas (map (Test.shown \<^context>) ths));
+    exists (fn th =>
+      Thm.nprems_of th = 3 andalso
+      String.isSubstring "?k = ?k'" (Test.shown \<^context> th) andalso
+      String.isSubstring "ueqx (opw ?k ?x ?y) (opw ?k' ?x' ?y')" (Test.shown \<^context> th)) ths
+  end);
+val _ = Test.check "xw: and is registered as an extended cong rule of opw"
+  (exists (String.isSubstring "ueqx (opw ?k ?x ?y) (opw ?k' ?x' ?y')") (extended_congs \<^context>));
+\<close>
+
+text \<open>at xn the copies of op_cong and op_cong_sub are one proposition, so their one registration
+  goes with the deletion, as in stock; at xw they differ\<close>
+
+declare (in xc) op_cong [cong del "ueqx"]
+
+ML \<open>
+val _ = Test.check "xn: after the deletion the extended cong rule of opx is gone"
+  (not (exists (String.isSubstring "ueqx (opx ?x ?y) (opx ?x' ?y')") (extended_congs \<^context>)));
+val _ = Test.check "xw: after the deletion the copy of op_cong is gone"
+  (not (exists (String.isSubstring "ueqx (opw ?k ?x ?y) (opw ?k ?x' ?y')") (extended_congs \<^context>)));
+val _ = Test.check "xw: and the copy of op_cong_sub stays"
+  (exists (String.isSubstring "ueqx (opw ?k ?x ?y) (opw ?k' ?x' ?y')") (extended_congs \<^context>));
+\<close>
+
+text \<open>a cong rule of gc whose general form matches its copy at the view gr.v only on the major
+  parent of the host, which is no gc: the copy is declared (the criterion, as for gz above).  A simp
+  rule of the relation whose two sides are the same is not declared, as such an equation is not\<close>
+
+consts gcx :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in gc) gcx_cong [cong "ueqx"]:
+  "ueqx x x' \<Longrightarrow> ueqx (gcx (gm.carrier \<S>) x) (gcx (gm.carrier \<S>) x')"
+  sorry
+
+lemma (in xc) op_same [simp]: "ueqx (xc.op \<S> x x) (xc.op \<S> x x)"
+  sorry
+
+ML \<open>
+val _ = Test.check "gr.v: the copy of a cong rule of gc that matches on the major parent of the host"
+  (Test.has \<^context> "gr.v" "ueqx (gcx (gm.carrier (gr.gm ?");
+val _ = Test.check "xn: no copy of a simp rule of the relation with the same two sides"
+  (not (Test.has \<^context> "xn" "ueqx (opx ?x ?x) (opx ?x ?x)"));
+\<close>
+
+ML \<open>
+val _ = Test.check "gr2.v: no copy of the cong rule of gc, covered by the general rule on a gc"
+  (not (Test.has \<^context> "gr2.v" "gcx"));
+val _ = Test.check "gr2.gk: neither"
+  (not (Test.has \<^context> "gr2.gk" "gcx"));
+\<close>
+
+text \<open>a copy that the general rule does not cover, its left side on a structure where the concept
+  holds: its premise has a hypothesis on the carrier, which the instance changes\<close>
+
+consts xf :: "'a set \<Rightarrow> 'a set"
+
+concept_instance (in xc) xk: xc
+  where carrier = "xf (xc.carrier \<S>)"  op = "xc.op \<S>"
+  sorry
+
+import_concept (in xc) xk
+
+lemma (in xc) hyp_cong [cong "ueqx"]:
+  "(x \<in> xc.carrier \<S> \<Longrightarrow> ueqx y y') \<Longrightarrow> ueqx (xc.op \<S> x y) (xc.op \<S> x y')"
+  sorry
+
+ML \<open>
+val _ = Test.check "xc.xk: the copy of a cong rule that the general rule does not cover"
+  (Test.has \<^context> "xc.xk" "\<in> xf (xc.carrier ?");
+\<close>
+
+text \<open>the forms of a cong rule with a subscript premise (5.3): the rule as filled where it is a
+  cong rule (the premise on a field that the rewriting changes in place, at an instance with a
+  parameter and at a view, and at an instance without parameters, where the step would freeze
+  the argument); the subscript premise made equations (xw above); those equations discharged
+  where the rewriting leaves a parameter inside an argument\<close>
+
+consts gk2 :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a"
+consts gk3 :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in xc) gk2_cong [cong "ueqx"]:
+  "xc.carrier \<S> = A' \<Longrightarrow> ueqx x x' \<Longrightarrow> ueqx (gk2 (xc.carrier \<S>) x) (gk2 A' x')"
+  sorry
+
+concept_instance xl: xc
+  where carrier = "{..<n}"  op = opx
+  for n :: nat
+  sorry
+
+import_concept xl
+
+lemma (in gc) gk3_cong [cong "ueqx"]:
+  "gm.carrier \<S> = A' \<Longrightarrow> ueqx x x' \<Longrightarrow> ueqx (gk3 (gm.carrier \<S>) x) (gk3 A' x')"
+  sorry
+
+concept 'a yc = carrier :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in yc) yop_cong [cong "ueqx"]:
+  "\<S> = G' \<Longrightarrow> ueqx x x' \<Longrightarrow> ueqx y y' \<Longrightarrow> ueqx (yc.op \<S> x y) (yc.op G' x' y')"
+  sorry
+
+concept_instance yw: yc
+  where carrier = UNIV  op = "opw (Suc k)"
+  for k :: nat
+  sorry
+
+import_concept yw
+
+ML \<open>
+val _ = Test.check "xl: the rule as filled, the premise on the carrier kept"
+  (exists (String.isSubstring "ueqx (gk2 {..<?n} ?x) (gk2 ?A' ?x')") (extended_congs \<^context>));
+val _ = Test.check "gr.v: the rule as filled, the premise on the carrier of the host kept"
+  (Test.has \<^context> "gr.v" "gm.carrier (gr.gm ?\<S>) = ?A'");
+val _ = Test.check "yw: the equation discharged, the subscript in an argument"
+  (exists (String.isSubstring "ueqx (opw (Suc ?k) ?x ?y) (opw (Suc ?k) ?x' ?y')") (extended_congs \<^context>));
+val _ = Test.check "xn: the rule as filled, where the subscript step would freeze the carrier"
+  (exists (String.isSubstring "ueqx (gk2 UNIV ?x) (gk2 ?A' ?x')") (extended_congs \<^context>));
+\<close>
+
+text \<open>a simp rule of a relation with a parameter: a variable of its premise that only the relation
+  has is bound by a match\<close>
+
+definition ueqm :: "nat \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool" where "ueqm n x y \<longleftrightarrow> x = y"
+
+lemma ueqm_refl: "ueqm n x x"
+  and ueqm_trans [trans]: "ueqm n x y \<Longrightarrow> ueqm n y z \<Longrightarrow> ueqm n x z"
+  by (simp_all add: ueqm_def)
+
+declare ueqm_refl [cong "ueqm n"]
+
+lemma (in xc) op_idem_m [simp]: "0 < n \<Longrightarrow> ueqm n (xc.op \<S> x x) x"
+  sorry
+
+ML \<open>
+val _ = Test.check "xn: the copy of a simp rule of a relation with a parameter"
+  (Test.has \<^context> "xn" "ueqm ?n (opx ?x ?x) ?x");
 \<close>
 
 ML \<open>
