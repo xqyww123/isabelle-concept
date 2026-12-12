@@ -1200,6 +1200,211 @@ val _ = Test.check "uv [simp del], an equation: the rule of the package and its 
     length (Test.simp_rules \<^context> "eqa = eqb \<equiv> True") = 1);
 \<close>
 
+text \<open>the rule of the package for an assumption written as a formula of HOL, of any shape (an
+  equation, a negation, a conjunction, a relation), is deleted with the assumption stated as an
+  equation with True, [THEN eqTrueI, simp del]: the simplifier makes of the stored fact that
+  rule, its variables indexed alike, and its copies go too, in a theory (hdp) and in a block
+  (hdq).  The deletions leave the rules of the other assumptions: rel, deleted last, stays until
+  then.  [THEN Eq_TrueI, simp del] stores a rule indexed from 0, which the simplifier compares as
+  it is, and deletes nothing\<close>
+
+consts hpa :: nat  hpb :: nat  hpr :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+  hqa :: nat  hqb :: nat  hqr :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+
+concept 'a hdp = u :: 'a + v :: 'a + r :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes eq: "u = v" and neg: "\<not> r u v" and both: "r u u \<and> r v v" and rel: "r v u"
+
+concept 'a hdq = u :: 'a + v :: 'a + r :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes eq: "u = v" and neg: "\<not> r u v" and both: "r u u \<and> r v v" and rel: "r v u"
+
+concept_instance hpi: hdp where u = hpa  v = hpb  r = hpr
+  sorry
+
+concept_instance hqi: hdq where u = hqa  v = hqb  r = hqr
+  sorry
+
+ML \<open>
+(*the concept c with the rules of the package for eq, neg, both and rel, each with its copy at the
+  instance*)
+fun hd_rules c a b r =
+  let fun at x = c ^ "." ^ x ^ " ?\<S>" and rel x y = c ^ ".r ?\<S> (" ^ at x ^ ") (" ^ at y ^ ")" in
+    [(at "u" ^ " = " ^ at "v", a ^ " = " ^ b), ("\<not> " ^ rel "u" "v", "\<not> " ^ r ^ " " ^ a ^ " " ^ b),
+     (rel "u" "u" ^ " \<and> " ^ rel "v" "v", r ^ " " ^ a ^ " " ^ a ^ " \<and> " ^ r ^ " " ^ b ^ " " ^ b),
+     (rel "v" "u", r ^ " " ^ b ^ " " ^ a)]
+    |> map (apply2 (fn s => s ^ " \<equiv> True"))
+    |> pair c
+  end;
+val hdp = hd_rules "hdp" "hpa" "hpb" "hpr";
+val hdq = hd_rules "hdq" "hqa" "hqb" "hqr";
+fun hd_count ctxt k (rule, copy) =
+  length (Test.simp_rules ctxt rule) = k andalso length (Test.simp_rules ctxt copy) = k;
+fun hd_new_rows ctxt c n =
+  let
+    val rows = drop n (Test.rows ctxt c);
+    val _ = rows |> List.app (fn {rule, header, ...}: Concept_Import.row =>
+      Test.out ("  new row of " ^ c ^ (if header then " (header): " else ": ") ^ Test.shown ctxt rule));
+  in rows end;
+(*the deletion written as decl in a theory: the rule i of the concept c and its copy are gone, and
+  one row is recorded, the header row with the deletion*)
+fun hd_deleted_in_theory ctxt (c, rules) i n decl =
+  let val rows = hd_new_rows ctxt c n in
+    Test.check (decl ^ ": the rule of the package and its copy are gone")
+      (hd_count ctxt 0 (nth rules i));
+    Test.check (decl ^ ": one new row, the header row with the deletion")
+      (case rows of
+        [{header = true, sources = [src], ...}: Concept_Import.row] => Concept_Import.is_deletion src
+      | _ => false)
+  end;
+(*the same in a block, where the row of the fact itself follows the header row*)
+fun hd_deleted_in_block ctxt (c, rules) i n decl =
+  let val rows = hd_new_rows ctxt c n in
+    Test.check (decl ^ ": the rule of the package and its copy are gone")
+      (hd_count ctxt 0 (nth rules i));
+    Test.check (decl ^ ": the header row with the deletion, then the row of the fact")
+      (case rows of
+        [{header = true, sources = [src], ...}: Concept_Import.row,
+         {header = false, sources = [_], ...}: Concept_Import.row] => Concept_Import.is_deletion src
+      | _ => false)
+  end;
+val _ = Test.check "hdp, hdq: the rules of the package for eq, neg, both, rel and their copies are simp"
+  (forall (hd_count \<^context> 1) (#2 hdp @ #2 hdq));
+\<close>
+
+declare hdp.eq[THEN Eq_TrueI, simp del]
+
+ML \<open>
+val _ = Test.check "hdp.eq[THEN Eq_TrueI, simp del]: the rule of the package and its copy stay"
+  (hd_count \<^context> 1 (nth (#2 hdp) 0));
+val hdp_rows = length (Test.rows \<^context> "hdp");
+\<close>
+
+declare hdp.eq[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_theory \<^context> hdp 0 hdp_rows "hdp.eq[THEN eqTrueI, simp del]";
+val hdp_rows = length (Test.rows \<^context> "hdp");
+\<close>
+
+declare hdp.neg[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_theory \<^context> hdp 1 hdp_rows "hdp.neg[THEN eqTrueI, simp del]";
+val hdp_rows = length (Test.rows \<^context> "hdp");
+\<close>
+
+declare hdp.both[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_theory \<^context> hdp 2 hdp_rows "hdp.both[THEN eqTrueI, simp del]";
+val hdq_rows = length (Test.rows \<^context> "hdq");
+\<close>
+
+declare (in hdq) eq[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_block \<^context> hdq 0 hdq_rows "(in hdq) eq[THEN eqTrueI, simp del]";
+val hdq_rows = length (Test.rows \<^context> "hdq");
+\<close>
+
+declare (in hdq) neg[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_block \<^context> hdq 1 hdq_rows "(in hdq) neg[THEN eqTrueI, simp del]";
+val hdq_rows = length (Test.rows \<^context> "hdq");
+\<close>
+
+declare (in hdq) both[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_block \<^context> hdq 2 hdq_rows "(in hdq) both[THEN eqTrueI, simp del]";
+val _ = Test.check "after the deletions of eq, neg and both: the rules of rel and their copies stay"
+  (hd_count \<^context> 1 (nth (#2 hdp) 3) andalso hd_count \<^context> 1 (nth (#2 hdq) 3));
+val hdp_rows = length (Test.rows \<^context> "hdp");
+val hdq_rows = length (Test.rows \<^context> "hdq");
+\<close>
+
+declare hdp.rel[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_theory \<^context> hdp 3 hdp_rows "hdp.rel[THEN eqTrueI, simp del]";
+\<close>
+
+declare (in hdq) rel[THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_block \<^context> hdq 3 hdq_rows "(in hdq) rel[THEN eqTrueI, simp del]";
+\<close>
+
+text \<open>an assumption written at the meta level (\<equiv>, &&&) is stored as written, so that eqTrueI
+  does not apply to it; [unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del] first states
+  it as the formula of HOL from which the package made its rule, and then deletes that rule and
+  its copies, in a theory (hmp) and in a block (hmq)\<close>
+
+consts hma :: nat  hmb :: nat  hmc :: nat  hmr :: "nat \<Rightarrow> nat"
+  hna :: nat  hnb :: nat  hnc :: nat  hnr :: "nat \<Rightarrow> nat"
+
+concept 'a hmp = u :: 'a + v :: 'a + w :: 'a + r :: "'a \<Rightarrow> 'a"
+  + assumes me: "r u \<equiv> v" and mc: "r u = v &&& r v = w"
+
+concept 'a hmq = u :: 'a + v :: 'a + w :: 'a + r :: "'a \<Rightarrow> 'a"
+  + assumes me: "r u \<equiv> v" and mc: "r u = v &&& r v = w"
+
+concept_instance hmpi: hmp where u = hma  v = hmb  w = hmc  r = hmr
+  sorry
+
+concept_instance hmqi: hmq where u = hna  v = hnb  w = hnc  r = hnr
+  sorry
+
+ML \<open>
+(*the concept c with the rules of the package for me and mc, each with its copy at the instance*)
+fun hm_rules c a b w r =
+  let fun at x = c ^ "." ^ x ^ " ?\<S>" and app x = c ^ ".r ?\<S> (" ^ at x ^ ")" in
+    [(app "u" ^ " = " ^ at "v", r ^ " " ^ a ^ " = " ^ b),
+     (app "u" ^ " = " ^ at "v" ^ " \<and> " ^ app "v" ^ " = " ^ at "w",
+      r ^ " " ^ a ^ " = " ^ b ^ " \<and> " ^ r ^ " " ^ b ^ " = " ^ w)]
+    |> map (apply2 (fn s => s ^ " \<equiv> True"))
+    |> pair c
+  end;
+val hmp = hm_rules "hmp" "hma" "hmb" "hmc" "hmr";
+val hmq = hm_rules "hmq" "hna" "hnb" "hnc" "hnr";
+val _ = Test.check "hmp, hmq: the rules of the package for me and mc and their copies are simp"
+  (forall (hd_count \<^context> 1) (#2 hmp @ #2 hmq));
+val _ = Test.check "hmp.me and hmp.mc are stored as written: eqTrueI does not apply to them"
+  (not (exists (can (fn th => th RS @{thm eqTrueI})) @{thms hmp.me hmp.mc}));
+val hmp_rows = length (Test.rows \<^context> "hmp");
+\<close>
+
+declare hmp.me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_theory \<^context> hmp 0 hmp_rows
+  "hmp.me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
+val hmp_rows = length (Test.rows \<^context> "hmp");
+\<close>
+
+declare hmp.mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_theory \<^context> hmp 1 hmp_rows
+  "hmp.mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
+val hmq_rows = length (Test.rows \<^context> "hmq");
+\<close>
+
+declare (in hmq) me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_block \<^context> hmq 0 hmq_rows
+  "(in hmq) me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
+val hmq_rows = length (Test.rows \<^context> "hmq");
+\<close>
+
+declare (in hmq) mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
+
+ML \<open>
+val _ = hd_deleted_in_block \<^context> hmq 1 hmq_rows
+  "(in hmq) mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
+\<close>
+
 declare (in pointed) inside [iff del]
 
 ML \<open>
