@@ -22,4 +22,12 @@ context pa.comm_monoid begin
 ML \<open>val _ = \<^assert> (Thm.eq_thm_prop (@{thm pc}, @{thm alg.pa.comm_monoid.pc}))\<close>
 end
 
+text \<open>The block of the host finds the facts of an instance in it by their short names here
+  too: the declaration opened the block of group under the path of its theory, which recorded
+  that prefix.\<close>
+
+context group begin
+ML \<open>val _ = \<^assert> (Thm.eq_thm_prop (@{thm sub2.closed}, @{thm alg.group.sub2.closed}))\<close>
+end
+
 end

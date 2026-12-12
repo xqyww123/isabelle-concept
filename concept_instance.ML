@@ -1286,12 +1286,6 @@ fun finish lthy
              (*the rule has no name*)
              ((Binding.empty, []), [([export rule], [intro])])])
       |> #2
-      (*the facts of an instance in a concept are under the name of its host: the lookup chain
-        of the blocks of the host has their prefix in this theory, as for a lemma of a block*)
-      |> Local_Theory.raw_theory (fn thy =>
-          (case host_concept thy c of
-            SOME C => Concept_Package.record_prefix C [Long_Name.base_name C] thy
-          | NONE => thy))
       |> note_rewrites b {bindings = bindings, conditioned = not (null table)} (fn thy2 =>
           map (equation (Proof_Context.transfer thy2 ctxt)) proved_equations)
       (*the rule goes into the intro table, and the fact is activated*)
@@ -1637,25 +1631,19 @@ fun instance_elements thy x =
      axiom = Binding.name (List.last segments ^ "_axiom")}
   end;
 
-(*the concept of an instance that is a member of a family*)
-fun member_concept thy x =
-  (case Concept_Type.get_instance thy x of
-    SOME {family = SOME _, concept = (_, D), ...} => SOME D
-  | SOME _ => NONE
-  | NONE => Option.map #concept (Concept_Type.get_member thy x));
-
-(*The lookup chain of the context of an instance after its own prefixes: for an instance in a
-  concept the prefixes of its host and of the host's parent chain; for a member of a family
-  those of the members with the same constant at the head of their structure terms, whose
-  concepts are on the parent chain of its own, in its order (a concept before every concept that
-  it reaches).  The structure terms are not compared: members declared on different types count
-  too (the owner, 2026-12-05).
-  TEMPORARY: for a global instance in no family the plan names no chain (zone B)*)
+(*The lookup chain of the context of an instance after its own prefixes.  For an instance in a
+  concept: that of its host.  For a global instance: the prefixes of the members with the same
+  constant at the head of their structure terms, whose concepts are on the parent chain of its
+  own, in its order (a concept before every concept that it reaches), then the lookup chain of
+  its concept (the owner, 2026-11-12); an instance in no family has no such members.  The
+  structure terms are not compared: members declared on different types count too (the owner,
+  2026-12-05)*)
 fun instance_chain thy x =
-  (case (host_concept thy x, member_concept thy x) of
-    (SOME C, _) => Concept_Package.qualifiers thy C
-  | (NONE, SOME D) =>
+  (case host_concept thy x of
+    SOME C => Concept_Package.qualifiers thy C
+  | NONE =>
       let
+        val D = #2 (instance_term_and_concept thy x);
         val c = the_default x (continued_of thy x);
         (*each by the name of its context, with its concept*)
         val same_head =
@@ -1665,12 +1653,12 @@ fun instance_chain thy x =
             | Concept_Type.Continued c' => c' = c ? cons (name, concept)))
             (Concept_Type.members thy) [];
       in
-        Concept_Package.parent_chain thy D |> maps (fn C =>
+        (Concept_Package.parent_chain thy D |> maps (fn C =>
           same_head
           |> filter (fn (_, C') => C' = C)
-          |> maps (Concept_Package.recorded_prefixes thy o #1))
-      end
-  | (NONE, NONE) => []);
+          |> maps (Concept_Package.recorded_prefixes thy o #1))) @
+        Concept_Package.qualifiers thy D
+      end);
 
 (*the named target of the context of an instance*)
 fun instance_block thy x : Concept_Package.block =

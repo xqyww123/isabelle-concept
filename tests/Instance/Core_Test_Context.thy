@@ -243,6 +243,55 @@ context e.comm_monoid begin
 ML \<open>val _ = \<^assert> (Thm.eq_thm_prop (@{thm of_concept}, @{thm e.monoid.of_concept}))\<close>
 end
 
+text \<open>After those members, the context of a global instance has the lookup chain of the
+  concept that it declares (the owner, 2026-11-12): inv_closed is that of group and assoc that
+  of monoid in the context of zg, an instance in no family, and of z.group, a member with its
+  own constant.  In the context of c.comm_monoid, a member that defines no constant, the chain
+  is that of its own concept comm_monoid, not of monoid, the concept of c.monoid: mcomm is that
+  of comm_monoid and assoc that of monoid, while nonneg is still that of c.monoid.\<close>
+
+context zg begin
+ML \<open>
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm inv_closed}, @{thm group.inv_closed}));
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm assoc}, @{thm monoid.assoc}));
+\<close>
+end
+
+context z.group begin
+ML \<open>
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm inv_closed}, @{thm group.inv_closed}));
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm assoc}, @{thm monoid.assoc}));
+\<close>
+end
+
+context c.comm_monoid begin
+ML \<open>
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm mcomm}, @{thm comm_monoid.mcomm}));
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm assoc}, @{thm monoid.assoc}));
+  val _ = \<^assert> (Thm.eq_thm_prop (@{thm nonneg}, @{thm c.monoid.nonneg}));
+\<close>
+end
+
+text \<open>The instance's own facts come first, then those of the members, then those of the
+  concept: once z.group stores a lemma inv_closed, inv_closed is that lemma in the context of
+  z.group and in that of z.comm_group, which continues z.group.\<close>
+
+context z.comm_group begin
+ML \<open>val _ = \<^assert> (Thm.eq_thm_prop (@{thm inv_closed}, @{thm group.inv_closed}))\<close>
+end
+
+context z.group begin
+lemma inv_closed: "group z.group" by (rule group_axiom)
+end
+
+context z.group begin
+ML \<open>val _ = \<^assert> (Thm.eq_thm_prop (@{thm inv_closed}, @{thm z.group.inv_closed}))\<close>
+end
+
+context z.comm_group begin
+ML \<open>val _ = \<^assert> (Thm.eq_thm_prop (@{thm inv_closed}, @{thm z.group.inv_closed}))\<close>
+end
+
 
 section \<open>The fixes of a member that defines no constant\<close>
 
