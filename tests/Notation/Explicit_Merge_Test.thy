@@ -1,0 +1,221 @@
+theory Explicit_Merge_Test
+  imports Explicit_Lib1 Explicit_Lib2
+begin
+
+text \<open>Two meanings of \<open>\<odot>\<^bsub>G\<^esub>\<close> by type, from two concepts without new leaves declared in
+  theories that do not import each other (notation plan 6.6 R2.2; the text in 10.1).\<close>
+
+ML \<open>
+val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)] \<^context>;
+(*the candidates printed by D's printing: the same K, k\<^bsub>K\<^esub> before k\<^bsub>C K\<^esub> (6.4 "打印" step 3 (二))*)
+val _ = check "two meanings, the type of the structure declared"
+  (message (fn () => Syntax.read_term ctxt "x \<odot>\<^bsub>G\<^esub> y") = SOME (cat_lines
+    ["Ambiguous notation \"\<odot>\<^bsub>G\<^esub>\"",
+     "Candidates:",
+     "  cmult\<^bsub>G\<^esub>  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  nmult\<^bsub>G\<^esub>  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+val inferred = message (fn () => Syntax.read_term ctxt "x \<odot>\<^bsub>H\<^esub> y = z \<and> H = G");
+val _ = check "two meanings, the type of the structure inferred"
+  (inferred = SOME (cat_lines
+    ["Ambiguous notation \"\<odot>\<^bsub>H\<^esub>\"",
+     "Candidates:",
+     "  cmult\<^bsub>H\<^esub>  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  nmult\<^bsub>H\<^esub>  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+(*two meanings on a structure that only the placeholder types*)
+val alone = message (fn () => Syntax.read_term ctxt "idf\<^bsub>H\<^esub> y");
+val _ = check ("two meanings on a structure typed by the placeholder alone, got " ^ the_default "(none)" alone)
+  (alone = SOME (cat_lines
+    ["Ambiguous name \"idf\<^bsub>H\<^esub>\"",
+     "Candidates:",
+     "  cg.idf H  : ?'a \<Rightarrow> ?'a",
+     "  ng.idf H  : ?'a \<Rightarrow> ?'a",
+     "Please write one of the above terms"]));
+val _ = check "C K picks one" (reads ctxt "x \<odot>\<^bsub>cg G\<^esub> y" "cg.cmult G x y");
+(*by type, the entries of two concepts have no order, though the pattern of one is an instance
+  of the other's (E2): a name with two terms is ambiguous; the type still decides between them*)
+val pick_x = message (fn () => Syntax.read_term ctxt "pick\<^bsub>G\<^esub> (x::'a)");
+val _ = check ("pick\<^bsub>G\<^esub> x: two concepts' entries, no order between them, got " ^ the_default "(none)" pick_x)
+  (pick_x = SOME (cat_lines
+    ["Ambiguous name \"pick\<^bsub>G\<^esub>\"",
+     "Candidates:",
+     "  pick\<^bsub>cg G\<^esub>  : 'a \<Rightarrow> 'a",
+     "  pick\<^bsub>ng G\<^esub>  : 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+val _ = check "pick\<^bsub>G\<^esub> n: the type decides" (reads ctxt "pick\<^bsub>G\<^esub> (n::nat)" "ng.pick G (n::nat)");
+(*C K: the concept's entry alone, whatever the type (R2.4 dropped, its test 5)*)
+val _ = check "pick\<^bsub>ng G\<^esub> x" (reads ctxt "pick\<^bsub>ng G\<^esub> (x::'a)" "ng.pick G (x::'a)");
+val _ = check "pick\<^bsub>cg G\<^esub> n: Isabelle's own error"
+  (case message (fn () => Syntax.read_term ctxt "pick\<^bsub>cg G\<^esub> (n::nat)") of
+    SOME m => String.isPrefix "Type unification failed" m
+  | NONE => false);
+(*the owner's entry and a refinement's own, declared in theories that do not import each other:
+  both are candidates (6.3.9)*)
+val _ = check "the owner's entry and a refinement's own after a merge"
+  (message (fn () => Syntax.read_term ctxt "center\<^bsub>G\<^esub>") = SOME (cat_lines
+    ["Ambiguous name \"center\<^bsub>G\<^esub>\"",
+     "Candidates:",
+     "  center\<^bsub>grp G\<^esub>  : 'a set",
+     "  center\<^bsub>ng G\<^esub>   : 'a set",
+     "Please write one of the above terms"]));
+\<close>
+
+text \<open>A structure whose type is known in part (the structure of a source, 11.2 item 11).\<close>
+
+definition mk :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp" where "mk G H = G"
+
+ML \<open>
+val ctxt = \<^context>;
+(*a structure whose type is known in part, two copies: the candidate lines take the copies*)
+val _ = check "two meanings, the structure a constant applied to two copies"
+  (message (fn () => Syntax.read_term ctxt "x \<odot>\<^bsub>mk G H\<^esub> (y::'a)") = SOME (cat_lines
+    ["Ambiguous notation \"\<odot>\<^bsub>mk G H\<^esub>\"",
+     "Candidates:",
+     "  cmult\<^bsub>mk G H\<^esub>  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  nmult\<^bsub>mk G H\<^esub>  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+val _ = check "C K picks one, K with two copies"
+  (reads ctxt "x \<odot>\<^bsub>cg (mk G H)\<^esub> (y::'a)" "cg.cmult (mk G H) (x::'a) y");
+\<close>
+
+lemma fixes G :: "'a grp" assumes "grp G" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val here = Protocol_Message.clean_output (Position.here (#pos (hd (#outer (Proof_Context.marks_of ctxt)))));
+    val msg = message (fn () => Syntax.read_term ctxt "x \<odot>\<^bsub>G\<^esub> y");
+    val expected = cat_lines
+      ["Ambiguous notation \"\<odot>\<^bsub>G\<^esub>\": \"grp G\"" ^ here ^ " does not provide \"\<odot>\"",
+       "Candidates:",
+       "  (\<odot>\<^bsub>cg G\<^esub>)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+       "  (\<odot>\<^bsub>ng G\<^esub>)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a"];
+    val _ =
+      if msg = SOME expected then ()
+      else error ("Explicit_Merge_Test: failed: B10: " ^ the_default "(none)" msg);
+  \<close>
+  show ?thesis ..
+qed
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "a structure with a constant at its head: the source on it first (marks plan 4.4 step 2)"
+  (Syntax.read_prop ctxt "cg (undefined :: 'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<odot>\<^bsub>undefined\<^esub> y = z" aconv
+    Syntax.read_prop ctxt "cg (undefined :: 'a grp) \<Longrightarrow> cg.cmult (undefined :: 'a grp) (x::'a) y = z");
+\<close>
+
+text \<open>A lambda in a structure is a copy (re-review of batch 2): a placeholder inside it lies in the
+  term, so it is decided and replaced with the rest.\<close>
+
+ML \<open>
+val ([_, _, _], ctxt) =
+  Proof_Context.add_fixes
+   [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn),
+    (\<^binding>\<open>h\<close>, SOME \<^typ>\<open>nat set \<Rightarrow> 'a grp\<close>, NoSyn),
+    (\<^binding>\<open>G2\<close>, SOME \<^typ>\<open>'b grp\<close>, NoSyn)] \<^context>;
+val _ = check "a lambda in the structure of a mark, its use decided by type"
+  (Syntax.read_prop ctxt
+    "cg (h {x. pick\<^bsub>G\<^esub> (x::nat) = x}) \<lbrakk>structure\<rbrakk> \<Longrightarrow> cg G2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> (a::'a) \<odot> b = c" aconv
+   Syntax.read_prop ctxt
+    "cg (h {x. ng.pick G (x::nat) = x}) \<Longrightarrow> cg G2 \<Longrightarrow> cg.cmult (h {x. ng.pick G (x::nat) = x}) (a::'a) b = c");
+val _ = check "a lambda in the structure of a placeholder"
+  (reads ctxt "pick\<^bsub>h {x. pick\<^bsub>G\<^esub> (x::nat) = x}\<^esub> (n::nat)"
+    "ng.pick (h {x. ng.pick G (x::nat) = x}) (n::nat)");
+\<close>
+
+ML \<open>
+val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)] \<^context>;
+(*one concept binds a key in two theories that do not import each other (6.12 (6))*)
+val _ = check "one concept binds it in both theories"
+  (message (fn () => Syntax.read_term ctxt "x \<bowtie>\<^bsub>G\<^esub> y") = SOME (cat_lines
+    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"",
+     "Candidates:",
+     "  grp.gm1  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  grp.gm2  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+(*two meanings that fit every completion of the type: the ambiguity, not a request for a type
+  that cannot help (the final check at the base sort)*)
+val _ = check "two meanings that fit every completion"
+  (message (fn () => Syntax.read_term ctxt "idf\<^bsub>G\<^esub> y") = SOME (cat_lines
+    ["Ambiguous name \"idf\<^bsub>G\<^esub>\"",
+     "Candidates:",
+     "  idf\<^bsub>cg G\<^esub>  : ?'a \<Rightarrow> ?'a",
+     "  idf\<^bsub>ng G\<^esub>  : ?'a \<Rightarrow> ?'a",
+     "Please write one of the above terms"]));
+(*a name by type with the operand's type open: an error, not a reading (R2.4 dropped)*)
+val _ = check "pick, the operand's type open"
+  (message (fn () => Syntax.read_term ctxt "pick\<^bsub>G\<^esub> y") = SOME (cat_lines
+    ["Ambiguous name \"pick\<^bsub>G\<^esub>\"",
+     "Candidates:",
+     "  cg.pick G  : 'a \<Rightarrow> 'a",
+     "  ng.pick G  : ?'a \<Rightarrow> ?'a",
+     "Please annotate \"pick\" with its type"]));
+\<close>
+
+lemma fixes G :: "'a grp" assumes "cg G" (structure) and "ng G" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    (*one structure marked by two concepts that bind the key to different terms (R1)*)
+    val _ = check "two concepts on one structure, written without a structure"
+      (message (fn () => Syntax.read_term ctxt "x \<odot> y") = SOME (cat_lines
+        ["Ambiguous notation \"\<odot>\"",
+         "Candidates:",
+         "  cmult  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+         "  nmult  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+         "Please write one of the above terms"]));
+    (*a name without a structure: the type decides, as with a structure (R2.4 dropped, its test 6)*)
+    val _ = check "two concepts on one structure: pick n" (reads ctxt "pick (n::nat)" "ng.pick G (n::nat)");
+    val pick_x = message (fn () => Syntax.read_term ctxt "pick (x::'a)");
+    val _ = check ("two concepts on one structure: pick x, got " ^ the_default "(none)" pick_x)
+      (pick_x = SOME (cat_lines
+        ["Ambiguous name \"pick\"",
+         "Candidates:",
+         "  pick\<^bsub>cg G\<^esub>  : 'a \<Rightarrow> 'a",
+         "  pick\<^bsub>ng G\<^esub>  : 'a \<Rightarrow> 'a",
+         "Please write one of the above terms"]));
+  \<close>
+  show True ..
+qed
+
+lemma fixes G :: "'a grp" assumes "cg G" (structure) shows True
+proof -
+  ML_val \<open>
+    (*under a mark by a refinement, the entries of the concept that binds the key in both
+      theories (6.12 (6))*)
+    val _ = check "under a mark cg G: grp binds it in both theories"
+      (case message (fn () => Syntax.read_term \<^context> "x \<bowtie> y") of
+        SOME m =>
+          String.isPrefix
+            "Ambiguous notation \"\<bowtie>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"" m
+      | NONE => false);
+  \<close>
+  show True ..
+qed
+
+ML \<open>
+val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)] \<^context>;
+(*one concept binds a name in both theories at types that are no instances of each other: the
+  candidate lines are printed at the type of the occurrence, so they tell the two apart*)
+val _ = check "one concept binds a name in both theories, the lines apart"
+  (message (fn () => Syntax.read_term ctxt "bar\<^bsub>G\<^esub> (n::nat) (m::nat) = (k::nat)") = SOME (cat_lines
+    ["Ambiguous name \"bar\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"",
+     "Candidates:",
+     "  Explicit_Lib1.grp.bar G  : nat \<Rightarrow> nat \<Rightarrow> nat",
+     "  Explicit_Lib2.grp.bar G  : nat \<Rightarrow> nat \<Rightarrow> nat",
+     "Please write one of the above terms"]));
+(*the same at types one of which is an instance of the other: no order between them, as two
+  entries of one name in one table are a conflict that no command wrote (6.16; the owner
+  2026-12-11); where only one fits, it is read*)
+val _ = check "one concept binds a name in both theories at nested types: both fit"
+  (message (fn () => Syntax.read_term ctxt "foo\<^bsub>G\<^esub> (n::nat) = k") = SOME (cat_lines
+    ["Ambiguous name \"foo\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"",
+     "Candidates:",
+     "  Explicit_Lib1.grp.foo G  : nat \<Rightarrow> nat",
+     "  Explicit_Lib2.grp.foo G  : nat \<Rightarrow> nat",
+     "Please write one of the above terms"]));
+val _ = check "the same, only one fits"
+  (reads ctxt "foo\<^bsub>G\<^esub> (x::'a) = y" "Explicit_Lib1.grp.foo G (x::'a) = y");
+\<close>
+
+end

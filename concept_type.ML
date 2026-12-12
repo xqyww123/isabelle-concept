@@ -48,7 +48,7 @@ sig
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
   val is_composite_name: theory -> string -> bool
-  val strip_major_views: theory -> term -> string list * term
+  val strip_major_views: theory -> term -> term list * term
   val below_major_views: theory -> term -> term
   val concept_below_views: Proof.context -> term -> thm
   val concept_at: Proof.context -> term -> thm -> thm
@@ -687,12 +687,12 @@ fun views_to thy T D =
       | views _ = [];
   in Option.map views (under_views_to thy (#owner (the_entry thy D)) (Free ("x", T))) end;
 
-(*the constants of the views of major parents at the head of a structure term, the one applied
-  first at the head, with the term below them*)
+(*the views of major parents at the head of a structure term, as constants with their types,
+  the one applied first at the head, with the term below them*)
 fun strip_major_views thy t =
   let
-    fun strip views (u as Const (c, _) $ s) =
-          if is_some (major_view thy c) then strip (c :: views) s else (views, u)
+    fun strip views (u as (v as Const (c, _)) $ s) =
+          if is_some (major_view thy c) then strip (v :: views) s else (views, u)
       | strip views u = (views, u);
   in strip [] t end;
 

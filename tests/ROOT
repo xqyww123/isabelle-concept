@@ -1,7 +1,7 @@
 (* The test sessions of concept, one for each zone, kept out of the component's own ROOT: a
    developer registers them once with "isabelle components -u contrib/concept/tests", or builds
    them with an extra "-d contrib/concept/tests".  Each session has its own directory.  A failed
-   check fails the build; the tests of zones A, B and E also write what they check to a
+   check fails the build; the tests of zones A, B, D and E also write what they check to a
    file NAME.out next to their theory. *)
 
 session Concept_Import_Test in "Import" = Concept +
@@ -369,3 +369,44 @@ session Concept_Locale_Hiding_Test in "Locale_Hiding" = HOL +
     Merge_Three
     Sib_Merge
     No_Locale_Test
+
+session Concept_Notation_Test in "Notation" = Concept +
+  description "
+    Zone D: the notation of concepts (ai-artifacts/CONCEPT_DESIGN_D_NOTATION.md), and the step
+    that inserts the views of major parents (view_step.ML, SPEC_v4).  Some tests also write the
+    messages they check to a file NAME.out next to their theory.
+  "
+  theories
+    View_Step_Test
+    Template_Test
+    Table_Test
+    Table_Merge_Base
+    Table_Merge_A2
+    Table_Merge_B
+    Table_Merge_M1
+    Table_Merge_M2
+    Placeholder_Test
+    Declaration_Test
+    Print_Test
+    Merge_Lib1
+    Merge_Lib2
+    Merge_Test
+    Instance_Test
+    Indexed_Lib
+    Indexed_Test
+    Indexed_Merge_A
+    Indexed_Merge_Test
+    Indexed_Two_Lib
+    Indexed_Two_Test
+    Indexed_Two_Rev
+    Indexed_Two_Merge_A
+    Indexed_Two_Merge_Test
+    Indexed_Two_Reg
+    Indexed_Two_Merge_After
+    Block_Notation_Test
+    Explicit_Test
+    Emptyset_Test
+    Explicit_Lib1
+    Explicit_Lib2
+    Explicit_Merge_Test
+    Marks_Test

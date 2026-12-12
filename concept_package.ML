@@ -1153,7 +1153,7 @@ fun define b {context = header_ctxt, S, substitution}
       (case dest_fact thy1 prop of
         SOME (D, _, t) =>
           let val (views, u) = Concept_Type.strip_major_views thy1 t in
-            if u aconv S andalso D <> base then SOME (D, views) else NONE
+            if u aconv S andalso D <> base then SOME (D, map dest_Const_name views) else NONE
           end
       | NONE => NONE);
     val parent_components : component list =

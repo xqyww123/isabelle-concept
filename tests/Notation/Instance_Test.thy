@@ -1,0 +1,783 @@
+theory Instance_Test
+  imports Concept.Concept
+begin
+
+text \<open>The name of an instance in the body of a concept is a name of the concept (notation plan
+  6.1 "实例名是 key", 6.2 table).  Every failed check fails the build.\<close>
+
+ML \<open>fun check name b = if b then () else error ("Instance_Test: failed: " ^ name);\<close>
+
+concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+  + assumes closed: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y \<in> carrier"
+    and assoc: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult (mult x y) z = mult x (mult y z)"
+    and unit [simp]: "one \<in> carrier" "x \<in> carrier \<Longrightarrow> mult one x = x" "x \<in> carrier \<Longrightarrow> mult x one = x"
+concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
+  + assumes inv_closed: "x \<in> carrier \<Longrightarrow> inv x \<in> carrier"
+    and l_inv: "x \<in> carrier \<Longrightarrow> mult (inv x) x = one"
+
+concept_instance (in group) sub: group
+  where carrier = "H"
+    mult = "monoid.mult (group.monoid \<S>)"
+    one = "monoid.one (group.monoid \<S>)"
+    inv = "group.inv \<S>"
+  if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid \<S>) x y \<in> H"
+    and one_in: "monoid.one (group.monoid \<S>) \<in> H"
+    and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv \<S> x \<in> H"
+    and subset: "H \<subseteq> monoid.carrier (group.monoid \<S>)"
+  for H :: "'a set"
+  by (simp_all add: closed one_in inv_in subsetD[OF subset]
+    monoid.assoc[OF group.monoid[OF group_axiom]] group.monoid[OF group_axiom]
+    group.l_inv[OF group_axiom])
+
+ML \<open>
+val thy = \<^theory>;
+val _ = check "sub is a name" (Concept_Notation.is_name_key thy "sub");
+\<close>
+
+context group
+begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "sub H in the block"
+  (Syntax.read_term ctxt "sub H" aconv Syntax.read_term ctxt "group.sub \<S> H");
+val _ = check "the carrier of a subgroup, by its long name"
+  (can (Syntax.read_term ctxt) "monoid.carrier (group.monoid (sub H))");
+(*6.11: a structure term as a proposition reads as its concept*)
+val _ = check "sub H as a proposition"
+  (Syntax.read_prop ctxt "sub H" aconv Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> H)");
+val _ = check "the long form as a proposition"
+  (Syntax.read_prop ctxt "Instance_Test.group (sub H)" aconv
+    Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> H)");
+(*B7 for a name: the block's inv and Isabelle's own reading of "inv"*)
+val untyped = (case Exn.result (fn () => Syntax.read_term ctxt "inv x = y") () of
+    Exn.Res _ => "(none)"
+  | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
+val _ = check "B7 for a name"
+  (untyped = cat_lines
+    ["Ambiguous name \"inv\"",
+     "Candidates:",
+     "  group.inv \<S>         : 'a \<Rightarrow> 'a                    (from \"Instance_Test.group \<S>\")",
+     "  Hilbert_Choice.inv  : (?'a \<Rightarrow> ?'b) \<Rightarrow> ?'b \<Rightarrow> ?'a    (without a structure)",
+     "Please annotate \"inv\" with its type"]);
+(*an alias of a name the concept mechanism takes over is refused in the block (6.1 consequence 3; the
+  texts in 10.1)*)
+fun alias name target = {kind = Markup.constantN, binding = Binding.name name, name = target};
+fun refused place name reason hint =
+  SOME (cat_lines
+    ["The alias " ^ quote name ^ " is not allowed in " ^ place ^ ", because " ^ reason, hint]);
+val taken_over = "the concept mechanism takes over the parsing of this short name";
+val _ = check "an alias of a component of the concept"
+  (Concept_Notation.alias_error_text ctxt (alias "inv" "Hilbert_Choice.inv") =
+    refused "concept" "inv" taken_over "Please write \"Hilbert_Choice.inv\" instead");
+val _ = check "an alias of an inherited component"
+  (Concept_Notation.alias_error_text ctxt (alias "mult" \<^const_name>\<open>times\<close>) =
+    refused "concept" "mult" taken_over "Please write \"Groups.times_class.times\" instead");
+val _ = check "a name no source provides: no error"
+  (Concept_Notation.alias_error_text ctxt (alias "my_inv" "Hilbert_Choice.inv") = NONE);
+val _ = check "no warning in a block"
+  (Concept_Notation.alias_warning_text ctxt (alias "inv" "Hilbert_Choice.inv") = NONE);
+val _ = check "the declaration of the alias is refused"
+  (is_none (try (Local_Theory.const_alias (Binding.name "inv") "Hilbert_Choice.inv") ctxt));
+\<close>
+end
+
+text \<open>The context of an instance: its sources are the instance term with its concept, then the
+  structure of the host with the concept of \<open>(in C)\<close> (notation plan 6.3.7 item 5).\<close>
+
+context group.sub
+begin
+ML \<open>
+val ctxt = \<^context>;
+fun reads text long = Syntax.read_term ctxt text aconv Syntax.read_term ctxt long;
+val plain = XML.content_of o YXML.parse_body;
+val _ = check "the sources of an instance context"
+  (map (fn {structure_term, concepts, ...} => (Concept_Notation.written_structure structure_term, concepts)) (Concept_Notation.sources ctxt) =
+    [(Syntax.read_term ctxt "group.sub \<S> H", ["Instance_Test.group"]),
+     (Syntax.read_term ctxt "\<S>", ["Instance_Test.group"])]);
+val _ = check "carrier is that of the instance"
+  (reads "carrier" "monoid.carrier (group.monoid (group.sub \<S> H))");
+val _ = check "mult x y is that of the instance"
+  (reads "mult x y" "monoid.mult (group.monoid (group.sub \<S> H)) x y");
+val _ = check "inv x is that of the instance, not of the host"
+  (reads "inv (x::'a)" "group.inv (group.sub \<S> H) (x::'a)");
+val _ = check "the host's, by its structure"
+  (reads "inv\<^bsub>\<S>\<^esub> x" "group.inv \<S> x");
+(*a long candidate stays on one line, so that the table is aligned*)
+val untyped = (case Exn.result (fn () => Syntax.read_term ctxt "inv x = y") () of
+    Exn.Res _ => "(none)"
+  | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
+val _ = check "B7 for a name in an instance context"
+  (untyped = cat_lines
+    ["Ambiguous name \"inv\"",
+     "Candidates:",
+     "  group.inv (group.sub \<S> H)  : 'a \<Rightarrow> 'a                    (from \"Instance_Test.group (sub\<^bsub>\<S>\<^esub> H)\")",
+     "  Hilbert_Choice.inv         : (?'a \<Rightarrow> ?'b) \<Rightarrow> ?'b \<Rightarrow> ?'a    (without a structure)",
+     "Please annotate \"inv\" with its type"]);
+val _ = check "carrier prints back"
+  (plain (Syntax.string_of_term ctxt (Syntax.read_term ctxt "carrier")) = "carrier");
+val _ = check "x \<in> carrier prints back"
+  (plain (Syntax.string_of_term ctxt (Syntax.read_term ctxt "x \<in> carrier")) = "x \<in> carrier");
+\<close>
+end
+
+ML \<open>
+val _ = check "outside the block: no warning"
+  (Concept_Notation.alias_warning_text \<^context>
+    {kind = Markup.constantN, binding = Binding.name "inv", name = "Hilbert_Choice.inv"} = NONE);
+\<close>
+
+text \<open>The table of an instance (6.3.5): what its context defines is read and printed there by its
+  short name and symbol; a key that the type of the instance term has already is refused
+  (6.16 item 3).\<close>
+
+context group.sub
+begin
+definition twice :: "'a \<Rightarrow> 'a" where "twice x = mult x x"
+definition cube :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<odot>\<close> 70) where "cube x y = mult x (mult y y)"
+ML \<open>
+val ctxt = \<^context>;
+fun reads text long = Syntax.read_term ctxt text aconv Syntax.read_term ctxt long;
+val plain = XML.content_of o YXML.parse_body;
+val _ = check "a definition of the instance context, by its short name"
+  (reads "twice (x::'a)" "group.sub.twice \<S> H (x::'a)");
+val _ = check "it prints back"
+  (plain (Syntax.string_of_term ctxt (Syntax.read_term ctxt "twice (x::'a)")) = "twice x");
+val _ = check "its symbol"
+  (reads "(x::'a) \<odot> y" "group.sub.cube \<S> H (x::'a) y");
+val refused_text = Unsynchronized.ref "";
+\<close>
+local_setup \<open>fn lthy =>
+  (case Exn.result (fn () =>
+      Local_Theory.define ((Binding.name "inv", NoSyn), ((Binding.empty, []), \<^term>\<open>\<lambda>x::'a. x\<close>)) lthy) () of
+    Exn.Res _ => lthy
+  | Exn.Exn exn => (refused_text := Protocol_Message.clean_output (Runtime.exn_message exn); lthy))\<close>
+notation mult (infixl \<open>\<oplus>\<close> 65)
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "notation in the instance context: the instance's operation"
+  (Syntax.read_term ctxt "(x::'a) \<oplus> y" aconv
+    Syntax.read_term ctxt "monoid.mult (group.monoid (group.sub \<S> H)) (x::'a) y");
+val no_notation_text = Unsynchronized.ref "";
+\<close>
+local_setup \<open>fn lthy =>
+  (case Exn.result (fn () => Local_Theory.notation_cmd false Syntax.mode_default [("mult", NoSyn)] lthy) () of
+    Exn.Res lthy' => lthy'
+  | Exn.Exn exn => (no_notation_text := Protocol_Message.clean_output (Runtime.exn_message exn); lthy))\<close>
+ML \<open>
+val _ = check "no_notation in the instance context"
+  (String.isPrefix "no_notation cannot be used in the instance context \"group.sub\"" (! no_notation_text) andalso
+   String.isSubstring "\nPlease write no_notation outside the instance context" (! no_notation_text));
+val _ = check "a key that the type has already is refused"
+  (! refused_text = cat_lines
+    ["The name \"inv\" is already bound to \"group.inv\" in concept \"group\"",
+     "The instance context \"group.sub\" cannot bind it to another term",
+     "Please use a different name"]);
+\<close>
+end
+
+text \<open>An alias of a name that nothing provides yet, then a definition of that name in the block:
+  the definition is a key of the block, and its full name reads as the definition.\<close>
+
+context group begin
+alias later = Hilbert_Choice.inv
+definition later :: "'a \<Rightarrow> 'a" where "later x = mult x x"
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the bare name after alias and definition: the block's"
+  (Syntax.read_term ctxt "later (x::'a)" aconv Syntax.read_term ctxt "group.later \<S> (x::'a)");
+val _ = check "its full name: the definition"
+  (case Syntax.read_term ctxt "Instance_Test.group.later" of
+    Const (c, _) => c = "Instance_Test.group.later"
+  | _ => false);
+\<close>
+end
+
+text \<open>The name of the alias is that of a constant under the prefix of the block, which no source
+  provides: here a concealed one.\<close>
+
+context group begin
+local_setup \<open>fn lthy =>
+  lthy |> Local_Theory.define
+    ((Binding.concealed (Binding.name "hidden_c"), NoSyn), ((Binding.empty, []), \<^term>\<open>True\<close>)) |> #2\<close>
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an alias whose name is that of a constant already"
+  (Concept_Notation.alias_error_text ctxt (alias "hidden_c" \<^const_name>\<open>True\<close>) =
+    refused "concept" "hidden_c" "\"group.hidden_c\" is already a constant" "Please use a different name");
+\<close>
+end
+text \<open>A package names what it has just declared by an alias to it, as typedef does for its
+  morphisms: such an alias takes no name and is not refused.\<close>
+
+context group begin
+typedef tt = "UNIV :: nat set" ..
+ML \<open>
+val ctxt = \<^context>;
+val full = Local_Theory.full_name ctxt (Binding.name "hidden_c");
+val _ = check "an alias to the constant of its own full name: no error"
+  (Concept_Notation.alias_error_text ctxt (alias "hidden_c" full) = NONE);
+val _ = check "typedef in the block: its morphisms"
+  (can (Syntax.read_term ctxt) "Rep_tt" andalso can (Syntax.read_term ctxt) "Abs_tt");
+\<close>
+end
+
+context group.sub begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an alias in the context of an instance"
+  (Concept_Notation.alias_error_text ctxt (alias "one" \<^const_name>\<open>one_class.one\<close>) =
+    refused "instance contexts" "one" taken_over "Please write \"Groups.one_class.one\" instead");
+val _ = check "a name no source provides, in the context of an instance: no error"
+  (Concept_Notation.alias_error_text ctxt (alias "my_one" \<^const_name>\<open>one_class.one\<close>) = NONE);
+\<close>
+end
+ML \<open>
+val ctxt = \<^context>;
+val plain = XML.content_of o YXML.parse_body;
+val long = Syntax.read_term ctxt "group.sub.twice (G::'a group) K (x::'a)";
+val _ = check "outside the instance context, with its structure written"
+  (Syntax.read_term ctxt "twice\<^bsub>group.sub (G::'a group) K\<^esub> (x::'a)" aconv long);
+val printed = plain (Syntax.string_of_term ctxt long);
+val _ = check "outside the instance context, it prints with its structure and reads back"
+  (printed = "twice\<^bsub>group.sub G K\<^esub> x" andalso
+   Syntax.read_term ctxt ("(" ^ printed ^ ") :: 'a") aconv long);
+\<close>
+
+ML \<open>
+val _ = check "outside the block: no error"
+  (Concept_Notation.alias_error_text \<^context> (alias "inv" "Hilbert_Choice.inv") = NONE);
+\<close>
+
+text \<open>The table of an instance on a marked structure that is its instance term (ruling M7 step 8).\<close>
+
+lemma fixes G :: "'a group" and K :: "'a set" assumes "group (group.sub G K)" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a mark on an instance term gives the instance's table"
+      (Syntax.read_term ctxt "twice (x::'a)" aconv Syntax.read_term ctxt "group.sub.twice G K (x::'a)");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>Another constant named like a name of the table of an instance prints with a longer name
+  where a source gives that table (6.4 "打印" step 4).\<close>
+
+definition twice :: "'b \<Rightarrow> 'b" where "twice y = y"
+
+ML \<open>
+(*t prints as s, and s reads back as t*)
+fun prints ctxt s t =
+  let val printed = plain (Syntax.string_of_term ctxt t) in
+    check ("prints " ^ quote s ^ ", got " ^ quote printed) (printed = s);
+    check ("reads back " ^ quote s) (Syntax.read_term (Variable.declare_term t ctxt) s aconv t)
+  end;
+val twice_x = Syntax.read_term \<^context> "Instance_Test.twice (x::'a)";
+val _ = prints \<^context> "twice x" twice_x;
+\<close>
+
+lemma fixes G :: "'a group" and K :: "'a set" assumes "group (group.sub G K)" (structure) shows True
+proof -
+  ML_val \<open>val _ = prints \<^context> "Instance_Test.twice x" twice_x\<close>
+  show ?thesis ..
+qed
+
+context group.sub begin
+ML \<open>
+val _ = check "an alias of a name of the instance's table, in its context"
+  (Concept_Notation.alias_error_text \<^context> (alias "twice" \<^const_name>\<open>Instance_Test.twice\<close>) =
+    refused "instance contexts" "twice" taken_over "Please write \"Instance_Test.twice\" instead");
+\<close>
+end
+
+text \<open>A command's bracket on a global instance is a source of known type when printing, as when
+  reading: the instance's table counts.\<close>
+
+concept_instance zint: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+context zint begin
+definition twice :: "int \<Rightarrow> int" where "twice i = i + i"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val twice_i = Syntax.read_term ctxt "Instance_Test.twice (i::int)";
+val _ = prints ctxt "twice i" twice_i;
+val _ = prints (Proof_Context.read_bracket [("zint", SOME "int monoid")] ctxt) "Instance_Test.twice i" twice_i;
+\<close>
+
+text \<open>A bracket on a global instance whose name is also a name of a concept: the stored bracket
+  holds the name parsed, as a trigger, and printing reads it as reading does, so the source is of
+  known type and the instance's table counts (notation plan 11.2 item 12).  A bracket that reading
+  refuses gives no source when printing, and printing does not fail.\<close>
+
+concept 'a named = zq :: 'a + assumes named_triv: "True"
+
+concept_instance zq: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+context zq begin
+definition thrice :: "int \<Rightarrow> int" where "thrice i = i + i + i"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "zq is a name" (Concept_Notation.is_name_key \<^theory> "zq");
+val thrice_i = Syntax.read_term ctxt "Instance_Test.zq.thrice (i::int)";
+val _ = prints (Proof_Context.read_bracket [("zq", SOME "int monoid")] ctxt) "thrice i" thrice_i;
+val _ =
+  let val printed = plain (Syntax.string_of_term (Proof_Context.read_bracket [("G", SOME "nat")] ctxt) twice_i)
+  in check ("under a bracket that reading refuses: prints " ^ quote printed) (printed = "twice i") end;
+\<close>
+
+text \<open>The entries of an instance's table are added to those the structure has otherwise, never put
+  first and never left out (notation plan 6.4 (c), 11.2 item 11): \<open>k\<^bsub>C K\<^esub>\<close> reads the
+  instance's entry where \<open>C\<close> has none; a concept on the type that declares the key later gives
+  a second term, which is an ambiguity.\<close>
+
+ML \<open>
+fun message f =
+  (case Exn.result f () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+val ctxt = \<^context>;
+val zint_twice = Syntax.read_term ctxt "Instance_Test.zint.twice (i::int)";
+val _ = check "twice\<^bsub>monoid zint\<^esub>: the instance's entry, as monoid has none"
+  (Syntax.read_term ctxt "twice\<^bsub>monoid zint\<^esub> (i::int)" aconv zint_twice);
+val _ = check "twice\<^bsub>zint\<^esub>: the instance's entry, as the type has none"
+  (Syntax.read_term ctxt "twice\<^bsub>zint\<^esub> (i::int)" aconv zint_twice);
+val _ = prints ctxt "twice\<^bsub>zint\<^esub> i" zint_twice;
+\<close>
+
+concept 'a mon2 = "'a monoid" + assumes mon2_triv: "True"
+
+context mon2 begin
+definition twice :: "'a \<Rightarrow> 'a" where "twice x = mult x x"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "twice\<^bsub>zint\<^esub>: mon2 on the type gives another term: ambiguous"
+  (case message (fn () => Syntax.read_term ctxt "twice\<^bsub>zint\<^esub> (i::int)") of
+    SOME msg => String.isPrefix "Ambiguous name" msg
+  | NONE => false);
+(*a row of an instance's table has no concept, so no k\<^bsub>C K\<^esub> (6.8 P1.1)*)
+val _ = prints ctxt "zint.twice i" zint_twice;
+\<close>
+
+text \<open>A source on the structure whose concepts lack the key: reading goes on by type, and the
+  instance's entry is added to those of the type (6.4 (c) items 2 and 3).\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "twice\<^bsub>zint\<^esub> under a bracket of monoid zint: by type, ambiguous with mon2"
+  (case message (fn () =>
+      Syntax.read_term (Proof_Context.read_bracket [("zint", SOME "int monoid")] ctxt) "twice\<^bsub>zint\<^esub> (i::int)") of
+    SOME msg => String.isPrefix "Ambiguous name" msg
+  | NONE => false);
+(*printing asks the same: twice\<^bsub>zint\<^esub> would not read back; a fixed twice blocks the
+  form without a structure*)
+val ctxt_b =
+  Proof_Context.read_bracket [("zint", SOME "int monoid")] ctxt
+  |> Proof_Context.add_fixes [(\<^binding>\<open>twice\<close>, NONE, NoSyn)] |> #2;
+val _ = prints ctxt_b "zint.twice i" zint_twice;
+\<close>
+
+text \<open>A structure whose type is known only in part (11.2 item 11, the structure of a source): a
+  constant applied to subterms is typed by its own type, and a subterm of unknown type is a copy.
+  The instance term group.sub ?S ?H then matches by the ordinary typed matching, so the instance's
+  table counts on a mark, on a written structure, and on a command's bracket when printing.\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val sub_twice = Syntax.read_term ctxt "group.sub.twice (G::'a group) K (x::'a)";
+val _ = check "a mark on an instance term, K of unknown type"
+  (Syntax.read_prop ctxt "group (group.sub (G::'a group) K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y" aconv
+    Syntax.read_prop ctxt "group (group.sub (G::'a group) K) \<Longrightarrow> group.sub.twice G K (x::'a) = y");
+val _ = check "a mark on an instance term, G and K of unknown type"
+  (Syntax.read_prop ctxt "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> cube (x::'a) y = z" aconv
+    Syntax.read_prop ctxt "group (group.sub (G::'a group) K) \<Longrightarrow> group.sub.cube G K (x::'a) y = z");
+(*the type of G is linked to that of x only by the instance's entry; Isabelle's own twice reads
+  for every other type of G, so the types do not decide (E2); the type of the occurrence is
+  determined, so several terms fit and the report asks for one (R6.4)*)
+val twice_lines =
+  ["Candidates:",
+   "  group.sub.twice G K  : ?'a \<Rightarrow> ?'a    (from \"Instance_Test.group (group.sub G K)\")",
+   "  Instance_Test.twice  : ?'a \<Rightarrow> ?'a    (without a structure)"];
+val _ = check "the same with a name that Isabelle also reads: ambiguous"
+  (message (fn () => Syntax.read_prop ctxt "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y") =
+    SOME (cat_lines
+     ["Ambiguous name \"twice\"",
+      "Candidates:",
+      "  group.sub.twice G K  : 'a \<Rightarrow> 'a    (from \"Instance_Test.group (group.sub G K)\", if G :: 'a group)",
+      "  Instance_Test.twice  : 'a \<Rightarrow> 'a    (without a structure)",
+      "Please write one of the above terms"]));
+val _ = check "the same with the type of the occurrence open: B7"
+  (message (fn () => Syntax.read_prop ctxt "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice x = y") =
+    SOME (cat_lines (["Ambiguous name \"twice\""] @ twice_lines @ ["Please annotate \"twice\" with its type"])));
+val _ = check "the same with K typed" (Syntax.read_prop ctxt
+  "group (group.sub G (K::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y" aconv
+  Syntax.read_prop ctxt "group (group.sub G (K::'a set)) \<Longrightarrow> group.sub.twice G K (x::'a) = y");
+val _ = check "the same with the structure typed" (Syntax.read_prop ctxt
+  "group (group.sub G K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y" aconv
+  Syntax.read_prop ctxt "group (group.sub (G::'a group) K) \<Longrightarrow> group.sub.twice G K (x::'a) = y");
+val _ = check "the same with the structure of another type: Isabelle's twice" (Syntax.read_prop ctxt
+  "group (group.sub G K :: 'b group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y" aconv
+  Syntax.read_prop ctxt "group (group.sub (G::'b group) K) \<Longrightarrow> Instance_Test.twice (x::'a) = y");
+val _ = check "a written structure, G and K of unknown type"
+  (Syntax.read_term ctxt "twice\<^bsub>group.sub G K\<^esub> (x::'a)" aconv sub_twice);
+val _ = prints (Proof_Context.read_bracket [("group.sub G K", SOME "'a group")] ctxt) "twice x" sub_twice;
+\<close>
+
+text \<open>A bracket that reading refuses, on a structure whose printing asks the printing rows: it
+  is read in a context where it is no source yet, so its message prints and printing returns.\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val no_type = Proof_Context.read_bracket [("group.sub G K", NONE)] ctxt;
+val _ = check "printing under a bracket without a type returns, as without the bracket"
+  (plain (Syntax.string_of_term no_type sub_twice) = "twice\<^bsub>group.sub G K\<^esub> x");
+val _ = check "reading under it gives the message"
+  (case message (fn () => Syntax.read_term no_type "x") of
+    SOME msg => String.isPrefix "The structure \"group.sub G K\"" msg andalso
+      String.isSubstring " must be annotated with a concept type" msg
+  | NONE => false);
+\<close>
+
+text \<open>A structure whose first argument has a type variable of its own: the concept's type
+  arguments stay apart from it.\<close>
+
+definition img :: "('b \<Rightarrow> 'a) \<Rightarrow> 'b group \<Rightarrow> 'a group" where "img f G = undefined"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "group.sub (img f G) H, f :: nat => int"
+  (Syntax.read_prop ctxt "group (group.sub (img (f::nat \<Rightarrow> int) G) H) \<lbrakk>structure\<rbrakk> \<Longrightarrow> cube (x::int) y = z" aconv
+    Syntax.read_prop ctxt "group (group.sub (img (f::nat \<Rightarrow> int) G) H) \<Longrightarrow> group.sub.cube (img f G) H (x::int) y = z");
+val _ = check "the condition is on f"
+  (message (fn () => Syntax.read_prop ctxt
+      "group (group.sub (img f G) H) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y") =
+    SOME (cat_lines
+     ["Ambiguous name \"twice\"",
+      "Candidates:",
+      "  group.sub.twice (img f G) H  : 'a \<Rightarrow> 'a    (from \"Instance_Test.group (group.sub (img f G) H)\", if f :: _ \<Rightarrow> 'a)",
+      "  Instance_Test.twice          : 'a \<Rightarrow> 'a    (without a structure)",
+      "Please write one of the above terms"]));
+\<close>
+
+text \<open>A copy whose type the candidate leaves free, before the copy that needs a type: the
+  condition is on the latter (R6.4).\<close>
+
+definition pinned :: "'u \<Rightarrow> 'a group \<Rightarrow> 'a group" where "pinned u G = G"
+
+ML \<open>
+val ctxt = \<^context>;
+val free_copy = message (fn () => Syntax.read_prop ctxt
+  "group (group.sub (pinned u G) H) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y");
+val _ = check ("the condition is on G, got " ^ the_default "(none)" free_copy)
+  (free_copy =
+    SOME (cat_lines
+     ["Ambiguous name \"twice\"",
+      "Candidates:",
+      "  group.sub.twice (pinned u G) H  : 'a \<Rightarrow> 'a    (from \"Instance_Test.group (group.sub (pinned u G) H)\", if G :: 'a group)",
+      "  Instance_Test.twice             : 'a \<Rightarrow> 'a    (without a structure)",
+      "Please write one of the above terms"]));
+\<close>
+
+text \<open>A global instance whose constant has a type variable and no argument: its table counts.\<close>
+
+concept_instance pset: "'a set monoid"
+  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  by auto
+
+context pset begin
+definition sq :: "'a set \<Rightarrow> 'a set" where "sq X = mult X X"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val pset_sq = Syntax.read_term ctxt "Instance_Test.pset.sq (X::nat set)";
+val _ = check "sq\<^bsub>pset\<^esub>: the instance's entry"
+  (Syntax.read_term ctxt "sq\<^bsub>pset\<^esub> (X::nat set)" aconv pset_sq);
+val _ = prints ctxt "sq\<^bsub>pset\<^esub> X" pset_sq;
+\<close>
+
+text \<open>Two notations for one symbol in one instance context: the later supersedes, as in a concept
+  (3.8).\<close>
+
+context zint begin
+definition zp1 :: "int \<Rightarrow> int \<Rightarrow> int" where "zp1 i j = i + j"
+definition zp2 :: "int \<Rightarrow> int \<Rightarrow> int" where "zp2 i j = i - j"
+notation zp1 (infixl \<open>\<oslash>\<close> 70)
+notation zp2 (infixl \<open>\<oslash>\<close> 70)
+ML \<open>
+val _ = check "the later notation for one symbol in an instance context supersedes"
+  (Syntax.read_term \<^context> "(x::int) \<oslash> y" aconv Syntax.read_term \<^context> "Instance_Test.zint.zp2 (x::int) y");
+\<close>
+end
+
+text \<open>Two tables on one constant: the member \<open>fam.cmon\<close> of a family continues \<open>fam.monoid\<close>.
+  In an instance context the first table on its lookup chain with the key wins; elsewhere two
+  different terms are an ambiguity (3.5).\<close>
+
+concept 'a cmon = "'a monoid" + assumes cmon_comm: "mult x y = mult y x"
+
+concept_family fam
+
+concept_instance fam: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance fam: cmon
+  by (auto simp: algebra_simps)
+
+context fam.monoid begin
+definition dbl :: "int \<Rightarrow> int" where "dbl i = i + i"
+end
+
+context fam.cmon begin
+definition dbl :: "int \<Rightarrow> int" where "dbl i = 2 * i"
+ML \<open>
+val _ = check "in the context of fam.cmon: its own table first on the chain"
+  (Syntax.read_term \<^context> "dbl\<^bsub>fam.monoid\<^esub> (i::int)" aconv
+    Syntax.read_term \<^context> "Instance_Test.fam.cmon.dbl (i::int)");
+\<close>
+end
+
+context fam.monoid begin
+ML \<open>
+val _ = check "in the context of fam.monoid: fam.cmon is not on its chain"
+  (Syntax.read_term \<^context> "dbl\<^bsub>fam.monoid\<^esub> (i::int)" aconv
+    Syntax.read_term \<^context> "Instance_Test.fam.monoid.dbl (i::int)");
+\<close>
+end
+
+ML \<open>
+val _ = check "outside the instance contexts: two tables, two terms, an ambiguity"
+  (case message (fn () => Syntax.read_term \<^context> "dbl\<^bsub>fam.monoid\<^esub> (i::int)") of
+    SOME msg => String.isPrefix "Ambiguous name" msg
+  | NONE => false);
+\<close>
+
+text \<open>The lookup chain, not the order of the declarations: a key defined first in fam.cmon, then in
+  fam.monoid.\<close>
+
+context fam.cmon begin
+definition trp :: "int \<Rightarrow> int" where "trp i = 3 * i"
+end
+
+context fam.monoid begin
+definition trp :: "int \<Rightarrow> int" where "trp i = i + i + i"
+end
+
+context fam.cmon begin
+ML \<open>
+val _ = check "in the context of fam.cmon: its own table first, whatever was declared first"
+  (Syntax.read_term \<^context> "trp\<^bsub>fam.monoid\<^esub> (i::int)" aconv
+    Syntax.read_term \<^context> "Instance_Test.fam.cmon.trp (i::int)");
+\<close>
+end
+
+text \<open>A table on the constant that is not on the chain does not count in an instance context:
+  fam.ccmon is below fam.cmon.\<close>
+
+concept 'a ccmon = "'a cmon" + assumes ccmon_triv: "True"
+
+concept_instance fam: ccmon
+  by -
+
+context fam.monoid begin
+definition qd :: "int \<Rightarrow> int" where "qd i = i"
+end
+
+context fam.ccmon begin
+definition qd :: "int \<Rightarrow> int" where "qd i = 0 + i"
+end
+
+context fam.cmon begin
+ML \<open>
+val _ = check "in the context of fam.cmon: the first table on its chain, fam.ccmon not counted"
+  (Syntax.read_term \<^context> "qd\<^bsub>fam.monoid\<^esub> (i::int)" aconv
+    Syntax.read_term \<^context> "Instance_Test.fam.monoid.qd (i::int)");
+\<close>
+end
+
+text \<open>The chain is taken for each key: a symbol at another pattern from a table further on the
+  chain still counts (3.5, a symbol's key is its name and pattern).\<close>
+
+context fam.monoid begin
+definition sop :: "int set \<Rightarrow> int set \<Rightarrow> int set" (infixl \<open>\<circledcirc>\<close> 70) where "sop A B = A \<inter> B"
+end
+
+context fam.cmon begin
+definition eop :: "int \<Rightarrow> int \<Rightarrow> int" (infixl \<open>\<circledcirc>\<close> 70) where "eop i j = i * j"
+ML \<open>
+val _ = check "in the context of fam.cmon: the symbol on sets from fam.monoid"
+  (Syntax.read_term \<^context> "(A::int set) \<circledcirc>\<^bsub>fam.monoid\<^esub> B" aconv
+    Syntax.read_term \<^context> "Instance_Test.fam.monoid.sop A B");
+val _ = check "in the context of fam.cmon: the symbol on elements from its own table"
+  (Syntax.read_term \<^context> "(i::int) \<circledcirc>\<^bsub>fam.monoid\<^esub> j" aconv
+    Syntax.read_term \<^context> "Instance_Test.fam.cmon.eop i j");
+\<close>
+end
+
+text \<open>An entry of an instance's table that does not take the ambient structure: its structure
+  pattern keeps a variable, so no form with a written structure is printed (P4).\<close>
+
+context group.sub begin
+definition hset :: "'a set" where "hset = H \<inter> H"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val hset = Syntax.read_term ctxt "group.sub.hset";
+val hset_t =
+  list_comb (hset, map_index (fn (i, T) => Free ("v" ^ string_of_int i, T)) (binder_types (fastype_of hset)));
+val printed = plain (Syntax.string_of_term ctxt hset_t);
+val _ = check ("an entry without the ambient structure prints no variable: " ^ quote printed)
+  (not (String.isSubstring "?" printed) andalso
+   can (Syntax.read_term (Variable.declare_term hset_t ctxt)) printed);
+\<close>
+
+text \<open>A schematic structure is no variable of the row: the forms with a written structure are
+  printed (8.3, P4).\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val ctxt_s = Proof_Context.set_mode Proof_Context.mode_schematic ctxt;
+val schematic = Syntax.read_term ctxt_s;
+val _ = prints ctxt_s "carrier\<^bsub>Instance_Test.group ?G\<^esub>"
+  (schematic "monoid.carrier (group.monoid (?G::'a group))");
+val _ = prints ctxt_s "twice\<^bsub>group.sub ?G ?K\<^esub> ?x"
+  (schematic "group.sub.twice (?G::'a group) ?K (?x::'a)");
+\<close>
+
+text \<open>A name that is a keyword of the grammar here is not printed with a written structure
+  (8.4): \<open>carrier\<^bsub>M\<^esub>\<close> would not parse.\<close>
+
+context fixes M :: "'a monoid"
+begin
+
+notation Set.empty (\<open>carrier\<close>)
+
+ML \<open>
+val ctxt = \<^context>;
+val t = Syntax.read_term ctxt "monoid.carrier M";
+val printed = plain (Syntax.string_of_term ctxt t);
+val _ = check ("a name that is a keyword: no written structure, got " ^ quote printed)
+  (not (String.isSubstring "\<^bsub>" printed) andalso Syntax.read_term ctxt printed aconv t);
+\<close>
+
+(*notation of a global constant here is global: taken back*)
+no_notation Set.empty (\<open>carrier\<close>)
+
+end
+
+section \<open>The hooks of concept_instance (C 4, 7.2)\<close>
+
+ML \<open>
+val shown_text = Protocol_Message.clean_output;
+(*the errors of the commands of a text, which are run from the theory*)
+fun errors_of thy text =
+  let
+    val trs =
+      Outer_Syntax.parse_text thy (fn () => {skip_theory = false, theory = thy})
+        Position.start text;
+    fun run tr (msgs, SOME st) =
+          let val (errs, st') = Toplevel.command_errors tr st
+          in (msgs @ map (shown_text o #2 o #1) errs, st') end
+      | run _ result = result;
+  in #1 (fold run trs ([], SOME (Toplevel.make_state (SOME (Context.Theory thy))))) end;
+fun complaint thy text =
+  (case errors_of thy text of [] => "no error" | msgs => cat_lines msgs);
+\<close>
+
+text \<open>A nested instance's name is checked where the command has defined the constant, before the
+  proof: the command alone, which no proof ends, is refused (3.7).\<close>
+
+ML \<open>
+val got =
+  complaint \<^theory>
+    ("concept_instance (in mon2) carrier: monoid where carrier = \"H\" " ^
+     "mult = \"monoid.mult \<S>\" one = \"monoid.one \<S>\" for H");
+val _ = check ("a nested instance of a refinement named after an inherited name, refused at the command: " ^ quote got)
+  (got = cat_lines
+    ["The name \"carrier\" is already bound to \"monoid.carrier\" in concept \"monoid\"",
+     "Concept \"mon2\" inherits this name and cannot define it again",
+     "Please use a different name"]);
+\<close>
+
+text \<open>A message that the declaration of a concept prints about one of its facts, where the type
+  layer has the concept but zone A's package has not stored it yet and zone D's data has no place
+  for it: printing raises nothing.\<close>
+
+ML \<open>
+val got =
+  complaint \<^theory>
+    "concept 'a e4 = \"'a group\" + f :: 'a + assumes equality: \"x = (x :: 'a)\"";
+val _ = check ("a fact printed while its concept is declared: " ^ quote got)
+  (String.isPrefix "The name \"equality\" is already bound to the fact e4.equality" got andalso
+   not (String.isSubstring "Unknown concept" got));
+\<close>
+
+text \<open>A member of a family whose condition writes a symbol under a mark, where only the member link
+  gives the type of a parameter: the trials of the links read in the reading that asks only
+  whether the types fit (C 4, 5.9).\<close>
+
+concept 'a lmonoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+concept 'a lgroup = "'a lmonoid" + inv :: "'a \<Rightarrow> 'a"
+
+setup \<open>
+  fn thy =>
+    let
+      val {term, ...} =
+        the (find_first (fn e: Concept_Notation.own => #key e = "mult")
+          (Concept_Notation.own_entries thy \<^const_name>\<open>lmonoid\<close>));
+    in
+      Concept_Notation.declare_notation {concept = \<^const_name>\<open>lmonoid\<close>, name = "mult", term = term,
+        mixfix = Infixl (Input.string "*", 70, Position.no_range)} thy
+    end
+\<close>
+
+declare [[quick_and_dirty]]
+
+concept_family lfam
+
+concept_instance lfam: lmonoid
+  where carrier = "H"  mult = "lmonoid.mult G"  one = "lmonoid.one G"
+  if G: "'a lmonoid"
+  for H :: "'a set"
+  sorry
+
+concept_instance lfam: lgroup
+  where inv = "lgroup.inv G"
+  if G: "'a lgroup" (structure)
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> x * y \<in> H"
+  for H
+  sorry
+
+declare [[quick_and_dirty = false]]
+
+ML \<open>
+val T = Logic.unvarifyT_global (Sign.the_const_type \<^theory> \<^const_name>\<open>lfam.lgroup\<close>);
+val _ = check ("the member link gives the type of H: " ^ Syntax.string_of_typ \<^context> T)
+  (T = \<^typ>\<open>'a lgroup \<Rightarrow> 'a set \<Rightarrow> 'a lgroup\<close>);
+\<close>
+
+section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>
+
+context
+begin
+
+unbundle no concept_name_subscript_syntax
+
+ML \<open>
+val _ = prints \<^context> "pset.sq X" pset_sq;
+\<close>
+
+end
+
+end

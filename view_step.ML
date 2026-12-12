@@ -5,29 +5,18 @@ to its major parent has a type of its own, and its major parent is reached throu
 constant.  At reading, a term check at stage -200 puts the chain of major-parent views over an
 argument whose concept, known before type inference, is a strict major descendant of the concept
 that its position asks for.  At printing, an uncheck at stage 2 hides the views that reading puts
-back.  Ported from the model round6/session_probe/HA_Model.thy: clause version v5, the node rule,
-requirements (a) and (b), and the early exits of SPEC_v4 3.8.
+back.  Ported from the model round6/session_probe/HA_Model.thy: clause version v5, requirements (a)
+and (b), and the early exits of SPEC_v4 3.8; not the model's rule for deferred nodes (SPEC_v4
+3.3.6), which waits for Pure's deferred node interface (D 13).
 *)
 
 signature CONCEPT_VIEW_STEP =
 sig
   val show_concepts: bool Config.T
   val enabled: bool Config.T
-  val deferred_head: (Proof.context -> term -> bool) Unsynchronized.ref
   val owner: Proof.context -> typ -> string option
-  val chain: theory -> string -> string -> string list option
-  val run_context: Proof.context -> Proof.context
-  val asked: Proof.context -> (typ * typ) list -> term -> int -> string option
-  val table: Proof.context -> term list -> string Symtab.table
-  type site
-  val sites: term list -> site list
-  val down: int -> site -> site
-  val concept_of: Proof.context -> string Symtab.table -> site -> (typ * typ) list -> term ->
-    string option
-  val copy_binder_types: Proof.context -> term list -> term list
-  val insertion_pass: Proof.context -> string Symtab.table -> term list -> term list
-  val needs_step: Proof.context -> term list -> bool
-  val check: Proof.context -> term list -> term list
+  val copy_written_types: Proof.context -> term list -> term list
+  val insert_views: Proof.context -> term list -> term list
   val hide: Proof.context -> term -> term
 end;
 
@@ -39,12 +28,8 @@ struct
 (*zone D's display switch (SPEC_v4 3.6): on, every view prints*)
 val show_concepts = Attrib.setup_config_bool \<^binding>\<open>show_concepts\<close> (K false);
 
-(*for tests only: off, reading does not run the step; the design has no such switch*)
-val enabled = Attrib.setup_config_bool \<^binding>\<open>concept_view_step\<close> (K true);
-
-(*the coercion engine's node kinds (SPEC_v4 3.3.6): whether an active node kind recognizes the
-  head of an application, whose type a later stage then decides; set where the engine is loaded*)
-val deferred_head = Unsynchronized.ref (fn (_: Proof.context) => fn (_: term) => false);
+(*for tests only, from ML: off, reading does not run the step; the design has no such switch*)
+val enabled = Config.declare_bool ("concept_view_step", \<^here>) (K true);
 
 
 
@@ -202,16 +187,6 @@ fun head_type ctxt (bs: (typ * typ) list) h =
   n arguments (Res: its owner, possibly none; Alone: the clause decides)*)
 datatype result_class = Res of string option | Alone;
 
-(*computed once in a run of the step: the run's context holds the table*)
-structure Constant_Info = Proof_Data
-(
-  type T = (string option list * result_class list) option Symtab.table Synchronized.var option;
-  fun init _ = NONE;
-);
-
-fun run_context ctxt =
-  Constant_Info.put (SOME (Synchronized.var "constant_info" Symtab.empty)) ctxt;
-
 fun constant_info ctxt c =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -219,22 +194,27 @@ fun constant_info ctxt c =
       | result (U as Type _) = Res (owner_of thy U)
       | result (TFree _) = Res NONE
       | result _ = Alone;
-    (*every part of an expanded type is expanded*)
+    (*a constant's type is stored certified: its abbreviations are expanded*)
     fun info (U as Type ("fun", [A, B])) =
           let val (asks, results) = info B
           in (owner_of thy A :: asks, result U :: results) end
       | info U = ([], [result U]);
-  in Option.map (info o expand ctxt) (Type_Infer_Context.const_type ctxt c) end;
+  in Option.map info (Type_Infer_Context.const_type ctxt c) end;
+
+(*computed once in a run of the step: the run's context holds the cache*)
+structure Constant_Info = Proof_Data
+(
+  type T = (string -> (string option list * result_class list) option) option;
+  fun init _ = NONE;
+);
+
+fun run_context ctxt =
+  Constant_Info.put (SOME (Symtab.apply_unsynchronized_cache (constant_info ctxt))) ctxt;
 
 fun const_info ctxt c =
   (case Constant_Info.get ctxt of
-    NONE => constant_info ctxt c
-  | SOME var =>
-      (case Symtab.lookup (Synchronized.value var) c of
-        SOME info => info
-      | NONE =>
-          let val info = constant_info ctxt c
-          in Synchronized.change var (Symtab.update (c, info)); info end));
+    SOME info => info c
+  | NONE => constant_info ctxt c);
 
 
 (* the concept asked, the table of the variables' concepts *)
@@ -498,8 +478,7 @@ fun clause_copy ctxt env (site: site) (bs: (typ * typ) list) a (idx, pbatch, cou
     fun place lev T (u, u') =
       fixed_type (expand ctxt T) andalso no_inner lev u andalso no_live_link u';
 
-    (*the copy: the prepared argument; places as dummy patterns; each variable at its known type;
-      a deferred subterm at a held parameter*)
+    (*the copy: the prepared argument; places as dummy patterns; each variable at its known type*)
     fun var_copy t t' =
       (case Option.mapPartial (AList.lookup (op =) memo) (atom_key t) of
         SOME K => retype K t'
@@ -526,11 +505,7 @@ fun clause_copy ctxt env (site: site) (bs: (typ * typ) list) a (idx, pbatch, cou
                     | NONE => cp lev ibs xx);
                   val h'' = cp lev ibs (h, h');
                   val args' = map_index arg args;
-                in
-                  if ! deferred_head ctxt (strip_pos h) then
-                    Type.constraint (new_held ()) (list_comb (h'', args'))
-                  else list_comb (h'', args')
-                end)
+                in list_comb (h'', args') end)
       | (Free _, _) => var_copy t t'
       | (Var _, _) => if binding t then t' else var_copy t t'
       (*a constant's instance is fresh in this preparation and in infer_types' own*)
@@ -650,7 +625,8 @@ fun ins ctxt env (site: site) bs t =
             in list_comb (ins ctxt env (funpow n (down 0) site) bs h, map_index arg args) end)
   | _ => t);
 
-fun insertion_pass ctxt env ts = map2 (fn site => ins ctxt env site []) (sites ts) ts;
+fun insertion_pass run ts =
+  let val env = table run ts in map2 (fn site => ins run env site []) (sites ts) ts end;
 
 
 
@@ -676,25 +652,21 @@ fun needs_step ctxt ts =
       | walk _ = false;
   in exists walk ts end;
 
-(*A0, A1, A4; until zone D's reading (A2) exists, A3 is A1*)
-fun check ctxt ts =
-  if not (Config.get ctxt enabled) orelse not (needs_step ctxt ts) then ts
-  else
-    let
-      val run = run_context ctxt;
-      val ts' = copy_binder_types run ts;
-    in insertion_pass run (table run ts') ts' end;
+(*whether the step runs on the batch*)
+fun runs ctxt ts = Config.get ctxt enabled andalso needs_step ctxt ts;
+
+(*A0: the types written on binders copied into their slots, before zone D's reading*)
+fun copy_written_types ctxt ts = if runs ctxt ts then copy_binder_types ctxt ts else ts;
+
+(*A4: the views inserted, after zone D's reading, by the concepts of the variables in the batch
+  as zone D left it*)
+fun insert_views ctxt ts = if runs ctxt ts then insertion_pass (run_context ctxt) ts else ts;
 
 
 
 (** the hiding at printing (SPEC_v4 3.5) **)
 
 fun erase t = Term.map_types (K dummyT) t;
-
-(*a stack of major-parent views: the view constants, outermost first, and the base*)
-fun peel thy (t as ((f as Const (v, _)) $ u)) =
-      if is_view thy v then let val (vs, b) = peel thy u in (f :: vs, b) end else ([], t)
-  | peel _ t = ([], t);
 
 (*the head as the printed text shows it*)
 fun print_asked ctxt h i = asked ctxt [] (erase h) i;
@@ -715,19 +687,18 @@ fun hidden_all ctxt t =
         fun arg (i, a) =
           if i = 0 andalso is_trigger h then erase a
           else
-            (case (print_asked ctxt h i, peel thy a) of
+            (case (print_asked ctxt h i, Concept_Type.strip_major_views thy a) of
               (SOME _, (_ :: _, b)) => hidden_all ctxt b
             | _ => hidden_all ctxt a);
       in list_comb (h', map_index arg args) end
   | _ => erase t);
 
-(*the views fs over b, the outer k of them hidden*)
-fun rebuild _ [] b = b
-  | rebuild k (f :: fs) b =
-      if k > 0 then
-        Const (\<^const_name>\<open>hidden_view\<close>, fastype_of f --> fastype_of f) $ f $
-          rebuild (k - 1) fs b
-      else f $ rebuild 0 fs b;
+fun hidden v b = Const (\<^const_name>\<open>hidden_view\<close>, fastype_of v --> fastype_of v) $ v $ b;
+
+(*the views over b, the one applied first at the head first: all hidden where P1 restores them,
+  else all but that one*)
+fun rebuild restored (v :: vs) b = fold hidden vs (if restored then hidden v b else v $ b)
+  | rebuild _ [] b = b;
 
 (*the step run once on P0; a stack is restored where P1 carries the same views*)
 fun hide ctxt t0 =
@@ -740,9 +711,7 @@ fun hide ctxt t0 =
       let
         val run = run_context ctxt;
         val p0 = hidden_all run t0;
-        val p1 = ins run (table run [p0]) (the_single (sites [p0])) [] p0;
-        fun name (Const (v, _)) = v
-          | name _ = "";
+        val p1 = the_single (insertion_pass run [p0]);
         fun tr t p =
           (case (t, p) of
             (Abs (x, T, b), Abs (_, _, pb)) => Abs (x, T, tr b pb)
@@ -754,15 +723,15 @@ fun hide ctxt t0 =
                 fun arg ((i, a), pa) =
                   if i = 0 andalso is_trigger h then a
                   else
-                    (case (print_asked run h i, peel thy a) of
+                    (case (print_asked run h i, Concept_Type.strip_major_views thy a) of
                       (SOME _, (vs as _ :: _, b)) =>
                         let
-                          val (ws, pb) = peel thy pa;
-                          val k = if map name ws = map name vs then length vs else length vs - 1;
-                        in rebuild k vs (tr b pb) end
+                          val (ws, pb) = Concept_Type.strip_major_views thy pa;
+                          val restored = map dest_Const_name ws = map dest_Const_name vs;
+                        in rebuild restored vs (tr b pb) end
                     (*views that P1 put over an argument that carries none in t (only on an
                       ill-typed term, as an error message prints one) are walked past*)
-                    | (_, ([], _)) => tr a (snd (peel thy pa))
+                    | (_, ([], _)) => tr a (Concept_Type.below_major_views thy pa)
                     | _ => tr a pa);
               in
                 if length args <> length pargs then t

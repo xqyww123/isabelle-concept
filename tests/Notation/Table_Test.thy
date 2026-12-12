@@ -1,0 +1,688 @@
+theory Table_Test
+  imports Concept.Concept
+begin
+
+text \<open>The static notation table of a concept, the structure of the block as the only source,
+  and the reading of a trigger that has one candidate (notation plan 6.2, 6.3.1 to 6.3.4, 6.3.7
+  level 5, 6.3.8, 6.4 first step).  Until the command hands the mixfix of a component over, the
+  tests give components their symbols from ML.\<close>
+
+ML \<open>
+fun check name b = if b then () else error ("Table_Test: failed: " ^ name);
+
+(*a symbol for the component or definition of this name*)
+fun symbol concept name mx thy =
+  let
+    val {term, ...} =
+      the (find_first (fn e: Concept_Notation.own => #key e = name)
+        (Concept_Notation.own_entries thy concept));
+  in
+    Concept_Notation.declare_notation {concept = concept, name = name, term = term, mixfix = mx} thy
+  end;
+
+fun infixl_ s p = Infixl (Input.string s, p, Position.no_range);
+fun infix_ s p = Infix (Input.string s, p, Position.no_range);
+
+fun reads ctxt s expected = Syntax.read_term ctxt s aconv Syntax.read_term ctxt expected;
+
+fun message f =
+  (case Exn.result f () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+
+(*the message of a command that is refused, the line of its position left out*)
+fun refusal thy text =
+  (case Exn.result (fn () =>
+      fold Toplevel.command_exception (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.none text)
+        (Toplevel.make_state (SOME (Context.Theory thy)))) () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn =>
+      SOME (Protocol_Message.clean_output (Runtime.exn_message exn)
+        |> split_lines |> filter_out (String.isPrefix "At command") |> filter_out (fn l => l = "") |> cat_lines));
+
+(*the keys of the table of a concept*)
+fun keys thy concept = sort_distinct string_ord (map #key (Concept_Notation.table thy concept));
+fun entry_terms thy concept key =
+  Concept_Notation.table thy concept |> filter (fn e => #key e = key) |> map #term;
+\<close>
+
+
+section \<open>A concept with components\<close>
+
+concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+  + assumes closed: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y \<in> carrier"
+    and assoc: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult (mult x y) z = mult x (mult y z)"
+    and unit: "one \<in> carrier" "x \<in> carrier \<Longrightarrow> mult one x = x" "x \<in> carrier \<Longrightarrow> mult x one = x"
+
+setup \<open>
+  symbol \<^const_name>\<open>monoid\<close> "mult" (infixl_ "\<otimes>" 70)
+  #> symbol \<^const_name>\<open>monoid\<close> "one" (Mixfix.mixfix "\<one>")
+\<close>
+
+ML \<open>
+val thy = \<^theory>;
+val monoid = \<^const_name>\<open>monoid\<close>;
+val _ = check "the names of the components are keys"
+  (forall (Concept_Notation.is_name_key thy) ["carrier", "mult", "one"]);
+val _ = check "the keys of monoid"
+  (keys thy monoid = ["_const_one", "_infix_otimes", "carrier", "mult", "one"]);
+val _ = check "the entry of a component is its selector on the structure"
+  (case entry_terms thy monoid "carrier" of
+    [Const (\<^const_name>\<open>monoid.carrier\<close>, _) $ Free ("\<S>", _)] => true | _ => false);
+\<close>
+
+context monoid
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "a name in the block" (reads ctxt "carrier" "monoid.carrier \<S>");
+val _ = check "a symbol in the block" (reads ctxt "x \<otimes> y" "monoid.mult \<S> x y");
+val _ = check "a symbol without arguments" (reads ctxt "\<one>" "monoid.one \<S>");
+val _ = check "nested" (reads ctxt "x \<otimes> \<one> \<otimes> y \<in> carrier"
+  "monoid.mult \<S> (monoid.mult \<S> x (monoid.one \<S>)) y \<in> monoid.carrier \<S>");
+val _ = check "the section" (reads ctxt "(\<otimes>)" "monoid.mult \<S>");
+val _ = check "the section applied" (reads ctxt "foldr (\<otimes>) xs \<one>"
+  "foldr (monoid.mult \<S>) xs (monoid.one \<S>)");
+val _ = check "under a binder" (reads ctxt "\<forall>x\<in>carrier. x \<otimes> \<one> = x"
+  "\<forall>x\<in>monoid.carrier \<S>. monoid.mult \<S> x (monoid.one \<S>) = x");
+(*the operands get their types from the structure*)
+val _ = check "the type of an operand"
+  (case Syntax.read_term ctxt "x \<otimes> y" of
+    _ $ Free ("x", T) $ _ => T = \<^typ>\<open>'a\<close> | _ => false);
+(*a fixed variable stays a variable*)
+val (_, ctxt') = Variable.add_fixes ["carrier"] ctxt;
+val _ = check "a fixed variable of the name"
+  (case Syntax.read_term ctxt' "carrier" of Free ("carrier", _) => true | _ => false);
+(*the check returns its own output as it is*)
+val t = Syntax.read_term ctxt "x \<otimes> y";
+val _ = check "idempotent" (Syntax.check_term ctxt t aconv t);
+\<close>
+
+text \<open>A definition in the block: its short name is a name of the concept; its mixfix annotation
+  gives it a symbol.\<close>
+
+definition sq where "sq x = x \<otimes> x"
+
+definition twice (\<open>_\<dagger>\<close> [1000] 999) where "twice x = sq x"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the definition is read with the symbol"
+  (Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>monoid.mult\<close>) (Thm.prop_of @{thm sq_def}));
+val _ = check "the name of a definition" (reads ctxt "sq x" "monoid.sq \<S> x");
+val _ = check "the symbol of a definition" (reads ctxt "x\<dagger>" "monoid.twice \<S> x");
+\<close>
+
+end
+
+ML \<open>
+val thy = \<^theory>;
+val _ = check "the keys of monoid after its block"
+  (keys thy monoid =
+    ["_const_one", "_infix_otimes", "_postfix_dagger", "carrier", "mult", "one", "sq", "twice"]);
+\<close>
+
+
+section \<open>A concept with a major parent\<close>
+
+concept 'a group = "'a monoid" + gi :: "'a \<Rightarrow> 'a"
+  + assumes gi_closed: "x \<in> carrier \<Longrightarrow> gi x \<in> carrier"
+    and l_inv: "x \<in> carrier \<Longrightarrow> mult (gi x) x = one"
+
+ML \<open>
+val thy = \<^theory>;
+val group = \<^const_name>\<open>group\<close>;
+val _ = check "group has the keys of monoid and its own"
+  (subset (op =) (keys thy monoid, keys thy group) andalso member (op =) (keys thy group) "gi");
+val _ = check "an entry of the major parent is under its view"
+  (case entry_terms thy group "carrier" of
+    [Const (\<^const_name>\<open>monoid.carrier\<close>, _) $
+      (Const (\<^const_name>\<open>group.monoid\<close>, _) $ Free ("\<S>", T))] =>
+        T = \<^typ>\<open>'a group\<close>
+  | _ => false);
+\<close>
+
+context group
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an inherited name" (reads ctxt "carrier" "monoid.carrier (group.monoid \<S>)");
+val _ = check "an inherited symbol" (reads ctxt "x \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
+val _ = check "an own name" (reads ctxt "gi x" "group.gi \<S> x");
+val _ = check "an inherited definition" (reads ctxt "sq x" "monoid.sq (group.monoid \<S>) x");
+val _ = check "together" (reads ctxt "gi x \<otimes> x = \<one>"
+  "monoid.mult (group.monoid \<S>) (group.gi \<S> x) x = monoid.one (group.monoid \<S>)");
+\<close>
+
+end
+
+
+section \<open>A view with a qualifier\<close>
+
+concept 'a order = le :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes refl: "le x x"
+
+setup \<open>symbol \<^const_name>\<open>order\<close> "le" (infix_ "\<sqsubseteq>" 50)\<close>
+
+concept 'a ordered_group = "'a group" + ord: "'a order"
+  + assumes mono: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult x z = mult y z \<Longrightarrow> x = y"
+
+ML \<open>
+val thy = \<^theory>;
+val ordered_group = \<^const_name>\<open>ordered_group\<close>;
+(*the qualifier is a name of its own; the view brings its symbols, not its names*)
+val _ = check "the qualifier is a key" (member (op =) (keys thy ordered_group) "ord");
+val _ = check "the symbol of the view is a key"
+  (member (op =) (keys thy ordered_group) "_infix_sqsubseteq");
+val _ = check "the name of the view's component is no key of ordered_group"
+  (not (member (op =) (keys thy ordered_group) "le"));
+\<close>
+
+context ordered_group
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the qualifier" (reads ctxt "ord" "ordered_group.ord \<S>");
+val _ = check "the symbol of the view"
+  (reads ctxt "x \<sqsubseteq> y" "order.le (ordered_group.ord \<S>) x y");
+val _ = check "two levels of major parents"
+  (reads ctxt "x \<otimes> y" "monoid.mult (group.monoid (ordered_group.group \<S>)) x y");
+(*le is a name of order only: here nothing provides it, and Isabelle reads a variable*)
+val _ = check "a name that no structure here provides"
+  (message (fn () => Syntax.read_term ctxt "le x y") =
+    SOME ("The name \"le\" cannot be resolved: no structure here provides it\n" ^
+      "Please write \"le\<^bsub>the structure\<^esub>\" to say which structure is meant; " ^
+      "or if \"le\" is meant as a variable, please fix it first"));
+\<close>
+
+end
+
+
+section \<open>Assumptions of the header\<close>
+
+text \<open>An assumption of the header that says the structure, under views of major parents, brings
+  the table of its concept, names and symbols, beside the major parent and in no order with it;
+  where the owner of the type of the major parent's structure has a key name, it brings nothing
+  on that key from a type above.  An assumption that says another structure brings symbols on
+  keys that are not there yet, after the views, the first one first (6.3.2, 6.3.3).\<close>
+
+concept 'a comm_monoid = "'a monoid"
+  + assumes comm: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y = mult y x"
+
+context comm_monoid
+begin
+definition finprod :: "'a list \<Rightarrow> 'a" where "finprod xs = foldr mult xs one"
+definition cpow :: "'a \<Rightarrow> 'a" where "cpow x = mult x x"
+definition rk :: nat where "rk = 0"
+definition cop (infixl \<open>\<odot>\<close> 70) where "cop x y = mult y x"
+definition setmul :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<oslash>\<close> 70)
+  where "setmul A B = {mult x y | x y. x \<in> A \<and> y \<in> B}"
+end
+
+context group
+begin
+definition finprod :: "'a list \<Rightarrow> 'a" where "finprod xs = foldr (\<otimes>) xs \<one>"
+definition gdiv (infixl \<open>\<oslash>\<close> 70) where "gdiv x y = x \<otimes> gi y"
+end
+
+text \<open>A refinement of group, whose assumption says the structure under the view of group's
+  major parent: group, the owner of its type, has \<open>finprod\<close> and \<open>\<oslash>\<close>.\<close>
+
+concept 'a comm_group = "'a group" + assumes cm: "comm_monoid \<S>"
+
+ML \<open>
+val thy = \<^theory>;
+val comm_group = \<^const_name>\<open>comm_group\<close>;
+val _ = check "an entry that both bring is one" (length (entry_terms thy comm_group "carrier") = 1);
+val _ = check "the owner's key blocks the symbol from above, whatever its pattern"
+  (length (entry_terms thy comm_group "_infix_oslash") = 1);
+\<close>
+
+context comm_group
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the owner's name blocks the name from above"
+  (reads ctxt "finprod xs" "group.finprod \<S> xs");
+val _ = check "a name that the assumption brings"
+  (reads ctxt "cpow x" "comm_monoid.cpow (group.monoid \<S>) x");
+val _ = check "a symbol that the assumption brings"
+  (reads ctxt "x \<odot> y" "comm_monoid.cop (group.monoid \<S>) x y");
+val _ = check "the owner's symbol" (reads ctxt "x \<oslash> y" "group.gdiv \<S> x y");
+\<close>
+
+definition qq :: nat where "qq = 1"
+
+end
+
+text \<open>A refinement's declaration is compared with what it gets by any route, an assumption of
+  its header included (6.16): it cannot define a name that the assumption brings, and the concept
+  of the assumption cannot then define a name that the refinement has.\<close>
+
+ML \<open>
+val _ = check "a refinement defines a name that its header brings"
+  (refusal \<^theory> "context comm_group begin definition cpow :: \"'a \<Rightarrow> 'a\" where \"cpow x = x\" end" =
+    SOME (cat_lines
+      ["The name \"cpow\" is already bound to \"comm_monoid.cpow\" in concept \"comm_monoid\"",
+       "Concept \"comm_group\" inherits this name and cannot define it again",
+       "Please use a different name"]));
+val _ = check "the concept of the assumption defines a name that the refinement has"
+  (refusal \<^theory> "context comm_monoid begin definition qq :: nat where \"qq = 2\" end" =
+    SOME (cat_lines
+      ["The name \"qq\" is already bound to \"comm_group.qq\" in concept \"comm_group\"",
+       "Concept \"comm_group\" inherits from \"comm_monoid\" and would then have two meanings for it",
+       "Please use a different name"]));
+\<close>
+
+text \<open>An assumption on the type of the major parent's structure brings the keys that its owner
+  has: here a symbol at another pattern.\<close>
+
+concept 'a sgroup = "'a group" + assumes sg: "True"
+
+context sgroup
+begin
+definition ssdiv :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<oslash>\<close> 70) where "ssdiv A B = A \<inter> carrier"
+end
+
+concept 'a sg2 = "'a group" + assumes s: "sgroup \<S>"
+
+context sg2
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "a symbol on a key of the owner from the type of the major parent"
+  (reads ctxt "(A::'a set) \<oslash> B" "sgroup.ssdiv \<S> A B");
+val _ = check "and the owner's" (reads ctxt "(x::'a) \<oslash> y" "group.gdiv \<S> x y");
+\<close>
+
+end
+
+text \<open>The same in a concept with a type of its own: the assumption says the structure under the
+  view to the major parent's type, which is not a type above it, so nothing is blocked.\<close>
+
+concept 'a og = "'a group" + ord: "'a order" + assumes s: "sgroup \<S>"
+
+context og
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an edge under a view to the major parent's type"
+  (reads ctxt "(A::'a set) \<oslash> B" "sgroup.ssdiv (og.group \<S>) A B");
+val _ = check "and the owner's, under the view" (reads ctxt "(x::'a) \<oslash> y" "group.gdiv (og.group \<S>) x y");
+\<close>
+
+end
+
+text \<open>The major parent and an assumption bring a key that the owner does not have, with two
+  terms: both stay, and reading the key is ambiguous.\<close>
+
+concept 'a fg_group = "'a group" + assumes fin: "finite carrier"
+
+context fg_group
+begin
+definition rk :: nat where "rk = card carrier"
+definition fop (infixl \<open>\<odot>\<close> 70) where "fop x y = x \<otimes> y"
+end
+
+concept 'a fg_comm_group = "'a fg_group" + assumes cm: "comm_monoid \<S>"
+
+context fg_comm_group
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val rk = message (fn () => Syntax.read_term ctxt "rk");
+val fop = message (fn () => Syntax.read_term ctxt "(x::'a) \<odot> y");
+(*the second candidate line, "comm_monoid.rk  : nat", does not read back: a gap of the printing
+  of candidate lines (section 13, "读不回的候选行"), left to the printing step*)
+val _ = check "a name with two terms"
+  (case rk of
+    SOME m =>
+      let val ls = split_lines m in
+        length ls = 5 andalso
+        take 3 ls = ["Ambiguous name \"rk\"", "Candidates:", "  rk\<^bsub>fg_group \<S>\<^esub>  : nat"] andalso
+        List.last ls = "Please write one of the above terms"
+      end
+  | NONE => false);
+val _ = check "a symbol with two terms on one key: the text of two meanings"
+  (fop = SOME (cat_lines
+    ["Ambiguous notation \"\<odot>\"",
+     "Candidates:",
+     "  fop  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  cop  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+val _ = check "a name that only the assumption brings" (reads ctxt "cpow x" "comm_monoid.cpow (group.monoid \<S>) x");
+val _ = check "the owner's name" (reads ctxt "finprod xs" "group.finprod \<S> xs");
+\<close>
+
+end
+
+text \<open>Assumptions that say other structures: symbols only, on keys not there yet, after the
+  views, the first assumption first.\<close>
+
+consts quot :: "'s \<Rightarrow> 'a set \<Rightarrow> 'a set group"
+consts rev_order :: "'s \<Rightarrow> 'a order"
+
+concept 'a qgroup = "'a group" + qn :: "'a set" + qm :: "'a set" + ord: "'a order"
+  + assumes q1: "group (quot \<S> qn)" and q2: "group (quot \<S> qm)"
+    and o2: "order (rev_order \<S> :: 'a order)"
+
+ML \<open>
+val thy = \<^theory>;
+val qgroup = \<^const_name>\<open>qgroup\<close>;
+val _ = check "no name from another structure" (not (member (op =) (keys thy qgroup) "le"));
+\<close>
+
+context qgroup
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the element operation"
+  (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid (qgroup.group \<S>)) x y");
+val _ = check "the operation of the first assumption"
+  (reads ctxt "(A::'a set) \<otimes> B" "monoid.mult (group.monoid (quot \<S> (qgroup.qn \<S>))) A B");
+val _ = check "the view before the assumption"
+  (reads ctxt "(x::'a) \<sqsubseteq> y" "order.le (qgroup.ord \<S>) x y");
+val _ = check "the name of the structure itself"
+  (reads ctxt "carrier" "monoid.carrier (group.monoid (qgroup.group \<S>))");
+\<close>
+
+end
+
+text \<open>An import in the block, of an instance in it without parameters: the symbols of the
+  instance's concept on keys that are not there yet, after the assumptions of the header, the
+  first import first (6.3.2 class 5).\<close>
+
+concept 'a pt = pt_carrier :: "'a set" + pmul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes pt_triv: "True"
+
+setup \<open>symbol \<^const_name>\<open>pt\<close> "pmul" (infixl_ "\<otimes>" 70)\<close>
+
+concept 'a hg = "'a group" + assumes hg_triv: "True"
+
+concept_instance (in hg) pwp: pt
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  by -
+
+concept_instance (in hg) pwq: pt
+  where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
+  by -
+
+import_concept (in hg) pwp
+import_concept (in hg) pwq
+
+context hg
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "a symbol that the first import brings"
+  (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (hg.pwp \<S>) A B");
+val _ = check "the element operation" (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
+val _ = check "no name from an import" (is_some (message (fn () => Syntax.read_term ctxt "pt_carrier")));
+\<close>
+
+end
+
+text \<open>A concept below one whose block has an import gets the import's symbols with its table.\<close>
+
+concept 'a hg2 = "'a hg" + assumes hg2_triv: "True"
+
+context hg2
+begin
+
+ML \<open>
+val _ = check "below the importing concept"
+  (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hg.pwp \<S>) A B");
+\<close>
+
+end
+
+text \<open>An import of an instance of the concept itself, at another type: the concept's own symbols
+  on it, from its table without imports.\<close>
+
+concept_instance (in pt) ppt: pt
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
+  by -
+
+import_concept (in pt) ppt
+
+context pt
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an import of an instance of the concept itself"
+  (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (pt.ppt \<S>) A B");
+val _ = check "and the concept's own operation" (reads ctxt "(x::'a) \<otimes> y" "pt.pmul \<S> x y");
+\<close>
+
+end
+
+text \<open>What an import brings is the table that the instance's concept would have if no block had
+  imports: here pq's \<open>\<otimes>\<close> on sets comes, in pq's block, from pt's import; through the import into
+  pr it comes from pq's assumption on another structure instead.\<close>
+
+consts pset :: "'a pt \<Rightarrow> 'a set pt"
+axiomatization where pt_pset: "pt (pset X)" and concept_pset: "concept (pset X)"
+
+concept 'a pq = "'a pt" + assumes q: "pt (pset \<S>)"
+concept 'a pr = pr_carrier :: "'a set" + assumes pr_triv: "True"
+
+concept_instance (in pr) py: pq
+  where pt_carrier = "pr.pr_carrier \<S>"  pmul = "\<lambda>(x::'a) z. x"
+  by (simp_all add: pt_pset concept_pset)
+
+import_concept (in pr) py
+
+context pq
+begin
+ML \<open>
+val _ = check "in pq's block, from pt's import"
+  (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (pt.ppt \<S>) A B");
+\<close>
+end
+
+context pr
+begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "through the import, from pq's assumption"
+  (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (pset (pr.py \<S>)) A B");
+val _ = check "and the element operation through the import"
+  (reads ctxt "(x::'a) \<otimes> z" "pt.pmul (pr.py \<S>) x z");
+\<close>
+end
+
+text \<open>A parent that imports an instance of a refinement below it: the refinement gets that entry
+  through the parent's table and cannot bind its key to another term (rule 1: whatever the way).\<close>
+
+concept 'a rq = "'a pt" + assumes rq_triv: "True"
+
+context rq
+begin
+definition rqop (infixl \<open>\<star>\<close> 70) where "rqop x y = pmul x y"
+end
+
+concept_instance (in pt) prq: rq
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<inter> B"
+  by -
+
+import_concept (in pt) prq
+
+ML \<open>
+val _ = check "a refinement rebinding a key that its parent's import brings"
+  (case refusal \<^theory>
+      "context rq begin definition rqs :: \"'a set \<Rightarrow> 'a set \<Rightarrow> 'a set\" (infixl \"\<star>\" 70) where \"rqs A B = A \<union> B\" end" of
+    SOME m => String.isPrefix "The notation" m
+  | NONE => false);
+\<close>
+
+text \<open>A refinement that gets, by an import of an instance of itself, a term on a key of its own
+  declarations cannot bind that key to another term (6.16, rule 1: whatever the way).\<close>
+
+concept 'a rp = "'a pt" + assumes rp_triv: "True"
+
+context rp
+begin
+definition rop (infixl \<open>\<odot>\<close> 70) where "rop x y = pmul y x"
+end
+
+concept_instance (in rp) prp: rp
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
+  by -
+
+import_concept (in rp) prp
+
+ML \<open>
+val _ = check "a refinement rebinding a key that its own import brings"
+  (case refusal \<^theory>
+      "context rp begin definition rsop :: \"'a set \<Rightarrow> 'a set \<Rightarrow> 'a set\" (infixl \"\<odot>\" 70) where \"rsop A B = A \<inter> B\" end" of
+    SOME m => String.isPrefix "The notation" m
+  | NONE => false);
+\<close>
+
+text \<open>A key that the refinement has declared itself is there already: its own import does not
+  fill it, in either order of the declarations (3.3 item 3; 3.7).\<close>
+
+concept 'a rs = "'a pt" + assumes rs_triv: "True"
+
+context rs
+begin
+definition qsop :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<circledast>\<close> 70) where "qsop A B = A \<inter> B"
+definition qop (infixl \<open>\<circledast>\<close> 70) where "qop x y = pmul y x"
+end
+
+concept_instance (in rs) prs: rs
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
+  by -
+
+import_concept (in rs) prs
+
+context rs
+begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "own declarations first: the set-level key reads the refinement's own"
+  (reads ctxt "(A::'a set) \<circledast> B" "rs.qsop (A::'a set) B");
+val _ = check "the instance's, with its structure written"
+  (reads ctxt "(A::'a set) \<circledast>\<^bsub>prs\<^esub> B" "rs.qop (rs.prs \<S>) A B");
+val _ = check "the element operation" (reads ctxt "(x::'a) \<circledast> y" "rs.qop \<S> x y");
+val _ =
+  let
+    val thy = \<^theory>;
+    val rs = \<^const_name>\<open>rs\<close>;
+    (*the symbol key of qsop*)
+    val k =
+      #key (the (find_first (fn {key, term, ...}: Concept_Notation.own =>
+          String.isPrefix "_" key andalso head_of term = Const (\<^const_name>\<open>rs.qsop\<close>, fastype_of (head_of term)))
+        (Concept_Notation.own_entries thy rs)));
+    fun on_sets (e: Concept_Notation.entry) =
+      (case #pattern e of Type ("fun", [Type (\<^type_name>\<open>set\<close>, [TFree _]), _]) => true | _ => false);
+  in
+    check "one term at the set-level pattern"
+      (length (filter (fn e => #key e = k andalso on_sets e) (Concept_Notation.table thy rs)) = 1)
+  end;
+\<close>
+end
+
+text \<open>Another concept's declaration that reaches a key a refinement has declared, only through the
+  refinement's own import, is not refused.\<close>
+
+concept 'a rg = "'a group" + assumes rg_triv: "True"
+
+context rg
+begin
+definition rgs :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<boxtimes>\<close> 70) where "rgs A B = A \<union> B"
+end
+
+concept_instance (in rg) prg: pt
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  by -
+
+import_concept (in rg) prg
+
+ML \<open>
+val _ = check "the instance's concept declares the key afterwards: accepted"
+  (is_none (refusal \<^theory>
+      "context pt begin definition ptb (infixl \"\<boxtimes>\" 70) where \"ptb x y = pmul x y\" end"));
+\<close>
+
+concept_instance (in qgroup) qpt: pt
+  where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
+  by -
+
+import_concept (in qgroup) qpt
+
+context qgroup
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the assumption before the import"
+  (reads ctxt "(A::'a set) \<otimes> B" "monoid.mult (group.monoid (quot \<S> (qgroup.qn \<S>))) A B");
+\<close>
+
+end
+
+text \<open>Assumptions of the header that are no concept fact as a whole give nothing: under a premise,
+  closed by \<open>\<And>\<close>; an equation of the meta-logic is read and printed with no exception.\<close>
+
+concept 'a hgx = "'a group" + assumes h: "finite carrier \<Longrightarrow> comm_monoid \<S>"
+concept 'a hgq = "'a group" + assumes h: "\<And>N :: 'a set. group (quot \<S> N)"
+concept 'a hgu = "'a group" + assumes u: "mult one one \<equiv> one"
+
+ML \<open>
+val thy = \<^theory>;
+val _ = check "under a premise: no symbol of comm_monoid"
+  (keys thy \<^const_name>\<open>hgx\<close> = keys thy \<^const_name>\<open>group\<close>);
+val _ = check "closed by \<And>: no symbol on the sets"
+  (length (entry_terms thy \<^const_name>\<open>hgq\<close> "_infix_otimes") =
+    length (entry_terms thy \<^const_name>\<open>group\<close> "_infix_otimes"));
+\<close>
+
+context hgu
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an equation of the meta-logic: read" (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
+val _ = check "an equation of the meta-logic: printed"
+  (can (Syntax.string_of_term ctxt) (Syntax.read_term ctxt "(x::'a) \<otimes> y"));
+\<close>
+
+end
+
+
+section \<open>Outside a block\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "a symbol without a structure"
+  (message (fn () => Syntax.read_term ctxt "x \<otimes> y") =
+    SOME ("Notation \"\<otimes>\" cannot be resolved: no structure here provides it\n" ^
+      "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant"));
+val _ = check "a name without a structure"
+  (message (fn () => Syntax.read_term ctxt "x \<in> carrier") =
+    SOME ("The name \"carrier\" cannot be resolved: no structure here provides it\n" ^
+      "Please write \"carrier\<^bsub>the structure\<^esub>\" to say which structure is meant; " ^
+      "or if \"carrier\" is meant as a variable, please fix it first"));
+(*with a position: the place of the symbol*)
+val _ =
+  (case message (fn () => Syntax.read_term ctxt (Syntax.implode_input \<open>x \<otimes> y\<close>)) of
+    SOME msg =>
+      check "the position of the symbol"
+        (String.isPrefix "Notation \"\<otimes>\" (line " msg andalso
+          String.isSubstring ") cannot be resolved: no structure here provides it" msg)
+  | NONE => error "Table_Test: failed: no error");
+(*long names are the constants*)
+val _ = check "a long name" (can (Syntax.read_term ctxt) "monoid.carrier M");
+\<close>
+
+end

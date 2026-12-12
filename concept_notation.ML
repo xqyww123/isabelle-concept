@@ -68,6 +68,7 @@ sig
   datatype examined = Decided of int | Refined of typ | Waiting
   val examine: theory -> string -> candidate list -> typ -> examined
   val type_fit_reading: Proof.context -> Proof.context
+  val folding: bool Config.T
   val separate_statements: Proof.context -> Proof.context
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
@@ -3085,11 +3086,7 @@ val separate_statements = Separate_Statements.put true;
   It is registered through Syntax_Phases.marks_term_check, which runs it once per check.*)
 fun check written ctxt =
   let
-    val step_on = Config.get ctxt Concept_View_Step.enabled;
-    val run = Concept_View_Step.run_context ctxt;
-    val ts0 =
-      if step_on andalso Concept_View_Step.needs_step ctxt written
-      then Concept_View_Step.copy_binder_types run written else written;
+    val ts0 = Concept_View_Step.copy_written_types ctxt written;
     val (ts1, ctxt') =
       if exists (fn t => has_trigger t orelse has_mark t) ts0 then
         let
@@ -3116,9 +3113,7 @@ fun check written ctxt =
             |> Statement_Sources.put (SOME statement);
         in (ts1, ctxt') end
       else (ts0, ctxt);
-    val ts2 =
-      if step_on andalso Concept_View_Step.needs_step ctxt ts1
-      then Concept_View_Step.insertion_pass run (Concept_View_Step.table run ts1) ts1 else ts1;
+    val ts2 = Concept_View_Step.insert_views ctxt ts1;
   in (ts2, ctxt') end;
 
 

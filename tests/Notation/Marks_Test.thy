@@ -1,0 +1,890 @@
+theory Marks_Test
+  imports Concept.Concept
+begin
+
+text \<open>Zone D's reading of marks of implicit structures at stage -200 (marks plan 3, 4, 7;
+  ruling concept_D_marks_reading_team_2026-12-07).  Every failed check fails the build.\<close>
+
+ML \<open>
+fun check name b = if b then () else error ("Marks_Test: failed: " ^ name);
+(*the commands of a text run on a theory: the error, if any*)
+fun run thy text =
+  (case Exn.result (fn () =>
+      fold Toplevel.command_exception
+        (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.none text)
+        (Toplevel.make_state (SOME (Context.Theory thy)))) () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+\<close>
+
+concept 'a mon = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes triv: "True"
+concept 'a grp = "'a mon" + inv :: "'a \<Rightarrow> 'a" + assumes triv2: "True"
+concept 'a cgrp = "'a grp" + assumes comm: "True"
+type_synonym 'a g2 = "'a cgrp"
+
+context mon begin
+notation mult (infixl \<open>\<otimes>\<close> 70)
+end
+
+context cgrp begin
+definition cm :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<odot>\<close> 65) where "cm x y = mult x y"
+end
+
+
+section \<open>Step 1: the concept of a written type, the forms of marks, the slot\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+fun concept_of s = Concept_Notation.concept_of_written_type ctxt (Syntax.parse_typ ctxt s);
+val _ = check "the type of a concept" (concept_of "'a grp" = SOME "Marks_Test.grp");
+val _ = check "the type of a refinement, an abbreviation" (concept_of "'a cgrp" = SOME "Marks_Test.cgrp");
+val _ = check "a user's synonym: the owner after expansion" (concept_of "'a g2" = SOME "Marks_Test.grp");
+val _ = check "not a concept type" (concept_of "'a grp set" = NONE andalso concept_of "nat" = NONE);
+\<close>
+
+lemma fixes G :: "'a grp" (structure) shows True
+proof -
+  ML_val \<open>
+    val _ = check "a variable with (structure) enters the slot"
+      (case map #term (#outer (Proof_Context.marks_of \<^context>)) of
+        [Const ("Marks_Test.grp", _) $ Free ("G", _)] => true
+      | _ => false);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma fixes M :: "'a cgrp" structure "M" :: "'a cgrp" shows True
+proof -
+  ML_val \<open>
+    val _ = check "a structure clause enters the slot with the concept its type names"
+      (case map #term (#outer (Proof_Context.marks_of \<^context>)) of
+        [Const ("Marks_Test.cgrp", _) $ Free ("M", _)] => true
+      | _ => false);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma fixes G :: "'a grp" assumes "grp G" (structure) shows True
+proof -
+  ML_val \<open>
+    val _ = check "a marked assumption enters the slot"
+      (case map #term (#outer (Proof_Context.marks_of \<^context>)) of
+        [Const ("Marks_Test.grp", _) $ Free ("G", _)] => true
+      | _ => false);
+  \<close>
+  show ?thesis ..
+qed
+
+ML \<open>
+val thy = \<^theory>;
+fun error_of text = run thy text;
+val _ = check "a structure clause whose type is no concept type"
+  (error_of "lemma structure \"H\" :: \"'a set\" shows True by simp" =
+    SOME "The structure \"H\" must have a concept type, but its type is \"'a set\"\nAt command \"lemma\"");
+val _ = check "a structure clause without a type"
+  (error_of "lemma structure \"G\" shows True by simp" =
+    SOME "The structure \"G\" must be annotated with a concept type\nAt command \"lemma\"");
+val _ = check "a marked proposition that is no concept fact"
+  (error_of "lemma assumes \"finite M\" (structure) shows True by simp" =
+    SOME "The marked term \"finite M\" must be a concept fact\nAt command \"lemma\"");
+val _ = check "a mark written in a term on what is no concept fact"
+  (error_of "lemma \"finite M \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
+    SOME "The marked term \"finite M\" must be a concept fact\nAt command \"lemma\"");
+val _ = check "an annotation that is no concept fact"
+  (error_of "term \"x \<lbrakk>structure: finite M\<rbrakk>\"" =
+    SOME "The term \"finite M\" written in \"\<lbrakk>structure: \<dots>\<rbrakk>\" must be a concept fact\nAt command \"term\"");
+\<close>
+
+section \<open>Step 2: sources whose structure type is known before inference\<close>
+
+ML \<open>
+fun reads ctxt s e = Syntax.read_term ctxt s aconv Syntax.read_term ctxt e;
+fun reads_prop ctxt s e = Syntax.read_prop ctxt s aconv Syntax.read_prop ctxt e;
+fun print ctxt t = Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) t);
+(*t prints as s, and s reads back as t*)
+fun prints ctxt s t =
+  let val printed = print ctxt t in
+    check ("prints " ^ quote s ^ ", got " ^ quote printed) (printed = s);
+    check ("reads back " ^ quote s) (Syntax.read_term (Variable.declare_term t ctxt) s aconv t)
+  end;
+\<close>
+
+lemma fixes G H :: "'a grp" assumes "grp G" (structure) and "grp H" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "two marks on the same type: the first written wins"
+      (reads ctxt "(x::'a) \<otimes> y" "mon.mult (grp.mon G) (x::'a) y");
+    val _ = check "the other one by its structure"
+      (reads ctxt "(x::'a) \<otimes>\<^bsub>H\<^esub> y" "mon.mult (grp.mon H) (x::'a) y");
+    val _ = check "a statement mark of the text read comes before the outer marks"
+      (reads_prop ctxt "grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = y"
+        "grp H \<Longrightarrow> mon.mult (grp.mon H) (x::'a) y = y");
+  \<close>
+  {
+    fix K :: "'a grp"
+    assume "grp K" (structure)
+    ML_val \<open>
+      val ctxt = \<^context>;
+      val _ = check "a mark of the current proof block comes before the statement's"
+        (reads ctxt "(x::'a) \<otimes> y" "mon.mult (grp.mon K) (x::'a) y");
+      val _ = check "and before a mark of the text read"
+        (reads_prop ctxt "grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = y"
+          "grp H \<Longrightarrow> mon.mult (grp.mon K) (x::'a) y = y");
+    \<close>
+  }
+  show ?thesis ..
+qed
+
+context grp
+begin
+lemma fixes H :: "'a grp" assumes "grp H" (structure) shows True
+proof -
+  ML_val \<open>
+    val _ = check "a mark comes before the structure of the block"
+      (reads \<^context> "(x::'a) \<otimes> y" "mon.mult (grp.mon H) (x::'a) y");
+  \<close>
+  show ?thesis ..
+qed
+end
+
+lemma fixes G :: "'a grp" assumes "grp G" (structure) and "cgrp G" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "two concepts on one structure are one source: the refinement's own symbol"
+      (reads ctxt "(x::'a) \<odot> y" "cgrp.cm G (x::'a) y");
+    val _ = check "and the owner's"
+      (reads ctxt "(x::'a) \<otimes> y" "mon.mult (grp.mon G) (x::'a) y");
+    val _ = check "a symbol with its structure written"
+      (reads ctxt "(x::'a) \<odot>\<^bsub>G\<^esub> y" "cgrp.cm G (x::'a) y");
+  \<close>
+  show ?thesis ..
+qed
+
+lemma fixes G :: "'a grp" structure "G" :: "_ mon" shows True
+proof -
+  ML_val \<open>
+    val _ = check "a structure read by the concept of a major parent goes through its view"
+      (reads \<^context> "(x::'a) \<otimes> y" "mon.mult (grp.mon G) (x::'a) y");
+  \<close>
+  show ?thesis ..
+qed
+
+lemma fixes G :: "'a grp" assumes "grp G" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val here = Protocol_Message.clean_output (Position.here (#pos (hd (#outer (Proof_Context.marks_of ctxt)))));
+    val msg =
+      (case Exn.result (fn () => Syntax.read_term ctxt "inv x = y") () of
+        Exn.Res _ => "(none)"
+      | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
+    val _ = check "B7 with the mark in the line of its candidate"
+      (msg = cat_lines
+        ["Ambiguous name \"inv\"",
+         "Candidates:",
+         "  grp.inv G           : 'a \<Rightarrow> 'a                    (from \"grp G\"" ^ here ^ ")",
+         "  Hilbert_Choice.inv  : (?'a \<Rightarrow> ?'b) \<Rightarrow> ?'b \<Rightarrow> ?'a    (without a structure)",
+         "Please annotate \"inv\" with its type"]);
+  \<close>
+  show ?thesis ..
+qed
+
+context fixes G :: "'a grp" (structure)
+begin
+ML \<open>
+val _ = check "the alias warning in a context with a mark"
+  (is_some (Concept_Notation.alias_warning_text \<^context>
+    {kind = Markup.constantN, binding = Binding.name "inv", name = "Hilbert_Choice.inv"}));
+\<close>
+end
+
+section \<open>Step 3: structures whose type is not known before inference\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+fun message f = (case Exn.result f () of
+    Exn.Res _ => "(none)"
+  | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
+val _ = check "a mark on a structure without a declared type"
+  (reads_prop ctxt "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = y \<otimes> x"
+    "grp G \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) y x");
+val _ = check "a mark by the concept of a major parent: the view goes on the copy"
+  (reads_prop ctxt "grp G \<Longrightarrow> mon G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp G \<Longrightarrow> mon (grp.mon G) \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = z");
+val _ = check "two concepts on one undeclared structure are one source"
+  (reads_prop ctxt "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> cgrp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<odot> y = x \<otimes> z"
+    "grp G \<Longrightarrow> cgrp G \<Longrightarrow> cgrp.cm G x y = mon.mult (grp.mon G) x z");
+val _ = check "two undeclared marks of one concept: the type does not decide"
+  (message (fn () => Syntax.read_prop ctxt "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = z") =
+    cat_lines
+     ["Ambiguous notation \"\<otimes>\"",
+      "Candidates:",
+      "  mon.mult (grp.mon G)  : ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a    (from \"grp G\")",
+      "  mon.mult (grp.mon H)  : ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a    (from \"grp H\")",
+      "Please annotate an operand with its type"]);
+val _ = check "B7 for a name over a copy"
+  (message (fn () => Syntax.read_prop ctxt "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv x = y") =
+    cat_lines
+     ["Ambiguous name \"inv\"",
+      "Candidates:",
+      "  grp.inv G           : ?'a \<Rightarrow> ?'a                  (from \"grp G\")",
+      "  Hilbert_Choice.inv  : (?'a \<Rightarrow> ?'b) \<Rightarrow> ?'b \<Rightarrow> ?'a    (without a structure)",
+      "Please annotate \"inv\" with its type"]);
+\<close>
+
+section \<open>Step 4: scopes: marks under binders, annotations, brackets\<close>
+
+context grp
+begin
+definition twin :: "'a grp" where "twin = \<S>"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+(*the marks that a check hands back*)
+fun marks_of_prop ctxt s =
+  map #1 (#2 (Syntax.check_terms_marks ctxt [Type.constraint propT (Syntax.parse_prop ctxt s)]));
+val _ = check "a mark whose scope a binder limits reads its bound variable"
+  (reads_prop ctxt "\<forall>M::'a grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = y \<otimes> x"
+    "\<forall>M::'a grp. grp M \<longrightarrow> mon.mult (grp.mon M) (x::'a) y = mon.mult (grp.mon M) y x");
+val _ = check "and is not handed back"
+  (null (marks_of_prop ctxt "\<forall>M::'a grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = y \<otimes> x"));
+val _ = check "a mark under a binder before a mark of the whole statement"
+  (reads_prop ctxt
+    "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>M::'a grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = z) \<and> (x::'a) \<otimes> y = z"
+    "grp G \<Longrightarrow> (\<forall>M::'a grp. grp M \<longrightarrow> mon.mult (grp.mon M) (x::'a) y = z) \<and> mon.mult (grp.mon G) x y = z");
+val _ = check "only the mark of the whole statement is handed back"
+  (case marks_of_prop ctxt
+      "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>M::'a grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = z) \<and> (x::'a) \<otimes> y = z" of
+    [Const ("Marks_Test.grp", _) $ Free ("G", _)] => true
+  | _ => false);
+val _ = check "two marks under one run of binders: the first written, not the first bound"
+  (reads_prop ctxt
+    "\<And>(G::'a grp) (H::'a grp). grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> R G H ((x::'a) \<otimes> y)"
+    "\<And>(G::'a grp) (H::'a grp). grp H \<Longrightarrow> grp G \<Longrightarrow> R G H (mon.mult (grp.mon H) (x::'a) y)");
+val _ = check "the inner scope first"
+  (reads_prop ctxt
+    "\<And>G::'a grp. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<And>H::'a grp. grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> R ((x::'a) \<otimes> y))"
+    "\<And>G::'a grp. grp G \<Longrightarrow> (\<And>H::'a grp. grp H \<Longrightarrow> R (mon.mult (grp.mon H) (x::'a) y))");
+(*a mark inside a binder about an outer one: its structure at the type of the outer binder (R6.1)*)
+val _ = check "a mark on an outer bound variable, under a binder of another type"
+  (reads_prop ctxt
+    "\<And>G::'a grp. grp G \<Longrightarrow> (\<And>H::'b grp. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> R H ((x::'a) \<otimes> y))"
+    "\<And>G::'a grp. grp G \<Longrightarrow> (\<And>H::'b grp. grp G \<Longrightarrow> R H (mon.mult (grp.mon G) (x::'a) y))");
+val _ = check "an annotation governs its term"
+  (reads ctxt "f ((x::'a) \<otimes> y \<lbrakk>structure: grp G\<rbrakk>)" "f (mon.mult (grp.mon G) (x::'a) y)");
+val _ = check "and nothing else"
+  (let
+    val msg = message (fn () =>
+      Syntax.read_term ctxt "f ((x::'a) \<otimes> y \<lbrakk>structure: grp G\<rbrakk>) ((u::'a) \<otimes> v)");
+  in String.isPrefix "Notation \"\<otimes>\" cannot be resolved: no structure here provides it" msg end);
+val _ = check "a bracket: a binder of the same name in the term does not take its structure"
+  (let val ctxt' = Proof_Context.read_bracket [("G", SOME "'a grp")] ctxt
+  in reads ctxt' "\<lambda>G::nat. carrier" "\<lambda>H::nat. mon.carrier (grp.mon (G::'a grp))" end);
+val _ = check "a bracket whose structure a binder binds: of level 1, the first of its run"
+  (let
+    val ctxt' = Proof_Context.read_bracket [("G", SOME "'a grp")] ctxt;
+    val t = Syntax.parse_prop ctxt' "grp (K::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z";
+    fun close x t = Logic.all_const dummyT $ Abs (x, dummyT, Term.abstract_over (Free (x, dummyT), t));
+  in
+    Syntax.check_prop ctxt' (close "G" (close "K" t)) aconv
+      Syntax.read_prop ctxt "\<And>(G::'a grp) (K::'a grp). grp K \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = z"
+  end);
+\<close>
+
+lemma fixes G :: "'a grp" assumes "grp G" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val s = "\<forall>M::nat grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> grp (twin :: 'a grp) \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = z";
+    val _ = check "a mark whose structure has a candidate on a bound variable: limited by the binder"
+      (null (marks_of_prop ctxt s));
+    val _ = check "even where the types choose another candidate"
+      (reads_prop ctxt s
+        "\<forall>M::nat grp. grp M \<longrightarrow> grp (grp.twin G) \<longrightarrow> mon.mult (grp.mon (grp.twin G)) (x::'a) y = z");
+    val _ = check "an annotation comes before the marks of the context"
+      (reads ctxt "f ((x::'a) \<otimes> y \<lbrakk>structure: grp (H::'a grp)\<rbrakk>) (x \<otimes> y)"
+        "f (mon.mult (grp.mon H) (x::'a) y) (mon.mult (grp.mon G) x y)");
+  \<close>
+  show ?thesis ..
+qed
+
+fun dbl :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbl G x = x \<otimes> x"
+
+lemma short_form: "(x::'a) \<otimes> y = x \<otimes> y" if "grp G \<lbrakk>structure\<rbrakk>" for G :: "'a grp"
+  by (rule refl)
+
+ML \<open>
+val ctxt = \<^context>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+val _ = check "fun with a bracket: the bracket's variable is that of each equation"
+  (same_rule (hd @{thms dbl.simps}) "dbl G x = mon.mult (grp.mon G) (x::'a) x");
+val _ = check "the short form: a mark in the if part governs the conclusion"
+  (same_rule @{thm short_form}
+    "grp (G::'a grp) \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) x y");
+val _ = check "R3: an earlier mark reads the structure term of a later one"
+  (reads_prop ctxt "grp (G::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp G \<Longrightarrow> grp (grp.twin G) \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = z");
+val _ = check "an annotation in the structure term of a mark is read there"
+  (reads_prop ctxt "grp (F ((x::'a) \<otimes> y \<lbrakk>structure: grp (H::'a grp)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"
+    "grp (F (mon.mult (grp.mon H) (x::'a) y)) \<Longrightarrow> True");
+val thy = \<^theory>;
+fun error_of text = run thy text;
+val _ = check "R3: a name that only a mark written after it provides"
+  (error_of "lemma \"grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
+    SOME ("The name \"twin\" cannot be resolved inside \"grp twin\"\n" ^
+      "Please write its structure: \"twin\<^bsub>G\<^esub>\"; or if \"twin\" is meant as a variable, please fix it first\n" ^
+      "At command \"lemma\""));
+val _ = check "R3: a symbol"
+  (error_of "lemma \"grp (F (x \<otimes> y)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
+    SOME ("Notation \"\<otimes>\" cannot be resolved inside \"grp (F (x \<otimes> y))\"\n" ^
+      "Please write its structure: \"\<otimes>\<^bsub>G\<^esub>\"\n" ^
+      "At command \"lemma\""));
+val nested = error_of "lemma \"grp (F (grp H \<lbrakk>structure\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp";
+val _ =
+  if nested =
+    SOME ("The mark \"grp H \<lbrakk>structure\<rbrakk>\" cannot be written inside \"grp (F (grp H \<lbrakk>structure\<rbrakk>))\"\n" ^
+      "Please write it before that mark, or annotate the term it is meant for with \"\<lbrakk>structure: grp H\<rbrakk>\"\n" ^
+      "At command \"lemma\"")
+  then () else error ("Marks_Test: failed: a nested mark: " ^ the_default "(none)" nested);
+\<close>
+
+section \<open>Step 5: refusal, and the variables of marks in \<open>context \<dots> begin\<close>\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+fun in_command name f = Position.setmp_thread_data (Position.label ("command." ^ name) Position.none) f ();
+val refusing = Proof_Context.refuse_marks ctxt;
+val _ = check "a mark for the whole statement where marks are refused"
+  (message (fn () => in_command "locale" (fn () => Syntax.read_prop refusing "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")) =
+    "The structure \"G\" is marked in \"locale\", which is not allowed");
+val _ = check "a mark under a binder is not refused"
+  (in_command "locale" (fn () =>
+    reads_prop refusing "\<forall>M::'a grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = z"
+      "\<forall>M::'a grp. grp M \<longrightarrow> mon.mult (grp.mon M) (x::'a) y = z"));
+val _ = check "nor an annotation"
+  (in_command "locale" (fn () =>
+    reads refusing "f ((x::'a) \<otimes> y \<lbrakk>structure: grp (H::'a grp)\<rbrakk>)" "f (mon.mult (grp.mon H) (x::'a) y)"));
+val thy = \<^theory>;
+fun error_of text = run thy text;
+(*a check that shows what it got*)
+fun check_text name actual expected =
+  if actual = expected then ()
+  else error ("Marks_Test: failed: " ^ name ^ ": " ^ the_default "(none)" actual);
+val _ = check "a real locale"
+  (error_of "locale L = fixes G :: \"'a grp\" assumes \"grp G\" (structure)" =
+    SOME "The structure \"G\" is marked in \"locale\", which is not allowed\nAt command \"locale\"");
+val _ = check "context: a structure that is an unfixed variable"
+  (error_of "context assumes \"grp G \<lbrakk>structure\<rbrakk>\" begin end" =
+    SOME "The structure \"G\" is an unfixed variable, which is not allowed\nAt command \"context\"");
+val _ = check_text "context: a structure with an unfixed variable"
+  (error_of "context assumes \"grp (THE x. x = G) \<lbrakk>structure\<rbrakk>\" begin end")
+  (SOME ("The structure \"THE x. x = G\" contains an unfixed variable \"G\", which is not allowed\n" ^
+    "At command \"context\""));
+val _ = check_text "context: a structure with unfixed variables"
+  (error_of "context assumes \"grp (if G = H then G else H) \<lbrakk>structure\<rbrakk>\" begin end")
+  (SOME ("The structure \"if G = H then G else H\" contains unfixed variables \"G\" and \"H\", which is not allowed\n" ^
+    "At command \"context\""));
+val _ = check "context: the variables fixed"
+  (is_none (error_of "context fixes G :: \"'a grp\" assumes \"grp G \<lbrakk>structure\<rbrakk>\" begin end"));
+val _ = check "context: a structure clause on a fixed variable"
+  (is_none (error_of "context fixes G structure \"G\" :: \"_ grp\" begin end"));
+\<close>
+
+section \<open>Step 6: a name defined where a mark is in effect (marks plan 4.1, level 6)\<close>
+
+context grp
+begin
+definition gi :: "'a \<Rightarrow> 'a" where "gi x = inv x"
+definition gk :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" where "gk x y = inv x"
+end
+
+context fixes G :: "'a grp" (structure)
+begin
+definition gi :: "'a \<Rightarrow> 'a" where "gi x = x"
+definition gk :: "nat \<Rightarrow> nat" where "gk n = n"
+ML \<open>
+val _ = check "a name defined in the scope of a mark comes before the mark"
+  (reads \<^context> "gi (x::'a)" "Marks_Test.gi (x::'a)");
+val _ = check "the mark's entry with its structure written"
+  (reads \<^context> "gi\<^bsub>G\<^esub> (x::'a)" "grp.gi G (x::'a)");
+(*printing takes the same order: the concept mechanism does not take the name over here.  The
+  printer still prints the long "local.gi x", stock's choice: the short name is not unique among
+  the constants (names_unique), and the hook is not asked*)
+val _ = check "the hook lets the name print" (Proof_Context.printable_const \<^context> "gi");
+val _ = prints \<^context> "local.gi x" (Syntax.read_term \<^context> "Marks_Test.gi (x::'a)");
+val _ = check "no alias warning where Isabelle's reading comes first"
+  (is_none (Concept_Notation.alias_warning_text \<^context>
+    {kind = Markup.constantN, binding = Binding.name "gi", name = "Marks_Test.gi"}));
+(*the mark's entry stays a candidate behind Isabelle's reading: the type decides, or reading
+  asks for one*)
+val _ = check "the hook lets gk print" (Proof_Context.printable_const \<^context> "gk");
+(*here the printer prints the short name: it is unique, so the hook is asked and lets it through;
+  it reads back as the constant*)
+val _ = prints \<^context> "gk n" (Syntax.read_term \<^context> "Marks_Test.gk (n::nat)");
+val _ = check "the short name reads back as the constant where the type decides"
+  (reads \<^context> "gk (n::nat)" "Marks_Test.gk (n::nat)");
+val _ = check "the mark's entry where only it fits"
+  (reads \<^context> "gk (x::'a) y" "grp.gk G (x::'a) y");
+val _ =
+  let val msg = (Syntax.read_term \<^context> "gk z"; "(read)") handle ERROR msg => msg
+  in check ("the type does not decide: " ^ msg) (String.isPrefix "Ambiguous name \"gk\"" msg) end;
+\<close>
+end
+
+lemma fixes H :: "'a grp" (structure) shows True
+proof -
+  ML_val \<open>
+    val _ = check "a name defined before the mark took effect comes after it"
+      (reads \<^context> "gi (x::'a)" "grp.gi H (x::'a)");
+    val _ = check "the mark takes the name over: the hook refuses it"
+      (not (Proof_Context.printable_const \<^context> "gi"));
+    val _ = prints \<^context> "Marks_Test.gi x" (Syntax.read_term \<^context> "Marks_Test.gi (x::'a)");
+  \<close>
+  show ?thesis ..
+qed
+
+context fixes H :: "'a grp" (structure)
+begin
+ML \<open>
+val _ = check "the alias warning where the mark comes first"
+  (is_some (Concept_Notation.alias_warning_text \<^context>
+    {kind = Markup.constantN, binding = Binding.name "gi", name = "Marks_Test.gi"}));
+\<close>
+end
+
+section \<open>Step 7: printing\<close>
+
+concept 'a smon = smult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes triv3: "True"
+
+context smon begin
+notation smult (infixl \<open>*\<close> 70)
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = prints ctxt "m * n" (Syntax.read_term ctxt "Groups.times (m::nat) n");
+val _ =
+  let val ctxt' = Proof_Context.read_bracket [("G", SOME "nat smon")] ctxt
+  in
+    prints ctxt' "m *\<^sub>\<emptyset> n" (Syntax.read_term ctxt "Groups.times (m::nat) n")
+  end;
+\<close>
+
+text \<open>A constant whose short name the concept mechanism takes over prints with a longer name (6.4 "打印" step 4,
+  the hook Proof_Context.Printable_Const).\<close>
+
+ML \<open>
+val inv_f = Syntax.read_term ctxt "Hilbert_Choice.inv (f::'b \<Rightarrow> 'b)";
+val _ = prints ctxt "inv f" inv_f;
+val _ =
+  let val ctxt' = Proof_Context.read_bracket [("P", SOME "('b \<Rightarrow> 'b) grp")] ctxt
+  in prints ctxt' "Hilbert_Choice.inv f" inv_f end;
+val _ =
+  let val ctxt' = Proof_Context.read_bracket [("P", SOME "('b \<Rightarrow> 'b) smon")] ctxt
+  in prints ctxt' "inv f" inv_f end;
+\<close>
+
+text \<open>The type written for a bracket's structure is taken off it, checked, and is the type of
+  the structure only where its type is not otherwise known (R6.1, R6.2): written with a major
+  parent's type on a variable of the child's type, the source is of known type and its view is
+  put in; written with a refinement's type, an abbreviation, the abbreviation is expanded.\<close>
+
+ML \<open>
+val ([_, _], fixed) =
+  Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn),
+    (\<^binding>\<open>M\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)] ctxt;
+val under_mon = Proof_Context.read_bracket [("G", SOME "_ mon")] fixed;
+val _ = check "a bracket with a major parent's type: G's own type, with the view"
+  (reads under_mon "(x::'a) \<otimes> y" "mon.mult (grp.mon G) (x::'a) y");
+val _ = prints under_mon "x \<otimes> y" (Syntax.read_term fixed "mon.mult (grp.mon G) (x::'a) y");
+val under_cgrp = Proof_Context.read_bracket [("M", SOME "'a cgrp")] fixed;
+val _ = check "a bracket with a refinement's type: the abbreviation expanded"
+  (reads under_cgrp "(x::'a) \<odot> y" "cgrp.cm M (x::'a) y");
+\<close>
+
+lemma fixes G :: "('b \<Rightarrow> 'b) grp" (structure) shows True
+proof -
+  ML_val \<open>val _ = prints \<^context> "Hilbert_Choice.inv f" inv_f\<close>
+  show ?thesis ..
+qed
+
+context grp
+begin
+ML \<open>val _ = prints \<^context> "Hilbert_Choice.inv f" inv_f\<close>
+end
+
+lemma fixes G H :: "'a grp" assumes "grp G" (structure) and "grp H" (structure) shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = prints ctxt "x \<otimes> y" (Syntax.read_term ctxt "mon.mult (grp.mon G) (x::'a) y");
+    val _ = prints ctxt "x \<otimes>\<^bsub>H\<^esub> y" (Syntax.read_term ctxt "mon.mult (grp.mon H) (x::'a) y");
+  \<close>
+  show ?thesis ..
+qed
+
+context grp
+begin
+ML \<open>
+val msg = message (fn () =>
+  Syntax.read_prop \<^context> "grp (H::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes>\<^bsub>\<S>\<^esub> y = (0::nat)");
+val _ =
+  if String.isSubstring "x \<otimes>\<^bsub>\<S>\<^esub> y" msg andalso not (String.isSubstring "x \<otimes> y" msg) then ()
+  else error ("Marks_Test: failed: a message of the check prints with the statement's marks: " ^ msg);
+\<close>
+end
+
+section \<open>Step 8: the bracket in the proof that its command opens (Proof_Context.merge_bracket)\<close>
+
+ML \<open>
+(*the terms of the outer marks of the slot, and the bracket*)
+fun outer_terms ctxt = map #term (#outer (Proof_Context.marks_of ctxt));
+fun no_bracket ctxt = null (Proof_Context.bracket_of ctxt);
+fun mult_of K = "mon.mult (grp.mon (" ^ K ^ " :: 'a grp)) (x::'a) y";
+\<close>
+
+context fixes K :: "'a grp"
+begin
+notepad (structure "K" :: "'a grp")
+begin
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "the bracket leaves when the proof begins" (no_bracket ctxt);
+    val _ = check "its mark is an outer mark"
+      (case outer_terms ctxt of [Const ("Marks_Test.grp", _) $ Free ("K", _)] => true | _ => false);
+    val _ = check "it reads as before" (reads ctxt "(x::'a) \<otimes> y" (mult_of "K"));
+    val _ = prints ctxt "x \<otimes> y" (Syntax.read_term ctxt (mult_of "K"));
+  \<close>
+  fix H :: "'a grp" (structure)
+  have A: "(x::'a) \<otimes> y = x \<otimes> y"
+  proof -
+    ML_val \<open>
+      val _ = check "a statement and its own proof read the same: the block's mark before the bracket's"
+        (reads \<^context> "(x::'a) \<otimes> y" (mult_of "H"));
+    \<close>
+    show ?thesis by (rule refl)
+  qed
+  ML_val \<open>
+    val _ = check "the statement read the block's mark"
+      (Thm.prop_of @{thm A} aconv
+        Syntax.read_prop \<^context> ("HOL.eq (" ^ mult_of "H" ^ ") (" ^ mult_of "H" ^ ")"));
+  \<close>
+next
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "after next the bracket does not come back" (no_bracket ctxt);
+    val _ = check "and its mark is still outer" (reads ctxt "(x::'a) \<otimes> y" (mult_of "K"));
+  \<close>
+end
+end
+
+context fixes K :: "'a grp" and L :: "'a cgrp"
+begin
+notepad (structure "L" :: "'a cgrp" and "K" :: "'a grp")
+begin
+  ML_val \<open>
+    val _ = check "a bracket of two marks: both go over, in writing order"
+      (case outer_terms \<^context> of
+        [Const ("Marks_Test.cgrp", _) $ Free ("L", _), Const ("Marks_Test.grp", _) $ Free ("K", _)] => true
+      | _ => false);
+  \<close>
+end
+end
+
+context fixes L :: "'a cgrp" (structure) and K :: "'a grp"
+begin
+notepad (structure "K" :: "'a grp")
+begin
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "the bracket's mark goes in front of the outer marks already there"
+      (case outer_terms ctxt of
+        [Const ("Marks_Test.grp", _) $ Free ("K", _), Const ("Marks_Test.cgrp", _) $ Free ("L", _)] => true
+      | _ => false);
+    val _ = check "and comes first" (reads ctxt "(x::'a) \<otimes> y" (mult_of "K"));
+  \<close>
+end
+
+end
+
+text \<open>concept_instance cannot be used inside an unnamed context, so its proof has no older outer
+  marks: the bracket, then the marks of its declaration.\<close>
+
+concept_instance s8: mon
+  where (structure "G1" :: "'a mon") carrier = H  mult = mult
+  for G1 :: "'a mon" and G2 :: "'a mon" (structure) and H :: "'a set"
+  ML_val \<open>
+    val _ = check "concept_instance: the bracket, then the marks of its declaration"
+      (case outer_terms \<^context> of
+        [Const ("Marks_Test.mon", _) $ Free ("G1", _), Const ("Marks_Test.mon", _) $ Free ("G2", _)] => true
+      | ts => error ("Marks_Test: failed: concept_instance's order: " ^
+          commas (map (Syntax.string_of_term \<^context>) ts)));
+  \<close>
+  done
+
+ML \<open>
+val _ =
+  (case run \<^theory> "context fixes K :: nat begin notepad (structure \"K\" :: \"'a grp\") begin end end" of
+    SOME msg =>
+      check ("a bracket checked first where the proof begins: its error is at the command: " ^ msg)
+        (String.isSubstring "At command \"notepad\"" msg)
+  | NONE => error "Marks_Test: failed: a bracket wrong only where the proof begins gave no error");
+\<close>
+
+ML \<open>
+val _ = check "notepad: a bracket on a variable that its proof does not fix is refused"
+  (run \<^theory> "notepad (structure \"G\" :: \"'a grp\") begin end" =
+    SOME ("The structure \"G\" is an unfixed variable, which is not allowed\nAt command \"notepad\""));
+\<close>
+
+function dbl2 :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbl2 G x = x \<otimes> x"
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "function: the variable of each equation does not reach the proof"
+      (no_bracket ctxt andalso null (outer_terms ctxt));
+  \<close>
+  by pat_completeness auto
+
+ML \<open>
+(*the sorts of schematic type variables left out: the package's theorem carries its own*)
+fun sortless t = Term.map_types (Term.map_atyps (fn TVar (xi, _) => TVar (xi, []) | T => T)) t;
+val _ =
+  let
+    val th = hd @{thms dbl2.psimps};
+    val expected =
+      Logic.varify_global (Syntax.read_prop \<^context>
+        "dbl2_dom (G, x) \<Longrightarrow> dbl2 G x = mon.mult (grp.mon G) (x::'a) x");
+  in
+    check ("function with a bracket: the equation reads the bracket: " ^
+        \<^make_string> (map snd (Term.add_tvars (Thm.prop_of th) [])))
+      (sortless (Thm.prop_of th) aconv sortless expected)
+  end;
+\<close>
+
+section \<open>Structures typed only through a view, ill-typed structures, and copies (notation plan
+  11.2 item 11; re-review of batch 2)\<close>
+
+definition msub :: "'a mon \<Rightarrow> 'a set \<Rightarrow> 'a mon" where "msub M A = M"
+
+context fixes G :: "'a grp" and A :: "'a set"
+begin
+ML \<open>
+val ctxt = \<^context>;
+(*inference on the structure alone fails; the whole structure is one copy of unknown type, and
+  the view goes in afterwards*)
+val _ = check "carrier\<^bsub>msub G A\<^esub>: a structure typed only through a view"
+  (reads ctxt "carrier\<^bsub>msub G A\<^esub>" "mon.carrier (msub (grp.mon G) A)");
+val _ = check "carrier\<^bsub>mon (msub G A)\<^esub>: the same under C K"
+  (reads ctxt "carrier\<^bsub>mon (msub G A)\<^esub>" "mon.carrier (msub (grp.mon G) A)");
+fun unification_failure s =
+  String.isPrefix "Type unification failed" (message (fn () => Syntax.read_term ctxt s));
+val _ = check "an ill-typed written structure: Isabelle's type error"
+  (unification_failure "inv\<^bsub>msub G (x::'a)\<^esub> y");
+val _ = check "an ill-typed structure under C K: Isabelle's type error"
+  (unification_failure "inv\<^bsub>grp (msub G (x::'a))\<^esub> y");
+\<close>
+end
+
+ML \<open>
+val ctxt = \<^context>;
+(*the written type of the bracket is checked: 'a cgrp is 'a grp*)
+val _ = check "a bracket on an undeclared variable with the type of a refinement"
+  (reads (Proof_Context.read_bracket [("N", SOME "'a cgrp")] ctxt) "(x::'a) \<odot> y"
+    "cgrp.cm (N::'a grp) x y");
+val pos_bound = Type.constraint (Type_Infer.param 0 ("'p", [])) (Bound 0);
+val _ = check "a copy of a bound variable keeps its position constraint"
+  (exists (fn (_, u) => u = pos_bound)
+    (#copies (Concept_Notation.read_structure ctxt [dummyT] (TVar (("'a", 0), [])) (Free ("f", dummyT) $ pos_bound))));
+(*each placeholder's emission takes all the indices of its candidates' types*)
+val _ = check "two occurrences of a name by one undeclared mark"
+  (reads_prop ctxt
+    "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv (a::int) = b \<Longrightarrow> inv (f::nat \<Rightarrow> nat) = g"
+    "grp G \<Longrightarrow> grp.inv G (a::int) = b \<Longrightarrow> Hilbert_Choice.inv (f::nat \<Rightarrow> nat) = g");
+val _ = check "three occurrences of a name by one undeclared mark"
+  (reads_prop ctxt
+    "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv (a::int) = b \<Longrightarrow> inv (c::int) = d \<Longrightarrow> inv (f::nat \<Rightarrow> nat) = g"
+    "grp G \<Longrightarrow> grp.inv G (a::int) = b \<Longrightarrow> grp.inv G (c::int) = d \<Longrightarrow> Hilbert_Choice.inv (f::nat \<Rightarrow> nat) = g");
+val _ = check "a mark whose structure is written with a type: its line quotes the type"
+  (message (fn () => Syntax.read_prop ctxt
+    "grp (G::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp (H::'b grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = z") =
+    cat_lines
+     ["Ambiguous notation \"\<otimes>\"",
+      "Candidates:",
+      "  mon.mult (grp.mon G)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp (G::'a grp)\")",
+      "  mon.mult (grp.mon H)  : 'b \<Rightarrow> 'b \<Rightarrow> 'b    (from \"grp (H::'b grp)\")",
+      "Please annotate an operand with its type"]);
+\<close>
+
+section \<open>The type of a copy of a mark's structure not determined (notation plan 6.6 R6.4, 6.7 E2
+  "最后检查", 10.1 "标记的结构里拷贝的类型未定")\<close>
+
+definition app :: "'c \<Rightarrow> ('c \<Rightarrow> 'a grp) \<Rightarrow> 'a grp" where "app z f = f z"
+
+ML \<open>
+val ctxt = \<^context>;
+fun msg s = message (fn () => Syntax.read_prop ctxt s);
+val two_marks = "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> ";
+val _ = check "two undeclared marks, an operand typed: ambiguous"
+  (msg (two_marks ^ "(x::'a) \<otimes> y = z") = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult (grp.mon G)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp G\", if G :: 'a grp)",
+     "  mon.mult (grp.mon H)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp H\", if H :: 'a grp)",
+     "Please write one of the above terms"]);
+val _ = check "H typed: still ambiguous"
+  (msg "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp (H::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult (grp.mon G)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp G\", if G :: 'a grp)",
+     "  mon.mult (grp.mon H)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp (H::'a grp)\")",
+     "Please write one of the above terms"]);
+val _ = check "G typed with the operand's type: G's"
+  (reads_prop ctxt "grp (G::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (G::'a grp) \<Longrightarrow> grp H \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = z");
+val _ = check "G typed with another type: H's"
+  (reads_prop ctxt "grp (G::'b grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (G::'b grp) \<Longrightarrow> grp H \<Longrightarrow> mon.mult (grp.mon H) (x::'a) y = z");
+val _ = check "G typed, the operands not: B7"
+  (msg "grp (G::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = z" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult (grp.mon G)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a       (from \"grp (G::'a grp)\")",
+     "  mon.mult (grp.mon H)  : ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a    (from \"grp H\")",
+     "Please annotate an operand with its type"]);
+val _ = check "three marks, G of another type: H's and K's"
+  (msg "grp (G::'b grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp K \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult (grp.mon H)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp H\", if H :: 'a grp)",
+     "  mon.mult (grp.mon K)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp K\", if K :: 'a grp)",
+     "Please write one of the above terms"]);
+val _ = check "a name, its type written: ambiguous"
+  (msg (two_marks ^ "(inv :: 'a \<Rightarrow> 'a) x = y") = cat_lines
+    ["Ambiguous name \"inv\"",
+     "Candidates:",
+     "  grp.inv G  : 'a \<Rightarrow> 'a    (from \"grp G\", if G :: 'a grp)",
+     "  grp.inv H  : 'a \<Rightarrow> 'a    (from \"grp H\", if H :: 'a grp)",
+     "Please write one of the above terms"]);
+(*of the copies z and f, the type of z does not matter to the candidate; the line hides the view
+  on app z f, which reading puts back (6.4 G2)*)
+val _ = check "the condition is on f"
+  (msg "grp (app z f) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = w" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult (app z f)    : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp (app z f)\", if f :: _ \<Rightarrow> 'a grp)",
+     "  mon.mult (grp.mon H)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp H\", if H :: 'a grp)",
+     "Please write one of the above terms"]);
+val _ = check "f annotated: reads"
+  (reads_prop ctxt
+    "grp (app z (f :: _ \<Rightarrow> 'a grp)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = w"
+    "grp (app z (f :: _ \<Rightarrow> 'a grp)) \<Longrightarrow> grp H \<Longrightarrow> mon.mult (grp.mon (app z f)) (x::'a) y = w");
+val smon_lines =
+  ["Candidates:",
+   "  smon.smult S  : ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a           (from \"smon S\")",
+   "  times         : ?'a::times \<Rightarrow> ?'a \<Rightarrow> ?'a    (without a structure)"];
+val _ = check "one mark, the original symbol, the operands open: B7"
+  (msg "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> x * y = z" =
+    cat_lines (["Ambiguous notation \"*\""] @ smon_lines @ ["Please annotate an operand with its type"]));
+val _ = check "the same, an operand typed: reads"
+  (reads_prop ctxt "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = z"
+    "smon S \<Longrightarrow> smon.smult S (x::'a) y = z");
+val _ = check "the same, the operands of type nat: ambiguous"
+  (msg "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (m::nat) * n = k" = cat_lines
+    ["Ambiguous notation \"*\"",
+     "Candidates:",
+     "  smon.smult S  : nat \<Rightarrow> nat \<Rightarrow> nat    (from \"smon S\", if S :: nat smon)",
+     "  times         : nat \<Rightarrow> nat \<Rightarrow> nat    (without a structure)",
+     "Please write one of the above terms"]);
+(*a mark by the concept of a major parent: the condition gives the type the mark reads the
+  structure by, and writing it there reads*)
+val _ = check "a mark by a parent's concept: ambiguous"
+  (msg "grp G \<Longrightarrow> mon G \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult (grp.mon G)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"mon G\", if G :: 'a mon)",
+     "  mon.mult H            : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"mon H\", if H :: 'a mon)",
+     "Please write one of the above terms"]);
+val _ = check "the same, G typed in the mark as the condition says: reads"
+  (reads_prop ctxt "grp G \<Longrightarrow> mon (G::'a mon) \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (G::'a grp) \<Longrightarrow> mon (grp.mon G) \<Longrightarrow> mon H \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = z");
+\<close>
+
+section \<open>A written structure whose type is known only after inference: no candidate fits
+  (notation plan 10.1 "类型已定、但没有候选对得上")\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+(*the lines apply the candidates to the copies of the written structure; only the candidates on
+  the structure's type, at that type; a name written with a structure is never a variable, so
+  there is no hint*)
+val _ = check_text "a written structure, no candidate fits"
+  (SOME (message (fn () => Syntax.read_prop ctxt
+    "(x::nat) \<in> carrier\<^bsub>H\<^esub> \<and> H = (K::bool grp)")))
+  (SOME (cat_lines
+    ["The name \"carrier\<^bsub>H\<^esub>\" cannot be resolved: no candidate fits its type \"nat set\"",
+     "Candidates:",
+     "  mon.carrier (grp.mon H)  : bool set"]));
+(*no candidate on the structure's type: as where the type is known at reading (R2.2)*)
+val _ = check_text "a written structure whose type, known only after inference, has no concept"
+  (SOME (message (fn () => Syntax.read_prop ctxt
+    "(x::nat) \<in> carrier\<^bsub>H\<^esub> \<and> H = (K::bool smon)")))
+  (SOME "The name \"carrier\<^bsub>H\<^esub>\" cannot be resolved: no concept with the type \"bool smon\" of \"H\" provides \"carrier\"");
+(*the place of a structure read by type has the sort concept, which every candidate's type of
+  the structure has (E2, the anti-unifier): a type of no concept is Isabelle's type error*)
+val _ = check_text "a written structure read by type: the sort concept"
+  (Option.map (fn m => if String.isPrefix "Type unification failed: No type arity list :: concept\n" m then "" else m)
+    (SOME (message (fn () => Syntax.read_prop ctxt
+      "(x::nat) \<in> carrier\<^bsub>H\<^esub> \<and> H = (K::bool list)"))))
+  (SOME "");
+(*the concept C of k\<^bsub>C K\<^esub> in printing: of the concepts that give the row, here grp
+  and its refinement cgrp, the most general by which it reads back (P1.1)*)
+val _ = prints ctxt "carrier\<^bsub>grp K\<^esub>" (Syntax.read_term ctxt "mon.carrier (grp.mon (K::bool grp))");
+\<close>
+
+section \<open>For a clause of a header: each proposition a statement of its own (design 6)\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+fun check_together c ss = Syntax.check_props c (map (Syntax.parse_prop c) ss);
+val batch = ["grp G \<lbrakk>structure\<rbrakk>", "(x::'a) \<otimes> y = y \<otimes> x"];
+val _ = check "one statement: the mark of one proposition governs the other"
+  (map2 (curry (op aconv)) (check_together ctxt batch)
+    (check_together ctxt ["grp G", "mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) y x"])
+   = [true, true]);
+val got = message (fn () => check_together (Concept_Notation.separate_statements ctxt) batch);
+val _ = check ("separate statements: the mark governs only its own proposition: " ^ quote got)
+  (String.isPrefix "Notation \"\<otimes>\"" got andalso String.isSubstring "no structure here provides it" got);
+val _ = check "separate statements: a mark in the proposition itself"
+  (map2 (curry (op aconv))
+    (check_together (Concept_Notation.separate_statements ctxt)
+      ["grp G", "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = y \<otimes> x"])
+    (check_together ctxt
+      ["grp G", "grp G \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) y x"])
+   = [true, true]);
+\<close>
+
+section \<open>(structure) on a variable of a for (12.4)\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+fun refusal vars = message (fn () => Concept_Notation.refuse_structure_in_for ctxt "for" vars);
+val _ = check "a structure in a for"
+  (refusal [(\<^binding>\<open>G\<close>, SOME "'a grp", Structure Position.no_range)] =
+    "The structure \"G\" is marked in \"for\", which is not allowed");
+val _ = check "no type"
+  (refusal [(\<^binding>\<open>G\<close>, NONE, Structure Position.no_range)] =
+    "The variable \"G\" marked with \"(structure)\" must be annotated with its type");
+val _ = check "the type _"
+  (refusal [(\<^binding>\<open>G\<close>, SOME "_", Structure Position.no_range)] =
+    "The variable \"G\" marked with \"(structure)\" must be annotated with its type");
+val _ = check "no concept type"
+  (refusal [(\<^binding>\<open>G\<close>, SOME "nat", Structure Position.no_range)] =
+    "The variable \"G\" marked with \"(structure)\" must have a concept type, but its type is \"nat\"");
+val _ = check "no (structure)"
+  (refusal [(\<^binding>\<open>G\<close>, SOME "'a grp", NoSyn), (\<^binding>\<open>x\<close>, NONE, NoSyn)] = "(none)");
+\<close>
+
+end

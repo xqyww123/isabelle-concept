@@ -1,0 +1,390 @@
+theory Explicit_Test
+  imports Concept.Concept
+begin
+
+text \<open>Written structures \<open>k\<^bsub>r\<^esub>\<close> (notation plan 6.4 first step (c), 6.3.9, R1, R2.2; texts in 10.1).
+  Every failed check fails the build.\<close>
+
+ML \<open>
+fun check name b = if b then () else error ("Explicit_Test: failed: " ^ name);
+fun message f =
+  (case Exn.result f () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+fun symbol concept name mx thy =
+  let
+    val {term, ...} =
+      the (find_first (fn e: Concept_Notation.own => #key e = name)
+        (Concept_Notation.own_entries thy concept));
+  in Concept_Notation.declare_notation {concept = concept, name = name, term = term, mixfix = mx} thy end;
+fun reads ctxt s e = Syntax.read_term ctxt s aconv Syntax.read_term ctxt e;
+\<close>
+
+concept 'a mon = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes triv: "True"
+concept 'a grp = "'a mon" + gi :: "'a \<Rightarrow> 'a" + assumes triv2: "True"
+
+setup \<open>symbol \<^const_name>\<open>mon\<close> "mult" (Infixl (Input.string "\<otimes>", 70, Position.no_range))\<close>
+
+ML \<open>
+val ctxt0 = \<^context>;
+val ([_, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn), (\<^binding>\<open>M\<close>, SOME \<^typ>\<open>'a mon\<close>, NoSyn)] ctxt0;
+
+(*by the type of the structure: its owner's table*)
+val _ = check "x \<otimes>\<^bsub>G\<^esub> y" (reads ctxt "x \<otimes>\<^bsub>G\<^esub> y" "mon.mult (grp.mon G) x y");
+val _ = check "carrier\<^bsub>G\<^esub>" (reads ctxt "carrier\<^bsub>G\<^esub>" "mon.carrier (grp.mon G)");
+val _ = check "gi\<^bsub>G\<^esub> x" (reads ctxt "gi\<^bsub>G\<^esub> x" "grp.gi G x");
+val _ = check "carrier\<^bsub>M\<^esub>" (reads ctxt "carrier\<^bsub>M\<^esub>" "mon.carrier M");
+val _ = check "a structure with a written type"
+  (reads ctxt "carrier\<^bsub>(K :: 'b grp)\<^esub>" "mon.carrier (grp.mon (K :: 'b grp))");
+
+(*C K: by C, the views composed onto K*)
+val _ = check "carrier\<^bsub>mon G\<^esub>"
+  (reads ctxt "carrier\<^bsub>mon G\<^esub>" "mon.carrier (grp.mon G)");
+val _ = check "x \<otimes>\<^bsub>mon M\<^esub> y" (reads ctxt "x \<otimes>\<^bsub>mon M\<^esub> y" "mon.mult M x y");
+val _ = check "C does not provide k"
+  (message (fn () => Syntax.read_term ctxt "gi\<^bsub>mon G\<^esub> x") =
+    SOME "The name \"gi\<^bsub>mon G\<^esub>\" cannot be resolved: \"mon\" does not provide \"gi\"");
+(*inside a proof a fixed variable has an internal name; the message prints the name the user wrote*)
+val _ =
+  let
+    val ([g], ctxt_body) =
+      Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)]
+        (Variable.set_body true ctxt0);
+  in
+    check "the fixed variable is internal" (g <> "G");
+    check "C does not provide k, inside a proof"
+      (message (fn () => Syntax.read_term ctxt_body "gi\<^bsub>mon G\<^esub> x") =
+        SOME "The name \"gi\<^bsub>mon G\<^esub>\" cannot be resolved: \"mon\" does not provide \"gi\"")
+  end;
+
+(*a structure whose type is unknown before inference (R2.3, R6.2): a placeholder with a copy*)
+val _ = check "the type fixed by a concept predicate"
+  (reads ctxt "x \<in> carrier\<^bsub>H\<^esub> \<and> grp H" "x \<in> mon.carrier (grp.mon H) \<and> grp H");
+val _ = check "the type fixed by an equation"
+  (reads ctxt "x \<in> carrier\<^bsub>K\<^esub> \<and> K = G" "x \<in> mon.carrier (grp.mon K) \<and> K = G");
+val _ = check "a monoid"
+  (reads ctxt "x \<in> carrier\<^bsub>K\<^esub> \<and> K = M" "x \<in> mon.carrier K \<and> K = M");
+val _ = check "C K with K of unknown type"
+  (reads ctxt "carrier\<^bsub>mon H\<^esub> = {}" "mon.carrier H = {}");
+(*a bound variable with a written type reads like a declared one, at -200 (R6.1)*)
+val _ = check "a typed binder"
+  (reads ctxt "\<forall>N :: 'b grp. x \<otimes>\<^bsub>N\<^esub> y = y" "\<forall>N :: 'b grp. mon.mult (grp.mon N) x y = y");
+val _ = check "a typed binder: Isabelle's own error for an ill-typed operand"
+  (case message (fn () => Syntax.read_term ctxt "\<forall>N :: 'b grp. (b::bool) \<otimes>\<^bsub>N\<^esub> y = y") of
+    SOME m => String.isPrefix "Type unification failed" m
+  | NONE => false);
+val undetermined = message (fn () => Syntax.read_term ctxt "carrier\<^bsub>H\<^esub> = {}");
+val _ = check "the type of the structure is not determined"
+  (undetermined = SOME (cat_lines
+    ["Ambiguous name \"carrier\<^bsub>H\<^esub>\": the type of \"H\" is not determined",
+     "Candidates:",
+     "  mon.carrier (grp.mon H)  : 'a set    (if H :: 'a grp)",
+     "  mon.carrier H            : 'a set    (if H :: 'a mon)",
+     "Please annotate \"H\" with its type"]));
+
+(*no concept on the type provides the key*)
+val _ = check "no concept on the type"
+  (message (fn () => Syntax.read_term ctxt "gi\<^bsub>M\<^esub> x") =
+    SOME "The name \"gi\<^bsub>M\<^esub>\" cannot be resolved: no concept with the type \"'a mon\" of \"M\" provides \"gi\"");
+\<close>
+
+text \<open>Candidates of two owners with the same term, which does not take the structure: one line
+  each, as their conditions differ (12.1: candidates with the same typed term are listed once).\<close>
+
+context mon begin
+definition twof :: nat where "twof = 2"
+end
+
+ML \<open>
+val _ = check "the same term of two owners: two lines"
+  (message (fn () => Syntax.read_term \<^context> "twof\<^bsub>G\<^esub> = (2::nat)") = SOME (cat_lines
+    ["Ambiguous name \"twof\<^bsub>G\<^esub>\": the type of \"G\" is not determined",
+     "Candidates:",
+     "  mon.twof  : nat    (if G :: 'a grp)",
+     "  mon.twof  : nat    (if G :: 'a mon)",
+     "Please annotate \"G\" with its type"]));
+\<close>
+
+ML \<open>
+(*printing with a written structure (6.4 "打印" step 3): the printed text reads back*)
+fun print ctxt t = Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) t);
+fun prints ctxt s t =
+  let val printed = print ctxt t in
+    check ("prints " ^ quote s ^ ", got " ^ quote printed) (printed = s);
+    check ("reads back " ^ quote s) (Syntax.read_term (Variable.declare_term t ctxt) s aconv t)
+  end;
+val G = Free ("G", \<^typ>\<open>'a grp\<close>);
+val H = Free ("H", \<^typ>\<open>'a grp\<close>);
+val x = Free ("x", \<^typ>\<open>'a\<close>);
+val y = Free ("y", \<^typ>\<open>'a\<close>);
+val view = Const (\<^const_name>\<open>grp.mon\<close>, \<^typ>\<open>'a grp \<Rightarrow> 'a mon\<close>);
+fun mult K = Const (\<^const_name>\<open>mon.mult\<close>, \<^typ>\<open>'a mon \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>) $ K;
+fun carrier K = Const (\<^const_name>\<open>mon.carrier\<close>, \<^typ>\<open>'a mon \<Rightarrow> 'a set\<close>) $ K;
+val gi = Const (\<^const_name>\<open>grp.gi\<close>, \<^typ>\<open>'a grp \<Rightarrow> 'a \<Rightarrow> 'a\<close>);
+(*G is declared: its concept is known, the view is left out*)
+val _ = prints ctxt "x \<otimes>\<^bsub>G\<^esub> y" (mult (view $ G) $ x $ y);
+val _ = prints ctxt "carrier\<^bsub>G\<^esub>" (carrier (view $ G));
+val _ = prints ctxt "gi\<^bsub>G\<^esub> x" (gi $ G $ x);
+(*H is not declared: the concept is written*)
+val _ = prints ctxt "carrier\<^bsub>grp H\<^esub>" (carrier (view $ H));
+\<close>
+
+context grp
+begin
+ML \<open>
+val ctxt = \<^context>;
+(*the structure of the block: its sources*)
+val _ = check "carrier\<^bsub>\<S>\<^esub>" (reads ctxt "carrier\<^bsub>\<S>\<^esub>" "mon.carrier (grp.mon \<S>)");
+val _ = check "x \<otimes>\<^bsub>\<S>\<^esub> y" (reads ctxt "x \<otimes>\<^bsub>\<S>\<^esub> y" "mon.mult (grp.mon \<S>) x y");
+\<close>
+end
+
+text \<open>A structure read by type whose type is not determined, where the operands exclude every
+  candidate (R2.3; 10.1 A1, the variant for R2.3): all candidates are listed.\<close>
+
+concept 'a ow1 = w1 :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes ow1_triv: "True"
+concept 'b ow2 = w2 :: "'b \<Rightarrow> bool \<Rightarrow> 'b" + assumes ow2_triv: "True"
+
+context ow1 begin
+notation w1 (infixl \<open>\<odot>\<close> 70)
+end
+
+context ow2 begin
+notation w2 (infixl \<open>\<odot>\<close> 70)
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the type of the structure is not determined, and no candidate fits"
+  (message (fn () => Syntax.read_term ctxt "(x::nat) \<odot>\<^bsub>H\<^esub> (s::string) = y") =
+    SOME (cat_lines
+      ["Notation \"\<odot>\<^bsub>H\<^esub>\" cannot be resolved: no candidate fits its type \"nat \<Rightarrow> char list \<Rightarrow> nat\"",
+       "Candidates:",
+       "  ow1.w1 H  : 'a \<Rightarrow> 'a \<Rightarrow> 'a      (if H :: 'a ow1)",
+       "  ow2.w2 H  : 'a \<Rightarrow> bool \<Rightarrow> 'a    (if H :: 'a ow2)",
+       "Please annotate \"H\" with its type"]));
+\<close>
+
+text \<open>Refinements on instances of the owner's type are candidates where the structure's type is
+  not determined (R2.3; the example of 10.1).\<close>
+
+concept 'a om = oe :: 'a + assumes om_triv: "True"
+concept natm = "nat om" + assumes natm_triv: "True"
+concept intm = "int om" + assumes intm_triv: "True"
+
+context natm begin
+definition bop :: "nat \<Rightarrow> nat \<Rightarrow> nat" where "bop x y = x + y + oe"
+notation bop (infixl \<open>\<ominus>\<close> 70)
+end
+
+context intm begin
+definition bop :: "int \<Rightarrow> int \<Rightarrow> int" where "bop x y = x + y + oe"
+notation bop (infixl \<open>\<ominus>\<close> 70)
+end
+
+ML \<open>
+val ctxt = \<^context>;
+(*the type of G comes from the candidates alone: the R2.3 variant of A1, the text of 10.1*)
+val _ = check "R2.3: refinements on instances, no candidate fits"
+  (message (fn () => Syntax.read_term ctxt "(x::bool) \<ominus>\<^bsub>G\<^esub> y") =
+    SOME (cat_lines
+      ["Notation \"\<ominus>\<^bsub>G\<^esub>\" cannot be resolved: no candidate fits its type \"bool \<Rightarrow> bool \<Rightarrow> bool\"",
+       "Candidates:",
+       "  intm.bop G  : int \<Rightarrow> int \<Rightarrow> int    (if G :: int om)",
+       "  natm.bop G  : nat \<Rightarrow> nat \<Rightarrow> nat    (if G :: nat om)",
+       "Please annotate \"G\" with its type"]));
+val _ = check "R2.3: refinements on instances, the operands decide"
+  (reads ctxt "(n::nat) \<ominus>\<^bsub>G\<^esub> m" "natm.bop G (n::nat) m");
+\<close>
+
+text \<open>A refinement may add a symbol at a type that is no instance of the inherited one (6.16
+  invariant 1): by type, the owner's entry is read (6.3.9).  In both orders of declaration.\<close>
+
+concept 'a gact = "'a grp" + assumes gact_triv: "True"
+context gact begin
+definition act :: "'b \<Rightarrow> 'a \<Rightarrow> 'a" where "act c x = x"
+notation act (infixl \<open>\<otimes>\<close> 70)
+end
+
+concept 'a ga = gop :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes ga_triv: "True"
+concept 'a gaa = "'a ga" + assumes gaa_triv: "True"
+context gaa begin
+definition act2 :: "'b \<Rightarrow> 'a \<Rightarrow> 'a" where "act2 c x = x"
+notation act2 (infixl \<open>\<oplus>\<close> 65)
+end
+context ga begin
+notation gop (infixl \<open>\<oplus>\<close> 65)
+end
+
+ML \<open>
+val ([_, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn), (\<^binding>\<open>A\<close>, SOME \<^typ>\<open>'a ga\<close>, NoSyn)] \<^context>;
+fun isabelle_error s =
+  (case message (fn () => Syntax.read_term ctxt s) of
+    SOME m => String.isPrefix "Type unification failed" m
+  | NONE => false);
+val _ = check "a refinement's action at another type: by type, the owner's"
+  (reads ctxt "x \<otimes>\<^bsub>G\<^esub> y" "mon.mult (grp.mon G) x y");
+val _ = check "a refinement's action at another type: an operand of the action's type"
+  (isabelle_error "(n::nat) \<otimes>\<^bsub>G\<^esub> y");
+val _ = check "the owner binds later what a refinement bound at another type"
+  (reads ctxt "x \<oplus>\<^bsub>A\<^esub> y" "ga.gop A x y");
+val _ = check "the owner binds later: an operand of the action's type"
+  (isabelle_error "(n::nat) \<oplus>\<^bsub>A\<^esub> y");
+\<close>
+
+ML \<open>
+val messages_file = \<^master_dir> + \<^path>\<open>explicit_test.out\<close>;
+val _ = File.write messages_file "";
+fun keep label msg = File.append messages_file ("== " ^ label ^ "\n" ^ the_default "(none)" msg ^ "\n\n");
+\<close>
+
+text \<open>A refinement on an instance of the owner's type binds a symbol at a type that no structure
+  shares with the owner's entry as the refinement gets it: by type, the owner's entry is read
+  (6.3.9); an instance context on such a structure may bind the symbol at that type too (6.16
+  item 3).\<close>
+
+context om begin
+definition oop :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" where "oop x y = oe"
+notation oop (infixl \<open>\<boxplus>\<close> 65)
+end
+
+context natm begin
+definition sop :: "nat set \<Rightarrow> nat set \<Rightarrow> nat set" where "sop A B = A \<union> B \<union> {oe}"
+notation sop (infixl \<open>\<boxplus>\<close> 65)
+end
+
+ML \<open>
+val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>nat om\<close>, NoSyn)] \<^context>;
+val _ = check "by type, the owner's entry, though a refinement on the type binds the symbol"
+  (reads ctxt "x \<boxplus>\<^bsub>G\<^esub> y" "om.oop G x y");
+val set_operands = message (fn () => Syntax.read_term ctxt "(A::nat set) \<boxplus>\<^bsub>G\<^esub> B");
+val _ = keep "operands of the refinement's type" set_operands;
+val _ = check "operands of the refinement's type: Isabelle's own error"
+  (case set_operands of SOME m => String.isPrefix "Type unification failed" m | NONE => false);
+\<close>
+
+concept_instance nz: om where oe = "0::nat" by -
+
+context nz begin
+definition nzop :: "nat set \<Rightarrow> nat set \<Rightarrow> nat set" where "nzop A B = A \<inter> B"
+notation nzop (infixl \<open>\<boxplus>\<close> 65)
+end
+
+text \<open>Names of refinements on instances, by R2.3, and of two owners: the types decide (R2.4
+  dropped, its test 7).\<close>
+
+context natm begin
+definition half :: "nat \<Rightarrow> nat" where "half n = n div 2 + oe"
+end
+
+context intm begin
+definition half :: "int \<Rightarrow> int" where "half i = i div 2 + oe"
+end
+
+concept 'a tw1 = t1e :: 'a + assumes tw1_triv: "True"
+concept 'a tw2 = t2e :: 'a + assumes tw2_triv: "True"
+
+context tw1 begin
+definition two :: nat where "two = (if t1e = t1e then 2 else 0)"
+end
+
+context tw2 begin
+definition two :: int where "two = (if t2e = t2e then 2 else 0)"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "R2.3, a name: the operand decides" (reads ctxt "half\<^bsub>M\<^esub> (3::nat)" "natm.half M (3::nat)");
+val _ = check "two owners' names: the type decides" (reads ctxt "two\<^bsub>K\<^esub> = (z::int)" "tw2.two K = (z::int)");
+(*the text fixes the type of G elsewhere; the final check sees the same data as where the type
+  comes from the candidates (R2.3)*)
+val fixed_elsewhere = message (fn () => Syntax.read_term ctxt "x \<ominus>\<^bsub>G\<^esub> y \<and> G = (H :: bool om)");
+val _ = keep "the type of G fixed elsewhere in the text" fixed_elsewhere;
+val _ = check "the type of G fixed elsewhere in the text"
+  (fixed_elsewhere =
+    SOME (cat_lines
+      ["Notation \"\<ominus>\<^bsub>G\<^esub>\" cannot be resolved: no candidate fits its type \"bool \<Rightarrow> bool \<Rightarrow> bool\"",
+       "Candidates:",
+       "  intm.bop G  : int \<Rightarrow> int \<Rightarrow> int    (if G :: int om)",
+       "  natm.bop G  : nat \<Rightarrow> nat \<Rightarrow> nat    (if G :: nat om)",
+       "Please annotate \"G\" with its type"]));
+\<close>
+
+text \<open>No pass before zone D's reading: a structure's concept before inference comes from the
+  structure term alone (R6.1).  The tests of the decision (PASS_BEFORE_D 5).\<close>
+
+context mon begin
+definition pw :: "'a \<Rightarrow> nat \<Rightarrow> 'a" where "pw x n = x"
+end
+
+text \<open>A concept that owns its type binds again a name that comes from a type above.\<close>
+
+context grp begin
+definition pw :: "'a \<Rightarrow> nat \<Rightarrow> 'a" where "pw x n = gi x"
+end
+
+definition pbd7 :: "'a grp \<Rightarrow> 'a set" where "pbd7 G = {x \<in> carrier\<^bsub>G\<^esub>. gi\<^bsub>G\<^esub> x = x}"
+definition pbd7_twin :: "'a grp \<Rightarrow> 'a set"
+  where "pbd7_twin G = {x \<in> mon.carrier (grp.mon G). grp.gi G x = x}"
+
+ML \<open>
+val ctxt0 = \<^context>;
+val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)] ctxt0;
+fun unchanged ctxt t = Syntax.check_term ctxt t aconv t;
+
+(*1: a placeholder and a view of the step on one undeclared structure, in both orders*)
+val pbd1 = Syntax.read_term ctxt0 "x \<in> carrier\<^bsub>H\<^esub> \<and> mon.carrier H = A \<and> grp H";
+val _ = check "PBD 1: a placeholder and the step on one undeclared structure"
+  (pbd1 aconv Syntax.read_term ctxt0
+    "x \<in> mon.carrier (grp.mon H) \<and> mon.carrier (grp.mon H) = A \<and> grp H");
+val pbd1' = Syntax.read_term ctxt0 "grp H \<and> mon.carrier H = A \<and> x \<in> carrier\<^bsub>H\<^esub>";
+val _ = check "PBD 1, the other order"
+  (pbd1' aconv Syntax.read_term ctxt0
+    "grp H \<and> mon.carrier (grp.mon H) = A \<and> x \<in> mon.carrier (grp.mon H)");
+val _ = check "PBD 1: checked again, unchanged" (unchanged ctxt0 pbd1 andalso unchanged ctxt0 pbd1');
+
+(*2: a key that the owner of the structure's type binds again*)
+val _ = check "PBD 2: the owner's own entry" (reads ctxt "pw\<^bsub>G\<^esub> x n = x" "grp.pw G x n = x");
+val _ = check "PBD 2: undeclared, as declared"
+  (Syntax.read_term ctxt0 "pw\<^bsub>G\<^esub> x n = x \<and> grp G" aconv
+    Syntax.read_term ctxt "pw\<^bsub>G\<^esub> x n = x \<and> grp G");
+
+(*4: an ill-typed operand on an undeclared structure.  Where the operands break what every
+  candidate shares (the anti-unifier, E1), inference fails there: Isabelle's own error, the
+  placeholder printed as written*)
+val pbd4_shared = message (fn () => Syntax.read_term ctxt0 "(1::nat) \<otimes>\<^bsub>G\<^esub> True \<and> grp G");
+val _ = keep "PBD 4, against the anti-unifier" pbd4_shared;
+val _ = check ("PBD 4, against the anti-unifier: Isabelle's own error, got " ^ the_default "(none)" pbd4_shared)
+  (case pbd4_shared of
+    SOME m => String.isPrefix "Type unification failed" m andalso
+      String.isSubstring "Operator:  (\<otimes>\<^bsub>G\<^esub>) 1 :: nat \<Rightarrow> nat" m
+  | NONE => false);
+(*where they fit the anti-unifier but no candidate: the final check's "no candidate fits"*)
+val pbd4 = message (fn () => Syntax.read_term ctxt0 "(b::bool) \<otimes>\<^bsub>G\<^esub> c \<and> grp (G :: nat grp)");
+val _ = keep "PBD 4" pbd4;
+val _ = check ("PBD 4: no candidate fits, got " ^ the_default "(none)" pbd4)
+  (pbd4 = SOME (cat_lines
+    ["Notation \"\<otimes>\<^bsub>G\<^esub>\" cannot be resolved: no candidate fits its type \"bool \<Rightarrow> bool \<Rightarrow> bool\"",
+     "Candidates:",
+     "  mon.mult (grp.mon G)  : nat \<Rightarrow> nat \<Rightarrow> nat"]));
+val _ = check "PBD 4: declared, Isabelle's own error"
+  (case message (fn () => Syntax.read_term ctxt "(b::bool) \<otimes>\<^bsub>G\<^esub> c \<and> grp (G :: nat grp)") of
+    SOME m => String.isPrefix "Type unification failed" m
+  | NONE => false);
+
+(*6: the reading does not depend on the step*)
+val _ = check "PBD 6: without the step"
+  (Syntax.read_term (Config.put Concept_View_Step.enabled false ctxt0) "gi\<^bsub>G\<^esub> x = x \<and> grp G" aconv
+    Syntax.read_term ctxt0 "grp.gi G x = x \<and> grp G");
+
+(*7: the parameters of a definition with a signature*)
+fun rhs th = #2 (HOLogic.dest_eq (HOLogic.dest_Trueprop (Thm.prop_of th)));
+val _ = check "PBD 7: a definition equals its explicit twin"
+  (rhs @{thm pbd7_def} aconv rhs @{thm pbd7_twin_def});
+\<close>
+
+end
