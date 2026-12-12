@@ -3017,7 +3017,14 @@ fun add_type b args parent bleaves thy0 =
     fun head_conv conv ct =
       (case Thm.term_of ct of _ $ _ => Conv.fun_conv (head_conv conv) ct | _ => conv ct);
     val constructed = head_conv (Conv.rewr_conv constructor_def) then_conv beta;
-    val export = HOLogic.mk_obj_eq #> Drule.export_without_context;
+    (*an equation over the variables xs as a theorem of the theory.  All variables are generalized
+      in one pass: Drule.export_without_context takes them one at a time, at a cost of the square
+      of their number for each equation*)
+    val export =
+      Thm.adjust_maxidx_thm ~1 #>
+      Thm.generalize (Names.make_set (map #1 args), Names.make_set (map (#1 o dest_Free) xs)) 0 #>
+      Thm.strip_shyps #>
+      Thm.close_derivation \<^here>;
 
     (* what first and the accessors read of the constructor on its arguments *)
     val whole = list_comb (constructor, xs);
@@ -3037,7 +3044,7 @@ fun add_type b args parent bleaves thy0 =
         @{map 3} (fn def => fn acc => Thm.transitive (unfolded def (cert (acc $ whole))))
           (first_def :: acc_defs) (first :: accs) components
       end;
-    val convs = map export reads;
+    val convs = map (export o HOLogic.mk_obj_eq) reads;
 
     (* surjectivity: every value is the constructor on what first and the accessors read of it *)
     val surjective_at_r =
@@ -3093,7 +3100,7 @@ fun add_type b args parent bleaves thy0 =
       | SOME _ =>
           (Conv.rewr_conv (mk_meta_eq concept_def) then_conv Conv.arg_conv (K (hd reads)))
             (cert (mk_concept whole))
-          |> export);
+          |> HOLogic.mk_obj_eq |> export);
     val layer: layer =
      {tyco = tyco, constructor = constructor, first = first, first_conv = store (hd convs),
       concept_conv = store concept_conv, leaves = leaves, equality = store equality};
@@ -3107,10 +3114,11 @@ fun add_type b args parent bleaves thy0 =
   in
     thy5
     (*code generation: the constructor; what first and the accessors read of it, and the
-      predicate through the view of the major parent, are code equations*)
+      predicate through the view of the major parent, are code equations.  Those of the
+      constructor are given as meta equations: Code runs the simplifier on the whole of any other*)
     |> Code.declare_datatype_global [dest_Const constructor]
     |> Code.declare_default_eqns_global
-      (map (rpair true) (convs @ (if is_some view then [concept_def] else [])))
+      (map (rpair true) (map export reads @ (if is_some view then [concept_def] else [])))
     |> put_entry {name = name, args = args, parent = parent, owner = name, layer = SOME layer,
         scheme = T, major = major, views = []}
     |> register (dest_Const_name constructor) (Constructor name)
