@@ -686,6 +686,25 @@ concept_instance sr: comm_monoid
    apply (simp add: subsetD[OF subset] comm_monoid.mcomm[OF G])
   by (simp add: closed)
 
+section \<open>Equal subgoals after the second stage\<close>
+
+text \<open>The second stage proves monoid (capq 5) and monoid (capq2 5), each by the rule of its
+  instance, and each leaves the condition qcond 5: the user gets it once.\<close>
+
+concept_instance capq2: monoid
+  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+  if q: "qcond n"
+  for n :: int
+  by (auto simp: algebra_simps)
+
+concept 'a qpair = carrier :: "'a set" + n :: int
+  + assumes a: "monoid (capq n)" and b: "monoid (capq2 n)"
+
+concept_instance qp5: qpair where carrier = "UNIV :: nat set"  n = 5
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  apply (tactic \<open>mentions \<^context> "qcond 5"\<close>)
+  oops
+
 section \<open>A concept fact inside a conjunction of a premise of an equation of rewrites\<close>
 
 text \<open>The approved warning, at the equation; in strict mode the same text with cannot, as an

@@ -12,7 +12,7 @@ concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
     and l_inv: "x \<in> carrier \<Longrightarrow> mult (inv x) x = one"
 
 ML \<open>
-  (*what stage one of concept_instance leaves: the number of subgoals, and how many of them
+  (*what the two stages of concept_instance leave: the number of subgoals, and how many of them
     say that a concept holds of a structure*)
   fun left (n, k) ctxt st =
     let

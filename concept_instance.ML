@@ -961,8 +961,7 @@ fun args_conv conv ct =
   the subgoal have closed it.
   A premise P u on another structure u is left to the second stage where a rule can be used
   on it, and else taken apart too: a rule one of whose premises is a goal that is being taken
-  apart, from the goal at the top down to this premise, cannot be used.  Equal subgoals are
-  left once.
+  apart, from the goal at the top down to this premise, cannot be used.
   A call of the selector Simpset that reaches its bound leaves the subgoal as it is, and the
   subgoal is taken apart as it stands.
   The goal D x at the top, where x has a source s of its own type and a rule can be used on
@@ -1063,7 +1062,7 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
           (case from_source eq ds of SOME rule => close_by rule 1 | NONE => no_tac)
             ORELSE construct [dx] D 1
         else construct [dx, ds] D 1
-    | (NONE, NONE) => construct [dx] D 1) THEN distinct_subgoals_tac
+    | (NONE, NONE) => construct [dx] D 1)
   end;
 
 
@@ -1406,6 +1405,8 @@ fun read_rewrites ctxt t judging rewrites =
 (*The statements of an obligation and what the user gets of them (steps 3 to 6): the leading
   propositions, then for each equation of rewrites that is kept, dt ==> the equation; the
   conjunction is taken apart, and stage one is run on the first of them and stage two on all.
+  Equal subgoals are left once, before stage two so that it runs once on each, and after it,
+  as the conditions that it leaves can repeat a subgoal.
   finished: what the finished proof gives,
   of the theorems of the leading propositions and those of the equations*)
 fun state_obligation {leading, dt, equations, stage} finished ctxt =
@@ -1416,7 +1417,8 @@ fun state_obligation {leading, dt, equations, stage} finished ctxt =
   |> Proof.refine_singleton
       (Method.Basic (fn ctxt' => fn _ =>
         CONTEXT_TACTIC
-          (Goal.conjunction_tac 1 THEN stage_one ctxt' stage THEN stage_two ctxt')));
+          (Goal.conjunction_tac 1 THEN stage_one ctxt' stage THEN distinct_subgoals_tac THEN
+            stage_two ctxt' THEN distinct_subgoals_tac)));
 
 (*the assumptions of an obligation, as assume makes them in a proof: they are found by their
   propositions too.  They are the command's own, so they are taken apart whatever
