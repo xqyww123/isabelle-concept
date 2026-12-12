@@ -68,6 +68,8 @@ sig
   datatype examined = Decided of int | Refined of typ | Waiting
   val examine: theory -> string -> candidate list -> typ -> examined
   val type_fit_reading: Proof.context -> Proof.context
+  val separate_statements: Proof.context -> Proof.context
+  val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
 end;
 
@@ -1026,20 +1028,23 @@ fun compute_inherited (table, imported) thy name : entry list =
 
 (*The table of a concept, in the order of 6.8 P2.  Its own entries come first, by build position
   from the largest, the same position by theory, and displace what it gets on the same key; an
-  entry that comes twice is kept once.*)
+  entry that comes twice is kept once.  Empty for a concept that has no place in the data yet:
+  one being declared, before its declaration here (declared).*)
 fun compute_table tables thy name : entry list =
-  let
-    val own =
-      own_entries thy name
-      |> sort (fn ({id = a, ...}: own, {id = b, ...}: own) =>
-          prod_ord (rev_order o int_ord) string_ord ((#build a, #theory a), (#build b, #theory b)))
-      |> map (fn {id, key, term} =>
-        {key = key, term = term, pattern = fastype_of term, category = Own, concept = name,
-         id = SOME id});
-  in
-    own @ filter (lacking own) (compute_inherited tables thy name)
-    |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
-  end;
+  if not (Symtab.defined (Own_Entries.get thy) name) then []
+  else
+    let
+      val own =
+        own_entries thy name
+        |> sort (fn ({id = a, ...}: own, {id = b, ...}: own) =>
+            prod_ord (rev_order o int_ord) string_ord ((#build a, #theory a), (#build b, #theory b)))
+        |> map (fn {id, key, term} =>
+          {key = key, term = term, pattern = fastype_of term, category = Own, concept = name,
+           id = SOME id});
+    in
+      own @ filter (lacking own) (compute_inherited tables thy name)
+      |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
+    end;
 
 (*the table a concept would have if no block had imports: what an import brings (6.3.2 class 5)*)
 val table_without_imports =
@@ -2255,18 +2260,6 @@ fun place wrap t args =
 
 (* structure terms as propositions (6.11) *)
 
-(*the concept that the constant of an instance, or of a view, gives its value*)
-fun concept_of_constant thy c =
-  (case Concept_Type.get_instance thy c of
-    SOME {concept = (_, name), ...} => SOME name
-  | NONE =>
-      (case Concept_Type.view_concept thy c of
-        SOME d =>
-          #views (Concept_Type.the_info thy d)
-          |> find_first (fn {name, ...} => name = c)
-          |> Option.map (#2 o #parent)
-      | NONE => NONE));
-
 (*A candidate at the whole e of Trueprop e, with m arguments: where it gives an instance or a
   view applied to all its arguments, it reads as the concept C of that structure, C (t as)
   (6.11 step 2); it keeps what it was, to be placed as without this step and wrapped in C.*)
@@ -2280,7 +2273,7 @@ fun prop_candidate thy n m (cand as {term, source, concept, from, ...}: candidat
   in
     (case strip_comb u of
       (Const (c, _), us) =>
-        (case concept_of_constant thy c of
+        (case Concept_Instance.concept_of_constant thy c of
           SOME C =>
             if length argTs = m andalso length us = length (binder_types (Sign.the_const_type thy c))
             then
@@ -2401,6 +2394,34 @@ fun structure_concept ctxt ps a =
           error ("The structure " ^ quote (written_text ctxt K) ^ here ps ^
             " must have a concept type, but its type is " ^ quote (Syntax.string_of_typ ctxt T)))
   | K => error ("The structure " ^ quote (written_text ctxt K) ^ here ps ^ " must be annotated with a concept type"));
+
+(*the sentence of 12.4 for a mark written where it is not accepted, the keyword as written*)
+fun marked_in structure_text keyword =
+  structure_text ^ " is marked in " ^ quote keyword ^ ", which is not allowed";
+
+(*(structure) on a variable of a "for" of the header, read as in a block (12.4), refused before
+  the variables are fixed; keyword: as the user wrote it*)
+fun refuse_structure_in_for ctxt keyword =
+  List.app (fn (b, raw_T, mx as Structure _) =>
+      let
+        val x = quote (Binding.name_of b);
+        val here = Position.here (Mixfix.pos_of mx);
+        val marked = "The variable " ^ x ^ " marked with " ^ quote "(structure)" ^ here;
+        (*"_" is no written type*)
+        val written =
+          Option.map (Syntax.read_typ ctxt) raw_T
+          |> Option.mapPartial (fn T => if T = dummyT then NONE else SOME T);
+      in
+        (case written of
+          NONE => error (marked ^ " must be annotated with its type")
+        | SOME T =>
+            if is_some (concept_of_written_type ctxt T) then
+              error (marked_in ("The structure " ^ x ^ here) keyword)
+            else
+              error (marked ^ " must have a concept type, but its type is " ^
+                quote (Syntax.string_of_typ ctxt T)))
+      end
+    | _ => ());
 
 (*a marked term C K, and the term t of t \<lbrakk>structure: C K\<rbrakk>: the concept fact, else the error*)
 fun marked_fact ctxt ps a =
@@ -2592,7 +2613,7 @@ fun check_statement_mark ctxt ps K K' =
     val structure_text = "The structure " ^ quote (written_text ctxt K) ^ here ps;
     val _ =
       (case (Proof_Context.marks_refused ctxt, command_name ()) of
-        (true, SOME name) => error (structure_text ^ " is marked in " ^ quote name ^ ", which is not allowed")
+        (true, SOME name) => error (marked_in structure_text name)
       | _ => ());
     val unfixed =
       if member (op =) [SOME "context", SOME "notepad"] (command_name ())
@@ -2902,7 +2923,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
   nesting, the outermost first; then the other marks, term by term, the function before the
   argument, a mark before its own term.  The scope of a mark is decided by its structure as read
   (marks plan 3.4).  The terms with the structures read, and env with the marks.*)
-fun read_marks ctxt next table (env0: env) ts =
+fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
   let
     val thy = Proof_Context.theory_of ctxt;
 
@@ -2928,7 +2949,7 @@ fun read_marks ctxt next table (env0: env) ts =
                 u $ v => acc |> collect nest (fun_place at) u |> collect nest (arg_place at) v
               | Abs (_, _, b) => collect nest (body_place at t) b acc
               | _ => acc)));
-    val nodes = rev (fold (fn (i, t) => collect 0 (term_place i) t) (map_index I ts) []);
+    val nodes = rev (fold (fn (i, t) => collect 0 (term_place i) t) its []);
 
     fun structure_arg ({args, ...}: mark_node) = List.last args;
     (*a structure mark: a whole term of the batch*)
@@ -3046,11 +3067,17 @@ fun read_marks ctxt next table (env0: env) ts =
           | u $ v => rebuild (fun_place at) u $ rebuild (arg_place at) v
           | Abs (x, T, b) => Abs (x, T, rebuild (body_place at t) b)
           | _ => t));
-  in (map_index (fn (i, t) => rebuild (term_place i) t) ts, env2) end;
+  in (map (fn (i, t) => rebuild (term_place i) t) its, env2) end;
 
 (*level 3 of the statement being checked, its brackets and its marks for the whole statement, for
   the messages of the check (P1.7)*)
 structure Statement_Sources = Proof_Data (type T = source list option fun init _ = NONE);
+
+(*a check where each proposition of the batch is a statement of its own: the marks that govern a
+  whole statement govern only their own proposition; the propositions share type inference and
+  the placeholders (design 6, a clause of a header)*)
+structure Separate_Statements = Proof_Data (type T = bool fun init _ = false);
+val separate_statements = Separate_Statements.put true;
 
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
   around it (SPEC_v4 3.4): A0, the types written on binders copied; zone D's reading, the marks
@@ -3068,10 +3095,22 @@ fun check written ctxt =
         let
           val next = Unsynchronized.ref (next_index ts0);
           val table = Unsynchronized.ref (Placeholders.get ctxt);
-          val (ts', env as {brackets, marks, ...}) = read_marks ctxt next table (context_env ctxt) ts0;
-          val ts1 = map_index (fn (i, t) => read_text ctxt env NONE next table (term_place i) t) ts';
-          (*level 3, for the messages of this check (P1.7)*)
-          val statement = brackets @ map_filter (fn {source, scope = NONE} => SOME source | _ => NONE) marks;
+          fun read its =
+            let
+              val (ts', env as {brackets, marks, ...}) = read_marks ctxt next table (context_env ctxt) its;
+              val ts1 = map2 (fn (i, _) => read_text ctxt env NONE next table (term_place i)) its ts';
+            in (ts1, brackets, marks) end;
+          val its = map_index I ts0;
+          val results = map read (if Separate_Statements.get ctxt then map single its else [its]);
+          val ts1 = maps #1 results;
+          (*level 3, for the messages of this check (P1.7); of separate statements, the brackets,
+            which each has*)
+          val statement =
+            (case results of
+              [(_, brackets, marks)] =>
+                brackets @ map_filter (fn {source, scope = NONE} => SOME source | _ => NONE) marks
+            | (_, brackets, _) :: _ => brackets
+            | [] => []);
           val ctxt' = ctxt
             |> Placeholders.put (! table)
             |> Statement_Sources.put (SOME statement);
@@ -3534,7 +3573,7 @@ fun bracket_sources ctxt : source list =
         val ctxt' = ctxt |> Statement_Sources.put (SOME []) |> Context_Position.set_visible false;
         fun read () =
           #brackets (#2 (read_marks ctxt' (Unsynchronized.ref (next_index ts))
-            (Unsynchronized.ref (Placeholders.get ctxt')) (context_env ctxt') ts));
+            (Unsynchronized.ref (Placeholders.get ctxt')) (context_env ctxt') (map_index I ts)));
         fun stored ({pos, ...}: Proof_Context.mark) ({structure_term, concepts, origin}: source) =
           {structure_term = structure_term, concepts = concepts,
            origin =
@@ -3941,23 +3980,27 @@ fun block_notation place add (mode as (mode_name, input)) raw_args lthy =
 
 
 
-(*an instance declared in the body of a concept: its short name is a name of the concept, the
-  instance constant on the concept's structure (6.1 "实例名是 key"); a global instance gives
-  nothing, and neither does a member of a family that defines no constant*)
-fun instance_declared ({name, ...}: Concept_Instance.declared) lthy =
-  (case (Concept_Package.block_of lthy, Sign.const_type (Proof_Context.theory_of lthy) name) of
-    (SOME host, SOME T) =>
-      lthy |> Local_Theory.background_theory (fn thy =>
-        let
-          val S = structure_of thy host;
-          val env = Sign.typ_match thy (hd (binder_types T), fastype_of S) Vartab.empty;
-          val term = Const (name, Envir.subst_type env T) $ S;
-          val key = Long_Name.base_name name;
-          val _ = check_binding thy {concept = host, key = key, term = term};
-        in
-          thy |> declare_own {concept = host, key = key, term = term}
-        end)
-  | _ => lthy);
+(*the binding of a nested concept instance: its short name is a name of the host concept, the
+  instance constant on the host's structure (6.1 "实例名是 key"); none for a global instance*)
+fun nested_instance_binding lthy name =
+  Concept_Package.block_of lthy |> Option.map (fn host =>
+    let val thy = Proof_Context.theory_of lthy in
+      {concept = host, key = Long_Name.base_name name,
+       term =
+        Concept_Type.app thy (Const (name, Logic.unvarifyT_global (Sign.the_const_type thy name)))
+          (structure_of thy host)}
+    end);
+
+(*checked where the command has defined the constant, before the proof (3.7)*)
+fun nested_instance_defined name lthy =
+  (Option.app (check_binding (Proof_Context.theory_of lthy)) (nested_instance_binding lthy name);
+   lthy);
+
+(*written when the instance is declared, after the proof*)
+fun nested_instance_declared ({name, ...}: Concept_Instance.declared) lthy =
+  (case nested_instance_binding lthy name of
+    SOME binding => Local_Theory.background_theory (declare_own binding) lthy
+  | NONE => lthy);
 
 
 
@@ -4060,9 +4103,13 @@ val setup =
    (Syntax_Phases.Head_Position.add 0
       (fn (ctxt, c) => fn b => b orelse is_template (Proof_Context.theory_of ctxt) c) #>
     Syntax_Phases.Decode_Free.add 0 decode_free #>
-    Concept_Package.Declared.add 0 declared #>
+    (*priority: concept_reasoner.ML has 0 and concept_import.ML 10 in the same theory*)
+    Concept_Package.Declared.add 5 declared #>
     Concept_Package.Defined.add 0 defined #>
-    Concept_Instance.Declared.add 0 instance_declared #>
+    (*priority: concept_import.ML has 0 in the same theory*)
+    Concept_Instance.Declared.add 5 nested_instance_declared #>
+    Concept_Instance.Defined.add 0 nested_instance_defined #>
+    Concept_Instance.Link_Reading.add 0 (fn () => type_fit_reading) #>
     Concept_Import.Body_Opened.add 0 body_opened #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
       (case (declare, Concept_Package.place_of lthy) of
