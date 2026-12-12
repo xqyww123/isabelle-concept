@@ -513,6 +513,49 @@ ML \<open>
   val _ = check (error_of "e: group = foo")
     "The assignment of the component \"others\"⌂ uses undefined constant \"foo\"";
 
+  (*a term that is no structure, as the clause others or after =, is refused: its type is
+    closed and no concept's, or a type variable.  The mark is at the word others, or at the
+    term after =*)
+  val no_structure = "e: group where others =\n  \"UNIV :: int set\"";
+  val _ = check (error_of no_structure)
+    ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+      "\"UNIV\" has type \"int set\"");
+  val _ = \<^assert> (places_of (error_of no_structure) = ["1"]);
+  val short_form = "e: group =\n  \"UNIV :: int set\"";
+  val _ = check (error_of short_form)
+    ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+      "\"UNIV\" has type \"int set\"");
+  val _ = \<^assert> (places_of (error_of short_form) = ["2"]);
+  val _ = check (error_of "e: group where others = H for H :: \"'a set\"")
+    ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+      "\"H\" has type \"'a set\"");
+  val _ = check (error_of "e: group where others = K for K :: \"'s::concept\"")
+    ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+      "\"K\" has type \"'s\"");
+  val _ =
+    if String.isPrefix
+      ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+        "\"K\" has type \"'")
+      (#1 (marks (error_of "e: \"'a monoid\" where others = K for K")))
+    then ()
+    else error "Unexpected text";
+  (*a constant whose type nothing determines is said so first*)
+  val _ = check (error_of "e: group = undefined")
+    "The assignment of the component \"others\"⌂ needs a type annotation on the term \"undefined\"";
+  (*a component of the block's structure, written in full: its short name waits for zone D's
+    reading (design doc C, section 18).  How the value prints is not the point here*)
+  val _ =
+    let
+      val (text, _) =
+        marks (complaint thy ("context group begin\n" ^
+          "concept_instance x: monoid = \"monoid.carrier (group.monoid \<S>)\""))
+    in
+      if String.isPrefix ("The component \"others\"⌂ of \"group.x\" expects a concept type, " ^
+          "but the assigned value \"") text andalso String.isSuffix "\" has type \"'a set\"" text
+      then ()
+      else error ("Unexpected text:\n" ^ text)
+    end;
+
   (*a named clause with a clause path = term: the approved text*)
   val _ = check (error_of "e: group where g: zg  inv = \"uminus\"")
     "Cannot specify \"inv\"⌂ because g: \"zg\"⌂ already specifies every component of \"e\"";

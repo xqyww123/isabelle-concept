@@ -1089,11 +1089,14 @@ fun value_with_type ctxt u =
   quote (Syntax.string_of_term ctxt u) ^ " has type " ^
     quote (Syntax.string_of_typ ctxt (fastype_of u));
 
-(*the component at this path, written at this position, of the owner expects the type T, which
-  the value u assigned to it does not have*)
-fun wrong_type ctxt (path, pos) owner T u =
-  error ("The component " ^ component_at owner path pos ^ " expects type " ^
-    quote (Syntax.string_of_typ ctxt T) ^ ", but the assigned value " ^ value_with_type ctxt u);
+(*the component at this path, written at this position, of the owner expects what the value u
+  assigned to it does not have: a type, or a concept type*)
+fun expects ctxt (path, pos) owner what u =
+  error ("The component " ^ component_at owner path pos ^ " expects " ^ what ^
+    ", but the assigned value " ^ value_with_type ctxt u);
+
+fun wrong_type ctxt at owner T u =
+  expects ctxt at owner ("type " ^ quote (Syntax.string_of_typ ctxt T)) u;
 
 (*the right-hand side rhs of the where clause at path, of the owner, does not fit the type T*)
 fun misfit ctxt owner path T rhs msg =
@@ -3981,11 +3984,18 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           in SOME (Written (the_default (hd vs) preferred)) end);
 
     (* others = t: a leaf that nothing else gives takes the field of t of the same path, where
-      the concept of t has such a field; these values are compared with no other *)
+      the concept of t has such a field; these values are compared with no other.  t is a
+      structure, whose type is the type of a concept, whether or not it gives a leaf *)
     val others_term =
       (case others of
         (path, rhs) :: _ =>
-          SOME (checked (of_field path) (Syntax.read_term ctxt rhs), #2 (hd path))
+          let
+            val t = checked (of_field path) (Syntax.read_term ctxt rhs);
+            val pos = #2 (hd path);
+          in
+            if is_some (owner_of_type thy (fastype_of t)) then SOME (t, pos)
+            else expects ctxt (map #1 path, pos) (Of_Instance xname) "a concept type" t
+          end
       | [] => NONE);
     val others_given =
       (case others_term of

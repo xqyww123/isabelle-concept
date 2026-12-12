@@ -630,6 +630,11 @@ ML \<open>
   (*a member by = t, where t is of another type than the member that is continued and gives
     no field that this member does not: t is as if it were not written*)
   val _ = check (error_of "u: comm_monoid = natm") "no error";
+  (*= t where the member that is continued gives every field: a t that is no structure is
+    refused all the same.  int reads as HOL's function int*)
+  val _ = check (error_of "y: comm_group = int")
+    ("The component \"others\"⌂ of \"y.comm_group\" expects a concept type, but the " ^
+      "assigned value \"int\" has type \"nat \<Rightarrow> int\"");
   (*nothing is printed of a family without members*)
   val _ = \<^assert> (null (Concept_Instance.names_of_family \<^context> "w"));
   (*what a finished declaration of a member that defines no constant prints, through the
