@@ -186,9 +186,13 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     a concept registers and how items are marked, what a fact handed over passes over, forms and
     stores, the count, the candidates that context_facts gives a goal with schematic variables,
     deletion, merge and completion, the meeting with stopped work, and the value that continued
-    further work gives (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 6, 13 and 14).  Each check is an
-    assertion, which fails the build; the theories also write what they check to NAME.out next
-    to them.  The proofs are checked in place, so that the checks in them run in order.
+    further work gives (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 6, 13 and 14); and step 0 of the
+    completion of the intro table (S0_World and the theories after it, D17_Gate;
+    ai-artifacts/CONCEPT_DESIGN_B_REASONING.md 32 and 33.4): the depth of a completion, the join of
+    depths, the merge, through_body, and how a completion is stored by the kind of its
+    declaration; their test worlds state rules with sorry.  Each check is an assertion, which
+    fails the build; the theories also write what they check to NAME.out next to them.  The
+    proofs are checked in place, so that the checks in them run in order.
   "
   options [parallel_proofs = 0]
   theories
@@ -207,6 +211,69 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Units_Count
     E3_Check
     Walk_Filter_Test
+  theories [quick_and_dirty]
+    S0_World
+    S0_Depth
+    S0_Depth2
+    S0_Chain_123
+    S0_Chain_132
+    S0_Chain_213
+    S0_Chain_231
+    S0_Chain_312
+    S0_Chain_321
+    S0_Join_IKM
+    S0_Join_IMK
+    S0_Join_KIM
+    S0_Join_KMI
+    S0_Join_MIK
+    S0_Join_MKI
+    S0_Closed_IM
+    S0_Closed_MI
+    S0_Merge_Base
+    S0_Merge_A
+    S0_Merge_B
+    S0_Merge_C
+    S0_Merge_D
+    S0_Mark
+    S0_Mark_Global
+    S0_NonValue_KNM
+    S0_NonValue_KMN
+    S0_Unsafe
+    S0_Merge2_Base
+    S0_Merge2_A
+    S0_Merge2_B
+    S0_Merge2_C
+    S0_ClosedPos_KI
+    S0_ClosedPos_IK
+    D17_Gate
+    S0_OwnNV_XIM
+    S0_OwnNV_IXM
+    S0_NonValue_Specific
+    S0_TypeVal_12
+    S0_TypeVal_21
+    S0_Twice_Open_DJ
+    S0_Twice_Open_JD
+    S0_Twice_Closed_DJ
+    S0_Twice_Closed_JD
+    S0_MarkJoin_CR
+    S0_MarkJoin_RC
+    S0_MA2_Base
+    S0_MA2_A
+    S0_MA2_B
+    S0_MA2_AB
+    S0_MA2_BA
+    S0_M3_D
+    S0_M3_P1
+    S0_M3_P3
+    S0_M3_C
+    S0_Index
+    S0_Group2_JI
+    S0_Group2_IJ
+    S0_Group2_JI_swapped
+    S0_Group2_IJ_swapped
+    S0_Group1_Type
+    S0_D2_RIMXN
+    S0_D2_XNRIM
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "

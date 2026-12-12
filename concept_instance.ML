@@ -1168,9 +1168,10 @@ fun declare_everywhere declaration =
 (*The equations of rewrites that are kept, as they are stored: each by its own name and with
   its attributes, as a rewrite rule of simp; all of them by the name rewrites; and, through
   the reasoner, in the selector Simpset, with the entries of the theory completed by them.
-  conditioned: they have the premise concept t of their instance in front.  stored: the
-  equations, for the theory that has what the declaration gives before them*)
-fun note_rewrites b {bindings: Attrib.binding list, conditioned} stored lthy =
+  declaration: the instance, which declares them; conditioned: they have the premise concept t
+  of their instance in front.  stored: the equations, for the theory that has what the
+  declaration gives before them*)
+fun note_rewrites b {declaration, bindings: Attrib.binding list, conditioned} stored lthy =
   if null bindings then lthy
   else
     let
@@ -1187,7 +1188,8 @@ fun note_rewrites b {bindings: Attrib.binding list, conditioned} stored lthy =
       |> note_facts [((Binding.qualify_name true b "rewrites", []), [(rules, [])])]
       |> #2
       |> declare_everywhere
-          (Concept_Reasoner.add_rewrite_equations {conditioned = conditioned, equations = rules})
+          (Concept_Reasoner.add_rewrite_equations
+            {declaration = declaration, conditioned = conditioned, equations = rules})
     end;
 
 (*An equation of rewrites as it is stored, but for its premise.  th: D t ==> the equation,
@@ -1216,8 +1218,7 @@ type obligation =
 (*the host of an instance in a concept: the concept of the conclusion of its destruction lemma
   ambient*)
 fun host_concept thy x =
-  Concept_Package.instance_facts thy x
-  |> Option.mapPartial (fn {destructions, ...} => AList.lookup (op =) destructions "ambient")
+  Concept_Package.ambient_of thy x
   |> Option.map (dest_Const_name o Term.head_of o HOLogic.dest_Trueprop o Thm.concl_of);
 
 (*leading: D x, or the two A ==> D x and A where the declaration states of the member that is
@@ -1308,7 +1309,9 @@ fun finish lthy
              (*the rule has no name*)
              ((Binding.empty, []), [([export rule], [intro])])])
       |> #2
-      |> note_rewrites b {bindings = bindings, conditioned = not (null table)} (fn thy2 =>
+      |> note_rewrites b
+          {declaration = Concept_Reasoner.Instance c, bindings = bindings,
+           conditioned = not (null table)} (fn thy2 =>
           map (equation (Proof_Context.transfer thy2 ctxt)) proved_equations)
       (*the rule goes into the intro table, and the fact is activated*)
       |> declared (export rule) {name = c, binding = b, theorem = of_concept};
@@ -1349,7 +1352,9 @@ fun finish_member lthy
       lthy
       |> note_facts [((b, []), [([fact], [Classical.safe_intro NONE])])]
       |> #2
-      |> note_rewrites b {bindings = bindings, conditioned = is_some assumed} (fn thy' =>
+      |> note_rewrites b
+          {declaration = Concept_Reasoner.Instance name, bindings = bindings,
+           conditioned = is_some assumed} (fn thy' =>
           map (equation (Proof_Context.transfer thy' ctxt)) proved_equations)
       (*the fact is the rule of the member, and it is what is activated*)
       |> declared fact {name = name, binding = b, theorem = fact};

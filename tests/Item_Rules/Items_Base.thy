@@ -138,8 +138,12 @@ fun warned f x = Thread_Messages.warnings (fn () => f x);
 (*a theory with parents, made here and ended*)
 fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
 
-fun equation conditioned th = Context.theory_map
-  (R.add_rewrite_equations {conditioned = conditioned, equations = [th]});
+(*an equation as its own declaration, as an instance declares it*)
+fun equation conditioned th thy =
+  Context.theory_map
+    (R.add_rewrite_equations
+      {declaration = R.Instance ("test: " ^ Thm.string_of_thm_global thy th),
+       conditioned = conditioned, equations = [th]}) thy;
 
 (*an instance, and its facts and rule without proofs; a qualified name n has mandatory
   qualifiers*)

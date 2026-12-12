@@ -65,6 +65,7 @@ sig
   type instance_facts = {destructions: (string * thm) list, of_concept: thm}
   val add_instance_facts: string -> instance_facts -> theory -> theory
   val instance_facts: theory -> string -> instance_facts option
+  val ambient_of: theory -> string -> thm option
   val check_reserved_name: string -> string list -> binding -> unit
   val item_rules: string
   val note_fact: string -> binding -> thm list -> theory -> theory
@@ -991,6 +992,13 @@ fun add_instance_facts c facts =
 fun instance_facts thy c =
   Symtab.lookup (Instance_Facts.get thy) c
   |> Option.map (map_instance_facts (Concept_Type.stored_in thy));
+
+(*the destruction lemma ambient of an instance in a concept, concept (c ?xs) ==> C ?S; none for
+  a global instance*)
+fun ambient_of thy c =
+  (case instance_facts thy c of
+    SOME {destructions = ("ambient", ambient) :: _, ...} => SOME ambient
+  | _ => NONE);
 
 
 (** the predicate **)

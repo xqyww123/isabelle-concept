@@ -603,8 +603,8 @@ val concept_intro_handler : handler =
           Context.Theory _ =>
             Context.mapping
               (Concept_Reasoner.add_system_entries (Position.thread_data ())
-                (maps forms additions |> map (fn {copy, source, ...} =>
-                  {rule = copy, safety = safety source}))) I
+                (maps forms additions |> map (fn {copy, source, through_body, ...} =>
+                  {rule = copy, safety = safety source, through_body = through_body}))) I
         (*a level of an open block reads the part of the theory of the intro table*)
         | Context.Proof _ =>
             if Concept_Reasoner.on_level context then I
@@ -1326,16 +1326,10 @@ fun import_rows thy
      made = made', named = named', rows = rev rev_rows, keys = keys}
   end;
 
-(*the lemma ambient of an instance in a concept, concept (c ?S ?xs) ==> C ?S; none for a
-  global instance*)
-fun ambient_of thy c =
-  (case Concept_Package.instance_facts thy c of
-    SOME {destructions = ("ambient", ambient) :: _, ...} => SOME ambient
-  | _ => NONE);
-
 (*whether the rows of a recorded group have been through an instance in a concept: its term,
   in the variable of the host, has the constant of one*)
-fun through_body thy g = Term.exists_Const (fn (c, _) => is_some (ambient_of thy c)) g;
+fun through_body thy g =
+  Term.exists_Const (fn (c, _) => is_some (Concept_Package.ambient_of thy c)) g;
 
 (*The rows of a concept that a site has not been through, and those of them that it takes: an
   instance in a concept takes no row that has been through such an instance.  waits: there is
@@ -1908,7 +1902,8 @@ fun path_theorem ctxt lead path (C, S) =
           else NONE);
     fun instance_at (A, u) c =
       (case
-        (Concept_Type.get_instance thy c, ambient_of thy c, Concept_Package.instance_facts thy c)
+        (Concept_Type.get_instance thy c, Concept_Package.ambient_of thy c,
+          Concept_Package.instance_facts thy c)
        of
         (SOME {concept = (_, D), ...}, SOME ambient, SOME {of_concept, ...}) =>
           if Option.map #1 (dest_fact thy (Thm.concl_of ambient)) = SOME A then

@@ -26,7 +26,9 @@ axiomatization hgg :: "'b \<Rightarrow> 'a gg" and hgz :: "nat \<Rightarrow> 'a 
   where egz: "tp n \<Longrightarrow> graded.comp (hgz n) i = gz n i"
 
 setup \<open>Context.theory_map
-  (Concept_Reasoner.add_rewrite_equations {conditioned = true, equations = @{thms egz}})\<close>
+  (Concept_Reasoner.add_rewrite_equations
+    {declaration = Concept_Reasoner.Instance "test: egz", conditioned = true,
+     equations = @{thms egz}})\<close>
 
 section \<open>Test 4: a fact handed over, on each shape\<close>
 
