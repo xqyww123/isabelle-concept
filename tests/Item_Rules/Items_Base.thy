@@ -53,7 +53,9 @@ fun checker thy name =
       else error (string_of_int (length (! failed)) ^ " checks failed: " ^ commas (rev (! failed)));
   in {note = note, check = check, finish = finish} end;
 
-fun show ctxt t = clean (Syntax.string_of_term ctxt t);
+(*with Isabelle's own uncheck phase alone, so that the test sees the term, not a notation of it*)
+fun show ctxt t = clean (Pretty.string_of
+  (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)));
 fun full thy s =
   #1 (dest_Const (Proof_Context.read_const {proper = true, strict = true}
     (Proof_Context.init_global thy) s));

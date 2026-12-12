@@ -26,8 +26,12 @@ fun simp_proves ctxt s =
     SOME (st, _) => Thm.nprems_of st = 0
   | NONE => false);
 
+(*Isabelle's own printing, without the uncheck phases of packages*)
 fun show ctxt t =
-  Protocol_Message.clean_output (Syntax.string_of_term (Config.put show_types false ctxt) t);
+  let val ctxt' = Config.put show_types false ctxt in
+    Protocol_Message.clean_output (Pretty.string_of
+      (Syntax.unparse_term ctxt' (singleton (Proof_Context.standard_term_uncheck ctxt') t)))
+  end;
 
 (*the simp rules of the context, with their propositions shown, that have the
   part in them*)
@@ -171,8 +175,8 @@ ML_val \<open>
   \<^assert> (not (N.has_beta_redex \<^context> "opp."));
   \<^assert> (N.has_simp_with \<^context> ["opp.rel ", "?x ?x \<equiv> True"]);
   \<^assert> (N.has_simp_with \<^context> ["tag_b (opp.rel ", "?y ?x) \<equiv> True"]);
-  \<^assert> (N.simp_proves \<^context> "opp s \<Longrightarrow> order.le (opp.d s) a a");
-  \<^assert> (N.simp_proves \<^context> "opp s \<Longrightarrow> tag_b (order.le (opp.d s) a b)")
+  \<^assert> (N.simp_proves \<^context> "opp s \<Longrightarrow> order.le (opp.d s) c c");
+  \<^assert> (N.simp_proves \<^context> "opp s \<Longrightarrow> tag_b (order.le (opp.d s) c b)")
 \<close>
 
 text \<open>the beta step at the root of a side can bring a node below the root,
@@ -253,8 +257,8 @@ ML_val \<open>
   \<^assert> (N.has_permutative \<^context> "mon.mult (mhom.MA (ghom.mhom");
   \<^assert> (not (N.has_simp \<^context> "mon.mult (grp.mon"));
   \<^assert> (Timeout.apply (Time.fromSeconds 10) (N.simp_proves \<^context>)
-    ("ghom h \<Longrightarrow> mon.mult (grp.mon (ghom.GA h)) b a = " ^
-      "mon.mult (mhom.MA (ghom.mhom h)) a b"))
+    ("ghom h \<Longrightarrow> mon.mult (grp.mon (ghom.GA h)) b c = " ^
+      "mon.mult (mhom.MA (ghom.mhom h)) c b"))
 \<close>
 
 declare ghom.comm [simp del]

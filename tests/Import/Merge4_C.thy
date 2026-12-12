@@ -21,9 +21,12 @@ fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
 
 val thy = \<^theory>;
 val ctxt = \<^context>;
+(*printed with the uncheck phase of Isabelle alone, which contracts abbreviations, so that the
+  notation of a library does not change what a check reads*)
 fun shown th =
-  XML.content_of (YXML.parse_body
-    (Syntax.string_of_term (Config.put show_types false ctxt) (Thm.prop_of th)));
+  Syntax.unparse_term (Config.put show_types false ctxt)
+    (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))
+  |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 fun copies name =
   let val cs = map (shown o #copy) (Concept_Import.copies_at thy name)
   in out ("  copies at " ^ name ^ ":"); List.app (fn c => out ("    " ^ c)) cs; cs end;

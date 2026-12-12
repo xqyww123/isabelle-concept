@@ -18,8 +18,12 @@ fun out s =
   (Unsynchronized.change lines (cons s);
    File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
 
+(*printed with the uncheck phase of Isabelle alone, which contracts abbreviations, so that the
+  notation of a library does not change what a check reads*)
 fun shown_term ctxt t =
-  XML.content_of (YXML.parse_body (Syntax.string_of_term (Config.put show_types false ctxt) t));
+  Syntax.unparse_term (Config.put show_types false ctxt)
+    (singleton (Proof_Context.standard_term_uncheck ctxt) t)
+  |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 
 fun shown ctxt th = shown_term ctxt (Thm.prop_of th);
 
@@ -2472,10 +2476,10 @@ text \<open>elim rules that consume two premises of their own, the second on the
 consts gq :: "'a \<Rightarrow> bool"
 
 lemma (in gm) gyE [consumes 3, elim]:
-  "gq c \<Longrightarrow> gfy (gm.carrier \<S>) = a \<Longrightarrow> (a = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
+  "gq c \<Longrightarrow> gfy (gm.carrier \<S>) = a1 \<Longrightarrow> (a1 = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
 lemma (in gc) gzE [consumes 3, elim]:
-  "gq c \<Longrightarrow> gfz (gm.carrier \<S>) = a \<Longrightarrow> (a = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
+  "gq c \<Longrightarrow> gfz (gm.carrier \<S>) = a1 \<Longrightarrow> (a1 = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
 
 ML \<open>
@@ -2613,8 +2617,8 @@ val _ = Test.check "xn: and registered as an extended cong rule of opx"
 val _ = Test.check "xn: the simp rule of the relation is held"
   (Test.has \<^context> "xn" "ueqx (opx ?x ?x) ?x");
 val _ = Test.check "xn: the two copies rewrite under the relation"
-  (can (Goal.prove \<^context> ["a", "b"] []
-    \<^prop>\<open>ueqx (opx (opx a a) b) (opx a b)\<close>) (fn {context, ...} => simp_tac context 1));
+  (can (Goal.prove \<^context> ["a1", "b"] []
+    \<^prop>\<open>ueqx (opx (opx a1 a1) b) (opx a1 b)\<close>) (fn {context, ...} => simp_tac context 1));
 val _ = Test.check "xc.xs: no copy of the cong rule, which has the parameter only in a condition and so is no extended cong rule"
   (not (Test.has \<^context> "xc.xs" "ueqx (xc.op"));
 \<close>
@@ -2654,8 +2658,8 @@ val _ = Test.check "xn: the copy of the rule with a subscript premise is that of
     | _ => false)
   end);
 val _ = Test.check "xw: simp rewrites the subscript under the copy of the rule with a subscript premise"
-  (can (Goal.prove \<^context> ["k", "a", "b"] []
-    \<^prop>\<open>ueqx (opw (k + 0) (opw k a a) b) (opw k a b)\<close>) (fn {context, ...} => simp_tac context 1));
+  (can (Goal.prove \<^context> ["k", "a1", "b"] []
+    \<^prop>\<open>ueqx (opw (k + 0) (opw k a1 a1) b) (opw k a1 b)\<close>) (fn {context, ...} => simp_tac context 1));
 val _ = Test.check "xw: the copy keeps an equation of the parameter of the subscript, and no other"
   (let val ths = copy_with \<^context> "xw" "ueqx (opw" in
     Test.out ("  copies at xw: " ^ commas (map (Test.shown \<^context>) ths));

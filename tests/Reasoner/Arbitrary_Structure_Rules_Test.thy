@@ -68,6 +68,9 @@ struct
 
 structure R = Concept_Reasoner;
 val clean = Protocol_Message.clean_output;
+(*with Isabelle's own uncheck phase alone, so that the test sees the term, not a notation of it*)
+fun show ctxt t = clean (Pretty.string_of
+  (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)));
 val out = \<^master_dir> + \<^path>\<open>arbitrary_structure_rules_test.out\<close>;
 val _ = File.write out "";
 fun note s = File.append out (s ^ "\n");
@@ -159,7 +162,7 @@ fun proves ctxt goal =
     SOME (st, _) =>
       (case Thm.prems_of st of
         [] => "proved"
-      | left => "proved, left: " ^ commas (map (clean o Syntax.string_of_term ctxt) left))
+      | left => "proved, left: " ^ commas (map (show ctxt) left))
   | NONE => "not proved");
 
 fun has sub s = String.isSubstring sub s;
@@ -453,7 +456,7 @@ ML \<open>
     in
       (case Exn.release res of
         SOME {premises, ...} =>
-          "applies, premises: " ^ commas (map (AR.clean o Syntax.string_of_term ctxt) premises)
+          "applies, premises: " ^ commas (map (AR.show ctxt) premises)
       | NONE => "does not apply" ^ (if null traces then "" else ": " ^ space_implode " | " traces))
     end;
   val premises = "domain R, " ^ AR.fin;

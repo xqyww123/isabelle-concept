@@ -29,7 +29,15 @@ text \<open>the predicates and their rules\<close>
 ML \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
-  fun show th = Protocol_Message.clean_output (Pretty.unformatted_string_of (Thm.pretty_thm ctxt th));
+  (*a term in Isabelle's own printing, without the uncheck phases of packages; a theorem by its
+    proposition*)
+  fun show_term t =
+    Protocol_Message.clean_output (Pretty.unformatted_string_of
+      (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)));
+  val show = show_term o Thm.prop_of;
+  (*a theorem as Isabelle prints it to the user*)
+  fun printed th =
+    Protocol_Message.clean_output (Pretty.unformatted_string_of (Thm.pretty_thm ctxt th));
   fun check actual expected =
     if actual = expected then () else error ("Unexpected text:\n" ^ actual);
   fun fact name = show (Global_Theory.get_thm thy name);
@@ -41,7 +49,7 @@ ML \<open>
 
   (*without a major parent the first conjunct is the predicate concept; a major parent is on
     its view, or on the structure itself for a concept without a type of its own*)
-  val _ = check (show (#def (Concept_Package.the_concept thy \<^const_name>\<open>order\<close>)))
+  val _ = check (printed (#def (Concept_Package.the_concept thy \<^const_name>\<open>order\<close>)))
     "order ?\<S> \<equiv> concept ?\<S> \<and> (\<forall>x. x \<in> order.carrier ?\<S> \<longrightarrow> order.le ?\<S> x x)";
   val _ = check (show (#def (Concept_Package.the_concept thy \<^const_name>\<open>comm_group\<close>)))
     ("comm_group ?\<S> \<equiv> Command_Test.group ?\<S> \<and> (\<forall>x y. x \<in> monoid.carrier (group.monoid ?\<S>) \<longrightarrow> " ^
@@ -103,8 +111,7 @@ ML \<open>
     "\<lbrakk>Command_Test.group ?\<S>; comm_group ?\<S>\<rbrakk> \<Longrightarrow> comm_group2 ?\<S>";
   val construction = #construction (Concept_Package.the_concept thy \<^const_name>\<open>ordered_group\<close>);
   val _ =
-    \<^assert> (take 2 (map (Protocol_Message.clean_output o Syntax.string_of_term ctxt)
-        (Thm.prems_of construction)) =
+    \<^assert> (take 2 (map show_term (Thm.prems_of construction)) =
       ["Command_Test.group (ordered_group.group ?\<S>)", "order (ordered_group.ord ?\<S>)"]);
 \<close>
 
@@ -606,7 +613,10 @@ ML \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
   val concept = \<^const_name>\<open>concept\<close>;
-  fun show th = Protocol_Message.clean_output (Pretty.unformatted_string_of (Thm.pretty_thm ctxt th));
+  fun show th =
+    Protocol_Message.clean_output (Pretty.unformatted_string_of
+      (Syntax.unparse_term ctxt
+        (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))));
   fun distance thy c d = Option.map #distance (Concept_Package.entailment thy c d);
   val ce = \<^const_name>\<open>ce\<close>;
   val _ =
@@ -668,10 +678,11 @@ section \<open>The types of a header, read together\<close>
 
 text \<open>as record reads its fields: a sort written in one type holds in all.  A sort on a type
   parameter; one in the type of the major parent, with a field of the bare type variable; one in
-  the type of the second field\<close>
+  the type of the second field.  The fields are not named x and y, which the statements below and
+  in the theories that import this one use as variables\<close>
 concept ('a::order) sr = c :: "'a set" + assumes refl: "x \<in> c \<Longrightarrow> x \<le> x"
-concept 'a sr2 = "('a::order) sr" + x :: 'a
-concept 'a sr3 = x :: 'a + y :: "'a::order"
+concept 'a sr2 = "('a::order) sr" + sx :: 'a
+concept 'a sr3 = sx :: 'a + sy :: "'a::order"
 
 ML \<open>
   val thy = \<^theory>;

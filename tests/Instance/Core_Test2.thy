@@ -104,7 +104,7 @@ concept_instance cond: "int group"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by simp_all
 
-lemma "concept (cond b) \<Longrightarrow> group.monoid (cond b) = zint" by simp
+lemma "concept (cond p) \<Longrightarrow> group.monoid (cond p) = zint" by simp
 
 
 section \<open>Named clauses\<close>

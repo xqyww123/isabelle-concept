@@ -29,6 +29,10 @@ structure Toy =
 struct
 
 val clean = Protocol_Message.clean_output;
+(*a term in Isabelle's own printing, without the uncheck phases of packages*)
+fun shown ctxt t =
+  clean (Pretty.string_of
+    (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)));
 fun out thy = Path.append (Resources.master_directory thy) (Path.basic "search_toys_test.out");
 fun start thy = File.write (out thy) "";
 fun note thy line = File.append (out thy) (line ^ "\n");
@@ -135,7 +139,7 @@ fun run thy {facts, concl, method = m, config} cache =
           else
             "left " ^ string_of_int (Thm.nprems_of st') ^ ": " ^
               space_implode " ; " (Thm.prems_of st' |> map (fn prem =>
-                one_line (clean (Syntax.string_of_term ctxt (Logic.strip_imp_concl prem)))))
+                one_line (shown ctxt (Logic.strip_imp_concl prem))))
       | Exn.Res NONE => "failed"
       | Exn.Exn exn => "EXCEPTION " ^ one_line (clean (Runtime.exn_message exn)));
   in (outcome ^ "; " ^ counts) :: map (fn l => "  told | " ^ l) msgs end;
@@ -148,7 +152,7 @@ fun attribute thy prop cache =
       counted (fn ctxt' => Concept_Fact.prove_proposition ctxt' (prop, Position.none)) ctxt;
     val outcome =
       (case r of
-        Exn.Res th => "proved: " ^ one_line (clean (Syntax.string_of_term ctxt (Thm.prop_of th)))
+        Exn.Res th => "proved: " ^ one_line (shown ctxt (Thm.prop_of th))
       | Exn.Exn exn => "error: " ^ one_line (clean (Runtime.exn_message exn)));
   in (outcome ^ "; " ^ counts) :: map (fn l => "  told | " ^ l) msgs end;
 

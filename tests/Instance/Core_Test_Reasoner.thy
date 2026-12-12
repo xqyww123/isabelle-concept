@@ -587,8 +587,8 @@ concept_instance cm: monoid = "cond b"
   done
 
 ML \<open>\<^assert> (member (op aconv)
-  (Thm.prems_of (the (Concept_Type.source_equation \<^context> \<^term>\<open>cm b\<close>)))
-  \<^prop>\<open>concept (cond b)\<close>)\<close>
+  (Thm.prems_of (the (Concept_Type.source_equation \<^context> \<^term>\<open>cm p\<close>)))
+  \<^prop>\<open>concept (cond p)\<close>)\<close>
 
 concept_family m
 
@@ -719,19 +719,19 @@ ML \<open>
   fun warnings_of text = capturing "The rewriting" (complaint thy) text;
 
   val (msg, warnings) =
-    warnings_of (declared "zj1" "comm_group K \<and> 0 < n \<Longrightarrow> wrap zj1 n = wrap2 zj1");
+    warnings_of (declared "zj1" "comm_group K \<and> 0 < j \<Longrightarrow> wrap zj1 j = wrap2 zj1");
   val _ = check msg "no error";
   val _ = check (cat_lines warnings)
-    ("The rewriting \"comm_group K \<and> 0 < n \<Longrightarrow> wrap zj1 n = wrap2 zj1\"⌂ should not have " ^
+    ("The rewriting \"comm_group K \<and> 0 < j \<Longrightarrow> wrap zj1 j = wrap2 zj1\"⌂ should not have " ^
       "the concept fact \"comm_group K\" inside a conjunction. Please write it as a premise of its own");
   val _ = \<^assert> (maps places_of warnings = ["2"]);
 
   val (msg, warnings) =
     warnings_of
-      (declared "zj2" "comm_group K \<and> (concept zint \<and> 0 < n) \<Longrightarrow> wrap zj2 n = wrap2 zj2");
+      (declared "zj2" "comm_group K \<and> (concept zint \<and> 0 < j) \<Longrightarrow> wrap zj2 j = wrap2 zj2");
   val _ = check msg "no error";
   val _ = check (cat_lines warnings)
-    ("The rewriting \"comm_group K \<and> (concept zint \<and> 0 < n) \<Longrightarrow> wrap zj2 n = wrap2 zj2\"⌂ " ^
+    ("The rewriting \"comm_group K \<and> (concept zint \<and> 0 < j) \<Longrightarrow> wrap zj2 j = wrap2 zj2\"⌂ " ^
       "should not have the concept facts \"comm_group K\" and \"concept zint\" inside a " ^
       "conjunction. Please write each as a premise of its own");
 
@@ -739,24 +739,24 @@ ML \<open>
     check
       (complaint thy
         ("declare [[concept_strict_mode]]\n" ^
-          declared "zj3" "comm_group K \<and> 0 < n \<Longrightarrow> wrap zj3 n = wrap2 zj3"))
-      ("The rewriting \"comm_group K \<and> 0 < n \<Longrightarrow> wrap zj3 n = wrap2 zj3\"⌂ cannot have " ^
+          declared "zj3" "comm_group K \<and> 0 < j \<Longrightarrow> wrap zj3 j = wrap2 zj3"))
+      ("The rewriting \"comm_group K \<and> 0 < j \<Longrightarrow> wrap zj3 j = wrap2 zj3\"⌂ cannot have " ^
         "the concept fact \"comm_group K\" inside a conjunction. Please write it as a premise of its own");
 
   (*the same concept fact in two premises is named once*)
   val (msg, warnings) =
     warnings_of
-      (declared "zj5" "comm_group K \<and> 0 < n \<Longrightarrow> comm_group K \<and> n < 5 \<Longrightarrow> wrap zj5 n = wrap2 zj5");
+      (declared "zj5" "comm_group K \<and> 0 < j \<Longrightarrow> comm_group K \<and> j < 5 \<Longrightarrow> wrap zj5 j = wrap2 zj5");
   val _ = check msg "no error";
   val _ = check (cat_lines warnings)
-    ("The rewriting \"comm_group K \<and> 0 < n \<Longrightarrow> comm_group K \<and> n < 5 \<Longrightarrow> wrap zj5 n = wrap2 zj5\"⌂ " ^
+    ("The rewriting \"comm_group K \<and> 0 < j \<Longrightarrow> comm_group K \<and> j < 5 \<Longrightarrow> wrap zj5 j = wrap2 zj5\"⌂ " ^
       "should not have the concept fact \"comm_group K\" inside a conjunction. Please write it as a " ^
       "premise of its own");
 
   val (msg, warnings) =
     warnings_of
       (declared "zj4"
-        "comm_group K \<Longrightarrow> 0 < n \<and> n < 5 \<Longrightarrow> (comm_group K \<longrightarrow> 0 < n) \<and> n < 5 \<Longrightarrow> wrap zj4 n = wrap2 zj4");
+        "comm_group K \<Longrightarrow> 0 < j \<and> j < 5 \<Longrightarrow> (comm_group K \<longrightarrow> 0 < j) \<and> j < 5 \<Longrightarrow> wrap zj4 j = wrap2 zj4");
   val _ = check msg "no error";
   val _ = check (cat_lines warnings) "";
 \<close>

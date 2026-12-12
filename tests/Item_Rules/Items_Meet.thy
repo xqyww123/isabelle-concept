@@ -30,7 +30,7 @@ concept 'a xs1 = G: "'a group" + H :: "'a set"
   + assumes sm: "Items_Base.monoid (group.monoid (group.sub (xs1.G \<S>) H))"
 
 axiomatization fg :: "'a group \<Rightarrow> 'a set \<Rightarrow> 'a group"
-  where fg_rule: "relsub H G \<Longrightarrow> Items_Base.group G \<Longrightarrow> Items_Base.group (fg G H)"
+  where fg_rule: "relsub Hx Gx \<Longrightarrow> Items_Base.group Gx \<Longrightarrow> Items_Base.group (fg Gx Hx)"
 
 declare fg_rule [concept_intro]
 

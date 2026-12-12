@@ -20,9 +20,12 @@ fun out s =
   (Unsynchronized.change lines (cons s); File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
 val thy = \<^theory>;
 val ctxt = \<^context>;
+(*printed with the uncheck phase of Isabelle alone, which contracts abbreviations, so that the
+  notation of a library does not change what a check reads*)
 fun shown th =
-  XML.content_of (YXML.parse_body
-    (Syntax.string_of_term (Config.put show_types false ctxt) (Thm.prop_of th)));
+  Syntax.unparse_term (Config.put show_types false ctxt)
+    (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))
+  |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
   if ok then () else Unsynchronized.change failures (cons label));
 (*the names of the facts below a site that are one theorem with every part*)

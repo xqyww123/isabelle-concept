@@ -9,9 +9,11 @@ structure S =
 struct
   structure I = Concept_Reasoner;
 
-  (*terms as text; the indexes of schematic variables differ from run to run*)
+  (*terms as text, in Isabelle's own printing without the uncheck phases of packages; the
+    indexes of schematic variables differ from run to run*)
   fun show ctxt =
-    Protocol_Message.clean_output o Syntax.string_of_term ctxt o
+    Protocol_Message.clean_output o Pretty.string_of o Syntax.unparse_term ctxt o
+    singleton (Proof_Context.standard_term_uncheck ctxt) o
     Term.map_aterms (fn Var ((x, _), T) => Var ((x, 0), T) | a => a);
 
 

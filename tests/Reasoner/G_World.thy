@@ -13,7 +13,9 @@ ML \<open>
 structure G =
 struct
 val clean = Protocol_Message.clean_output;
-fun show ctxt t = clean (Syntax.string_of_term ctxt t);
+(*with Isabelle's own uncheck phase alone, so that the test sees the term, not a notation of it*)
+fun show ctxt t = clean (Pretty.string_of
+  (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)));
 fun prop ctxt s = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt) s;
 fun out thy =
   Path.append (Resources.master_directory thy) (Path.basic (Context.theory_base_name thy ^ ".out"));

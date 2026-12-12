@@ -180,7 +180,7 @@ text \<open>A fact of dec on a variable counts 1: the fast step passes over ever
 
 axiomatization ffc :: "'b \<Rightarrow> 'b" and r0c :: "'b \<Rightarrow> bool" and r1c :: "'b \<Rightarrow> bool"
   and kkc :: "'b \<Rightarrow> 'b group"
-  where r0_r1c: "r0c x \<Longrightarrow> r1c (ffc x)" and r1_kkc: "r1c x \<Longrightarrow> Items_Base.group (kkc x)"
+  where r0_r1c: "r0c w0 \<Longrightarrow> r1c (ffc w0)" and r1_kkc: "r1c w0 \<Longrightarrow> Items_Base.group (kkc w0)"
 
 declare r0_r1c [concept_extraction] and r1_kkc [concept_extraction]
 

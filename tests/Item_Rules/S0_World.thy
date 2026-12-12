@@ -49,7 +49,9 @@ struct
 
 structure R = Concept_Reasoner;
 val clean = Protocol_Message.clean_output;
-fun show ctxt t = clean (Syntax.string_of_term ctxt t);
+(*with Isabelle's own uncheck phase alone, so that the test sees the term, not a notation of it*)
+fun show ctxt t = clean (Pretty.string_of
+  (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)));
 
 (*the output NAME.out beside the theory*)
 fun out thy =

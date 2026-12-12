@@ -31,6 +31,13 @@ fun named thy prefix =
     val _ = out ("  names below " ^ prefix ^ ": " ^ commas names);
   in names end;
 
+(*the proposition of a theorem, printed with the uncheck phase of Isabelle alone, which contracts
+  abbreviations, so that the notation of a library does not change what a check reads*)
+fun shown ctxt th =
+  Syntax.unparse_term ctxt
+    (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))
+  |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
+
 fun has_rule names rule = exists (String.isSuffix ("." ^ rule)) names orelse member (op =) names rule;
 
 fun finish () =
@@ -154,8 +161,7 @@ ML_val \<open>
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
   val made =
     Concept_Import.rows_of thy d9 |> filter (is_some o #origin)
-    |> map (fn {rule, ...} =>
-        XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt (Thm.prop_of rule))));
+    |> map (fn {rule, ...} => XTest.shown ctxt rule);
   val _ = List.app (fn s => XTest.out ("  row of d9 made at a view: " ^ s)) made;
   val _ = XTest.check "the view zz of d9: the row of cm9 is made, that of m8 on the node is not"
     (not (null nodes) andalso exists (String.isSubstring "tag_cm") made andalso
@@ -170,8 +176,7 @@ text \<open>the rows of r8 that its view rv and its instance rs make come to zr8
 ML_val \<open>
   val thy = \<^theory>;
   fun shown_copies name =
-    map (fn {copy, ...} =>
-        XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of copy))))
+    map (fn {copy, ...} => XTest.shown \<^context> copy)
       (Concept_Import.copies_at thy (Sign.intern_const thy name));
   val at_cA = shown_copies "cA" and at_zr8 = shown_copies "zr8";
   val _ = List.app (fn c => XTest.out ("  copy at cA: " ^ c)) at_cA;
@@ -189,8 +194,7 @@ import_concept (in c8) rs2
 ML_val \<open>
   val thy = \<^theory>;
   val at_cA =
-    map (fn {copy, ...} =>
-        XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of copy))))
+    map (fn {copy, ...} => XTest.shown \<^context> copy)
       (Concept_Import.copies_at thy (Sign.intern_const thy "cA"));
   val _ = List.app (fn c => XTest.out ("  copy at cA: " ^ c)) at_cA;
   val _ = XTest.check "the block of c8 opens rs2 through the node: cA takes those rows"
@@ -233,8 +237,7 @@ ML_val \<open>
   val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "e9.y");
   val _ = XTest.out ("  nodes of e9.y: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
-  fun shown ({rule, ...}: Concept_Import.row) =
-    XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt (Thm.prop_of rule)));
+  fun shown ({rule, ...}: Concept_Import.row) = XTest.shown ctxt rule;
   fun through_cv (Concept_Import.Made (_, Concept_Import.Made (s, _))) = String.isSuffix "k9.cv" s
     | through_cv _ = false;
   val from_cv =
@@ -274,8 +277,7 @@ ML_val \<open>
     (case id of Concept_Import.Made (s, _) => String.isSuffix "dd8.h" s | _ => false);
   fun at_g ({id, ...}: Concept_Import.row) =
     (case id of Concept_Import.Made (s, _) => String.isSuffix "dd8.G" s | _ => false);
-  fun shown ({rule, ...}: Concept_Import.row) =
-    XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of rule)));
+  fun shown ({rule, ...}: Concept_Import.row) = XTest.shown \<^context> rule;
   val made_at_g = map shown (filter at_g rows);
   val _ = List.app (fn s => XTest.out ("  row of dd8 made at G: " ^ s)) made_at_g;
   val _ = XTest.check "dd8.h: the supplied node h.mh8.MA is among its nodes"

@@ -280,28 +280,20 @@ ML \<open>
 \<close>
 
 text \<open>a type declared there with that name: neither structure provides the name from there
-  to the end of the block\<close>
+  to the end of the block; its recursive occurrence is the new type.  Not tr: the generated
+  case_tr is a name of monoid, which concept D refuses to bind again there\<close>
 
 context group.gm begin
-datatype tr = G1 | G2 tr
+datatype q = G1 | G2 q
 ML \<open>
-  val tr = Type (\<^type_name>\<open>group.gm.tr\<close>, []);
-  val _ = \<^assert> (Syntax.read_typ \<^context> "tr" = tr);
-  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>group.gm.G2\<close> = tr --> tr);
+  val q = Type (\<^type_name>\<open>group.gm.q\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "q" = q);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>group.gm.G2\<close> = q --> q);
 \<close>
 end
 
 context group.gm begin
-ML \<open>
-  val _ = check (read_error \<^context> "tr")
-    (cat_lines
-     ["Ambiguous type name \"tr\"",
-      "Candidates:",
-      "  monoid.tr    (from \"monoid group.gm \<S>\")",
-      "  group.tr     (from \"group \<S>\")",
-      "Please write one of the above candidate types",
-      "Failed to parse type"]);
-\<close>
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "q" = \<^typ>\<open>'a list\<close>)\<close>
 end
 
 text \<open>comm_group has no type of its own and has the tr of group: the candidate of the structure

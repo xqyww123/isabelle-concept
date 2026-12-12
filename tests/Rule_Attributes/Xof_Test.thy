@@ -18,8 +18,12 @@ fun out s =
   (Unsynchronized.change lines (cons s);
    File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
 
+(*Isabelle's own printing, without the uncheck phases of packages*)
 fun shown_term ctxt t =
-  XML.content_of (YXML.parse_body (Syntax.string_of_term (Config.put show_types false ctxt) t));
+  let val ctxt' = Config.put show_types false ctxt in
+    XML.content_of (YXML.parse_body (Pretty.string_of
+      (Syntax.unparse_term ctxt' (singleton (Proof_Context.standard_term_uncheck ctxt') t))))
+  end;
 
 fun shown ctxt th = shown_term ctxt (Thm.prop_of th);
 

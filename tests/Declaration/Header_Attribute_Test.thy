@@ -86,11 +86,14 @@ val trans = clause "r_trans" "trans" "rx x y \<Longrightarrow> rx y z \<Longrigh
 fun one a atts prop = assuming [clause a atts prop];
 fun refl atts = assuming [trans, clause "r_refl" atts "rx x x"];
 
-(*a theorem as it is printed, and whether all its variables, of terms and of types, have the
-  index 0*)
+(*the proposition of a theorem in Isabelle's own printing, without the uncheck phases of
+  packages, and whether all its variables, of terms and of types, have the index 0*)
 fun show thy th =
-  Protocol_Message.clean_output
-    (Pretty.unformatted_string_of (Thm.pretty_thm (Proof_Context.init_global thy) th));
+  let val ctxt = Proof_Context.init_global thy in
+    Protocol_Message.clean_output (Pretty.unformatted_string_of
+      (Syntax.unparse_term ctxt
+        (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))))
+  end;
 fun from_zero th =
   forall (fn ((_, i), _) => i = 0) (Term.add_vars (Thm.prop_of th) []) andalso
   forall (fn ((_, i), _) => i = 0) (Term.add_tvars (Thm.prop_of th) []);

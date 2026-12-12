@@ -97,12 +97,16 @@ struct
     | NONE => "not proved");
 
   (*the rules that a search on s, under trace, says do not apply, in the order of the lines:
-    each by its name among named, with what it does not apply to and why*)
+    each by its name among named, with what it does not apply to and why.  A rule is known by
+    its text as the trace prints it*)
   fun dropped named ctxt s =
     let
       val head = "concept_fact: the rule ";
       fun name rule =
-        (case find_first (fn (_, th) => S.show ctxt (Thm.prop_of th) = rule) named of
+        (case
+          find_first (fn (_, th) =>
+            Protocol_Message.clean_output (Thm.string_of_thm ctxt th) = rule) named
+        of
           SOME (n, _) => n
         | NONE => rule);
       fun shown line =
