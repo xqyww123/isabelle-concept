@@ -42,6 +42,7 @@ sig
   val apply_views: theory -> string list -> term -> term
   val has_node_equation: theory -> string -> bool
   val provided_nodes: theory -> string -> {views: string list, concept: string} list
+  val concept_equations: theory -> string -> thm list
   val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
@@ -2712,6 +2713,27 @@ fun whole_equation ctxt x =
         SOME (instantiate_at ctxt lhs_of x (stored_in thy th))
     | _ => NONE)
   end;
+
+(*The equations that the definition of a concept gives, one declaration to the completion of
+  the intro table (7.2 of the design of the type layer).  Of its own views with a qualifier, in
+  header order: their node equations as stored, each view's written ones first; then the
+  equations of the leaves of each view's parent, a leaf by its read as users see it, unless
+  that read passes a node with a node equation (node_at), which simp rewrites first.  A leaf
+  that the header neither maps nor gives, and a value that begins with a pattern, give none
+  (select).  None has a premise; the variables are schematic, as in the stored node equations*)
+fun concept_equations thy name =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val views = #views (the_entry thy name);
+    val under_node = Term.exists_subterm (is_some o node_at thy);
+    fun leaf_equations ({const, parent, slots, ...}: view_entry) =
+      let val x = const $ Free ("S", domain_type (fastype_of const)) in
+        map_index (fn (j, _) => read_leaf thy parent j x) slots
+        |> filter_out under_node
+        |> map_filter (select ctxt o Thm.cterm_of ctxt)
+        |> map (Drule.export_without_context o HOLogic.mk_obj_eq)
+      end;
+  in maps (map (stored_in thy o #2) o #nodes) views @ maps leaf_equations views end;
 
 
 (** the simprocs **)

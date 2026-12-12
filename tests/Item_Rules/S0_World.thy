@@ -1,9 +1,13 @@
 (*The world of the tests of step 0 of the completion (32 and 33.4 of
   CONCEPT_DESIGN_B_REASONING.md: the depth rule, the join of depths, the merge, and through_body,
   the flag of what has passed through an instance in a concept).  Equations are fed through
-  Concept_Reasoner.add_rewrite_equations with the declarations named here, as the type layer will
-  feed node equations (step 1); they are stated with sorry.  Each test writes NAME.out beside its
-  theory; a FAIL fails the build*)
+  Concept_Reasoner.add_rewrite_equations with the declarations named here; they are stated with
+  sorry.  The concepts of the hom tower below record their own node equations as declarations
+  (step 1), and these complete two_layers and gkl when those rules are registered: so in S0_Chain_*
+  and in S0_Depth2, where gh1 comes after K and L, the order of feeding does not decide the checks;
+  the orders that declarations can have are tested in S1_Order_Concepts_Chain_* and
+  S1_Order_Instance_Chain_*.  Each test writes NAME.out beside its theory; a FAIL fails the
+  build*)
 theory S0_World
   imports Concept.Concept
 begin

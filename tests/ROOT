@@ -193,9 +193,12 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     completion of the intro table (S0_World and the theories after it, D17_Gate;
     ai-artifacts/CONCEPT_DESIGN_B_REASONING.md 32 and 33.4): the depth of a completion, the join of
     depths, the merge, through_body, and how a completion is stored by the kind of its
-    declaration; their test worlds state rules with sorry.  Each check is an assertion, which
-    fails the build; the theories also write what they check to NAME.out next to them.  The
-    proofs are checked in place, so that the checks in them run in order.
+    declaration; and step 1 (S1_World and the theories after it; 38.2 of the same document): the
+    equations of concept definitions completing at declaration, at registration and at a merge,
+    in each order of declarations; and deleting a rule, which deletes what equations completed of
+    it; their test worlds state rules with sorry.  Each check is an assertion, which fails the
+    build; the theories also write what they check to NAME.out next to them.  The proofs are
+    checked in place, so that the checks in them run in order.
   "
   options [parallel_proofs = 0]
   theories
@@ -277,6 +280,48 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S0_Group1_Type
     S0_D2_RIMXN
     S0_D2_XNRIM
+    S1_World
+    S1_Node_Instance_Concept_Last
+    S1_Node_Instance_Concept_First
+    S1_Node_Instance_Merge_A
+    S1_Node_Instance_Merge_B
+    S1_Node_Instance_Merge
+    S1_Path_Rule_Concept_Last
+    S1_Path_Rule_Concept_First
+    S1_Path_Rule_Merge_A
+    S1_Path_Rule_Merge_B
+    S1_Path_Rule_Merge
+    S1_Node_Rule_Concept_Last
+    S1_Node_Rule_Concept_First
+    S1_Node_Rule_Merge_A
+    S1_Node_Rule_Merge_B
+    S1_Node_Rule_Merge
+    S1_Leaf_Instance_Concept_Last
+    S1_Leaf_Instance_Concept_First
+    S1_Leaf_Instance_Merge_A
+    S1_Leaf_Instance_Merge_B
+    S1_Leaf_Instance_Merge
+    S1_Order_Concepts_Chain_CDR
+    S1_Order_Concepts_Chain_CRD
+    S1_Order_Concepts_Chain_RCD
+    S1_Order_Concepts_Independent_CDR
+    S1_Order_Concepts_Independent_CRD
+    S1_Order_Concepts_Independent_DCR
+    S1_Order_Concepts_Independent_DRC
+    S1_Order_Concepts_Independent_RCD
+    S1_Order_Concepts_Independent_RDC
+    S1_Order_Instance_Chain_CIR
+    S1_Order_Instance_Chain_CRI
+    S1_Order_Instance_Chain_RCI
+    S1_Order_Instance_Independent_CIR
+    S1_Order_Instance_Independent_CRI
+    S1_Order_Instance_Independent_ICR
+    S1_Order_Instance_Independent_IRC
+    S1_Order_Instance_Independent_RCI
+    S1_Order_Instance_Independent_RIC
+    S1_Delete_Node
+    S1_Delete_Leaf
+    S1_Delete_Rewrites
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "

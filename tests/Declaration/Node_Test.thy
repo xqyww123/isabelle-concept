@@ -993,4 +993,99 @@ ML \<open>
       end);
 \<close>
 
+
+text \<open>The equations that the definition of a concept gives (concept_equations), for the
+  completion of the intro table: the node equations of its own views as stored, a view's
+  written ones first, then the equations of the leaves that a header maps or gives, unless the
+  read of the leaf passes a node with a node equation.  None has a premise or a hypothesis,
+  and every variable is schematic.  The view of pw gives one leaf by a value that begins with
+  a pattern, which has no equation, and another by a plain value\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>pw\<close>, args = [a], parent = NONE,
+    items =
+     [field "base" \<^typ>\<open>'a\<close>,
+      view "m" ([\<^typ>\<open>'a \<times> 'a\<close>], \<^type_name>\<open>monoid\<close>)
+        [("mult", "\<lambda>(a, b) (c, d). (a, d)"), ("one", "(base, base)")]]} #> snd\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  (*the equations of the concept are props, read together, in this order, up to the names of
+    the schematic variables; each closed and unconditional*)
+  fun equations_are name props =
+    let
+      val eqs = Concept_Type.concept_equations thy name;
+      fun closed th =
+        Thm.nprems_of th = 0 andalso null (Thm.hyps_of th) andalso
+        null (Term.add_frees (Thm.prop_of th) []) andalso
+        null (Term.add_tfrees (Thm.prop_of th) []);
+    in
+      forall closed eqs andalso
+      eq_list (Pattern.equiv thy)
+        (map Thm.prop_of eqs, map Logic.varify_global (Syntax.read_props ctxt props))
+    end;
+  (*no view of its own: a concept without views, a refinement, and og3, whose major parent
+    ordered_group gives one*)
+  val _ = \<^assert> (equations_are \<^type_name>\<open>monoid\<close> []);
+  val _ = \<^assert> (equations_are \<^type_abbrev>\<open>comm_group\<close> []);
+  val _ = \<^assert> (equations_are \<^type_name>\<open>og3\<close> []);
+  (*a mapped leaf; the order le of the view, which the header neither maps nor gives, has none*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>ordered_group\<close>
+      ["order.carrier (ordered_group.ord (S :: 'a ordered_group)) = " ^
+       "monoid.carrier (group.monoid (ordered_group.group S))"]);
+  (*a leaf given by a plain value; the value that begins with a pattern and the carrier, which
+    is neither mapped nor given, have none*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>pw\<close>
+      ["monoid.one (pw.m (S :: 'a pw)) = (pw.base S, pw.base S)"]);
+  (*the node equation of ee.v; of the leaves of its parent, le is read through that node and
+    left out, while the carrier is read by its selector, which passes no node*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>ee\<close>
+      ["ordered_group.ord (ee.v (S :: 'a ee)) = ee.od S",
+       "monoid.carrier (group.monoid (ordered_group.group (ee.v (S :: 'a ee)))) = " ^
+       "order.carrier (ee.od S)"]);
+  (*node equations through the view of a major parent, below a concept with a major parent;
+    the group leaves below them are left out*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>group_hom\<close>
+      ["group.monoid (group_hom.GA (S :: ('a, 'b) group_hom)) = " ^
+       "monoid_hom.MA (group_hom.monoid_hom S)",
+       "group.monoid (group_hom.GB (S :: ('a, 'b) group_hom)) = " ^
+       "monoid_hom.MB (group_hom.monoid_hom S)"]);
+  (*a view of a view given as a whole*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>two\<close>
+      ["pointed.g (two.q (S :: 'a two)) = pointed.g (two.p S)"]);
+  (*the written node equation and the one made of it; the leaves of the order od, read
+    through the node made, are left out*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>gw\<close>
+      ["ee.v (gw.c (S :: 'a gw)) = gw.w S",
+       "ee.od (gw.c (S :: 'a gw)) = ordered_group.ord (gw.w S)"]);
+  (*the written ones, then those made of them, in the order of the written ones*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>gp\<close>
+      ["group_hom.GA (gp.h (S :: ('a, 'b) gp)) = gp.G S",
+       "group_hom.GB (gp.h (S :: ('a, 'b) gp)) = gp.H S",
+       "monoid_hom.MA (group_hom.monoid_hom (gp.h (S :: ('a, 'b) gp))) = group.monoid (gp.G S)",
+       "monoid_hom.MB (group_hom.monoid_hom (gp.h (S :: ('a, 'b) gp))) = group.monoid (gp.H S)"]);
+  (*made through every level of a tower below the written one*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>goh\<close>
+      ["og_hom.OA (goh.k (S :: ('a, 'b) goh)) = goh.OG S",
+       "group_hom.GA (og_hom.group_hom (goh.k (S :: ('a, 'b) goh))) = " ^
+       "ordered_group.group (goh.OG S)",
+       "monoid_hom.MA (group_hom.monoid_hom (og_hom.group_hom (goh.k (S :: ('a, 'b) goh)))) = " ^
+       "group.monoid (ordered_group.group (goh.OG S))"]);
+  (*a node two views deep, and the one made of it by the node equations of the views on its
+    path; the leaves of the parent, all read through qg.u, are left out*)
+  val _ =
+    \<^assert> (equations_are \<^type_name>\<open>dq\<close>
+      ["gw.c (qg.g (dq.q (S :: 'a dq))) = dq.E S",
+       "qg.u (dq.q (S :: 'a dq)) = ee.v (dq.E S)"]);
+\<close>
+
 end

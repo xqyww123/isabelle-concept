@@ -785,11 +785,8 @@ type context_rows =
 (*An equation of a declaration, A1 ==> ... ==> Ak ==> P ==> l = r, as the package has handed it
   over (2.5 of the plan of fact entries).  conditions: k, the number of its first premises that
   are conditions, such as concept (c ?xs) that the command rewrites left in front; they go in
-  front of a completion, the premises P of the user do not.  It is told from the others by its
-  proposition with canonical variables*)
+  front of a completion, the premises P of the user do not*)
 type rewrite = {equation: thm, conditions: int};
-
-fun rewrite_prop ({equation, ...}: rewrite) = canonical (Thm.prop_of equation);
 
 fun left_side ({equation, ...}: rewrite) =
   let val eq = Logic.strip_imp_concl (Thm.prop_of equation) in
@@ -1330,8 +1327,8 @@ fun index_agrees thy =
       (Symtab.keys by_head @ heads)
   end;
 
-(*the declaration recorded, with these equations beside those that it has.  In the theory it is
-  completed against at once, so it is not pending*)
+(*the declaration recorded with its equations.  In the theory it is completed against at once, so it
+  is not pending*)
 fun record_declaration declaration rewrites thy =
   let
     val name = declaration_name declaration;
@@ -1344,19 +1341,14 @@ fun record_declaration declaration rewrites thy =
         {equation = Thm.trim_context equation, conditions = conditions}) rewrites;
   in
     thy |> Static.map (fn {entries, by_constant, declared, by_head, pending, joined, work} =>
-      let
-        val before = (case Symtab.lookup declared name of SOME d => #rewrites d | NONE => []);
-        val d =
-          {instance = instance, in_body = in_body,
-           rewrites = Library.merge (op aconv o apply2 rewrite_prop) (before, rewrites')};
-      in
-        {entries = entries, by_constant = by_constant,
-         declared = Symtab.update (name, d) declared,
-         by_head =
-           fold (fn c => Symtab.map_default (c, []) (Library.insert (op =) name))
-             (map left_head rewrites') by_head,
-         pending = pending, joined = joined, work = work}
-      end)
+      {entries = entries, by_constant = by_constant,
+       declared =
+         Symtab.update (name, {instance = instance, in_body = in_body, rewrites = rewrites'})
+           declared,
+       by_head =
+         fold (fn c => Symtab.map_default (c, []) (Library.insert (op =) name))
+           (map left_head rewrites') by_head,
+       pending = pending, joined = joined, work = work})
   end;
 
 (*whether every entry of the theory is completed against the declaration of this name*)
@@ -5485,22 +5477,33 @@ fun complete_declaration name =
       pass_entries ctxt Termtab.empty (maps (entry_completions ctxt (K [declaration])) met)
     end);
 
-(*The only way of the package to put equations into a selector Simpset and to completion.
+(*the declaration recorded with these equations, which are all of its equations; then the
+  entries of the theory completed against it*)
+fun complete_against declaration rewrites =
+  record_declaration declaration rewrites #> complete_declaration (declaration_name declaration);
+
+(*The way of an instance to put its equations into a selector Simpset and to completion.
   declaration: what declares them, which gives all of its equations in one call; conditioned:
   each has one condition in front, concept (c ?xs), which the command rewrites left there.  On
-  a theory they are put into its selector Simpset, and the declaration is recorded; then the
-  entries of the theory are completed against it.  On a context, as at a level of a block, they
-  are put into its selector Simpset and nothing more: the application to the theory has
-  recorded them and completed the entries, which every context reads, and the contextual part
-  is not completed*)
+  a theory they are put into its selector Simpset, and completed against.  On a context, as at
+  a level of a block, they are put into its selector Simpset and nothing more: the application
+  to the theory has recorded them and completed the entries, which every context reads, and the
+  contextual part is not completed*)
 fun add_rewrite_equations {declaration, conditioned, equations} =
   Concept_Type.map_selector_simpset (Simplifier.add_simps equations)
   #> Context.mapping
-    (fn thy =>
-      thy
-      |> record_declaration declaration
-          (map (fn e => {equation = e, conditions = if conditioned then 1 else 0}) equations)
-      |> complete_declaration (declaration_name declaration)) I;
+    (complete_against declaration
+      (map (fn e => {equation = e, conditions = if conditioned then 1 else 0}) equations)) I;
+
+(*The equations of the concept of this name, which the type layer gives: the node equations and
+  those of the leaves that its headers map or give, as one declaration.  They are in its
+  selector Simpset already*)
+fun add_concept_equations name thy =
+  (case Concept_Type.concept_equations thy name of
+    [] => thy
+  | equations =>
+      complete_against (Concept_Definition name)
+        (map (fn e => {equation = e, conditions = 0}) equations) thy);
 
 (*The beginning of a theory with several parents (32.6 of CONCEPT_DESIGN_B_REASONING.md).  The merge
   has the entries of every parent and their declarations.  An entry is completed against a
@@ -5696,13 +5699,13 @@ fun name_item_rules name thy =
     else Concept_Package.note_fact name (Binding.name Concept_Package.item_rules) unnamed thy
   end;
 
-(*what the declaration of a concept gives: the entries of its views; then its activation list,
-  whose marks are read off the same rules and the item rules of the concepts declared before;
-  then its own item rules, and their names*)
+(*what the declaration of a concept gives: its equations, completed against; the entries of its
+  views; then its activation list, whose marks are read off the same rules and the item rules of
+  the concepts declared before; then its own item rules, and their names*)
 val _ =
   Theory.setup (Context.theory_map (Concept_Package.Declared.add 0 (fn name =>
-    add_view_entries name #> declare_activation name #> register_item_rules name #>
-    name_item_rules name)));
+    add_concept_equations name #> add_view_entries name #> declare_activation name #>
+    register_item_rules name #> name_item_rules name)));
 
 (*a fact that comes into a context: it is taken apart there, and each concept fact of its first
   stage that has no premises is a safe introduction rule of the context.  It gives what rules
