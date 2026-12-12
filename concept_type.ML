@@ -1985,38 +1985,80 @@ fun single_case ctxt c =
       | _ => NONE)
   | _ => NONE);
 
-(*a value that begins with a pattern, as in %(a, b). t: under abstractions, such a case awaits
-  its argument*)
-fun begins_with_pattern ctxt v =
-  (case Term.strip_abs_body (Envir.eta_contract v) of
-    Const (c, _) $ _ => is_some (single_case ctxt c)
-  | _ => false);
+(*what the head of a term is on the walk of a value at its arguments*)
+datatype head_class =
+  Beta of term * term * term list
+    (*an abstraction applied to an argument: its body, the argument and the further arguments*)
+| Step of thm list * term * term list * term list
+    (*the case constant of a datatype with one constructor, applied to F and to an explicit
+      value of the datatype, or a let of such a value whose function is that constant applied
+      to F alone: the equations of the step, F, the components of the value and the further
+      arguments*)
+| Stuck  (*such a case or let at a subterm of one of the arguments*)
+| Stop;  (*anything else*)
 
-(*beta, and such a case at an explicit value of its datatype, at the head of ct for as long as
-  the head is an abstraction or such a case; none when a case meets another argument or none*)
-fun reduce ctxt ct =
+(*the head of t on the walk of a value at the arguments args*)
+fun classify ctxt args t =
   let
+    (*the components of u where it is ctr applied to all its arguments*)
     fun explicit ctr u =
       (case strip_comb u of
         (Const (c, _), xs) =>
-          c = dest_Const_name ctr andalso length xs = length (binder_types (fastype_of ctr))
-      | _ => false);
+          if c = dest_Const_name ctr andalso length xs = length (binder_types (fastype_of ctr))
+          then SOME xs else NONE
+      | _ => NONE);
+    fun part u = exists (fn a => Logic.occs (u, a)) args;
+    fun case_at eqs c F s rest =
+      (case single_case ctxt c of
+        SOME (ctr, th) =>
+          (case explicit ctr s of
+            SOME xs => Step (eqs @ [th], F, xs, rest)
+          | NONE => if part s then Stuck else Stop)
+      | NONE => Stop);
+  in
+    (case strip_comb t of
+      (Abs (_, _, b), a :: rest) => Beta (b, a, rest)
+    | (Const (\<^const_name>\<open>Let\<close>, _), s :: (Const (c, _) $ F) :: rest) =>
+        case_at [@{thm Let_def}] c F s rest
+    | (Const (c, _), F :: s :: rest) => case_at [] c F s rest
+    | _ => Stop)
+  end;
+
+(*the number of arguments that the field of the selector c takes after the structure*)
+fun field_arity thy c = length (binder_types (range_type (Sign.the_const_type thy c)));
+
+(*a value of a field that takes n arguments begins with a pattern: at n distinct free
+  variables, the walk of its head by the steps of reduce ends stuck.  begins_with_pattern ctxt
+  n v holds iff reduce at n distinct free variables gives none, because both walk the same terms
+  and ask the same classifier*)
+fun begins_with_pattern ctxt n v =
+  let
+    val (frees, t) = Term.strip_abs_eta n v;
+    val args = map Free frees;
+    fun walk u =
+      (case classify ctxt args u of
+        Beta (b, a, rest) => walk (list_comb (subst_bound (a, b), rest))
+      | Step (_, F, xs, rest) => walk (list_comb (Envir.beta_norm (list_comb (F, xs)), rest))
+      | Stuck => true
+      | Stop => false);
+  in walk t end;
+
+(*ct reduced at its head by the steps that classify finds there, for as long as it finds one;
+  none where the head is stuck at a part of args*)
+fun reduce ctxt args ct =
+  let
     fun loop th =
       let
-        val (h, us) = strip_comb (Thm.term_of (Thm.rhs_of th));
-        val k = length us;
-        (*the head with its first arguments, the last k' left aside*)
-        fun step k' cv = loop (Thm.transitive th (funpow k' Conv.fun_conv cv (Thm.rhs_of th)));
+        val t = Thm.term_of (Thm.rhs_of th);
+        (*the head with its first arguments, the last k left aside*)
+        fun step k cv = loop (Thm.transitive th (funpow k Conv.fun_conv cv (Thm.rhs_of th)));
       in
-        (case h of
-          Abs _ => if k = 0 then SOME th else step (k - 1) (Thm.beta_conversion false)
-        | Const (c, _) =>
-            (case single_case ctxt c of
-              SOME (ctr, case_thm) =>
-                if k >= 2 andalso explicit ctr (nth us 1)
-                then step (k - 2) (Conv.rewr_conv (mk_meta_eq case_thm)) else NONE
-            | NONE => SOME th)
-        | _ => SOME th)
+        (case classify ctxt args t of
+          Beta (_, _, rest) => step (length rest) (Thm.beta_conversion false)
+        | Step (eqs, _, _, rest) =>
+            step (length rest) (Conv.every_conv (map (Conv.rewr_conv o Simpdata.mk_eq) eqs))
+        | Stuck => NONE
+        | Stop => SOME th)
       end;
   in loop (Thm.reflexive ct) end;
 
@@ -2027,10 +2069,15 @@ val pattern_values = Config.declare_bool ("concept_pattern_values", \<^here>) (K
 (*the value of a selector on a structure, ct being the selector applied to it; none for a value
   that begins with a pattern*)
 fun select ctxt ct =
-  stored_value ctxt ct |> Option.mapPartial (fn th =>
-    if Config.get ctxt pattern_values orelse
-      not (begins_with_pattern ctxt (Thm.term_of (Thm.rhs_of th)))
-    then SOME th else NONE);
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val n = field_arity thy (dest_Const_name (Term.head_of (Thm.term_of ct)));
+  in
+    stored_value ctxt ct |> Option.mapPartial (fn th =>
+      if Config.get ctxt pattern_values orelse
+        not (begins_with_pattern ctxt n (Thm.term_of (Thm.rhs_of th)))
+      then SOME th else NONE)
+  end;
 
 (*a value of a field as it is compared with another: rewritten by the selector Simpset, with
   nothing assumed, then once more with the values that begin with a pattern, so that values
@@ -2057,18 +2104,24 @@ fun compare_values ctxt t u =
         | NONE => Differ (apply2 (Thm.term_of o Thm.rhs_of) sides))
     | NONE => Undecided);
 
-(*a selector on a structure and further arguments, where the value on the structure begins with
-  a pattern: that value at the arguments, when they are explicit as far as the pattern goes*)
+(*a selector on a structure and the arguments of its field, where the value on the structure
+  begins with a pattern: that value at the arguments, reduced at its head; none where the head
+  is stuck at a part of the arguments*)
 fun select_applied ctxt ct =
   let
     val (f, w :: args) = Drule.strip_comb ct;
+    val n = field_arity (Proof_Context.theory_of ctxt) (dest_Const_name (Thm.term_of f));
     val applied = fold (fn a => fn th => Drule.fun_cong_rule th a) args;
   in
-    stored_value ctxt (Thm.apply f w) |> Option.mapPartial (fn th =>
-      if begins_with_pattern ctxt (Thm.term_of (Thm.rhs_of th)) then
-        let val th' = applied th
-        in Option.map (Thm.transitive th') (reduce ctxt (Thm.rhs_of th')) end
-      else NONE)
+    if length args <> n then NONE
+    else
+      stored_value ctxt (Thm.apply f w) |> Option.mapPartial (fn th =>
+        if begins_with_pattern ctxt n (Thm.term_of (Thm.rhs_of th)) then
+          let val th' = applied th in
+            reduce ctxt (map Thm.term_of args) (Thm.rhs_of th')
+            |> Option.map (Thm.transitive th')
+          end
+        else NONE)
   end;
 
 
@@ -2512,7 +2565,7 @@ fun applied_to thy c n =
 fun kind_arities thy c =
   (case get_kind thy c of
     SOME (Leaf_Sel _) =>
-      (case length (binder_types (range_type (Sign.the_const_type thy c))) of
+      (case field_arity thy c of
         0 => [1]
       | n => [1, n + 1])
   | SOME (View_Const _) => [1]

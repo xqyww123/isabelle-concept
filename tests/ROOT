@@ -123,6 +123,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Member_Table_Test
     Node_Test
     Step_Bound_Test
+    Pattern_Values_Test
     Prefix_Record_C
     Reading_Test
     Abstraction_Test
