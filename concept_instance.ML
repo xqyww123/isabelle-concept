@@ -32,8 +32,11 @@ sig
   val instance_elements: theory -> string ->
     {segments: string list, fixes: (string * typ) list, term: term, rule: thm, axiom: binding}
   val instance_term_and_concept: theory -> string -> term * string
+  val concept_of_constant: theory -> string -> string option
   type declared = {name: string, binding: binding, theorem: thm}
   structure Declared: HOOKS where type arg = declared and type state = local_theory
+  structure Link_Reading: HOOKS where type arg = unit and type state = Proof.context
+  structure Defined: HOOKS where type arg = string and type state = local_theory
 end;
 
 structure Concept_Instance: CONCEPT_INSTANCE =
@@ -154,6 +157,15 @@ fun keep_for_context name b theorem =
   declaration; theorem: what gives its concept fact*)
 type declared = {name: string, binding: binding, theorem: thm};
 structure Declared = Hooks(type arg = declared type state = local_theory);
+
+(*the context in which the declaration is read with its links, until the last reading: zone D's,
+  whose file is loaded after this one, where a reading that types leave open reads
+  (CONCEPT_DESIGN_C_INSTANCE.md 4)*)
+structure Link_Reading = Hooks(type arg = unit type state = Proof.context);
+
+(*the constant of an instance defined, before its obligation is stated: zone D checks its name
+  there (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
+structure Defined = Hooks(type arg = string type state = local_theory);
 
 (*the end of a declaration, after its facts and the equations of its rewrites are stored: what
   its context is opened from is kept, its rule goes into the intro table and its theorem is
@@ -490,20 +502,23 @@ fun own_concept ctxt t i =
     | NONE => (NONE, i))
   end;
 
-(*the concept that a structure term names by its head: for a constant that the declaration of
-  an instance defines, the concept of that declaration; for the constant of a view, the parent
-  that the view gives.  The term check of the plan of instance contexts, section 3, which reads
-  a structure term where a proposition stands, is to call this function when it is written*)
+(*the concept of the structure that a constant is: for the constant of an instance, the concept
+  of its declaration; for the constant of a view, the parent that the view gives.  Zone D's
+  reading of a structure term where a proposition stands calls it
+  (CONCEPT_DESIGN_C_INSTANCE.md 12)*)
+fun concept_of_constant thy c =
+  (case Concept_Type.get_instance thy c of
+    SOME {concept = (_, D), ...} => SOME D
+  | NONE =>
+      Concept_Type.view_concept thy c |> Option.mapPartial (fn C =>
+        find_first (fn {name, ...}: Concept_Type.view => name = c)
+          (#views (Concept_Type.the_info thy C))
+        |> Option.map (#2 o #parent)));
+
+(*the concept that a structure term names by its head*)
 fun head_concept thy t =
   (case Term.head_of t of
-    Const (c, _) =>
-      (case Concept_Type.get_instance thy c of
-        SOME {concept = (_, D), ...} => SOME D
-      | NONE =>
-          Concept_Type.view_concept thy c |> Option.mapPartial (fn C =>
-            find_first (fn {name, ...}: Concept_Type.view => name = c)
-              (#views (Concept_Type.the_info thy C))
-            |> Option.map (#2 o #parent)))
+    Const (c, _) => concept_of_constant thy c
   | _ => NONE);
 
 (*a member of a family.  continued: the member that it continues, with the node;
@@ -611,8 +626,9 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
 
     fun major_only path = is_some (major_walk thy D (map #1 path));
     (*TEMPORARY: a structure term in an if clause is to be read as the concept of its head
-      holding of it, by the term check of the plan of instance contexts, section 3, which is
-      not loaded yet; until then it ends in the type error of Trueprop*)
+      holding of it, by zone D's reading of a structure term where a proposition stands
+      (CONCEPT_DESIGN_C_INSTANCE.md 12), which is not loaded yet; until then it ends in the type
+      error of Trueprop*)
     val raw_conditions =
       ifs |> map (fn (a, Structure (_, C)) =>
           HOLogic.mk_Trueprop (Concept_Package.holds C (K_of a))
@@ -677,7 +693,9 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
          structure there.  They come after the member, whose leaves others does not give*)
     fun same_type (T, U) =
       Const (\<^const_name>\<open>Pure.eq\<close>, dummyT) $ Logic.mk_type T $ Logic.mk_type U;
-    fun reads links = can (Syntax.check_terms ctxt2) (base @ links);
+    (*every reading with links but the last is in the context that zone D gives it*)
+    val link_ctxt = Link_Reading.invoke (Context.Proof ctxt2) () ctxt2;
+    fun reads links = can (Syntax.check_terms link_ctxt) (base @ links);
     fun keep alternatives kept =
       (case find_first (fn link => reads (kept @ link)) alternatives of
         SOME link => kept @ link
@@ -700,7 +718,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     val member_link =
       continued |> Option.map (fn (layer, {name, ...}: Concept_Type.instance) =>
         let
-          val reading = Syntax.check_terms ctxt2 (base @ kept1);
+          val reading = Syntax.check_terms link_ctxt (base @ kept1);
           val xs = Ks @ take (length for_names) (drop (length args_D) reading);
           val node = the (Concept_Type.part_type thy layer p_D);
         in
@@ -743,7 +761,9 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
       the node that the path names, on the parameters of the member; the clause then says
       nothing.  Else the approved text.  The term is compared as it is written, before types:
       a parameter stands with or without views of major parents, and types that do not fit
-      are those of the member that is continued, which the type layer reports*)
+      are those of the member that is continued, which the type layer reports.  Zone D reads
+      none of the names compared: the constant stands under its family, a view of a major
+      parent under its concept, and the parameters are fixed*)
     val param_names = map (#1 o dest_Free) params;
     fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
       let
@@ -1490,7 +1510,7 @@ fun defined_cmd rewrites
 
     (* the constant (step 2): of the theory, under the name of the host or of the family *)
 
-    val ((instance, x), lthy') =
+    val ((instance, x), lthy1) =
       lthy |> Local_Theory.raw_theory_result (fn thy =>
         thy
         |> Concept_Type.define_instance context
@@ -1498,6 +1518,8 @@ fun defined_cmd rewrites
              params = params, where_ = wheres, premises = map formula table}
         |> (fn ({instance, term}, thy') =>
             ((instance, term), enter_member reading (Concept_Type.Own (#name instance)) thy')));
+    (*before the proof, zone D checks the name of the constant (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
+    val lthy' = Defined.invoke (Context.Proof lthy1) (#name instance) lthy1;
 
     (* the obligation (step 3) *)
 
