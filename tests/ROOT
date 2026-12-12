@@ -224,3 +224,23 @@ session Concept_Rule_Attributes_Test in "Rule_Attributes" = Concept +
   options [quick_and_dirty, parallel_proofs = 0]
   theories
     Xof_Test
+
+session Concept_Locale_Hiding_Test in "Locale_Hiding" = HOL +
+  description "
+    Hiding the existing locales (ai-artifacts/CONCEPT_DESIGN_A_DECLARATION.md, section 10):
+    Locale.hide_all, the option hide_class_locales, the names a target makes, merges, the search
+    tools, print_locales and locale_deps, and the commands that declare locales.  It needs no
+    concept, so its parent is HOL.  Each check is an assertion, which fails the build; no
+    NAME.out is written.
+  "
+  sessions
+    "HOL-Library"
+  theories
+    Locale_Hiding_Base
+    Hide_All_Test
+    Class_Option_Test
+    Merge_U
+    Merge_AB
+    Merge_Three
+    Sib_Merge
+    No_Locale_Test
