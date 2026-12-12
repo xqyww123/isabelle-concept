@@ -2103,7 +2103,8 @@ fun has_applicable_rule ctxt under_construction goal =
       Lazy.force concept_distance = 0;
     fun usable prop =
       let val matching = map_filter (match ctxt false prop) in
-        (matching (Intro.entries_for ctxt prop) @ filter at_distance_0 (matching safe_lemmas))
+        (matching (Intro.candidate_entries_for ctxt prop) @
+          filter at_distance_0 (matching safe_lemmas))
         |> exists (fn (_, {premises, ...}) => not (exists circular premises))
       end;
   in
@@ -2507,7 +2508,10 @@ fun steps {close, close_known, memo_empty, values, made, discharged, trace} ctxt
           val matching = match ctxt trace prop;
           fun steps_of entries = maps rule_steps (map_filter matching entries);
           val at_once = Option.map single o find_first closes_at_once;
-          val of_entries = steps_of (Intro.entries_for ctxt prop);
+          (*under trace the key is read in full, so that each rule that does not apply says
+            why (15.2)*)
+          val read = if trace then Intro.entries_for else Intro.candidate_entries_for;
+          val of_entries = steps_of (read ctxt prop);
         in
           (case at_once of_entries of
             SOME only => only

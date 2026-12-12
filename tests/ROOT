@@ -70,9 +70,10 @@ session Concept_Search_Test in "Search" = Concept +
     closing of conditions, searches inside searches, the bounds on goals and depth, values of
     the variables that a rule leaves, and the cache of whole searches
     (ai-artifacts/CONCEPT_FACT_SEARCH_NO_EXTENSION_PLAN.md, CONCEPT_FACT_CONDITION_PLAN.md,
-    WITH_CONCEPT_CACHE_PLAN.md 8.1).  A rule of a test world is stated with sorry.  The proofs
-    are checked in place, so that the checks in them run in order.  Some tests also write what
-    they check to a file NAME.out next to their theory.
+    WITH_CONCEPT_CACHE_PLAN.md 8.1), and the index within a key of the intro table
+    (concept_A_within_key_index_design_2026-12-12).  A rule of a test world is stated with sorry.
+    The proofs are checked in place, so that the checks in them run in order.  Some tests also
+    write what they check to a file NAME.out next to their theory.
   "
   options [quick_and_dirty, parallel_proofs = 0]
   theories
@@ -108,6 +109,8 @@ session Concept_Search_Test in "Search" = Concept +
     Fixed_Names_Test
     Names_Test
     Trace_Unproved_Test
+    Key_Index_Test
+    Key_Index_Search_Test
 
 session Concept_Declaration_Test in "Declaration" = Concept +
   description "
