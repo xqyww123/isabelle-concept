@@ -2077,12 +2077,13 @@ fun match ctxt trace prop =
   let val rule = Intro.match_rule ctxt {trace = trace} prop
   in fn entry => Option.map (pair entry) (rule entry) end;
 
-(*Whether a rule can be used on a goal: an entry at its key, or a rule about an arbitrary
+(*Whether a rule can be used on a goal: an entry at its key, or, at the concept distance 0 only
+  (where a search at the distance 0 can leave its conditions), a rule about an arbitrary
   structure that the user declared safe, that gives the goal as it is written, or its form, and
   none of whose concept premises at that match is a goal under construction, as their forms
-  tell; a premise is compared without its hypotheses, and one under parameters is not
-  compared.  No rule is tried and no premise is proved; making a form runs the selector Simpset,
-  which may start a search for a condition of an equation*)
+  tell; a premise is compared without its hypotheses, and one under parameters is not compared.
+  No rule is tried and no premise is proved; making a form runs the selector Simpset, which may
+  start a search for a condition of an equation*)
 fun has_applicable_rule ctxt under_construction goal =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2097,9 +2098,13 @@ fun has_applicable_rule ctxt under_construction goal =
     val safe_lemmas =
       Intro.arbitrary_structure_rules ctxt
       |> filter (fn {safety, ...} => safety = Intro.Safe_By_User);
+    fun at_distance_0 (_, {concept_distance, ...}: Intro.matched) =
+      Lazy.force concept_distance = 0;
     fun usable prop =
-      map_filter (match ctxt false prop) (Intro.entries_for ctxt prop @ safe_lemmas)
-      |> exists (fn (_, {premises, ...}) => not (exists circular premises));
+      let val matching = map_filter (match ctxt false prop) in
+        (matching (Intro.entries_for ctxt prop) @ filter at_distance_0 (matching safe_lemmas))
+        |> exists (fn (_, {premises, ...}) => not (exists circular premises))
+      end;
   in
     (*no form: no concept fact*)
     (case form_of goal of

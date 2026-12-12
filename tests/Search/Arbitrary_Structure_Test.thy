@@ -3,8 +3,8 @@
   concept fact D ?S on a variable for the structure, kept in the record: entries of the intro
   table under a key of their own.  At a goal, the search reads the record after the entries at
   the goal's key, so only where no step of an entry closes the goal at once; has_applicable_rule
-  counts the lemmas of the record registered as safe.  The concepts and the lemmas fdc, cfI, crI
-  and cgI are those of the measurement of concept B2
+  counts the lemmas of the record registered as safe, at the concept distance 0 only.  The
+  concepts and the lemmas fdc, cfI, crI and cgI are those of the measurement of concept B2
   (ai-artifacts/concept_B_prototype/port/b2cond/bench/lib/Lib_Base.thy); its checks b, c, e and f
   of the search side (port/b2cond/bench/ways/Ways_Check.thy) are here, with their expected values
   under the plan*)
@@ -344,25 +344,34 @@ text \<open>The first stage of concept_instance leaves an obligation on another 
   CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.3, 6.4, 6.13).  The axioms of cx1, cx2 and cx3
   are said of sw and sv, other structures than the instance; facts give the parts of sw X.
   Unsafe, cringI is no applicable rule: cring (sv kU) is taken apart (mutant: every lemma of the
-  record counted).  Registered again with !, it is one, and no other check is made: cring (sw k1)
-  is proved by cringI at the distance 0, which leaves its law; cring (sv k2), whose parts
-  nothing gives, stays as it is; ring (sw k3) stays as it is too, cringI being a level of
-  concept away (mutant: the record not read: all three taken apart).  Neither check withdrawn
-  from 3.2 (plan, section 4, item 2) is made on a lemma registered with !: cfI counts on
-  ring (sr k5) though its premise cring gives ring (mutant: the old step 3, such a lemma not
-  counted: taken apart; before cringI!, which would count there anyway, and deleted after it,
-  so that k3 shows cringI! alone); cgI counts on comm_group (gw k4) though no usable rule gives
-  group (gw k4) (6.4); cmI counts on comm_monoid (mw k6), where nothing gives idm (mutant: the old step 4, a lemma whose premise's concept cannot be
-  reached on the structure not counted: taken apart.  k4 cannot tell: there the item rule of
-  cx4 gives comm_group (gw k4), whose concept gives group, and the old step 4 counted what an
-  entry gives, whether or not it can be used).\<close>
+  record counted).  Registered again with !, it is one at the concept distance 0 only, where
+  the second stage can leave its conditions (CONCEPT_DESIGN_C_INSTANCE.md 8.4), and no other
+  check is made: cring (sw k1) is proved by cringI at the distance 0, which leaves its law;
+  cring (sv k2), whose parts nothing gives, stays as it is (mutant: the record not read: both
+  taken apart).  At a concept distance above 0, a lemma registered with ! does not count: cfI,
+  a rule of field, does not count on ring (sr k5), which is taken apart down to the monoids of
+  its two parts, which nothing gives (cfI is registered with ! before cringI and deleted after
+  k5, so that k5 shows cfI alone; mutant: the distance not read: ring (sr k5) stays as it is).
+  cringI does not count on ring (sw k3) either, yet ring (sw k3) stays as it is: the item rule
+  of cx1, cx1 ?S ==> cring (sw ?S), is an entry at the key sw, and an entry at the key counts
+  at any distance (the item rule of cx3 does not count, its premise cx3 k3 being under
+  construction); so k3 cannot tell whether a lemma registered with ! is read at the distance.
+  Neither check withdrawn from 3.2 (plan, section 4, item 2) is made on a lemma registered
+  with !: fcI counts on cring (sv k7) though its premise field gives cring, and cring (sv k7)
+  stays as it is (the old step 3 would not count fcI there, and nothing else counts; fcI is
+  registered with ! before cringI and deleted after k7); cgI counts on comm_group (gw k4)
+  though no usable rule gives group (gw k4) (6.4); cmI counts on comm_monoid (mw k6), where
+  nothing gives idm (mutant: the old step 4, a lemma whose premise's concept cannot be reached
+  on the structure not counted: taken apart.  k4 cannot tell: there the item rule of cx4 gives
+  comm_group (gw k4), whose concept gives group, and the old step 4 counted what an entry
+  gives, whether or not it can be used).\<close>
 
 axiomatization sw :: "'a ring \<Rightarrow> 'a ring" and sv :: "'a ring \<Rightarrow> 'a ring" and V0 :: "'a ring"
     and sr :: "'a ring \<Rightarrow> 'a ring" and gw :: "'a ring \<Rightarrow> 'a group"
     and mw :: "'a ring \<Rightarrow> 'a monoid" and iq :: "'a monoid \<Rightarrow> bool"
   where cringI: "comm_group (ring.add R) \<Longrightarrow> comm_monoid (ring.monoid R) \<Longrightarrow> ldist R \<Longrightarrow> cring R"
     and sw_add: "comm_group (ring.add (sw X))" and sw_mon: "comm_monoid (ring.monoid (sw X))"
-    and v0: "ring V0"
+    and v0: "ring V0" and fcI: "field R \<Longrightarrow> q R \<Longrightarrow> cring R"
 
 declare sw_add [concept_intro] and sw_mon [concept_intro] and v0 [concept_intro]
 declare cringI [concept_intro]
@@ -386,10 +395,20 @@ concept_instance kU: cx2 = "V0 :: 'a ring"
 declare cfI [concept_intro!]
 
 concept_instance k5: cx5 = "V0 :: 'a ring"
-  apply (tactic \<open>AS.left ["ring (sr k5)"] \<^context>\<close>)
+  apply (tactic \<open>AS.left
+    ["Arbitrary_Structure_Test.monoid (ring.monoid (sr k5))",
+     "Arbitrary_Structure_Test.monoid (group.monoid (ring.add (sr k5)))"] \<^context>\<close>)
   sorry
 
 declare cfI [concept_intro del]
+
+declare fcI [concept_intro!]
+
+concept_instance k7: cx2 = "V0 :: 'a ring"
+  apply (tactic \<open>AS.left ["cring (sv k7)"] \<^context>\<close>)
+  sorry
+
+declare fcI [concept_intro del]
 
 declare cringI [concept_intro!]
 
