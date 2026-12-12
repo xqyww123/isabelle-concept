@@ -2129,7 +2129,7 @@ fun concept_premise_in_front thy th =
                   |> Drule.rearrange_prems [i]
                   |> Rule_Cases.save th
                   |> (n > 0 andalso i >= n) ? Concept_Package.shift_consumes 1
-                  |> Thm.has_name_hint th ? Thm.put_name_hint (Thm.get_name_hint th);
+                  |> Concept_Package.save_hint th;
             in SOME (C, moved) end
         | _ => NONE)
     | _ => NONE)
