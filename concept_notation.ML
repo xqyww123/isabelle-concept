@@ -3187,9 +3187,8 @@ fun drop_vacated (Const ("_type_constraint_", _) $ t0) ((c as Const ("_type_cons
   first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
   It is registered through Syntax_Phases.marks_term_check, which runs it once per check.*)
 fun check written ctxt =
-  let
-    val ts0 = Concept_View_Step.copy_written_types ctxt (expand_composite_names ctxt written);
-    val (ts1, ctxt') =
+  expand_composite_names ctxt written
+  |> Concept_View_Step.around ctxt (fn ts0 =>
       if exists (fn t => has_trigger t orelse has_mark t) ts0 then
         let
           val next = Unsynchronized.ref (next_index ts0);
@@ -3213,10 +3212,8 @@ fun check written ctxt =
           val ctxt' = ctxt
             |> Placeholders.put (! table)
             |> Statement_Sources.put (SOME statement);
-        in (ts1, ctxt') end
-      else (ts0, ctxt);
-    val ts2 = Concept_View_Step.insert_views ctxt ts1;
-  in (ts2, ctxt') end;
+        in SOME (ts1, ctxt') end
+      else NONE);
 
 
 

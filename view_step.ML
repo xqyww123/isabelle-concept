@@ -17,6 +17,8 @@ sig
   val owner: Proof.context -> typ -> string option
   val copy_written_types: Proof.context -> term list -> term list
   val insert_views: Proof.context -> term list -> term list
+  val around: Proof.context -> (term list -> (term list * Proof.context) option) -> term list ->
+    term list * Proof.context
   val hide: Proof.context -> term -> term
 end;
 
@@ -666,6 +668,18 @@ fun copy_written_types ctxt ts = if runs ctxt ts then copy_binder_types ctxt ts 
 (*A4: the views inserted, after zone D's reading, by the concepts of the variables in the batch
   as zone D left it*)
 fun insert_views ctxt ts = if runs ctxt ts then insertion_pass (run_context ctxt) ts else ts;
+
+(*The step around zone D's reading of the batch (SPEC_v4 3.4): A0, the reading, A4.  Where the
+  reading leaves the batch as it is (NONE), whether the step runs is asked once.*)
+fun around ctxt read ts =
+  let
+    val step = runs ctxt ts;
+    val ts0 = if step then copy_binder_types ctxt ts else ts;
+  in
+    (case read ts0 of
+      NONE => (if step then insertion_pass (run_context ctxt) ts0 else ts0, ctxt)
+    | SOME (ts1, ctxt') => (insert_views ctxt ts1, ctxt'))
+  end;
 
 
 
