@@ -133,8 +133,6 @@ sig
   val add_instance_equations:
     {declaration: declaration, conditioned: bool, rewrites: thm list} -> Context.generic ->
       Context.generic
-  structure Intro_Rule_Changed: HOOKS
-    where type arg = Position.T * {rule: thm, safe: bool, delete: bool} and type state = theory
   val rule_prop: thm -> term
   val has_work: theory -> term -> bool  (*for tests*)
   val premises_given: theory -> thm -> bool  (*for tests*)
@@ -1283,10 +1281,9 @@ fun table_entries tab =
   completions of these put, and so on.  They leave the table with their sources.  It gives the
   rows that sources which stay put at the candidates: the declaration of another rule, what was
   given, the completion of an entry that is no candidate.  These are to be registered again
-  (delete_rule), or written again (delete_arbitrary_structure_rule).  by_user: whether a user
-  declared the rule.  None where no entry has the rule among its sources.  A merge with a theory
-  that still has the rule brings it back.  A candidate that no source which stays puts leaves
-  the names of the work*)
+  (delete_rule), or written again (delete_arbitrary_structure_rule).  None where no entry has
+  the rule among its sources.  A merge with a theory that still has the rule brings it back.  A
+  candidate that no source which stays puts leaves the names of the work*)
 fun unregister_theory rule thy =
   let
     val {entries, by_constant, declared, by_head, pending, joined, work} = Static.get thy;
@@ -1298,7 +1295,6 @@ fun unregister_theory rule thy =
         (case AList.lookup eq_source (source_rows e) (Rule rule) of
           SOME s => cons ((key, prop), s)
         | NONE => I)) (Key_Entries.table under_key)) entries [];
-    val by_user = exists (#user o #2) own;
   in
     if null own then NONE
     else
@@ -1334,7 +1330,7 @@ fun unregister_theory rule thy =
             SOME (s, _) => unindex_entry thy place s
           | NONE => I);
       in
-        SOME ({put_back = put_back, by_user = by_user},
+        SOME (put_back,
           Static.put
            {entries = Termtab.fold delete candidates entries,
             by_constant = Termtab.fold unindex candidates by_constant, declared = declared,
@@ -1730,7 +1726,7 @@ fun delete_arbitrary_structure_rule prop thy =
   in
     if Termtab.exists declares (entries_of (theory_part thy) arbitrary_structure_key) then
       (*an entry has the rule among its sources, so unregister_theory finds it*)
-      let val ({put_back, ...}, thy') = the (unregister_theory prop thy)
+      let val (put_back, thy') = the (unregister_theory prop thy)
       in (true, write_theory (K (put_back, [])) thy') end
     else (false, thy)
   end;
@@ -5877,18 +5873,6 @@ structure Taken_Out = Proof_Data
   fun init _ = [];
 );
 
-(*What a user's concept_intro rule changes in a theory, for the imports of concepts (2.2 of the
-  entry plan): each function gets where the attribute stands, the rule, whether it is written
-  with "!", and whether it is deleted.  It runs after the declaration of the rule in a theory,
-  and after its deletion where a user had declared it; not in a proof, nor for the entries of
-  the system and of instances.  Where the package stores a fact of a target,
-  Concept_Package.storing_target_facts holds*)
-structure Intro_Rule_Changed =
-  Hooks(type arg = Position.T * {rule: thm, safe: bool, delete: bool} type state = theory);
-
-fun intro_rule_changed pos change thy =
-  Intro_Rule_Changed.invoke (Context.Theory thy) (pos, change) thy;
-
 (*pos: where the attribute stands.  In a proof, and on an assumption of a statement, the
   attribute runs before the function on the indexed facts: it takes the table of the concept
   cache out (take_table_out), takes the rule in itself, and then puts the entries of the rule
@@ -5912,16 +5896,13 @@ fun register_rule {safe} pos th context =
       (case check_rule (Context.proof_of context) th of
         Arbitrary_Structure_Rule rule =>
           on_theory_as arbitrary {deleted = false} pos
-            (register_arbitrary_structure_rule "concept_intro" safety pos th rule #>
-              intro_rule_changed pos {rule = th, safe = safe, delete = false})
-            context
+            (register_arbitrary_structure_rule "concept_intro" safety pos th rule) context
       | Table_Rule fact =>
           let val marks = {user = true, safety = safety, pos = pos} in
             (case context of
               Context.Theory thy =>
                 Context.Theory
-                  (thy |> register_theory (rule_entries marks {rule = th, theorem = th})
-                    |> intro_rule_changed pos {rule = th, safe = safe, delete = false})
+                  (register_theory (rule_entries marks {rule = th, theorem = th}) thy)
             | Context.Proof ctxt =>
                 let
                   val ctxt' =
@@ -5952,10 +5933,7 @@ fun delete_rule pos th =
       val prop = rule_prop th;
       val (in_table, thy') =
         (case unregister_theory prop thy of
-          SOME ({put_back, by_user}, thy') =>
-            (true,
-             thy' |> register_theory (K (put_back, []))
-             |> by_user ? intro_rule_changed pos {rule = th, safe = false, delete = true})
+          SOME (put_back, thy') => (true, register_theory (K (put_back, [])) thy')
         | NONE => (false, thy));
     in thy' |> note_deletion "concept_intro" pos (prop, th) {found = in_table} end);
 

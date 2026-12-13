@@ -995,8 +995,7 @@ section \<open>The other handlers\<close>
 
 text \<open>iff, elim (with and without a count of what it consumes), dest, rule del and cong.
   A plain cong rule is not imported; a marked one keeps its name.  Not tested: that concept_intro
-  does nothing on the levels of an open block, which cannot be observed, and the mark
-  Safe_By_User of a copy of a rule with !.\<close>
+  does nothing on the levels of an open block, which cannot be observed.\<close>
 
 consts tagc :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
 
@@ -1057,9 +1056,11 @@ val _ = Test.check "bi: rule del deletes the copy"
 
 section \<open>concept_intro, concept_import_simp, and what a site holds under one key\<close>
 
-text \<open>a rule of concept_import_simp rewrites the copies made after it; a copy of a
-  concept_intro rule goes into the intro table in both forms, and a deletion reaches both,
-  also when a later row of the same rule has come between\<close>
+text \<open>a rule of concept_import_simp rewrites the copies made after it.  At a global instance the
+  import makes no copy of a concept_intro rule: the completion of the intro table with the values
+  of the instance gives the goal written with them, not as concept_import_simp writes it (4.3 and
+  15.4 of CONCEPT_DESIGN_E_IMPORT.md).  Where the import makes a copy, in a proof, it goes into
+  the intro table in both forms\<close>
 
 consts wrapc :: "'a set \<Rightarrow> 'a b0"
 
@@ -1082,22 +1083,26 @@ lemma (in pointed) to_b0' [concept_intro!]: "b0 (wrapc (insert (pointed.point \<
   sorry
 
 ML \<open>
-val _ = Test.check "pn7: the copy as concept_import_simp rewrites it" (Test.holds \<^context> "pn7" "b0 (wrapc {..7})");
-val _ = Test.check "pn7: concept_fact proves both forms"
-  (Test.provable \<^context> "b0 (wrapc {0::nat..7})" andalso Test.provable \<^context> "b0 (wrapc {..7::nat})");
-val _ = Test.check "pn7: the copy of the rule with !"
-  (Test.provable \<^context> "b0 (wrapc (insert 3 {..7::nat}))");
+val _ = Test.check "pn7: no copy of a concept_intro rule" (not (Test.has \<^context> "pn7" "wrapc"));
+val _ = Test.check "pn7: concept_fact proves the goals written with the values of pn7"
+  (Test.provable \<^context> "b0 (wrapc {0::nat..7})" andalso
+    Test.provable \<^context> "b0 (wrapc (insert 3 {0::nat..7}))");
+val _ = Test.check "pn7: not as concept_import_simp writes them"
+  (not (Test.provable \<^context> "b0 (wrapc {..7::nat})"));
 
-(*the safety of the entry of a copy in the intro table of the theory: the mark of the rule*)
-fun safety_of ctxt text =
-  let val goal = Syntax.read_prop ctxt text in
-    Concept_Reasoner.entries_for ctxt goal
-    |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal) |> map #safety
-  end;
-val _ = Test.check "pn7: the entry of the copy of a rule without ! is Unsafe"
-  (safety_of \<^context> "b0 (wrapc {..7::nat})" = [Concept_Reasoner.Unsafe]);
-val _ = Test.check "pn7: the entry of the copy of a rule with ! is Safe_By_User"
-  (safety_of \<^context> "b0 (wrapc (insert 3 {..7::nat}))" = [Concept_Reasoner.Safe_By_User]);
+(*the entries of the intro table with this conclusion: there are some, and each has this
+  safety, the mark of the rule*)
+fun all_marked ctxt text safety =
+  let
+    val goal = Syntax.read_prop ctxt text;
+    val safeties =
+      Concept_Reasoner.entries_for ctxt goal
+      |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal) |> map #safety;
+  in not (null safeties) andalso forall (fn s => s = safety) safeties end;
+val _ = Test.check "pn7: the entries of the goal of a rule without ! are Unsafe"
+  (all_marked \<^context> "b0 (wrapc {0::nat..7})" Concept_Reasoner.Unsafe);
+val _ = Test.check "pn7: the entries of the goal of a rule with ! are Safe_By_User"
+  (all_marked \<^context> "b0 (wrapc (insert 3 {0::nat..7}))" Concept_Reasoner.Safe_By_User);
 \<close>
 
 declare (in pointed) to_b0 [concept_export]
@@ -1105,22 +1110,22 @@ declare (in pointed) to_b0 [concept_intro del]
 
 ML \<open>
 val _ = Test.check "pn7: the later row has a name" (Test.fact \<^context> "pn7.to_b0" "b0 (wrapc {..7})");
-val _ = Test.check "pn7: the deletion reaches both forms"
+val _ = Test.check "pn7: after the deletion concept_fact proves neither"
   (not (Test.provable \<^context> "b0 (wrapc {0::nat..7})") andalso
     not (Test.provable \<^context> "b0 (wrapc {..7::nat})"));
 \<close>
 
-text \<open>a site opened now: one call gathers the copies of to_b0 and to_b0', puts them into the
-  intro table before the deletion of to_b0, and then deletes that\<close>
+text \<open>an instance declared after the deletion: the completion gives to_b0' there, not to_b0\<close>
 
 concept_instance pn9: pointed
   where carrier = "{0::nat..9}"  point = "3"
   by auto
 
 ML \<open>
-val _ = Test.check "pn9: the gathered copy that is not deleted is there"
-  (Test.has_copy \<^context> "b0 (wrapc (insert 3 {0::nat..9}))");
-val _ = Test.check "pn9: the deletion after the gathered additions holds"
+val _ = Test.check "pn9: no copy; concept_fact proves the goal of to_b0'"
+  (not (Test.has_copy \<^context> "b0 (wrapc (insert 3 {0::nat..9}))") andalso
+    Test.provable \<^context> "b0 (wrapc (insert 3 {0::nat..9}))");
+val _ = Test.check "pn9: not that of to_b0, which is deleted"
   (not (Test.provable \<^context> "b0 (wrapc {0::nat..9})"));
 \<close>
 
@@ -1147,6 +1152,20 @@ proof -
     val _ = Test.check
       "use_concept: the copy of to_b0, which the concept has deleted, stays to the end of the block"
       (Test.has_copy \<^context> "b0 (wrapc {0::nat..5})");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>use_concept at pp 7, which concept_import_simp rewrites: the copy of to_b0' in both
+  forms\<close>
+
+lemma True
+proof -
+  use_concept "pointed (pp 7)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept at pp 7: the copy as concept_import_simp rewrites it, and plain"
+      (Test.has_copy \<^context> "b0 (wrapc (insert 7 {..7::nat}))" andalso
+        Test.has_copy \<^context> "b0 (wrapc (insert 7 {0::nat..7}))");
   \<close>
   show ?thesis ..
 qed
@@ -2308,7 +2327,7 @@ val _ =
          declare = Concept_Import.apply_attribute, gathered = false, plain = false,
          part = fn _ => fn th => [Thm.concl_of th],
          known_by = fn _ => fn th => [Thm.full_prop_of th],
-         at_own = Concept_Import.Itself}))
+         at_own = Concept_Import.Itself, deletion_where_added = false}))
 \<close>
 
 ML \<open>
@@ -2534,6 +2553,40 @@ val _ = Test.check "gr.v: the copy of a concept_intro rule marked concept_export
       String.isSubstring "gt (gwe (gm.carrier (gr.gm ?" (Test.shown \<^context> copy) andalso
       exists (fn src => Long_Name.base_name (#1 (Token.name_of_src src)) = "concept_intro") sources)
     (Concept_Import.copies_at \<^theory> (the (Test.site \<^context> "gr.v"))));
+\<close>
+
+text \<open>at gr.v the site has declared concept_intro on these copies: the copy of a rule with ! is
+  Safe_By_User, and the deletion of the rule reaches its copy.  The entry of the copy has the
+  copy's own proposition as its source, which the intro table does not take back with gie\<close>
+
+consts gwe' :: "'a set \<Rightarrow> 'a gt"
+
+lemma (in gc) gie' [concept_export, concept_intro!]: "gt (gwe' (gm.carrier \<S>))"
+  sorry
+
+ML \<open>
+(*the copy at the site with this text in it*)
+fun copy_at ctxt name part =
+  Concept_Import.copies_at (Proof_Context.theory_of ctxt) (the (Test.site ctxt name))
+  |> find_first (fn {copy, ...} => String.isSubstring part (Test.shown ctxt copy)) |> the |> #copy;
+(*the safety of the entries of the intro table that state the proposition of th*)
+fun entry_safeties ctxt th =
+  Concept_Reasoner.entries_for ctxt (Thm.concl_of th)
+  |> filter (fn {rule, ...} =>
+      Concept_Reasoner.rule_prop rule aconv Concept_Reasoner.rule_prop th)
+  |> map #safety;
+val _ = Test.check "gr.v: the entries of the copy of a rule with ! are Safe_By_User"
+  (let val ss = entry_safeties \<^context> (copy_at \<^context> "gr.v" "gt (gwe' (gm.carrier (gr.gm ?")
+   in not (null ss) andalso forall (fn s => s = Concept_Reasoner.Safe_By_User) ss end);
+val _ = Test.check "gr.v: before the deletion of gie, concept_fact proves its goal"
+  (Test.provable \<^context> "gr R \<Longrightarrow> gt (gwe (gm.carrier (gr.gm R)))");
+\<close>
+
+declare (in gc) gie [concept_intro del]
+
+ML \<open>
+val _ = Test.check "gr.v: the deletion of gie reaches the copy, which the site declared concept_intro on"
+  (not (Test.provable \<^context> "gr R \<Longrightarrow> gt (gwe (gm.carrier (gr.gm R)))"));
 \<close>
 
 text \<open>the major parent of the host of the view gr2 is a gc by a rule of the theory, which a

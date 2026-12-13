@@ -1,5 +1,6 @@
-(*test of the concept_intro rules written in a theory that are rows (5.3 of
-  CONCEPT_E_IMPORT_PLAN.md, concept E, 2026-12-07)*)
+(*test of the concept_intro rules written in a theory, which are rows by the hook of the theory
+  target (3.7 of CONCEPT_DESIGN_E_IMPORT.md, concept E).  At a global instance the import makes
+  no copy of them: the completion of the intro table gives what a copy would (4.3)*)
 theory Intro_Rows_Test
   imports Concept.Concept
 begin
@@ -49,9 +50,9 @@ fun provable ctxt text =
           context 1)) ()
   end;
 
-(*the table has the proposition as an entry without premises.  It relies on this: a copy at an
-  instance without conditions, as zh6, has no premise, and what the completion stores with the
-  values of the leaves of the instance has the premise of the rule on it*)
+(*the table has the proposition as an entry without premises.  It relies on this: a copy has no
+  premise, and what the completion stores with the values of the leaves of an instance has the
+  premise of the rule on it*)
 fun has_copy ctxt text =
   let val prop = Syntax.read_prop ctxt text in
     Concept_Reasoner.entries_without_premises ctxt
@@ -68,8 +69,7 @@ fun simp_rules ctxt part =
     val _ = out ("  simp rules with " ^ part ^ ": " ^ commas found);
   in found end;
 
-(*there are entries of the intro table with this conclusion, and every one has this safety: the
-  copy at an instance, and an entry that the completion gives from the instance's equations*)
+(*there are entries of the intro table with this conclusion, and every one has this safety*)
 fun all_marked ctxt text safety =
   let
     val goal = Syntax.read_prop ctxt text;
@@ -100,7 +100,7 @@ ML_val \<open>
   val _ = ITest.rows \<^context> "r5";
 \<close>
 
-text \<open>the shape: a part of the variable, the view of the major parent, inside the term\<close>
+text \<open>a rule whose concept premise has its variable in the conclusion\<close>
 
 lemma units_r5 [concept_intro]: "r5 R \<Longrightarrow> m5 (units5 (r5.m5 R))"
   sorry
@@ -108,13 +108,14 @@ lemma units_r5 [concept_intro]: "r5 R \<Longrightarrow> m5 (units5 (r5.m5 R))"
 ML_val \<open>
   val rs = ITest.rows \<^context> "r5";
   val _ = ITest.check "a rule of the shape in the theory is a row of r5" (length rs = 1);
-  val _ = ITest.check "zr5 has the copy: concept_fact proves the goal on the source"
-    (ITest.provable \<^context> "m5 (units5 zm5)");
+  val _ = ITest.check "zr5: no copy; concept_fact proves the goal by the completion"
+    (not (ITest.has_copy \<^context> "m5 (units5 zm5)") andalso
+      ITest.provable \<^context> "m5 (units5 zm5)");
   val _ = ITest.check "the entries of the goal are Unsafe, as the rule is"
     (ITest.all_marked \<^context> "m5 (units5 zm5)" Concept_Reasoner.Unsafe);
 \<close>
 
-text \<open>with "!": the copy is Safe_By_User\<close>
+text \<open>with "!": what the completion gives is Safe_By_User\<close>
 
 lemma units_r5' [concept_intro!]: "r5 R \<Longrightarrow> m5 (units5' (r5.m5 R))"
   sorry
@@ -123,10 +124,15 @@ ML_val \<open>
   val _ = ITest.check "with !: a row, and the entries of the goal are Safe_By_User, as the rule is"
     (length (ITest.rows \<^context> "r5") = 2 andalso
       ITest.all_marked \<^context> "m5 (units5' zm5)" Concept_Reasoner.Safe_By_User);
+  val _ = ITest.check "with !: the row of the rule has the source concept_intro !"
+    (exists (fn {rule, sources, ...} =>
+        String.isSubstring "units5'" (ITest.shown \<^context> rule) andalso
+          exists (exists (fn tok => Token.content_of tok = "!") o Token.args_of_src) sources)
+      (ITest.rows \<^context> "r5"));
 \<close>
 
-text \<open>not of the shape: the part is the whole structure term; the variable only under a
-  constant that is not a field or a view\<close>
+text \<open>the variable as the whole structure term, or under a constant that is not a field or a
+  view: rows too (3.7 asks only that the conclusion has the variable)\<close>
 
 consts mk5 :: "'a r5 \<Rightarrow> 'a m5"
 
@@ -136,64 +142,66 @@ lemma made_r5 [concept_intro]: "r5 R \<Longrightarrow> m5 (units5 (mk5 R))"
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "the part as the whole term, the variable under another constant: no row"
-    (length (ITest.rows \<^context> "r5") = 2);
+  val _ = ITest.check "the part as the whole term, the variable under another constant: rows"
+    (length (ITest.rows \<^context> "r5") = 4);
 \<close>
 
-text \<open>an instance declared after the rule gets the copy\<close>
+text \<open>an instance declared after the rule: no copy, the completion\<close>
 
 concept_instance zm6: m5 where carrier = "UNIV :: nat set"  one = "1" by -
 concept_instance zr6: r5 where m5 = zm6  zero = "0" by -
 
 ML_val \<open>
-  val _ = ITest.check "a later instance gets the copy"
-    (ITest.provable \<^context> "m5 (units5 zm6)");
+  val _ = ITest.check "a later instance: no copy; concept_fact proves the goal by the completion"
+    (not (ITest.has_copy \<^context> "m5 (units5 zm6)") andalso
+      ITest.provable \<^context> "m5 (units5 zm6)");
 \<close>
 
-text \<open>a rule of the block is a row by the note alone, not again by the hook\<close>
+text \<open>a rule of the block is a row by the note alone, not again by the hook of the theory
+  target\<close>
 
 lemma (in r5) units_in [concept_intro]: "m5 (units5' (units5 (r5.m5 \<S>)))"
   sorry
 
 ML_val \<open>
   val _ = ITest.check "a rule of the block: one row, not two"
-    (length (ITest.rows \<^context> "r5") = 3);
+    (length (ITest.rows \<^context> "r5") = 5);
 \<close>
 
-text \<open>a deletion in the theory is a row, and deletes the copies\<close>
+text \<open>a deletion in the theory is a row, and takes back the completions\<close>
 
 declare units_r5 [concept_intro del]
 
 ML_val \<open>
   val rs = ITest.rows \<^context> "r5";
-  val _ = ITest.check "the deletion is a row" (length rs = 4);
-  val _ = ITest.check "the copies are deleted"
+  val _ = ITest.check "the deletion is a row" (length rs = 6);
+  val _ = ITest.check "the completions are taken back"
     (not (ITest.provable \<^context> "m5 (units5 zm5)") andalso
       not (ITest.provable \<^context> "m5 (units5 zm6)"));
   val _ = ITest.check "the other rule stays"
     (ITest.provable \<^context> "m5 (units5' zm5)");
 \<close>
 
-text \<open>an instance declared after the deletion does not get the copy\<close>
+text \<open>an instance declared after the deletion\<close>
 
 concept_instance zm7: m5 where carrier = "UNIV :: bool set"  one = "True" by -
 concept_instance zr7: r5 where m5 = zm7  zero = "False" by -
 
 ML_val \<open>
-  val _ = ITest.check "after the deletion a new instance has no copy of the rule"
+  val _ = ITest.check
+    "after the deletion, at a new instance concept_fact proves the goal of units_r5' and not that of units_r5"
     (not (ITest.provable \<^context> "m5 (units5 zm7)") andalso
       ITest.provable \<^context> "m5 (units5' zm7)");
 \<close>
 
-text \<open>a deletion by a theorem that states the rule with other names of variables reaches the copies
-  (the reasoner knows a rule by its canonical proposition); a theory-level deletion of a rule of
-  the block (2026-12-07, review BC8)\<close>
+text \<open>a deletion by a theorem that states the rule with other names of variables (the reasoner
+  knows a rule by its canonical proposition); a theory-level deletion of a rule of the block\<close>
 
 lemma units_r5'_again: "r5 Q \<Longrightarrow> m5 (units5' (r5.m5 Q))"
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "before: the copies of units_r5' and of units_in are there"
+  val _ = ITest.check "before: concept_fact proves the goals of units_r5' and of units_in"
     (ITest.provable \<^context> "m5 (units5' zm5)" andalso
       ITest.provable \<^context> "m5 (units5' (units5 zm5))");
 \<close>
@@ -202,9 +210,9 @@ declare units_r5'_again [concept_intro del]
 declare r5.units_in [concept_intro del]
 
 ML_val \<open>
-  val _ = ITest.check "a deletion with other names of variables deletes the copies"
+  val _ = ITest.check "a deletion with other names of variables takes back the completion"
     (not (ITest.provable \<^context> "m5 (units5' zm5)"));
-  val _ = ITest.check "a theory-level deletion of a rule of the block deletes its copies"
+  val _ = ITest.check "a theory-level deletion of a rule of the block takes back its completion"
     (not (ITest.provable \<^context> "m5 (units5' (units5 zm5))"));
 \<close>
 
@@ -220,7 +228,7 @@ lemma (in r5) units_rb_again: "m5 (unitsb (r5.m5 \<S>))"
   sorry
 
 ML \<open>
-  val _ = ITest.check "units_rb: the copy at zr5 is there"
+  val _ = ITest.check "units_rb: concept_fact proves its goal at zr5"
     (ITest.provable \<^context> "m5 (unitsb zm5)");
   val r5_rows = length (ITest.rows \<^context> "r5");
 \<close>
@@ -228,7 +236,7 @@ ML \<open>
 declare (in r5) units_rb_again [concept_intro del]
 
 ML_val \<open>
-  val _ = ITest.check "units_rb_again [concept_intro del] in the block: the copy at zr5 is gone"
+  val _ = ITest.check "units_rb_again [concept_intro del] in the block: its goal at zr5 is gone"
     (not (ITest.provable \<^context> "m5 (unitsb zm5)"));
   val _ = ITest.check "units_rb_again [concept_intro del] in the block: a row of units_rb with the deletion, then its own"
     (case drop r5_rows (ITest.rows \<^context> "r5") of
@@ -239,12 +247,9 @@ ML_val \<open>
     | _ => false);
 \<close>
 
-text \<open>the case of the hook inside a completion (reviews of 2026-12-07, BC2, AD1, AD3): a user's
-  rule has the proposition of a copy that a view declares and holds.  When the rule upstream is
-  deleted, the view deletes its copy, the reasoner calls the hook for the user's rule, and the
-  hook completes the theory again while the outer completion declares.  The deletion inside a
-  block: what the view makes of it for its host reaches the instance zh6 of the host, at the
-  level too\<close>
+text \<open>a user's rule has the proposition of a row that a view makes for its host.  The deletion
+  of the rule upstream, inside a block, takes back the row of the view and its simp copy at the
+  instance zh6 of the host, at the level too, and leaves the user's rule\<close>
 
 consts u6 :: "'a set \<Rightarrow> 'a m5"
 
@@ -279,18 +284,20 @@ end
 ML_val \<open>
   val rs = ITest.rows \<^context> "h6";
   val user6 = Thm.prop_of @{thm user6};
-  val _ = ITest.check "the hook gives a deletion of the user's rule itself"
-    (exists (fn {id = Concept_Import.Own _, rule, sources, ...} =>
+  val _ = ITest.check "the user's rule stays: its row has no deletion"
+    (not (exists (fn {id = Concept_Import.Own _, rule, sources, ...} =>
         Thm.prop_of rule aconv user6 andalso exists Concept_Import.is_deletion sources
-      | _ => false) rs);
-  val _ = ITest.check "the table of h6: two rows more, each once"
-    (length rs = h6_rows + 2 andalso
+      | _ => false) rs));
+  val _ = ITest.check "the table of h6: one row more, the deletion of the view, each once"
+    (length rs = h6_rows + 1 andalso
       not (has_duplicates (op =) (map (fn {id, ...}: Concept_Import.row => id) rs)));
   val _ = ITest.check "after the block: zh6 has no simp copy of up6"
     (null (ITest.simp_rules \<^context> "m5 (u6 {1})"));
+  val _ = ITest.check "after the block: concept_fact proves the goal of user6 at zh6"
+    (ITest.provable \<^context> "m5 (u6 {1::nat})");
 \<close>
 
-text \<open>the deletion by the hook is one of the user's rule, not of a row that a view has made of
+text \<open>the deletion of a user's rule is a row of that rule, not of a row that a view has made of
   the same proposition: here that row is the later one in the table of h6\<close>
 
 consts u7 :: "'a set \<Rightarrow> 'a m5"
@@ -302,18 +309,66 @@ lemma (in m5) up7 [concept_intro]: "m5 (u7 (m5.carrier \<S>))"
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "before: zh6 has the copy of user7"
-    (ITest.has_copy \<^context> "m5 (u7 {1::nat})");
+  val _ = ITest.check "before: no copy of user7 at zh6; concept_fact proves its goal"
+    (not (ITest.has_copy \<^context> "m5 (u7 {1::nat})") andalso
+      ITest.provable \<^context> "m5 (u7 {1::nat})");
 \<close>
 
 declare user7 [concept_intro del]
 
 ML_val \<open>
-  val _ = ITest.check "the user's deletion of user7 reaches its copy at zh6"
-    (not (ITest.has_copy \<^context> "m5 (u7 {1::nat})"));
+  val rs = ITest.rows \<^context> "h6";
+  val _ = ITest.check "the deletion of user7 is a row of the user's rule"
+    (case List.last rs of
+      {id = Concept_Import.Own _, rule, sources = [src], ...} =>
+        Thm.prop_of rule aconv Thm.prop_of @{thm user7} andalso Concept_Import.is_deletion src
+    | _ => false);
+  val _ = ITest.check "and not of the row that the view has made of up7"
+    (not (exists (fn {id = Concept_Import.Made _, rule, sources, ...} =>
+        String.isSubstring "u7" (ITest.shown \<^context> rule) andalso
+          exists Concept_Import.is_deletion sources
+      | _ => false) rs));
   val _ = ITest.check
     "after the deletion, the completion of up7 with the leaf values of zh6 still proves the goal"
     (ITest.provable \<^context> "m5 (u7 {1::nat})");
+\<close>
+
+text \<open>an upstream deletion of a concept_intro rule takes back what it gave, not a user's own rule
+  with the proposition that it takes at an instance or a view: alike whether a site holds a copy
+  of the rule for another declaration (pa8, simp) or not (pb8)\<close>
+
+concept 'a pm8 = carrier :: "'a set" + one :: 'a
+concept 'a ph8 = carrier :: "'a set" + v: "'a pm8" where carrier = carrier
+concept_instance zpm8: pm8 where carrier = "{2::nat}"  one = "2" by -
+concept_instance zph8: ph8 where carrier = "{1::nat}"  v.one = "0" by -
+
+consts pu8 :: "'a set \<Rightarrow> 'a pm8"
+consts pw8 :: "'a set \<Rightarrow> 'a pm8"
+
+lemma (in pm8) pa8 [concept_intro, simp]: "pm8 (pu8 (pm8.carrier \<S>))"
+  sorry
+lemma (in pm8) pb8 [concept_intro]: "pm8 (pw8 (pm8.carrier \<S>))"
+  sorry
+lemma user_a8 [concept_intro]: "pm8 (pu8 {2::nat})"
+  sorry
+lemma user_v8 [concept_intro]: "ph8 S \<Longrightarrow> pm8 (pu8 (ph8.carrier S))"
+  sorry
+lemma user_b8 [concept_intro]: "pm8 (pw8 {2::nat})"
+  sorry
+
+declare (in pm8) pa8 [concept_intro del]
+declare (in pm8) pb8 [concept_intro del]
+
+ML_val \<open>
+  val _ = ITest.check "the deletion of pa8, which zpm8 holds for simp, leaves the user's rule there"
+    (ITest.provable \<^context> "pm8 (pu8 {2::nat})");
+  val _ = ITest.check "and the user's rule of the view's proposition, also at zph8"
+    (ITest.provable \<^context> "ph8 S \<Longrightarrow> pm8 (pu8 (ph8.carrier S))" andalso
+      ITest.provable \<^context> "pm8 (pu8 {1::nat})");
+  val _ = ITest.check "the deletion of pb8, which no site holds, leaves the user's rule"
+    (ITest.provable \<^context> "pm8 (pw8 {2::nat})");
+  val _ = ITest.check "the simp copy of pa8 at zpm8 stays"
+    (length (ITest.simp_rules \<^context> "pm8 (pu8 {2})") = 1);
 \<close>
 
 ML_val \<open>ITest.finish ()\<close>

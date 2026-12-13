@@ -72,7 +72,6 @@ sig
   val item_rules: string
   val note_fact: string -> binding -> thm list -> theory -> theory
   structure Declared: HOOKS where type arg = string and type state = theory
-  val storing_target_facts: theory -> bool
   val save_hint: thm -> thm -> thm
   val as_stored: Attrib.fact list -> (string * thm list) list -> Attrib.fact list
   val shift_consumes: int -> thm -> thm
@@ -915,20 +914,6 @@ val strict_mode = Attrib.setup_config_bool \<^binding>\<open>concept_strict_mode
 (*run when a concept is declared, after its data are stored*)
 structure Declared = Hooks(type arg = string type state = theory);
 
-(*Whether the package is storing facts of a target in the theory: those of a declaration, or
-  those that a block notes.  True within that step only, never in a theory that is handed on:
-  for a function that the attributes of such a fact reach, to leave the fact to those that
-  hear of it from the package (Declared, Noted).  Neither hears of the facts of the context of
-  an instance*)
-val storing_config =
-  Config.declare_bool ("concept_storing_target_facts", \<^here>) (K false);
-
-val storing_target_facts = Config.apply_global storing_config;
-
-fun storing f thy =
-  thy |> Config.put_global storing_config true |> f
-  ||> Config.restore_global storing_config thy;
-
 
 (** the facts that are stored **)
 
@@ -1214,7 +1199,7 @@ fun define b {context = header_ctxt, S, substitution}
         (map (apfst (K Binding.empty_atts)) (flat assumption_groups))
         (Context_Position.not_really (Proof_Context.init_global thy1));
     val (stored, thy3) =
-      thy1 |> storing (Attrib.global_notes "" (flat assumption_groups));
+      thy1 |> Attrib.global_notes "" (flat assumption_groups);
     (*An assumption that is no concept fact, has the structure in it and, in its global form,
       has no premise but C ?S: the simplifier proves it wherever it proves C ?S, by
       C ?S ==> assumption == True.  An equation is only proved so: nothing is rewritten by it.
@@ -1283,7 +1268,7 @@ fun define b {context = header_ctxt, S, substitution}
          |> Attrib.map_facts ((map o map) Token.trim_context),
        header_rules = proved_by_simp};
     val thy4 = thy3
-      |> storing (Attrib.global_notes "" (map_filter I parent_notes @ the_list equality)) |> #2
+      |> Attrib.global_notes "" (map_filter I parent_notes @ the_list equality) |> #2
       |> fold (fn (b', th) => note_fact name b' [th]) (view_facts thy3 name)
       |> Context.theory_map (Simplifier.map_simpset (Simplifier.add_simps proved_by_simp))
       |> Concept.add_predicate name name
@@ -1601,7 +1586,7 @@ fun notes (block as {whose, ...}: block) kind facts lthy =
     val global_facts = stored_at (Proof_Context.init_global thy);
     val (stored, lthy2) =
       lthy1
-      |> Local_Theory.background_theory_result (storing (Attrib.global_notes kind global_facts));
+      |> Local_Theory.background_theory_result (Attrib.global_notes kind global_facts);
     (*what the remaining attributes declare, at every level, for the theorems that are stored*)
     val lthy3 =
       lthy2 |> Local_Theory.map_contexts (fn _ => fn ctxt =>

@@ -14,8 +14,8 @@ signature CONCEPT_IMPORT =
 sig
   type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool}
   type judged =
-   {general: thm, copy: thm, source: Token.src, header: bool, at_view: bool,
-    fixed: unit -> thm, holds: term -> bool}
+   {general: thm, copy: thm, source: Token.src, header: bool,
+    at_view_or_global_instance: bool, fixed: unit -> thm, holds: term -> bool}
   datatype at_own = Nothing | Itself | Another of handler
   withtype handler =
    {needed: Proof.context -> judged -> bool,
@@ -23,7 +23,7 @@ sig
     gathered: bool, plain: bool,
     part: Proof.context -> thm -> term list,
     known_by: Proof.context -> thm -> term list,
-    at_own: at_own}
+    at_own: at_own, deletion_where_added: bool}
   val is_deletion: Token.src -> bool
   val apply_attribute: declaration list -> Context.generic -> Context.generic
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
@@ -83,12 +83,13 @@ type row =
 type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool};
 
 (*What a handler judges at a place: a declaration source of the row general on its copy;
-  header: the row is a header row; at_view: the place is a view of a concept.  fixed: the copy
-  with the variables of the place fixed, which no function renames; holds: whether a concept
-  fact in those variables holds there without a condition*)
+  header: the row is a header row; at_view_or_global_instance: the place is a view of a concept
+  or a global instance.  fixed: the copy with the variables of the place fixed, which no
+  function renames; holds: whether a concept fact in those variables holds there without a
+  condition*)
 type judged =
- {general: thm, copy: thm, source: Token.src, header: bool, at_view: bool,
-  fixed: unit -> thm, holds: term -> bool};
+ {general: thm, copy: thm, source: Token.src, header: bool,
+  at_view_or_global_instance: bool, fixed: unit -> thm, holds: term -> bool};
 
 (*How the declarations of one attribute are imported.  needed: whether a site needs the
   declaration on the copy; it runs in the context of the theory.  declare: on a theory, on a
@@ -99,7 +100,11 @@ type judged =
   propositions by which the tool knows a rule, so that a deletion finds it.  at_own: what it
   does at the concept's own structure variable (5.3, "the block imports into its own structure
   variable"): nothing; Itself, as at a site, the value for a handler of another tool; what
-  another handler does, of which only needed, declare, gathered and plain are read*)
+  another handler does, of which only needed, declare, gathered, plain and deletion_where_added
+  are read.
+  deletion_where_added: a site hands a deletion the forms of a key only where it has declared an
+  addition of the same attribute under the key, not those held for other declarations (4.6 of
+  CONCEPT_DESIGN_E_IMPORT.md); else every form held under the key*)
 datatype at_own = Nothing | Itself | Another of handler
 withtype handler =
  {needed: Proof.context -> judged -> bool,
@@ -107,7 +112,7 @@ withtype handler =
   gathered: bool, plain: bool,
   part: Proof.context -> thm -> term list,
   known_by: Proof.context -> thm -> term list,
-  at_own: at_own};
+  at_own: at_own, deletion_where_added: bool};
 
 
 (* sites *)
@@ -121,19 +126,22 @@ type site_copy = {copy: thm, forms: thm list, declarations: (id * Token.src list
 (*what a site holds, as it is shown*)
 type copy = {copy: thm, forms: thm list, sources: Token.src list};
 
-(*Where the copies of a site go as rows.  Apart: nowhere, a global instance.  View: a view
-  of the concept; every copy is a row of the concept.  Body: an instance in the concept,
-  opened in its block; what it declares is a row of the concept, under the premise of the
-  concept, which is the term, in the variables of the theorem of the site.  In_Context: an
+(*Where the copies of a site go as rows.  Global_Instance: nowhere.  View: a view of the
+  concept; every copy is a row of the concept.  Body: an instance in the concept, opened in
+  its block; what it declares is a row of the concept, under the premise of the concept,
+  which is the term, in the variables of the theorem of the site.  In_Context: an
   instance in a concept on the term of the instance x, opened in the context of x; nowhere, as
   x itself where x is global, and it shares the record of the groups taken of x (5.3, "kept
-  complete")*)
-datatype kind = Apart | View of string | Body of string * term | In_Context of string;
+  complete").  No_Site: a call with no site, in a proof or at the concept's own structure
+  variable; nowhere*)
+datatype kind =
+  Global_Instance | View of string | Body of string * term | In_Context of string | No_Site;
 
 fun host_of (View C) = SOME C
   | host_of (Body (C, _)) = SOME C
-  | host_of Apart = NONE
-  | host_of (In_Context _) = NONE;
+  | host_of Global_Instance = NONE
+  | host_of (In_Context _) = NONE
+  | host_of No_Site = NONE;
 
 (*a site at an instance in a concept, which takes no row that has been through such an instance*)
 fun at_body_instance (Body _) = true
@@ -506,7 +514,7 @@ fun addition at_own part known_by needed : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part part ctxt arg andalso needed ctxt arg,
    declare = apply_attribute, gathered = false, plain = false, part = part,
-   known_by = known_by, at_own = at_own};
+   known_by = known_by, at_own = at_own, deletion_where_added = false};
 
 (*the copy of a rule that the package adds for an assumption of a header is no simp rule
   where its left-hand side no longer shows of which instance it is*)
@@ -535,7 +543,8 @@ val iff_classical_handler : handler =
    declare =
     fold (fn {copy, source, ...} =>
       Thm.attribute_declaration (Attrib.attribute_syntax Clasimp.iff_classical source) copy),
-   gathered = false, plain = false, part = iff_left, known_by = as_stated, at_own = Itself};
+   gathered = false, plain = false, part = iff_left, known_by = as_stated, at_own = Itself,
+   deletion_where_added = false};
 
 (*iff del removes the rule from the claset and from the simpset*)
 val iff_handler =
@@ -556,7 +565,7 @@ val dest_handler =
 (*"rule del" only*)
 val none_handler : handler =
   {needed = K (K false), declare = apply_attribute, gathered = false, plain = false,
-   part = K (K []), known_by = as_stated, at_own = Itself};
+   part = K (K []), known_by = as_stated, at_own = Itself, deletion_where_added = false};
 
 (*the left side of an extended cong rule; none for another theorem*)
 fun cong_left ctxt th =
@@ -577,16 +586,17 @@ val cong_handler : handler =
     fold (fn {copy, source, ...} => fn context =>
       if is_deletion source then Simplifier.del_extended_cong copy context
       else the_default context (Simplifier.add_extended_cong copy context)),
-   gathered = false, plain = false, part = cong_left, known_by = as_stated, at_own = Itself};
+   gathered = false, plain = false, part = cong_left, known_by = as_stated, at_own = Itself,
+   deletion_where_added = false};
 
 (*the rules of an import go into the theory by the one writing of the reasoner, at the
-  position of the command, in both forms; in a proof the attribute puts them.  At a view none
-  is needed: the completion of the intro table gives what a copy there would (4.3 of
-  CONCEPT_DESIGN_E_IMPORT.md).  At the concept's own structure variable none: there the intro
-  table puts the entries in form*)
+  position of the command, in both forms; in a proof the attribute puts them.  At a view and at
+  a global instance none is needed: the completion of the intro table gives what a copy there
+  would (4.3 of CONCEPT_DESIGN_E_IMPORT.md).  At the concept's own structure variable none:
+  there the intro table puts the entries in form*)
 val concept_intro_handler : handler =
   {needed = fn ctxt => fn arg =>
-    not (#at_view arg) andalso not (is_deletion (#source arg)) andalso
+    not (#at_view_or_global_instance arg) andalso not (is_deletion (#source arg)) andalso
       needed_by_part conclusion ctxt arg,
    declare = fn declarations => fn context =>
     let
@@ -614,7 +624,8 @@ val concept_intro_handler : handler =
             else apply_attribute (maps forms additions));
     in context |> not (null additions) ? put |> apply_attribute deletions end,
    gathered = true, plain = true, part = conclusion,
-   known_by = fn _ => fn th => [Concept_Reasoner.rule_prop th], at_own = Nothing};
+   known_by = fn _ => fn th => [Concept_Reasoner.rule_prop th], at_own = Nothing,
+   deletion_where_added = true};
 
 val _ =
   Theory.setup (Context.theory_map
@@ -1077,10 +1088,11 @@ fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
   the copies are all made from the theory as it is, then the declarations follow in the order
   of the rows (5.3, "the order of the declarations of a call").  A deletion gets no copy: it
   acts on every form held under its key, those that this call has declared before among
-  them.  prefix: the segments under which copies are bound by names; with it, a row marked by
+  them, or, for a handler with deletion_where_added, only where the key got its attribute.
+  prefix: the segments under which copies are bound by names; with it, a row marked by
   concept_export gets its copy whatever the handlers say, with every declaration of the row,
   and the copies of a fact are bound by its name, as full_name and stored_facts have names;
-  without it the mark says nothing.  kind: that of the site, Apart for a call in a proof.  At a
+  without it the mark says nothing.  kind: that of the site, No_Site for a call with none.  At a
   view every copy becomes a row of the host, whether declared there or not; at an instance in
   a concept opened in a block, what is declared there, with the declarations that it has got;
   at both a deletion becomes a row of the host where a row has been made under its key; a site
@@ -1098,7 +1110,8 @@ fun import_rows thy
      made: (thm * term) Termtab.table} =
   let
     val ctxt = Proof_Context.init_global thy;
-    val at_view = (case kind of View _ => true | _ => false);
+    val at_view_or_global_instance =
+      (case kind of View _ => true | Global_Instance => true | _ => false);
     (*whether the handler of a declaration reads the plain form of the copy*)
     fun takes_plain source =
       (case handler source of SOME {plain, ...} => plain | NONE => false);
@@ -1134,7 +1147,8 @@ fun import_rows thy
                     if is_some export orelse
                       needed ctxt
                         {general = rule, copy = copy, source = source, header = header,
-                         at_view = at_view, fixed = fixed, holds = holds}
+                         at_view_or_global_instance = at_view_or_global_instance,
+                         fixed = fixed, holds = holds}
                     then Add else Skip
                 | (NONE, _, SOME _) => if is_some export then Attribute else Skip
                 | _ => Skip)));
@@ -1220,6 +1234,11 @@ fun import_rows thy
         (gathered: (string * (handler * (thm * declaration) list)) list, steps: step list) =
       ([], fold (fn (_, (h, declarations)) => cons (By_Handler (h, rev declarations)))
         gathered steps);
+    (*whether a deletion reaches the forms held under a key that got these declarations*)
+    fun reaches source declarations =
+      not (#deletion_where_added (the (handler source))) orelse
+      exists (exists (fn src => #1 (Token.name_of_src src) = #1 (Token.name_of_src source)) o #2)
+        declarations;
     fun declare original action source declaration (gathered, steps) =
       let val declaration' = (original, declaration) in
         (case action of
@@ -1272,12 +1291,14 @@ fun import_rows thy
                   Skip => I
                 | Delete =>
                     (case Termtab.lookup copies' key of
-                      SOME {forms, ...} =>
-                        fold (fn th => declare original Delete source
-                            {copy = Thm.transfer thy th,
-                             plain = Lazy.value (Thm.transfer thy th), source = source,
-                             through_body = through_body'})
-                          forms
+                      SOME {forms, declarations, ...} =>
+                        if not (reaches source declarations) then I
+                        else
+                          fold (fn th => declare original Delete source
+                              {copy = Thm.transfer thy th,
+                               plain = Lazy.value (Thm.transfer thy th), source = source,
+                               through_body = through_body'})
+                            forms
                     | NONE => I)
                 | _ =>
                     (case copy of
@@ -1677,10 +1698,9 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
     val made =
       results |> maps (fn {site = {kind, ...}: site, rows, ...} =>
         (case host_of kind of SOME C => map (pair C) rows | NONE => []));
-    (*the round is stored, and its copies are bound, before its declarations take effect: a
-      declaration may complete the theory again, through the hook of the reasoner.  The rows
-      made for the hosts go in after them, so that such a completion leaves these rows to the
-      next round here, whose steps reach the levels of an open block*)
+    (*the round is stored and its copies are bound before its declarations take effect; the
+      rows made for the hosts go in after them and are left to the next round here, whose steps
+      reach the levels of an open block*)
     val thy' =
       thy
       |> map_data (fn (handlers, simpset, tables, sites, order) =>
@@ -1746,10 +1766,10 @@ fun own_text thy C ctxt =
 
 (*The copies of the own rows that a command has recorded, at the concept's own structure
   variable, for the tools that use a rule as it is (5.3, "the block imports into its own
-  structure variable"): at each concept one call, Apart, of its rows that have a declaration
-  whose handler does something there and that an equation needing no context may rewrite
-  (Concept_Type.has_node_leaf_redex); each declaration by the handler that it has there.  The
-  copies are made as for a call in a proof.  No row, no name.  It gives the steps of the
+  structure variable"): at each concept one call, with no site, of its rows that have a
+  declaration whose handler does something there and that an equation needing no context may
+  rewrite (Concept_Type.has_node_leaf_redex); each declaration by the handler that it has there.
+  The copies are made as for a call in a proof.  No row, no name.  It gives the steps of the
   calls, which it has declared in the theory, for the levels of an open block*)
 fun import_at_own (rows: (string * row) list) thy =
   let
@@ -1768,7 +1788,7 @@ fun import_at_own (rows: (string * row) list) thy =
            {prepared = prepared, make = proof_copy (import_simpset thy) parts,
             holds = #holds parts, handler = handler_at_own thy,
             todo = map (fn row => (C, #term prepared, fact, row)) rows', concepts = [C],
-            kind = Apart, name = "", prefix = NONE, stored_facts = Global_Theory.facts_of thy,
+            kind = No_Site, name = "", prefix = NONE, stored_facts = Global_Theory.facts_of thy,
             full_name = Sign.full_name thy, named = Symtab.empty,
             copies = the_default Termtab.empty (Symtab.lookup (Own_Copies.get thy) C),
             made = Termtab.empty};
@@ -1842,8 +1862,9 @@ fun instance_declared ({name, binding, theorem}: Concept_Instance.declared) lthy
       lthy
       |> Local_Theory.background_theory
           (add_site
-            (new_site name Apart (Binding.path_of binding @ [(Binding.name_of binding, true)])
-              rule (automatic thy theorem)))
+            (new_site name Global_Instance
+              (Binding.path_of binding @ [(Binding.name_of binding, true)]) rule
+              (automatic thy theorem)))
       |> complete
     end;
 
@@ -1878,7 +1899,7 @@ fun global_site thy path =
   (case
     [Sign.intern_const thy (written path), written path]
     |> find_first (fn name =>
-        (case get_site thy name of SOME {kind = Apart, ...} => true | _ => false))
+        (case get_site thy name of SOME {kind = Global_Instance, ...} => true | _ => false))
    of
     SOME name => name
   | NONE => unknown_instance path);
@@ -2268,19 +2289,14 @@ fun theorem_rows b sources th thy =
       | NONE => []);
   in (taken_back @ added, add_rows added thy') end;
 
-val concept_intro_name = Sign.full_name \<^theory> \<^binding>\<open>concept_intro\<close>;
-
 (*At the hook of the theory target: the rows of the theorems that a theory states, as it stores
-  them, for their declarations that have a handler, concept_intro aside, and for the mark
-  concept_export (5.3, "the rules written in a theory"); then their copies at the concept's own
-  structure variable, and every open site is completed, in the same command*)
+  them, for their declarations that have a handler and for the mark concept_export (5.3, "the
+  rules written in a theory"); then their copies at the concept's own structure variable, and
+  every open site is completed, in the same command*)
 fun theory_noted {kind = _, facts, stored} lthy =
   let
     val thy = Proof_Context.theory_of lthy;
-    fun counted source =
-      is_export source orelse
-        is_some (get_handler thy source) andalso
-        #1 (Token.name_of_src source) <> concept_intro_name;
+    fun counted source = is_export source orelse is_some (get_handler thy source);
     val items =
       Concept_Package.as_stored facts stored |> maps (fn ((b, sources), args) =>
         args |> map_filter (fn (ths, sources') =>
@@ -2302,70 +2318,6 @@ fun theory_noted {kind = _, facts, stored} lthy =
 
 val _ = Theory.setup (Context.theory_map (Generic_Target.Theory_Noted.add 0 theory_noted));
 
-
-(* a user's concept_intro rule in a theory *)
-
-(*The concept of whose table a concept_intro rule written in a theory is a row (5.3, "the
-  concept_intro rules written in a theory"): its first premise is C x of a variable x, and the
-  structure term of its conclusion has a part of x, a field or a view applied to x, inside it,
-  not as the whole term.  None for any other rule*)
-fun intro_row_concept thy rule =
-  (case (try (dest_fact thy o hd o Thm.prems_of) rule, dest_fact thy (Thm.concl_of rule)) of
-    (SOME (SOME (C, x as Var _)), SOME (_, s)) =>
-      let
-        fun part (Const (c, _) $ y) =
-              y aconv x andalso
-                (Concept_Type.is_field thy c orelse is_some (Concept_Type.view_concept thy c))
-          | part _ = false;
-        fun inside (f $ a) = Term.exists_subterm part f orelse Term.exists_subterm part a
-          | inside (Abs (_, _, b)) = Term.exists_subterm part b
-          | inside _ = false;
-      in if inside s then SOME C else NONE end
-  | _ => NONE);
-
-(*the declaration of such a row: concept_intro, with "!" where the rule has it, or
-  concept_intro del*)
-fun intro_source thy pos {safe, delete} =
-  let
-    val text = "concept_intro" ^ (if delete then " del" else if safe then " !" else "");
-    val toks =
-      Token.explode (Thy_Header.get_keywords thy) pos text |> filter Token.is_proper;
-  in
-    Attrib.check_src (Proof_Context.init_global thy)
-      (Token.make_src (Token.content_of (hd toks), pos) (tl toks))
-  end;
-
-(*At the hook of the reasoner: a rule of that shape, or its deletion, is a row of the table,
-  and every open site is completed.  A deletion is a row of the rule of the table that the
-  reasoner deletes, known by the same proposition, so that it reaches the copies of that
-  rule.  Nothing where the package stores a fact of a target: that is a row already*)
-fun intro_rule_changed (pos, {rule, safe, delete}) thy =
-  if Concept_Package.storing_target_facts thy then thy
-  else
-    (case intro_row_concept thy rule of
-      NONE => thy
-    | SOME C =>
-        let
-          val rule' =
-            if not delete then rule
-            else
-              (case
-                find_first (fn {rule = r, origin, ...}: row =>
-                    is_none origin andalso
-                      Concept_Reasoner.rule_prop r aconv Concept_Reasoner.rule_prop rule)
-                  (rev (rows_of thy C))
-               of
-                SOME {rule = r, ...} => r
-              | NONE => rule);
-          val row =
-            own_row C rule' false NONE [intro_source thy pos {safe = safe, delete = delete}];
-          (*the steps are not wanted: what this completion takes comes from the row, which has
-            concept_intro only, and a level of an open block reads that from the theory*)
-        in thy |> add_rows [row] |> complete_theory |> #2 end);
-
-val _ =
-  Theory.setup
-    (Context.theory_map (Concept_Reasoner.Intro_Rule_Changed.add 0 intro_rule_changed));
 
 
 
@@ -2566,8 +2518,9 @@ fun sites_of_group thy (A, u) =
   import in a proof", what is not taken, the second case): the site holds the copy of the row
   with every declaration of the row that a handler adds.  What the site has declared applies
   on the instance, and for a rule of the concept of_concept gives that copy.  A declaration
-  that the site has not made is one that it judged with its parameters as variables: a copy
-  that is no simp rule in that form may be one on the instance, so such a row is taken.  A
+  that the site has not made is one that its handler did not need there: judged with the
+  parameters as variables (a copy that is no simp rule in that form may be one on the
+  instance), or one that the handler makes at no such site; such a row is taken.  A
   row with a deletion is taken, so that the deletion acts on what the call has declared
   before it; in a call with a name a marked row is taken, for its name.  above: sites with
   their terms, see sites_of_group*)
@@ -2651,7 +2604,7 @@ fun import_at prefix pos fact ctxt =
             import_rows thy
              {prepared = prepared, make = proof_copy (import_simpset thy) parts,
               holds = #holds parts, handler = get_handler thy, todo = todo,
-              concepts = map #1 groups, kind = Apart, name = "",
+              concepts = map #1 groups, kind = No_Site, name = "",
               prefix = Option.map (fn b => [(Binding.name_of b, true)]) prefix,
               stored_facts = Proof_Context.facts_of ctxt,
               full_name = Proof_Context.full_name ctxt, named = Symtab.empty,

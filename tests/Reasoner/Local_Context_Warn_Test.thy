@@ -335,11 +335,11 @@ end
 
 ML \<open>section "s47" (*the import's replay, both paths of plan 5.4: 0*)\<close>
 text \<open>As the tests of pn7 and of use_concept in Import_Test.thy.  The deletion of a rule of the
-  concept, in the block of the concept, is completed on the instance mq7 under redeclaring;
-  use_concept replays it in a proof, where it takes no effect.  The checks after the deletion and
-  after use_concept show that each replay ran.  At mq7 and mqn the completion with their values
-  already proves what the import copies, with the rule's premise on it: the copy is told by
-  having no premise.\<close>
+  concept, in the block of the concept, takes back what the completion made of it at the
+  instance mq7, where the import makes no copy; use_concept replays the rules of the concept in
+  a proof, where the deletion takes no effect.  The checks after the deletion and after
+  use_concept show that each ran.  At mq7 and mqn the completion with their values proves what
+  a copy would, with the rule's premise on it: a copy is told by having no premise.\<close>
 ML \<open>
   (*concept_fact proves the proposition (as Import_Test.thy's Test.provable)*)
   fun provable ctxt s =
@@ -363,12 +363,14 @@ lemma (in mon) mq_b [concept_intro]: "mon (kq (insert (mon.one \<S>) (mon.carrie
   by (rule kq_mon)
 concept_instance mq7: mon where carrier = "{0::nat..7}"  one = "3" by auto
 ML \<open>
-  val _ = check "s47: before the deletion, the copy of mq_a on mq7 is in the theory"
-    (copied \<^context> "mon (kq {0::nat..7})");
+  val _ = check "s47: no copy of mq_a on the instance mq7"
+    (not (copied \<^context> "mon (kq {0::nat..7})"));
+  val _ = check "s47: before the deletion, the completion of mq_a with the values of mq7 proves it"
+    (provable \<^context> "mon (kq {0::nat..7})");
 \<close>
 declare (in mon) mq_a [concept_intro del]
 ML \<open>
-  val _ = check "s47: the deletion of mq_a reaches its copy on mq7"
+  val _ = check "s47: the deletion of mq_a takes back its completion on mq7"
     (not (provable \<^context> "mon (kq {0::nat..7})"));
 \<close>
 concept_instance mqn: mon where carrier = "{0::nat..n}"  one = "n" for n :: nat by auto
