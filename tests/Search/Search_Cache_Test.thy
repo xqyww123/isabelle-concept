@@ -143,6 +143,37 @@ ML \<open>
     else
       error ("The variable that a rule leaves has one index in two results of one record:\n" ^
         cat_lines (map (Thm.string_of_thm (Config.put show_question_marks true ctxt)) given));
+
+  (*The options: the values of the options of session Concept that a search or its work reads
+    are in the key (37.1 of CONCEPT_DESIGN_B_REASONING.md): the same goal under another value of
+    one of them is searched again; under the same values it is given*)
+  fun other_int option c = Config.put option (Config.get c option + 1) c;
+  fun other_bool option c = Config.put option (not (Config.get c option)) c;
+  val options =
+    [("concept_fact_goal_limit", other_int Concept_Search.goal_limit),
+     ("concept_fact_condition_solver_goal_limit",
+       other_int Concept_Search.condition_solver_goal_limit),
+     ("concept_fact_max_search_distance", other_int Concept_Search.max_search_distance),
+     ("concept_fact_max_solution_number", other_int Concept_Search.max_solution_number),
+     ("concept_fact_condition_solver_step_limit",
+       other_int Concept_Type.condition_solver_step_limit),
+     ("concept_selector_simp_step_limit", other_int Concept_Type.selector_simp_step_limit),
+     ("concept_extraction_limit", other_int Concept_Reasoner.extraction_limit),
+     ("concept_extraction_limit_in_nested",
+       other_int Concept_Reasoner.extraction_limit_in_nested),
+     ("concept_fact_instantiate_rule_variables",
+       other_bool Concept_Search.instantiate_rule_variables),
+     ("concept_fact_solver_in_simp", other_bool Concept_Search.solver_in_simp)];
+  val _ = options |> List.app (fn (name, other) =>
+    let
+      val under_two = made_for [I, other];
+      val under_one = made_for [other, other];
+    in
+      if under_two = 2 andalso under_one = 1 then ()
+      else error ("The option " ^ name ^ ": " ^ string_of_int under_two ^
+        " searches made under two values of it, " ^ string_of_int under_one ^
+        " under one, not 2 and 1")
+    end);
 \<close>
 
 text \<open>2. The three kinds of result, each given the second time as it is without the cache; 14. the

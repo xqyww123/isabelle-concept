@@ -122,16 +122,9 @@ val _ =
   Theory.setup (Context.theory_map
     (Concept_Type.map_selector_simpset (Simplifier.add_unsafe_solver concept_condition)));
 
-(*The option of the solver concept_fact, in the words of its documentation (the owner,
-  2026-12-03 09:43:13 UTC):*)
-
-(*concept_fact_solver_in_simp (default true)
-  Whether the simplifier calls concept_fact to prove a subgoal that is a concept fact.  Set it
-  to false, for a theory by "declare" or for one proof step by "using", to switch that off.*)
-
-(*an option, since a user has no way to take a solver out of a simpset*)
-val solver_in_simp =
-  Attrib.setup_config_bool \<^binding>\<open>concept_fact_solver_in_simp\<close> (K true);
+(*the option of the solver concept_fact, concept_fact_solver_in_simp: declared in
+  concept_search.ML, whose cache keys its value*)
+val solver_in_simp = Concept_Search.solver_in_simp;
 
 (*A subgoal whose conclusion has no schematic variable and that is a concept fact, or concludes
   one, closed by a search without conditions in the context that the caller hands over.  The

@@ -1342,6 +1342,7 @@ sig
   val max_search_distance: int Config.T
   val max_leaps: int Config.T
   val max_solution_number: int Config.T
+  val solver_in_simp: bool Config.T
   val has_applicable_rule: Proof.context -> term list -> term -> bool
   type closing = {solver: Simplifier.solver, bound: int option}
   val lookup_solver: Simplifier.solver
@@ -1400,6 +1401,31 @@ val max_search_distance =
 val max_leaps = Attrib.setup_config_int \<^binding>\<open>concept_fact_max_leaps\<close> (K 20);
 val max_solution_number =
   Attrib.setup_config_int \<^binding>\<open>concept_fact_max_solution_number\<close> (K 10);
+
+(*The option of the solver concept_fact (concept_fact.ML), declared here for option_values.  In
+  the words of its documentation (the owner, 2026-12-03 09:43:13 UTC):*)
+
+(*concept_fact_solver_in_simp (default true)
+  Whether the simplifier calls concept_fact to prove a subgoal that is a concept fact.  Set it
+  to false, for a theory by "declare" or for one proof step by "using", to switch that off.*)
+
+(*an option, since a user has no way to take a solver out of a simpset*)
+val solver_in_simp =
+  Attrib.setup_config_bool \<^binding>\<open>concept_fact_solver_in_simp\<close> (K true);
+
+(*The values of the options of session Concept that a search or its work reads (its closings,
+  the runs of the selector Simpset, the mksimps handler), taken by the outermost search of a
+  call: a record made under other values is not given (item 1 of the key, 37.1 of
+  CONCEPT_DESIGN_B_REASONING.md).  Not here: the traces, which turn the cache off;
+  concept_fact_max_leaps, which comes in as max_leaps; concept_making_form, item 7 of the key*)
+type option_values = int list * bool list;
+
+fun option_values ctxt : option_values =
+  (map (Config.get ctxt)
+    [goal_limit, condition_solver_goal_limit, max_search_distance, max_solution_number,
+     Concept_Type.condition_solver_step_limit, Concept_Type.selector_simp_step_limit,
+     Intro.extraction_limit, Intro.extraction_limit_in_nested],
+   map (Config.get ctxt) [instantiate_rule_variables, solver_in_simp]);
 
 
 
@@ -3144,15 +3170,17 @@ fun note books book = List.app (fn b => Unsynchronized.change b (join_books book
   one run of its solver may tell, and with its simpset, made when first needed, and the
   premises of the simplifier around the outermost search, all those of its contextual simpset
   (call_prems);
-  instantiate: whether the variables that a rule leaves get values; counted: the way of the
-  goal told or the step with values that the call counted last; for a solution of a run for
-  values, which counts after the goals that the searches inside the run tell, the way of the
-  last of those goals, else of the run's step; books: of the searches around, the innermost
-  first*)
+  instantiate: whether the variables that a rule leaves get values; options: the values of the
+  options that the searches of the call and their work read (option_values); counted: the way
+  of the goal told or the step with values that the call counted last; for a solution of a run
+  for values, which counts after the goals that the searches inside the run tell, the way of
+  the last of those goals, else of the run's step; books: of the searches around, the
+  innermost first*)
 type around =
  {levels: level list, closing: closing, closing_goals: int,
   simpset: Concept_Type.closing_simpset lazy, call_prems: term list, instantiate: bool,
-  counted: Intro.entry list Unsynchronized.ref, books: book Unsynchronized.ref list};
+  options: option_values, counted: Intro.entry list Unsynchronized.ref,
+  books: book Unsynchronized.ref list};
 
 structure Around = Proof_Data
 (
@@ -3178,25 +3206,26 @@ fun around_of ({closing, ...}: search_args) ctxt =
         map Thm.prop_of
           (Simplifier.prems_of
             (Simplifier.put_simpset (Concept_Type.contextual_simpset ctxt) ctxt)),
-       instantiate = Config.get ctxt instantiate_rule_variables,
+       instantiate = Config.get ctxt instantiate_rule_variables, options = option_values ctxt,
        counted = Unsynchronized.ref [], books = []});
 
 (* the key of the cache of the searches (WITH_CONCEPT_CACHE_PLAN.md) *)
 
 (*What a search reads at its place beside its goal, which the search of a record must have read
-  too (4.3 of the cache plan): its own parameters; the premises of the slot Premises, all those
+  too (4.3 of the cache plan): its own parameters, and the values of the options of session
+  Concept that it and its work read (option_values); the premises of the slot Premises, all those
   of the simplifier, and those among them that it has assumed, each as a list; the closing of
   the call; the premises of the simplifier around the outermost search (call_prems); the
   simpset that the simp call came in with, by identity; whether forms are made there, and the
   premises dealt with in the context, in their order*)
 type cache_key =
- {leaps: int, unconditional: bool, premises: term list, simp_prems: term list,
-  assumed: term list, closing: closing, call_prems: term list, came_in: simpset option,
-  making_form: bool, handled: Intro.handled list};
+ {leaps: int, unconditional: bool, options: option_values, premises: term list,
+  simp_prems: term list, assumed: term list, closing: closing, call_prems: term list,
+  came_in: simpset option, making_form: bool, handled: Intro.handled list};
 
 fun cache_key_of ({max_leaps, unconditional, ...}: search_args)
-    ({closing, call_prems, ...}: around) ctxt =
-  {leaps = max_leaps, unconditional = unconditional,
+    ({closing, call_prems, options, ...}: around) ctxt =
+  {leaps = max_leaps, unconditional = unconditional, options = options,
    premises = map Thm.prop_of (Premises.get ctxt),
    simp_prems = map Thm.prop_of (Simplifier.prems_of ctxt),
    assumed = map Thm.prop_of (Simplifier.assumed_prems ctxt), closing = closing,
@@ -3211,8 +3240,8 @@ fun same_key (k: cache_key, k': cache_key) =
       props (#prems h, #prems h') andalso #fresh h = #fresh h';
   in
     #leaps k = #leaps k' andalso #unconditional k = #unconditional k' andalso
-    props (#premises k, #premises k') andalso props (#simp_prems k, #simp_prems k') andalso
-    props (#assumed k, #assumed k') andalso
+    #options k = #options k' andalso props (#premises k, #premises k') andalso
+    props (#simp_prems k, #simp_prems k') andalso props (#assumed k, #assumed k') andalso
     Simplifier.eq_solver (#solver (#closing k), #solver (#closing k')) andalso
     #bound (#closing k) = #bound (#closing k') andalso props (#call_prems k, #call_prems k') andalso
     eq_option pointer_eq (#came_in k, #came_in k') andalso #making_form k = #making_form k' andalso
@@ -3223,8 +3252,8 @@ fun same_key (k: cache_key, k': cache_key) =
   their free variables and the goal's (4.14 of the cache plan).  Every pattern names all fields:
   one added later must be taken here*)
 fun key_terms
-    ({leaps = _, unconditional = _, premises, simp_prems, assumed, closing = _, call_prems,
-      came_in = _, making_form = _, handled}: cache_key) =
+    ({leaps = _, unconditional = _, options = _, premises, simp_prems, assumed, closing = _,
+      call_prems, came_in = _, making_form = _, handled}: cache_key) =
   premises @ simp_prems @ assumed @ call_prems @
   maps (fn {prop, hyps, how = _, prems, fresh = _}: Intro.handled => prop :: hyps @ prems) handled;
 
@@ -3356,7 +3385,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
     let
       val id = serial ();
       val around = Around.get ctxt0;
-      val {levels, closing, closing_goals, simpset, call_prems, instantiate, counted,
+      val {levels, closing, closing_goals, simpset, call_prems, instantiate, options, counted,
         books = books_around} = call;
       (*what this search meets goes into its book and into those of the searches around*)
       val book = Unsynchronized.ref no_book;
@@ -3401,7 +3430,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
             (SOME
               {levels = level :: levels, closing = closing, closing_goals = closing_goals,
                simpset = simpset, call_prems = call_prems, instantiate = instantiate,
-               counted = counted, books = books})
+               options = options, counted = counted, books = books})
         end;
 
       (*the marks of this search, and those of the searches around*)
