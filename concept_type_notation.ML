@@ -187,12 +187,34 @@ fun bad_arguments (key, pos) arguments ({params, ...}: Table.entry) =
   error ("Bad number of arguments for the type " ^ quote key ^ Position.here pos ^ ": " ^
     string_of_int (length arguments) ^ " given, " ^ string_of_int (length params) ^ " expected");
 
-(*the approved text for a short name that the structures of a context read as different types;
-  each candidate with the concept of its provider, or with the concept that declares its entry
-  where one provider has several.  A candidate comes with the index of its provider*)
+(*the approved texts for a short name that the structures of a context read as different types.
+  Where they all read it through one concept, in whose table a concept binds the key in two
+  theories with different meanings, the first line names that concept and the two theories, and
+  the candidates come alone (as concept_notation.ML does for terms).  Otherwise each candidate
+  comes with the concept of its provider, or with the concept that declares its entry where one
+  provider has several.  A candidate comes with the index of its provider*)
 fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.entry) list) =
   let
+    val thy = Proof_Context.theory_of ctxt;
     val types = candidates |> map (fn (_, e) => Table.string_of_meaning ctxt e arguments);
+    (*two entries of one declaring concept from two theories: they both count only after a
+      merge*)
+    val both =
+      (case distinct (op =) (map (fn ((_, p: provider), _) => #concept p) candidates) of
+        [c] =>
+          let
+            fun theory_of (e: Table.entry) = Long_Name.base_name (#1 (#id e));
+            fun other entries e1 =
+              entries
+              |> find_first (fn e2 =>
+                  theory_of e1 <> theory_of e2 andalso not (Table.same_meaning thy (e1, e2)))
+              |> Option.map (fn e2 => (#concept e1, theory_of e1, theory_of e2));
+          in
+            Table.lookup thy c key
+            |> partition_eq (op = o apply2 #concept)
+            |> get_first (fn entries => get_first (other entries) entries)
+          end
+      | _ => NONE);
     fun width s = Symbol.length (Symbol.explode (Protocol_Message.clean_output s));
     val column = fold (Integer.max o width) types 0 + 4;
     fun from ((i, p), e: Table.entry) =
@@ -201,13 +223,18 @@ fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.e
           if length (filter (fn ((j, _), _) => i = j) candidates) > 1
           then #concept e else #concept p;
       in quote (Long_Name.base_name concept ^ " " ^ #written p ()) ^ Position.here (#pos p) end;
+    val (cause, rows) =
+      (case both of
+        SOME (d, th1, th2) =>
+          (": concept " ^ quote (Long_Name.base_name d) ^ " binds it in both " ^ quote th1 ^
+            " and " ^ quote th2, map (prefix "  ") types)
+      | NONE =>
+          ("", map2 (fn s => fn candidate =>
+              "  " ^ s ^ Symbol.spaces (column - width s) ^ "(from " ^ from candidate ^ ")")
+            types candidates));
   in
     error (cat_lines
-      (("Ambiguous type name " ^ quote key ^ Position.here pos) ::
-       "Candidates:" ::
-       map2 (fn s => fn candidate =>
-          "  " ^ s ^ Symbol.spaces (column - width s) ^ "(from " ^ from candidate ^ ")")
-         types candidates @
+      (("Ambiguous type name " ^ quote key ^ Position.here pos ^ cause) :: "Candidates:" :: rows @
        ["Please write one of the above candidate types"]))
   end;
 

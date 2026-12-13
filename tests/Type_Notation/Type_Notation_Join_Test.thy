@@ -6,14 +6,29 @@ theory Type_Notation_Join_Test
   imports Type_Notation_Later_Test Type_Notation_Other_Test
 begin
 
+text \<open>a descendant reads the name of its ancestor: the first line names the ancestor\<close>
+
+context group begin
+ML \<open>
+  val _ = check (read_error \<^context> "sq")
+    (cat_lines
+     ["Ambiguous type name \"sq\": concept \"monoid\" binds it in both \"Type_Notation_Later_Test\" and \"Type_Notation_Other_Test\"",
+      "Candidates:",
+      "  'a set",
+      "  'a option",
+      "Please write one of the above candidate types",
+      "Failed to parse type"]);
+\<close>
+end
+
 context monoid begin
 ML \<open>
   val _ = check (read_error \<^context> "sq")
     (cat_lines
-     ["Ambiguous type name \"sq\"",
+     ["Ambiguous type name \"sq\": concept \"monoid\" binds it in both \"Type_Notation_Later_Test\" and \"Type_Notation_Other_Test\"",
       "Candidates:",
-      "  'a set       (from \"monoid \<S>\")",
-      "  'a option    (from \"monoid \<S>\")",
+      "  'a set",
+      "  'a option",
       "Please write one of the above candidate types",
       "Failed to parse type"]);
   val _ = \<^assert> (Syntax.read_typ \<^context> "oq" = \<^typ>\<open>'a option\<close>);
