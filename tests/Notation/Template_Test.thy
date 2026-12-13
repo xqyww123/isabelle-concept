@@ -295,8 +295,11 @@ setup \<open>fold Concept_Notation.add_name_key ["carrier", "inv", "sub", "norm"
 ML \<open>
 val ctxt = \<^context>;
 
+(*a name Isabelle reads as a free variable: the trigger carries it (2.2); inv is a constant of
+  Isabelle (Hilbert_Choice.inv), which is asked for where the trigger is resolved*)
 val _ = check "a bare name"
-  (case dest (parse ctxt \<open>carrier\<close>) of SOME ("carrier", Bound 0, []) => true | _ => false);
+  (case dest (parse ctxt \<open>carrier\<close>) of
+    SOME ("carrier", Bound 0 $ Free ("carrier", _), []) => true | _ => false);
 val _ = check "a name applied"
   (case dest (parse ctxt \<open>inv x\<close>) of SOME ("inv", Bound 0, [Free ("x", _)]) => true | _ => false);
 val _ = check "a name with a structure"

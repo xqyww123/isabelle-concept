@@ -312,6 +312,7 @@ proof -
 qed
 
 fun dbl :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbl G x = x \<otimes> x"
+fun dbm :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbm G x = mult x x"
 
 lemma short_form: "(x::'a) \<otimes> y = x \<otimes> y" if "grp G \<lbrakk>structure\<rbrakk>" for G :: "'a grp"
   by (rule refl)
@@ -321,6 +322,8 @@ val ctxt = \<^context>;
 fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
 val _ = check "fun with a bracket: the bracket's variable is that of each equation"
   (same_rule (hd @{thms dbl.simps}) "dbl G x = mon.mult (grp.mon G) (x::'a) x");
+val _ = check "fun with a bracket: a name the bracket's structure reads leaves no variable (2.4)"
+  (same_rule (hd @{thms dbm.simps}) "dbm G x = mon.mult (grp.mon G) (x::'a) x");
 val _ = check "the short form: a mark in the if part governs the conclusion"
   (same_rule @{thm short_form}
     "grp (G::'a grp) \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) x y");
@@ -337,6 +340,43 @@ val _ = check "R3: a name that only a mark written after it provides"
     SOME ("The name \"twin\" cannot be resolved inside \"grp twin\"\n" ^
       "Please write its structure: \"twin\<^bsub>G\<^esub>\"; or if \"twin\" is meant as a variable, please fix it first\n" ^
       "At command \"lemma\""));
+(*R3 counts a later mark whose scope holds the place, also where a binder of a closing command or
+  of the user binds its structure*)
+fun r3_twin command =
+  SOME ("The name \"twin\" cannot be resolved inside \"grp twin\"\n" ^
+    "Please write its structure: \"twin\<^bsub>G\<^esub>\"; or if \"twin\" is meant as a variable, please fix it first\n" ^
+    "At command " ^ quote command);
+val _ = check "R3 in a clause that inductive closes"
+  (error_of "inductive r3i :: \"'a grp \<Rightarrow> bool\" where \"grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> r3i G\"" =
+    r3_twin "inductive");
+val _ = check "R3 under a binder the user writes around both marks"
+  (error_of "lemma \"\<And>G. grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
+    r3_twin "lemma");
+(*no later mark whose scope holds the place provides the name: Isabelle's reading (2.4)*)
+fun twin_free s = member (op =) (Term.add_free_names (Syntax.read_prop ctxt s) []) "twin";
+val _ = check "no later mark: the name a variable"
+  (twin_free "grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> True");
+val _ = check "a later mark under a binder that does not hold the place: the name a variable"
+  (twin_free "grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<And>G. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True)");
+val _ = check "a later annotation: the name a variable"
+  (twin_free "grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> P ((x::'a) \<lbrakk>structure: grp (G::'a grp)\<rbrakk>)");
+(*R3 by the scope as read: in clause 2, carrier reads through the mark on M, which governs the
+  whole command, so the mark on mk carrier does too (4.8), as when the structure is written out*)
+fun two_clauses s =
+  error_of ("inductive r3j :: \"'a grp \<Rightarrow> bool\" for M :: \"'a mon\" and mk :: \"'a set \<Rightarrow> 'a grp\" where " ^
+    "\"mon (grp.mon twin) \<lbrakk>structure\<rbrakk> \<Longrightarrow> r3j twin\" | " ^
+    "\"mon M \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp (" ^ s ^ ") \<lbrakk>structure\<rbrakk> \<Longrightarrow> r3j (" ^ s ^ ")\"");
+val _ =
+  let val got = two_clauses "mk carrier" in
+    check ("R3 by the scope as read, from a later clause: " ^ the_default "(none)" got)
+      (got = SOME ("The name \"twin\" cannot be resolved inside \"mon (grp.mon twin)\"\n" ^
+        "Please write its structure: \"twin\<^bsub>mk carrier\<^esub>\"; " ^
+        "or if \"twin\" is meant as a variable, please fix it first\nAt command \"inductive\""))
+  end;
+val _ = check "R3 from a later clause, the structure written out"
+  (case two_clauses "mk (mon.carrier M)" of
+    SOME msg => String.isPrefix "The name \"twin\" cannot be resolved inside \"mon (grp.mon twin)\"" msg
+  | NONE => false);
 val _ = check "R3: a symbol"
   (error_of "lemma \"grp (F (x \<otimes> y)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
     SOME ("Notation \"\<otimes>\" cannot be resolved inside \"grp (F (x \<otimes> y))\"\n" ^
@@ -462,6 +502,17 @@ concept 'a smon = smult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes triv
 context smon begin
 notation smult (infixl \<open>*\<close> 70)
 end
+
+ML \<open>
+(*R3 by the scope as read: the later mark on H carrier reads carrier through the mark on G, so its
+  scope is the body of \<And>G, which does not hold the earlier mark (2.4, 5.5)*)
+val _ = check "a later mark that reads through a binder's mark: the name a variable"
+  (member (op =)
+    (Term.add_free_names (Syntax.read_prop \<^context>
+      ("smon (F twin) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+        "(\<And>G. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp (H carrier) \<lbrakk>structure\<rbrakk> \<Longrightarrow> P G)")) [])
+    "twin");
+\<close>
 
 ML \<open>
 val ctxt = \<^context>;

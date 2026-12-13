@@ -190,12 +190,12 @@ val _ = check "the symbol of the view"
   (reads ctxt "x \<sqsubseteq> y" "order.le (ordered_group.ord \<S>) x y");
 val _ = check "two levels of major parents"
   (reads ctxt "x \<otimes> y" "monoid.mult (group.monoid (ordered_group.group \<S>)) x y");
-(*le is a name of order only: here nothing provides it, and Isabelle reads a variable*)
+(*le is a name of order only: here nothing provides it, and it reads as Isabelle reads it, a
+  variable (2.4)*)
 val _ = check "a name that no structure here provides"
-  (message (fn () => Syntax.read_term ctxt "le x y") =
-    SOME ("The name \"le\" cannot be resolved: no structure here provides it\n" ^
-      "Please write \"le\<^bsub>the structure\<^esub>\" to say which structure is meant; " ^
-      "or if \"le\" is meant as a variable, please fix it first"));
+  (case Syntax.read_term ctxt "le x y" of
+    Free ("le", _) $ Free ("x", _) $ Free ("y", _) => true
+  | _ => false);
 \<close>
 
 end
@@ -425,7 +425,8 @@ val ctxt = \<^context>;
 val _ = check "a symbol that the first import brings"
   (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (hg.pwp \<S>) A B");
 val _ = check "the element operation" (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
-val _ = check "no name from an import" (is_some (message (fn () => Syntax.read_term ctxt "pt_carrier")));
+val _ = check "no name from an import: Isabelle's reading, a variable (2.4)"
+  (case Syntax.read_term ctxt "pt_carrier" of Free ("pt_carrier", _) => true | _ => false);
 \<close>
 
 end
@@ -714,11 +715,10 @@ val _ = check "a symbol without a structure"
   (message (fn () => Syntax.read_term ctxt "x \<otimes> y") =
     SOME ("Notation \"\<otimes>\" cannot be resolved: no structure here provides it\n" ^
       "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant"));
-val _ = check "a name without a structure"
-  (message (fn () => Syntax.read_term ctxt "x \<in> carrier") =
-    SOME ("The name \"carrier\" cannot be resolved: no structure here provides it\n" ^
-      "Please write \"carrier\<^bsub>the structure\<^esub>\" to say which structure is meant; " ^
-      "or if \"carrier\" is meant as a variable, please fix it first"));
+val _ = check "a name without a structure: Isabelle's reading, a variable (2.4)"
+  (case Syntax.read_term ctxt "x \<in> carrier" of
+    Const (\<^const_name>\<open>Set.member\<close>, _) $ Free ("x", _) $ Free ("carrier", _) => true
+  | _ => false);
 (*with a position: the place of the symbol*)
 val _ =
   (case message (fn () => Syntax.read_term ctxt (Syntax.implode_input \<open>x \<otimes> y\<close>)) of
@@ -729,6 +729,113 @@ val _ =
   | NONE => error "Table_Test: failed: no error");
 (*long names are the constants*)
 val _ = check "a long name" (can (Syntax.read_term ctxt) "monoid.carrier M");
+\<close>
+
+
+section \<open>Names that no structure provides (2.4)\<close>
+
+text \<open>A bare name that no structure provides reads as Isabelle reads it.  A command that closes its
+  propositions over their free variables before the check closes such a name too; where a
+  structure reads the name, the \<open>\<And>\<close> it added is removed, so neither a variable nor a type variable
+  is left of it.\<close>
+
+fun nz :: "nat \<Rightarrow> nat set \<Rightarrow> bool" where "nz n carrier = (n \<in> carrier)"
+inductive iz :: "nat set \<Rightarrow> bool" where "iz carrier"
+
+ML \<open>
+fun var_names th = map (#1 o #1) (Term.add_vars (Thm.prop_of th) []);
+val _ = check "fun outside a block: a clause variable named like a key"
+  (member (op =) (var_names (hd @{thms nz.simps})) "carrier");
+val _ = check "inductive outside a block: a clause variable named like a key"
+  (member (op =) (var_names (hd @{thms iz.intros})) "carrier");
+\<close>
+
+context monoid
+begin
+fun cpw :: "'a \<Rightarrow> nat \<Rightarrow> 'a" where
+  "cpw x 0 = x"
+| "cpw x (Suc n) = mult x (cpw x n)"
+fun cml :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" where "cml x le = mult x le"
+inductive cmi :: "'a \<Rightarrow> bool" where "x \<in> carrier \<Longrightarrow> cmi x" | "cmi x \<Longrightarrow> cmi (mult x x)"
+
+ML \<open>
+(*no variable and no type variable of a name that the block's structure reads: the rule, as the
+  block exports it, has the type variable 'a only*)
+fun clean names th =
+  let val prop = Thm.prop_of th in
+    not (exists (member (op =) names) (var_names th)) andalso
+      map (#1 o #1) (Term.add_tvars prop []) @ map #1 (Term.add_tfrees prop []) = ["'a"]
+  end;
+val _ = check "fun in a block: a field name read by the structure leaves nothing"
+  (forall (clean ["mult"]) @{thms cpw.simps});
+val _ = check "fun in a block: a field name and a variable named like a key in one clause"
+  (clean ["mult"] (hd @{thms cml.simps}) andalso member (op =) (var_names (hd @{thms cml.simps})) "le");
+val _ = check "inductive in a block"
+  (forall (clean ["mult", "carrier"]) @{thms cmi.intros});
+\<close>
+end
+
+text \<open>A header: a key that nothing provides there is closed as a variable.\<close>
+
+concept 'a hz = "'a group" + assumes hz_le: "\<And>x::'a. le x x \<longrightarrow> x \<in> carrier"
+
+ML \<open>
+fun abs_names (Abs (x, _, b)) = x :: abs_names b
+  | abs_names (t $ u) = abs_names t @ abs_names u
+  | abs_names _ = [];
+val _ =
+  let
+    val prop = Thm.prop_of @{thm hz.hz_le};
+    val names = map (#1 o #1) (Term.add_vars prop []) @ abs_names prop;
+  in
+    check "a header: le a variable of the assumption, carrier read by the structure"
+      (member (op =) names "le" andalso not (member (op =) names "carrier"))
+  end;
+\<close>
+
+text \<open>A locale sees the name as a free variable of its assumption, as it sees another name that
+  is no key; a \<open>fixes\<close> of it after the assumption is refused as for that name.\<close>
+
+locale lz = fixes x :: nat assumes lz: "x \<in> carrier"
+locale lzx = fixes x :: nat assumes lzx: "x \<in> carrierx"
+
+ML \<open>
+(*lzx's parameter, assumption and predicate under lz's names*)
+fun renamed t =
+  Term.map_aterms
+    (fn Var (("carrierx", i), T) => Var (("carrier", i), T)
+      | Free ("carrierx", T) => Free ("carrier", T)
+      | Const (c, T) => Const (if c = \<^const_name>\<open>lzx\<close> then \<^const_name>\<open>lz\<close> else c, T)
+      | t => t) t;
+val _ = check "a locale: as for another name"
+  (map (#1 o #1) (Locale.params_of \<^theory> \<^locale>\<open>lz\<close>) =
+    map ((fn "carrierx" => "carrier" | n => n) o #1 o #1) (Locale.params_of \<^theory> \<^locale>\<open>lzx\<close>)
+  andalso Thm.prop_of @{thm lz.lz} aconv renamed (Thm.prop_of @{thm lzx.lzx}));
+fun fixes_after name =
+  refusal \<^theory> ("locale " ^ name ^ "_l = assumes \"(0::nat) \<in> " ^ name ^ "\" fixes " ^ name ^ " :: \"nat set\"");
+val _ = check "a locale: the fixes after the assumption, as for another name"
+  (fixes_after "carrier" = SOME "Duplicate fixed variable(s): \"carrier\"" andalso
+    fixes_after "carrierx" = SOME "Duplicate fixed variable(s): \"carrierx\"");
+\<close>
+
+text \<open>A definition whose constant is named like a key that nothing provides.\<close>
+
+definition "le (x::nat) y = (x \<le> y)"
+
+ML \<open>
+val _ = check "a definition of a constant named like a key"
+  (can (Sign.the_const_type \<^theory>) \<^const_name>\<open>le\<close>);
+\<close>
+
+text \<open>Whether the name reads as a free variable is decided where it is parsed, as Isabelle decides it:
+  a locale parses its assumption before the \<open>fixes\<close> after it, so the assumption reads the
+  constant.\<close>
+
+locale le_l = assumes le_l: "le (0::nat) 1" fixes le :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+
+ML \<open>
+val _ = check "a locale's assumption before the fixes of a constant's name: the constant"
+  (Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>le\<close>) (Thm.prop_of @{thm le_l.le_l}));
 \<close>
 
 end
