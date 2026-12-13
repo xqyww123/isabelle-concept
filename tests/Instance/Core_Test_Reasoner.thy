@@ -849,4 +849,24 @@ ML \<open>
     member (op aconv) items (Concept_Reasoner.rule_prop rule)) rows));
 \<close>
 
+
+section \<open>A subgoal under a parameter in the first stage\<close>
+
+text \<open>An item rule over a parameter gives the obligation of mg the subgoal
+  \<open>\<And>i. monoid (mcomp (mg n) i)\<close>, whose value is the abstraction \<open>\<lambda>i. capn n i\<close>.  The first
+  stage asks whether a rule can be used on its conclusion with the parameter fixed: the rule of
+  capn can, so the second stage proves it.  The question was asked of the conclusion with the
+  parameter a loose bound variable before, and the command failed.\<close>
+
+concept 'a mgraded = mcomp :: "nat \<Rightarrow> 'a monoid" + assumes mc: "monoid (mcomp i)"
+
+concept_instance capn: monoid
+  where carrier = "{0..int n + int i}"  mult = "max"  one = "0 :: int"
+  for n i :: nat
+  by (auto simp: max_def)
+
+concept_instance mg: mgraded where mcomp = "\<lambda>i. capn n i" for n :: nat
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
 end

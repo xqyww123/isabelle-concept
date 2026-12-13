@@ -1039,13 +1039,19 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
             {instantiate = false, conditions = false, max_distance = NONE,
              warn_goal_limit = true}
             ctxt);
+    (*a subgoal read with its parameters fixed, as concept_fact reads one: the context that
+      fixes them, and its conclusion, a proposition, which path keeps and has_applicable_rule
+      is asked of*)
+    fun focus goal =
+      let val ((_, body), ctxt') = Variable.focus NONE goal ctxt
+      in (ctxt', Logic.strip_imp_concl body) end;
     (*path: the goals that are being taken apart, from the goal at the top down to this one*)
     fun construct path P i =
       (resolve_tac ctxt [#construction (Concept_Package.the_concept thy P)]
         THEN_ALL_NEW (Concept_Type.selector_simp_tac ctxt [] THEN_ALL_NEW continue path)) i
     and continue path i =
       SUBGOAL (fn (goal, _) =>
-        (case Logic.strip_assums_concl goal of
+        (case #2 (focus goal) of
           prop as \<^Const_>\<open>Trueprop for \<open>Const (P, _) $ u\<close>\<close> =>
             if P = base orelse is_none (Concept_Package.get_concept thy P) then all_tac
             else if u aconv x andalso is_some to_source then
@@ -1058,18 +1064,20 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
       closed, and taken apart; else on another structure*)
     and after_source path i =
       SUBGOAL (fn (goal, _) =>
-        (case Logic.strip_assums_concl goal of
+        (case #2 (focus goal) of
           prop as \<^Const_>\<open>Trueprop for \<open>Const (P, _) $ u\<close>\<close> =>
             if u aconv x then construct (prop :: path) P i else other path i
         | _ => all_tac)) i
     (*P u for another structure u: left where a rule can be used on it, else taken apart*)
     and other path i =
       SUBGOAL (fn (goal, _) =>
-        (case Logic.strip_assums_concl goal of
-          prop as \<^Const_>\<open>Trueprop for \<open>Const (P, _) $ _\<close>\<close> =>
-            if Concept_Search.has_applicable_rule ctxt path prop then all_tac
-            else construct (prop :: path) P i
-        | _ => all_tac)) i;
+        let val (ctxt', concl) = focus goal in
+          (case concl of
+            prop as \<^Const_>\<open>Trueprop for \<open>Const (P, _) $ _\<close>\<close> =>
+              if Concept_Search.has_applicable_rule ctxt' path prop then all_tac
+              else construct (prop :: path) P i
+          | _ => all_tac)
+        end) i;
     val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
     fun on_source eq =
       CONVERSION (Conv.concl_conv ~1 (HOLogic.Trueprop_conv (Conv.arg_conv (Conv.rewr_conv eq))));
