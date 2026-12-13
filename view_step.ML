@@ -633,24 +633,29 @@ fun insertion_pass run ts =
 (** the step at stage -200 **)
 
 (*SPEC_v4 3.8, the early exit at reading: no head's own type and no written type of the batch
-  mentions a concept type, so no position asks a concept and A0 has nothing to copy*)
+  mentions a concept type, so no position asks a concept and A0 has nothing to copy.  Each
+  constant's own type is tested once; the TYPE terms of the positions, which the check gets after
+  the batch (Syntax_Phases.check_terms), carry type parameters only.*)
 fun needs_step ctxt ts =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun raw_mentions T = Term.exists_subtype (is_some o owner_of thy) T;
     fun carried T = T <> dummyT andalso not (Type_Infer.is_paramT T) andalso mentions ctxt T;
+    val const_type = Type_Infer_Context.const_type ctxt;
     fun const_hit c =
-      (case Type_Infer_Context.const_type ctxt c of SOME T => raw_mentions T | NONE => false);
+      c <> "_type_constraint_" andalso
+        (case const_type c of SOME T => raw_mentions T | NONE => false);
     fun var_hit t = (case declared ctxt t of SOME T => raw_mentions T | NONE => false);
     fun walk (Const ("_type_constraint_", Type ("fun", [T, _]))) =
           not (is_pos_type T) andalso mentions ctxt T
-      | walk (Const (c, T)) = const_hit c orelse carried T
+      | walk (Const (\<^const_name>\<open>Pure.type\<close>, Type (\<^type_name>\<open>itself\<close>, [T]))) = carried T
+      | walk (Const (_, T)) = carried T
       | walk (t as Free _) = var_hit t
       | walk (t as Var _) = var_hit t
       | walk (Abs (_, T, b)) = carried T orelse walk b
       | walk (t $ u) = walk t orelse walk u
       | walk _ = false;
-  in exists walk ts end;
+  in exists const_hit (fold Term.add_const_names ts []) orelse exists walk ts end;
 
 (*whether the step runs on the batch*)
 fun runs ctxt ts = Config.get ctxt enabled andalso needs_step ctxt ts;

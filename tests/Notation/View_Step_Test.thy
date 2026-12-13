@@ -866,6 +866,26 @@ ML_val \<open>
 \<close>
 end
 
+text \<open>In the package's own printing, D's folding first: a view directly over a base printed as
+  notation stays (D 8.5, SPEC_v4 3.5), and the text reads back as the same term; so does the
+  shorter text.\<close>
+
+context fixes R :: "'a rng" begin
+ML_val \<open>
+  let
+    val ctxt = \<^context>;
+    val t = reads read_as_term ctxt ("units (rng.add R)", "units (grp.mon (rng.add R))");
+    val printed = Pretty.pure_string_of (Syntax.pretty_term ctxt t);
+  in
+    if printed <> "units (grp.mon add\<^bsub>R\<^esub>)" then failed ("prints as " ^ quote printed)
+    else if not (the_reading read_as_term ctxt printed aconv t) then failed (quote printed ^ " reads back otherwise")
+    else if not (the_reading read_as_term ctxt "units add\<^bsub>R\<^esub>" aconv t) then
+      failed "units add\<^bsub>R\<^esub> reads otherwise"
+    else ()
+  end
+\<close>
+end
+
 text \<open>Zone D's trigger (SPEC_v4 3.2, 3.5): at printing its payload is opaque; the same term
   outside a payload is the control.\<close>
 
