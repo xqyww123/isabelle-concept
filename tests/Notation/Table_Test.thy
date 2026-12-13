@@ -614,6 +614,52 @@ val _ = check "the instance's concept declares the key afterwards: accepted"
       "context pt begin definition ptb (infixl \"\<boxtimes>\" 70) where \"ptb x y = pmul x y\" end"));
 \<close>
 
+text \<open>Nor does an assumption of a refinement's header on another structure fill a key the
+  refinement has declared: another concept's declaration that would reach the key only that way
+  is not refused either (3.3 item 3; 3.7).  pu has no imports, so its declaration reaches pv on
+  sets only through pv's assumption.\<close>
+
+concept 'a pu = pu_carrier :: "'a set" + pumul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes pu_triv: "True"
+
+consts puset :: "'a pu \<Rightarrow> 'a set pu"
+axiomatization where pu_puset: "pu (puset X)" and concept_puset: "concept (puset X)"
+
+concept 'a pv = "'a pu" + assumes v: "pu (puset \<S>)"
+
+context pv
+begin
+definition pvs :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<boxdot>\<close> 70) where "pvs A B = A \<inter> B"
+end
+
+ML \<open>
+val pud_refusal = refusal \<^theory>
+  "context pu begin definition pud (infixl \"\<boxdot>\" 70) where \"pud x y = pumul x y\" end";
+val _ = check ("the assumption's concept declares the key afterwards: accepted; " ^ the_default "" pud_refusal)
+  (is_none pud_refusal);
+\<close>
+
+text \<open>Where it reaches the refinement through that assumption on a more general pattern than the
+  refinement's own, it is a rebinding (3.7 rule 1), refused in either order.\<close>
+
+context pv
+begin
+definition pvn :: "nat \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixr \<open>\<boxminus>\<close> 70) where "pvn n A = A"
+end
+
+context pu
+begin
+definition pub :: "'b \<Rightarrow> 'a \<Rightarrow> 'a" (infixr \<open>\<boxplus>\<close> 70) where "pub n x = pumul x x"
+end
+
+ML \<open>
+val _ = check "the refinement first, then the assumption's concept, on a more general pattern: refused"
+  (is_some (refusal \<^theory>
+    "context pu begin definition pua :: \"'b \<Rightarrow> 'a \<Rightarrow> 'a\" (infixr \"\<boxminus>\" 70) where \"pua n x = pumul x x\" end"));
+val _ = check "the assumption's concept first, then the refinement: refused"
+  (is_some (refusal \<^theory>
+    "context pv begin definition pvm :: \"nat \<Rightarrow> 'a set \<Rightarrow> 'a set\" (infixr \"\<boxplus>\" 70) where \"pvm n A = A\" end"));
+\<close>
+
 concept_instance (in qgroup) qpt: pt
   where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
   by -

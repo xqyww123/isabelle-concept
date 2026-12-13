@@ -956,10 +956,13 @@ fun theory_cache name (stamp: theory -> 'b) (same: 'b * 'b -> bool)
       end;
   in cached end;
 
+(*an entry whose key is none of keys, each a name with a pattern*)
+fun lacking_key keys =
+  let val keys' = map key_of keys
+  in fn entry => not (member (op =) keys' (key_of (entry_key entry))) end;
+
 (*an entry whose key none of entries has*)
-fun lacking (entries: entry list) =
-  let val keys = map (key_of o entry_key) entries
-  in fn entry => not (member (op =) keys (key_of (entry_key entry))) end;
+fun lacking (entries: entry list) = lacking_key (map entry_key entries);
 
 fun owner_of thy name = #owner (Concept_Type.the_info thy name);
 
@@ -2220,13 +2223,19 @@ fun check_binding thy {concept = c, key, term} =
           | own =>
               let
                 val O = owner_of thy d;
-                (*what d gets from c, but not by its own imports: those never fill a key that d has
-                  declared (3.3 item 3)*)
+                (*what d gets from c: the sources that say another structure fill only keys (name
+                  and pattern) that d has not declared (3.3 item 3); those that say its own
+                  structure come on every key*)
+                fun says_own_structure Major = true
+                  | says_own_structure Edge = true
+                  | says_own_structure _ = false;
+                val undeclared = lacking_key (map (fn {key, term, ...}: own => (key, fastype_of term)) own);
                 val got =
                   if O = d then []
                   else
                     inherited thy_with d
-                    |> filter (fn e => #key e = key andalso #concept e = c andalso #category e <> Import);
+                    |> filter (fn e => #key e = key andalso #concept e = c andalso
+                        (says_own_structure (#category e) orelse undeclared e));
               in
                 (case get_first (fn t => find_first (fn e => rebinds thy symbol (#term t) (#term e)) own) got of
                   SOME e =>
