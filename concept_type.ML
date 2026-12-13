@@ -1708,16 +1708,16 @@ datatype left_side_origin =
   | Procedure of string
   | Congruence of {assumes: bool};
 
-(*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
-  the entries to run it, each within a bound.  A procedure that the selector Simpset calls
-  gets a context with the counters of the entry*)
-local
-
 (*a congruence rule f xs == f ys under which every argument is rewritten; one with the same term
   at an argument of both sides (the branches of if and case) leaves that argument as it is*)
 fun rewrites_all_args cong =
   let val (lhs, rhs) = Logic.dest_equals (Thm.concl_of cong)
   in not (ListPair.exists (op aconv) (#2 (strip_comb lhs), #2 (strip_comb rhs))) end;
+
+(*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
+  the entries to run it, each within a bound.  A procedure that the selector Simpset calls
+  gets a context with the counters of the entry*)
+local
 
 (*A simpset with what the package asks of its left sides, made in one pass when first asked
   for.  heads: the constants at the head of a left side of its rewrite rules, simprocs and
@@ -2018,22 +2018,22 @@ fun skeleton thy w (seen: (term * term) list) =
       | NONE =>
           let val x = Var (("x", length seen), fastype_of w) in (x, (w, x) :: seen) end));
 
-(*The value of a selector on a structure, ct being the selector applied to the structure: the
-  equation of the skeleton of the structure, at ct; none where the selector reads nothing of
-  that skeleton.  What is stored answers, when the theory has the theory of that; else the
-  equation is made, in the home of the skeleton or in the theory, and it, or that there is
-  none, is stored unless what is stored serves the theories that the new entry serves.
+(*The value of a selector on a structure, t being the selector applied to the structure, which
+  has no loose bound variables: the equation of the skeleton of the structure, not transferred
+  to thy; none where the selector reads nothing of that skeleton.  What is stored answers, when
+  the theory has the theory of that; else the equation is made, in the home of the skeleton or
+  in the theory, and it, or that there is none, is stored unless what is stored serves the
+  theories that the new entry serves.
   It is made by value_equation, in a context of a theory alone: such a context has none of the
   counters around the call, so that the bounds around count the same whether the equation was
   stored or not.  value_equation takes no simplifier step and starts no search.  A way of making
   it that takes steps which the bounds around are to limit, or that can start a search, which
   could ask for the same key again, needs more: the steps kept with the equation and charged
   where it is found stored, and the keys that are being made*)
-fun stored_value ctxt ct =
+fun skeleton_value thy t =
   let
-    val thy = Proof_Context.theory_of ctxt;
     val thy_id = Context.theory_id thy;
-    val (f, w) = Term.dest_comb (Thm.term_of ct);
+    val (f, w) = Term.dest_comb t;
     val (w', _) = skeleton thy w [];
     val key = f $ w';
     fun peek tab = Option.mapPartial Unsynchronized.weak_peek (Termtab.lookup tab key);
@@ -2052,7 +2052,7 @@ fun stored_value ctxt ct =
             let val ctxt' = Proof_Context.init_global thy'
             in value_equation ctxt' (Thm.cterm_of ctxt' key) end);
         val c = (case value of SOME th => Value (Thm.trim_context th) | NONE => No_Value thy_id);
-      in Synchronized.change cache (kept c); Option.map (Thm.transfer thy) value end;
+      in Synchronized.change cache (kept c); value end;
   in
     if is_Var w' then NONE
     else
@@ -2060,11 +2060,16 @@ fun stored_value ctxt ct =
         peek (#2 (Synchronized.value cache))
         |> Option.mapPartial (Option.filter (fn c => serves c thy_id))
        of
-        SOME (Value th) => SOME (Thm.transfer thy th)
+        SOME (Value th) => SOME th
       | SOME (No_Value _) => NONE
       | NONE => made ())
-      |> Option.map (at_cterm ct)
   end;
+
+(*the value of a selector on a structure, ct being the selector applied to the structure: that
+  of skeleton_value, at ct*)
+fun stored_value ctxt ct =
+  let val thy = Proof_Context.theory_of ctxt
+  in skeleton_value thy (Thm.term_of ct) |> Option.map (at_cterm ct o Thm.transfer thy) end;
 
 (*the case constant of a datatype with one constructor: the constructor and the case theorem,
   both of the registration of the datatype that has this case constant*)
@@ -2893,42 +2898,143 @@ fun node_leaf_step ctxt ct =
   then selector_proc ctxt ct
   else NONE;
 
-(*whether node_leaf_conv may rewrite t, a test that costs little*)
-fun has_node_leaf_redex thy = Term.exists_subterm (node_leaf_redex thy);
+(*Whether the step of node_leaf_conv may apply in t, a test that costs little: node_leaf_redex
+  holds at a subterm, at a leaf only where skeleton_value gives a value or the subterm has loose bound
+  variables, which a skeleton cannot take.  The test of select for a value that begins with a
+  pattern needs a context and is not made: such a leaf passes, which costs only a walk that
+  changes nothing.  Inner subterms first, so that a leaf above a node redex is not looked up*)
+fun has_node_leaf_redex thy =
+  let
+    fun redex (t as Const (c, _) $ _) =
+          node_leaf_redex thy t andalso
+          (not (is_field thy c) orelse loose_bvar (t, 0) orelse is_some (skeleton_value thy t))
+      | redex _ = false;
+    fun ex (t as u $ v) = ex u orelse ex v orelse redex t
+      | ex (Abs (_, _, b)) = ex b
+      | ex _ = false;
+  in ex end;
 
-(*ct rewritten by node_leaf_step bottom-up to the end, as simp does; beta
-  redexes are contracted on the way.  By rewr_conv: the walk needs an equation
-  whose left side is the term itself, and the schematic variables of the
-  step's equation need not be those of ct*)
-fun node_leaf_conv ctxt =
-  Merely_Rewrite.bottom_fixpoint_conv Merely_Rewrite.default_options
-    (fn ctxt' => fn ct =>
-      (case node_leaf_step ctxt' ct of
-        SOME th => Conv.rewr_conv th ct
-      | NONE => Conv.no_conv ct))
-    ctxt;
+(*the step at a constant with a selector simproc (kind_arities) applied to one argument, the only
+  terms where node_leaf_redex holds.  A leaf applied to further arguments needs no left side of
+  its own: simp rewrites its function part, the leaf on the structure, first.  No left side
+  where the theory has no such constant*)
+fun node_leaf_simproc thy =
+  let
+    fun add_lhs (c, _) =
+      if null (kind_arities thy c) then I
+      else
+        let val T = Sign.the_const_type thy c
+        in cons (Const (c, T) $ Var (("x", 0), domain_type T)) end;
+  in
+    Simplifier.cert_simproc thy
+      {name = "Concept_Type.node_leaf_step", kind = Simplifier.Simproc,
+       lhss = Symtab.fold add_lhs (Kinds.get thy) [],
+       proc = Morphism.entity (K node_leaf_step), identifier = []}
+  end;
 
-(*a side of a rule: every proper subterm by node_leaf_conv, the side itself
-  kept, then beta normal; again where the beta step changes the side, which
-  can bring a term where node_leaf_redex holds below it*)
+(*the simpset of node_leaf_conv made last: the simpset and the Kinds table of the context it was
+  made for, the congruence rules of that simpset, the simpset made*)
+val node_leaf_simpset_cache =
+  Synchronized.var "Concept_Type.node_leaf_simpset"
+    (NONE: (simpset * const_kind Symtab.table * (cong_name * thm) list * simpset) option);
+
+(*The simpset of node_leaf_conv in ctxt: HOL_basic_ss, whose subgoaler and solvers rewrite the
+  conditions of the congruence rules, with the step of the theory (node_leaf_simproc) and the
+  congruence rules of the simpset of ctxt that leave an argument as it is (not
+  rewrites_all_args): the branches of if and case.  Those of the context where a rule is
+  declared stand for those where simp uses or deletes it; otherwise simp del warns "Rewrite rule
+  not in simpset" and the rule stays.  Congruence procedures and extended congruence rules are
+  not taken.
+  Made again only where the Kinds table or the congruence rules are not the same as for the
+  simpset made last.  The same table gives the same left sides of the step in every theory that
+  has it, the descendants of the theory that made it, and simp only matches them, in the theory
+  where it runs.  A congruence rule must be the same theorem: one with the same statement may
+  come from an unrelated theory (a theory checked again), where simp cannot use it*)
+fun node_leaf_simpset ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val ss = Simplifier.simpset_of ctxt;
+    val kinds = Kinds.get thy;
+    val cached = Synchronized.value node_leaf_simpset_cache;
+    (*simp_trace off: it would trace every left side added*)
+    fun made congs =
+      Simplifier.simpset_map (Config.put Simplifier.simp_trace false ctxt)
+        (Simplifier.add_proc (node_leaf_simproc thy) #>
+          fold Simplifier.add_eqcong (filter_out rewrites_all_args (map #2 congs)))
+        HOL_basic_ss;
+    fun renewed () =
+      let
+        val congs = Simplifier.dest_congs ss;
+        val ss' =
+          (case cached of
+            SOME (_, kinds0, congs0, ss0') =>
+              if pointer_eq (kinds, kinds0) andalso
+                eq_list (eq_pair (op =) pointer_eq) (congs, congs0)
+              then ss0'
+              else made congs
+          | NONE => made congs);
+      in
+        Synchronized.change node_leaf_simpset_cache (K (SOME (ss, kinds, congs, ss')));
+        ss'
+      end;
+  in
+    (case cached of
+      SOME (ss0, kinds0, _, ss') =>
+        if pointer_eq (ss, ss0) andalso pointer_eq (kinds, kinds0) then ss' else renewed ()
+    | NONE => renewed ())
+  end;
+
+(*ct rewritten by simp with the step alone (node_leaf_simpset), as simp rewrites with the
+  selector simproc: bottom-up to the end, beta redexes contracted on the way, the branches of
+  if and case left as they are.  A term where the step or a beta step applies is eta-contracted
+  first; a term where neither applies is returned as it is, without a run of simp*)
+fun node_leaf_conv ctxt ct =
+  let val t = Thm.term_of ct in
+    if has_node_leaf_redex (Proof_Context.theory_of ctxt) t orelse
+      Term.exists_subterm (fn Abs _ $ _ => true | _ => false) t
+    then Simplifier.rewrite (Simplifier.put_simpset (node_leaf_simpset ctxt) ctxt) ct
+    else Conv.all_conv ct
+  end;
+
+(*whether node_leaf_conv, rewriting t as a whole, leaves t itself as it is: the head of t is a
+  variable or a constant at which node_leaf_redex never holds, so that neither the step nor
+  beta applies at t or at a function part of t, whatever its arguments become*)
+fun root_kept thy t =
+  (case Term.head_of t of
+    (*a constant without a selector simproc, hence where node_leaf_redex never holds*)
+    Const (c, _) => null (kind_arities thy c)
+  | Abs _ => false
+  | _ => true);
+
+(*a side of a rule as simp has rewritten a term where it tries its rules: a beta redex at the
+  root contracted, the proper subterms by node_leaf_conv, the side itself kept.  Where
+  root_kept holds, node_leaf_conv on the whole side, so that simp applies the congruence rule
+  of its head as well (an if or a case at the root); else on each part of the root apart, then
+  again where a beta redex is at the root, which can bring a term where node_leaf_redex holds
+  below it*)
 fun side_conv ctxt ct =
-  (Conv.sub_conv node_leaf_conv ctxt then_conv
-    Conv.try_conv (Conv.changed_conv (Thm.beta_conversion true) then_conv
-      side_conv ctxt)) ct;
+  (case Thm.term_of ct of
+    Abs _ $ _ => (Thm.beta_conversion false then_conv side_conv ctxt) ct
+  | t =>
+      if root_kept (Proof_Context.theory_of ctxt) t then node_leaf_conv ctxt ct
+      else
+        (Conv.sub_conv node_leaf_conv ctxt then_conv
+          (fn ct' =>
+            (case Thm.term_of ct' of
+              Abs _ $ _ => side_conv ctxt ct'
+            | _ => Conv.all_conv ct'))) ct);
 
-(*The rules that the mksimps function makes of a theorem without hypotheses,
-  each side of each rule by side_conv: that is the form that simp has given a
+(*The rules that the mksimps function makes of a theorem, each side of each
+  rule by side_conv: that is the form that simp has given a
   term when it tries its rules there, since it rewrites the subterms first and
   tries the rules before the selector simproc.  So a left side meets a goal
-  that simp has rewritten, except in the branches of if and case, which simp
-  leaves until the condition is decided; a right side is what simp would
-  rewrite it to.  None where nothing changes.  A rule whose two sides become
-  one term states what the equations of this layer give: it stays as it is
-  written*)
+  that simp has rewritten, also where simp leaves the branches of if and case
+  as they are written until the condition is decided; a right side is what
+  simp would rewrite it to.  None where nothing changes.  A rule whose two
+  sides become one term states what the equations of this layer give: it
+  stays as it is written*)
 fun normalized_rules ctxt th =
-  if not (null (Thm.hyps_of th)) orelse
-    not (has_node_leaf_redex (Proof_Context.theory_of ctxt) (Thm.concl_of th))
-  then NONE
+  if not (has_node_leaf_redex (Proof_Context.theory_of ctxt) (Thm.concl_of th)) then NONE
   else
     let
       val rules = #1 (Simplifier.get_mksimps_context ctxt th ctxt);
@@ -2952,9 +3058,11 @@ fun normalized_rules ctxt th =
 
 (*in the simpset only: in the selector Simpset it would rewrite the rules of
   that simpset by themselves.  Not kept by clear_simpset: without the selector
-  simproc, as in simp only:, a rule meets the goal as written.  Theorems with
-  hypotheses are left as they are: the premises that simp assumes, and facts
-  that use an assumption of their context*)
+  simproc, as in simp only:, a rule meets the goal as written.  It also gets
+  every premise that simp assumes, at every call of simp, and facts that use an
+  assumption of their context; those that assumption destruction takes apart
+  reach it through the handler "concept", which gives the rules of the
+  handlers after it: hence the priority below that of "concept"*)
 val _ =
   Theory.setup (Context.theory_map (Simplifier.map_simpset
     (Simplifier.add_mksimps_handler
@@ -2963,7 +3071,7 @@ val _ =
          {patterns =
            [HOLogic.mk_Trueprop (Free ("P", HOLogic.boolT)),
             Logic.mk_equals (Free ("x", TFree ("'a", [])), Free ("y", TFree ("'a", [])))],
-          priority = ~1, kept_by_clear_simpset = false, handler = normalized_rules}))));
+          priority = ~2, kept_by_clear_simpset = false, handler = normalized_rules}))));
 
 
 (** text that reads back **)

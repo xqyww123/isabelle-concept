@@ -6100,13 +6100,15 @@ val _ =
 
 (** the premises that the simplifier assumes **)
 
+val simp_handler_name = "concept";
+
 (*The handler of simp.  It gets a theorem with hypotheses: a part of a premise that the
   simplifier assumes, as the handlers of HOL have split it, or a rule that the user gives in a
   proof and that depends on an assumption.  It is taken apart with the mask of its hypotheses
-  (where the package makes a form it is only put: Concept_Type.making_form), and the rules that
-  the simplifier makes of it by default are kept; for a rule of the user the simplifier drops
-  what the handler did to the context, and the fact is mostly known already.  Where the premise
-  is registered, the work done on it once is merged instead.
+  (where the package makes a form it is only put: Concept_Type.making_form), and the rules the
+  handlers after it give are kept; for a rule of the user the simplifier drops what the handler
+  did to the context, and the fact is mostly known already.  Where the premise is registered,
+  the work done on it once is merged instead.
   A theorem without hypotheses, and one without work, is passed over: the simplifier goes on as
   without the handler*)
 fun simp_handler ctxt th =
@@ -6124,13 +6126,17 @@ fun simp_handler ctxt th =
                 (destruct_assms {safe_intro = false, notation = false, masked_entries = true}
                   Internal_Call [th])
                 ctxt);
-    in SOME (Simplifier.get_mksimps_context ctxt' th ctxt') end;
+      val without_handler = Simplifier.del_mksimps_handler simp_handler_name ctxt';
+    in SOME (#1 (Simplifier.mksimps_context th without_handler), ctxt') end;
 
+(*It must come before concept_normalize of the type layer, whose priority is lower: it keeps
+  what it did to the context only by giving the rules, so it gives those of the handlers after
+  it, concept_normalize among them*)
 val _ =
   Theory.setup (fn thy =>
     let
       val handler =
-        ("concept",
+        (simp_handler_name,
           Simplifier.make_mksimps_handler
            {patterns = [HOLogic.mk_Trueprop (Free ("P", HOLogic.boolT))], priority = ~1,
             kept_by_clear_simpset = false, handler = simp_handler});

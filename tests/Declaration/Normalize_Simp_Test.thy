@@ -6,10 +6,13 @@ text \<open>A simp rule is declared with each of its two sides in the form that 
   has given a term when it tries its rules there: every proper subterm, a head
   with its first arguments too, rewritten by the node equations and the values
   of leaves mapped by a header where as far as they go, and no beta redex; the
-  side itself is not rewritten by them.  A rule whose two sides become one term
-  is kept as it is written (ai-artifacts/CONCEPT_COMPLETION_PLAN.md D6,
-  CONCEPT_DESIGN_T_TYPE_LAYER.md 7.2).  Facts with hypotheses, the selector
-  Simpset, simp only: and leaves on an instance are left as they are.\<close>
+  side itself is not rewritten by them, nor are the branches of if and case,
+  which simp leaves until the condition is decided.  A rule whose two sides
+  become one term is kept as it is written
+  (ai-artifacts/CONCEPT_COMPLETION_PLAN.md D6, CONCEPT_DESIGN_T_TYPE_LAYER.md
+  7.2).  Facts with hypotheses are rewritten too, and so is every premise that
+  simp assumes; the selector Simpset, simp only: and leaves on an instance are
+  left as they are.\<close>
 
 declare [[quick_and_dirty]]
 
@@ -19,12 +22,14 @@ struct
 
 fun prop ctxt s = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt) s;
 
-(*whether simp proves the goal*)
-fun simp_proves ctxt s =
-  (case Seq.pull (ALLGOALS (asm_full_simp_tac ctxt) (Goal.init (Thm.cterm_of ctxt (prop ctxt s))))
-   of
+(*whether the tactic of the context proves the goal*)
+fun proves tac ctxt s =
+  (case Seq.pull (ALLGOALS (tac ctxt) (Goal.init (Thm.cterm_of ctxt (prop ctxt s)))) of
     SOME (st, _) => Thm.nprems_of st = 0
   | NONE => false);
+
+(*whether simp proves the goal*)
+val simp_proves = proves asm_full_simp_tac;
 
 (*Isabelle's own printing, without the uncheck phases of packages*)
 fun show ctxt t =
@@ -49,6 +54,13 @@ fun has_simp ctxt part = not (null (simp_rules ctxt part));
 (*whether a simp rule of the context, shown, has all the parts in it*)
 fun has_simp_with ctxt parts =
   exists (fn r => forall (fn p => String.isSubstring p r) parts) (simp_rules ctxt "");
+
+(*the two sides of the simp rules of the context whose left side has the
+  constant c at its head*)
+fun simp_sides ctxt c =
+  Simplifier.dest_simps (Simplifier.simpset_of ctxt)
+  |> map (Logic.dest_equals o Thm.concl_of o #2)
+  |> filter (fn (l, _) => (case Term.head_of l of Const (c', _) => c' = c | _ => false));
 
 (*whether a simp rule with the part in it has a lambda applied to an argument*)
 fun has_beta_redex ctxt part =
@@ -277,6 +289,97 @@ ML_val \<open>
 \<close>
 
 
+section \<open>The branches of if and case\<close>
+
+text \<open>simp rewrites the condition of an if and the argument that a case
+  inspects, and leaves the branches as they are written until the condition is
+  decided (the congruence rules if_weak_cong and case_cong_weak): so does a
+  rule, whose condition is rewritten and whose branches are kept\<close>
+
+axiomatization tag_i tag_c :: "'a set \<Rightarrow> bool" and opt_of :: "'a set \<Rightarrow> nat option"
+  and tag_j :: "('a, 'b) ghom \<Rightarrow> 'a set"
+
+lemma (in ghom) i1 [simp]:
+  "tag_i (if tag_c (units (grp.mon (ghom.GA \<S>))) then units (grp.mon (ghom.GA \<S>)) else {})"
+  sorry
+
+lemma (in ghom) i2 [simp]:
+  "tag_i (case opt_of (units (grp.mon (ghom.GA \<S>))) of
+    None \<Rightarrow> units (grp.mon (ghom.GA \<S>)) | Some n \<Rightarrow> {})"
+  sorry
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  fun lower t = String.isPrefix "units (mhom.MA (ghom.mhom " (N.show ctxt t);
+  fun upper t = String.isPrefix "units (grp.mon (ghom.GA " (N.show ctxt t);
+  val lhss = map #1 (N.simp_sides ctxt \<^const_name>\<open>tag_i\<close>);
+  \<^assert> (lhss |> exists
+    (fn _ $ (Const (\<^const_name>\<open>If\<close>, _) $ (_ $ c) $ x $ _) =>
+        lower c andalso upper x
+      | _ => false));
+  \<^assert> (lhss |> exists
+    (fn _ $ (Const (\<^const_name>\<open>case_option\<close>, _) $ x $ _ $ (_ $ s)) =>
+        lower s andalso upper x
+      | _ => false));
+  \<^assert> (N.simp_proves ctxt
+    ("ghom h \<Longrightarrow> tag_i (if tag_c (units (grp.mon (ghom.GA h))) " ^
+      "then units (grp.mon (ghom.GA h)) else {})"));
+  \<^assert> (N.simp_proves ctxt
+    ("ghom h \<Longrightarrow> tag_i (case opt_of (units (grp.mon (ghom.GA h))) of " ^
+      "None \<Rightarrow> units (grp.mon (ghom.GA h)) | Some n \<Rightarrow> {})"))
+\<close>
+
+text \<open>an if at the root of a side: its branches are kept too\<close>
+
+lemma (in ghom) i3 [simp]:
+  "tag_j \<S> =
+    (if tag_c (units (grp.mon (ghom.GA \<S>))) then units (grp.mon (ghom.GA \<S>)) else {})"
+  sorry
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  \<^assert> (N.simp_sides ctxt \<^const_name>\<open>tag_j\<close> |> exists
+    (fn (_, Const (\<^const_name>\<open>If\<close>, _) $ (_ $ c) $ x $ _) =>
+        String.isPrefix "units (mhom.MA (ghom.mhom " (N.show ctxt c) andalso
+        String.isPrefix "units (grp.mon (ghom.GA " (N.show ctxt x)
+      | _ => false))
+\<close>
+
+text \<open>the congruence rules are those of the context: under if_cong, which rewrites the
+  branches, the rule's branch is rewritten as the goal's is; and the simpset made for if_cong is
+  not used again where if_weak_cong is in force\<close>
+
+axiomatization tag_k :: "'a set \<Rightarrow> bool"
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  val goal =
+    "tag_k (if tag_c (units (grp.mon (ghom.GA (h :: ('a, 'b) ghom)))) " ^
+    "then units (grp.mon (ghom.GA h)) else {})";
+  val rule = Skip_Proof.make_thm \<^theory> (N.prop ctxt goal);
+  val strong = Simplifier.add_cong @{thm if_cong} ctxt;
+  \<^assert> (N.simp_proves (Simplifier.add_simps [rule] strong) goal);
+  \<^assert> (N.simp_proves (Simplifier.add_simps [rule] ctxt) goal)
+\<close>
+
+text \<open>the simpset made for one theory is not used in an unrelated one whose congruence rule
+  has the same statement (a theory checked again)\<close>
+
+axiomatization wk :: "bool \<Rightarrow> 'a set \<Rightarrow> 'a set"
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  val cong = N.prop ctxt "?b = ?c \<Longrightarrow> wk ?b ?x = wk ?c ?x";
+  val rule = Skip_Proof.make_thm \<^theory>
+    (N.prop ctxt "tag_l (wk c (units (grp.mon (ghom.GA (h :: ('a, 'b) ghom)))))");
+  fun sibling name =
+    let val thy = Sign.add_path name \<^theory>
+    in Proof_Context.init_global thy |> Simplifier.add_cong (Skip_Proof.make_thm thy cong) end;
+  val _ = Simplifier.add_simps [rule] (sibling "s1");
+  \<^assert> (can (Simplifier.add_simps [rule]) (sibling "s2"))
+\<close>
+
+
 section \<open>Deletion\<close>
 
 text \<open>simp del removes a rule as it was declared, also after a later instance whose equation of
@@ -332,17 +435,58 @@ ML_val \<open>
      SOME "tag_s (units (mhom.MA (ghom.mhom h)))")
 \<close>
 
-text \<open>a fact with a hypothesis, in a proof: simp has rewritten the goal before it meets the
-  fact, which is left as it is written\<close>
+text \<open>a fact with a hypothesis, in a proof: it is rewritten as a theorem is, so it meets the
+  goal that simp has rewritten.  So is a premise that simp assumes without simplifying it
+  (asm_simp_tac), also one under a quantifier; without the handler none of them proves the
+  goal\<close>
 
 ML_val \<open>
   val ctxt = \<^context>;
   val goal = "tag_l (units (grp.mon (ghom.GA (h :: ('a, 'b) ghom))))";
   val fact = Thm.assume (Thm.cterm_of ctxt (N.prop ctxt goal));
-  \<^assert> (not (N.simp_proves (Simplifier.add_simps [fact] ctxt) goal));
-  \<^assert>
-    (N.simp_proves
-      (Simplifier.add_simps [Skip_Proof.make_thm \<^theory> (Thm.prop_of fact)] ctxt) goal)
+  val off = Simplifier.del_mksimps_handler "concept_normalize";
+  \<^assert> (N.simp_proves (Simplifier.add_simps [fact] ctxt) goal);
+  \<^assert> (not (N.simp_proves (Simplifier.add_simps [fact] (off ctxt)) goal));
+  val premise = goal ^ " \<Longrightarrow> " ^ goal;
+  \<^assert> (N.proves asm_simp_tac ctxt premise);
+  \<^assert> (not (N.proves asm_simp_tac (off ctxt) premise));
+  val all =
+    "\<forall>h :: ('a, 'b) ghom. x \<in> mon.carrier (grp.mon (ghom.GA h)) \<Longrightarrow> " ^
+    "x \<in> mon.carrier (grp.mon (ghom.GA (hk :: ('a, 'b) ghom)))";
+  \<^assert> (N.proves asm_simp_tac ctxt all);
+  \<^assert> (not (N.proves asm_simp_tac (off ctxt) all))
+\<close>
+
+text \<open>a premise with an if: its branches are kept as written, as are those of the goal
+  (if_weak_cong), so the premise meets the goal\<close>
+
+ML_val \<open>
+  \<^assert> (N.simp_proves \<^context>
+    ("tag_l (if c then units (grp.mon (ghom.GA (h :: ('a, 'b) ghom))) else A) \<Longrightarrow> " ^
+      "Q \<or> tag_l (if c then units (grp.mon (ghom.GA h)) else A)"))
+\<close>
+
+text \<open>a premise that assumption destruction takes apart, through the handler "concept", which
+  gives the rules of the handlers after it: rewritten too, and taken apart\<close>
+
+axiomatization fg :: "'a mon \<Rightarrow> 'a grp"
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  val P = "grp (fg (grp.mon (ghom.GA (h :: ('a, 'b) ghom))))";
+  val fact = Thm.assume (Thm.cterm_of ctxt (N.prop ctxt P));
+  val goal = "Q \<or> " ^ P;
+  val off = Simplifier.del_mksimps_handler "concept_normalize";
+  \<^assert> (N.simp_proves (Simplifier.add_simps [fact] ctxt) goal);
+  \<^assert> (not (N.simp_proves (Simplifier.add_simps [fact] (off ctxt)) goal));
+  val premise = P ^ " \<Longrightarrow> " ^ goal;
+  \<^assert> (N.proves asm_simp_tac ctxt premise);
+  \<^assert> (not (N.proves asm_simp_tac (off ctxt) premise));
+  val (rules, ctxt') = Simplifier.mksimps_context fact ctxt;
+  \<^assert> (rules |> exists (fn th =>
+    String.isSubstring "fg (mhom.MA (ghom.mhom " (N.show ctxt (Thm.prop_of th))));
+  \<^assert> (Concept_Reasoner.handled_premises ctxt' |> exists (fn {prop, ...} =>
+    prop aconv Thm.prop_of fact))
 \<close>
 
 text \<open>simp only: without the selector simproc the goal stays as it is written,
@@ -364,8 +508,9 @@ ML_val \<open>\<^assert> (N.has_simp \<^context> "tag_r (mon.carrier mon0)")\<cl
 text \<open>a view with a source, where there is a node equation too: the source
   comes first, as in the selector simproc, so that the term stays as it is
   written.  g0, gh0 and he0 are global instances, so that the source equation
-  has no premise: a conditional one is refused by rewr_conv in any case, and
-  this test would not tell the check of the source apart\<close>
+  has no premise: a conditional one is not applied in any case, as the simpset
+  of node_leaf_conv proves no premise concept _, and this test would not tell
+  the check of the source apart\<close>
 
 concept ('a, 'b) hw = h: "('a, 'b) ghom"
 concept ('a, 'b) he = d: "('a, 'b) ghom" + v: "('a, 'b) hw" where h = d
@@ -383,5 +528,24 @@ axiomatization tag_h :: "('a, 'b) ghom \<Rightarrow> bool"
 lemma h0 [simp]: "tag_h (hw.h (he.v he0))" sorry
 
 ML_val \<open>\<^assert> (N.has_simp \<^context> "tag_h (hw.h (he.v he0))")\<close>
+
+
+section \<open>The test whether node_leaf_conv may rewrite a theorem\<close>
+
+text \<open>Concept_Type.has_node_leaf_redex, by which the handler skips a theorem, holds at a node
+  redex, and at a leaf on a view only where the leaf has a value there: not in the lower form,
+  which simp itself gives; on a leaf that a header where gives a term (opp.d).  A leaf whose
+  structure has the variable of a binder above it passes: a skeleton cannot take a loose bound
+  variable, so its value is not looked up\<close>
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  fun has_redex src =
+    Concept_Type.has_node_leaf_redex \<^theory> (Syntax.read_term ctxt (Syntax.implode_input src));
+  \<^assert> (not (has_redex \<open>x \<in> mon.carrier (mhom.MA (ghom.mhom hg))\<close>));
+  \<^assert> (has_redex \<open>x \<in> mon.carrier (grp.mon (ghom.GA hg))\<close>);
+  \<^assert> (has_redex \<open>order.le (opp.d s) x y\<close>);
+  \<^assert> (has_redex \<open>\<forall>hg. x \<in> mon.carrier (mhom.MA (ghom.mhom hg))\<close>)
+\<close>
 
 end
