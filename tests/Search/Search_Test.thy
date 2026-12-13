@@ -608,8 +608,9 @@ proof -
         brought into its form, which is on pam.mon: the equation between the two members of
         pam has no condition.  So an entry stands under the key of pam.mon*)
       ("the same structure under the name of another member, no conditions",
-        "found: mon (pam.mon (grp.mon G) H) by {grp ?G \<Longrightarrow> mon (pam.mon (grp.mon ?G) ?H)}" ^
-          "; conditions []",
+        "found: mon (pam.mon (grp.mon G) H) by " ^
+          "{grp (pam.grp ?G ?H) \<Longrightarrow> mon (pam.mon (grp.mon ?G) ?H)} " ^
+          "[(grp (pam.grp G H) by pam_grp)]; conditions []",
         search (SOME 0) "mon (pam.mon (grp.mon G) H)"),
       (*the equation between the two members of fam has the conditions that both are
         structures, which nothing gave where fam_grp was registered: the view of its
@@ -629,9 +630,11 @@ proof -
 
   text \<open>A goal whose form differs from it is two goals told: itself and the goal of its form.
     Here two branches go on from the goal: by the rule of the view to grp (pam.grp G H), and by
-    the step to the form mon (pam.mon (grp.mon G) H).  Each comes to grp G by one rule more,
-    whose premise grp G the fact g gives: it is discharged at the match and is no goal.  So
-    three goals are told: the goal, grp (pam.grp G H) and the goal of the form.\<close>
+    the step to the form mon (pam.mon (grp.mon G) H), whose entry, the rule of the view on
+    pam.grp ?G ?H (26 of CONCEPT_DESIGN_B_REASONING.md), comes to grp (pam.grp G H) as well:
+    that goal is told once.  pam_grp proves it; its premise grp G, which the fact g gives, is
+    discharged at the match and is no goal.  So three goals are told: the goal,
+    grp (pam.grp G H) and the goal of the form.\<close>
   ML_val \<open>
     val ctxt = \<^context>;
     fun limited n s = S.search (Config.put Concept_Search.goal_limit n ctxt) NONE s;
@@ -643,11 +646,13 @@ proof -
       ("the limit on goals not reached", view, limited 3 "mon (grp.mon (pam.grp G H))"),
       ("the goal of the form is counted", "stopped",
         limited 2 "mon (grp.mon (pam.grp G H))"),
-      (*a goal that is its own form is one goal told; the premise grp G of its rule is
-        discharged at the match*)
+      (*a goal that is its own form is not told again in its form: the goal and the premise
+        grp (pam.grp G H) of the entry that pam_grp's moved view item left (26 of
+        CONCEPT_DESIGN_B_REASONING.md)*)
       ("a goal that is its form",
-        "1 goals, found: mon (pam.mon (grp.mon G) H) by " ^
-          "{grp ?G \<Longrightarrow> mon (pam.mon (grp.mon ?G) ?H)}; conditions []",
+        "2 goals, found: mon (pam.mon (grp.mon G) H) by " ^
+          "{grp (pam.grp ?G ?H) \<Longrightarrow> mon (pam.mon (grp.mon ?G) ?H)} " ^
+          "[(grp (pam.grp G H) by pam_grp)]; conditions []",
         S.counted ctxt "mon (pam.mon (grp.mon G) H)")];
     (*with concept_fact_trace a search says which goals it has also tried in their forms; the
       trace prints them as the user sees them, the views of major parents hidden*)

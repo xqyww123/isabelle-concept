@@ -43,9 +43,10 @@ lemma "concept (group.sub G H) \<Longrightarrow> group G" by concept_fact
 
 section \<open>The theorem of an instance is activated\<close>
 
-text \<open>The theorem from concept x to the declared concept is taken apart, and what that gives
-  is in the table under the premise concept x: for the instance cond, whose part is zint,
-  the statement monoid zint.\<close>
+text \<open>The theorem from concept x to the declared concept is taken apart.  A part that the
+  selector Simpset moves is in the table as the rule of the view on x, under the declared
+  concept (26 of CONCEPT_DESIGN_B_REASONING.md): for the instance cond, whose part is zint, the
+  statement monoid zint under group (cond b).\<close>
 
 ML \<open>
   val entries = Concept_Reasoner.entries_for \<^context> \<^prop>\<open>monoid zint\<close>;
@@ -54,7 +55,7 @@ ML \<open>
       [prem] =>
         (case try HOLogic.dest_Trueprop prem of
           SOME (Const (c, _) $ (Const (x, _) $ _)) =>
-            c = \<^const_name>\<open>concept\<close> andalso x = \<^const_name>\<open>cond\<close>
+            c = \<^const_name>\<open>group\<close> andalso x = \<^const_name>\<open>cond\<close>
         | _ => false)
     | _ => false)));
 \<close>

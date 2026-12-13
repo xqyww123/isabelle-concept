@@ -196,10 +196,11 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     a concept registers and how items are marked, what a fact handed over passes over, forms and
     stores, the count, the candidates that context_facts gives a goal with schematic variables,
     deletion, merge and completion, the meeting with stopped work, and the value that continued
-    further work gives (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 6, 13 and 14); and step 0 of the
-    completion of the intro table (S0_World and the theories after it, D17_Gate;
-    ai-artifacts/CONCEPT_DESIGN_B_REASONING.md 32 and 33.4): the depth of a completion, the join of
-    depths, the merge, through_body, and how a completion is stored by the kind of its
+    further work gives (ai-artifacts/CONCEPT_ITEM_RULES_PLAN.md 6, 13 and 14); what is stored of a
+    moved item on a fact with premises (Items_Moved; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md
+    26); and step 0 of the completion of the intro table (S0_World and the theories after it,
+    D17_Gate; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md 32 and 33.4): the depth of a completion,
+    the join of depths, the merge, through_body, and how a completion is stored by the kind of its
     declaration; and step 1 (S1_World and the theories after it; 38.2 of the same document): the
     equations of concept definitions completing at declaration, at registration and at a merge,
     in each order of declarations; and deleting a rule, which deletes what equations completed of
@@ -348,6 +349,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Source_Of_Own_Type
     S4_Taken_Apart
     S4_Selector_Values
+    Items_Moved
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "

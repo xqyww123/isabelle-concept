@@ -3039,11 +3039,13 @@ fun at_theory_level site = member (op =) [Theory_Level, Activation_List] site;
   declaration registers has the item as its conclusion and C ?S, or another item, gives its
   premise.  over: the structure term that the rule builds on the structure term of its premise,
   as an abstraction, its type variables TFree (Concept_Type.app); premise: the place in the list
-  of the item that gives the premise, none where C ?S gives it; by_item_rule: the rule is an
-  item rule.  The rule concludes a declared concept, so an item with a mark is never of the
-  predicate concept.  instance: the item mentions an instance constant.  own: its item rule is
+  of the item that gives the premise, none where C ?S gives it; rule: the rule,
+  E ?S ==> D (over ?S), over being #3 (rule_parts thy rule), kept for the activation;
+  by_item_rule: the rule is an item rule, not one registered on views.
+  The rule concludes a declared concept, so an item with a mark is never of the predicate
+  concept.  instance: the item mentions an instance constant.  own: its item rule is
   registered.  parts: those of its rule (rule_parts), made at the declaration*)
-type mark = {over: term, premise: int option, by_item_rule: bool};
+type mark = {over: term, premise: int option, rule: thm, by_item_rule: bool};
 type item =
   {rule: thm, mark: mark option, instance: bool, own: bool, parts: string * string * term};
 
@@ -3366,6 +3368,13 @@ fun elim_first ctxt rule th =
     Thm.bicompose (SOME ctxt) {flatten = false, match = true, incremented = true}
       (false, th, Thm.nprems_of th) 1 (instance_of ctxt env rule')
     |> Seq.hd |> normal ctxt |> Tactic.distinct_subgoals_tac |> Seq.hd
+  end;
+
+(*the rule of a mark, E ?S ==> D (over ?S), on the term w: E w ==> D (over w)*)
+fun mark_rule_at ctxt rule w =
+  let val thy = Proof_Context.theory_of ctxt in
+    Concept_Type.match_at thy (#3 o the o dest_fact thy o curry Logic.nth_prem 1) w rule
+    |> the |-> instance_of ctxt
   end;
 
 (*The concept facts of the context that a fact of the concept C may follow from along parent
@@ -4171,7 +4180,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       gate).  An item that is formed is put only where the selector Simpset has moved it: where
       its form is not what the rule of its mark concludes on the form recorded for the term that
       the premise of the rule speaks about.  Nothing is put on an arbitrary
-      structure, nor what a premise of the fact gives.  A result that is put carries the chain
+      structure, nor what its own premises give.  A result that is put carries the chain
       given and appears in its table (4A.3); a new one that needs more than the list waits for
       the end of the round*)
     fun activate items {fact, node = nd, chain} =
@@ -4239,7 +4248,33 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                 Symtab.defined (name_keys ()) (key_of (Concept_Type.below_major_views thy s))
               end);
         fun meet_unstored result = List.app (meet nd) (entries_of (! context) result);
-        fun one (place as (i, {rule, mark, parts, ...}: item)) =
+        (*the rule of an item on the fact*)
+        fun item_on_fact ctxt ({rule, ...}: item) =
+          elim_first ctxt (Thm.transfer thy rule) (Form.thm_of fact) |> Drule.zero_var_indexes;
+        (*The theorem of an item.  Outside a declaration, whose items keep C S, on a fact with
+          premises an item with a mark is the rule of its mark on the term recorded for its
+          premise, where there is one: E w ==> D (over w), without the fact's premises (26 of
+          CONCEPT_DESIGN_B_REASONING.md).  Else the item on the fact*)
+        fun item_thm ctxt (item as {mark, ...}: item) =
+          let
+            val on_premise =
+              (case mark of
+                SOME {rule = r, premise, ...} =>
+                  if declaring orelse Thm.no_prems (Form.thm_of fact) then NONE
+                  else
+                    recorded premise |> Option.map (fn {form, ...} =>
+                      mark_rule_at ctxt (Thm.transfer thy r) (form ()) |> Drule.zero_var_indexes)
+              | _ => NONE);
+          in (case on_premise of SOME th => th | NONE => item_on_fact ctxt item) end;
+        (*where th, the theorem of an item, is not the item on the fact (what the activation
+          reaches under the fact's premises), the activation meets that too: meeting does not
+          follow how the item is stored (4A.5)*)
+        fun meet_on_fact ctxt item th =
+          let val on_fact = item_on_fact ctxt item in
+            if Thm.eq_thm_prop (th, on_fact) then ()
+            else meet_unstored (the (Form.of_thm ctxt on_fact))
+          end;
+        fun one (place as (i, item as {mark, parts, ...}: item)) =
           if passed_over place then
             let
               (*the item on the structure term of the fact*)
@@ -4252,18 +4287,14 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                 | NONE => on_fact ());
             in
               if named_at s then
-                let val ctxt = ! context in
-                  elim_first ctxt (Thm.transfer thy rule) (Form.thm_of fact)
-                  |> Drule.zero_var_indexes |> Form.of_thm ctxt |> the |> meet_unstored
-                end
+                let val ctxt = ! context; val th = item_thm ctxt item
+                in meet_unstored (the (Form.of_thm ctxt th)); meet_on_fact ctxt item th end
               else ()
             end
           else
             let
               val ctxt = ! context;
-              val th =
-                elim_first ctxt (Thm.transfer thy rule) (Form.thm_of fact)
-                |> Drule.zero_var_indexes;
+              val th = item_thm ctxt item;
               (*a formed item counts 1*)
               val _ = Unsynchronized.inc count;
               val result = the (Form.of_thm ctxt th);   (*an item is a concept fact*)
@@ -4272,10 +4303,12 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
               val _ =
                 if Form.concept form = Concept_Type.base_name thy then ()
                 else put_record i (of_term (Form.structure_term form));
+              val named = named_at (fn () => Form.structure_term form);
+              val _ = if named then meet_on_fact ctxt item th else ();
             in
               if not declaring andalso (case mark of SOME m => reached form s m | NONE => false)
               then
-                (if named_at (fn () => Form.structure_term form) then meet_unstored result else ();
+                (if named then meet_unstored result else ();
                  (*an item rule reaches it: it is not stored, but a goal may instantiate its
                    schematic variables from it (6 of the plan of item rules); filed by its form
                    alone, as a stored item is*)
@@ -4963,16 +4996,12 @@ fun declare_activation name thy =
       |> filter_out (fn fact => direct fact andalso (given fact orelse covered fact))
       |> sort (int_ord o apply2 (size_of_term o structure_of));
 
-    (*the structure term that views build on a hole of the type of w*)
-    fun over_views views w =
-      let val x = Free ("x", fastype_of w)
-      in Term.lambda x (Concept_Type.apply_views thy views x) end;
-    (*what the item rule of an own item of a concept declared before concludes on w, by the over
-      of its mark.  None where the type of w is no instance of that of the premise*)
-    fun item_rule_on place w ({mark, parts = (D, _, _), ...}: item) =
-      let val over = #over (the mark) in
+    (*the rule E ?S ==> D (over ?S) on the term w of its premise: D, over w and the mark.  None
+      where the type of w is no instance of that of E*)
+    fun by_rule place w by_item_rule rule =
+      let val (D, _, over) = rule_parts thy rule in
         try (apply_over thy over) w |> Option.map (fn s =>
-          ((D, s), {over = over, premise = place, by_item_rule = true}: mark))
+          ((D, s), {over = over, premise = place, rule = rule, by_item_rule = by_item_rule}: mark))
       end;
     (*what the rules registered on views, and the item rules of the concepts declared before,
       conclude from C S and from the items under the premise C S alone: the rules of C, of the
@@ -4986,11 +5015,9 @@ fun declare_activation name thy =
       |> maps (fn (place, (C, w)) =>
           let val concepts = C :: Concept_Package.ancestor_names thy C in
             (concepts |> maps (Concept_Package.view_rules thy)
-              |> map (fn {concept = D, views, ...} =>
-                  ((D, Concept_Type.apply_views thy views w),
-                   {over = over_views views w, premise = place, by_item_rule = false}: mark))) @
+              |> map_filter (by_rule place w false o Thm.trim_context o #rule)) @
             (concepts |> maps (filter #own o activation_items thy)
-              |> map_filter (item_rule_on place w))
+              |> map_filter (by_rule place w true o #rule))
           end)
       |> sort (int_ord o apply2 (length o mark_constants o #over o #2));
     (*the mark of the fact, with the fewest constants, where a rule concludes it and its premise
@@ -5021,15 +5048,13 @@ fun declare_activation name thy =
         let
           val mark = mark_of fact;
           val own = is_none mark andalso own_rule fact rule;
+          val parts = rule_parts thy rule;
         in
           {rule = rule,
            mark =
-            if own
-            then
-              SOME {over = Term.lambda S (structure_of fact), premise = NONE, by_item_rule = true}
+            if own then SOME {over = #3 parts, premise = NONE, rule = rule, by_item_rule = true}
             else mark,
-           instance = mentions_instance thy (Thm.prop_of rule), own = own,
-           parts = rule_parts thy rule}
+           instance = mentions_instance thy (Thm.prop_of rule), own = own, parts = parts}
         end)
         kept rules;
     (*the constants of the structure terms of the items, for the fast step (fast_step)*)

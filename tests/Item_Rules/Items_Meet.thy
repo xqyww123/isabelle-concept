@@ -1,8 +1,10 @@
 (*Stopped work named under an entry that has premises goes on where an activation meets the entry
   (CONCEPT_ITEM_RULES_PLAN.md 14, item 2, the work stopped under an item that is passed over): the key
   filter of the meeting reads the key of a name off its conclusion, so that work named under
-  Pp \<Longrightarrow> C t is met, in a proof and in the theory.  Each check is an assertion; what the cases see
-  goes to meet_proof_p.out and meet_kept_p.out next to this theory*)
+  Pp \<Longrightarrow> C t is met, in a proof and in the theory; also where the item is moved and stored as the
+  rule of its mark (26 of CONCEPT_DESIGN_B_REASONING.md), as the activation meets the item on
+  the fact (4A.5).  Each check is an assertion; what the cases see goes to meet_proof_p.out and
+  meet_kept_p.out next to this theory*)
 theory Items_Meet
   imports Items_Base
 begin
@@ -102,6 +104,66 @@ proof -
     val {stopped, ...} = Concept_Reasoner.destruction_state \<^context>;
     val _ = File.append kept_out ("taken: " ^ string_of_int (length taken) ^ "; stopped after x: " ^
       string_of_int (length stopped) ^ "\n");
+    val _ = \<^assert> (not (null taken));
+    val _ = \<^assert> (null stopped);
+  \<close>
+  show True ..
+qed
+
+section \<open>A moved item that is stored\<close>
+
+text \<open>The item comm_group (twin.a (mtw3 H G)) of twin is moved by the selector Simpset to
+  comm_group (group.sub G H), so the activation of Pp \<Longrightarrow> twin (mtw3 H G) stores it as the item
+  rule of twin on mtw3 H G (26 of CONCEPT_DESIGN_B_REASONING.md), a new entry.  It still meets
+  the item on the fact, Pp \<Longrightarrow> comm_group (group.sub G H), under which s1 left its piece
+  (4A.5): so nothing stays stopped, in a proof as in the theory.  The equation is in the
+  selector Simpset alone, as in Items_Moved.\<close>
+
+axiomatization mtw3 :: "'a set \<Rightarrow> 'a group \<Rightarrow> 'a twin"
+  where tw3: "twin.a (mtw3 H G) = group.sub G H"
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms tw3}))\<close>
+
+lemma
+  fixes G :: "'a group" and H :: "'a set"
+  shows "(Pp \<Longrightarrow> Items_Base.comm_group (group.sub G H)) \<Longrightarrow>
+    (Pp \<Longrightarrow> twin (mtw3 H G)) \<Longrightarrow> True"
+proof -
+  note [[concept_extraction_limit = 1]]
+  assume s1 [extract_concepts]: "Pp \<Longrightarrow> Items_Base.comm_group (group.sub G H)"
+  ML_val \<open>\<^assert> (not (null (meet_note \<^context> "moved, after s1")))\<close>
+  note [[concept_extraction_limit = 100]]
+  assume x1 [extract_concepts]: "Pp \<Longrightarrow> twin (mtw3 H G)"
+  ML_val \<open>\<^assert> (null (meet_note \<^context> "moved, after x1"))\<close>
+  show True ..
+qed
+
+axiomatization Pp1 :: bool and G1 :: "nat group" and H1 :: "nat set"
+  where s1t: "Pp1 \<Longrightarrow> Items_Base.comm_group (group.sub G1 H1)"
+
+declare [[concept_extraction_limit = 1]]
+declare s1t [extract_concepts]
+declare [[concept_extraction_limit = 100]]
+
+ML \<open>
+  val {pieces, ...} = Concept_Reasoner.stored_work \<^theory>;
+  val names = maps #names pieces;
+  val _ = File.append kept_out ("moved, kept pieces: " ^ string_of_int (length pieces) ^
+    "; names: " ^ commas (map (IT.show \<^context>) names) ^ "\n");
+  val _ = \<^assert> (member (op aconv) names
+    \<^prop>\<open>Pp1 \<Longrightarrow> Items_Base.comm_group (group.sub G1 H1)\<close>);
+\<close>
+
+lemma
+  assumes x1t: "Pp1 \<Longrightarrow> twin (mtw3 H1 G1)"
+  shows True
+proof -
+  note x1t [extract_concepts]
+  ML_val \<open>
+    val taken = Concept_Reasoner.taken_pieces \<^context>;
+    val {stopped, ...} = Concept_Reasoner.destruction_state \<^context>;
+    val _ = File.append kept_out ("moved, taken: " ^ string_of_int (length taken) ^
+      "; stopped after x1t: " ^ string_of_int (length stopped) ^ "\n");
     val _ = \<^assert> (not (null taken));
     val _ = \<^assert> (null stopped);
   \<close>

@@ -891,14 +891,18 @@ proof -
         "found: cgrp (lt4 G) by lt4_t [(cgrp (lt G) by lt_box [(grp (box G (xcore G)) by " ^
           "box_grp)])]; conditions []; calls 1",
         search 9 "cgrp (lt4 G)"),
-      (*the search inside for mon (pam.mon (grp.mon G) (core G')) uses the entry that pam_grp
-        has left under the key of pam.mon, whose premise grp G is discharged at the match, and
-        its theorem is made; center_comm is used
-        twice where nothing proves grp G'.  box_grp solves the goal as it is written*)
+      (*the search inside for mon (pam.mon (grp.mon G) (core G')), where the condition of mcore_eq
+        is read, uses the entry that pam_grp's moved view item has left under the key of pam.mon,
+        the rule of the view on pam.grp G (core G') (26 of CONCEPT_DESIGN_B_REASONING.md); pam_grp
+        proves its premise.  Nine goals: the goal; cgrp (center G') and grp G' where the condition
+        is read; inside, its goal and the two once more where that goal is given its form, and the
+        premise grp (pam.grp G (core G')) and the two once more where it is given its form, the
+        fourth call.  center_comm is used three times where nothing proves grp G'.  box_grp solves
+        the goal as it is written*)
       ("a search inside uses the entry of a rule of another member",
         "grp (box G (mcore G G')) by box_grp" ^
-          " |- grp (box G (mcore G G')); calls 3",
-        proving 6 "grp (box G (mcore G G'))"),
+          " |- grp (box G (mcore G G')); calls 4",
+        proving 9 "grp (box G (mcore G G'))"),
       ("the form of that goal",
         "grp (box G (mcore G G')) ~> grp (box G " ^ carrier_in_trace ^ ")",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "grp (box G (mcore G G'))")),

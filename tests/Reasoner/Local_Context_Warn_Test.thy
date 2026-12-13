@@ -333,7 +333,8 @@ begin
 declare add_0 [concept_import_simp del]
 end
 
-ML \<open>section "s47" (*the import's replay, both paths of plan 5.4: 0*)\<close>
+ML \<open>section "s47" (*a deletion in the block of the concept, and the import's replay in a proof
+  (plan 5.4): 0*)\<close>
 text \<open>As the tests of pn7 and of use_concept in Import_Test.thy.  The deletion of a rule of the
   concept, in the block of the concept, takes back what the completion made of it at the
   instance mq7, where the import makes no copy; use_concept replays the rules of the concept in

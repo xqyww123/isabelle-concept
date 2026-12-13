@@ -85,10 +85,11 @@ fun proves ctxt s = not (null (states false ctxt s));
 fun instances ctxt s =
   states true ctxt s |> map (show ctxt o Thm.prop_of o Goal.conclude);
 
-(*the rules of the entries of the table for a goal; a stored fact is its own rule*)
-fun rules_for ctxt goal =
-  R.entries_for ctxt (R.form_prop (the (R.form_of_goal ctxt (prop ctxt goal))))
-  |> map (R.canonical o Thm.prop_of o #rule);
+(*the entries of the table for a goal*)
+fun entries_for ctxt goal =
+  R.entries_for ctxt (R.form_prop (the (R.form_of_goal ctxt (prop ctxt goal))));
+(*their rules; a stored fact is its own rule*)
+fun rules_for ctxt goal = map (R.canonical o Thm.prop_of o #rule) (entries_for ctxt goal);
 (*an entry of the theory has schematic type variables, one of a proof fixed ones: the
   proposition matches either way*)
 fun has_rule ctxt goal expected =
@@ -102,15 +103,17 @@ fun reached check ctxt name s =
   (check (name ^ ": not stored") (not (has ctxt s));
    check (name ^ ": proved") (proves ctxt s));
 
-(*the context with s assumed and taken apart under the limit n*)
-fun assumed_at_limit n ctxt s =
+(*the context with the facts assumed and taken apart together*)
+fun assumed facts ctxt =
   let
-    val ctxt' = Config.put R.extraction_limit n ctxt;
-    val (th, ctxt'') = Assumption.add_assumes [Thm.cterm_of ctxt' (prop ctxt' s)] ctxt' |>> hd;
+    val (ths, ctxt') =
+      Assumption.add_assumes (map (Thm.cterm_of ctxt o prop ctxt) facts) ctxt;
   in
     R.destruct_assms {safe_intro = true, notation = false, masked_entries = false}
-      R.In_Context [th] ctxt''
+      R.In_Context ths ctxt'
   end;
+(*the context with s assumed and taken apart under the limit n*)
+fun assumed_at_limit n ctxt s = assumed [s] (Config.put R.extraction_limit n ctxt);
 (*the least limit up to 20 at which the table has goal after s is taken apart*)
 fun least_limit ctxt goal s =
   find_first (fn n => has (assumed_at_limit n ctxt s) goal) (0 upto 20);

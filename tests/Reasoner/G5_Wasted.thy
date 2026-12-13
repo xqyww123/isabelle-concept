@@ -22,7 +22,7 @@ ML \<open>
     G.expect \<^theory>
       ("made=" ^ string_of_int (! made) ^ " goals=" ^ string_of_int (! goals) ^
         " | entries: " ^ G.entries ctxt' ["monoid (hh2 (kk a))", "monoid (dd2 (kk a))"])
-      "made=4 goals=4 | entries: Pr a \<Longrightarrow> G_World.monoid (hh2 (kk a))";
+      "made=8 goals=8 | entries: Pr a \<Longrightarrow> G_World.monoid (hh2 (kk a))";
 \<close>
 
 end
