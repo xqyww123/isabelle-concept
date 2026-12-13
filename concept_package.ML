@@ -33,6 +33,8 @@ sig
   type entailment = {distance: int, entailment: thm}
   val get_concept: theory -> string -> concept option
   val the_concept: theory -> string -> concept
+  (*the name space of the concepts, as Locale.locale_space is that of the locales*)
+  val concept_space: theory -> Name_Space.T
   val header_assumes: theory -> string -> Attrib.fact list
   val header_rules: theory -> string -> thm list
   val entailment: theory -> string -> string -> entailment option
@@ -471,6 +473,8 @@ fun record_prefix name path thy =
 
 (*a concept as it is stored: its theorems are taken where they are used*)
 fun stored_concept thy = Name_Space.lookup (#concepts (Data.get thy));
+
+fun concept_space thy = Name_Space.space_of_table (#concepts (Data.get thy));
 
 fun the_stored_concept thy name =
   (case stored_concept thy name of
@@ -1550,8 +1554,7 @@ fun check_fact_names name facts lthy =
 
 (*whether a name as a user writes it names a concept: what context opens as a concept*)
 fun names_concept thy xname =
-  let val concepts = #concepts (Data.get thy)
-  in Name_Space.defined concepts (Name_Space.intern (Name_Space.space_of_table concepts) xname) end;
+  Name_Space.defined (#concepts (Data.get thy)) (Name_Space.intern (concept_space thy) xname);
 
 (*the name of an instance that is no member of a family, or of a family: never that of a
   concept*)

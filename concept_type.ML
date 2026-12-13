@@ -133,6 +133,8 @@ sig
   val major_view_coercions: bool Config.T
   val declare: {name: binding, args: (string * sort) list, parent: parent option,
     items: item list, no_type_reuse: bool} -> theory -> info * theory
+  (*per view with a qualifier, in header order: its qualifier, its where clauses as stored*)
+  val where_clauses: theory -> string -> (string * (string list * term) list) list
   datatype wheres =
     Clauses of ((string * Position.T) list * string) list
   | Named of ((string * Position.T) * term) list
@@ -4002,6 +4004,85 @@ fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
       fold define_view (map_index I views ~~ (entriess ~~ anons)) ([], thy1);
     val thy3 = add_equality name thy2;
   in (the_info thy3 name, thy3) end;
+
+
+(* the where clauses of a header, from what is stored *)
+
+(*the path naming the node that the views N lead to from the node of p, as resolve walks it: a
+  view with a qualifier by its qualifier; views of major parents at the end, or none at all for
+  the major parent of a refinement, by the name of the concept they lead to, the nearest one*)
+fun node_path thy p N =
+  (case
+    get_first (fn (x, (View_Child {views, parent, ...}, _)) =>
+        if is_prefix (op =) views N then SOME (x, parent, drop (length views) N) else NONE
+      | _ => NONE) (children thy p)
+   of
+    SOME (x, _, []) => [x]
+  | SOME (x, p', N') => x :: node_path thy p' N'
+  | NONE =>
+      let val d = (case N of [] => #2 p | _ => the (major_view thy (List.last N)))
+      in [Long_Name.base_name (#2 (the (#parent (the_entry thy d))))] end);
+
+(*the leaves of p that the node at path holds, the path reaching it by the views N*)
+fun node_leaves thy p path N =
+  (case resolve thy p (own_slots thy p) (map (rpair Position.none) path) of
+    (Node (_, slots, views), _) =>
+      if views = N then map_filter (fn Leaf j => SOME j | Given _ => NONE) slots
+      else raise Fail ("node_leaves: " ^ implode_path path)
+  | _ => raise Fail ("node_leaves: " ^ implode_path path));
+
+(*The where clauses of the views with a qualifier of concept name, in header order, each view by
+  its qualifier; a clause by its path and its value over \<S> of header_context, a leaf of the
+  concept written as read_leaf reads it.  First one for each node that a clause gives as a whole
+  by a term whose hidden field is True, in header order, by the name that the selector Simpset
+  gives the node; then one for each other leaf of the parent that a clause gives, in the order
+  of the parent's leaves, by leaf_path.  A leaf that no clause gives is an anonymous leaf of the
+  concept that the view holds first.  The given node equations end at the first that shares a
+  leaf with one before it: the made ones follow them, each at a node whose leaves are leaves of
+  the given one it comes from.  Not stored, so not rebuilt: a node given by a term whose hidden
+  field is not True, which comes as a clause for each of its leaves; the path written, where
+  another path names the same node or leaf; the term written, where another term reads the same
+  leaf.  A made node equation of a node without leaves is taken for a given one*)
+fun where_clauses thy name =
+  let
+    val {args, views, ...} = the_entry thy name;
+    val p_C = (map TFree args, name);
+    val leaves_C = flat_leaves thy p_C;
+    val S = #S (header_context thy name);
+    fun clauses ({name = v, qualifier, const, parent = p, slots, nodes, ...}: view_entry) =
+      let
+        fun take_given _ [] = []
+          | take_given seen ((N, node) :: rest) =
+              let
+                val path = node_path thy p N;
+                val js = node_leaves thy p path N;
+              in
+                if exists (member (op =) seen) js then []
+                else (path, js, N, node) :: take_given (js @ seen) rest
+              end;
+        val given_nodes = take_given [] nodes;
+        fun node_clause (path, _, N, node) =
+          let val prop = stored_prop node in
+            (case matches thy (lhs_of prop, apply_views thy N (const $ S))
+                (Vartab.empty, Vartab.empty) of
+              SOME env => (path, instantiated env (rhs_of prop))
+            | NONE => raise Fail ("where_clauses: " ^ implode_path path))
+          end;
+        val covered = maps #2 given_nodes;
+        fun not_given j (Leaf i) =
+              is_none (#name (nth leaves_C i)) andalso
+                (case find_holder thy p_C i of
+                  SOME (_, views, _, r) => views = [v] andalso r = j
+                | NONE => false)
+          | not_given _ (Given _) = false;
+        fun value (Leaf i) = read_leaf thy p_C i S
+          | value (Given (_, t)) = t;
+        val leaf_clauses =
+          map_index I slots |> map_filter (fn (j, s) =>
+            if member (op =) covered j orelse not_given j s then NONE
+            else SOME (leaf_path thy p j, value s));
+      in (qualifier, map node_clause given_nodes @ leaf_clauses) end;
+  in map clauses views end;
 
 
 (** instances **)
