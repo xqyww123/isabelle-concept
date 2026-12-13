@@ -121,6 +121,8 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     and the type layer say of wrong input, compared word for word with the recorded reports
     NAME.expected (ai-artifacts/CONCEPT_OWN_TYPE_PLAN.md, CONCEPT_A_DECLARATION_PLAN.md).
   "
+  sessions
+    "HOL-Eisbach"
   theories
     Type_Layer_Test
     Instance_Test
@@ -130,6 +132,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Step_Bound_Test
     Pattern_Values_Test
     Prefix_Record_C
+    Short_Names_C
     Reading_Test
     Abstraction_Test
     Selector_Handler_Test
