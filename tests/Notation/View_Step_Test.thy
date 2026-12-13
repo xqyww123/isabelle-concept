@@ -780,11 +780,12 @@ end
 
 section \<open>J_Isar: schematic heads in Isar contexts\<close>
 
+(*both views stay under the head that asks nothing; the stack prints as its composite name (D 7.3)*)
 ML_val \<open>
   reads_prints read_as_prop \<^context>
    ("is_grp (ogrp.grp ?K) \<Longrightarrow> ?P (grp.mon (ogrp.grp ?K))",
     "is_grp (ogrp.grp ?K) \<Longrightarrow> ?P (grp.mon (ogrp.grp ?K))",
-    "is_grp (ogrp.grp ?K) \<Longrightarrow> ?P (grp.mon (ogrp.grp ?K))")
+    "is_grp (ogrp.grp ?K) \<Longrightarrow> ?P (ogrp.mon ?K)")
 \<close>
 
 context fixes F :: "'a mon \<Rightarrow> bool" begin

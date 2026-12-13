@@ -1133,8 +1133,11 @@ fun instance_entries ctxt key K =
 
 (*a pre-term without the position constraints around it: parameters in a check, position types
   in a parsed term as a stored bracket has it*)
-fun strip_position (t as Const ("_type_constraint_", Type ("fun", [T, _])) $ u) =
-      if Type_Infer.is_paramT T orelse Term_Position.detect_positionT T then strip_position u else t
+fun is_position (Const ("_type_constraint_", Type ("fun", [T, _]))) =
+      Type_Infer.is_paramT T orelse Term_Position.detect_positionT T
+  | is_position _ = false;
+
+fun strip_position (t as c $ u) = if is_position c then strip_position u else t
   | strip_position t = t;
 
 (* types *)
@@ -2488,14 +2491,11 @@ fun comb_place place n k = arg_place (funpow (n - k) fun_place place);
 (*the written structure of the trigger at the place*)
 val payload_place = map_path (fn p => p @ [1, 0]);
 
-fun is_position_constraint (Const ("_type_constraint_", Type ("fun", [T, _]))) = Type_Infer.is_paramT T
-  | is_position_constraint _ = false;
-
 (*the paths of the binders of the run that starts at the abstraction at the path p*)
 fun run_paths p (Abs (_, _, b)) =
       let
         fun next q (c $ u) =
-              if is_position_constraint c then next (q @ [1]) u
+              if is_position c then next (q @ [1]) u
               else
                 (case (strip_position c, strip_position u) of
                   (Const (h, _), Abs _) =>
@@ -3089,13 +3089,42 @@ structure Statement_Sources = Proof_Data (type T = source list option fun init _
 structure Separate_Statements = Proof_Data (type T = bool fun init _ = false);
 val separate_statements = Separate_Statements.put true;
 
+(*The composite names in pre-terms expanded into their chains of views, the first action of
+  stage -200 (7.3): structure terms are compared as written.  The types are left to inference;
+  the name's position constraints stay, around the chain or the application.*)
+fun expand_composite_names ctxt ts =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun composite (c, _) = Concept_Type.is_composite_name thy c;
+    fun chain c =
+      Term.map_types (K dummyT) (#2 (Consts.the_abbreviation (Proof_Context.consts_of ctxt) c));
+    (*u with the position constraints of the head h around it*)
+    fun rewrap (c $ h) u = if is_position c then c $ rewrap h u else u
+      | rewrap _ u = u;
+    (*the head with its position constraints, and the arguments*)
+    fun dest_app (t as c $ u) args = if is_position c then (t, args) else dest_app c (u :: args)
+      | dest_app t args = (t, args);
+    fun expand t =
+      (case dest_app t [] of
+        (h, args) =>
+          let val args' = map expand args in
+            (case strip_position h of
+              Const (c, T) =>
+                if composite (c, T) then place (rewrap h) (chain c) args'
+                else Term.list_comb (h, args')
+            | Abs (x, T, b) => Term.list_comb (rewrap h (Abs (x, T, expand b)), args')
+            | u as _ $ _ => Term.list_comb (rewrap h (expand u), args')
+            | _ => Term.list_comb (h, args'))
+          end);
+  in if exists (Term.exists_Const composite) ts then map expand ts else ts end;
+
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
   around it (SPEC_v4 3.4): A0, the types written on binders copied; zone D's reading, the marks
   first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
   It is registered through Syntax_Phases.marks_term_check, which runs it once per check.*)
 fun check written ctxt =
   let
-    val ts0 = Concept_View_Step.copy_written_types ctxt written;
+    val ts0 = Concept_View_Step.copy_written_types ctxt (expand_composite_names ctxt written);
     val (ts1, ctxt') =
       if exists (fn t => has_trigger t orelse has_mark t) ts0 then
         let
@@ -3573,7 +3602,8 @@ fun bracket_sources ctxt : source list =
         val ts =
           [Proof_Context.bracket_term ctxt Term.dummy]
           |> #2 o Proof_Context.prepare_sorts ctxt
-          |> #1 o Type_Infer_Context.prepare_positions ctxt;
+          |> #1 o Type_Infer_Context.prepare_positions ctxt
+          |> expand_composite_names ctxt;
         val ctxt' = ctxt |> Statement_Sources.put (SOME []) |> Context_Position.set_visible false;
         fun read () =
           #brackets (#2 (read_marks ctxt' (Unsynchronized.ref (next_index ts))
@@ -3693,6 +3723,36 @@ and fold_rows ctxt rows t =
           | (h, args) => Term.list_comb (h, map walk args));
   in walk t end;
 
+(*The last step of printing (7.3): a stack of two or more views of major parents, each view
+  constant typed, prints as its composite name; where the whole stack has none, the stack below
+  its outermost view is tried.  A hidden view ends a stack.  Not where abbreviations do not
+  print, nor in abbreviation mode.*)
+fun fold_composite_names ctxt t =
+  if not (Config.get ctxt Proof_Context.show_abbrevs) orelse Proof_Context.abbrev_mode ctxt then t
+  else
+    let
+      val thy = Proof_Context.theory_of ctxt;
+      fun typed (Const (_, Type ("fun", _))) = true
+        | typed _ = false;
+      fun walk u =
+        (case Concept_Type.strip_major_views thy u of
+          (vs as v :: _ :: _, s) =>
+            let
+              val w = List.last vs;
+              val name =
+                Long_Name.qualify (the (Concept_Type.major_view thy (dest_Const_name v)))
+                  (Long_Name.base_name (dest_Const_name w));
+            in
+              if forall typed vs andalso Concept_Type.is_composite_name thy name
+              then Const (name, domain_type (fastype_of v) --> range_type (fastype_of w)) $ walk s
+              else walk_args u
+            end
+        | _ => walk_args u)
+      and walk_args (Abs (x, T, b)) = Abs (x, T, walk b)
+        | walk_args (f $ a) = walk f $ walk a
+        | walk_args a = a;
+    in walk t end;
+
 (*the stage-2 uncheck: placeholders print as what the user wrote; operations fold back*)
 fun uncheck ctxt ts =
   let
@@ -3719,14 +3779,17 @@ fun uncheck ctxt ts =
             | (h, args) => Term.list_comb (h, map as_trigger args));
         in map as_trigger ts end;
   in
-    (*a trigger or a hidden view: this function's own output (P1.5 item 1)*)
-    if exists (Term.exists_Const (fn (c, _) => c = trigger_head orelse c = \<^const_name>\<open>hidden_view\<close>)) ts'
+    (*a trigger, a hidden view or a composite name: this function's own output (P1.5 item 1;
+      checked terms hold no composite name, which reading expands)*)
+    if exists (Term.exists_Const (fn (c, _) =>
+        c = trigger_head orelse c = \<^const_name>\<open>hidden_view\<close> orelse
+          Concept_Type.is_composite_name (Proof_Context.theory_of ctxt) c)) ts'
     then ts'
     else
       ts'
       |> Config.get ctxt folding ? map (fold_notation ctxt)
-      (*the hiding of views is the last action (SPEC_v4 3.5)*)
       |> map (Concept_View_Step.hide ctxt)
+      |> map (fold_composite_names ctxt)
   end;
 
 

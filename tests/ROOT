@@ -410,3 +410,4 @@ session Concept_Notation_Test in "Notation" = Concept +
     Explicit_Lib2
     Explicit_Merge_Test
     Marks_Test
+    Composite_Test
