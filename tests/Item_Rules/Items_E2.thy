@@ -50,9 +50,9 @@ axiomatization hw3 :: "'b \<Rightarrow> 'a twin" and gw3 :: "'b \<Rightarrow> 'a
   where ew3: "tp c \<Longrightarrow> twin.a (hw3 c) = gw3 c"
 
 setup \<open>Context.theory_map
-  (Concept_Reasoner.add_rewrite_equations
+  (Concept_Reasoner.add_instance_equations
     {declaration = Concept_Reasoner.Instance "test: ew3", conditioned = true,
-     equations = @{thms ew3}})\<close>
+     rewrites = @{thms ew3}})\<close>
 
 lemma
   fixes c :: 'b

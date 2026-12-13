@@ -66,7 +66,7 @@ fun expect name ok text =
 (*equations fed as the declaration declares them*)
 fun feed declaration ths =
   Context.theory_map
-    (R.add_rewrite_equations {declaration = declaration, conditioned = false, equations = ths});
+    (R.add_instance_equations {declaration = declaration, conditioned = false, rewrites = ths});
 
 fun read ctxt = Syntax.read_term (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
 fun read_prop ctxt = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
@@ -103,7 +103,7 @@ fun candidates ctxt name goal_text expected removed =
   let
     val goal = read_prop ctxt goal_text;
     val full = R.entries_for ctxt goal;
-    val cand = R.candidate_entries_for ctxt goal;
+    val cand = Seq.list_of (R.candidate_entry_seq ctxt goal);
     val wanted = map (bare o read ctxt) expected;
     fun is_wanted e = member (op aconv) wanted (bare (structure_of ctxt e));
     val matching = R.match_rule ctxt {trace = false} goal;
@@ -143,11 +143,11 @@ fun has_candidate ctxt name goal_text prop_text expected =
     val p = bare (read_prop ctxt prop_text);
     val found =
       exists (fn ({rule, ...}: R.entry) => bare (Thm.prop_of rule) aconv p)
-        (R.candidate_entries_for ctxt (read_prop ctxt goal_text));
+        (Seq.list_of (R.candidate_entry_seq ctxt (read_prop ctxt goal_text)));
   in expect name (found = expected) (if found then "a candidate" else "no candidate") end;
 
 (*entries of the propositions, each with its proposition as its value*)
-fun make props = fold (fn p => K.update (p, p)) props K.empty;
+fun make props = fold (fn p => K.update (p, p)) props (K.init (fn _ => EQUAL));
 
 (*whether a table has exactly the propositions*)
 fun exactly tab props = eq_set (op aconv) (Termtab.keys tab, props);
@@ -237,10 +237,11 @@ val _ =
   expect "without premises, an entry with a premise left out: a table of the candidates"
     (exactly (K.candidates Logic.no_prems t es) [p_e1]) "";
 
-(*the writers keep the index exact*)
+(*the writers keep the index exact.  Each writes a value that is a new object, so that a group
+  whose order was not made again shows*)
 val _ =
   expect "update of a proposition that is there"
-    (let val es' = K.update (p_e1, p_e1) es
+    (let val es' = K.update (p_e1, p_e2) es
      in K.index_agrees es' andalso exactly (K.table es') [p_view, p_var, p_e1, p_e2] end) "";
 val _ =
   let val es' = K.delete_safe p_e1 es in
@@ -251,7 +252,8 @@ val _ =
 val _ =
   let val es' = K.delete_safe p_e1 es in
     expect "map_entry"
-      (K.index_agrees (K.map_entry p_var I es) andalso pointer_eq (K.map_entry p_e1 I es', es'))
+      (K.index_agrees (K.map_entry p_var (fn _ => p_view) es) andalso
+        pointer_eq (K.map_entry p_e1 I es', es'))
       ""
   end;
 val _ =
@@ -259,7 +261,7 @@ val _ =
     val a = make [p_view, p_var, p_e1];
     val b = make [p_e1, p_e2];
     fun joined ab =
-      let val j = K.join keep ab in
+      let val j = K.join (fn _ => fn _ => p_view) ab in
         K.index_agrees j andalso exactly (K.table j) [p_view, p_var, p_e1, p_e2] andalso
           exactly (K.candidates (K true) t2 j) [p_var, p_e2]
       end;
@@ -267,7 +269,7 @@ val _ =
     expect "join, the larger side first" (joined (a, b)) "";
     expect "join, the smaller side first" (joined (b, a)) "";
     expect "join of one value with itself" (pointer_eq (K.join keep (a, a), a)) "";
-    expect "join with an empty side" (pointer_eq (K.join keep (K.empty, b), b)) "";
+    expect "join with an empty side" (pointer_eq (K.join keep (K.init (fn _ => EQUAL), b), b)) "";
     expect "join where the first side has all"
       (pointer_eq (K.join keep (a, make [p_e1]), a)) ""
   end;

@@ -58,12 +58,15 @@ fun simp_rules ctxt part =
     val _ = out ("  simp rules with " ^ part ^ ": " ^ commas found);
   in found end;
 
-(*the safety of the entries of the intro table with this conclusion*)
-fun safety_of ctxt text =
-  let val goal = Syntax.read_prop ctxt text in
-    Concept_Reasoner.entries_for ctxt goal
-    |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal) |> map #safety
-  end;
+(*there are entries of the intro table with this conclusion, and every one has this safety: the
+  copy at an instance, and an entry that the completion gives from the instance's equations*)
+fun all_marked ctxt text safety =
+  let
+    val goal = Syntax.read_prop ctxt text;
+    val safeties =
+      Concept_Reasoner.entries_for ctxt goal
+      |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal) |> map #safety;
+  in not (null safeties) andalso forall (fn s => s = safety) safeties end;
 
 fun finish () =
   (out ("failures: " ^ string_of_int (length (! failures)));
@@ -97,8 +100,8 @@ ML_val \<open>
   val _ = ITest.check "a rule of the shape in the theory is a row of r5" (length rs = 1);
   val _ = ITest.check "zr5 has the copy: concept_fact proves the goal on the source"
     (ITest.provable \<^context> "m5 (units5 zm5)");
-  val _ = ITest.check "the entry of the copy is Unsafe"
-    (ITest.safety_of \<^context> "m5 (units5 zm5)" = [Concept_Reasoner.Unsafe]);
+  val _ = ITest.check "the entries of the goal are Unsafe, as the rule is"
+    (ITest.all_marked \<^context> "m5 (units5 zm5)" Concept_Reasoner.Unsafe);
 \<close>
 
 text \<open>with "!": the copy is Safe_By_User\<close>
@@ -107,9 +110,9 @@ lemma units_r5' [concept_intro!]: "r5 R \<Longrightarrow> m5 (units5' (r5.m5 R))
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "with !: a row, and the entry of the copy is Safe_By_User"
+  val _ = ITest.check "with !: a row, and the entries of the goal are Safe_By_User, as the rule is"
     (length (ITest.rows \<^context> "r5") = 2 andalso
-      ITest.safety_of \<^context> "m5 (units5' zm5)" = [Concept_Reasoner.Safe_By_User]);
+      ITest.all_marked \<^context> "m5 (units5' zm5)" Concept_Reasoner.Safe_By_User);
 \<close>
 
 text \<open>not of the shape: the part is the whole structure term; the variable only under a

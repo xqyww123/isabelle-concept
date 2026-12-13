@@ -980,7 +980,9 @@ fun args_conv conv ct =
   the subgoal have closed it.
   A premise P u on another structure u is left to the second stage where a rule can be used
   on it, and else taken apart too: a rule one of whose premises is a goal that is being taken
-  apart, from the goal at the top down to this premise, cannot be used.
+  apart, from the goal at the top down to this premise, cannot be used, nor can one that the
+  completion made by giving a variable of a rule the term of an instance (its depth record
+  closed).
   A call of the selector Simpset that reaches its bound leaves the subgoal as it is, and the
   subgoal is taken apart as it stands.
   The goal D x at the top, where x has a source s of its own type and a rule can be used on
@@ -1163,30 +1165,38 @@ fun declare_everywhere declaration =
 
 (*The equations of rewrites that are kept, as they are stored: each by its own name and with
   its attributes, as a rewrite rule of simp; all of them by the name rewrites; and, through
-  the reasoner, in the selector Simpset, with the entries of the theory completed by them.
+  the reasoner, in the selector Simpset, with the entries of the theory completed by them and by
+  the source equations of the instance, as one declaration; the reasoner is called also where
+  there are no rewrites.
   declaration: the instance, which declares them; conditioned: they have the premise concept t
   of their instance in front.  stored: the equations, for the theory that has what the
   declaration gives before them*)
 fun note_rewrites b {declaration, bindings: Attrib.binding list, conditioned} stored lthy =
-  if null bindings then lthy
-  else
-    let
-      val thy = Proof_Context.theory_of lthy;
-      val (noted, lthy') =
-        lthy |> note_facts
-          (map2 (fn (a, atts) => fn th =>
-            ((if Binding.is_empty a then a else Binding.qualify_name true b (Binding.name_of a),
-              map (Attrib.attribute_cmd_global thy) atts @ [Simplifier.simp_add]),
-             [([th], [])])) bindings (stored thy));
-      val rules = maps #2 noted;
-    in
-      lthy'
-      |> note_facts [((Binding.qualify_name true b "rewrites", []), [(rules, [])])]
-      |> #2
-      |> declare_everywhere
-          (Concept_Reasoner.add_rewrite_equations
-            {declaration = declaration, conditioned = conditioned, equations = rules})
-    end;
+  let
+    val thy = Proof_Context.theory_of lthy;
+    val (rules, lthy') =
+      if null bindings then ([], lthy)
+      else
+        let
+          val (noted, lthy1) =
+            lthy |> note_facts
+              (map2 (fn (a, atts) => fn th =>
+                ((if Binding.is_empty a then a else Binding.qualify_name true b (Binding.name_of a),
+                  map (Attrib.attribute_cmd_global thy) atts @ [Simplifier.simp_add]),
+                 [([th], [])])) bindings (stored thy));
+          val rules = maps #2 noted;
+        in
+          (rules,
+           lthy1
+           |> note_facts [((Binding.qualify_name true b "rewrites", []), [(rules, [])])]
+           |> #2)
+        end;
+  in
+    lthy'
+    |> declare_everywhere
+        (Concept_Reasoner.add_instance_equations
+          {declaration = declaration, conditioned = conditioned, rewrites = rules})
+  end;
 
 (*An equation of rewrites as it is stored, but for its premise.  th: D t ==> the equation,
   and dt: D t, both in the context of the obligation, where concept t is a fact.  The

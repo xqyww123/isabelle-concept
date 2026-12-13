@@ -2078,13 +2078,14 @@ fun match ctxt trace prop =
   let val rule = Intro.match_rule ctxt {trace = trace} prop
   in fn entry => Option.map (pair entry) (rule entry) end;
 
-(*Whether a rule can be used on a goal: an entry at its key, or, at the concept distance 0 only
-  (where a search at the distance 0 can leave its conditions), a rule about an arbitrary
-  structure that the user declared safe, that gives the goal as it is written, or its form, and
-  none of whose concept premises at that match is a goal under construction, as their forms
-  tell; a premise is compared without its hypotheses, and one under parameters is not compared.
-  No rule is tried and no premise is proved; making a form runs the selector Simpset, which may
-  start a search for a condition of an equation*)
+(*Whether a rule can be used on a goal: an entry at its key that completion has not closed (32.3
+  of CONCEPT_DESIGN_B_REASONING.md), or, at the concept distance 0 only (where a search at the
+  distance 0 can leave its conditions), a rule about an arbitrary structure that the user
+  declared safe, that gives the goal as it is written, or its form, and none of whose concept
+  premises at that match is a goal under construction, as their forms tell; a premise is
+  compared without its hypotheses, and one under parameters is not compared.  No rule is tried
+  and no premise is proved; making a form runs the selector Simpset, which may start a search
+  for a condition of an equation*)
 fun has_applicable_rule ctxt under_construction goal =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2102,10 +2103,13 @@ fun has_applicable_rule ctxt under_construction goal =
     fun at_distance_0 (_, {concept_distance, ...}: Intro.matched) =
       Lazy.force concept_distance = 0;
     fun usable prop =
-      let val matching = map_filter (match ctxt false prop) in
-        (matching (Intro.candidate_entries_for ctxt prop) @
-          filter at_distance_0 (matching safe_lemmas))
-        |> exists (fn (_, {premises, ...}) => not (exists circular premises))
+      let
+        val matching = Seq.map_filter (match ctxt false prop);
+        fun not_circular (_, {premises, ...}: Intro.matched) = not (exists circular premises);
+      in
+        is_some (Seq.pull (Seq.filter not_circular
+          (Seq.append (matching (Intro.unclosed_candidate_entry_seq ctxt prop))
+            (Seq.filter at_distance_0 (matching (Seq.of_list safe_lemmas))))))
       end;
   in
     (*no form: no concept fact*)
@@ -2508,12 +2512,26 @@ fun steps {close, close_known, memo_empty, values, made, discharged, trace} ctxt
           val matching = match ctxt trace prop;
           fun steps_of entries = maps rule_steps (map_filter matching entries);
           val at_once = Option.map single o find_first closes_at_once;
+          (*the steps of the entries in their order, up to the first that closes the goal at
+            once: that one alone, as at_once gives of all of them, or all of them where none
+            does; the entries after its entry are not matched*)
+          fun until_at_once entries steps =
+            (case Seq.pull entries of
+              NONE => (NONE, rev steps)
+            | SOME (entry, entries') =>
+                let val steps' = steps_of [entry] in
+                  (case at_once steps' of
+                    SOME only => (SOME only, [])
+                  | NONE => until_at_once entries' (rev steps' @ steps))
+                end);
           (*under trace the key is read in full, so that each rule that does not apply says
             why (15.2)*)
-          val read = if trace then Intro.entries_for else Intro.candidate_entries_for;
-          val of_entries = steps_of (read ctxt prop);
+          val (first, of_entries) =
+            if trace then
+              let val steps = steps_of (Intro.entries_for ctxt prop) in (at_once steps, steps) end
+            else until_at_once (Intro.candidate_entry_seq ctxt prop) [];
         in
-          (case at_once of_entries of
+          (case first of
             SOME only => only
           | NONE =>
               let val all = of_entries @ steps_of (Intro.arbitrary_structure_rules ctxt) in

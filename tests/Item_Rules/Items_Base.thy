@@ -143,9 +143,9 @@ fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Posi
 (*an equation as its own declaration, as an instance declares it*)
 fun equation conditioned th thy =
   Context.theory_map
-    (R.add_rewrite_equations
+    (R.add_instance_equations
       {declaration = R.Instance ("test: " ^ Thm.string_of_thm_global thy th),
-       conditioned = conditioned, equations = [th]}) thy;
+       conditioned = conditioned, rewrites = [th]}) thy;
 
 (*an instance, and its facts and rule without proofs; a qualified name n has mandatory
   qualifiers*)

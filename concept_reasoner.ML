@@ -18,12 +18,14 @@ of simp for the premises that the simplifier assumes.
 (*** The intro table ***)
 
 (*The entries of one key of the intro table, each by its proposition, with the index within the
-  key: Pure's Net of the propositions, each filed under the structure term of its conclusion.
-  Every change of the entries keeps the index exact*)
+  key: the entries grouped by the structure term of their conclusion, and Pure's Net of those
+  structure terms.  A group has its entries in the order of the key, put in order at the first
+  read after a change of the group.  Every change of the entries keeps the index exact*)
 signature CONCEPT_KEY_ENTRIES =
 sig
   type 'a T
-  val empty: 'a T
+  (*no entries; the order of the key: ord, ties by the propositions*)
+  val init: ('a * 'a -> order) -> 'a T
   val table: 'a T -> 'a Termtab.table
   val update: term * 'a -> 'a T -> 'a T
   val map_entry: term -> ('a -> 'a) (*exception Termtab.SAME*) -> 'a T -> 'a T
@@ -34,6 +36,11 @@ sig
     or at repeated variables): for readers that match each so.  The table itself where that is
     all of it*)
   val candidates: (term -> bool) -> term -> 'a T -> 'a Termtab.table
+  (*the entries in the order of the key, one by one: those of the whole key (read: none), or the
+    candidates of t as candidates gives them where select accepts all (read: some t).  The first
+    read of a group after a change of it puts all its entries in order; past that, what a reader
+    that stops early does not take is not looked at*)
+  val ordered: term option -> 'a T -> (term * 'a) Seq.seq
   val index_agrees: 'a T -> bool  (*for tests*)
 end;
 
@@ -52,8 +59,12 @@ sig
     written, or its form*)
   val entries_for: Proof.context -> term -> entry list
   (*those of entries_for that match the goal, its variables fixed, and perhaps others, in the
-    same order: for readers that match each so*)
-  val candidate_entries_for: Proof.context -> term -> entry list
+    same order, one by one (Key_Entries.ordered): for readers that match each so*)
+  val candidate_entry_seq: Proof.context -> term -> entry Seq.seq
+  (*those of candidate_entry_seq whose depth record is not closed (32.3 of
+    CONCEPT_DESIGN_B_REASONING.md): no step of completion behind them that gave values took the
+    equations of an instance*)
+  val unclosed_candidate_entry_seq: Proof.context -> term -> entry Seq.seq
   (*the introduction rules about an arbitrary structure, in the order of their theorems*)
   val arbitrary_structure_rules: Proof.context -> entry list
   (*the term is a structure term; those that match it, its variables fixed, and perhaps others:
@@ -119,8 +130,8 @@ sig
   val add_system_entries: Position.T -> {rule: thm, safety: safety, through_body: bool} list ->
     theory -> theory
   datatype declaration = Concept_Definition of string | Instance of string
-  val add_rewrite_equations:
-    {declaration: declaration, conditioned: bool, equations: thm list} -> Context.generic ->
+  val add_instance_equations:
+    {declaration: declaration, conditioned: bool, rewrites: thm list} -> Context.generic ->
       Context.generic
   structure Intro_Rule_Changed: HOOKS
     where type arg = Position.T * {rule: thm, safe: bool, delete: bool} and type state = theory
@@ -517,6 +528,10 @@ type stored =
 fun first_rule ({rules, ...}: stored) =
   (case rules of Unmasked th => th | Masked alts => #1 (hd alts));
 
+(*whether a step of completion that gave values took the equations of an instance (32.3)*)
+fun closed (s: stored) =
+  (case #depth s of SOME {record = SOME {closed, ...}, ...} => closed | _ => false);
+
 fun handed_out ctxt (s: stored) : entry =
   {concept = #concept s, rule = Thm.transfer' ctxt (first_rule s), user = #user s,
    safety = #safety s, pos = #pos s};
@@ -612,71 +627,137 @@ fun append_masked eq (alts, alts') =
   added again, so that an entry does not grow with the merges*)
 val merge_entries = join_entries_by (append_masked Thm.eq_thm);
 
+(*xq and ys, each in the order ord, merged into one in that order, as far as it is asked for*)
+fun merge_ordered _ xq [] = xq
+  | merge_ordered ord xq (ys as y :: ys') =
+      Seq.make (fn () =>
+        (case Seq.pull xq of
+          NONE => SOME (y, merge_ordered ord Seq.empty ys')
+        | SOME (x, xq') =>
+            if ord (y, x) = LESS then SOME (y, merge_ordered ord (Seq.cons x xq') ys')
+            else SOME (x, merge_ordered ord xq' ys)));
+
 structure Key_Entries :> CONCEPT_KEY_ENTRIES =
 struct
 
-datatype 'a T = Key_Entries of {by_prop: 'a Termtab.table, net: term Net.net};
+(*the entries of one structure term, and these in the order of the key, made at the first read*)
+type 'a group = {entries: 'a Termtab.table, in_order: (term * 'a) list lazy};
 
-val empty = Key_Entries {by_prop = Termtab.empty, net = Net.empty};
+datatype 'a T =
+  Key_Entries of
+   {by_prop: 'a Termtab.table, groups: 'a group Termtab.table, net: term Net.net,
+    ord: 'a * 'a -> order};
+
+fun init ord =
+  Key_Entries {by_prop = Termtab.empty, groups = Termtab.empty, net = Net.empty, ord = ord};
 
 fun table (Key_Entries {by_prop, ...}) = by_prop;
 
 (*a proposition without a structure term is filed as one on any structure*)
-fun net_keys prop =
-  Net.key_of_term (the_default (Var (("S", 0), dummyT)) (prop_structure prop));
+fun structure_of prop = the_default (Var (("S", 0), dummyT)) (prop_structure prop);
 
-fun insert_prop prop = Net.insert (K false) (net_keys prop, prop);
+(*the order of the key: ord, ties by the propositions*)
+fun key_ord ord ((prop, x), (prop', x')) =
+  (case ord (x, x') of EQUAL => Term_Ord.fast_term_ord (prop, prop') | r => r);
 
-fun update (prop, x) (Key_Entries {by_prop, net}) =
-  Key_Entries
-   {by_prop = Termtab.update (prop, x) by_prop,
-    net = if Termtab.defined by_prop prop then net else insert_prop prop net};
+fun make_group ord entries : 'a group =
+  {entries = entries, in_order = Lazy.lazy (fn () => sort (key_ord ord) (Termtab.dest entries))};
 
-fun map_entry prop f (es as Key_Entries {by_prop, net}) =
-  let val by_prop' = Termtab.map_entry prop f by_prop
-  in if pointer_eq (by_prop', by_prop) then es else Key_Entries {by_prop = by_prop', net = net} end;
+(*(prop, x) into its group, which is made again, and its structure term into the net where the
+  group is new*)
+fun add_entry ord (prop, x) (groups, net) =
+  let val s = structure_of prop in
+    (case Termtab.lookup groups s of
+      SOME {entries, ...} =>
+        (Termtab.update (s, make_group ord (Termtab.update (prop, x) entries)) groups, net)
+    | NONE =>
+        (Termtab.update (s, make_group ord (Termtab.make [(prop, x)])) groups,
+         Net.insert_term (K false) (s, s) net))
+  end;
 
-fun delete_safe prop (es as Key_Entries {by_prop, net}) =
-  if Termtab.defined by_prop prop then
+fun update (prop, x) (Key_Entries {by_prop, groups, net, ord}) =
+  let val (groups', net') = add_entry ord (prop, x) (groups, net) in
     Key_Entries
-     {by_prop = Termtab.delete prop by_prop,
-      net = Net.delete (op aconv) (net_keys prop, prop) net}
+     {by_prop = Termtab.update (prop, x) by_prop, groups = groups', net = net', ord = ord}
+  end;
+
+fun map_entry prop f es =
+  (case Termtab.lookup (table es) prop of
+    SOME x => (update (prop, f x) es handle Termtab.SAME => es)
+  | NONE => es);
+
+fun delete_safe prop (es as Key_Entries {by_prop, groups, net, ord}) =
+  if Termtab.defined by_prop prop then
+    let
+      val s = structure_of prop;
+      val entries = Termtab.delete prop (#entries (the (Termtab.lookup groups s)));
+      val (groups', net') =
+        if Termtab.is_empty entries
+        then (Termtab.delete s groups, Net.delete_term (op aconv) (s, s) net)
+        else (Termtab.update (s, make_group ord entries) groups, net);
+    in
+      Key_Entries
+       {by_prop = Termtab.delete prop by_prop, groups = groups', net = net', ord = ord}
+    end
   else es;
 
-(*the tables joined by Termtab.join; the net of the larger side, with the propositions that only
-  the other side has.  A side whose table is the joined one stays as it is*)
-fun join f (es as Key_Entries {by_prop, net}, es' as Key_Entries {by_prop = by_prop', net = net'}) =
+(*the tables joined by Termtab.join; the groups and the net of the larger side, with each entry
+  of the other side as joined.  A side whose table is the joined one stays as it is.  Both sides
+  were made by init with the same order*)
+fun join f (es as Key_Entries {by_prop, ...}, es' as Key_Entries {by_prop = by_prop', ...}) =
   let val joined = Termtab.join f (by_prop, by_prop') in
     if pointer_eq (joined, by_prop) then es
     else if pointer_eq (joined, by_prop') then es'
     else
       let
-        val ((larger, base), smaller) =
-          if Termtab.size by_prop' > Termtab.size by_prop then ((by_prop', net'), by_prop)
-          else ((by_prop, net), by_prop');
-      in
-        Key_Entries
-         {by_prop = joined,
-          net =
-            Termtab.fold (fn (prop, _) => not (Termtab.defined larger prop) ? insert_prop prop)
-              smaller base}
-      end
+        val (Key_Entries {groups, net, ord, ...}, smaller) =
+          if Termtab.size by_prop' > Termtab.size by_prop then (es', by_prop) else (es, by_prop');
+        val (groups', net') =
+          Termtab.fold (fn (prop, _) => add_entry ord (prop, the (Termtab.lookup joined prop)))
+            smaller (groups, net);
+      in Key_Entries {by_prop = joined, groups = groups', net = net', ord = ord} end
   end;
 
-(*Net.match_term needs t in beta-eta normal form; the net hands out each proposition once*)
-fun candidates select t (Key_Entries {by_prop, net}) =
-  let val props = filter select (Net.match_term net (Envir.beta_eta_contract t)) in
-    if length props = Termtab.size by_prop then by_prop
-    else
-      Termtab.build
-        (fold (fn prop => Termtab.update (prop, the (Termtab.lookup by_prop prop))) props)
+(*the groups whose structure terms the net gives t; Net.match_term needs t in beta-eta normal
+  form, and the net hands out each structure term once*)
+fun matching_groups groups net t =
+  map (the o Termtab.lookup groups) (Net.match_term net (Envir.beta_eta_contract t));
+
+fun candidates select t (Key_Entries {by_prop, groups, net, ...}) =
+  let
+    val found =
+      matching_groups groups net t
+      |> maps (fn {entries, ...} => filter (select o #1) (Termtab.dest entries));
+  in if length found = Termtab.size by_prop then by_prop else Termtab.make found end;
+
+fun ordered read (Key_Entries {groups, net, ord, ...}) =
+  let
+    val gs =
+      (case read of
+        NONE => Termtab.fold (cons o #2) groups []
+      | SOME t => matching_groups groups net t);
+  in
+    fold (fn {in_order, ...} => fn xq => merge_ordered (key_ord ord) xq (Lazy.force in_order))
+      gs Seq.empty
   end;
 
-(*the net has each proposition of the table once, filed under its structure term, and nothing
-  else*)
-fun index_agrees (Key_Entries {by_prop, net}) =
-  eq_list (op aconv) (sort Term_Ord.fast_term_ord (Net.content net), Termtab.keys by_prop) andalso
-  Termtab.forall (fn (prop, _) => member (op aconv) (Net.lookup net (net_keys prop)) prop) by_prop;
+(*the net has the structure term of each group once, and nothing else; a group has the
+  entries of the key under its structure term as by_prop has them, in the order of the key*)
+fun index_agrees (Key_Entries {by_prop, groups, net, ord}) =
+  eq_list (op aconv) (sort Term_Ord.fast_term_ord (Net.content net), Termtab.keys groups) andalso
+  Termtab.forall (fn (prop, _) =>
+    (case Termtab.lookup groups (structure_of prop) of
+      SOME {entries, ...} => Termtab.defined entries prop
+    | NONE => false)) by_prop andalso
+  Termtab.forall (fn (s, {entries, in_order}) =>
+    member (op aconv) (Net.lookup net (Net.key_of_term s)) s andalso
+    Termtab.forall (fn (prop, x) =>
+      structure_of prop aconv s andalso
+        (case Termtab.lookup by_prop prop of SOME x' => pointer_eq (x, x') | NONE => false))
+      entries andalso
+    eq_list (fn ((p, x), (p', x')) => p aconv p' andalso pointer_eq (x, x'))
+      (Lazy.force in_order, sort (key_ord ord) (Termtab.dest entries)))
+    groups;
 
 end;
 
@@ -684,8 +765,8 @@ end;
   the key: one entry of one proposition*)
 type table = stored Key_Entries.T Symtab.table;
 
-fun key_entries tab key = the_default Key_Entries.empty (Symtab.lookup tab key);
-fun entries_of tab key = Key_Entries.table (key_entries tab key);
+fun entries_of tab key =
+  (case Symtab.lookup tab key of SOME es => Key_Entries.table es | NONE => Termtab.empty);
 
 (*e into es, entries by their propositions: where es has one for prop, the two joined, the one
   that es has first*)
@@ -785,16 +866,19 @@ type context_rows =
 (*An equation of a declaration, A1 ==> ... ==> Ak ==> P ==> l = r, as the package has handed it
   over (2.5 of the plan of fact entries).  conditions: k, the number of its first premises that
   are conditions, such as concept (c ?xs) that the command rewrites left in front; they go in
-  front of a completion, the premises P of the user do not*)
-type rewrite = {equation: thm, conditions: int};
+  front of a completion, the premises P of the user do not.  taken_apart: whether what it
+  completes is taken apart (32.4 of CONCEPT_DESIGN_B_REASONING.md): so the rewrites of an
+  instance, not the equations of a concept nor the source equations of an instance*)
+type rewrite = {equation: thm, conditions: int, taken_apart: bool};
 
-fun left_side ({equation, ...}: rewrite) =
+fun left_side equation =
   let val eq = Logic.strip_imp_concl (Thm.prop_of equation) in
     #1 (Logic.dest_equals eq handle TERM _ => HOLogic.dest_eq (HOLogic.dest_Trueprop eq))
   end;
 
 (*the constant at the head of the left side; no constant has the empty name*)
-fun left_head rewrite = (case Term.head_of (left_side rewrite) of Const (c, _) => c | _ => "");
+fun left_head ({equation, ...}: rewrite) =
+  (case Term.head_of (left_side equation) of Const (c, _) => c | _ => "");
 
 (*What declares equations (32.3 of CONCEPT_DESIGN_B_REASONING.md): the definition of a concept, for
   its node equations and its mapped-leaf equations, by the name of the concept; an instance,
@@ -1081,13 +1165,26 @@ fun unindex_entry thy (_, prop) s =
   fold (fn c => Symtab.map_entry c (Termtab.delete_safe prop)) (entry_constants thy s);
 
 
-(*nothing enters at the key of a schematic structure: it would serve every goal.  The rules
-  about an arbitrary structure have a key of their own*)
-fun insert_by join (key, prop) e tab =
-  if key = schematic_key then tab
-  else Symtab.update (key, join_into join (prop, e) (key_entries tab key)) tab;
+(*the entries of a key in the order of their theorems: the part of the theory is read in this
+  order; the contextual part is sorted at each read (contextual_entries)*)
+val no_contextual_entries: stored Key_Entries.T =
+  Key_Entries.init (Thm.thm_ord o apply2 first_rule);
+val no_theory_entries: (stored * sources) Key_Entries.T =
+  Key_Entries.init (Thm.thm_ord o apply2 (first_rule o #1));
 
-val insert = insert_by join_entries;
+fun contextual_key_entries ctxt key =
+  the_default no_contextual_entries (Symtab.lookup (Contextual.get ctxt) key);
+fun theory_key_entries thy key =
+  the_default no_theory_entries (Symtab.lookup (theory_part thy) key);
+
+(*nothing enters at the key of a schematic structure: it would serve every goal.  The rules
+  about an arbitrary structure have a key of their own.  none: the key without entries*)
+fun insert_by none join (key, prop) e tab =
+  if key = schematic_key then tab
+  else
+    Symtab.update (key, join_into join (prop, e) (the_default none (Symtab.lookup tab key))) tab;
+
+val insert = insert_by no_contextual_entries join_entries;
 
 (*What the traversals of a writing left, joined into the work where the entries of the writing
   are in: a piece is named under entries of the part alone, and one without such a name is not
@@ -1154,7 +1251,8 @@ fun write_theory (made: theory -> row list * work_delta list) thy =
     thy |> Static.map (fn {entries, by_constant, declared, by_head, pending, joined, work} =>
       let
         val entries' =
-          fold (fn (place, (source, s)) => insert_by join_with_sources place (s, One source))
+          fold (fn (place, (source, s)) =>
+              insert_by no_theory_entries join_with_sources place (s, One source))
             rows entries;
         val by_constant' =
           fold (fn (place as (key, prop), (_, s)) =>
@@ -1329,7 +1427,7 @@ fun index_agrees thy =
 
 (*the declaration recorded with its equations.  In the theory it is completed against at once, so it
   is not pending*)
-fun record_declaration declaration rewrites thy =
+fun record_declaration declaration equations thy =
   let
     val name = declaration_name declaration;
     val (instance, in_body) =
@@ -1337,8 +1435,9 @@ fun record_declaration declaration rewrites thy =
         Concept_Definition _ => (false, false)
       | Instance c => (true, is_some (Concept_Package.ambient_of thy c)));
     val rewrites' =
-      map (fn {equation, conditions} =>
-        {equation = Thm.trim_context equation, conditions = conditions}) rewrites;
+      map (fn {equation, conditions, taken_apart} =>
+        {equation = Thm.trim_context equation, conditions = conditions,
+         taken_apart = taken_apart}) equations;
   in
     thy |> Static.map (fn {entries, by_constant, declared, by_head, pending, joined, work} =>
       {entries = entries, by_constant = by_constant,
@@ -1473,7 +1572,7 @@ fun changed_rows (old: table) (new: table) =
     | NONE => cons ((key, prop), e))) (Key_Entries.table es)) new [];
 
 (*rows that work done elsewhere wrote, merged into a contextual part*)
-val merge_rows = fold (fn (place, e) => insert_by merge_entries place e);
+val merge_rows = fold (fn (place, e) => insert_by no_contextual_entries merge_entries place e);
 
 (*the concept facts of a context as a whole, and what work wrote into them*)
 val context_facts_part = Context_Facts.get;
@@ -1516,60 +1615,90 @@ fun merge_context_rows ({facts = changed, arrivals}: context_rows)
         arrivals (by_concept, next);
   in {facts = fold merged changed facts, by_concept = by_concept', next = next'} end;
 
-(*those under key whose propositions select accepts; an entry that premises of the simplifier
-  gave has the first of their theorems that holds now, and is left out where none does; an entry
-  of each part for one proposition joined into one; in no order.  read: none for the whole key;
-  some structure term for its candidates (Key_Entries.candidates), which leaves the others in
-  the same order*)
+(*those of the contextual entries es that select accepts; an entry that premises of the
+  simplifier gave has the first of their theorems that holds now, and is left out where none
+  does*)
+fun now ctxt select (es: stored Termtab.table) =
+  Termtab.fold (fn (prop, s: stored) =>
+    if not (select prop) then Termtab.delete prop
+    else
+      (case #rules s of
+        Unmasked _ => I
+      | Masked alts =>
+          (case find_first (fn (_, mask) => mask ctxt) alts of
+            SOME alt =>
+              Termtab.update (prop,
+                {concept = #concept s, rules = Masked [alt], user = #user s,
+                 safety = #safety s, pos = #pos s, depth = #depth s,
+                 through_body = #through_body s})
+          | NONE => Termtab.delete prop))) es es;
+
+(*the contextual entries under key that read and select give (all of the key, or the candidates
+  of a structure term: Key_Entries.candidates), as now gives them, each joined with the entry of
+  the theory for its proposition where there is one.  Now and the join can change the theorem of
+  an entry, so this part is sorted at each read, not kept in order*)
+fun contextual_entries ctxt select read key =
+  let
+    val es = contextual_key_entries ctxt key;
+    val of_theory = Key_Entries.table (theory_key_entries (Proof_Context.theory_of ctxt) key);
+    val read_entries =
+      (case read of NONE => Key_Entries.table es | SOME t => Key_Entries.candidates select t es);
+  in
+    now ctxt select read_entries
+    |> Termtab.map (fn prop => fn s' =>
+        (case Termtab.lookup of_theory prop of SOME (s, _) => join_entries (s, s') | NONE => s'))
+  end;
+
+(*those under key whose propositions select accepts and that read gives, those of the context
+  as contextual_entries gives them; in no order*)
 fun entries_at ctxt select read key =
   let
-    val thy = Proof_Context.theory_of ctxt;
-    fun restrict es =
-      (case read of
-        NONE => Key_Entries.table es
-      | SOME t => Key_Entries.candidates select t es);
-    fun now (es: stored Termtab.table) =
-      Termtab.fold (fn (prop, s: stored) =>
-        if not (select prop) then Termtab.delete prop
-        else
-          (case #rules s of
-            Unmasked _ => I
-          | Masked alts =>
-              (case find_first (fn (_, mask) => mask ctxt) alts of
-                SOME alt =>
-                  Termtab.update (prop,
-                    {concept = #concept s, rules = Masked [alt], user = #user s,
-                     safety = #safety s, pos = #pos s, depth = #depth s,
-                     through_body = #through_body s})
-              | NONE => Termtab.delete prop))) es es;
-    (*the entries of the context, each joined with that of the theory where both have one,
-      and the others of the theory*)
-    val (joined, others) =
-      Termtab.fold (fn (prop, s') => fn (joined, others) =>
-          (case Termtab.lookup others prop of
-            SOME (s, _) => (join_entries (s, s') :: joined, Termtab.delete prop others)
-          | NONE => (s' :: joined, others)))
-        (now (restrict (key_entries (Contextual.get ctxt) key)))
-        ([], restrict (key_entries (theory_part thy) key));
+    val es = theory_key_entries (Proof_Context.theory_of ctxt) key;
+    val of_theory =
+      (case read of NONE => Key_Entries.table es | SOME t => Key_Entries.candidates select t es);
+    val contextual = contextual_entries ctxt select read key;
   in
-    Termtab.fold (fn (prop, (s, _)) => select prop ? cons s) others joined
+    Termtab.fold (fn (prop, (s, _)) =>
+        (select prop andalso not (Termtab.defined contextual prop)) ? cons s)
+      of_theory (Termtab.fold (cons o #2) contextual [])
     |> map (handed_out ctxt)
   end;
 
-fun in_rule_order (entries: entry list) = sort (Thm.thm_ord o apply2 #rule) entries;
+(*those under key that read gives and keep accepts, in the order of their theorems, one by one:
+  the part of the theory in the order of its key (Key_Entries.ordered), merged with the few of
+  the context, sorted.  The two parts never tie: entries of distinct propositions have theorems
+  of distinct propositions*)
+fun ordered_entries_at ctxt keep read key : entry Seq.seq =
+  let
+    val contextual = contextual_entries ctxt (K true) read key;
+    val rule_ord = Thm.thm_ord o apply2 first_rule;
+  in
+    Key_Entries.ordered read (theory_key_entries (Proof_Context.theory_of ctxt) key)
+    |> Seq.map_filter (fn (prop, (s, _)) =>
+        if Termtab.defined contextual prop then NONE else SOME s)
+    |> (fn xq =>
+        merge_ordered rule_ord xq (sort rule_ord (Termtab.fold (cons o #2) contextual [])))
+    |> Seq.filter keep |> Seq.map (handed_out ctxt)
+  end;
 
-(*those under the key of the goal that read gives on its structure term, in the order of their
-  theorems*)
-fun goal_entries read ctxt goal =
-  let val (_, _, t) = the (dest_fact (Proof_Context.theory_of ctxt) goal)
-  in in_rule_order (entries_at ctxt (K true) (read t) (key_of t)) end;
+fun goal_structure ctxt goal = #3 (the (dest_fact (Proof_Context.theory_of ctxt) goal));
 
-val entries_for = goal_entries (K NONE);
-val candidate_entries_for = goal_entries SOME;
+(*those under the key of the goal, in the order of their theorems*)
+fun entries_for ctxt goal =
+  let val t = goal_structure ctxt goal
+  in Seq.list_of (ordered_entries_at ctxt (K true) NONE (key_of t)) end;
+
+fun goal_entry_seq keep ctxt goal =
+  let val t = goal_structure ctxt goal in ordered_entries_at ctxt keep (SOME t) (key_of t) end;
+
+val candidate_entry_seq = goal_entry_seq (K true);
+val unclosed_candidate_entry_seq = goal_entry_seq (not o closed);
 
 (*those without premises under the key of the structure term t, in no order*)
-fun entries_without_premises ctxt t = entries_at ctxt Logic.no_prems (SOME t) (key_of t);
-fun entries_without_premises_in_full ctxt t = entries_at ctxt Logic.no_prems NONE (key_of t);
+fun entries_without_premises ctxt t =
+  entries_at ctxt Logic.no_prems (SOME t) (key_of t);
+fun entries_without_premises_in_full ctxt t =
+  entries_at ctxt Logic.no_prems NONE (key_of t);
 
 
 (* introduction rules about an arbitrary structure *)
@@ -1583,7 +1712,7 @@ fun entries_without_premises_in_full ctxt t = entries_at ctxt Logic.no_prems NON
 
 (*all of them, of the theory and of the context, in the order of their theorems*)
 fun arbitrary_structure_rules ctxt =
-  in_rule_order (entries_at ctxt (K true) NONE arbitrary_structure_key);
+  Seq.list_of (ordered_entries_at ctxt (K true) NONE arbitrary_structure_key);
 
 (*the rule th, in the form fact, declared at pos with the mark safety*)
 fun add_arbitrary_structure_rule safety pos th fact =
@@ -5137,12 +5266,12 @@ val rule_entries = entries_of_rule (Rule o rule_prop);
   an entry against the equations of a declaration is the entry instantiated so that its
   structure term has instances of their left sides, with the conditions of the equations in
   front, brought into its form with all its premises held.  It is stored where the equations
-  have rewritten its conclusion, as a rule of the system is stored; one made with the equations
-  of an instance is also taken apart (32.4 of CONCEPT_DESIGN_B_REASONING.md).  Each occurrence
-  of a left side has an instance of its own, as where the simplifier rewrites it; under binders
-  that instance may vary with the bound variables: there the variables of the equation are
-  lifted over the binders, and the conditions go in front closed over the binders that they
-  mention.  The contextual part is not completed (2.5 of the plan of fact entries).
+  have rewritten its conclusion, as a rule of the system is stored; one made by a step that uses
+  a rewrite of an instance is also taken apart (32.4 of CONCEPT_DESIGN_B_REASONING.md).  Each
+  occurrence of a left side has an instance of its own, as where the simplifier rewrites it;
+  under binders that instance may vary with the bound variables: there the variables of the
+  equation are lifted over the binders, and the conditions go in front closed over the binders
+  that they mention.  The contextual part is not completed (2.5 of the plan of fact entries).
 
   How completion goes on from an entry (32.3 of CONCEPT_DESIGN_B_REASONING.md): a step takes
   the equations of one declaration, at a set of occurrences.  It gives values where it maps a
@@ -5225,7 +5354,7 @@ fun places_in names xs =
   walked, and its record, the variables brought in by their places in the order of canonical on
   the proposition of the fact, so that completions of one proposition have their records alike;
   whether it has passed through an instance in a concept; whether it is taken apart, as one
-  made with the equations of an instance is (32.4 of CONCEPT_DESIGN_B_REASONING.md)*)
+  made with an equation that says so is (32.4 of CONCEPT_DESIGN_B_REASONING.md)*)
 type completion =
  {fact: Form.fact, safety: safety, walked: string list, record: depth_record option,
   through_body: bool, taken_apart: bool};
@@ -5252,10 +5381,10 @@ fun completions ctxt (name, {instance, in_body, rewrites}: declared)
     val prop = Thm.prop_of th;
     val (_, _, t) = the (dest_fact thy (Thm.concl_of th));
     val eqs =
-      map (fn {equation, conditions} =>
+      map (fn {equation, conditions, ...} =>
           (Thm.incr_indexes (Thm.maxidx_of th + 1) (Thm.transfer thy equation), conditions))
         rewrites;
-    val lefts = map (fn (e, n) => left_side {equation = e, conditions = n}) eqs;
+    val lefts = map (left_side o #1) eqs;
     (*the occurrences, numbered; the variables of an equation for the occurrence k are those of
       the equation with their indexes moved by k times width*)
     val found = occurrences lefts t;
@@ -5364,7 +5493,7 @@ fun completions ctxt (name, {instance, in_body, rewrites}: declared)
                   else
                     Option.map (fn {closed, ...} => {closed = closed, brought = brought}) record,
                 through_body = through_body orelse in_body,
-                taken_apart = instance}
+                taken_apart = exists (fn (_, _, j) => #taken_apart (nth rewrites j)) set}
           end
       end;
   in
@@ -5478,32 +5607,50 @@ fun complete_declaration name =
     end);
 
 (*the declaration recorded with these equations, which are all of its equations; then the
-  entries of the theory completed against it*)
-fun complete_against declaration rewrites =
-  record_declaration declaration rewrites #> complete_declaration (declaration_name declaration);
+  entries of the theory completed against it.  Nothing where there are no equations*)
+fun complete_against _ [] = I
+  | complete_against declaration equations =
+      record_declaration declaration equations #>
+      complete_declaration (declaration_name declaration);
 
-(*The way of an instance to put its equations into a selector Simpset and to completion.
-  declaration: what declares them, which gives all of its equations in one call; conditioned:
-  each has one condition in front, concept (c ?xs), which the command rewrites left there.  On
-  a theory they are put into its selector Simpset, and completed against.  On a context, as at
-  a level of a block, they are put into its selector Simpset and nothing more: the application
-  to the theory has recorded them and completed the entries, which every context reads, and the
-  contextual part is not completed*)
-fun add_rewrite_equations {declaration, conditioned, equations} =
-  Concept_Type.map_selector_simpset (Simplifier.add_simps equations)
-  #> Context.mapping
-    (complete_against declaration
-      (map (fn e => {equation = e, conditions = if conditioned then 1 else 0}) equations)) I;
+(*The source equations of an instance: the equations of its views with their sources, which the
+  type layer gives (33.1 of CONCEPT_DESIGN_B_REASONING.md); every premise of those is a
+  condition.  A member without a constant has none*)
+fun source_equations thy (Instance c) =
+      map (fn e => {equation = e, conditions = Thm.nprems_of e, taken_apart = false})
+        (Concept_Type.instance_equations thy c)
+  | source_equations _ (Concept_Definition _) = [];
+
+(*The way of an instance declaration to put its rewrites into a selector Simpset and all of its
+  equations to completion; the source equations are not put in, as the selector simproc applies
+  them already.  declaration: what declares them, which gives all of its equations in one call;
+  conditioned: each rewrite has one condition in front, concept (c ?xs), which the command
+  rewrites left there.  On a theory the rewrites are put into its selector Simpset, and the
+  theory is completed against them and the source equations, as the one declaration: a
+  completion is taken apart where a rewrite of an instance is among the equations of its step,
+  and stored alone where only source equations are (32.4).  On a context, as at a level of a
+  block, the rewrites are put into its selector Simpset and nothing more: the application to the
+  theory has recorded the declaration and completed the entries, which every context reads, and
+  the contextual part is not completed.  A Concept_Definition, as tests feed one, has its
+  equations completed as those of a concept are: not taken apart, and with no source equations*)
+fun add_instance_equations {declaration, conditioned, rewrites} =
+  let
+    val taken_apart = (case declaration of Instance _ => true | Concept_Definition _ => false);
+    fun rewrite e =
+      {equation = e, conditions = if conditioned then 1 else 0, taken_apart = taken_apart};
+  in
+    Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
+    #> Context.mapping (fn thy =>
+      complete_against declaration (map rewrite rewrites @ source_equations thy declaration) thy) I
+  end;
 
 (*The equations of the concept of this name, which the type layer gives: the node equations and
   those of the leaves that its headers map or give, as one declaration.  They are in its
   selector Simpset already*)
 fun add_concept_equations name thy =
-  (case Concept_Type.concept_equations thy name of
-    [] => thy
-  | equations =>
-      complete_against (Concept_Definition name)
-        (map (fn e => {equation = e, conditions = 0}) equations) thy);
+  complete_against (Concept_Definition name)
+    (map (fn e => {equation = e, conditions = 0, taken_apart = false})
+      (Concept_Type.concept_equations thy name)) thy;
 
 (*The beginning of a theory with several parents (32.6 of CONCEPT_DESIGN_B_REASONING.md).  The merge
   has the entries of every parent and their declarations.  An entry is completed against a

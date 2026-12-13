@@ -94,33 +94,36 @@ fun simp_left ctxt p =
 (*equations fed as the declaration declares them, as an instance with rewrites feeds them*)
 fun feed declaration ths =
   Context.theory_map
-    (R.add_rewrite_equations {declaration = declaration, conditioned = false, equations = ths});
+    (R.add_instance_equations {declaration = declaration, conditioned = false, rewrites = ths});
 
 (*a check of a goal by concept_fact*)
 fun expect ctxt label s expect_proved =
   verdict (Proof_Context.theory_of ctxt) label (proves ctxt s) expect_proved;
 
-(*the entries of the theory that a concept definition has made: those whose depth has walked
-  one*)
-fun made_by_concepts thy =
+(*the entries of the theory whose depth has walked declarations that accepts accepts, by
+  their names*)
+fun made_by accepts thy =
   R.theory_propositions thy |> filter (fn p =>
     (case R.entry_note thy p of
-      SOME (SOME {walked, ...}, _) => exists (String.isPrefix "concept ") walked
+      SOME (SOME {walked, ...}, _) => accepts walked
     | _ => false));
+(*those that a concept definition has made*)
+val made_by_concepts = made_by (exists (String.isPrefix "concept "));
 fun note_made_by_concepts thy =
   note thy ("  entries made by concept definitions: " ^
     string_of_int (length (made_by_concepts thy)));
 
-(*a test: the goal as written by concept_fact, a control that holds without step 1 too; the
-  goal in simp form by concept_fact, and the goal as written by simp, which step 1 proves; where
-  simp leaves a goal, whether it is the simp form given*)
-fun check ctxt label written normal =
+(*a test: the goal as written by concept_fact, a control that holds without the step under test
+  too; note_made, which notes what that step has made; the goal in simp form by concept_fact,
+  and the goal as written by simp, which the step under test proves; where simp leaves a goal,
+  whether it is the simp form given*)
+fun check_with note_made ctxt label written normal =
   let
     val thy = Proof_Context.theory_of ctxt;
     val p = prop ctxt written;
     val n = prop ctxt normal;
     val _ = verdict thy (label ^ ", written, concept_fact (control)") (proves_term ctxt p) true;
-    val _ = note_made_by_concepts thy;
+    val _ = note_made thy;
     val _ = verdict thy (label ^ ", simp form, concept_fact") (proves_term ctxt n) true;
     val _ = verdict thy (label ^ ", written, simp") (simp_proves ctxt written) true;
     val _ =
@@ -128,6 +131,7 @@ fun check ctxt label written normal =
         SOME g => note thy ("  simp leaves the simp form given: " ^ Value.print_bool (g aconv n))
       | NONE => ());
   in () end;
+val check = check_with note_made_by_concepts;
 
 (*at the end of a test: a FAIL in its output fails the build*)
 fun finish thy =

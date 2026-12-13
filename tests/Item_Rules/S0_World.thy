@@ -1,7 +1,7 @@
 (*The world of the tests of step 0 of the completion (32 and 33.4 of
   CONCEPT_DESIGN_B_REASONING.md: the depth rule, the join of depths, the merge, and through_body,
   the flag of what has passed through an instance in a concept).  Equations are fed through
-  Concept_Reasoner.add_rewrite_equations with the declarations named here; they are stated with
+  Concept_Reasoner.add_instance_equations with the declarations named here; they are stated with
   sorry.  The concepts of the hom tower below record their own node equations as declarations
   (step 1), and these complete two_layers and gkl when those rules are registered: so in S0_Chain_*
   and in S0_Depth2, where gh1 comes after K and L, the order of feeding does not decide the checks;
@@ -67,7 +67,7 @@ fun note thy s = File.append (out thy) (s ^ "\n");
 (*equations fed as the declaration declares them*)
 fun feed declaration ths =
   Context.theory_map
-    (R.add_rewrite_equations {declaration = declaration, conditioned = false, equations = ths});
+    (R.add_instance_equations {declaration = declaration, conditioned = false, rewrites = ths});
 
 (*a proposition as the table knows it: read with schematic variables, its type variables
   schematic, with canonical variables*)

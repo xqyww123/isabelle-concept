@@ -1,7 +1,7 @@
 (*The gate of D17 (38.4 of CONCEPT_DESIGN_B_REASONING.md, item 1 and the half of item 3 with
-  destruction lemmas) as a test.  A completion made with the equations of an instance is
-  taken apart; these goals are proved only so.  One made with the equations of a concept is
-  stored alone*)
+  destruction lemmas) as a test.  A completion made with the rewrites of an instance is taken
+  apart; these goals are proved only so.  One made with the equations of a concept is stored
+  alone*)
 theory D17_Gate
   imports Concept.Concept
 begin
@@ -40,8 +40,8 @@ fun expect ctxt label s =
   end;
 fun feed_as declaration ths =
   Context.theory_map
-    (Concept_Reasoner.add_rewrite_equations
-      {declaration = declaration, conditioned = false, equations = ths});
+    (Concept_Reasoner.add_instance_equations
+      {declaration = declaration, conditioned = false, rewrites = ths});
 val feed = feed_as o Concept_Reasoner.Instance;
 val feed_concept = feed_as o Concept_Reasoner.Concept_Definition;
 (*the entry of the theory whose proposition is s but for types: its depth and whether it has

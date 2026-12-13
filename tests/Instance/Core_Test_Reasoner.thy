@@ -73,6 +73,34 @@ text \<open>A rule one of whose premises is a goal under construction is not use
 
 concept 'a cgrp = "'a group" + assumes cm: "comm_monoid (group.monoid \<S>)"
 
+text \<open>A rule that the completion made by giving a variable of a rule the term of an instance is
+  not counted.  The equation of same with its source, group.monoid (group.same ?S) =
+  group.monoid ?S, gives the rule of cgrp at group.same ?S, which has the premise
+  cgrp (group.same ?S); that rule matches comm_monoid (group.monoid zg), but its depth record is
+  closed, so the goal is still taken apart.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val goal = \<^prop>\<open>comm_monoid (group.monoid zg)\<close>;
+  fun on_same h =
+    (case try HOLogic.dest_Trueprop h of
+      SOME (Const (c, _) $ (Const (s, _) $ _)) =>
+        c = \<^const_name>\<open>cgrp\<close> andalso s = \<^const_name>\<open>group.same\<close>
+    | _ => false);
+  val narrowed =
+    Concept_Reasoner.entries_for \<^context> goal
+    |> filter (fn {rule, ...}: Concept_Reasoner.entry => exists on_same (Thm.prems_of rule));
+  val _ = \<^assert> (not (null narrowed));
+  val _ = narrowed |> List.app (fn {rule, ...} =>
+    \<^assert>
+      (case Concept_Reasoner.entry_note thy (Concept_Reasoner.rule_prop rule) of
+        SOME (SOME {record = SOME {closed, ...}, ...}, _) => closed
+      | _ => false));
+  val _ = \<^assert> (Concept_Search.has_applicable_rule \<^context> [] goal);
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [\<^prop>\<open>cgrp zg\<close>] goal));
+\<close>
+
 concept_instance zcg: cgrp = zg
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
@@ -390,6 +418,39 @@ concept_instance zw: monoid
   by (auto simp: algebra_simps wrap_def wrap2_def)
 
 lemma "monoid (wrap2 zw)" by concept_fact
+
+text \<open>Such a rule alone is not counted by the first stage: monoid (wrap2 zw) has only the rule
+  that the equation of zw gave at zw, whose depth record is closed.  A declaration that takes
+  wrap2 zw as its monoid gets the axioms of the monoid on it, which the second stage would have
+  proved.\<close>
+
+ML \<open>
+  \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>monoid (wrap2 zw)\<close>))
+\<close>
+
+concept_instance gw: group
+  where monoid = "wrap2 zw"  inv = "uminus"
+  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps wrap2_def)
+
+text \<open>A rule that the completion made without giving values is counted: the rule of the user on
+  wrap wq.monoid 1 is rewritten as it stands by the equation of wq.\<close>
+
+concept_family wq
+
+concept_instance wq: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+lemma [concept_intro]: "monoid (wrap wq.monoid 1)" by concept_fact
+
+concept_instance wq: comm_monoid
+  rewrites e: "wrap wq.monoid 1 = wrap2 wq.monoid"
+  by (auto simp: algebra_simps wrap_def wrap2_def)
+
+ML \<open>
+  \<^assert> (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>monoid (wrap2 wq.monoid)\<close>)
+\<close>
 
 text \<open>An instance with a condition: its stored equation has concept of the instance in front,
   and so has what the rule gives through it.\<close>

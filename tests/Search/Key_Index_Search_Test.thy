@@ -23,7 +23,7 @@ local
   val ctxt = \<^context>;
   val goal = S.goal ctxt "cgrp (tk 3)";
   fun names entries = commas (map (S.entry_name ctxt) entries);
-  val untraced = S.I.candidate_entries_for ctxt goal;
+  val untraced = Seq.list_of (S.I.candidate_entry_seq ctxt goal);
   val lines =
     S.traced (fn () =>
       ignore (Concept_Search.search {max_distance = NONE, closing = Concept_Search.no_closing}
@@ -37,7 +37,7 @@ val _ = S.expect
     Value.print_bool
       (exists (String.isSubstring "cgrp (tk 1)") lines andalso
         exists (String.isSubstring "cgrp (tk 2)") lines)),
-  ("the read without the trace (candidate_entries_for): no entry of the key", "", names untraced),
+  ("the read without the trace (candidate_entry_seq): no entry of the key", "", names untraced),
   ("the key read in full has tk_1 and tk_2", "true",
     Value.print_bool
       (subset (op =) (["tk_1", "tk_2"], map (S.entry_name ctxt) (S.I.entries_for ctxt goal))))]

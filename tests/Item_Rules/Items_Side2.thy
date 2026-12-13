@@ -24,9 +24,9 @@ axiomatization hgz3 :: "nat \<Rightarrow> 'a graded" and gz3 :: "nat \<Rightarro
   where egz3: "tp n \<Longrightarrow> graded.comp (hgz3 n) i = gz3 n i"
 
 setup \<open>Context.theory_map
-  (Concept_Reasoner.add_rewrite_equations
+  (Concept_Reasoner.add_instance_equations
     {declaration = Concept_Reasoner.Instance "test: egz3", conditioned = true,
-     equations = @{thms egz3}})\<close>
+     rewrites = @{thms egz3}})\<close>
 
 lemma
   fixes G :: "'a graded"
