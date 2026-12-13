@@ -2327,7 +2327,8 @@ val _ =
          declare = Concept_Import.apply_attribute, gathered = false, plain = false,
          part = fn _ => fn th => [Thm.concl_of th],
          known_by = fn _ => fn th => [Thm.full_prop_of th],
-         at_own = Concept_Import.Itself, deletion_where_added = false}))
+         at_own = Concept_Import.Itself, at_view_or_global_instance = true,
+         deletion_where_added = false}))
 \<close>
 
 ML \<open>

@@ -14,8 +14,8 @@ signature CONCEPT_IMPORT =
 sig
   type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool}
   type judged =
-   {general: thm, copy: thm, source: Token.src, header: bool,
-    at_view_or_global_instance: bool, fixed: unit -> thm, holds: term -> bool}
+   {general: thm, copy: thm, source: Token.src, header: bool, fixed: unit -> thm,
+    holds: term -> bool}
   datatype at_own = Nothing | Itself | Another of handler
   withtype handler =
    {needed: Proof.context -> judged -> bool,
@@ -23,7 +23,7 @@ sig
     gathered: bool, plain: bool,
     part: Proof.context -> thm -> term list,
     known_by: Proof.context -> thm -> term list,
-    at_own: at_own, deletion_where_added: bool}
+    at_own: at_own, at_view_or_global_instance: bool, deletion_where_added: bool}
   val is_deletion: Token.src -> bool
   val apply_attribute: declaration list -> Context.generic -> Context.generic
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
@@ -83,13 +83,12 @@ type row =
 type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool};
 
 (*What a handler judges at a place: a declaration source of the row general on its copy;
-  header: the row is a header row; at_view_or_global_instance: the place is a view of a concept
-  or a global instance.  fixed: the copy with the variables of the place fixed, which no
-  function renames; holds: whether a concept fact in those variables holds there without a
-  condition*)
+  header: the row is a header row.  fixed: the copy with the variables of the place fixed,
+  which no function renames; holds: whether a concept fact in those variables holds there
+  without a condition*)
 type judged =
- {general: thm, copy: thm, source: Token.src, header: bool,
-  at_view_or_global_instance: bool, fixed: unit -> thm, holds: term -> bool};
+ {general: thm, copy: thm, source: Token.src, header: bool, fixed: unit -> thm,
+  holds: term -> bool};
 
 (*How the declarations of one attribute are imported.  needed: whether a site needs the
   declaration on the copy; it runs in the context of the theory.  declare: on a theory, on a
@@ -101,7 +100,9 @@ type judged =
   does at the concept's own structure variable (5.3, "the block imports into its own structure
   variable"): nothing; Itself, as at a site, the value for a handler of another tool; what
   another handler does, of which only needed, declare, gathered, plain and deletion_where_added
-  are read.
+  are read.  at_view_or_global_instance: it declares its additions at a view and at a global
+  instance; else there only a row marked concept_export gets them, and a global instance makes
+  no copy for them (4.1, 4.3 of CONCEPT_DESIGN_E_IMPORT.md).
   deletion_where_added: a site hands a deletion the forms of a key only where it has declared an
   addition of the same attribute under the key, not those held for other declarations (4.6 of
   CONCEPT_DESIGN_E_IMPORT.md); else every form held under the key*)
@@ -112,7 +113,7 @@ withtype handler =
   gathered: bool, plain: bool,
   part: Proof.context -> thm -> term list,
   known_by: Proof.context -> thm -> term list,
-  at_own: at_own, deletion_where_added: bool};
+  at_own: at_own, at_view_or_global_instance: bool, deletion_where_added: bool};
 
 
 (* sites *)
@@ -514,7 +515,8 @@ fun addition at_own part known_by needed : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part part ctxt arg andalso needed ctxt arg,
    declare = apply_attribute, gathered = false, plain = false, part = part,
-   known_by = known_by, at_own = at_own, deletion_where_added = false};
+   known_by = known_by, at_own = at_own, at_view_or_global_instance = true,
+   deletion_where_added = false};
 
 (*the copy of a rule that the package adds for an assumption of a header is no simp rule
   where its left-hand side no longer shows of which instance it is*)
@@ -544,7 +546,7 @@ val iff_classical_handler : handler =
     fold (fn {copy, source, ...} =>
       Thm.attribute_declaration (Attrib.attribute_syntax Clasimp.iff_classical source) copy),
    gathered = false, plain = false, part = iff_left, known_by = as_stated, at_own = Itself,
-   deletion_where_added = false};
+   at_view_or_global_instance = true, deletion_where_added = false};
 
 (*iff del removes the rule from the claset and from the simpset*)
 val iff_handler =
@@ -565,7 +567,8 @@ val dest_handler =
 (*"rule del" only*)
 val none_handler : handler =
   {needed = K (K false), declare = apply_attribute, gathered = false, plain = false,
-   part = K (K []), known_by = as_stated, at_own = Itself, deletion_where_added = false};
+   part = K (K []), known_by = as_stated, at_own = Itself, at_view_or_global_instance = true,
+   deletion_where_added = false};
 
 (*the left side of an extended cong rule; none for another theorem*)
 fun cong_left ctxt th =
@@ -587,17 +590,16 @@ val cong_handler : handler =
       if is_deletion source then Simplifier.del_extended_cong copy context
       else the_default context (Simplifier.add_extended_cong copy context)),
    gathered = false, plain = false, part = cong_left, known_by = as_stated, at_own = Itself,
-   deletion_where_added = false};
+   at_view_or_global_instance = true, deletion_where_added = false};
 
 (*the rules of an import go into the theory by the one writing of the reasoner, at the
   position of the command, in both forms; in a proof the attribute puts them.  At a view and at
-  a global instance none is needed: the completion of the intro table gives what a copy there
-  would (4.3 of CONCEPT_DESIGN_E_IMPORT.md).  At the concept's own structure variable none:
-  there the intro table puts the entries in form*)
+  a global instance it declares additions only for a row marked concept_export: the completion
+  of the intro table gives what a copy there would (4.3 of CONCEPT_DESIGN_E_IMPORT.md).  At the
+  concept's own structure variable none: there the intro table puts the entries in form*)
 val concept_intro_handler : handler =
   {needed = fn ctxt => fn arg =>
-    not (#at_view_or_global_instance arg) andalso not (is_deletion (#source arg)) andalso
-      needed_by_part conclusion ctxt arg,
+    not (is_deletion (#source arg)) andalso needed_by_part conclusion ctxt arg,
    declare = fn declarations => fn context =>
     let
       val (deletions, additions) = List.partition (is_deletion o #source) declarations;
@@ -625,7 +627,7 @@ val concept_intro_handler : handler =
     in context |> not (null additions) ? put |> apply_attribute deletions end,
    gathered = true, plain = true, part = conclusion,
    known_by = fn _ => fn th => [Concept_Reasoner.rule_prop th], at_own = Nothing,
-   deletion_where_added = true};
+   at_view_or_global_instance = false, deletion_where_added = true};
 
 val _ =
   Theory.setup (Context.theory_map
@@ -1084,9 +1086,10 @@ fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
 (*What a call does with rows, at a site or at a fact in a proof.  prepared: the place; todo:
   the rows in the order of the tables, the root first, each with its concept, the structure
   term of its group and the fact of the group; concepts: those of the groups, the root first.
-  A row gets a copy where it has a declaration that a handler adds, or is marked for a name;
-  the copies are all made from the theory as it is, then the declarations follow in the order
-  of the rows (5.3, "the order of the declarations of a call").  A deletion gets no copy: it
+  A row gets a copy where it has an addition whose handler declares at the place (at a view,
+  any addition with a handler), or is marked for a name; the copies are all made from the
+  theory as it is, then the declarations follow in the order of the rows (5.3, "the order of
+  the declarations of a call").  A deletion gets no copy: it
   acts on every form held under its key, those that this call has declared before among
   them, or, for a handler with deletion_where_added, only where the key got its attribute.
   prefix: the segments under which copies are bound by names; with it, a row marked by
@@ -1110,8 +1113,14 @@ fun import_rows thy
      made: (thm * term) Termtab.table} =
   let
     val ctxt = Proof_Context.init_global thy;
+    val at_view = (case kind of View _ => true | _ => false);
     val at_view_or_global_instance =
       (case kind of View _ => true | Global_Instance => true | _ => false);
+    (*whether the handler of a declaration declares at this place*)
+    fun declares_here source =
+      (case handler source of
+        SOME h => not at_view_or_global_instance orelse #at_view_or_global_instance h
+      | NONE => false);
     (*whether the handler of a declaration reads the plain form of the copy*)
     fun takes_plain source =
       (case handler source of SOME {plain, ...} => plain | NONE => false);
@@ -1128,9 +1137,13 @@ fun import_rows thy
             | SOME (original, landing) =>
                 (original, landing_on thy (row_structure thy rule, landing) u));
           val export = if is_some prefix then #export row else NONE;
+          (*at a view also where no handler declares there: the view makes a row of the host
+            from every copy*)
           val wanted =
             is_some export orelse
-            exists (fn source => is_some (handler source) andalso not (is_deletion source))
+            exists (fn source =>
+                not (is_deletion source) andalso
+                (if at_view then is_some (handler source) else declares_here source))
               sources;
           val copy =
             if not wanted then NONE
@@ -1145,9 +1158,9 @@ fun import_rows thy
                   (SOME _, true, _) => Delete
                 | (SOME {needed, ...}, false, SOME {copy, fixed, ...}) =>
                     if is_some export orelse
+                      declares_here source andalso
                       needed ctxt
                         {general = rule, copy = copy, source = source, header = header,
-                         at_view_or_global_instance = at_view_or_global_instance,
                          fixed = fixed, holds = holds}
                     then Add else Skip
                 | (NONE, _, SOME _) => if is_some export then Attribute else Skip
