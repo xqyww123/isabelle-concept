@@ -337,7 +337,9 @@ ML \<open>section "s47" (*the import's replay, both paths of plan 5.4: 0*)\<clos
 text \<open>As the tests of pn7 and of use_concept in Import_Test.thy.  The deletion of a rule of the
   concept, in the block of the concept, is completed on the instance mq7 under redeclaring;
   use_concept replays it in a proof, where it takes no effect.  The checks after the deletion and
-  after use_concept show that each replay ran.\<close>
+  after use_concept show that each replay ran.  At mq7 and mqn the completion with their values
+  already proves what the import copies, with the rule's premise on it: the copy is told by
+  having no premise.\<close>
 ML \<open>
   (*concept_fact proves the proposition (as Import_Test.thy's Test.provable)*)
   fun provable ctxt s =
@@ -346,6 +348,13 @@ ML \<open>
         {instantiate = false, conditions = false, max_distance = NONE, warn_goal_limit = false}
         context 1);
   fun check name b = if b then () else error ("local context warning test, " ^ name);
+  (*the table has the proposition as an entry without premises, as a copy is*)
+  fun copied ctxt s =
+    let val p = Syntax.read_prop ctxt s in
+      Concept_Reasoner.entries_without_premises ctxt
+        (#3 (the (Concept_Reasoner.dest_fact (Proof_Context.theory_of ctxt) p)))
+      |> exists (fn {rule, ...} => Thm.prop_of rule aconv p)
+    end;
 \<close>
 axiomatization kq :: "'a set \<Rightarrow> 'a mon" where kq_mon: "mon (kq N)"
 lemma (in mon) mq_a [concept_intro]: "mon (kq (mon.carrier \<S>))"
@@ -355,7 +364,7 @@ lemma (in mon) mq_b [concept_intro]: "mon (kq (insert (mon.one \<S>) (mon.carrie
 concept_instance mq7: mon where carrier = "{0::nat..7}"  one = "3" by auto
 ML \<open>
   val _ = check "s47: before the deletion, the copy of mq_a on mq7 is in the theory"
-    (provable \<^context> "mon (kq {0::nat..7})");
+    (copied \<^context> "mon (kq {0::nat..7})");
 \<close>
 declare (in mon) mq_a [concept_intro del]
 ML \<open>
@@ -367,11 +376,13 @@ lemma True
 proof -
   ML_val \<open>
     check "s47: before use_concept, the copy of mq_b is not in the proof"
-      (not (provable \<^context> "mon (kq (insert 5 {0::nat..5}))"))\<close>
+      (not (copied \<^context> "mon (kq (insert 5 {0::nat..5}))"));
+    check "s47: before use_concept, the completion with the values of mqn proves it"
+      (provable \<^context> "mon (kq (insert 5 {0::nat..5}))")\<close>
   use_concept "mon (mqn 5)" by concept_fact
   ML_val \<open>
     check "s47: use_concept puts the copy of mq_b into the intro table of the proof"
-      (provable \<^context> "mon (kq (insert 5 {0::nat..5}))")\<close>
+      (copied \<^context> "mon (kq (insert 5 {0::nat..5}))")\<close>
   show ?thesis ..
 qed
 

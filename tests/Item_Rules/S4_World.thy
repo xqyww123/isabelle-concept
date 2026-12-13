@@ -38,13 +38,17 @@ fun note_made_by_instance thy name =
 (*S1.check, noting what the declaration of the instance of this name has made*)
 fun check ctxt label name = S1.check_with (fn thy => note_made_by_instance thy name) ctxt label;
 
-(*whether the table has an entry with this conclusion, its type variables schematic, up to the
-  names of its schematic variables*)
-fun has_conclusion thy ctxt s =
+(*those of props whose conclusion is this, its type variables schematic, up to the names of
+  its schematic variables*)
+fun with_conclusion thy ctxt s props =
   let
     val c = Logic.varify_types_global (S1.prop ctxt s);
     fun same c' = Pattern.matches thy (c, c') andalso Pattern.matches thy (c', c);
-  in exists (same o Logic.strip_imp_concl) (Concept_Reasoner.theory_propositions thy) end;
+  in filter (same o Logic.strip_imp_concl) props end;
+
+(*whether the table has an entry with this conclusion*)
+fun has_conclusion thy ctxt s =
+  not (null (with_conclusion thy ctxt s (Concept_Reasoner.theory_propositions thy)));
 
 end
 \<close>

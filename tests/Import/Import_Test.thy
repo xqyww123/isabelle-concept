@@ -129,6 +129,17 @@ fun provable ctxt text =
           context 1)) ()
   end;
 
+(*the table has the proposition as an entry without premises.  It relies on this: a copy at an
+  instance without conditions, as pp, has no premise, and what the completion stores with the
+  values of the leaves of the instance has the premise of the rule on it.  A copy at an instance
+  with conditions, as pc, has a premise too*)
+fun has_copy ctxt text =
+  let val prop = Syntax.read_prop ctxt text in
+    Concept_Reasoner.entries_without_premises ctxt
+      (#3 (the (Concept_Reasoner.dest_fact (Proof_Context.theory_of ctxt) prop)))
+    |> exists (fn {rule, ...} => Thm.prop_of rule aconv prop)
+  end;
+
 (*simp proves the proposition*)
 fun by_simp ctxt text =
   let val prop = Syntax.read_prop ctxt text in
@@ -1108,7 +1119,7 @@ concept_instance pn9: pointed
 
 ML \<open>
 val _ = Test.check "pn9: the gathered copy that is not deleted is there"
-  (Test.provable \<^context> "b0 (wrapc (insert 3 {0::nat..9}))");
+  (Test.has_copy \<^context> "b0 (wrapc (insert 3 {0::nat..9}))");
 val _ = Test.check "pn9: the deletion after the gathered additions holds"
   (not (Test.provable \<^context> "b0 (wrapc {0::nat..9})"));
 \<close>
@@ -1123,16 +1134,19 @@ concept_instance pp: pointed
 lemma True
 proof -
   ML_val \<open>
-    val _ = Test.check "use_concept: before it concept_fact does not prove the copy"
-      (not (Test.provable \<^context> "b0 (wrapc (insert 5 {0::nat..5}))"));
+    val _ = Test.check "use_concept: before it the copy is not in the table"
+      (not (Test.has_copy \<^context> "b0 (wrapc (insert 5 {0::nat..5}))"));
+    val _ = Test.check
+      "use_concept: before it the completion with the leaf values of pp proves the goal"
+      (Test.provable \<^context> "b0 (wrapc (insert 5 {0::nat..5}))");
   \<close>
   use_concept "pointed (pp 5)" by concept_fact
   ML_val \<open>
     val _ = Test.check "use_concept: a copy of a concept_intro rule in the intro table of the proof"
-      (Test.provable \<^context> "b0 (wrapc (insert 5 {0::nat..5}))");
+      (Test.has_copy \<^context> "b0 (wrapc (insert 5 {0::nat..5}))");
     val _ = Test.check
       "use_concept: the copy of to_b0, which the concept has deleted, stays to the end of the block"
-      (Test.provable \<^context> "b0 (wrapc {0::nat..5})");
+      (Test.has_copy \<^context> "b0 (wrapc {0::nat..5})");
   \<close>
   show ?thesis ..
 qed
@@ -2105,7 +2119,7 @@ proof -
         |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal)
       end;
     val _ = Test.check "use_concept, concept_intro: the copy is an entry, the rule unrewritten is none"
-      (not (null (entries "tq (wrapq (UNIV :: int set))")) andalso
+      (Test.has_copy \<^context> "tq (wrapq (UNIV :: int set))" andalso
         null (entries "tq (wrapq (sq4.carrier (gq4.sq4 (cq4 True))))"));
   \<close>
   show ?thesis ..

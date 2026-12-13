@@ -202,10 +202,11 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     it; and step 4 (S4_World and the theories after it): the source equations of instances
     completing at the instance's declaration, at registration and at a merge, with a condition, a
     parameter, rewrites in the same declaration, a right side that is a variable and a source of
-    the instance's own type, deletion, and which completions are taken apart; their test worlds
-    state rules with sorry.  Each check is an assertion, which fails the build; the theories also
-    write what they check to NAME.out next to them.  The proofs are checked in place, so that the
-    checks in them run in order.
+    the instance's own type, deletion, and which completions are taken apart; and the values of
+    the leaves of instances (S4_Selector_Values); their test worlds state rules with sorry.
+    Each check is an assertion, which fails the build; the theories also write what they check to
+    NAME.out next to them.  The proofs are checked in place, so that the checks in them run in
+    order.
   "
   options [parallel_proofs = 0]
   theories
@@ -342,6 +343,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Variable_Right_Side
     S4_Source_Of_Own_Type
     S4_Taken_Apart
+    S4_Selector_Values
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "

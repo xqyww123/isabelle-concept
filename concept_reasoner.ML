@@ -868,7 +868,7 @@ type context_rows =
   are conditions, such as concept (c ?xs) that the command rewrites left in front; they go in
   front of a completion, the premises P of the user do not.  taken_apart: whether what it
   completes is taken apart (32.4 of CONCEPT_DESIGN_B_REASONING.md): so the rewrites of an
-  instance, not the equations of a concept nor the source equations of an instance*)
+  instance, not the equations of a concept nor those that the type layer gives for an instance*)
 type rewrite = {equation: thm, conditions: int, taken_apart: bool};
 
 fun left_side equation =
@@ -5613,26 +5613,28 @@ fun complete_against _ [] = I
       record_declaration declaration equations #>
       complete_declaration (declaration_name declaration);
 
-(*The source equations of an instance: the equations of its views with their sources, which the
-  type layer gives (33.1 of CONCEPT_DESIGN_B_REASONING.md); every premise of those is a
-  condition.  A member without a constant has none*)
-fun source_equations thy (Instance c) =
+(*The equations of an instance that the type layer gives (33.1 of
+  CONCEPT_DESIGN_B_REASONING.md): its source equations, the equations of its views with their
+  sources; and the values of its leaves.  Every premise of these is a condition.  A member
+  without a constant has none*)
+fun type_layer_equations thy (Instance c) =
       map (fn e => {equation = e, conditions = Thm.nprems_of e, taken_apart = false})
-        (Concept_Type.instance_equations thy c)
-  | source_equations _ (Concept_Definition _) = [];
+        (Concept_Type.instance_equations thy c @ Concept_Type.instance_leaf_equations thy c)
+  | type_layer_equations _ (Concept_Definition _) = [];
 
 (*The way of an instance declaration to put its rewrites into a selector Simpset and all of its
-  equations to completion; the source equations are not put in, as the selector simproc applies
-  them already.  declaration: what declares them, which gives all of its equations in one call;
-  conditioned: each rewrite has one condition in front, concept (c ?xs), which the command
-  rewrites left there.  On a theory the rewrites are put into its selector Simpset, and the
-  theory is completed against them and the source equations, as the one declaration: a
-  completion is taken apart where a rewrite of an instance is among the equations of its step,
-  and stored alone where only source equations are (32.4).  On a context, as at a level of a
-  block, the rewrites are put into its selector Simpset and nothing more: the application to the
-  theory has recorded the declaration and completed the entries, which every context reads, and
-  the contextual part is not completed.  A Concept_Definition, as tests feed one, has its
-  equations completed as those of a concept are: not taken apart, and with no source equations*)
+  equations to completion; those that the type layer gives are not put in, as the selector
+  simproc applies them already.  declaration: what declares them, which gives all of its
+  equations in one call; conditioned: each rewrite has one condition in front, concept (c ?xs),
+  which the command rewrites left there.  On a theory the rewrites are put into its selector
+  Simpset, and the theory is completed against them and those the type layer gives, as the one
+  declaration: a completion is taken apart where a rewrite of an instance is among the
+  equations of its step, and stored alone where only the others are (32.4).  On a context, as at
+  a level of a block, the rewrites are put into its selector Simpset and nothing more: the
+  application to the theory has recorded the declaration and completed the entries, which every
+  context reads, and the contextual part is not completed.  A Concept_Definition, as tests feed
+  one, has its equations completed as those of a concept are: not taken apart, and with none of
+  the type layer*)
 fun add_instance_equations {declaration, conditioned, rewrites} =
   let
     val taken_apart = (case declaration of Instance _ => true | Concept_Definition _ => false);
@@ -5641,7 +5643,8 @@ fun add_instance_equations {declaration, conditioned, rewrites} =
   in
     Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
     #> Context.mapping (fn thy =>
-      complete_against declaration (map rewrite rewrites @ source_equations thy declaration) thy) I
+      thy |> complete_against declaration
+        (map rewrite rewrites @ type_layer_equations thy declaration)) I
   end;
 
 (*The equations of the concept of this name, which the type layer gives: the node equations and

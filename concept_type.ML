@@ -44,6 +44,7 @@ sig
   val provided_nodes: theory -> string -> {views: string list, concept: string} list
   val concept_equations: theory -> string -> thm list
   val instance_equations: theory -> string -> thm list
+  val instance_leaf_equations: theory -> string -> thm list
   val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
@@ -2716,26 +2717,33 @@ fun whole_equation ctxt x =
     | _ => NONE)
   end;
 
+(*the values of the leaves of a structure x of concept p, each an equation as select gives it,
+  a leaf by its read as users see it, unless that read passes a node with a node equation
+  (node_at), which simp rewrites first.  A leaf that x does not determine, and a value that
+  begins with a pattern, give none (select).  None has a premise; the free variables of x stay*)
+fun leaf_values thy p x =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val under_node = Term.exists_subterm (is_some o node_at thy);
+  in
+    map_index (fn (k, _) => read_leaf thy p k x) (flat_leaves thy p)
+    |> filter_out under_node
+    |> map_filter (select ctxt o Thm.cterm_of ctxt)
+    |> map HOLogic.mk_obj_eq
+  end;
+
 (*The equations that the definition of a concept gives, one declaration to the completion of
   the intro table (7.2 of the design of the type layer).  Of its own views with a qualifier, in
   header order: their node equations as stored, each view's written ones first; then the
-  equations of the leaves of each view's parent, a leaf by its read as users see it, unless
-  that read passes a node with a node equation (node_at), which simp rewrites first.  A leaf
-  that the header neither maps nor gives, and a value that begins with a pattern, give none
-  (select).  None has a premise; the variables are schematic, as in the stored node equations*)
+  equations of the leaves of each view's parent on the view, where the header maps or gives
+  them.  The variables are schematic, as in the stored node equations*)
 fun concept_equations thy name =
   let
-    val ctxt = Proof_Context.init_global thy;
     val views = #views (the_entry thy name);
-    val under_node = Term.exists_subterm (is_some o node_at thy);
-    fun leaf_equations ({const, parent, slots, ...}: view_entry) =
-      let val x = const $ Free ("S", domain_type (fastype_of const)) in
-        map_index (fn (j, _) => read_leaf thy parent j x) slots
-        |> filter_out under_node
-        |> map_filter (select ctxt o Thm.cterm_of ctxt)
-        |> map (Drule.export_without_context o HOLogic.mk_obj_eq)
-      end;
-  in maps (map (stored_in thy o #2) o #nodes) views @ maps leaf_equations views end;
+    fun view_leaf_equations ({const, parent, ...}: view_entry) =
+      leaf_values thy parent (const $ Free ("S", domain_type (fastype_of const)))
+      |> map Drule.export_without_context;
+  in maps (map (stored_in thy o #2) o #nodes) views @ maps view_leaf_equations views end;
 
 (*The equations of an instance with its sources, one declaration to the completion of the intro
   table (7.2 of the design of the type layer), each as the selector simproc makes it at the term
@@ -2755,6 +2763,24 @@ fun instance_equations thy name =
       in
         map_filter rewritten sources |> map_filter (source_equation ctxt)
       end);
+
+(*The equations of the leaves of an instance on c ?xs, the values that its declaration gives
+  them, to the completion of the intro table with its source equations (33.1 of
+  CONCEPT_DESIGN_B_REASONING.md).  Under concept (c ?xs) at an instance with conditions, as its
+  rewrites are: the equation holds without it, but what the completion makes of it must not
+  reach the conditions of the instance at a smaller distance than its rewrites do (32.4).  The
+  parameters are schematic.  None for a name that is no instance constant*)
+fun instance_leaf_equations thy name =
+  (case get_instance_entry thy name of
+    NONE => []
+  | SOME {const, concept, params, premises, ...} =>
+      let
+        val ctxt = Proof_Context.init_global thy;
+        val x = list_comb (const, params);
+        val under =
+          if null premises then I
+          else Thm.implies_intr (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (mk_concept x)));
+      in map (Drule.export_without_context o under) (leaf_values thy concept x) end);
 
 
 (** the simprocs **)

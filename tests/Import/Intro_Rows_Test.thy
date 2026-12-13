@@ -49,6 +49,16 @@ fun provable ctxt text =
           context 1)) ()
   end;
 
+(*the table has the proposition as an entry without premises.  It relies on this: a copy at an
+  instance without conditions, as zh6, has no premise, and what the completion stores with the
+  values of the leaves of the instance has the premise of the rule on it*)
+fun has_copy ctxt text =
+  let val prop = Syntax.read_prop ctxt text in
+    Concept_Reasoner.entries_without_premises ctxt
+      (#3 (the (Concept_Reasoner.dest_fact (Proof_Context.theory_of ctxt) prop)))
+    |> exists (fn {rule, ...} => Thm.prop_of rule aconv prop)
+  end;
+
 (*the simp rules of the context with this text in them*)
 fun simp_rules ctxt part =
   let
@@ -293,14 +303,17 @@ lemma (in m5) up7 [concept_intro]: "m5 (u7 (m5.carrier \<S>))"
 
 ML_val \<open>
   val _ = ITest.check "before: zh6 has the copy of user7"
-    (ITest.provable \<^context> "m5 (u7 {1::nat})");
+    (ITest.has_copy \<^context> "m5 (u7 {1::nat})");
 \<close>
 
 declare user7 [concept_intro del]
 
 ML_val \<open>
   val _ = ITest.check "the user's deletion of user7 reaches its copy at zh6"
-    (not (ITest.provable \<^context> "m5 (u7 {1::nat})"));
+    (not (ITest.has_copy \<^context> "m5 (u7 {1::nat})"));
+  val _ = ITest.check
+    "after the deletion, the completion of up7 with the leaf values of zh6 still proves the goal"
+    (ITest.provable \<^context> "m5 (u7 {1::nat})");
 \<close>
 
 ML_val \<open>ITest.finish ()\<close>
