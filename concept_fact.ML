@@ -3,10 +3,11 @@
 The upper file of concept_fact: the entrance for goals that must leave no condition, and the
 solver concept_condition of the selector Simpset on it; the tactic concept_fact, which may
 instantiate the schematic variables of the conclusion of its subgoal from the concept facts that
-the proof has, with the solver concept_fact of the simpset of the theory and the proof method
-concept_fact on it; the attribute [[concept_fact "P"]], whose entrance prove_proposition is that
-of the attribute of_concept too, and name_of, which prints that attribute for a proposition; the
-decision on the host premise of an instance.  Not yet: the trigger of Sledgehammer.
+the proof has, with the solver concept_fact of the simpset of the theory, the item concept of
+its condition solvers, and the proof method concept_fact on it; the attribute
+[[concept_fact "P"]], whose entrance prove_proposition is that of the attribute of_concept too,
+and name_of, which prints that attribute for a proposition; the decision on the host premise of
+an instance.  Not yet: the trigger of Sledgehammer.
 *)
 
 signature CONCEPT_FACT =
@@ -529,10 +530,22 @@ fun concept_fact_solver {instantiate} =
            warn_goal_limit = false} how ctxt
     end);
 
+(*the item concept of the condition solvers of the simpset, the slot for the conditions of
+  extended cong rules, reflexivity and transitivity (extended_cong): it takes those that are
+  concept premises and leaves them to the prover of the simplifier, whose solver concept_fact
+  proves them, as it proves the concept condition of a rewrite rule (6.1 of
+  CONCEPT_DESIGN_B_REASONING.md).  Without it simp does not use a relation whose reflexivity or
+  transitivity has a concept fact as condition*)
+val concept_condition_solver: Simplifier.condition_solver =
+  {priority = 0,
+   accepts = Intro.is_concept_premise o Proof_Context.theory_of,
+   solve = NONE};
+
 val _ =
   Theory.setup (Context.theory_map (Simplifier.map_simpset
     (Simplifier.add_safe_solver (concept_fact_solver {instantiate = false}) #>
-     Simplifier.add_unsafe_solver (concept_fact_solver {instantiate = true}))));
+     Simplifier.add_unsafe_solver (concept_fact_solver {instantiate = true}) #>
+     Simplifier.add_condition_solver ("concept", concept_condition_solver))));
 
 
 

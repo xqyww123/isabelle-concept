@@ -166,14 +166,17 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     proves with them (ai-artifacts/CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1, 3.3, 8.5);
     the guard of Form.of_thm, which first brings a theorem with premises into its form with
     nothing held (G_World and the theories after it; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md
-    6.4).  The proofs are checked in place, so that the warnings in them are counted under their
-    section.
+    6.4); concept's item of the condition solvers of the simpset, with which simp uses a relation
+    declared in the header of a concept, whose reflexivity and transitivity have the concept fact
+    as condition (Condition_Solver_Slot_Test; CONCEPT_DESIGN_B_REASONING.md 6.1).  The proofs
+    are checked in place, so that the warnings in them are counted under their section.
   "
   options [parallel_proofs = 0]
   sessions
     "HOL-Eisbach"
   theories
     Local_Context_Warn_Test
+    Condition_Solver_Slot_Test
     Call_Table_Test
     Attribute_Table_Test
     Item_Rule_Names_Test
