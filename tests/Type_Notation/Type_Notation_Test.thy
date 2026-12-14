@@ -487,7 +487,8 @@ ML \<open>
   (*a structure s of the concept c, of the type T where it is known, that took effect where
     type names were read by read, with its mark at pos*)
   fun provider_at pos c T read s : Concept_Type_Notation.provider =
-    {concept = c, structure_type = T, type_then = read, written = K s, pos = pos};
+    {concept = c, structure_type = Lazy.value T, type_then = read, written = K s,
+     mark = fn c' => Long_Name.base_name c' ^ " " ^ s, pos = pos};
   val provider = provider_at Position.none;
   val now = Name_Space.intern (Proof_Context.type_space \<^context>);
   (*a type with a short name, as parsing leaves it*)
@@ -581,8 +582,8 @@ ML \<open>
   val _ = check ambiguous (cat_lines
     ["Ambiguous type name \"q\" (line 1)",
      "Candidates:",
-     "  nat list    (from \"monoid G\" (line 1))",
-     "  int list    (from \"monoid H\" (line 1))",
+     "  nat list    (from \"Type_Notation_Test.monoid G\" (line 1))",
+     "  int list    (from \"Type_Notation_Test.monoid H\" (line 1))",
      "Please write one of the above candidate types"]);
   (*a short name in the type of the mark itself: that type is not known yet, which is no error
     where nothing depends on it*)
@@ -620,5 +621,301 @@ ML \<open>
   val _ = \<^assert> (String.isPrefix "Undefined type name: \"q\" (line 1)\n" msg andalso
     String.isSubstring "no structure here provides it" msg);
 \<close>
+
+text \<open>the marks written in a batch provide the short names of their concepts at their places
+  (10.5): a type sees the marks whose scopes hold its place, also those written after it, but the
+  type written on a binder not those that its run of binders limits; where reading a mark in its
+  body needs it, it is read there by the marks before it, as the structure of a mark is (4.7),
+  and a name that only a later mark provides is an error (R2)\<close>
+
+context monoid begin type_synonym mq = "'a list monoid" type_synonym ms = "'a monoid" end
+
+ML \<open>
+  val read = Syntax.read_prop \<^context>;
+  fun free_type x t = the (AList.lookup (op =) (Term.add_frees t []) x);
+  (*the type of the first abstraction over x*)
+  fun bound_type x (Abs (y, T, b)) = if x = y then SOME T else bound_type x b
+    | bound_type x (t $ u) = (case bound_type x t of NONE => bound_type x u | found => found)
+    | bound_type _ _ = NONE;
+  fun not_provided s = String.isSubstring "no structure here provides it" (error_text read s);
+  val list = \<^type_name>\<open>list\<close> and monoid = \<^type_name>\<open>monoid\<close>;
+
+  (*a mark for the whole statement, one whose scope a binder limits, an annotation*)
+  val _ = \<^assert> (free_type "x" (read "monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (free_type "x" (read "\<forall>G :: nat monoid. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> (x :: q) = x") = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (free_type "x" (read "((x :: q) = x) \<lbrakk>structure: monoid (M :: nat monoid)\<rbrakk>") = \<^typ>\<open>nat list\<close>);
+  (*a type that is not on a binder sees a mark written after it*)
+  val _ = \<^assert> (free_type "x" (read "(x :: q) = x \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") = \<^typ>\<open>nat list\<close>);
+  (*the type written on a binder sees the marks of outer binders and those for the whole
+    statement, also written after it or in its body; not those that its run limits (4.3)*)
+  val _ = \<^assert> (bound_type "y" (read "\<forall>G :: nat monoid. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> (\<forall>y :: q. y = y)") = SOME \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (not_provided "\<forall>G :: nat monoid. \<forall>y :: q. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> y = y");
+  val _ = \<^assert> (bound_type "y" (read "(\<forall>y :: q. y = y) \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") = SOME \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (bound_type "y" (read "\<forall>y :: q. monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> y = y") = SOME \<^typ>\<open>nat list\<close>);
+  (*the structure of a mark sees the marks before it*)
+  val _ = \<^assert> (free_type "G" (read "monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> G = G") = \<^typ>\<open>nat list monoid\<close>);
+  (*a binder typed by a short name of a concept type: the mark on its variable has its type*)
+  val _ = \<^assert> (bound_type "G" (read "monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> \<forall>G :: mq. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> G = G") = SOME \<^typ>\<open>nat list monoid\<close>);
+  val _ = \<^assert> (String.isSubstring "nat list list" (error_text read "monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> \<forall>G :: mq. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> (x :: q) = x"));
+  (*read before its body, it is read again at the end by all the marks: they must agree*)
+  val _ = \<^assert> (String.isSubstring "Ambiguous type name \"mq\"" (error_text read
+    ("monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>G :: mq. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> G = G) \<Longrightarrow> " ^
+      "monoid (K :: int monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")));
+  (*R2: a name that must be read before a mark, which only marks written after it provide*)
+  fun late text = String.isSubstring "cannot be read yet" text;
+  val late_binder = error_text read
+    "(\<forall>G :: mq. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> G = G) \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
+  val _ = \<^assert> (late late_binder andalso
+    String.isSubstring "monoid G\" depends on it, but only \"" late_binder andalso
+    String.isSubstring "monoid H\", which is written after this place, provides it\nPlease mark that structure before this place" late_binder);
+  val late_own = error_text read
+    ("monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+      "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True");
+  val _ = \<^assert> (late late_own andalso
+    String.isSubstring "monoid H\" and \"" late_own andalso
+    String.isSubstring "monoid K\", which are written after this place, provide it\nPlease mark one of those structures" late_own);
+  (*a mark written later on the same structure is no provider for that structure's own type*)
+  val same_later = error_text read
+    "monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
+  val _ = \<^assert> (not (late same_later) andalso String.isSubstring "no structure here provides it" same_later);
+  (*bound structures compared where the name is read: the same one under one more binder, either
+    way round; another one with the same index; a bound one and a free one of one name*)
+  val _ = \<^assert> (not_provided
+    "\<forall>G. monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> (\<forall>x. group G \<lbrakk>structure\<rbrakk> \<longrightarrow> P x)");
+  val _ = \<^assert> (not_provided
+    "\<forall>G. (\<forall>x. monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> P x) \<and> group G \<lbrakk>structure\<rbrakk>");
+  val _ = \<^assert> (late (error_text read
+    "\<forall>G. (\<forall>x. monoid (x :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> P x) \<and> group G \<lbrakk>structure\<rbrakk>"));
+  val _ = \<^assert> (late (error_text read
+    "(\<forall>G. monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> P G) \<Longrightarrow> group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+  (*a bound variable in a mark is quoted by its name*)
+  val bound_dependent = error_text read
+    "(\<forall>G. monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> P G) \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
+  val _ = \<^assert> (String.isSubstring "monoid G\" depends on it" bound_dependent andalso
+    not (String.isSubstring "B." bound_dependent));
+  val bound_later = error_text read
+    "\<forall>G :: nat monoid. monoid (K :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> P";
+  val _ = \<^assert> (String.isSubstring "monoid G\", which is written after this place" bound_later andalso
+    not (String.isSubstring "B." bound_later));
+  (*a closed bracket of a command with two clauses is named once*)
+  val two_clauses = run_in \<^theory>
+    "inductive two :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" for G H where (structure \"G :: q monoid\" and \"H :: nat monoid\") \"two G H\" | \"two G H\"";
+  val _ = \<^assert> (String.isSubstring "monoid H\", which is written after this place, provides it\nPlease mark that structure" two_clauses andalso
+    not (String.isSubstring "monoid H\" and \"" two_clauses));
+  (*where Isabelle has a type of that name, the error says how to mean it*)
+  val _ = \<^assert> (String.isSubstring
+    "or write the intended type directly instead of the name; or please write \"Type_Notation_Test.q\" if that type is meant"
+    (run_in \<^theory>
+      "typedecl q lemma \"monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" sorry"));
+  (*R2 also inside a structure term: the type of an annotation there, also where Isabelle has a
+    type of that name; a name in its term, for the mark whose structure term it is in; and a
+    compound structure quoted as a term*)
+  val _ = \<^assert> (late (error_text read
+    "monoid (F (x \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+  val _ = \<^assert> (late (run_in \<^theory>
+    "typedecl q lemma \"monoid (F (x \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" sorry"));
+  val _ = \<^assert> (late (error_text read
+    "monoid (F ((x :: q) \<lbrakk>structure: holder (M :: nat holder)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+  val _ = \<^assert> (late (error_text read
+    "((x :: q) = x) \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+  val _ = \<^assert> (String.isSubstring "monoid (f G)\" depends on it" (error_text read
+    "monoid (f (G :: q monoid)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+  (*no later provider: a later mark that a binder limits, a later annotation*)
+  val _ = \<^assert> (not_provided
+    "monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>K :: nat monoid. monoid K \<lbrakk>structure\<rbrakk> \<longrightarrow> True)");
+  val _ = \<^assert> (not_provided
+    "monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True \<lbrakk>structure: monoid (H :: nat monoid)\<rbrakk>");
+  (*a dependent mark whose concept comes from the name: its structure is quoted*)
+  val _ = \<^assert> (String.isSubstring "cannot be read yet: the structure \"K\" depends on it"
+    (run_in \<^theory> "term (structure \"K :: hm\") \"holder (H :: nat holder) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\""));
+  (*the closure of a clause is a run of its own: a binder written at the head of the clause is
+    not in it, so the mark on a variable that the closure binds holds its type (4.3, 4.8)*)
+  val _ = check (run_in \<^theory>
+    "inductive rq :: \"'a monoid \<Rightarrow> 'a list \<Rightarrow> bool\" where \"\<And>y :: q. monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> rq G y\"") "no error";
+  val _ = check (run_in \<^theory>
+    "inductive rb :: \"'a monoid \<Rightarrow> 'a list \<Rightarrow> bool\" where (structure \"G\" :: \"'a monoid\") \"\<And>y :: q. rb G y\"") "no error";
+  (*a binder written at the head of the text is no closure, also without a type: the mark under it
+    is limited by the run of it and of the binder after it*)
+  val _ = \<^assert> (String.isSubstring "no structure here provides it" (run_in \<^theory>
+    "lemma \"\<And>G. \<And>y :: q. monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> P G y\" sorry"));
+  val _ = \<^assert> (not_provided "\<And>G. \<And>y :: q. monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> P G y");
+  (*a bracket's inference parameters stay as they are for the marks after it (10.6)*)
+  val _ = check (run_in \<^theory>
+    "term (structure \"G\" :: \"_ monoid\") \"monoid (H :: ms) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x\"") "no error";
+  val _ = check (run_in \<^theory>
+    "term (structure \"G\" :: \"_ monoid\") \"\<forall>H :: ms. monoid H \<lbrakk>structure\<rbrakk> \<longrightarrow> (x :: q) = x\"") "no error";
+  (*a short name in an annotation inside the structure term is read by the annotation*)
+  val _ = \<^assert> (free_type "x" (read
+    ("monoid (F ((x :: q) \<lbrakk>structure: monoid (M :: nat monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+      "monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")) = \<^typ>\<open>nat list\<close>);
+  (*the marks that the run of binders limits neither see nor count as later*)
+  val _ = \<^assert> (not_provided
+    "\<forall>G :: nat monoid. \<forall>H :: mq. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> monoid H \<lbrakk>structure\<rbrakk> \<longrightarrow> H = H");
+
+  (*a structure whose type is not known yet: inference parameters, which the types read by it
+    share with it; through a view; two marks on one structure share them*)
+  fun shares_parameter concept_type (G_type, x_type) =
+    (case (G_type, x_type) of
+      (Type (c, [A]), Type (l, [B])) => c = concept_type andalso l = list andalso A = B andalso is_TFree A
+    | _ => false);
+  fun free_G_x t = (free_type "G" t, free_type "x" t);
+  val P14 = read "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = (y :: q)";
+  val _ = \<^assert> (shares_parameter monoid (free_G_x P14) andalso free_type "x" P14 = free_type "y" P14);
+  val _ = \<^assert> (shares_parameter \<^type_name>\<open>group\<close> (free_G_x (read "monoid (G :: _ group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x")));
+  val _ = \<^assert> (shares_parameter monoid (free_G_x (read "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x")));
+  val P15 = read "\<forall>G. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> (x :: q) = x";
+  val _ = \<^assert> (shares_parameter monoid (the (bound_type "G" P15), free_type "x" P15));
+  (*a structure whose type an earlier mark reads keeps that mark's parameters: one type, no
+    ambiguity; a message prints a parameter as _*)
+  val P20 = read "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: ms) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x";
+  val _ = \<^assert> (free_type "G" P20 = free_type "H" P20 andalso shares_parameter monoid (free_G_x P20));
+  val P21 = read "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>G :: ms. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> (x :: q) = x)";
+  val _ = \<^assert> (bound_type "G" P21 = SOME (free_type "H" P21) andalso
+    shares_parameter monoid (free_type "H" P21, free_type "x" P21));
+  val _ = \<^assert> (String.isSubstring "monoid (G::_ list monoid)\")" (error_text read
+    "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: mq) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+\<close>
+
+text \<open>in the head of a statement, a mark's own type sees the marks before it; the types after a
+  mark in quotes see it\<close>
+
+lemma assumes "monoid (G :: int monoid) \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x :: int list)"
+  by (rule refl)
+
+ML \<open>
+  val _ = \<^assert> (String.isSubstring "no structure here provides it"
+    (run_in \<^theory> "lemma structure \"G :: q monoid\" shows True by simp"));
+  val ambiguous = run_in \<^theory>
+    "context fixes H :: \"nat monoid\" (structure) begin lemma structure \"G :: q monoid\" shows \"(x :: q) = x\" sorry end";
+  val _ = \<^assert> (String.isSubstring "Ambiguous type name \"q\"" ambiguous andalso
+    String.isSubstring "nat list list" ambiguous);
+\<close>
+
+text \<open>a concept without a type of its own: its structure at the type of the concept; marks of
+  any concepts on one structure read it at one type, in either order\<close>
+
+ML \<open>
+  fun pm_shares t =
+    (case (free_type "G" t, free_type "x" t) of
+      (Type (m, [Type (p, [B, A])]), Type (l, [Type (p', [B', A'])])) =>
+        m = monoid andalso l = list andalso p = \<^type_name>\<open>prod\<close> andalso p' = p andalso
+        A = A' andalso B = B'
+    | _ => false);
+  val _ = \<^assert> (pm_shares (read "pm (G :: _ monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+  val P = read "\<forall>G :: _ monoid. pm G \<lbrakk>structure\<rbrakk> \<longrightarrow> (x :: q) = x";
+  val _ = \<^assert> (case (bound_type "G" P, free_type "x" P) of
+      (SOME (Type (_, [T])), Type (_, [U])) => T = U andalso is_Type T | _ => false);
+  val _ = \<^assert> (case free_type "x" (read "pm (G :: _ group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") of
+      Type (l, [Type (p, [_, _])]) => l = list andalso p = \<^type_name>\<open>prod\<close> | _ => false);
+  val _ = \<^assert> (pm_shares (read "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> pm G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+  val _ = \<^assert> (pm_shares (read "pm G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+  val _ = \<^assert> (free_type "x" (read "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> natm G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (free_type "x" (read "natm G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") = \<^typ>\<open>nat list\<close>);
+  (*marks of concepts with different owners*)
+  val group = \<^type_name>\<open>group\<close>;
+  val _ = \<^assert> (shares_parameter group (free_G_x (read "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x")));
+  val _ = \<^assert> (shares_parameter group (free_G_x (read "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x")));
+  val _ = \<^assert> (free_type "x" (read "group (G :: nat group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (free_type "x" (read "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> group (G :: nat group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (free_type "x" (read "group (G :: nat group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> ((x :: q) = x) \<lbrakk>structure: monoid G\<rbrakk>") = \<^typ>\<open>nat list\<close>);
+  val _ = check (run_in \<^theory> "lemma structure \"G :: _ group\" shows \"monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x\" by simp") "no error";
+\<close>
+
+text \<open>an annotation in the structure of a mark: its fact read by the marks before it, its term
+  with it\<close>
+
+ML \<open>
+  val _ = \<^assert> (free_type "M" (read "monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (F (x \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> M = M") = \<^typ>\<open>nat list monoid\<close>);
+  val _ = \<^assert> (free_type "x" (read "monoid (F ((x :: q) \<lbrakk>structure: monoid (M :: nat monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") = \<^typ>\<open>nat list\<close>);
+  val _ = check (run_in \<^theory>
+    "context fixes K :: \"nat monoid\" (structure) begin lemma assumes \"monoid (F (x \<lbrakk>structure: monoid (H :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk>\" shows True by simp end") "no error";
+\<close>
+
+text \<open>the messages of a check print types by the marks of the batch: the type of the theory
+  by a name that reads back as it\<close>
+
+ML \<open>
+  val _ = \<^assert> (String.isSubstring "Type_Notation_Test.u"
+    (error_text read "monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: u) = (y :: Type_Notation_Test.u)"));
+\<close>
+
+text \<open>a mark of the statement on a declared structure: the short names after it read by the
+  declared type; a written "_" leaves the type of the structure unknown (12.8)\<close>
+
+lemma fixes G :: "nat monoid" assumes "monoid G \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x :: nat list)"
+  by (rule refl)
+
+context fixes G :: "nat monoid"
+begin
+lemma assumes "monoid G \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x :: nat list)" by (rule refl)
+end
+
+lemma fixes G :: "nat group" assumes "monoid G" (structure) fixes x :: q shows "x = (x :: nat list)"
+  by (rule refl)
+
+lemma assumes "monoid (G :: 'a monoid) \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x :: 'a list)"
+  by (rule refl)
+
+ML \<open>
+  fun not_known_yet text = String.isSubstring "which is not known yet" text;
+  val _ = \<^assert> (not_known_yet (run_in \<^theory>
+    "lemma assumes \"monoid (G :: _ monoid) \<lbrakk>structure\<rbrakk>\" fixes x :: q shows \"x = x\" by simp"));
+  val _ = \<^assert> (not_known_yet (run_in \<^theory>
+    "lemma structure \"G :: _ group\" fixes x :: q shows True by simp"));
+  (*an annotation has inference parameters for its term, also inside the structure term of
+    another mark: through a view; on a structure that an earlier mark has; one inside another*)
+  fun free_M_x t = (free_type "M" t, free_type "x" t);
+  val group = \<^type_name>\<open>group\<close>;
+  val _ = \<^assert> (shares_parameter group (free_M_x (read
+    "((x :: q) = x \<and> M = M) \<lbrakk>structure: monoid (M :: _ group)\<rbrakk>")));
+  val _ = \<^assert> (shares_parameter group (free_M_x (read
+    "monoid (F (((x :: q) = x \<and> M = M) \<lbrakk>structure: monoid (M :: _ group)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")));
+  val _ = \<^assert> (shares_parameter monoid (free_G_x (read
+    "monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (F ((x :: q) \<lbrakk>structure: monoid G\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")));
+  val P22 = read
+    ("monoid (F (((((y :: q) = y \<and> N = N) \<lbrakk>structure: monoid (N :: ms)\<rbrakk>) \<and> M = M) " ^
+      "\<lbrakk>structure: monoid (M :: _ monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True");
+  val _ = \<^assert> (free_type "N" P22 = free_type "M" P22 andalso
+    shares_parameter monoid (free_type "N" P22, free_type "y" P22));
+  (*a structure whose type is no instance of the type of its concept provides no name whose
+    meaning needs its type*)
+  val _ = \<^assert> (not_provided "pm (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x");
+  val _ = \<^assert> (not_provided "group (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x");
+\<close>
+
+text \<open>a refinement that adds a sort to the type parameter (unsigned cost 34): sharing the inference
+  parameters of two marks on one structure can make a type variable that is no parameter, where a
+  part of the type is not known under a type constructor\<close>
+
+concept 'a mo = "('a::order) monoid" + assumes mo_triv: "True"
+
+ML \<open>
+  val read_mo = Syntax.read_prop \<^context>;
+  val _ = \<^assert> (not_known_yet (error_text read_mo
+    "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: (nat \<Rightarrow> _) monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+  val _ = \<^assert> (shares_parameter monoid (free_G_x (read_mo
+    "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x")));
+\<close>
+
+text \<open>a key of two owners in the structure of a mark under a binder typed by a short name: read
+  by the type of the binder, as where that type is written out\<close>
+
+concept 'a pt = one :: 'a
+
+ML \<open>
+  fun same_reading ctxt (s, t) = Syntax.read_prop ctxt s aconv Syntax.read_prop ctxt t;
+  val _ = \<^assert> (same_reading \<^context>
+   ("monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> \<forall>G :: mq. monoid (F (one\<^bsub>G\<^esub>)) \<lbrakk>structure\<rbrakk> \<longrightarrow> True",
+    "monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> \<forall>G :: nat list monoid. monoid (F (one\<^bsub>G\<^esub>)) \<lbrakk>structure\<rbrakk> \<longrightarrow> True"));
+\<close>
+
+context fixes H :: "nat monoid" (structure)
+begin
+ML \<open>
+  val _ = \<^assert> (same_reading \<^context>
+   ("\<forall>G :: mq. monoid (F (one\<^bsub>G\<^esub>)) \<lbrakk>structure\<rbrakk> \<longrightarrow> True",
+    "\<forall>G :: nat list monoid. monoid (F (one\<^bsub>G\<^esub>)) \<lbrakk>structure\<rbrakk> \<longrightarrow> True"));
+\<close>
+end
 
 end

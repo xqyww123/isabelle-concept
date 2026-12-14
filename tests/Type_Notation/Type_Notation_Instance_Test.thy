@@ -264,8 +264,8 @@ ML \<open>
     (cat_lines
      ["Ambiguous type name \"tr\"",
       "Candidates:",
-      "  monoid.tr    (from \"monoid gm\")",
-      "  group.tr     (from \"group \<S>\")",
+      "  monoid.tr    (from \"Type_Notation_Test.monoid gm\")",
+      "  group.tr     (from \"Type_Notation_Test.group \<S>\")",
       "Please write one of the above candidate types",
       "Failed to parse type"]);
 \<close>
@@ -321,7 +321,7 @@ ML \<open>
     (cat_lines
      ["Ambiguous type name \"tr\"",
       "Candidates:",
-      "  monoid.tr    (from \"monoid cgm\")",
+      "  monoid.tr    (from \"Type_Notation_Test.monoid cgm\")",
       "  group.tr     (from \"comm_group \<S>\")",
       "Please write one of the above candidate types",
       "Failed to parse type"]);

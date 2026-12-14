@@ -16,6 +16,7 @@ sig
   val enabled: bool Config.T
   val owner: Proof.context -> typ -> string option
   val copy_written_types: Proof.context -> term list -> term list
+  val copy_binder_type: Proof.context -> typ -> term -> term
   val insert_views: Proof.context -> term list -> term list
   val around: Proof.context -> (term list -> (term list * Proof.context) option) -> term list ->
     term list * Proof.context
@@ -130,19 +131,27 @@ fun atom_key (Free (x, _)) = SOME ("F" ^ x)
 (** A0: the copying of the binder's written type into the type slot **)
 
 (*a written type A1 => ... => An => R types each binder of a curried abstraction in turn; the walk
-  passes position constraints and abstraction bodies, stops at anything else*)
+  passes position constraints and abstraction bodies, stops at anything else.  A type with the
+  stand-ins of short names is copied once zone D has read them*)
+fun into ctxt T (t as (c $ u)) = if is_pos c then c $ into ctxt T u else t
+  | into ctxt T (Abs (x, S, b)) =
+      (case expand ctxt T of
+        Type ("fun", [A, R]) =>
+          Abs (x,
+            if S = dummyT andalso not (Term_Position.has_stand_in A) andalso mentions ctxt A
+            then A else S,
+            into ctxt R b)
+      | _ => Abs (x, S, b))
+  | into _ _ t = t;
+
+(*A0 for the type T written on the binders of u*)
+val copy_binder_type = into;
+
 fun copy_binder_types ctxt =
   let
-    fun into T (t as (c $ u)) = if is_pos c then c $ into T u else t
-      | into T (Abs (x, S, b)) =
-          (case expand ctxt T of
-            Type ("fun", [A, R]) =>
-              Abs (x, if S = dummyT andalso mentions ctxt A then A else S, into R b)
-          | _ => Abs (x, S, b))
-      | into _ t = t;
     fun walk (c $ u) =
           (case written c of
-            SOME T => c $ into T (walk u)
+            SOME T => c $ into ctxt T (walk u)
           | NONE => walk c $ walk u)
       | walk (Abs (x, T, b)) = Abs (x, T, walk b)
       | walk t = t;

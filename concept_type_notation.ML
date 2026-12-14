@@ -10,11 +10,15 @@ marks in effect.
 signature CONCEPT_TYPE_NOTATION =
 sig
   type provider =
-   {concept: string, structure_type: typ option, type_then: string -> string,
-    written: unit -> string, pos: Position.T}
+   {concept: string, structure_type: typ option lazy, type_then: string -> string,
+    written: unit -> string, mark: string -> string, pos: Position.T}
+  val mark_text: Proof.context -> string -> term -> string
   val structure_of: theory -> string -> term
   val block_structures: Proof.context -> (string * term) list
   val block_providers: Proof.context -> provider list
+  val provides_name: Proof.context -> provider list -> string -> provider list
+  val late_name_check: Proof.context -> provider list -> provider list -> (unit -> string) ->
+    typ list -> unit
   val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
   val without_stand_ins: Proof.context -> (typ -> Position.report list * typ) -> typ -> typ
@@ -112,12 +116,17 @@ val _ =
 (** reading **)
 
 (*A structure that provides short names where a type is read: the concept by which it is read;
-  its type, checked, none where it is not known yet; the type of Isabelle that a name was read
-  as when the structure took effect; how the structure is written, and the position of its
-  mark, none for the structure of a block*)
+  its type, checked, none where it is not known yet, found only where a meaning needs it; the
+  type of Isabelle that a name was read as when the structure took effect; how the structure is
+  written; how a mark of a given concept on it is written (mark_text); the position of its mark,
+  none for the structure of a block*)
 type provider =
- {concept: string, structure_type: typ option, type_then: string -> string,
-  written: unit -> string, pos: Position.T};
+ {concept: string, structure_type: typ option lazy, type_then: string -> string,
+  written: unit -> string, mark: string -> string, pos: Position.T};
+
+(*a mark of the concept c on the structure K as messages quote it: the term C K on one line*)
+fun mark_text ctxt c K =
+  Pretty.unformatted_string_of (Syntax.pretty_term ctxt (Const (c, dummyT) $ K));
 
 (*the structure that the entries of a concept speak of*)
 fun structure_of thy name = Free ("\<S>", #scheme (Concept_Type.the_info thy name));
@@ -154,12 +163,11 @@ fun block_providers ctxt : provider list =
     val theory_type = Name_Space.intern (Sign.type_space (Proof_Context.theory_of ctxt));
     val declared = Declared_Here.get ctxt;
     fun type_then key = the_default (theory_type key) (Symtab.lookup declared key);
-    fun written (Free ("\<S>", _)) () = "\<S>"
-      | written t () = Syntax.string_of_term ctxt t;
   in
     block_structures ctxt |> map (fn (concept, t) =>
-      {concept = concept, structure_type = SOME (fastype_of t), type_then = type_then,
-       written = written t, pos = Position.none})
+      {concept = concept, structure_type = Lazy.value (SOME (fastype_of t)),
+       type_then = type_then, written = fn () => Syntax.string_of_term ctxt t,
+       mark = fn c => mark_text ctxt c t, pos = Position.none})
   end;
 
 (*the reports of a short name that is read by an entry: those of the type constructor that
@@ -237,7 +245,7 @@ fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.e
         val concept =
           if length (filter (fn ((j, _), _) => i = j) candidates) > 1
           then #concept e else #concept p;
-      in quote (Long_Name.base_name concept ^ " " ^ #written p ()) ^ Position.here (#pos p) end;
+      in quote (#mark p concept) ^ Position.here (#pos p) end;
     val (cause, rows) =
       (case both of
         SOME (d, th1, th2) =>
@@ -272,6 +280,43 @@ fun provides thy c key ({concept, type_then, ...}: provider) =
   (Long_Name.is_hidden c orelse c = type_then key) andalso
   not (null (Table.lookup thy concept key));
 
+(*the providers that provide the short name here*)
+fun provides_name ctxt providers key =
+  filter (provides (Proof_Context.theory_of ctxt) (type_name ctxt key) key) providers;
+
+(*R2 of concept D: an error where a short name of a type in Ts, read before the marks written
+  after its place, is provided by none of providers, those before the place, but by one of later,
+  the marks written after it whose scopes hold the place.  dependent: the mark that depends on
+  the name, quoted, found only for the error*)
+fun late_name_check ctxt providers later dependent Ts =
+  let
+    fun late (name as (key, _)) =
+      if not (null (provides_name ctxt providers key)) then NONE
+      else (case provides_name ctxt later key of [] => NONE | ls => SOME (name, ls));
+    fun stand_in (Type (a, _)) = (case Term_Position.dest_stand_in a of SOME n => cons n | NONE => I)
+      | stand_in _ = I;
+    val names = rev (fold (fold_subtypes stand_in) Ts []);
+  in
+    (case get_first late names of
+      NONE => ()
+    | SOME ((key, pos), ls) =>
+        let
+          val one = length ls = 1;
+          val marks = ls |> map (fn {concept, mark, pos, ...} =>
+            quote (mark concept) ^ Position.here pos);
+          val stock = type_name ctxt key;
+        in
+          error ("The type name " ^ quote key ^ Position.here pos ^ " cannot be read yet: " ^
+            dependent () ^ " depends on it, but only " ^ Concept_Type.commas_and marks ^ ", which " ^
+            (if one then "is" else "are") ^ " written after this place, " ^
+            (if one then "provides" else "provide") ^ " it\n" ^
+            "Please mark " ^ (if one then "that structure" else "one of those structures") ^
+            " before this place, or write the intended type directly instead of the name" ^
+            (if Long_Name.is_hidden stock then ""
+             else "; or please write " ^ quote stock ^ " if that type is meant"))
+        end)
+  end;
+
 (*the types of the type parameters of a concept at a structure of the type T, where they are
   not those parameters themselves*)
 fun parameters thy concept T = Table.parameters_at thy concept T |> filter_out (op =);
@@ -283,14 +328,22 @@ fun parameters thy concept T = Table.parameters_at thy concept T |> filter_out (
 fun read ctxt (providers: provider list) (reports, T) =
   let
     val thy = Proof_Context.theory_of ctxt;
+    (*the type of the structure is found only for an entry whose right-hand side as declared,
+      not expanded, has a type parameter of the concept: on any other Table.at changes
+      nothing.  A structure whose type is no instance of its concept's provides no name whose
+      meaning needs its type, as on the term side.*)
     fun entries name key (i, p as {concept, structure_type, ...}: provider) =
       let
-        val at =
-          (case structure_type of
-            SOME U => Table.at (parameters thy concept U)
-          | NONE => (fn e =>
-              if depends_on_structure (Table.expanded thy e) then unknown_type name p else e));
-      in map (pair (i, p) o at) (Table.lookup thy concept key) end;
+        fun at (e: Table.entry) =
+          if not (depends_on_structure e) then e
+          else
+            (case Lazy.force structure_type of
+              SOME U => Table.at (parameters thy concept U) e
+            | NONE =>
+                if depends_on_structure (Table.expanded thy e) then unknown_type name p
+                else e);
+      in map (pair (i, p) o at) (Table.lookup thy concept key) end
+      handle Type.TYPE_MATCH => [];
     fun typ (Type (a, Ts)) reports =
           let val (Ts', reports') = fold_map typ Ts reports in
             (case Term_Position.dest_stand_in a of
@@ -400,10 +453,8 @@ fun type_alias_kind lthy providers : alias_kind =
   not by a short name that one of them provides, which reads back as what it provides.  They
   are found only for a short name*)
 fun printable ctxt providers x =
-  let val thy = Proof_Context.theory_of ctxt in
-    not (Table.is_key thy x) orelse
-    not (exists (provides thy (type_name ctxt x) x) (providers ()))
-  end;
+  not (Table.is_key (Proof_Context.theory_of ctxt) x) orelse
+  null (provides_name ctxt (providers ()) x);
 
 (*A name that some concept has declared is parsed as a stand-in.  A type that is read on its own
   loses its stand-ins as it is parsed; one that reaches the check of types otherwise loses them in

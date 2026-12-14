@@ -264,6 +264,15 @@ val _ = check "two marks under one run of binders: the first written, not the fi
   (reads_prop ctxt
     "\<And>(G::'a grp) (H::'a grp). grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> R G H ((x::'a) \<otimes> y)"
     "\<And>(G::'a grp) (H::'a grp). grp H \<Longrightarrow> grp G \<Longrightarrow> R G H (mon.mult (grp.mon H) (x::'a) y)");
+val _ = check "two marks under one run of binders with written types: the first written, bound first"
+  (reads_prop ctxt
+    "\<And>(G::'a grp) (H::'a grp). grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> R G H ((x::'a) \<otimes> y)"
+    "\<And>(G::'a grp) (H::'a grp). grp G \<Longrightarrow> grp H \<Longrightarrow> R G H (mon.mult (grp.mon G) (x::'a) y)");
+val _ = check "two marks under one run of binders written without types, as parsed"
+  (Syntax.read_prop ctxt (Syntax.implode_input
+      \<open>\<And>G H. grp (G::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp (H::'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> R G H ((x::'a) \<otimes> y)\<close>)
+    aconv Syntax.read_prop ctxt
+      "\<And>(G::'a grp) (H::'a grp). grp G \<Longrightarrow> grp H \<Longrightarrow> R G H (mon.mult (grp.mon G) (x::'a) y)");
 val _ = check "the inner scope first"
   (reads_prop ctxt
     "\<And>G::'a grp. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<And>H::'a grp. grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> R ((x::'a) \<otimes> y))"
@@ -314,6 +323,17 @@ qed
 fun dbl :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbl G x = x \<otimes> x"
 fun dbm :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbm G x = mult x x"
 
+text \<open>inductive with a bracket (4.4, 4.8): on a parameter of the command, and on a variable that
+  each rule closes\<close>
+
+inductive gen :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a \<Rightarrow> bool" for G and A where (structure "G" :: "'a grp")
+  base: "gen G A x" if "grp G" "x \<in> A"
+| step: "gen G A (x \<otimes> y)" if "grp G" "gen G A x" "gen G A y"
+
+inductive gen2 :: "'a set \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" where (structure "G" :: "'a grp")
+  base: "gen2 A G x" if "grp G" "x \<in> A"
+| step: "gen2 A G (x \<otimes> y)" if "grp G" "gen2 A G x" "gen2 A G y"
+
 lemma short_form: "(x::'a) \<otimes> y = x \<otimes> y" if "grp G \<lbrakk>structure\<rbrakk>" for G :: "'a grp"
   by (rule refl)
 
@@ -324,6 +344,12 @@ val _ = check "fun with a bracket: the bracket's variable is that of each equati
   (same_rule (hd @{thms dbl.simps}) "dbl G x = mon.mult (grp.mon G) (x::'a) x");
 val _ = check "fun with a bracket: a name the bracket's structure reads leaves no variable (2.4)"
   (same_rule (hd @{thms dbm.simps}) "dbm G x = mon.mult (grp.mon G) (x::'a) x");
+val _ = check "inductive with a bracket on a parameter of the command"
+  (same_rule @{thm gen.step}
+    "grp G \<Longrightarrow> gen G A x \<Longrightarrow> gen G A y \<Longrightarrow> gen G A (mon.mult (grp.mon G) (x::'a) y)");
+val _ = check "inductive with a bracket on a variable that each rule closes"
+  (same_rule @{thm gen2.step}
+    "grp G \<Longrightarrow> gen2 A G x \<Longrightarrow> gen2 A G y \<Longrightarrow> gen2 A G (mon.mult (grp.mon G) (x::'a) y)");
 val _ = check "the short form: a mark in the if part governs the conclusion"
   (same_rule @{thm short_form}
     "grp (G::'a grp) \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) x y");
@@ -689,6 +715,24 @@ ML \<open>
 val _ = check "notepad: a bracket on a variable that its proof does not fix is refused"
   (run \<^theory> "notepad (structure \"G\" :: \"'a grp\") begin end" =
     SOME ("The structure \"G\" is an unfixed variable, which is not allowed\nAt command \"notepad\""));
+\<close>
+
+text \<open>the closure of a clause is a run of its own (4.3): the mark under a binder written at the
+  head of the clause is inner, as in the same text as a lemma; marks on the variables of the
+  closure in the order written\<close>
+
+inductive rh :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" where
+  "\<And>H. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> rh G H (x \<otimes> y)"
+inductive rg :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" where
+  "grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> rg G H (x \<otimes> y)"
+
+ML \<open>
+val ctxt = \<^context>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+val _ = check "a binder at the head of a clause is not in the run of the closure"
+  (same_rule (hd @{thms rh.intros}) "grp G \<Longrightarrow> grp H \<Longrightarrow> rh G H (mon.mult (grp.mon H) (x::'a) y)");
+val _ = check "marks on the variables of the closure in the order written"
+  (same_rule (hd @{thms rg.intros}) "grp H \<Longrightarrow> grp G \<Longrightarrow> rg G H (mon.mult (grp.mon H) (x::'a) y)");
 \<close>
 
 function dbl2 :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where (structure "G" :: "'a grp") "dbl2 G x = x \<otimes> x"
