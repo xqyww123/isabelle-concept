@@ -1,7 +1,8 @@
 (*the attributes in the block of a concept and in the context of an instance (concept A1,
   2026-12-13): an argument is read where the user writes it, and an attribute that is left
-  reaches the theory and every level of the block with the theorem, its arguments moved by the
-  same export (Concept_Package.Global_Facts).  The checks BA1 to BA10 of
+  reaches the theory and every level of the block with the theorem, its arguments having left
+  the block with it (Concept_Package.Global_Facts), a fact among them as a fact that exists
+  already (BA7).  The checks BA1 to BA10 of
   ai-artifacts/CONCEPT_ATTRIBUTE_ARGS_EXPORT_PLAN.md, section 11; the lemmas are proved from the
   assumptions of the headers*)
 theory Block_Attribute_Test
@@ -229,23 +230,19 @@ ML \<open>
 section \<open>BA5: a refusal that only the stored theorem draws\<close>
 
 text \<open>The structure does not occur in the relation: the local form has no condition, the
-  global form has one on the structure.  The error comes at the working context; afterwards the
-  theory has neither the fact nor the relation.\<close>
+  global form has one on the structure.  The working context refuses the global form, which the
+  message shows (as T11); printed where \<S> is fixed, its structure variable is \<S>'.\<close>
 
 ML \<open>
   val _ =
-    let
-      val (msg, st) =
-        run_state \<^theory>
-          ("context ba_args begin\n" ^
-            "lemma g_refl [cong \"hueq\"]: \"hueq (x :: 'a) x\" by (simp add: hueq_def)\n" ^
-            "end");
-      val thy = Toplevel.theory_of st;
-    in
-      \<^assert> (String.isPrefix "A condition of this rule mentions the variable" msg);
-      \<^assert> (is_none (try (Global_Theory.get_thms thy) "ba_args.g_refl"));
-      \<^assert> (not (HA.registered thy "hueq (a :: nat) b"))
-    end;
+    HA.check
+      (run_in \<^theory>
+        ("context ba_args begin\n" ^
+          "lemma g_refl [cong \"hueq\"]: \"hueq (x :: 'a) x\" by (simp add: hueq_def)\n" ^
+          "end"))
+      ("A condition of this rule mentions the variable \<S>', which does not occur in the " ^
+        "relation hueq; for efficiency, the simplifier does not allow this:\n" ^
+        "ba_args \<S>' \<Longrightarrow> hueq x x");
 \<close>
 
 

@@ -435,20 +435,18 @@ ML \<open>
   (*the result of f with the warnings of this thread while it runs*)
   val with_warnings = Thread_Messages.warnings;
   (*the commands of a text as a user writes it, in a theory: the errors of the first that fails,
-    or "no error", with the state after the last command that ran; the lines of the tokens are
-    in the messages*)
-  fun run_state thy text =
+    or "no error"; the lines of the tokens are in the messages*)
+  fun run_in thy text =
     let
-      fun run [] st = ("no error", st)
+      fun run [] _ = "no error"
         | run (tr :: trs) st =
             (case Toplevel.command_errors tr st of
               ([], SOME st') => run trs st'
-            | (errs, _) => (cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs), st));
+            | (errs, _) => cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs));
     in
       run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text)
         (Toplevel.make_state (SOME (Context.Theory thy)))
     end;
-  fun run_in thy text = #1 (run_state thy text);
   (*the warnings of a text that runs without an error*)
   fun warnings_of thy text =
     (case with_warnings (fn () => run_in thy text) of

@@ -537,20 +537,17 @@ end
 
 section \<open>T17: a fact that is an argument leaves the header as a fact that exists already\<close>
 
-text \<open>Each fact here has no hyps: it leaves as it is, its fixed variables made schematic.  The
-  branch that makes the assumption of the header a premise again is tested in a block
-  (Block_Attribute_Test, BA7).\<close>
+text \<open>Each fact here has no hyps: it leaves as it is, its fixed variables made schematic.  A
+  fact whose only hyp is the assumption leaves with it made a premise once (Block_Attribute_Test,
+  BA7), the proposition the stock export gives too; what the rule adds, the case names kept and
+  the consumes shifted by one, is checked on a fact declared again in a block (Command_Test,
+  noted_tagged).\<close>
 
 ML \<open>
 local
 
 val (name, thy) = HA.declare (HA.one "r_refl" "recorded_fact TrueI" "rx x x");
 val (name_refl, thy_refl) = HA.declare (HA.one "r_refl" "recorded_fact refl" "rx x x");
-(*the one fact kept, without a premise, its variables from the index 0*)
-fun kept_one thy' name' =
-  (case HA.kept_facts thy' name' of
-    [th] => if HA.from_zero th andalso null (Thm.prems_of th) then SOME th else NONE
-  | _ => NONE);
 
 in
 
@@ -560,10 +557,11 @@ val _ =
   \<^assert> (case HA.kept_facts thy name of
     [th] => Thm.prop_of th aconv \<^prop>\<open>True\<close>
   | _ => false);
+(*refl itself: no premise, its variables from the index 0*)
 val _ =
-  \<^assert> (case kept_one thy_refl name_refl of
-    SOME th => Thm.eq_thm_prop (th, @{thm refl})
-  | NONE => false);
+  \<^assert> (case HA.kept_facts thy_refl name_refl of
+    [th] => Thm.eq_thm_prop (th, @{thm refl})
+  | _ => false);
 
 end
 \<close>

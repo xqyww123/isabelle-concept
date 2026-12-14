@@ -5,10 +5,11 @@ of its block.  The facts that concept_instance proves of an instance constant ar
 those of the concepts: the type layer knows no predicate but concept.
 *)
 
-(*Facts in their global forms: theorems that the export of their context has made global, each
-  with the attributes that evaluate left for it there, whose arguments have left by the same
-  export.  Made by transform and export alone, each of which moves the theorems and the
-  arguments by one export; stored and declared by store and declare alone*)
+(*Facts in their global forms: theorems made global, each with the attributes that evaluate
+  left for it, whose arguments have left the context with it.  Made by transform and export
+  alone, each of which takes the theorems and the arguments from one source: transform moves
+  both by one morphism; export moves both out of one block that assumes A, the arguments by
+  morphism.  Stored and declared by store and declare alone*)
 signature CONCEPT_GLOBAL_FACTS =
 sig
   type T
@@ -1156,21 +1157,18 @@ fun leaving A {export, as_it_is} =
 (*the standard morphism from the working context of a block to the theory, with as_it_is the
   same export with the assumptions put aside*)
 fun morphism A lthy =
-  let val thy_ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy) in
-    leaving A
-     {export = Local_Theory.standard_morphism lthy thy_ctxt,
-      as_it_is =
-        #1 (lthy |> Local_Theory.global_form_result (fn lthy' =>
-          (Local_Theory.standard_morphism lthy' thy_ctxt, lthy')))}
-    |> Morphism.set_context' lthy
-  end;
+  leaving A
+   {export = Local_Theory.standard_morphism_theory lthy,
+    as_it_is =
+      #1 (Local_Theory.global_form_result (`Local_Theory.standard_morphism_theory) lthy)}
+  |> Morphism.set_context' lthy;
 
 (*a theorem of a block to its local and its global form: the stock export makes each
   assumption of the context a premise.  Under the mark of declaring again, a theorem that
   existing takes is stored as it gives it, by the same export with the assumptions put aside,
   which only makes the fixed variables schematic, and keeps its name, which a fact declared
-  again without a name has no other (declare).  A result just proved has all the assumptions as
-  hyps or only those it uses, as its proof was forked or not*)
+  again without a name has no other (the command declare).  A result just proved has all the
+  assumptions as hyps or only those it uses, as its proof was forked or not*)
 fun export_thm A (name_pos, th) lthy =
   (case (if Local_Theory.redeclaring lthy then existing A th else NONE) of
     SOME th' =>
@@ -1352,12 +1350,12 @@ fun define b {context = header_ctxt, S, substitution}
 
     (* the context of the header, with the concept assumed of S *)
 
+    val assumption = Thm.cterm_of ctxt1 (HOLogic.mk_Trueprop head);
     (*A term that is read there leaves it at once, as the propositions of the
       header have left it (read_assumptions): in an argument of an attribute
       too, the short name of a field is the field.  Proof_Context.transfer lets
       the context read the predicate, which is declared since.  The check comes
       after the standard ones*)
-    val assumption = Thm.cterm_of ctxt1 (HOLogic.mk_Trueprop head);
     val ([holds_S], ctxt2) =
       Proof_Context.transfer thy1 header_ctxt
       |> Context.proof_map
