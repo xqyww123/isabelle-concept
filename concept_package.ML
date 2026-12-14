@@ -14,7 +14,8 @@ signature CONCEPT_GLOBAL_FACTS =
 sig
   type T
   (*the morphism by which a fact and the arguments of its attributes leave a context that
-    assumes A*)
+    assumes A.  A fact with no hyps leaves as it is, its fixed variables made schematic: a caller
+    may export its theorems by its own means first*)
   val leaving: cterm option -> {export: morphism, as_it_is: morphism} -> morphism
   val transform: morphism -> Attrib.fact list -> T
   (*from the working context of a block that assumes A to the theory*)
@@ -102,6 +103,7 @@ sig
   val note_fact: string -> binding -> thm list -> theory -> theory
   structure Declared: HOOKS where type arg = string and type state = theory
   val save_hint: thm -> thm -> thm
+  val evaluate: Proof.context -> Attrib.fact list -> Attrib.fact list list
   val as_stored: Attrib.fact list -> (string * thm list) list -> Attrib.fact list
   val shift_consumes: int -> thm -> thm
   structure Global_Facts: CONCEPT_GLOBAL_FACTS
@@ -1127,8 +1129,9 @@ fun attributes_on_theorems (facts: Attrib.fact list) : Attrib.fact list =
 fun transform phi = Global o attributes_on_theorems o Attrib.transform_facts phi;
 
 (*A fact that exists already, not a result just proved, as it leaves a context that assumes A:
-  with no hyps, as it is; with A alone, A made a premise again; NONE for any other, which takes
-  the stock export.  A fact that is an argument of an attribute is always one*)
+  with no hyps, as it is; with A alone, A made a premise again; NONE for any other, which leaves
+  as a result proved in that context does.  A fact that is an argument of an attribute is always
+  one*)
 fun existing A th =
   let val hyps = Thm.chyps_of th in
     if null hyps then SOME th

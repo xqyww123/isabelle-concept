@@ -441,6 +441,121 @@ ML \<open>
   val _ = \<^assert> (length @{thms zr3.rewrites} = 2);
 \<close>
 
+text \<open>The attributes of an equation are evaluated once in the context of the obligation
+  (CONCEPT_DESIGN_A_DECLARATION.md 7.5), on the equation as it is proved there: one that changes
+  it acts before it is stored, and before the premise concept of the instance is put in front,
+  so OF fills the equation's own premise.  The others keep their arguments, read there, which
+  leave with the equation: the parameter n becomes ?n in both.  The attribute recorded keeps the
+  term that it is given with the theorem that it is applied to; recorded_fact keeps the
+  proposition of the fact that it is given.\<close>
+
+ML \<open>
+  structure Recorded = Generic_Data
+  (
+    type T = (term * term) list;
+    val empty = [];
+    val merge = Library.merge (op =);
+  );
+  structure Recorded_Fact = Generic_Data
+  (
+    type T = term list;
+    val empty = [];
+    val merge = Library.merge (op aconv);
+  );
+  fun schematic_prop ctxt =
+    Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
+\<close>
+
+attribute_setup recorded =
+  \<open>Args.term >> (fn t =>
+    Thm.declaration_attribute (fn th => Recorded.map (cons (t, Thm.prop_of th))))\<close>
+
+attribute_setup recorded_fact =
+  \<open>Attrib.thm >> (fn fact =>
+    Thm.declaration_attribute (K (Recorded_Fact.map (cons (Thm.prop_of fact)))))\<close>
+
+concept_instance capped3: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0 :: int"
+  rewrites p [OF TrueI, recorded "capped3 n"]: "True \<Longrightarrow> dbl (capped3 n) 0 = 0"
+  if nonneg: "0 \<le> n"
+  for n
+  using nonneg by (auto simp: max_def dbl_def)
+
+ML \<open>
+  val thy = \<^theory>;
+  val capped3_n = \<^Const>\<open>capped3\<close> $ Var (("n", 0), \<^typ>\<open>int\<close>);
+  val _ =
+    \<^assert> (Thm.prop_of @{thm capped3.p} aconv
+      schematic_prop \<^context> "concept (capped3 ?n) \<Longrightarrow> dbl (capped3 ?n) 0 = 0");
+  val _ =
+    \<^assert> (Recorded.get (Context.Theory thy) =
+      [(capped3_n, Thm.prop_of @{thm capped3.p})]);
+\<close>
+
+text \<open>A declaration written before a rule attribute acts on the equation before it is changed:
+  evaluation splits it off, and the equation that is bound, in rewrites, in the selector Simpset
+  and in the completion, is the one after OF.  The same for an equation without a name.\<close>
+
+concept_instance capped5: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0 :: int"
+  rewrites p [recorded "capped5 n", OF TrueI]: "True \<Longrightarrow> dbl (capped5 n) 0 = 0"
+    and [recorded "capped5 n", OF TrueI]: "True \<Longrightarrow> dbl (capped5 n) n = n"
+  if nonneg: "0 \<le> n"
+  for n
+  using nonneg by (auto simp: max_def dbl_def)
+
+ML \<open>
+  val ctxt = \<^context>;
+  val after_OF =
+    map (schematic_prop ctxt)
+      ["concept (capped5 ?n) \<Longrightarrow> dbl (capped5 ?n) 0 = 0",
+       "concept (capped5 ?n) \<Longrightarrow> dbl (capped5 ?n) ?n = ?n"];
+  val _ = \<^assert> (Thm.prop_of @{thm capped5.p} aconv hd after_OF);
+  val _ = \<^assert> (eq_list (op aconv) (map Thm.prop_of @{thms capped5.rewrites}, after_OF));
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (map #2 (take 2 (Recorded.get (Context.Theory \<^theory>))),
+       rev (map (schematic_prop ctxt)
+        ["concept (capped5 ?n) \<Longrightarrow> True \<Longrightarrow> dbl (capped5 ?n) 0 = 0",
+         "concept (capped5 ?n) \<Longrightarrow> True \<Longrightarrow> dbl (capped5 ?n) ?n = ?n"])));
+\<close>
+
+lemma "concept (capped5 2) \<Longrightarrow> dbl (capped5 2) 2 = 2" by simp
+
+text \<open>An argument names the instance at the type that it has in the equation: on an instance
+  with a type variable that no parameter has, the argument and the stored equation have the
+  same type variable.\<close>
+
+concept_instance fin2: "'a set monoid"
+  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  rewrites c [recorded "fin2"]: "fin_car fin2 = True"
+  if f: "finite (UNIV :: 'a set)"
+  using f by (auto simp: fin_car_def Finite_Set.finite_set)
+
+ML \<open>
+  val (term, prop) = hd (Recorded.get (Context.Theory \<^theory>));
+  val _ = \<^assert> (prop aconv Thm.prop_of @{thm fin2.c});
+  val _ = \<^assert> (Term.add_tvars term [] = Term.add_tvars prop []);
+\<close>
+
+text \<open>A parameter of the instance cannot be given a value by an attribute on the equation: it
+  is fixed in the context of the obligation.  The stored equation is instantiated after the
+  declaration instead.\<close>
+
+ML \<open>
+  val text =
+    complaint \<^theory>
+      "concept_instance capped4: monoid\n\
+      \  where carrier = \"{0..n}\"  mult = \"max\"  one = \"0 :: int\"\n\
+      \  rewrites q [where n = 1]: \"dbl (capped4 n) 0 = 0\"\n\
+      \  if nonneg: \"0 \<le> n\"  for n\n\
+      \  using nonneg by (auto simp: max_def dbl_def)";
+  val _ = check text "No such variable in theorem: \"?n\"⌂";
+\<close>
+
+lemma "concept (capped3 1) \<Longrightarrow> dbl (capped3 1) 0 = 0"
+  by (rule capped3.p[where n = 1])
+
 text \<open>In the block of a concept, the rest of the block has what the instance declares: its
   rule, and its equations in the selector Simpset.\<close>
 
@@ -466,6 +581,96 @@ ML \<open>
 \<close>
 lemma "concept (group.same2 G) \<Longrightarrow> tw (group.monoid G) x = monoid.mult (group.monoid G) x x"
   by (rule group.same2.t)
+
+text \<open>In the block, an argument of an attribute on an equation is read as the block reads it:
+  \<S> is the structure of the block, which the obligation of the instance fixes.  It leaves
+  with the equation, as ?\<S>; the block declares the same pair as the theory.\<close>
+
+context group begin
+concept_instance same3: "'a group"
+  where monoid = "\<S>"  inv = "group.inv \<S>"
+  rewrites t [recorded "group.inv \<S>"]:
+    "tw (group.monoid (group.same3 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
+  by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
+    group.monoid[OF group_axiom] tw_def)
+ML \<open>
+  val in_block = hd (Recorded.get (Context.Proof \<^context>));
+\<close>
+end
+
+ML \<open>
+  val stored = Thm.prop_of @{thm group.same3.t};
+  val (term, prop) = hd (Recorded.get (Context.Theory \<^theory>));
+  val _ = \<^assert> (prop aconv stored andalso (term, prop) = in_block);
+  (*the argument is group.inv ?S, with the variable of the stored equation*)
+  val _ =
+    (case term of
+      Const (c, _) $ (v as Var _) =>
+        \<^assert> (c = \<^const_name>\<open>group.inv\<close> andalso Term.exists_subterm (equal v) stored)
+    | _ => \<^assert> false);
+\<close>
+
+text \<open>An attribute that turns the equation round acts before it is stored: the arguments of the
+  head of the left side that it makes are rewritten as those of any equation are, so that simp
+  meets it on the terms that it makes.\<close>
+
+context group begin
+concept_instance same4: "'a group"
+  where monoid = "\<S>"  inv = "group.inv \<S>"
+  rewrites t [symmetric]:
+    "monoid.mult (group.monoid \<S>) x x = tw (group.monoid (group.same4 \<S>)) x"
+  by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
+    group.monoid[OF group_axiom] tw_def)
+end
+
+ML \<open>
+  val (lhs, _) =
+    HOLogic.dest_eq (HOLogic.dest_Trueprop
+      (Logic.strip_imp_concl (Thm.prop_of @{thm group.same4.t})));
+  (*tw (group.monoid ?S) ?x, not tw (group.monoid (group.same4 ?S)) ?x*)
+  val _ =
+    (case lhs of
+      Const (c, _) $ (Const (v, _) $ Var _) $ _ =>
+        \<^assert> (c = \<^const_name>\<open>tw\<close> andalso v = \<^const_name>\<open>group.monoid\<close>)
+    | _ => \<^assert> false);
+\<close>
+
+lemma "concept (group.same4 G) \<Longrightarrow> tw (group.monoid G) x = monoid.mult (group.monoid G) x x"
+  by (simp only: group.same4.t)
+
+text \<open>A fact as an argument leaves by the rule for existing facts: the assumption of the block,
+  its only hyp, comes back as its premise once, though the instance has a condition of its own.
+  A condition of the instance leaves as the equation does: as its destruction lemma.  The block
+  declares the same as the theory.\<close>
+
+context group begin
+concept_instance same5: "'a group"
+  where monoid = "\<S>"  inv = "group.inv \<S>"
+  rewrites t [recorded_fact fin, recorded_fact group_axiom]:
+    "tw (group.monoid (group.same5 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
+  if fin: "finite (monoid.carrier (group.monoid \<S>))"
+  by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
+    group.monoid[OF group_axiom] tw_def)
+ML \<open>
+  val facts_in_block = take 2 (Recorded_Fact.get (Context.Proof \<^context>));
+\<close>
+end
+
+ML \<open>
+  val (fact, condition) = (case Recorded_Fact.get (Context.Theory \<^theory>) of
+    a :: b :: _ => (a, b) | _ => raise Fail "two facts recorded");
+  val _ = \<^assert> (eq_list (op aconv) ([fact, condition], facts_in_block));
+  val _ = \<^assert> (condition aconv Thm.prop_of @{thm group.same5.fin});
+  (*group ?S ==> group ?S*)
+  val _ =
+    (case Logic.strip_imp_prems fact of
+      [A] =>
+        \<^assert> (A aconv Logic.strip_imp_concl fact andalso
+          (case HOLogic.dest_Trueprop A of
+            Const (c, _) $ Var _ => c = \<^const_name>\<open>group\<close>
+          | _ => false))
+    | _ => \<^assert> false);
+\<close>
 
 text \<open>A part given by a structure of a concept further down the major chain, where the type
   argument of the concept is not written: it comes from that structure.\<close>

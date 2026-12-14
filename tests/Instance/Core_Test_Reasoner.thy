@@ -503,6 +503,35 @@ concept_instance wb: comm_monoid
 
 lemma "concept (wb.monoid n) \<Longrightarrow> monoid (wrap2 (wb.monoid n))" by concept_fact
 
+text \<open>The attributes on an equation of a member that defines no constant: OF acts on the
+  equation as it is proved, and the argument naming the parameter leaves with the equation
+  under concept of the member that is continued.\<close>
+
+concept_family wv
+
+concept_instance wv: monoid
+  where carrier = "{0..n}"  mult = "max"  one = "0"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  using nonneg by (auto simp: max_def)
+
+concept_instance wv: comm_monoid
+  rewrites e [OF TrueI, recorded "wv.monoid n"]:
+    "True \<Longrightarrow> wrap (wv.monoid n) 1 = wrap2 (wv.monoid n)"
+  for n
+  by (auto simp: max.commute wrap_def wrap2_def)
+
+ML \<open>
+  val stored = Thm.prop_of @{thm wv.comm_monoid.e};
+  val _ =
+    \<^assert> (stored aconv
+      schematic_prop \<^context>
+        "concept (wv.monoid ?n) \<Longrightarrow> wrap (wv.monoid ?n) 1 = wrap2 (wv.monoid ?n)");
+  val _ =
+    \<^assert> (hd (Recorded.get (Context.Theory \<^theory>)) =
+      (\<^Const>\<open>wv.monoid\<close> $ Var (("n", 0), \<^typ>\<open>int\<close>), stored));
+\<close>
+
 ML \<open>
   val _ =
     \<^assert> (under_concept \<^context> \<^const_name>\<open>wb.monoid\<close>

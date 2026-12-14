@@ -1171,31 +1171,75 @@ fun declare_everywhere declaration =
   Local_Theory.raw_theory (Context.theory_map declaration) #>
   Local_Theory.map_contexts (K (Context.proof_map declaration));
 
-(*The equations of rewrites that are kept, as they are stored: each by its own name and with
-  its attributes, as a rewrite rule of simp; all of them by the name rewrites; and, through
-  the reasoner, in the selector Simpset, with the entries of the theory completed by them and by
-  the equations that the type layer gives for the instance, as one declaration; the reasoner is
-  called also where there are no rewrites.
-  declaration: the instance, which declares them; conditioned: they have the premise concept t
-  of their instance in front.  stored: the equations, for the theory that has what the
-  declaration gives before them*)
-fun note_rewrites b {declaration, bindings: Attrib.binding list, conditioned} stored lthy =
+(*An equation of rewrites as it is stored, but for its premise: the arguments of the constant
+  at the head of its left side are rewritten by the selector Simpset of ctxt, the context of the
+  obligation, where concept t is a fact.  There the equation meets what simp makes of a term.
+  The rewriting may use any fact of that context, so the equation comes back under the
+  assumptions of the context*)
+fun stored_equation ctxt =
   let
-    val thy = Proof_Context.theory_of lthy;
+    val conv = Concept_Type.selector_conv ctxt;
+    val left = Conv.concl_conv ~1 (HOLogic.Trueprop_conv (Conv.arg1_conv (args_conv conv)));
+  in Conv.fconv_rule (Conv.try_conv left) end;
+
+(*The equations of rewrites that are kept, as they are stored: each by its own name, as a
+  rewrite rule of simp; all of them by the name rewrites; and, through the reasoner, in the
+  selector Simpset, with the entries of the theory completed by them and by the equations that
+  the type layer gives for the instance, as one declaration; the reasoner is called also where
+  there are no rewrites.
+  The attributes of an equation, the user's and then simp, are evaluated once in the context of
+  the obligation, on the equation as it is proved there (CONCEPT_DESIGN_A_DECLARATION.md 7.5):
+  those that change it act on it.  Then it is stored (stored_equation) and leaves for the
+  theory; the attributes that are left go with it, their arguments by the morphism to the
+  theory, a fact among them by the rule for existing facts with the assumption of the block,
+  else as the equation.  They act on the global form, the same at the theory and at every level
+  of a block.
+  declaration: the instance, which declares them; conditioned: they have the premise concept t
+  of their instance in front.  context: that of the obligation; premise: D t, by which each of
+  proved, D t ==> the equation, is the equation; assumption: that of the block, for a nested
+  instance; leave: how a result just proved leaves for the theory, never as a fact that exists
+  already: each equation, and a fact among the arguments that the rule for existing facts does
+  not take*)
+fun note_rewrites b {declaration, bindings: Attrib.binding list, conditioned}
+    {context, premise, proved, assumption, leave} lthy =
+  let
     val (rules, lthy') =
       if null bindings then ([], lthy)
       else
         let
-          val (noted, lthy1) =
-            lthy |> note_facts
+          val thy = Proof_Context.theory_of lthy;
+          (*with what the declaration gives before the equations*)
+          val ctxt = Proof_Context.transfer thy context;
+          val thy_ctxt = Proof_Context.init_global thy;
+          val simp = Attrib.internal \<^here> (K Simplifier.simp_add);
+          val groups =
+            Concept_Package.evaluate ctxt
               (map2 (fn (a, atts) => fn th =>
                 ((if Binding.is_empty a then a else Binding.qualify_name true b (Binding.name_of a),
-                  map (Attrib.attribute_cmd_global thy) atts @ [Simplifier.simp_add]),
-                 [([th], [])])) bindings (stored thy));
-          val rules = maps #2 noted;
+                  atts @ [simp]), [([Thm.implies_elim th premise], [])])) bindings proved);
+          (*The equations leave first, with no hyps and no fixed variables, so that the morphism
+            moves the arguments alone.  A fact among them that the rule for existing facts does
+            not take, one under a condition of the instance, leaves as the equations do*)
+          val to_theory = Proof_Context.export_morphism ctxt thy_ctxt;
+          val global =
+            Concept_Package.Global_Facts.transform
+              (Concept_Package.Global_Facts.leaving assumption
+                {export =
+                  Morphism.morphism "Concept_Instance.note_rewrites"
+                   {binding = [], typ = [K (Morphism.typ to_theory)],
+                    term = [K (Morphism.term to_theory)], fact = [K (map leave)]},
+                 as_it_is = Variable.export_morphism ctxt thy_ctxt}
+               |> Morphism.set_context thy)
+              (Attrib.map_thms (leave o stored_equation ctxt) (flat groups));
+          val (stored, lthy1) =
+            lthy |> Local_Theory.raw_theory_result
+              (Concept_Package.Global_Facts.store "" global);
+          (*of each equation, the entry with its name; before it, any that evaluation split off*)
+          val rules = maps (#2 o List.last) (unflat groups stored);
         in
           (rules,
            lthy1
+           |> Local_Theory.map_contexts (K (Concept_Package.Global_Facts.declare "" global))
            |> note_facts [((Binding.qualify_name true b "rewrites", []), [(rules, [])])]
            |> #2)
         end;
@@ -1205,17 +1249,6 @@ fun note_rewrites b {declaration, bindings: Attrib.binding list, conditioned} st
         (Concept_Reasoner.add_instance_equations
           {declaration = declaration, conditioned = conditioned, rewrites = rules})
   end;
-
-(*An equation of rewrites as it is stored, but for its premise.  th: D t ==> the equation,
-  and dt: D t, both in the context of the obligation, where concept t is a fact.  The
-  arguments of the constant at the head of its left side are rewritten by the selector
-  Simpset: there the equation meets what simp makes of a term.  The rewriting may use any
-  fact of that context, so the equation comes back under the assumptions of the context*)
-fun stored_equation ctxt dt th =
-  let
-    val conv = Concept_Type.selector_conv ctxt;
-    val left = Conv.concl_conv ~1 (HOLogic.Trueprop_conv (Conv.arg1_conv (args_conv conv)));
-  in Conv.fconv_rule (Conv.try_conv left) (Thm.implies_elim th dt) end;
 
 (*An instance whose constant is defined, with what its obligation is stated from (steps 2 and
   3).  binding: the name of the instance, under that of the host; x: the instance on its
@@ -1295,12 +1328,12 @@ fun finish lthy
             Premise a => #2 (the (find_first (fn ({name, ...}: premise, _) => name = a) given))
           | Ancestor => under_concept (the ancestor_holds)))));
 
-    (*an equation of rewrites as it is stored, in a context that has the implications of the
-      instance: under the premise concept (c ?xs), which is not there for an instance whose
-      hidden field is True.  Whatever assumption of the context the rewriting of its left
-      side has used, concept x stands in its place*)
-    fun equation ctxt' th =
-      let val th' = from_concept (under_concept (stored_equation ctxt' dx th))
+    (*an equation of rewrites, or a condition given as an argument of its attributes, as it leaves
+      for the theory: under the premise concept (c ?xs), which is not there for an instance whose
+      hidden field is True.  Whatever assumption of the context the rewriting of its left side or
+      an attribute has used, concept x stands in its place*)
+    fun leave th =
+      let val th' = from_concept (under_concept th)
       in export (if null table then Thm.implies_elim th' concept_x else th') end;
 
     val intro = if conditional then Classical.unsafe_intro NONE else Classical.safe_intro NONE;
@@ -1325,8 +1358,10 @@ fun finish lthy
       |> #2
       |> note_rewrites b
           {declaration = Concept_Reasoner.Instance c, bindings = bindings,
-           conditioned = not (null table)} (fn thy2 =>
-          map (equation (Proof_Context.transfer thy2 ctxt)) proved_equations)
+           conditioned = not (null table)}
+          {context = ctxt, premise = dx, proved = proved_equations,
+           assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises),
+           leave = leave}
       (*the rule goes into the intro table, and the fact is activated*)
       |> declared (export rule) {name = c, binding = b, theorem = of_concept};
     val thy' = Proof_Context.theory_of lthy';
@@ -1359,8 +1394,9 @@ fun finish_member lthy
         SOME concept_s => Thm.implies_intr (Thm.cprop_of concept_s)
       | NONE => I);
     val fact = export (from_concept ds);
-    (*an equation of rewrites, under the premise concept s where that is assumed*)
-    fun equation ctxt' th = export (from_concept (stored_equation ctxt' ds th));
+    (*an equation of rewrites as it leaves for the theory, under the premise concept s where
+      that is assumed*)
+    val leave = export o from_concept;
     val name = member_name family D;
     val lthy' =
       lthy
@@ -1368,8 +1404,9 @@ fun finish_member lthy
       |> #2
       |> note_rewrites b
           {declaration = Concept_Reasoner.Instance name, bindings = bindings,
-           conditioned = is_some assumed} (fn thy' =>
-          map (equation (Proof_Context.transfer thy' ctxt)) proved_equations)
+           conditioned = is_some assumed}
+          {context = ctxt, premise = ds, proved = proved_equations, assumption = NONE,
+           leave = leave}
       (*the fact is the rule of the member, and it is what is activated*)
       |> declared fact {name = name, binding = b, theorem = fact};
     val thy' = Proof_Context.theory_of lthy';
@@ -1439,29 +1476,35 @@ fun check_left_side ctxt (xname, t) s prop sides =
       | _ => ())
     end);
 
-(*The equations of rewrites that are kept (step 3), of the instance named xname with the
-  structure term t.  An equation is read in the context of the obligation, where the constant
-  at the head of t, below views of major parents, has the type that it has in t: else, on an
-  instance with a type variable that no parameter has, the equation would speak of another
-  type than its premise.  One whose left side is t under views of major parents is refused.
-  It is redundant where its two sides are the same term once the arguments of the constant at
-  the head of each are rewritten by the selector Simpset, in the context judging: the approved
-  warning, and the equation is left out*)
-fun read_rewrites ctxt (xname, t) judging rewrites =
+(*The context of the obligation on the instance t: the constant at the head of t, below views of
+  major parents, is read at the type that it has in t.  Else, on an instance with a type
+  variable that no parameter has, what is written there (an equation of rewrites, an argument
+  of its attributes, the proof) would speak of another type than the premise*)
+fun constrain_instance t ctxt =
   let
     val (c, T) =
       dest_Const (Term.head_of (Concept_Type.below_major_views (Proof_Context.theory_of ctxt) t));
-    val reading = Proof_Context.add_const_constraint (c, SOME T) ctxt;
+  in Proof_Context.add_const_constraint (c, SOME T) ctxt end;
+
+(*The equations of rewrites that are kept (step 3), of the instance named xname with the
+  structure term t, read in the context of the obligation, with the names of their attributes
+  checked there.  One whose left side is t under views of major parents is refused.  It is
+  redundant where its two sides are the same term once the arguments of the constant at the
+  head of each are rewritten by the selector Simpset, in the context judging: the approved
+  warning, and the equation is left out*)
+fun read_rewrites ctxt (xname, t) judging rewrites =
+  let
     val normal =
       Thm.term_of o Thm.rhs_of o args_conv (Concept_Type.selector_conv judging) o
         Thm.cterm_of judging;
   in
-    rewrites |> map_filter (fn (binding: Attrib.binding, s) =>
+    rewrites |> map_filter (fn ((a, atts), s) =>
       let
-        val prop = Syntax.read_prop reading s;
+        val binding = (a, map (Attrib.check_src ctxt) atts);
+        val prop = Syntax.read_prop ctxt s;
         val sides = try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl) prop;
-        val _ = check_left_side reading (xname, t) s prop sides;
-        val _ = check_conjoined reading s prop;
+        val _ = check_left_side ctxt (xname, t) s prop sides;
+        val _ = check_conjoined ctxt s prop;
         val redundant =
           (case sides of
             SOME (lhs, rhs) => normal lhs aconv normal rhs
@@ -1529,7 +1572,8 @@ fun member_cmd rewrites
 
     (* the obligation (step 3): under concept s, unless the hidden field of s is True *)
 
-    val ctxt0 = Proof_Context.transfer (Proof_Context.theory_of lthy') context;
+    val ctxt0 =
+      Proof_Context.transfer (Proof_Context.theory_of lthy') context |> constrain_instance s;
     val (assumed, ctxt) =
       (case Concept_Type.concept_holds ctxt0 s of
         SOME _ => (NONE, ctxt0)
@@ -1576,6 +1620,7 @@ fun defined_cmd rewrites
 
     val ctxt0 =
       Proof_Context.transfer (Proof_Context.theory_of lthy') context
+      |> constrain_instance x
       |> assume_all (map (fn (a, prop) => ((a, []), [(prop, [])])) conditions)
       |> #2;
     val thy' = Proof_Context.theory_of ctxt0;
