@@ -335,7 +335,7 @@ ML \<open>
       ["ba_local", "ba_written"];
   val _ =
     HA.check (run_in \<^theory> "context ba_args begin\ndeclare rx_refl0 [cong \"rx\"]\nend")
-      ("The conclusion is not a statement of the relation \"rx\":\n" ^
+      ("This rule is about the relation \"rx\<^bsub>\<S>'\<^esub>\", not about the relation \"rx\":\n" ^
         "ba_args \<S>' \<Longrightarrow> rx\<^bsub>\<S>'\<^esub> x x");
 \<close>
 

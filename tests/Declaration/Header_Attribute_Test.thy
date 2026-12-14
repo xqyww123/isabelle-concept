@@ -26,18 +26,15 @@ attribute_setup recorded_fact =
     Thm.declaration_attribute (K (Recorded.map (cons (Thm.prop_of th)))))\<close>
 
 
-section \<open>The relation of a field, written in four ways\<close>
+section \<open>The relation of a field, written in three ways\<close>
 
-text \<open>the short name of the field; a name that the header does not know; the structure written
-  out; the structure as a schematic variable.  Each stands after the transitivity rule\<close>
+text \<open>the short name of the field; the structure written out; the structure as a schematic
+  variable.  Each stands after the transitivity rule.  A name that the header does not know is
+  refused (T1)\<close>
 
 concept 'a ha_short = carrier :: "'a set" + rx :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
   + assumes r_trans [trans]: "rx x y \<Longrightarrow> rx y z \<Longrightarrow> rx x z"
     and r_refl [cong "rx"]: "rx x x"
-
-concept 'a ha_unknown = carrier :: "'a set" + rx :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
-  + assumes r_trans [trans]: "rx x y \<Longrightarrow> rx y z \<Longrightarrow> rx x z"
-    and r_refl [cong "zz"]: "rx x x"
 
 concept 'a ha_fixed = carrier :: "'a set" + rx :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
   + assumes r_trans [trans]: "rx x y \<Longrightarrow> rx y z \<Longrightarrow> rx x z"
@@ -172,7 +169,7 @@ end
 \<close>
 
 
-section \<open>T1, T2: the four ways are accepted; the argument that is kept\<close>
+section \<open>T1, T2: the three ways are accepted; the argument that is kept\<close>
 
 ML \<open>
 local
@@ -184,7 +181,11 @@ in
 
 (*T1*)
 val _ = \<^assert> (HA.registered thy (HA.statement "ha_short"));
-val _ = \<^assert> (HA.registered thy (HA.statement "ha_unknown"));
+(*T1: a name that the header does not know is refused as the attribute is read, as it is
+  anywhere: the head of a relation is a constant or a fixed variable*)
+val _ =
+  HA.check (HA.error_of (HA.refl "cong \"zz\""))
+    "Bad relation zz: its head must be a constant or fixed variable";
 val _ = \<^assert> (HA.registered thy (HA.statement "ha_fixed"));
 val _ = \<^assert> (HA.registered thy (HA.statement "ha_schematic"));
 
@@ -214,9 +215,6 @@ local
 
 val not_statement =
   "The conclusion is not a statement of the relation \"ry\<^bsub>\<S>\<^esub>\":\nrx\<^bsub>\<S>\<^esub> x x";
-val no_transitivity =
-  "No transitivity rule for the relation \"rx\<^bsub>\<S>\<^esub>\": declare the transitivity rule with " ^
-  "[trans] first:\n\<lbrakk>rx\<^bsub>\<S>\<^esub> x y; rx\<^bsub>\<S>\<^esub> y z\<rbrakk> \<Longrightarrow> rx\<^bsub>\<S>\<^esub> x z";
 val schematic = "cong \"hax.rx ?\<S>\"";
 
 in
@@ -225,10 +223,12 @@ in
 val _ = HA.check (HA.error_of (HA.refl "cong \"ry\"")) not_statement;
 val _ = HA.check (HA.error_of (HA.refl "cong \"hax.ry \<S>\"")) not_statement;
 
-(*T4: the reflexivity before the transitivity is refused; after it, accepted*)
+(*T4: the order of the assumptions does not matter: the reflexivity before the transitivity is
+  accepted as after it, since the simplifier looks the transitivity up where it uses it*)
 val _ =
-  HA.check (HA.error_of (HA.assuming [HA.clause "r_refl" schematic "rx x x", HA.trans]))
-    no_transitivity;
+  \<^assert> (HA.registered
+    (#2 (HA.declare (HA.assuming [HA.clause "r_refl" schematic "rx x x", HA.trans])))
+    HA.rx_statement);
 val _ = \<^assert> (HA.registered (#2 (HA.declare (HA.refl schematic))) HA.rx_statement);
 
 end
