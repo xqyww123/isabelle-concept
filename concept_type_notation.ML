@@ -15,6 +15,7 @@ sig
   val block_providers: Proof.context -> provider list
   val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
+  val without_stand_ins: Proof.context -> (typ -> Position.report list * typ) -> typ -> typ
   val alias_check: local_theory -> (unit -> provider list) ->
     {kind: string, binding: binding, name: string} -> unit
   val printable: Proof.context -> (unit -> provider list) -> string -> bool
@@ -360,31 +361,16 @@ fun printable ctxt providers x =
   end;
 
 (*A name that some concept has declared is parsed as a stand-in.  A type that is read on its own
-  loses its stand-ins as it is parsed, and one that reaches the check of types otherwise loses
-  them in the same way, at stage -201.  A type in a term loses them at stage -201 too, by the
-  structures of the block, before concept D's pass at -200 and every other check*)
+  loses its stand-ins as it is parsed; one that reaches the check of types otherwise loses them in
+  the same way, at stage -201.  Concept D reads them in terms and registers the hooks that find
+  the structures*)
 val _ =
   Theory.setup (Context.theory_map
    (Syntax_Phases.Stand_In_Name.add 0 (fn (ctxt, name) => fn known =>
       known orelse Table.is_key (Proof_Context.theory_of ctxt) name) #>
-    Syntax_Phases.Read_Stand_Ins.add 0 (fn ctxt => read ctxt (block_providers ctxt)) #>
-    (*the term side has priority 0 in the same theory*)
-    Local_Theory.Local_Alias.add 1 (fn (lthy, alias) => fn () =>
-      alias_check lthy (fn () => block_providers lthy) alias) #>
-    Proof_Context.Printable_Type.add 0 (fn (ctxt, x) => fn ok =>
-      ok andalso printable ctxt (fn () => block_providers ctxt) x) #>
     Syntax_Phases.typ_check' ~201 "concept_type_notation" (fn Ts => fn ctxt =>
       if exists Term_Position.has_stand_in Ts
       then SOME (map (without_stand_ins ctxt (Syntax_Phases.read_stand_ins ctxt)) Ts, ctxt)
-      else NONE) #>
-    Syntax_Phases.term_check' ~201 "concept_type_notation" (fn ts => fn ctxt =>
-      if Table.no_keys (Proof_Context.theory_of ctxt) orelse
-        not (exists (Term.exists_type Term_Position.has_stand_in) ts)
-      then NONE
-      else
-        let
-          val providers = block_providers ctxt;
-          val read_typ = without_stand_ins ctxt (fn T => read ctxt providers ([], T));
-        in SOME (map (Term.map_types read_typ) ts, ctxt) end)));
+      else NONE)));
 
 end;

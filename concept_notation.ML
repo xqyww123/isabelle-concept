@@ -1541,8 +1541,7 @@ fun context_sources ctxt =
   in {block = map slot_source block, outer = map slot_source outer, structures = block_sources ctxt} end;
 
 (*levels 2 to 5 in their order, with level 3 given*)
-fun in_level_order {block, outer, structures} level3 : source list =
-  block @ level3 @ outer @ structures;
+fun in_level_order {block, outer, structures} level3 = block @ level3 @ outer @ structures;
 
 (*R1: a source on the structure and the owner of an earlier one is merged into it*)
 fun merge_sources thy (sources: source list) =
@@ -2663,6 +2662,67 @@ fun exact_mark ctxt t =
 val has_mark = Term.exists_Const (fn (c, _) => is_some (mark_kind c));
 
 
+(* the structures that read short names of types (10.5, 10.6, 10.8) *)
+
+(*What a mark gives the reading of short names of types: its concept, the type of its structure
+  at that concept where it is known, the reading of type names when the mark took effect.  A
+  checked mark (of the block, an outer one) is a concept fact C K.  A parsed one (of the statement
+  being read, of the command's brackets) is C K, the type known where K is a declared variable, or
+  K :: T, known where T is written in full without a short name; none where no concept is found.*)
+fun type_provider ctxt checked ({term, pos, type_space, ...}: Proof_Context.mark) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun provider K c T : Concept_Type_Notation.provider =
+      {concept = c, structure_type = T, type_then = Name_Space.intern type_space,
+       written = fn () => written_text ctxt K, pos = pos};
+    (*the declared type of K under the views up to c, as reading takes C K*)
+    fun declared_at c K =
+      (case strip_position K of
+        Free (x, _) => Proof_Context.def_type ctxt (x, ~1)
+      | _ => NONE)
+      |> Option.mapPartial (fn T => Concept_Type.under_views_to thy (owner_of thy c) (Free ("K", T)))
+      |> Option.map fastype_of;
+  in
+    if checked then
+      (case term of Const (c, _) $ K => SOME (provider K c (SOME (fastype_of K))) | _ => NONE)
+    else
+      (case concept_fact thy term of
+        SOME (c, K) => SOME (provider K c (declared_at c K))
+      | NONE =>
+          (case strip_position term of
+            Const ("_type_constraint_", Type ("fun", [W, _])) $ K =>
+              concept_of_written_type ctxt W |> Option.map (fn c => provider K c
+                (if Term_Position.has_stand_in W orelse Term.exists_subtype (fn T => T = dummyT) W
+                 then NONE else checked_type ctxt W))
+          | _ => NONE))
+  end;
+
+(*the structures here that provide short names of types, in the order of the levels (4.7)*)
+fun type_providers ctxt =
+  let
+    val {block, outer, statement} = Proof_Context.marks_of ctxt;
+    val checked = map_filter (type_provider ctxt true);
+    val parsed = map_filter (type_provider ctxt false);
+  in
+    in_level_order
+      {block = checked block, outer = checked outer,
+       structures = Concept_Type_Notation.block_providers ctxt}
+      (parsed (Proof_Context.bracket_of ctxt @ statement))
+  end;
+
+(*the short names of types in the terms of a batch, read by the structures of the context*)
+fun read_type_names ctxt ts =
+  if Concept_Type_Notation_Table.no_keys (Proof_Context.theory_of ctxt) orelse
+    not (exists (Term.exists_type Term_Position.has_stand_in) ts)
+  then ts
+  else
+    let
+      val providers = type_providers ctxt;
+      val read = Concept_Type_Notation.without_stand_ins ctxt
+        (fn T => Concept_Type_Notation.read ctxt providers ([], T));
+    in map (Term.map_types read) ts end;
+
+
 (* places in a batch (ruling 5.3) *)
 
 (*A place in a term of the batch.  path: by the binary structure of the term, 0 for the function
@@ -3444,7 +3504,8 @@ fun drop_vacated (Const ("_type_constraint_", _) $ t0) ((c as Const ("_type_cons
   first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
   It is registered through Syntax_Phases.marks_term_check, which runs it once per check.*)
 fun check written ctxt =
-  expand_composite_names ctxt written
+  read_type_names ctxt written
+  |> expand_composite_names ctxt
   |> Concept_View_Step.around ctxt (fn ts0 =>
       if exists (fn t => has_trigger t orelse has_mark t) ts0 then
         let
@@ -4859,10 +4920,16 @@ val setup =
         (SOME _, _) => declare
       | (NONE, Concept_Package.Outside) => NONE
       | (NONE, place) => SOME (block_notation place))) #>
+    (*an alias of a constant (term side), then of a type*)
     Local_Theory.Local_Alias.add 0 (fn (lthy, alias) => fn () =>
-      (case alias_error_text lthy alias of
-        SOME msg => error msg
-      | NONE => Option.app warning (alias_warning_text lthy alias))) #>
+      ((case alias_error_text lthy alias of
+          SOME msg => error msg
+        | NONE => Option.app warning (alias_warning_text lthy alias));
+       Concept_Type_Notation.alias_check lthy (fn () => type_providers lthy) alias)) #>
+    Syntax_Phases.Read_Stand_Ins.add 0 (fn ctxt =>
+      Concept_Type_Notation.read ctxt (type_providers ctxt)) #>
+    Proof_Context.Printable_Type.add 0 (fn (ctxt, x) => fn ok =>
+      ok andalso Concept_Type_Notation.printable ctxt (fn () => type_providers ctxt) x) #>
     Proof_Context.Implicit_Structure_Type.add 0 (fn (ctxt, T) => fn b =>
       b orelse is_some (concept_of_written_type ctxt T)) #>
     Proof_Context.Printable_Const.add 0 printable_const #>

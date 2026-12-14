@@ -8,8 +8,8 @@ ML \<open>
   fun check actual expected =
     if actual = expected then ()
     else error ("Unexpected text:\n" ^ actual ^ "\nExpected:\n" ^ expected);
-  (*commands as a user writes them, in a theory: the first error, or "no error"*)
-  fun run_in thy text =
+  (*commands as a user writes them, in a theory, starting at pos: the first error, or "no error"*)
+  fun run_at pos thy text =
     let
       fun run [] _ = "no error"
         | run (tr :: trs) st =
@@ -17,9 +17,10 @@ ML \<open>
               ([], SOME st') => run trs st'
             | (errs, _) => cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs));
     in
-      run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text)
+      run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) pos text)
         (Toplevel.make_state (SOME (Context.Theory thy)))
     end;
+  val run_in = run_at Position.start;
   (*the text of the error that f raises on x, or "no error"; reading raises the errors of
     parsing in parallel, as Par_Exn*)
   fun error_text f x =
@@ -543,6 +544,51 @@ ML \<open>
   (*printing asks the same: a type may print by a name that no structure provides*)
   val _ = \<^assert> (Concept_Type_Notation.printable \<^context> (K [G_before_u]) "u");
   val _ = \<^assert> (not (Concept_Type_Notation.printable \<^context> (K [G]) "u"));
+\<close>
+
+
+section \<open>The structures of marks (10.6, 10.8)\<close>
+
+text \<open>a mark in effect provides the short names of its concept: in the head of a statement, for
+  the elements after it and for the propositions; in a context with a structure, for every type
+  read there\<close>
+
+lemma structure "G" :: "nat monoid" shows "(x :: q) = (x :: nat list)" by (rule refl)
+
+lemma fixes G :: "int monoid" (structure) and x :: q shows "x = (x :: int list)" by (rule refl)
+
+text \<open>a mark by a concept above the type of its structure: the type at that concept\<close>
+
+lemma fixes G :: "nat group" assumes "monoid G" (structure) shows "(x :: q) = (x :: nat list)"
+  by (rule refl)
+
+context fixes G :: "bool monoid" (structure)
+begin
+
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "q" = \<^typ>\<open>bool list\<close>);
+  val _ = \<^assert> (fastype_of (Syntax.read_term \<^context> "x :: q") = \<^typ>\<open>bool list\<close>);
+\<close>
+
+end
+
+ML \<open>
+  (*two marks that read q as different types*)
+  (*the text with an id, as in a file: the positions of the marks are reported*)
+  val ambiguous =
+    run_at (Position.put_id "0" Position.start) \<^theory>
+      "lemma structure \"G\" :: \"nat monoid\" and \"H\" :: \"int monoid\" shows \"(x :: q) = x\" sorry";
+  val _ = check ambiguous (cat_lines
+    ["Ambiguous type name \"q\" (line 1)",
+     "Candidates:",
+     "  nat list    (from \"monoid G\" (line 1))",
+     "  int list    (from \"monoid H\" (line 1))",
+     "Please write one of the above candidate types"]);
+  (*a short name in the type of the mark itself: that type is not known yet, which is no error
+    where nothing depends on it*)
+  val _ = check (run_in \<^theory> "lemma structure \"G :: u monoid\" shows True by simp") "no error";
+  (*without a mark nothing provides it*)
+  val _ = \<^assert> (String.isSubstring "no structure here provides it" (read_error \<^context> "q"));
 \<close>
 
 end
