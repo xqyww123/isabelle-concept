@@ -1999,9 +1999,28 @@ fun resolved_later_text ctxt ps key meaning pos K =
     "\nPlease write its structure: " ^ quote (quoted ctxt key (Explicit_Form K)) ^
     or_variable ctxt key;
 
-(*R2.2: no concept on the type of the written structure provides the key; both given as text*)
-fun no_concept_provides thy key T s =
-  "no concept with the type " ^ quote T ^ " of " ^ quote s ^ " provides " ^ quote (written_key thy key);
+(*R2.2: no concept on the type T of the written structure s provides the key; T printed as
+  T_text.  For a name, a line for each component with a qualifier of those concepts whose concept
+  provides it (12.2)*)
+fun no_concept_provides ctxt key T T_text s =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val components =
+      if is_symbol_key key then []
+      else
+        concepts_on thy T |> maps (fn c => #views (Concept_Type.the_info thy c) |> map_filter
+          (fn {qualifier = SOME q, parent = (_, p), ...} => if provides ctxt p key then SOME q else NONE
+            | _ => NONE))
+        |> distinct (op =);
+    fun component q =
+      quote key ^ " is a name of the component " ^ quote q ^ " of " ^ quote s ^
+        "; please write the structure: " ^
+        quote (written_key_with thy (Explicit_Form (written_key_with thy (Explicit_Form s) q)) key);
+  in
+    cat_lines
+      (("no concept with the type " ^ quote T_text ^ " of " ^ quote s ^ " provides " ^
+        quote (written_key thy key)) :: map component components)
+  end;
 
 
 (*a type on one line, with schematic variables renamed; the sort of one is shown where it is
@@ -2239,7 +2258,7 @@ fun final_message ctxt
     else if whole_copy andalso null fitting then
       (*R2.2, the type of the structure known only now*)
       unresolved ctxt positions key (map_form #1 form)
-        (no_concept_provides thy key (str (the structure_type))
+        (no_concept_provides ctxt key (the structure_type) (str (the structure_type))
           (Syntax.string_of_term ctxt (#1 (the structure_written))))
     else if null rest then
       cat_lines
@@ -3098,7 +3117,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 (*a known type, also a type variable that is no concept type (5.4)*)
                 on_structure (recorded S) unprovided r S (entries_by_type ctxt key (#term S)) (fn () =>
                   cannot_resolve (message_ctxt ()) ps key r
-                    (no_concept_provides thy key (Syntax.string_of_typ ctxt T)
+                    (no_concept_provides ctxt key T (Syntax.string_of_typ ctxt T)
                       (Syntax.string_of_term (message_ctxt ()) (as_written_here r)))))
           end;
         (*2: the sources whose structure is r*)

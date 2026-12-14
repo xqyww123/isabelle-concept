@@ -164,6 +164,25 @@ val _ = check "a symbol through a view, the concept of the view second"
   (case m10 of SOME m => String.isSubstring "Concept \"dog2\" inherits from \"dord\"" m | NONE => false);
 \<close>
 
+text \<open>A name that no concept on the type of the structure provides, but the concept of a component
+  with a qualifier does: the second line of R2.2 (12.2) names the component, and the structure it
+  suggests reads.\<close>
+
+ML \<open>
+val ([_], with_G) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a dog\<close>, NoSyn)] \<^context>;
+val m11 =
+  (case Exn.result (fn () => Syntax.read_term with_G "dle\<^bsub>G\<^esub> x") () of
+    Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn))
+  | Exn.Res _ => NONE);
+val _ = keep "a name of a component" m11;
+val _ = check ("a name of a component: " ^ the_default "(none)" m11)
+  (m11 = SOME (cat_lines
+    ["The name \"dle\<^bsub>G\<^esub>\" cannot be resolved: no concept with the type \"'a dog\" of \"G\" provides \"dle\"",
+     "\"dle\" is a name of the component \"dv\" of \"G\"; please write the structure: \"dle\<^bsub>dv\<^bsub>G\<^esub>\<^esub>\""]));
+val _ = check "the suggested structure reads"
+  (can (Syntax.read_term with_G) "dle\<^bsub>dv\<^bsub>G\<^esub>\<^esub> x");
+\<close>
+
 text \<open>Two concepts on one type whose type arguments have different names (6.16 invariant 2: the
   two entries compared as functions of their structures).\<close>
 
