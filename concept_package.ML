@@ -5,6 +5,28 @@ of its block.  The facts that concept_instance proves of an instance constant ar
 those of the concepts: the type layer knows no predicate but concept.
 *)
 
+(*Facts in their global forms: theorems that the export of their context has made global, each
+  with the attributes that evaluate left for it there, whose arguments have left by the same
+  export.  Made by transform and export alone, each of which moves the theorems and the
+  arguments by one export; stored and declared by store and declare alone*)
+signature CONCEPT_GLOBAL_FACTS =
+sig
+  type T
+  (*the morphism by which a fact and the arguments of its attributes leave a context that
+    assumes A*)
+  val leaving: cterm option -> {export: morphism, as_it_is: morphism} -> morphism
+  val transform: morphism -> Attrib.fact list -> T
+  (*from the working context of a block that assumes A to the theory*)
+  val morphism: cterm option -> local_theory -> morphism
+  (*the facts of a block that assumes A: their local forms, for the caller, and their global
+    forms*)
+  val export: cterm option -> Attrib.fact list -> local_theory ->
+    (Attrib.fact list * T) * local_theory
+  val dest: T -> Attrib.fact list
+  val store: string -> T -> theory -> (string * thm list) list * theory
+  val declare: string -> T -> Proof.context -> Proof.context
+end;
+
 signature CONCEPT_PACKAGE =
 sig
   type clause = (string * Position.T) list * string
@@ -81,6 +103,7 @@ sig
   val save_hint: thm -> thm -> thm
   val as_stored: Attrib.fact list -> (string * thm list) list -> Attrib.fact list
   val shift_consumes: int -> thm -> thm
+  structure Global_Facts: CONCEPT_GLOBAL_FACTS
   type noted = {concept: string, kind: string, facts: Attrib.fact list}
   structure Noted: HOOKS where type arg = noted and type state = local_theory
   val auto_extraction: bool Config.T
@@ -1080,6 +1103,111 @@ fun as_stored (facts: Attrib.fact list) (stored: (string * thm list) list) : Att
 fun save_hint th =
   Thm.has_name_hint th ? Thm.put_name_hint (Thm.get_name_hint th);
 
+(*the consumes of a rule counts premises from the front, the concept premises among them: with n
+  premises put in front, a count that is there grows by n*)
+fun shift_consumes n th =
+  if AList.defined (op =) (Thm.get_tags th) "consumes"
+  then Rule_Cases.add_consumes n th else th;
+
+
+(* facts in their global forms *)
+
+structure Global_Facts :> CONCEPT_GLOBAL_FACTS =
+struct
+
+datatype T = Global of Attrib.fact list;
+
+(*the attributes of a binding on each of its theorems, as partial evaluation leaves them: store
+  and declare apply the same ones*)
+fun attributes_on_theorems (facts: Attrib.fact list) : Attrib.fact list =
+  facts |> map (fn ((b, more_atts), thms) =>
+    ((b, []), map (fn (ths, atts) => (ths, atts @ more_atts)) thms));
+
+fun transform phi = Global o attributes_on_theorems o Attrib.transform_facts phi;
+
+(*A fact that exists already, not a result just proved, as it leaves a context that assumes A:
+  with no hyps, as it is; with A alone, A made a premise again; NONE for any other, which takes
+  the stock export.  A fact that is an argument of an attribute is always one*)
+fun existing A th =
+  let val hyps = Thm.chyps_of th in
+    if null hyps then SOME th
+    else
+      (case A of
+        SOME A' =>
+          if forall (fn h => h aconvc A') hyps then
+            SOME (th |> Thm.implies_intr A' |> Rule_Cases.save th |> shift_consumes 1)
+          else NONE
+      | NONE => NONE)
+  end;
+
+(*by which a fact and the arguments of its attributes leave a context that assumes A: a fact
+  that existing takes as it gives it, its fixed variables made schematic by as_it_is;
+  everything else by export*)
+fun leaving A {export, as_it_is} =
+  Morphism.morphism "Concept_Package.Global_Facts.leaving"
+   {binding = [K (Morphism.binding export)],
+    typ = [K (Morphism.typ export)],
+    term = [K (Morphism.term export)],
+    fact = [K (map (fn th =>
+      (case existing A th of
+        SOME th' => Rule_Cases.save th' (Morphism.thm as_it_is th')
+      | NONE => Morphism.thm export th)))]};
+
+(*the standard morphism from the working context of a block to the theory, with as_it_is the
+  same export with the assumptions put aside*)
+fun morphism A lthy =
+  let val thy_ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy) in
+    leaving A
+     {export = Local_Theory.standard_morphism lthy thy_ctxt,
+      as_it_is =
+        #1 (lthy |> Local_Theory.global_form_result (fn lthy' =>
+          (Local_Theory.standard_morphism lthy' thy_ctxt, lthy')))}
+    |> Morphism.set_context' lthy
+  end;
+
+(*a theorem of a block to its local and its global form: the stock export makes each
+  assumption of the context a premise.  Under the mark of declaring again, a theorem that
+  existing takes is stored as it gives it, by the same export with the assumptions put aside,
+  which only makes the fixed variables schematic, and keeps its name, which a fact declared
+  again without a name has no other (declare).  A result just proved has all the assumptions as
+  hyps or only those it uses, as its proof was forked or not*)
+fun export_thm A (name_pos, th) lthy =
+  (case (if Local_Theory.redeclaring lthy then existing A th else NONE) of
+    SOME th' =>
+      Local_Theory.global_form_result (Generic_Target.thm_definition (name_pos, th')) lthy
+      |>> (fn (_, global) =>
+        (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th,
+          Rule_Cases.save th' global |> save_hint th))
+  | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
+
+(*the theorems by export_thm, the arguments of the attributes by morphism, both of the same A
+  and lthy*)
+fun export A facts lthy =
+  let
+    val psi = morphism A lthy;
+    val (exported, lthy') =
+      (facts, lthy) |-> fold_map (fn (a, thms) => fn lthy1 =>
+        let val thms' = Thm_Name.expr (Local_Theory.full_name_pos lthy1 (#1 a)) thms in
+          lthy1
+          |> fold_map (fn (args, atts) => fold_map (export_thm A) args #>> rpair atts) thms'
+          |>> pair a
+        end);
+    val global =
+      Attrib.map_thms #2 exported
+      |> Attrib.map_facts ((map o map) (Token.transform psi))
+      |> attributes_on_theorems;
+  in ((Attrib.map_thms #1 exported, Global global), lthy') end;
+
+fun dest (Global facts) = facts;
+
+fun store kind (Global facts) = Attrib.global_notes kind facts;
+
+(*under no name: the name is bound in the theory alone*)
+fun declare kind (Global facts) =
+  #2 o Attrib.local_notes kind (map (apfst (K Binding.empty_atts)) facts);
+
+end;
+
 
 (** the facts of instances **)
 
@@ -1229,29 +1357,34 @@ fun define b {context = header_ctxt, S, substitution}
       too, the short name of a field is the field.  Proof_Context.transfer lets
       the context read the predicate, which is declared since.  The check comes
       after the standard ones*)
+    val assumption = Thm.cterm_of ctxt1 (HOLogic.mk_Trueprop head);
     val ([holds_S], ctxt2) =
       Proof_Context.transfer thy1 header_ctxt
       |> Context.proof_map
           (Syntax_Phases.term_check 101 "concept_header"
             (K (map (Concept_Type.substitute substitution))))
-      |> Assumption.add_assumes [Thm.cterm_of ctxt1 (HOLogic.mk_Trueprop head)];
+      |> Assumption.add_assumes [assumption];
     (*What leaves that context for the theory leaves by this one morphism: the
       rules of the components, the facts of the assumptions, the arguments of
-      their attributes.  So a fact that no attribute changes is the rule of its
-      component.  A theorem has its variables from index 0, as global facts
-      have, and keeps its name hint*)
+      their attributes, each fact as a fact that exists already
+      (Global_Facts.leaving).  So a fact that no attribute changes is the rule
+      of its component.  A theorem has its variables from index 0, as global
+      facts have, and keeps its name hint*)
     val to_theory =
       let
-        val export =
-          Proof_Context.export_morphism ctxt2 (Proof_Context.init_global thy1)
+        val thy_ctxt = Proof_Context.init_global thy1;
+        val leave =
+          Global_Facts.leaving (SOME assumption)
+           {export = Proof_Context.export_morphism ctxt2 thy_ctxt,
+            as_it_is = Variable.export_morphism ctxt2 thy_ctxt}
           |> Morphism.set_context thy1;
       in
         Morphism.morphism "Concept_Package.define"
-         {binding = [K (Morphism.binding export)],
-          typ = [K (Morphism.typ export)],
-          term = [K (Morphism.term export)],
+         {binding = [K (Morphism.binding leave)],
+          typ = [K (Morphism.typ leave)],
+          term = [K (Morphism.term leave)],
           fact = [K (map (fn th =>
-            Morphism.thm export th |> Drule.zero_var_indexes |> save_hint th))]}
+            Morphism.thm leave th |> Drule.zero_var_indexes |> save_hint th))]}
         |> Morphism.set_context thy1
       end;
 
@@ -1304,7 +1437,7 @@ fun define b {context = header_ctxt, S, substitution}
       stores each theorem with the attributes that only declare.  A theorem and
       the arguments of these attributes then leave together: S becomes ?S in
       both*)
-    val assumption_groups =
+    val assumption_facts =
       evaluate ctxt2
         (map2 (fn ((a, atts), _) => fn ths =>
             ((Binding.qualify true cname a, atts), [(ths, [])]))
@@ -1312,16 +1445,14 @@ fun define b {context = header_ctxt, S, substitution}
           (unflat (map #2 assumptions)
             (map2 (fn {name, ...}: component => hinted name)
               assumption_components assumption_locals)))
-      |> map (Attrib.transform_facts to_theory);
+      |> flat |> Global_Facts.transform to_theory;
     (*The attributes that are left, once in a context of the theory that is
       dropped: one that refuses the stored theorem only where a user writes it,
       as cong does, says so there; in the theory it would pass without a word*)
     val _ =
-      Attrib.local_notes ""
-        (map (apfst (K Binding.empty_atts)) (flat assumption_groups))
+      Global_Facts.declare "" assumption_facts
         (Context_Position.not_really (Proof_Context.init_global thy1));
-    val (stored, thy3) =
-      thy1 |> Attrib.global_notes "" (flat assumption_groups);
+    val (stored, thy3) = thy1 |> Global_Facts.store "" assumption_facts;
     (*An assumption that is no concept fact, has the structure in it and, in its global form,
       has no premise but C ?S: the simplifier proves it wherever it proves C ?S, by
       C ?S ==> assumption == True.  An equation is only proved so: nothing is rewritten by it.
@@ -1385,12 +1516,15 @@ fun define b {context = header_ctxt, S, substitution}
       {name = name, def = def, components = parent_components @ assumption_components,
        construction = construction,
        header_assumes =
-         as_stored (flat assumption_groups) stored
+         as_stored (Global_Facts.dest assumption_facts) stored
          |> filter (exists (not o null o #2) o #2)
          |> Attrib.map_facts ((map o map) Token.trim_context),
        header_rules = proved_by_simp};
+    (*the rules of the parents and equality: theorems of the theory already*)
+    val parent_and_equality =
+      Global_Facts.transform Morphism.identity (map_filter I parent_notes @ the_list equality);
     val thy4 = thy3
-      |> Attrib.global_notes "" (map_filter I parent_notes @ the_list equality) |> #2
+      |> Global_Facts.store "" parent_and_equality |> #2
       |> fold (fn (b', th) => note_fact name b' [th]) (view_facts thy3 name)
       |> Context.theory_map (Simplifier.map_simpset (Simplifier.add_simps proved_by_simp))
       |> Concept.add_predicate name name
@@ -1540,6 +1674,10 @@ fun qualifiers thy name = lookup_chain thy (concept_block thy name);
 fun registered ({whose, ...}: block) f =
   (case whose of Concept_Block {concept, ...} => f concept | Instance_Context _ => I);
 
+(*the assumption of a block in lthy, where it has one*)
+fun assumption_of ({whose, ...}: block) lthy =
+  Option.map (Thm.cterm_of lthy) (assumption_prop whose);
+
 
 (* notes *)
 
@@ -1549,73 +1687,6 @@ type noted = {concept: string, kind: string, facts: Attrib.fact list};
   theory has them, each theorem with the attributes that were left for it.  Not for the context
   of an instance*)
 structure Noted = Hooks(type arg = noted type state = local_theory);
-
-(*the consumes of a rule counts premises from the front, the concept premises among them: with n
-  premises put in front, a count that is there grows by n*)
-fun shift_consumes n th =
-  if AList.defined (op =) (Thm.get_tags th) "consumes"
-  then Rule_Cases.add_consumes n th else th;
-
-(*a theorem that re-declares a fact and depends on nothing but the assumption of the block, with
-  that assumption made a premise again: it has no hyps and is stored as it is.  NONE for every
-  other theorem, which takes the stock export*)
-fun redeclared ({whose, ...}: block) lthy =
-  if Local_Theory.redeclaring lthy then
-    let val A = Option.map (Thm.cterm_of lthy) (assumption_prop whose) in
-      fn th =>
-        let val hyps = Thm.chyps_of th in
-          if null hyps then SOME th
-          else
-            (case A of
-              SOME A =>
-                if forall (fn h => h aconvc A) hyps then
-                  SOME (th |> Thm.implies_intr A |> Rule_Cases.save th |> shift_consumes 1)
-                else NONE
-            | NONE => NONE)
-        end
-    end
-  else K NONE;
-
-(*a theorem to its local and its global form: the stock export makes each assumption of the
-  context a premise; a theorem stored as it is takes the same export with the assumptions put
-  aside, which only makes the fixed variables schematic, and keeps its name, which a fact
-  declared again without a name has no other (declare).  A result just proved has all the
-  assumptions as hyps or only those it uses, as its proof was forked or not*)
-fun export redeclared (name_pos, th) lthy =
-  (case redeclared th of
-    SOME th' =>
-      Local_Theory.global_form_result (Generic_Target.thm_definition (name_pos, th')) lthy
-      |>> (fn (_, global) =>
-        (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th,
-          Rule_Cases.save th' global |> save_hint th))
-  | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
-
-(*the standard morphism from the working context to a target context, the theory or a level of
-  the block, except that a theorem that is stored as it is goes to every target in its global
-  form: the one theorem that notes would store*)
-fun block_morphism block lthy =
-  if Local_Theory.redeclaring lthy then
-    let
-      val thy_ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy);
-      val (as_it_is, _) =
-        lthy |> Local_Theory.global_form_result (fn lthy' =>
-          (Local_Theory.standard_morphism lthy' thy_ctxt, lthy'));
-      val redeclared = redeclared block lthy;
-    in
-      fn ctxt =>
-        let val phi = Local_Theory.standard_morphism lthy ctxt in
-          Morphism.morphism "Concept_Package.block_morphism"
-           {binding = [K (Morphism.binding phi)],
-            typ = [K (Morphism.typ phi)],
-            term = [K (Morphism.term phi)],
-            fact = [K (map (fn th =>
-              (case redeclared th of
-                SOME th' => Rule_Cases.save th' (Morphism.thm as_it_is th')
-              | NONE => Morphism.thm phi th)))]}
-          |> Morphism.set_context' lthy
-        end
-    end
-  else Local_Theory.standard_morphism lthy;
 
 (*the facts that the declaration of a concept made, each with whether the system chose its
   name: equality and the rules of the parents; the user wrote the names of the assumptions.
@@ -1687,35 +1758,20 @@ fun notes (block as {whose, ...}: block) kind facts lthy =
       (case whose of
         Concept_Block {concept, ...} => check_fact_names concept facts lthy
       | Instance_Context _ => ());
-    val thy = Proof_Context.theory_of lthy;
     (*the attributes once, in the block: those that change a theorem act on the statement as it
       is handed in*)
     val groups = facts |> Attrib.map_thms (Goal.norm_result lthy) |> evaluate lthy;
-    val export = export (redeclared block lthy);
-    val (exported, lthy1) =
-      (flat groups, lthy) |-> fold_map (fn (a, thms) => fn lthy' =>
-        let val thms' = Thm_Name.expr (Local_Theory.full_name_pos lthy' (#1 a)) thms
-        in lthy' |> fold_map (fn (args, atts) => fold_map export args #>> rpair atts) thms'
-          |>> pair a end);
-    val local_facts = Attrib.map_thms #1 exported;
-    val global_thms = Attrib.map_thms #2 exported;
+    val ((local_facts, global_facts), lthy1) =
+      Global_Facts.export (assumption_of block lthy) (flat groups) lthy;
     (*what the caller gets: the local forms with the remaining attributes applied, in a copy of
       the context that is dropped*)
     val local_results =
       #1 (Attrib.local_notes kind local_facts (Context_Position.not_really lthy1));
-    (*the theorems that are stored, with the remaining attributes, whose arguments go to a level
-      as declarations do (block_morphism): a term read in the block has its fixed variables
-      there*)
-    val to = block_morphism block lthy;
-    fun stored_at ctxt = Attrib.map_facts ((map o map) (Token.transform (to ctxt))) global_thms;
-    val global_facts = stored_at (Proof_Context.init_global thy);
+    (*the global forms, stored in the theory; what their attributes declare, the same at every
+      level*)
     val (stored, lthy2) =
-      lthy1
-      |> Local_Theory.background_theory_result (Attrib.global_notes kind global_facts);
-    (*what the remaining attributes declare, at every level, for the theorems that are stored*)
-    val lthy3 =
-      lthy2 |> Local_Theory.map_contexts (fn _ => fn ctxt =>
-        #2 (Attrib.local_notes kind (map (apfst (K Binding.empty_atts)) (stored_at ctxt)) ctxt));
+      lthy1 |> Local_Theory.background_theory_result (Global_Facts.store kind global_facts);
+    val lthy3 = lthy2 |> Local_Theory.map_contexts (K (Global_Facts.declare kind global_facts));
     val results =
       unflat groups (map2 (fn (a, _) => fn (_, ths) => (a, ths)) stored local_results)
       |> map List.last;
@@ -1723,16 +1779,24 @@ fun notes (block as {whose, ...}: block) kind facts lthy =
     (results,
       lthy3 |> registered block (fn concept => fn lthy' =>
         Noted.invoke (Context.Proof lthy')
-          {concept = concept, kind = kind, facts = as_stored global_facts stored} lthy'))
+          {concept = concept, kind = kind,
+           facts = as_stored (Global_Facts.dest global_facts) stored} lthy'))
   end;
 
 
 (* declaration *)
 
 (*the data of a package go to the theory and to every level of the block, as in the stock theory
-  target; they are not replayed when the block is opened again*)
+  target, each by the morphism to it; they are not replayed when the block is opened again.  A
+  declaration under the mark of declaring again, a bundle that is defined, goes to each by the
+  one morphism of the block to the theory, as the facts of notes do*)
 fun declaration block (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl lthy =
-  let val phi = block_morphism block lthy in
+  let
+    val phi =
+      if Local_Theory.redeclaring lthy
+      then K (Global_Facts.morphism (assumption_of block lthy) lthy)
+      else Local_Theory.standard_morphism lthy;
+  in
     lthy
     |> Local_Theory.background_theory (Context.theory_map (fn context =>
         Morphism.form

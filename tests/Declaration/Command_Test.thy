@@ -435,18 +435,20 @@ ML \<open>
   (*the result of f with the warnings of this thread while it runs*)
   val with_warnings = Thread_Messages.warnings;
   (*the commands of a text as a user writes it, in a theory: the errors of the first that fails,
-    or "no error"; the lines of the tokens are in the messages*)
-  fun run_in thy text =
+    or "no error", with the state after the last command that ran; the lines of the tokens are
+    in the messages*)
+  fun run_state thy text =
     let
-      fun run [] _ = "no error"
+      fun run [] st = ("no error", st)
         | run (tr :: trs) st =
             (case Toplevel.command_errors tr st of
               ([], SOME st') => run trs st'
-            | (errs, _) => cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs));
+            | (errs, _) => (cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs), st));
     in
       run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text)
         (Toplevel.make_state (SOME (Context.Theory thy)))
     end;
+  fun run_in thy text = #1 (run_state thy text);
   (*the warnings of a text that runs without an error*)
   fun warnings_of thy text =
     (case with_warnings (fn () => run_in thy text) of
@@ -528,9 +530,8 @@ ML \<open>
   val _ = \<^assert> (not (simp_proves "rp int.rp \<Longrightarrow> rel (rp.sel int.rp) (rp.monoid int.rp)"));
 \<close>
 
-text \<open>a declaration attribute whose argument is a term, written in a block: the theory records
-  the term as the stored theorem has it, the structure schematic; the block, with the fixed
-  structure\<close>
+text \<open>a declaration attribute whose argument is a term, written in a block: the theory and the
+  block record the term as the stored theorem has it, the structure schematic\<close>
 ML \<open>
 structure Recorded =
   Generic_Data(type T = term list; val empty = []; val merge = Library.merge (op aconv));
@@ -542,7 +543,7 @@ lemma recorded_in_block [recorded "monoid.one (pointed.monoid \<S>)"]: True ..
 ML \<open>
   val _ =
     \<^assert> (case Recorded.get (Context.Proof \<^context>) of
-      [_ $ (_ $ Free ("\<S>", _))] => true
+      [_ $ (_ $ Var (("\<S>", _), _))] => true
     | _ => false);
 \<close>
 end

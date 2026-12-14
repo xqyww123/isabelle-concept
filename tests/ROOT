@@ -150,6 +150,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Major_Name_Test
     Conjoined_Test
     Header_Attribute_Test
+    Block_Attribute_Test
     Header_For_Test
     Header_Hooks_Test
     Normalize_Simp_Test

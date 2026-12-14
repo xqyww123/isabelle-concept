@@ -1,7 +1,8 @@
 (*the attributes of the assumptions of a header (concept A1, 2026-12-12): they are evaluated on
   the assumption as it is written, their arguments are read as the header is read, and a theorem
   reaches the theory together with the arguments of the attributes that are left on it.  The
-  checks T1 to T17 of ai-artifacts/concept_A_header_attr_design_2026-12-12/design.md, section 6*)
+  checks T1 to T17 of ai-artifacts/concept_A_header_attr_design_2026-12-12/design.md, section 6;
+  T17 as ai-artifacts/CONCEPT_ATTRIBUTE_ARGS_EXPORT_PLAN.md, section 11, changes it*)
 theory Header_Attribute_Test
   imports Command_Test
 begin
@@ -86,14 +87,14 @@ val trans = clause "r_trans" "trans" "rx x y \<Longrightarrow> rx y z \<Longrigh
 fun one a atts prop = assuming [clause a atts prop];
 fun refl atts = assuming [trans, clause "r_refl" atts "rx x x"];
 
-(*the proposition of a theorem in Isabelle's own printing, without the uncheck phases of
-  packages, and whether all its variables, of terms and of types, have the index 0*)
-fun show thy th =
+(*a term, and the proposition of a theorem, in Isabelle's own printing, without the uncheck
+  phases of packages, and whether all its variables, of terms and of types, have the index 0*)
+fun show_term thy t =
   let val ctxt = Proof_Context.init_global thy in
     Protocol_Message.clean_output (Pretty.unformatted_string_of
-      (Syntax.unparse_term ctxt
-        (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))))
+      (Syntax.unparse_term ctxt (singleton (Proof_Context.standard_term_uncheck ctxt) t)))
   end;
+fun show thy = show_term thy o Thm.prop_of;
 fun from_zero th =
   forall (fn ((_, i), _) => i = 0) (Term.add_vars (Thm.prop_of th) []) andalso
   forall (fn ((_, i), _) => i = 0) (Term.add_tvars (Thm.prop_of th) []);
@@ -110,15 +111,18 @@ fun rule thy name a =
     SOME ({rule, ...}: Concept_Package.component) => rule
   | NONE => error ("No component " ^ quote a));
 
+(*the terms and the facts that are arguments of the attributes on facts*)
+fun argument_values (facts: Attrib.fact list) =
+  facts |> maps (maps #2 o #2) |> maps Token.args_of_src |> map_filter Token.get_value;
+fun argument_terms facts =
+  map_filter (fn Token.Term t => SOME t | _ => NONE) (argument_values facts);
+
 (*what header_assumes keeps: the terms and the facts that are arguments of the attributes
   left, and the theorems that carry the attribute of a name*)
-fun kept thy name =
-  Concept_Package.header_assumes thy name
-  |> maps (maps #2 o #2) |> maps Token.args_of_src |> map_filter Token.get_value;
-fun kept_terms thy name =
-  map_filter (fn Token.Term t => SOME t | _ => NONE) (kept thy name);
+fun kept_terms thy name = argument_terms (Concept_Package.header_assumes thy name);
 fun kept_facts thy name =
-  maps (fn Token.Fact (_, ths) => ths | _ => []) (kept thy name);
+  maps (fn Token.Fact (_, ths) => ths | _ => [])
+    (argument_values (Concept_Package.header_assumes thy name));
 fun declared_with thy name att =
   Concept_Package.header_assumes thy name |> maps #2 |> maps (fn (ths, srcs) =>
     if exists (fn src => Long_Name.base_name (#1 (Token.name_of_src src)) = att) srcs
@@ -138,11 +142,23 @@ fun over_variable t = exists (fn ((x, _), _) => x = "\<S>") (Term.add_vars t [])
 fun at_variable c (Const (c', _) $ Var (("\<S>", 0), _)) = c' = c
   | at_variable _ _ = false;
 
-(*whether a statement is one of a registered relation*)
-fun registered thy s =
-  let val ctxt = Proof_Context.init_global thy
-  in is_some (Cong_Entailment.read_statement ctxt (Syntax.read_prop ctxt s)) end;
-val rx_statement = "hax.rx (S :: 'a hax) (a :: 'a) b";
+(*the field rx of the concept c on the very variable of the theorem th: its index and type
+  too*)
+fun on_variable_of th c t =
+  (case t of
+    Const (c', _) $ Var v =>
+      c' = Long_Name.append c "rx" andalso member (op =) (Term.add_vars (Thm.prop_of th) []) v
+  | _ => false);
+
+(*whether a statement is one of a registered relation, in a context and in a theory*)
+fun registered_in ctxt s =
+  is_some (Cong_Entailment.read_statement ctxt (Syntax.read_prop ctxt s));
+val registered = registered_in o Proof_Context.init_global;
+
+(*a statement of the relation rx of the concept c, by its name as written, on a structure
+  variable*)
+fun statement c = c ^ ".rx (S :: 'a " ^ c ^ ") (a :: 'a) b";
+val rx_statement = statement "hax";
 
 (*attributes as they are written, in brackets*)
 fun attributes ctxt s =
@@ -162,31 +178,24 @@ ML \<open>
 local
 
 val thy = \<^theory>;
-fun statement c = c ^ ".rx (S :: 'a " ^ c ^ ") (a :: 'a) b";
 fun field c = Long_Name.append c "rx";
-(*the field of c on the very variable of the stored theorem: its index and type too*)
-fun on_variable_of th c t =
-  (case t of
-    Const (c', _) $ Var v =>
-      c' = field c andalso member (op =) (Term.add_vars (Thm.prop_of th) []) v
-  | _ => false);
 
 in
 
 (*T1*)
-val _ = \<^assert> (HA.registered thy (statement "ha_short"));
-val _ = \<^assert> (HA.registered thy (statement "ha_unknown"));
-val _ = \<^assert> (HA.registered thy (statement "ha_fixed"));
-val _ = \<^assert> (HA.registered thy (statement "ha_schematic"));
+val _ = \<^assert> (HA.registered thy (HA.statement "ha_short"));
+val _ = \<^assert> (HA.registered thy (HA.statement "ha_unknown"));
+val _ = \<^assert> (HA.registered thy (HA.statement "ha_fixed"));
+val _ = \<^assert> (HA.registered thy (HA.statement "ha_schematic"));
 
 (*T2: an argument without a schematic variable of its own*)
 val _ =
   \<^assert> (case HA.kept_terms thy \<^const_name>\<open>ha_short\<close> of
-    [t] => on_variable_of @{thm ha_short.r_refl} \<^const_name>\<open>ha_short\<close> t
+    [t] => HA.on_variable_of @{thm ha_short.r_refl} \<^const_name>\<open>ha_short\<close> t
   | _ => false);
 val _ =
   \<^assert> (case HA.kept_terms thy \<^const_name>\<open>ha_fixed\<close> of
-    [t] => on_variable_of @{thm ha_fixed.r_refl} \<^const_name>\<open>ha_fixed\<close> t
+    [t] => HA.on_variable_of @{thm ha_fixed.r_refl} \<^const_name>\<open>ha_fixed\<close> t
   | _ => false);
 (*T2: the structure written as a schematic variable is kept as it is written*)
 val _ =
@@ -526,37 +535,35 @@ end
 \<close>
 
 
-section \<open>T17: a fact that is an argument leaves the context of the header as theorems do\<close>
+section \<open>T17: a fact that is an argument leaves the header as a fact that exists already\<close>
+
+text \<open>Each fact here has no hyps: it leaves as it is, its fixed variables made schematic.  The
+  branch that makes the assumption of the header a premise again is tested in a block
+  (Block_Attribute_Test, BA7).\<close>
 
 ML \<open>
 local
 
 val (name, thy) = HA.declare (HA.one "r_refl" "recorded_fact TrueI" "rx x x");
-(*the concept of the structure, a schematic variable, as the premise of True*)
-fun under_concept prop =
-  (case Logic.strip_imp_prems prop of
-    [\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ Var (("\<S>", _), _)\<close>\<close>] =>
-      c = name andalso Logic.strip_imp_concl prop aconv \<^prop>\<open>True\<close>
-  | _ => false);
-
-(*a fact argument with a schematic variable of its own leaves by the morphism of the
-  theorems: its variables have the index 0*)
 val (name_refl, thy_refl) = HA.declare (HA.one "r_refl" "recorded_fact refl" "rx x x");
+(*the one fact kept, without a premise, its variables from the index 0*)
+fun kept_one thy' name' =
+  (case HA.kept_facts thy' name' of
+    [th] => if HA.from_zero th andalso null (Thm.prems_of th) then SOME th else NONE
+  | _ => NONE);
 
 in
 
-val _ = \<^assert> (case HA.recorded thy of [prop] => under_concept prop | _ => false);
 val _ =
-  \<^assert> (case HA.kept_facts thy name of [th] => under_concept (Thm.prop_of th) | _ => false);
+  \<^assert> (case HA.recorded thy of [prop] => prop aconv \<^prop>\<open>True\<close> | _ => false);
 val _ =
-  \<^assert> (case HA.kept_facts thy_refl name_refl of
-    [th] =>
-      HA.from_zero th andalso
-      (case Thm.prems_of th of
-        [\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ Var (("\<S>", 0), _)\<close>\<close>] =>
-          c = name_refl
-      | _ => false)
+  \<^assert> (case HA.kept_facts thy name of
+    [th] => Thm.prop_of th aconv \<^prop>\<open>True\<close>
   | _ => false);
+val _ =
+  \<^assert> (case kept_one thy_refl name_refl of
+    SOME th => Thm.eq_thm_prop (th, @{thm refl})
+  | NONE => false);
 
 end
 \<close>
