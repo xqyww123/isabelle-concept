@@ -149,7 +149,7 @@ proof -
       too (concept A1, 2026-12-08)*)
 
     (*only registered (R) and without the handler (N), under the closing by rewriting*)
-    val rewriting = Concept_Search.rewriting_and_lookup NONE NONE;
+    val rewriting = Former_Scheme.rewriting_and_lookup NONE NONE;
     val N1 = outer rewriting "grp (o5n G K)" and N2 = outer rewriting "grp (o5n' G K)";
     val R1x = outer rewriting "grp (o5r G K (xin K \<longrightarrow> trigb G K))";
     val R2x = outer rewriting "grp (o5r' G K (xin K \<longrightarrow> trigb G K))";

@@ -700,4 +700,92 @@ ML \<open>
       S.search \<^context> NONE "grp (wrapx (mid (G0 :: 'a grp)))")];
 \<close>
 
+text \<open>The former scheme of closing, rewriting and lookup, kept here as a comparison (6.2 of
+  CONCEPT_DESIGN_B_REASONING.md)\<close>
+
+ML \<open>
+structure Former_Scheme =
+struct
+
+(*the conjuncts of the proposition of th, none where it is no conjunction.  The test comes
+  first: HOLogic.conj_elim fails on Trueprop (f a b) only after instantiating its rule*)
+fun conjuncts th =
+  (case Thm.prop_of th of
+    \<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for _ _\<close>\<close> =>
+      let val (th1, th2) = HOLogic.conj_elim th
+      in maps (fn th' => (case conjuncts th' of [] => [th'] | ths => ths)) [th1, th2] end
+  | _ => []);
+
+(*th, then the conjuncts of its proposition*)
+fun with_conjuncts th = th :: conjuncts th;
+
+(*for c, in beta-eta normal form, a theorem of c among the premises and their conjuncts, each
+  in beta-eta normal form, else an instance of a form of a fact in hand.  Nothing in c is
+  instantiated*)
+fun facts_in_hand ctxt prems c =
+  (case
+    find_first (fn th => Envir.beta_eta_contract (Thm.prop_of th) aconv c)
+      (maps with_conjuncts prems)
+   of
+    SOME th => SOME (Conv.fconv_rule Drule.beta_eta_conversion th)
+  | NONE => Concept_Reasoner.lookup_fact ctxt c);
+
+(*a theorem of the conclusion ct of a subgoal by facts_in_hand, from the premises of the
+  subgoal and those of the simplifier where it is looked up*)
+fun looked_up ctxt prems ct =
+  facts_in_hand ctxt (prems @ Simplifier.prems_of ctxt) (Envir.beta_eta_contract (Thm.term_of ct))
+  |> Option.map (Thm.equal_elim (Thm.symmetric (Drule.beta_eta_conversion ct)));
+
+(*the solver that looks up facts; else the condition, what follows the parameters and the
+  hypotheses in force of the subgoal (Concept_Search.hypotheses_in_force), rewritten once as a
+  whole as in asm_lr_rewrite, so that its own premises are assumed for its conclusion, in the
+  given simpset at simp depth 0 or else in the closing simpset of the call.  The hypotheses in
+  force are premises of the simplifier there, as they stand, and no rewrite rules, but for
+  those that the simplifier had assumed around the outermost search, whose rules the closing
+  simpset of the call has.  Closed where it becomes True or looked_up then gives it.  Outside
+  the context of a solver: no hypothesis in force, the simpset of the context*)
+fun rewriting_tac given ctxt =
+  Simplifier.solver ctxt Concept_Search.lookup_solver ORELSE'
+    Concept_Type.FOCUS_PREMS (fn {context = ctxt', prems, asms, concl, ...} =>
+      let
+        val in_force = Concept_Search.hypotheses_in_force ctxt';
+        (*the hypotheses in force, each assumed as it stands (the focus has them in HHF normal
+          form); the own premises of the condition as the focus has them*)
+        val hyps = map Thm.assume (take in_force asms);
+        val own = drop in_force prems;
+        val cond = Drule.list_implies (map Thm.cprop_of own, concl);
+        val simpset =
+          (case given of
+            SOME ss =>
+              Concept_Type.put_closing_simpset (Concept_Type.closing_simpset ctxt' ss) ctxt'
+              |> Simplifier.add_prems (Simplifier.prems_of ctxt')
+          | NONE => ctxt');
+        val rewriting = Simplifier.add_prems hyps simpset;
+        val eq = (Simplifier.asm_lr_rewrite rewriting then_conv Drule.beta_eta_conversion) cond;
+        val rhs = Thm.rhs_of eq;
+        val closed =
+          if Thm.term_of rhs aconv \<^prop>\<open>True\<close> then SOME @{thm TrueI}
+          else looked_up ctxt' hyps rhs;
+        (*the conclusion, from the condition and its own premises*)
+        fun conclusion th = Drule.implies_elim_list (Thm.equal_elim (Thm.symmetric eq) th) own;
+      in
+        (case closed of
+          SOME th => match_tac ctxt' [conclusion th] 1
+        | NONE => no_tac)
+      end) ctxt;
+
+val contextual_rewriting = Simplifier.mk_solver "rewriting and lookup" (rewriting_tac NONE);
+
+(*the closing of the former scheme in the contextual or the given simpset, with a bound on its
+  steps or without*)
+fun rewriting_and_lookup given bound : Concept_Search.closing =
+  {solver =
+    (case given of
+      NONE => contextual_rewriting
+    | SOME _ => Simplifier.mk_solver "rewriting and lookup" (rewriting_tac given)),
+   bound = bound};
+
+end
+\<close>
+
 end

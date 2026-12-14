@@ -1348,8 +1348,8 @@ sig
   val lookup_solver: Simplifier.solver
   val no_closing: closing
   val lookup_only: closing
-  val rewriting_and_lookup: simpset option -> int option -> closing
   val simplifier: int option -> closing
+  val hypotheses_in_force: Proof.context -> int
   val with_premises: thm list -> Proof.context -> Proof.context
   (*for zone E: Concept_Type's, under the names it reads here*)
   exception Search_Needed
@@ -1577,18 +1577,6 @@ fun selector_equation ctxt cond =
     in if Thm.is_reflexive eq then NONE else SOME eq end
   else NONE;
 
-(*the conjuncts of the proposition of th, none where it is no conjunction.  The test comes
-  first: HOLogic.conj_elim fails on Trueprop (f a b) only after instantiating its rule*)
-fun conjuncts th =
-  (case Thm.prop_of th of
-    \<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for _ _\<close>\<close> =>
-      let val (th1, th2) = HOLogic.conj_elim th
-      in maps (fn th' => (case conjuncts th' of [] => [th'] | ths => ths)) [th1, th2] end
-  | _ => []);
-
-(*th, then the conjuncts of its proposition*)
-fun with_conjuncts th = th :: conjuncts th;
-
 (*a theorem of ct from one of the beta-eta normal form of ct*)
 fun of_normal_form ct th = Thm.equal_elim (Thm.symmetric (Drule.beta_eta_conversion ct)) th;
 
@@ -1706,7 +1694,7 @@ val trace_goal = trace_goal_as I;
 
 (** the solvers of conditions **)
 
-(*What the context in which the solver of a call runs tells the ready-made solvers, put where
+(*What the context in which the solver of a call runs tells every solver of the call, put where
   that context is made: in_force, the number of the hypotheses in force that the subgoal has
   after its parameters, the condition following them*)
 structure Solver_Context = Proof_Data
@@ -1715,29 +1703,16 @@ structure Solver_Context = Proof_Data
   fun init _ = NONE;
 );
 
+(*that number; 0 outside the context of a solver (6.1 and 6.2 of
+  CONCEPT_DESIGN_B_REASONING.md)*)
+fun hypotheses_in_force ctxt =
+  (case Solver_Context.get ctxt of SOME {in_force} => in_force | NONE => 0);
+
 (*The facts in hand are the forms of the facts of the context that the lookup table holds, each
   by its parts: the fact as written and as it was simplified when it came in, opened at its
-  conjunctions and universal quantifications.  The solver that looks up facts, facts_in_hand
-  and with_facts_in_hand are all that the search reads of them.  No rule of the simplifier is
-  made of a fact (the owner's decision of 2026-12-03).
-
-  facts_in_hand, for the former scheme: for c, in beta-eta normal form, a theorem of c among the
-  premises and their conjuncts, each in beta-eta normal form, else an instance of a form.
-  Nothing in c is instantiated*)
-fun facts_in_hand ctxt prems c =
-  (case
-    find_first (fn th => Envir.beta_eta_contract (Thm.prop_of th) aconv c)
-      (maps with_conjuncts prems)
-   of
-    SOME th => SOME (Conv.fconv_rule Drule.beta_eta_conversion th)
-  | NONE => Intro.lookup_fact ctxt c);
-
-
-(*a theorem of the conclusion ct of a subgoal by facts_in_hand, from the premises of the
-  subgoal and those of the simplifier where it is looked up*)
-fun looked_up ctxt prems ct =
-  facts_in_hand ctxt (prems @ Simplifier.prems_of ctxt) (Envir.beta_eta_contract (Thm.term_of ct))
-  |> Option.map (of_normal_form ct);
+  conjunctions and universal quantifications.  The solver that looks up facts and
+  with_facts_in_hand are all that the search reads of them.  No rule of the simplifier is made
+  of a fact (the owner's decision of 2026-12-03)*)
 
 (*each state of a sequence once, the first one staying: a later state with the proposition of an
   earlier one leads where that one leads (Search.DEPTH_FIRST keeps each solution once); the
@@ -2049,57 +2024,11 @@ val simplifier_solver =
                 else Simplifier.solver ctxt' lookup_solver j));
         in Simplifier.asm_full_simp_tac (with_final_solver at_end ctxt) i end));
 
-(*The former scheme: the solver that looks up facts; else the condition, what follows the
-  parameters and the hypotheses in force of the subgoal (Solver_Context), rewritten once as a
-  whole as in asm_lr_rewrite, so that its own premises are assumed for its conclusion, in the
-  given simpset at simp depth 0 or else in the closing simpset of the call.  The hypotheses in
-  force are premises of the simplifier there, as they stand, and no rewrite rules, but for
-  those that the simplifier had assumed around the outermost search, whose rules the closing
-  simpset of the call has.  Closed where it becomes True or looked_up then gives it.  Outside
-  the context of a solver: no hypothesis in force, the simpset of the context*)
-fun rewriting_tac given ctxt =
-  Simplifier.solver ctxt lookup_solver ORELSE'
-    Concept_Type.FOCUS_PREMS (fn {context = ctxt', prems, asms, concl, ...} =>
-      let
-        val in_force = (case Solver_Context.get ctxt' of SOME {in_force} => in_force | NONE => 0);
-        (*the hypotheses in force, each assumed as it stands (the focus has them in HHF normal
-          form); the own premises of the condition as the focus has them*)
-        val hyps = map Thm.assume (take in_force asms);
-        val own = drop in_force prems;
-        val cond = Drule.list_implies (map Thm.cprop_of own, concl);
-        val simpset =
-          (case given of
-            SOME ss =>
-              Concept_Type.put_closing_simpset (Concept_Type.closing_simpset ctxt' ss) ctxt'
-              |> Simplifier.add_prems (Simplifier.prems_of ctxt')
-          | NONE => ctxt');
-        val rewriting = Simplifier.add_prems hyps simpset;
-        val eq = (Simplifier.asm_lr_rewrite rewriting then_conv Drule.beta_eta_conversion) cond;
-        val rhs = Thm.rhs_of eq;
-        val closed =
-          if is_true (Thm.term_of rhs) then SOME @{thm TrueI} else looked_up ctxt' hyps rhs;
-        (*the conclusion, from the condition and its own premises*)
-        fun conclusion th = Drule.implies_elim_list (Thm.equal_elim (Thm.symmetric eq) th) own;
-      in
-        (case closed of
-          SOME th => match_tac ctxt' [conclusion th] 1
-        | NONE => no_tac)
-      end) ctxt;
-
-val contextual_rewriting = Simplifier.mk_solver "rewriting and lookup" (rewriting_tac NONE);
-
-(*the ready-made closings: none; the lookup alone; the former scheme in the contextual or the
-  given simpset, and the simplifier, each with a bound on its steps or without*)
+(*the ready-made closings: none; the lookup alone; the simplifier, with a bound on its steps or
+  without*)
 val no_closing: closing = {solver = Simplifier.mk_solver "nothing" (K (K no_tac)), bound = NONE};
 
 val lookup_only: closing = {solver = lookup_solver, bound = NONE};
-
-fun rewriting_and_lookup given bound : closing =
-  {solver =
-    (case given of
-      NONE => contextual_rewriting
-    | SOME _ => Simplifier.mk_solver "rewriting and lookup" (rewriting_tac given)),
-   bound = bound};
 
 fun simplifier bound : closing = {solver = simplifier_solver, bound = bound};
 
@@ -2979,8 +2908,8 @@ fun local_prem_thms ctxt =
 
 (*The context in which the solver of a call runs on a subgoal with in_force hypotheses in
   force: ctxt with the simpset of the call and with the counters of ctxt (how the
-  steps of a run count, run_solver decides), telling the ready-made solvers what Solver_Context
-  holds.  The hypotheses in force reach the solver in the
+  steps of a run count, run_solver decides), telling every solver of the call what
+  Solver_Context holds.  The hypotheses in force reach the solver in the
   subgoal, and a search started in its run reads those that the simplifier assumes from it; so
   the premises put by with_premises are dropped here.  The simpset of the call keeps the
   premises of the context of the outermost search, those that the simplifier has assumed

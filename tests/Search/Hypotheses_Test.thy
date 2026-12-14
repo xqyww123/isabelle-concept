@@ -488,9 +488,9 @@ fun run_all ctxt =
     search_case "T17" on ctxt "kc (mk17 a b (g17 a))";
     search_case "T17, without the equation" on ctxt "kc (mk17b a (g17 a))";
     search_case "T17, rewriting and lookup"
-      (with_closing (Concept_Search.rewriting_and_lookup NONE (SOME 400))) ctxt "kc (mk17 a b (g17 a))";
+      (with_closing (Former_Scheme.rewriting_and_lookup NONE (SOME 400))) ctxt "kc (mk17 a b (g17 a))";
     search_case "T17, without the equation, rewriting and lookup"
-      (with_closing (Concept_Search.rewriting_and_lookup NONE (SOME 400))) ctxt "kc (mk17b a (g17 a))";
+      (with_closing (Former_Scheme.rewriting_and_lookup NONE (SOME 400))) ctxt "kc (mk17b a (g17 a))";
     (*A condition that joins solutions (concept B1's case).  jp and jq solve kc (jz x) and leave
       cJP x and cJQ x; neither is closed alone, and the search hands the user cJP x \<or> cJQ x.
       J1: nothing in force: conditions [cJP x \<or> cJQ x].  J2, J3: it is a premise of the goal:
@@ -538,7 +538,7 @@ fun run_all ctxt =
       (a becomes b, nothing is looked up: left).  The memo keeps the two apart by the number
       of hypotheses in force: conditions [a = b \<Longrightarrow> Q17 (f17 (a + 0))]*)
     search_case "the memo, one subgoal under different numbers of hypotheses in force"
-      (with_closing (Concept_Search.rewriting_and_lookup NONE (SOME 400))) ctxt "kc (top15 a b)";
+      (with_closing (Former_Scheme.rewriting_and_lookup NONE (SOME 400))) ctxt "kc (top15 a b)";
     (*host_premise hands its conditions over as premises in force: xh \<in> Ah closes the condition
       of rq_kc; proved*)
     host_case "a host premise under its conditions" (Proof_Context.theory_of ctxt)

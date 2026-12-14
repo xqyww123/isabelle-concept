@@ -165,7 +165,7 @@ fun stating props ctxt =
 
 val simp = Concept_Search.simplifier (SOME 400);
 val lookup = Concept_Search.lookup_only;
-val former = Concept_Search.rewriting_and_lookup NONE (SOME 400);
+val former = Former_Scheme.rewriting_and_lookup NONE (SOME 400);
 
 val off = Config.put Concept_Search.instantiate_rule_variables false;
 

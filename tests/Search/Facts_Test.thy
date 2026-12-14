@@ -74,7 +74,7 @@ fun stating props ctxt =
   |> Proof_Context.restore_stmt ctxt;
 
 val simplifier = Concept_Search.simplifier (SOME 400);
-val former = Concept_Search.rewriting_and_lookup NONE (SOME 400);
+val former = Former_Scheme.rewriting_and_lookup NONE (SOME 400);
 val lookup = Concept_Search.lookup_only;
 
 (*found: whether a derivation was found; conditions: those for the user; hyps_ok: the

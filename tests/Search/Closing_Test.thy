@@ -173,7 +173,7 @@ struct
   structure I = Concept_Reasoner;
   val none = Concept_Search.no_closing;
   val lookup = Concept_Search.lookup_only;
-  val full = Concept_Search.rewriting_and_lookup NONE (SOME 400);
+  val full = Former_Scheme.rewriting_and_lookup NONE (SOME 400);
   val simp = Concept_Search.simplifier (SOME 400);
 
   (*one run of the solver of a closing on the condition s under the premises in force, inside
@@ -340,7 +340,7 @@ proof -
     val cyc = C.assuming ctxt ["cyclic H"];
     val in_carrier = C.assuming ctxt ["a \<in> mon.carrier (grp.mon G)"];
     val basic =
-      Concept_Search.rewriting_and_lookup
+      Former_Scheme.rewriting_and_lookup
         (SOME (Simplifier.simpset_of (put_simpset HOL_basic_ss ctxt))) (SOME 400);
     val looping = Simplifier.add_simp @{thm lf_loop} ctxt;
     val tacked = C.tacking ctxt;
