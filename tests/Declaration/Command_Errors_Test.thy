@@ -57,6 +57,7 @@ ML \<open>
     "'a e11 = \"'a set\"",
     "'a e12 = \"'a group\" + x :: 'a where a = b",
     "'a e13 = \"'a group\" + o: \"'a order\" (infixl \"+\" 65) where carrier = carrier",
+    "'a e13s = \"'a group\" + w :: 'a (structure)",
     "'a e14 = \"'a group\" + assumes a: \"?x = (?x :: 'a)\"",
     "'a e15 = \"'a group\" + assumes a: \"mult _ one = one\"",
     "'a e16 = \"'a group\" + assumes a: \"\<forall>x. mult x one = x\"",
@@ -147,6 +148,16 @@ ML \<open>
     "'a f13d = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G :: \"'a comm_group\"\n (structure)",
     "'a f15 = \"'a group\" + assumes a: \"f15 \<S>\" for f15",
     "'a f16 = \"'a group\" + assumes a: \"x = x\" (is \"?P\") for x :: 'a"];
+  (*concept facts inside a conjunction in an assumption (CONCEPT_DESIGN_D_NOTATION.md 3.2,
+    12.3): a warning, an error in strict mode.  One fact beside a free variable, which closing
+    would put under a quantifier; two facts*)
+  val _ = say "\n== concept facts inside a conjunction";
+  val _ = List.app try_command
+   ["'a cj1 = \"'a group\" + assumes c: \"comm_group \<S> \<and> x = (x :: 'a)\"",
+    "'a cj2 = \"'a group\" + assumes c: \"comm_group \<S> \<and> group \<S>\""];
+  val _ = List.app try_text
+   ["declare [[concept_strict_mode]] concept 'a cj3 = \"'a group\" + assumes c: \"comm_group \<S> \<and> x = (x :: 'a)\"",
+    "declare [[concept_strict_mode]] concept 'a cj4 = \"'a group\" + assumes c: \"comm_group \<S> \<and> group \<S>\""];
   (*a name that the concept has by its declaration, declared again in a block of the theory
     that declares the concept: a lemma, on a line of its own, with the name of the rule of a
     parent or of equality, or of an assumption; a constant with the name of the view of the

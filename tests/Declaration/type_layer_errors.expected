@@ -22,7 +22,7 @@ The component "v.w.carrier" is already specified by "fixed" itself as "UNIV"; it
 type of a leaf:
 The component "ord.le" expects type "'a \<Rightarrow> 'a \<Rightarrow> bool", but the assigned value "\<lambda>x y. x" has type "'b \<Rightarrow> 'c \<Rightarrow> 'b"
 type of the major parent's part:
-The component "cm.group" expects type "'a group", but the assigned value "carrier" has type "'a set"
+The component "cm.group" expects type "'a group", but the assigned value "monoid.carrier \<S>" has type "'a set"
 undetermined type:
 The assignment of the component "ord.le" needs a type annotation on the term "{}"
 a view declared later:

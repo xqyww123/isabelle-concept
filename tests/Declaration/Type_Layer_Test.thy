@@ -270,7 +270,9 @@ setup \<open>
     items = [field "carrier" \<^typ>\<open>'a set\<close>, field "le" \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> bool\<close>]} #> snd
 \<close>
 
-text \<open>the view takes its carrier from the group and stores its order as an anonymous leaf\<close>
+text \<open>the view takes its carrier from the group and stores its order as an anonymous leaf; the
+  type layer alone reads no inherited name, so the carrier is written as the term that zone D's
+  reading gives for "carrier"\<close>
 
 setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>ordered_group\<close>, args = [a],
@@ -278,7 +280,9 @@ setup \<open>
     items =
      [Concept_Type.View {qualifier = \<^binding>\<open>ord\<close>,
         parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>),
-        where_ = [([("carrier", Position.none)], "carrier")]},
+        where_ =
+          [([("carrier", Position.none)],
+            "monoid.carrier (group.monoid (ordered_group.group \<S>))")]},
       field "norm" \<^typ>\<open>'a \<Rightarrow> nat\<close>]} #> snd
 \<close>
 
@@ -312,14 +316,15 @@ ML \<open>
   val (lhs, rhs) = HOLogic.dest_eq (HOLogic.dest_Trueprop (Thm.prop_of concept_eq));
   val _ = \<^assert> (rhs = \<^Const>\<open>True\<close>);
   val _ = \<^assert> (dest_Const_name (Term.head_of (#2 (dest_comb lhs))) = ord);
-  (*the header's context: the fields along the major chain and the views are variables that
-    stand for the reads of the structure*)
+  (*the header's context: the concept's own fields and views are variables that stand for the
+    reads of the structure; an inherited name is not, zone D reads it by the table*)
   val {context = hctxt, S, substitution} = Concept_Type.header_context thy (#name og);
-  val carrier = Concept_Type.substitute substitution (Syntax.read_term hctxt "carrier");
+  val norm = Concept_Type.substitute substitution (Syntax.read_term hctxt "norm");
   val _ =
-    \<^assert> (carrier aconv
-      (Syntax.read_term ctxt "monoid.carrier (group.monoid (ordered_group.group S))"
+    \<^assert> (norm aconv
+      (Syntax.read_term ctxt "ordered_group.norm S"
         |> Term.map_aterms (fn Free ("S", _) => S | a => a)));
+  val _ = \<^assert> (not (Variable.is_fixed hctxt "carrier"));
   val ord_term = Concept_Type.substitute substitution (Syntax.read_term hctxt "ord");
   val _ = \<^assert> (dest_Const_name (Term.head_of ord_term) = ord);
 \<close>
@@ -412,7 +417,9 @@ ML \<open>
   fun decl items =
     {no_type_reuse = false, name = Binding.name "og2", args = [a], parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>),
       items = items};
-  val no_field = error_of thy (decl [view [([("foo", Position.none)], "carrier")]]);
+  val no_field =
+    error_of thy
+      (decl [view [([("foo", Position.none)], "monoid.carrier (group.monoid (og2.group \<S>))")]]);
   val _ = writeln no_field;
   val _ =
     \<^assert> (String.isPrefix "The component ord: " no_field andalso
@@ -420,7 +427,10 @@ ML \<open>
         " of concept \"og2\" has no component named \"foo\"\nIts components are \"carrier\", \"le\"" no_field);
   val twice =
     error_of thy
-      (decl [view [([("carrier", Position.none)], "carrier"), ([("carrier", Position.none)], "carrier")]]);
+      (decl
+        [view
+          [([("carrier", Position.none)], "monoid.carrier (group.monoid (og2.group \<S>))"),
+           ([("carrier", Position.none)], "monoid.carrier (group.monoid (og2.group \<S>))")]]);
   val _ = \<^assert> (twice = "The component \"ord.carrier\" is specified twice");
   (*a type parameter that occurs only in a view all of whose fields are assigned*)
   val unused =

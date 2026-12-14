@@ -41,6 +41,14 @@
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
     The parent has no name; every component and every assumption has one
+  'a e13s = "'a group" + w :: 'a (structure)
+    Bad syntax (line 1). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+    The parent has no name; every component and every assumption has one
   'a e14 = "'a group" + assumes a: "?x = (?x :: 'a)"
     Unbound schematic variable: ?x
   'a e15 = "'a group" + assumes a: "mult _ one = one"
@@ -356,6 +364,18 @@
     no error
   'a f16 = "'a group" + assumes a: "x = x" (is "?P") for x :: 'a
     Illegal term bindings in context element
+
+== concept facts inside a conjunction
+  'a cj1 = "'a group" + assumes c: "comm_group \<S> \<and> x = (x :: 'a)"
+    warning: The concept fact "comm_group \<S>" should be an assumption of its own, but in assumption "c" (line 1) it appears inside a conjunction
+    no error
+  'a cj2 = "'a group" + assumes c: "comm_group \<S> \<and> group \<S>"
+    warning: The concept facts "comm_group \<S>" and "Command_Test.group \<S>" should each be an assumption of their own, but in assumption "c" (line 1) they appear inside a conjunction
+    no error
+  declare [[concept_strict_mode]] concept 'a cj3 = "'a group" + assumes c: "comm_group \<S> \<and> x = (x :: 'a)"
+    The concept fact "comm_group \<S>" must be an assumption of its own, but in assumption "c" (line 1) it appears inside a conjunction
+  declare [[concept_strict_mode]] concept 'a cj4 = "'a group" + assumes c: "comm_group \<S> \<and> group \<S>"
+    The concept facts "comm_group \<S>" and "Command_Test.group \<S>" must each be an assumption of their own, but in assumption "c" (line 1) they appear inside a conjunction
 
 == names declared again in a block
   context og5 begin

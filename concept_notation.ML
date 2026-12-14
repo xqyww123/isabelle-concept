@@ -53,6 +53,7 @@ sig
   type entry =
    {key: string, term: term, pattern: typ, category: category, concept: string, id: id option}
   val table: theory -> string -> entry list
+  val table_in: Proof.context -> string -> entry list
   type structure_term = {term: term, copies: (term * term) list}
   val written_structure: structure_term -> term
   val read_structure: Proof.context -> typ list -> typ -> term -> structure_term
@@ -97,6 +98,15 @@ fun parsed_trigger key body pos =
 fun dest_trigger (Const (c, _) $ Abs (key, _, body)) =
       if c = trigger_head then SOME (key, body) else NONE
   | dest_trigger _ = NONE;
+
+(*a trigger applied to arguments: the constraint around the trigger, its key and body, the
+  arguments*)
+fun dest_trigger_comb t =
+  (case strip_comb t of
+    (c as Const ("_type_constraint_", _), u :: args) =>
+      Option.map (fn kb => (SOME c, kb, args)) (dest_trigger u)
+  | (h, u :: args) => Option.map (fn kb => (NONE, kb, args)) (dest_trigger (h $ u))
+  | _ => NONE);
 
 
 (* the forms of an occurrence *)
@@ -575,9 +585,8 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
     val _ =
       (case mx of
         NoSyn => raise Fail "register_template: no mixfix annotation"
-      | Structure _ => raise Fail "register_template: structure"
       | _ => ());
-    (*Pure's own checks and reports of the annotation as written*)
+    (*Pure's own checks and reports of the annotation as written, (structure) refused among them*)
     val Syntax_Ext.Syn_Ext {xprods, ...} =
       Mixfix.syn_ext_consts ctxt (Sign.logical_types thy) [(name, typ, mx)];
     val main = List.last xprods;
@@ -706,6 +715,11 @@ fun indexed_warning_rows thy (regs: (key * registration) list) removed =
         quote (Name_Space.theory_name {long = true} (Sign.const_space thy) (the (target_const xprod))))));
 
 fun indexed_warning_text thy regs removed = ignored_mixfix_text (indexed_warning_rows thy regs removed);
+
+(*a registration whose annotation is ignored, with other priorities than the template in force*)
+fun ignored_registration
+    (registered as {own, in_force, ...}: {key: string, own: template, in_force: registration}) =
+  if same_priorities (own, #template in_force) then NONE else SOME registered;
 
 (*D15, for declarations in a concept whose annotation is not the template in force: where the
   template in force was written, or the displaced constant it comes from*)
@@ -986,6 +1000,15 @@ fun owner_of thy name = #owner (Concept_Type.the_info thy name);
 fun parent_at thy d u : Concept_Type.parent =
   (map #2 (Concept_Type_Notation_Table.parameters_at thy d (fastype_of u)), d);
 
+(*a proposition that says as a whole a concept D of a structure u without schematic variables:
+  D and u*)
+fun structure_fact thy prop =
+  (case Concept_Package.dest_fact thy prop of
+    SOME (d, _, u) =>
+      if is_some (Concept_Type.get_info thy d) andalso not (Term.exists_subterm is_Var u)
+      then SOME (d, u) else NONE
+  | NONE => NONE);
+
 (*The assumptions of the header of a concept that say another structure (6.3.2 class 4), in
   their order: each whose stated proposition is a concept fact D u as a whole, with D and u over
   \<S>.  A component's rule is C ?S ==> the proposition, its outer !! opened into schematic
@@ -1000,14 +1023,21 @@ fun other_structure_facts thy name =
             val (premise, prop) = Logic.dest_implies (Thm.prop_of rule);
             val (_, _, v) = the (Concept_Package.dest_fact thy premise);
             val env = Pattern.match thy (v, structure_of thy name) (Vartab.empty, Vartab.empty);
-          in
-            (case Concept_Package.dest_fact thy (Envir.subst_term env prop) of
-              SOME (d, _, u) =>
-                if is_some (Concept_Type.get_info thy d) andalso not (Term.exists_subterm is_Var u)
-                then SOME (d, u) else NONE
-            | NONE => NONE)
-          end
+          in structure_fact thy (Envir.subst_term env prop) end
         | _ => NONE));
+
+(*What the table of a concept is built from, given as arguments, so that a header being read
+  builds it before the concept is stored.  own: its own entries (6.3.2 class 6); above and
+  sources: as in the type world's part (Concept_Type_Notation_Table.part_with), its major parent
+  and the edges of its header; views: each view with a qualifier, its name, its term over \<S>
+  and its parent; others: the assumptions of its header that say another structure, each its
+  concept and its structure term over \<S>; imports: those in its block*)
+type parts =
+ {name: string, own: own list, above: string option,
+  sources: Concept_Type_Notation_Table.source list,
+  views: (string * term * Concept_Type.parent) list,
+  others: (string * term) list,
+  imports: import list};
 
 (*What a concept gets from its sources, at its type arguments, before its own entries displace
   any (6.3.2, 6.3.3).  The sources that say \<S>, its major parent and the edges of its header,
@@ -1018,11 +1048,11 @@ fun other_structure_facts thy name =
   left to right; of each other assumption of the header, in its order; given imported, the table
   without imports, of each import in its block, by build position (an import may be of an
   instance of the concept itself or of a concept below it, whose tables would need this one).*)
-fun compute_inherited (table, imported) thy name : entry list =
+fun inherited_of (table, imported) thy ({name, above, sources, views, others, imports, ...}: parts)
+    : entry list =
   let
-    val {parent, views, ...} = Concept_Type.the_info thy name;
+    val {parent, ...} = Concept_Type.the_info thy name;
     val S = structure_of thy name;
-    val {above, sources, ...} = Concept_Type_Notation_Table.part_of thy name;
     val blocked = (case above of SOME O => map #key (table thy O) | NONE => []);
     val parents =
       sources |> maps (fn {concept = d, views = vs, inst, level} =>
@@ -1030,41 +1060,59 @@ fun compute_inherited (table, imported) thy name : entry list =
           (if SOME d = Option.map #2 parent then Major else Edge) (table thy d)
         |> not level ? filter_out (member (op =) blocked o #key));
     fun add more entries = entries @ filter (lacking entries) (filter (is_symbol_key o #key) more);
-    fun add_view ({name = view, qualifier = SOME _, parent = p as (_, view_concept), ...}:
-          Concept_Type.view) =
-          add (compose thy p (Concept_Type.apply_views thy [view] S) (View view) (table thy view_concept))
-      | add_view _ = I;
+    fun add_view (view, u, p as (_, view_concept)) =
+      add (compose thy p u (View view) (table thy view_concept));
     fun add_assumption (d, u) = add (compose thy (parent_at thy d u) u Assumption (table thy d));
     fun add_import base ({concept = d, term = u, ...}: import) =
       add (compose thy (parent_at thy d u) u Import (base thy d));
   in
     parents
     |> fold add_view views
-    |> fold add_assumption (other_structure_facts thy name)
+    |> fold add_assumption others
     |> (case imported of
         NONE => I
-      | SOME base => fold (add_import base) (imports thy name))
+      | SOME base => fold (add_import base) imports)
   end;
 
-(*The table of a concept, in the order of 6.8 P2.  Its own entries come first, by build position
-  from the largest, the same position by theory, and displace what it gets on the same key; an
-  entry that comes twice is kept once.  Empty for a concept that has no place in the data yet:
-  one being declared, before its declaration here (declared).*)
+(*the views of a concept with a qualifier, as parts have them*)
+fun qualified_views thy name =
+  let val S = structure_of thy name in
+    #views (Concept_Type.the_info thy name) |> map_filter
+      (fn {name = view, qualifier = SOME _, parent, ...} =>
+          SOME (view, Concept_Type.apply_views thy [view] S, parent)
+        | _ => NONE)
+  end;
+
+(*the parts of a concept that is declared, from the data of the theory*)
+fun stored_parts thy name : parts =
+  let val {above, sources, ...} = Concept_Type_Notation_Table.part_of thy name in
+    {name = name, own = own_entries thy name, above = above, sources = sources,
+     views = qualified_views thy name, others = other_structure_facts thy name,
+     imports = imports thy name}
+  end;
+
+(*The table of a concept from its parts, in the order of 6.8 P2.  Its own entries come first, by
+  build position from the largest, the same position by theory, and displace what it gets on the
+  same key; an entry that comes twice is kept once.*)
+fun build_table tables thy (parts: parts) : entry list =
+  let
+    val own =
+      #own parts
+      |> sort (fn ({id = a, ...}: own, {id = b, ...}: own) =>
+          prod_ord (rev_order o int_ord) string_ord ((#build a, #theory a), (#build b, #theory b)))
+      |> map (fn {id, key, term} =>
+        {key = key, term = term, pattern = fastype_of term, category = Own, concept = #name parts,
+         id = SOME id});
+  in
+    own @ filter (lacking own) (inherited_of tables thy parts)
+    |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
+  end;
+
+(*the table of a concept that is declared; empty for a concept that has no place in the data
+  yet: one being declared, before its declaration here (declared)*)
 fun compute_table tables thy name : entry list =
   if not (Symtab.defined (Own_Entries.get thy) name) then []
-  else
-    let
-      val own =
-        own_entries thy name
-        |> sort (fn ({id = a, ...}: own, {id = b, ...}: own) =>
-            prod_ord (rev_order o int_ord) string_ord ((#build a, #theory a), (#build b, #theory b)))
-        |> map (fn {id, key, term} =>
-          {key = key, term = term, pattern = fastype_of term, category = Own, concept = name,
-           id = SOME id});
-    in
-      own @ filter (lacking own) (compute_inherited tables thy name)
-      |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
-    end;
+  else build_table tables thy (stored_parts thy name);
 
 (*the table a concept would have if no block had imports: what an import brings (6.3.2 class 5)*)
 val table_without_imports =
@@ -1073,8 +1121,52 @@ val table_without_imports =
 val table =
   theory_cache "Concept_Notation.table" table_data same_table_data
     (fn table => compute_table (table, SOME table_without_imports));
-val inherited = compute_inherited (table, SOME table_without_imports);
+fun inherited thy name = inherited_of (table, SOME table_without_imports) thy (stored_parts thy name);
 
+
+(* the header being read *)
+
+(*A row of the printing table (P1.1, P1.2): the pattern of an operation, its key, and the
+  structure of the pattern if it has one.  slots: the pattern's variables for the arguments, in
+  order.  concepts: those of whose tables the row is an entry, each with the entry's place there,
+  the most general first (P1.1); none for an original constant and for an entry of an instance.*)
+type row =
+ {pattern: term, key: string, slots: term list, structure_var: term option,
+  concepts: (string * int) list};
+
+(*What a header is reading, for its texts (CONCEPT_DESIGN_D_NOTATION.md 12.2, 12.3): the right side
+  of a where; an assumption; an assumption of class 4 checked alone (6.3.2), written as a concept
+  fact C K: C K as written with the position of its head, and the concept facts (C, K as written)
+  of the candidates of class 4 written after it whose head is a concept predicate.*)
+datatype header_statement =
+  Where_Right_Side |
+  Header_Assumption |
+  Alone_Check of {fact: term, pos: Position.T, later: (string * term) list};
+
+(*The header of the concept being read, which is not stored yet (CONCEPT_DESIGN_D_NOTATION.md 6):
+  the concept, the part of its table that the statement being read sees, the printing table's
+  rows with that table, and what the statement is.  Set only by put_header.*)
+type reading_header =
+ {concept: string, table: entry list, rows: row list Symtab.table lazy,
+  statement: header_statement};
+
+structure Reading_Header = Proof_Data
+(
+  type T = reading_header option;
+  fun init _ = NONE;
+);
+
+(*the table of the concept c, the concept X having the table tbl*)
+fun table_with thy (X, tbl) c = if c = X then tbl else table thy c;
+
+(*the table of the concept c here: in a header being read, that of its concept is the part of
+  the table it sees*)
+fun table_in ctxt c =
+  (case Reading_Header.get ctxt of
+    SOME {concept, table = tbl, ...} => table_with (Proof_Context.theory_of ctxt) (concept, tbl) c
+  | NONE => table (Proof_Context.theory_of ctxt) c);
+
+fun provides ctxt c key = exists (fn {key = k, ...}: entry => k = key) (table_in ctxt c);
 
 
 (* the tables of instances (6.3.5) *)
@@ -1191,8 +1283,9 @@ fun term_instance thy (obj, pat) =
   apart from every type variable of K, unified with the type of K, \<S> the term K at the unified
   type (the type of K has schematic variables where K has copies, R6.2); with each the
   instantiation of the types of K, under which K occurs in the entry*)
-fun entries_on thy c key K =
+fun entries_on ctxt c key K =
   let
+    val thy = Proof_Context.theory_of ctxt;
     val k = Term.maxidx_of_term K + 1;
     val params = Term.map_atyps (fn TFree (a, S) => TVar ((a, k), S) | U => U);
     val scheme = params (#scheme (Concept_Type.the_info thy c));
@@ -1201,7 +1294,7 @@ fun entries_on thy c key K =
     val S = Term.map_types (params #> inst) (structure_of thy c);
     val K' = Term.map_types inst K;
   in
-    table thy c |> filter (fn e => #key e = key) |> map (fn e =>
+    table_in ctxt c |> filter (fn e => #key e = key) |> map (fn e =>
       let
         (*the entry's own schematic type variables stay apart from the concept's*)
         val term = Term.map_types (Logic.incr_tvar (maxidx + 1) #> params #> inst) (#term e);
@@ -1264,13 +1357,14 @@ fun rebinds thy symbol t u =
   one of the owner's as that concept gets it (after a merge, 6.3.9); else those of all of cs.
   With the concept of each and its entry.  By type (6.3.9, R2), cs are the concepts on the type
   of K, its owner first.*)
-fun concept_entries thy key cs K =
+fun concept_entries ctxt key cs K =
   let
+    val thy = Proof_Context.theory_of ctxt;
     val owner_has =
       (case cs of
         c :: _ =>
           let val O = owner_of thy c in
-            if member (op =) cs O then map (fn (t, e, inst) => (t, O, e, inst)) (entries_on thy O key K)
+            if member (op =) cs O then map (fn (t, e, inst) => (t, O, e, inst)) (entries_on ctxt O key K)
             else []
           end
       | [] => []);
@@ -1278,17 +1372,17 @@ fun concept_entries thy key cs K =
       let
         val (_, Ts) = the (Concept_Type.owner_of_type thy (#scheme (Concept_Type.the_info thy c)));
         val owners =
-          table thy O |> filter (fn e => #key e = key)
+          table_in ctxt O |> filter (fn e => #key e = key)
           |> compose thy (Ts, O) (structure_of thy c) Major |> map #term;
       in
-        entries_on thy c key K |> filter (fn (_, e, _) =>
+        entries_on ctxt c key K |> filter (fn (_, e, _) =>
           #category e = Own andalso #concept e = c andalso
           exists (fn t => rebinds thy (is_symbol_key key) t (#term e)) owners)
         |> map (fn (t, e, inst) => (t, c, e, inst))
       end;
   in
     (case owner_has of
-      [] => cs |> maps (fn c => map (fn (t, e, inst) => (t, c, e, inst)) (entries_on thy c key K))
+      [] => cs |> maps (fn c => map (fn (t, e, inst) => (t, c, e, inst)) (entries_on ctxt c key K))
     | (_, O, _, _) :: _ => owner_has @ maps (clashing O) (remove (op =) O cs))
   end;
 
@@ -1298,7 +1392,7 @@ fun concept_entries thy key cs K =
   gives each, and the instantiation of the types of K in it (the identity for an instance's
   entry, which holds only the parameters matched in K).*)
 fun structure_entries ctxt key cs K =
-  map (fn (t, c, _, inst) => (t, c, inst)) (concept_entries (Proof_Context.theory_of ctxt) key cs K) @
+  map (fn (t, c, _, inst) => (t, c, inst)) (concept_entries ctxt key cs K) @
   map (fn (t, i) => (t, i, I)) (instance_entries ctxt key K);
 
 (*the same, read by the type of K (6.3.9, R2)*)
@@ -1392,14 +1486,19 @@ fun read_structure ctxt bound_types T K : structure_term =
     | _ => {term = whole, copies = [(whole, K)]})
   end;
 
-(*the structure of the block that the context lies in; in an instance context the instance
-  term, then the structure of the host (6.3.7 item 5), whose concept is that of "(in C)"*)
+(*the structure of the block that the context lies in, or of the header being read; in an
+  instance context the instance term, then the structure of the host (6.3.7 item 5), whose
+  concept is that of "(in C)"*)
 fun block_sources ctxt : source list =
-  let val thy = Proof_Context.theory_of ctxt in
-    (case Concept_Package.place_of ctxt of
-      Concept_Package.In_Concept name =>
-        [{structure_term = typed_structure (structure_of thy name), concepts = [name], origin = Block}]
-    | Concept_Package.In_Instance x =>
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun of_concept name =
+      [{structure_term = typed_structure (structure_of thy name), concepts = [name], origin = Block}];
+  in
+    (case (Reading_Header.get ctxt, Concept_Package.place_of ctxt) of
+      (SOME {concept, ...}, _) => of_concept concept
+    | (NONE, Concept_Package.In_Concept name) => of_concept name
+    | (NONE, Concept_Package.In_Instance x) =>
         let
           val (term, concept) = Concept_Instance.instance_term_and_concept thy x;
           val fixes = Term.add_frees term [];
@@ -1409,7 +1508,7 @@ fun block_sources ctxt : source list =
                 [{structure_term = typed_structure (Free ("\<S>", T)), concepts = [C], origin = Block}]
             | _ => []);
         in {structure_term = typed_structure term, concepts = [concept], origin = Block} :: host end
-    | Concept_Package.Outside => [])
+    | (NONE, Concept_Package.Outside) => [])
   end;
 
 (*a mark C K of the slot: checked*)
@@ -1464,6 +1563,14 @@ fun merge_sources thy (sources: source list) =
 (*a term on one line, for the rows of an aligned table*)
 fun line_of_term ctxt = Pretty.unformatted_string_of o Syntax.pretty_term ctxt;
 
+(*the concept fact C K, to be printed: while the header of C is read, C has no predicate yet and
+  prints by its name, as in its block*)
+fun printed_concept_fact ctxt C K =
+  let
+    val T = fastype_of K --> HOLogic.boolT;
+    val in_header = (case Reading_Header.get ctxt of SOME {concept, ...} => concept = C | NONE => false);
+  in (if in_header then Free (Long_Name.base_name C, T) else Const (C, T)) $ K end;
+
 (*A candidate of an occurrence.  term: what the occurrence is read as if it is chosen, typed;
   its type variables other than those of the structure are schematic.  pattern: its type.
   source: its rank, the place of its source in the list; none for what the type has of its own
@@ -1507,8 +1614,8 @@ fun source_candidates ctxt (sources: source list) key : candidate list =
           (case find_first (fn {meaning, ...} =>
               (case head_of meaning of Const (c, _) => c = name | _ => false)) os of
             SOME {meaning, pos, ...} => "from " ^ quote (line_of_term ctxt meaning) ^ Position.here pos
-          | NONE => "from " ^ quote (line_of_term ctxt (Const (name, fastype_of K --> HOLogic.boolT) $ K)))
-      | Block => "from " ^ quote (line_of_term ctxt (Const (name, fastype_of K --> HOLogic.boolT) $ K)));
+          | NONE => "from " ^ quote (line_of_term ctxt (printed_concept_fact ctxt name K)))
+      | Block => "from " ^ quote (line_of_term ctxt (printed_concept_fact ctxt name K)));
     (*R1 and the tables of instances (structure_entries); a source with copies gives closures
       over them (R6.2)*)
     fun of_source (i, {structure_term = S as {term = K, ...}, concepts, origin}: source) =
@@ -1806,9 +1913,11 @@ fun examine_together thy (phs: (string * candidate list * typ) list) : int optio
 
 (* positions *)
 
-(*the positions that a position constraint stands for, in the order of the text*)
+(*the positions that a position constraint stands for, in the order of the text: a parameter in
+  a check, a position type in a parsed term (as is_position)*)
 fun positions_of ctxt (Type ("fun", [U, _])) =
-      Syntax_Phases.check_positions ctxt U
+      (if Term_Position.detect_positionT U then Term_Position.decode_positionT U
+       else Syntax_Phases.check_positions ctxt U)
       |> filter (Position.is_reported o #pos)
       |> sort (int_ord o apply2 (the_default 0 o Position.offset_of o #pos))
   | positions_of _ _ = [];
@@ -1821,11 +1930,13 @@ fun here (ps: Term_Position.T list) =
 
 (*a pre-term as the user wrote it, for messages: without types other than the written ones,
   and without the constraints that say nothing but positions, as those of a variable and of a
-  binder; a placeholder keeps its type, by which it prints as written*)
+  binder, in a check or in a parsed term (as is_position); a placeholder keeps its type, by which
+  it prints as written*)
 fun as_written ((c as Const ("_type_constraint_", Type ("fun", [T, _]))) $ u) =
       let
         fun positions_only (Type ("fun", [U, V])) = positions_only U andalso positions_only V
-          | positions_only U = U = dummyT orelse Type_Infer.is_paramT U;
+          | positions_only U =
+              U = dummyT orelse Type_Infer.is_paramT U orelse Term_Position.detect_positionT U;
       in if positions_only T then as_written u else c $ as_written u end
   | as_written (t $ u) = as_written t $ as_written u
   | as_written (Abs (x, _, b)) = Abs (x, dummyT, as_written b)
@@ -1847,10 +1958,27 @@ fun subject ctxt ps key (form: term form) =
 (*the first line where an occurrence cannot be resolved*)
 fun unresolved ctxt ps key form reason = subject ctxt ps key form ^ " cannot be resolved: " ^ reason;
 
+(*the advice for a name meant as a variable (12.2, 12.3), after the words lead: to fix it; in an
+  assumption of a header, which closes over it, to bind it; none in the right side of a where of
+  a header, where a name is never a variable (6.4)*)
+fun variable_advice ctxt lead key =
+  (case Option.map #statement (Reading_Header.get ctxt) of
+    NONE => SOME "please fix it first"
+  | SOME Where_Right_Side => NONE
+  | SOME _ => SOME ("please bind it with " ^ quote ("\<And>" ^ key ^ ".") ^ " or use another name"))
+  |> Option.map (fn advice => lead ^ " " ^ quote key ^ " is meant as a variable, " ^ advice);
+
 (*a name may be meant as a variable; a symbol never is*)
-fun or_variable key =
-  if is_symbol_key key then ""
-  else "; or if " ^ quote key ^ " is meant as a variable, please fix it first";
+fun or_variable ctxt key =
+  if is_symbol_key key then "" else the_default "" (variable_advice ctxt "; or if" key);
+
+(*a key at ps that cannot be resolved inside the concept fact meaning at pos, which a concept
+  fact read after it provides, on the structure K: R3, and class 4 of a header (H1.2)*)
+fun resolved_later_text ctxt ps key meaning pos K =
+  subject ctxt ps key Implicit_Form ^
+    " cannot be resolved inside " ^ quote (line_of_term ctxt meaning) ^ Position.here pos ^
+    "\nPlease write its structure: " ^ quote (quoted ctxt key (Explicit_Form K)) ^
+    or_variable ctxt key;
 
 (*R2.2: no concept on the type of the written structure provides the key; both given as text*)
 fun no_concept_provides thy key T s =
@@ -2002,7 +2130,7 @@ fun final_message ctxt
           else
             (*one key of a concept with entries from two theories: they both count only after a
               merge*)
-            table thy c
+            table_in ctxt c
             |> filter (fn e => #key e = key)
             |> partition_eq (fn (e1, e2) =>
                 #concept e1 = #concept e2 andalso key_of (entry_key e1) = key_of (entry_key e2))
@@ -2101,7 +2229,7 @@ fun final_message ctxt
          candidate_lines lines_ctxt copies_for_lines (of_operands thy copy_types) fitting @
          (*a name written with a structure is never a variable (6.4)*)
          (if symbol orelse is_some structure_written then []
-          else ["If " ^ quote key ^ " is meant as a variable, please fix it first"]))
+          else the_list (variable_advice ctxt "If" key)))
     else if unordered_pair then
       cat_lines
         ((what ^ quote written ^ here ^ ": the overloaded " ^ quote (written_key thy key) ^
@@ -2320,6 +2448,21 @@ fun prop_candidate thy n m (cand as {term, source, concept, from, ...}: candidat
     | _ => cand)
   end;
 
+(*the candidates at the whole e of Trueprop e (whole) as 6.11 step 2 makes them, with n copies and
+  m arguments; elsewhere as they are*)
+fun prop_candidates thy whole n m cands =
+  if whole then map (prop_candidate thy n m) cands else cands;
+
+(*the candidates of the implicit form of a trigger with this body and m arguments, with their
+  copies: those of its key from the sources, then what the type has of its own (6.1); at the whole
+  e of Trueprop e as 6.11 step 2 makes them.  Reading and the header's class 4 (6.11 "在 concept
+  的 header 里") take them from here.*)
+fun implicit_candidates ctxt sources whole key body m =
+  let
+    val (cands, copies) =
+      candidates ctxt (type_own ctxt (is_some (carried_variable body)) key) sources key;
+  in (prop_candidates (Proof_Context.theory_of ctxt) whole (length copies) m cands, copies) end;
+
 (*what an occurrence reads as once a candidate is chosen, its type variables new parameters of
   index i*)
 fun emit wrap ({term, wrapped, ...}: candidate) i copies args =
@@ -2358,11 +2501,20 @@ fun report_variable ctxt (ps: Term_Position.T list) x =
 
 (* errors *)
 
+(*no candidate at all.  In an assumption of class 4 checked alone, where a candidate of class 4
+  written after it provides the key, that one is the structure to write (H1.2)*)
 fun no_candidate ctxt ps key =
-  error (unresolved ctxt ps key Implicit_Form
-    ("no structure here provides it\nPlease write " ^
-      quote (written_key_with (Proof_Context.theory_of ctxt) (Explicit_Form "the structure") key) ^
-      " to say which structure is meant"));
+  (case Reading_Header.get ctxt of
+    SOME {statement = Alone_Check {fact, pos, later}, ...} =>
+      find_first (fn (C, _) => provides ctxt C key) later
+      |> Option.map (fn (C, K) => (as_written fact, pos, Const (C, dummyT) $ K))
+  | _ => NONE)
+  |> (fn SOME (fact, pos, C_K) => error (resolved_later_text ctxt ps key fact pos C_K)
+       | NONE =>
+          error (unresolved ctxt ps key Implicit_Form
+            ("no structure here provides it\nPlease write " ^
+              quote (written_key_with (Proof_Context.theory_of ctxt) (Explicit_Form "the structure") key) ^
+              " to say which structure is meant")));
 
 (*k\<^sub>\<emptyset> where the template displaced no constant; only symbols, as a name's is read as CONST*)
 fun no_original ctxt ps key =
@@ -2637,14 +2789,10 @@ type pending_key =
   keys that no candidate reads, of the marks read so far (R3 is decided by the scopes as read)*)
 type inside = {meaning: term, pos: Position.T, pending: pending_key list Unsynchronized.ref};
 
-fun provides thy c key = exists (fn {key = k, ...}: entry => k = key) (table thy c);
-
 (*R3: a key in the structure term of a mark that only a mark read after it provides, whose scope
   holds it*)
 fun resolved_later_error ctxt ({key, positions = ps, meaning, pos, ...}: pending_key) K =
-  error (subject ctxt ps key Implicit_Form ^
-    " cannot be resolved inside " ^ quote (line_of_term ctxt meaning) ^ Position.here pos ^
-    "\nPlease write its structure: " ^ quote (quoted ctxt key (Explicit_Form K)) ^ or_variable key);
+  error (resolved_later_text ctxt ps key meaning pos K);
 
 (*the command whose text is being read: its keyword*)
 fun command_name () =
@@ -2703,10 +2851,6 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
   let
     val thy = Proof_Context.theory_of ctxt;
 
-    (*TEMPORARY, until written structures are read: a trigger that stayed in the term would
-      pass type inference, so this is an error*)
-    fun not_yet ps what = error ("Concept_Notation: not implemented yet: " ^ what ^ here ps);
-
     fun fresh () = let val i = ! next in next := i + 1; i end;
     (*an index for the type variables of a term made inference parameters: above all of them*)
     fun fresh_for t = let val i = ! next in next := i + span t; i end;
@@ -2756,24 +2900,23 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         val sources = sources_at thy env at;
         val wrap = (case constraint of SOME c => (fn t => c $ t) | NONE => I);
         val ps = (case constraint of SOME (Const (_, T)) => positions_of ctxt T | _ => []);
-        fun for_prop n cands = if whole then map (prop_candidate thy n (length args)) cands else cands;
         (*the implicit form and the \<emptyset> index: one candidate, or all the same, is read on the
           spot; several make a placeholder*)
-        fun resolve form (cands0, copies) none =
-          (case for_prop (length copies) cands0 of
+        fun resolve form (cands, copies) none =
+          (case cands of
             [] => none ()
-          | cands as cand :: _ =>
+          | cand :: _ =>
               if forall (fn cand' => #term cand' aconv #term cand) cands then
                 (report_reading ctxt ps key cand; emit wrap cand (fresh_for (#term cand)) copies args)
               else new_placeholder at wrap ps key form [] copies args cands);
       in
         (case form_of_body body of
           Implicit_Form =>
-            resolve Implicit_Form
-              (candidates ctxt (type_own ctxt (is_some (carried_variable body)) key) sources key)
+            resolve Implicit_Form (implicit_candidates ctxt sources whole key body (length args))
               (without_candidate at wrap ps key body args)
         | Emptyset_Index =>
-            resolve Emptyset_Index (symbol_own ctxt key, [])
+            resolve Emptyset_Index
+              (prop_candidates thy whole 0 (length args) (symbol_own ctxt key), [])
               (fn () => no_original ctxt ps key)
         | Explicit_Form r => explicit at sources wrap ps key (walk payload r) args)
       end
@@ -2840,14 +2983,9 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         fun by_type unprovided =
           let val S = read_structure ctxt (map #typ (#binders at)) unknown r in
             (case fastype_of (#term S) of
-              T as Type _ =>
-                on_structure (recorded S) unprovided r S (entries_by_type ctxt key (#term S)) (fn () =>
-                  cannot_resolve (message_ctxt ()) ps key r
-                    (no_concept_provides thy key (Syntax.string_of_typ ctxt T)
-                      (Syntax.string_of_term (message_ctxt ()) (as_written_here r))))
-            | _ =>
-                (*R2.3, the type of r not known: every owner that has a meaning for the key, r
-                  one copy*)
+              TVar _ =>
+                (*R2.3, the type of r not known, an inference parameter: every owner that has a
+                  meaning for the key, r one copy*)
                 let
                   fun whole T = let val v = Free ("structure_1__", T) in {term = v, copies = [(v, r)]} end;
                   val owners = distinct (op =) (map (owner_of thy) (concepts_with_key thy key));
@@ -2858,8 +2996,30 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 in
                   (case with_copy (recorded (whole unknown)) unprovided (whole unknown) cands of
                     SOME t => t
-                  | NONE => not_yet ps "a key that no concept provides")
-                end)
+                  | NONE =>
+                      let
+                        val ctxt' = message_ctxt ();
+                        val written = as_written_here r;
+                        val reason =
+                          (case Reading_Header.get ctxt of
+                            SOME {concept, ...} =>
+                              if provides ctxt concept key then
+                                let val s = quote (Syntax.string_of_term ctxt' written) in
+                                  SOME ("the type of " ^ s ^ " is not determined\nPlease annotate " ^
+                                    s ^ " with its type")
+                                end
+                              else NONE
+                          | NONE => NONE);
+                      in cannot_resolve ctxt' ps key written
+                        (the_default ("no concept provides " ^ quote (written_key thy key)) reason)
+                      end)
+                end
+            | T =>
+                (*a known type, also a type variable that is no concept type (5.4)*)
+                on_structure (recorded S) unprovided r S (entries_by_type ctxt key (#term S)) (fn () =>
+                  cannot_resolve (message_ctxt ()) ps key r
+                    (no_concept_provides thy key (Syntax.string_of_typ ctxt T)
+                      (Syntax.string_of_term (message_ctxt ()) (as_written_here r)))))
           end;
         (*2: the sources whose structure is r*)
         val same_sources =
@@ -2950,32 +3110,21 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
       let
         fun walk_args m j args = map_index (fn (i, a) => walk (comb_place at m (j + i)) a) args;
       in
-        (case strip_comb t of
-          (c as Const ("_type_constraint_", _), u :: args) =>
+        (case (dest_trigger_comb t, strip_comb t) of
+          (SOME (constraint, (key, body), args), _) =>
             let
               val m = length args + 1;
-              val at_u = comb_place at m 1;
-              val args' = walk_args m 2 args;
-            in
-              (case dest_trigger u of
-                SOME (key, body) => occurrence at (payload_place at_u) whole (SOME c) key body args'
-              | NONE => Term.list_comb (c, walk at_u u :: args'))
-            end
-        | (head as Const (c, _), (u as Abs (key, _, body)) :: args) =>
-            let
-              val m = length args + 1;
-              val args' = walk_args m 2 args;
-            in
-              if c = trigger_head
-              then occurrence at (payload_place (funpow (m - 1) fun_place at)) whole NONE key body args'
-              else Term.list_comb (head, walk (comb_place at m 1) u :: args')
-            end
-        | (tp as Const (\<^const_name>\<open>Trueprop\<close>, _), [e]) => tp $ walk_at true (arg_place at) e
-        | (u as Abs (x, T, b), args) =>
+              (*the trigger: under its constraint, the first argument; else the head*)
+              val trigger_at =
+                if is_some constraint then comb_place at m 1 else funpow (m - 1) fun_place at;
+            in occurrence at (payload_place trigger_at) whole constraint key body (walk_args m 2 args) end
+        | (NONE, (tp as Const (\<^const_name>\<open>Trueprop\<close>, _), [e])) =>
+            tp $ walk_at true (arg_place at) e
+        | (NONE, (u as Abs (x, T, b), args)) =>
             let val m = length args in
               Term.list_comb (Abs (x, T, walk (body_place (funpow m fun_place at) u) b), walk_args m 1 args)
             end
-        | (head, args) => Term.list_comb (head, walk_args (length args) 1 args))
+        | (NONE, (head, args)) => Term.list_comb (head, walk_args (length args) 1 args))
       end
     and walk at t = walk_at false at t;
   in walk end;
@@ -3072,7 +3221,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           | _ => NONE);
         val (scope, K'', bound_types) = scope_of kind at K';
         val _ =
-          (case find_first (fn {key, path, ...} => holds scope path andalso provides thy c key) earlier of
+          (case find_first (fn {key, path, ...} => holds scope path andalso provides ctxt c key) earlier of
             SOME u => resolved_later_error (Placeholders.put (! table) ctxt) u (named_bounds at K)
           | NONE => ());
         (*brackets, annotations and marks whose scope a binder limits are never refused*)
@@ -3139,14 +3288,12 @@ structure Statement_Sources = Proof_Data (type T = source list option fun init _
 structure Separate_Statements = Proof_Data (type T = bool fun init _ = false);
 val separate_statements = Separate_Statements.put true;
 
-(*The composite names in pre-terms expanded into their chains of views, the first action of
-  stage -200 (7.3): structure terms are compared as written.  The types are left to inference;
-  the name's position constraints stay, around the chain or the application.*)
-fun expand_composite_names ctxt ts =
+(*The abbreviated constants c in pre-terms of which expands c holds, replaced by what they
+  abbreviate, as declared: so expanded again.  The types are left to inference; the name's
+  position constraints stay, around the result or the application.*)
+fun expand_abbreviations expands ctxt ts =
   let
-    val thy = Proof_Context.theory_of ctxt;
-    fun composite (c, _) = Concept_Type.is_composite_name thy c;
-    fun chain c =
+    fun rhs c =
       Term.map_types (K dummyT) (#2 (Consts.the_abbreviation (Proof_Context.consts_of ctxt) c));
     (*u with the position constraints of the head h around it*)
     fun rewrap (c $ h) u = if is_position c then c $ rewrap h u else u
@@ -3159,14 +3306,104 @@ fun expand_composite_names ctxt ts =
         (h, args) =>
           let val args' = map expand args in
             (case strip_position h of
-              Const (c, T) =>
-                if composite (c, T) then place (rewrap h) (chain c) args'
+              Const (c, _) =>
+                if expands c then expand (place (rewrap h) (rhs c) args')
                 else Term.list_comb (h, args')
             | Abs (x, T, b) => Term.list_comb (rewrap h (Abs (x, T, expand b)), args')
             | u as _ $ _ => Term.list_comb (rewrap h (expand u), args')
             | _ => Term.list_comb (h, args'))
           end);
-  in if exists (Term.exists_Const composite) ts then map expand ts else ts end;
+  in if exists (Term.exists_Const (expands o #1)) ts then map expand ts else ts end;
+
+(*The composite names expanded into their chains of views, the first action of stage -200
+  (7.3): structure terms are compared as written.  A chain has views only.*)
+fun expand_composite_names ctxt =
+  expand_abbreviations (Concept_Type.is_composite_name (Proof_Context.theory_of ctxt)) ctxt;
+
+(*The statement e that a parsed and closed proposition Trueprop e of a header is as a whole
+  (CONCEPT_DESIGN_D_NOTATION.md 6 "整条"), as written: under no outer \<And> but one over a
+  variable that occurs only as the one that a trigger carries (2.4), which becomes that free
+  variable; without the constraints and the marks around it.  NONE where it is no whole
+  statement*)
+fun whole_statement ctxt t =
+  let
+    (*Bound i occurs other than as the variable that a trigger carries*)
+    fun outside i (Const (c, _) $ Abs (_, _, body)) =
+          not (c = trigger_head andalso is_some (carried_variable body)) andalso outside (i + 1) body
+      | outside i (u $ v) = outside i u orelse outside i v
+      | outside i (Abs (_, _, b)) = outside (i + 1) b
+      | outside i (Bound j) = i = j
+      | outside _ _ = false;
+    fun unconstrained (Const ("_type_constraint_", _) $ u) = unconstrained u
+      | unconstrained u = u;
+    (*a mark means its first argument, as at the exit of a check*)
+    fun unmark e =
+      (case exact_mark ctxt (unconstrained e) of
+        SOME {args = a :: _, ...} => unmark a
+      | _ => unconstrained e);
+    fun whole u =
+      (case unconstrained u of
+        Const (\<^const_name>\<open>Pure.all\<close>, _) $ Abs (x, T, b) =>
+          if outside 0 b then NONE else whole (Term.subst_bound (Free (x, T), b))
+      | Const (\<^const_name>\<open>Trueprop\<close>, _) $ e => SOME (unmark e)
+      | _ => NONE);
+  in whole t end;
+
+(*the concept fact C K that a whole statement of a header says, for its class: every
+  abbreviation and composite name written in it expanded, as the check expands them, and every
+  constraint stripped*)
+fun header_fact ctxt e =
+  let val abbreviated = can (Consts.the_abbreviation (Proof_Context.consts_of ctxt)) in
+    concept_fact (Proof_Context.theory_of ctxt)
+      (Type.strip_constraints (singleton (expand_abbreviations abbreviated ctxt) e))
+  end;
+
+(*a trigger in the implicit form at the head of a whole statement, matched as reading matches
+  it: its key and body, and its arguments*)
+fun implicit_trigger e =
+  (case dest_trigger_comb e of
+    SOME (_, (key, body), args) =>
+      (case form_of_body body of
+        Implicit_Form => SOME (key, body, args)
+      | _ => NONE)
+  | NONE => NONE);
+
+(*The class of a proposition of the header of X (PLAN.md 4), by its whole statement e as
+  written: a candidate of class 2, whose concept fact is on the structure under views of major
+  parents; a candidate of class 4, whose concept fact is on another structure, with its concept
+  fact where e is written as one; a trigger at the head of e; neither*)
+datatype header_class =
+  Class2_Candidate |
+  Class4_Candidate of term * (string * term) option |
+  Trigger_Head of term |
+  Neither;
+
+fun header_class ctxt X t =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case whole_statement ctxt t of
+      NONE => Neither
+    | SOME e =>
+        (case header_fact ctxt e of
+          SOME (_, K) =>
+            if same_structure thy (K, structure_of thy X) then Class2_Candidate
+            else Class4_Candidate (e, concept_fact thy e)
+        | NONE => if is_some (implicit_trigger e) then Trigger_Head e else Neither))
+  end;
+
+(*Class 2 (6.3.2): a candidate checked alone, in a context without X's table, the views inserted
+  by the check: the checked proposition and its parent edge, by the test of the declaration
+  (Concept_Package.dest_edge)*)
+fun class2_edge ctxt X t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val checked = Syntax.check_prop ctxt t;
+  in Option.map (pair checked) (Concept_Package.dest_edge thy (structure_of thy X) checked) end;
+
+(*a proposition of the header of X of class 2: checked, with its parent edge*)
+fun class2 ctxt X t =
+  (case header_class ctxt X t of
+    Class2_Candidate => class2_edge ctxt X t
+  | _ => NONE);
 
 (*t0 before the reading, t1 after it: an outermost \<And> whose variable occurred before the
   reading and does not after it is removed, Pure's test at the exit of the check (strip_term)
@@ -3385,16 +3622,8 @@ fun reading_at thy key (cands: candidate list) tau =
 (* the printing table (P1.1, P1.2) *)
 
 (*the place of an entry in its table, its index there, which is in the order of 6.8 P2
-  (compute_table); after every entry*)
+  (build_table); after every entry*)
 val no_place = 1000000;
-
-(*A row: the pattern of an operation, its key, and the structure of the pattern if it has
-  one.  slots: the pattern's variables for the arguments, in order.  concepts: those of whose
-  tables the row is an entry, each with the entry's place there, the most general first (P1.1);
-  none for an original constant and for an entry of an instance.*)
-type row =
- {pattern: term, key: string, slots: term list, structure_var: term option,
-  concepts: (string * int) list};
 
 fun number_of_slots thy key =
   if is_symbol_key key then
@@ -3429,12 +3658,13 @@ fun row_of thy concept key term (opt_structure: term option) =
     else NONE
   end;
 
-(*the rows by head constant: from the table of every concept, and the originals of symbols*)
-fun compute_printing_table (_: theory -> string -> row list Symtab.table) thy (_: string) =
+(*the rows by head constant: from the table of each of the concepts, as table_of gives it, and
+  the originals of symbols*)
+fun compute_printing_table (concepts, table_of: string -> entry list) thy =
   let
     val of_concepts =
-      Symtab.keys (Own_Entries.get thy) |> maps (fn name =>
-        table thy name |> map_index I |> map_filter (fn (i, {key, term, ...}) =>
+      concepts |> maps (fn name =>
+        table_of name |> map_index I |> map_filter (fn (i, {key, term, ...}) =>
           row_of thy (SOME (name, i)) key term (SOME (structure_of thy name))));
     val of_originals =
       Symtab.dest (registry thy) |> maps (fn (key, {originals, ...}) =>
@@ -3484,8 +3714,21 @@ val printing_tables =
   theory_cache "Concept_Notation.printing_table"
     (fn thy => (table_data thy, Templates.get thy, Instance_Entries.get thy))
     (fn ((a1, b1, c1), (a2, b2, c2)) => same_table_data (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2))
-    compute_printing_table;
+    (fn _ => fn thy => fn _: string =>
+      compute_printing_table (Symtab.keys (Own_Entries.get thy), table thy) thy);
 fun printing_table thy = printing_tables thy "";
+
+(*the only setter of the header record: the rows are derived from the table, so they cannot
+  disagree with it.  The concept is among the concepts of the rows as it will be once declared*)
+fun put_header concept statement tbl ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val concepts = Symtab.keys (Symtab.default (concept, []) (Own_Entries.get thy));
+    val rows = Lazy.lazy (fn () => compute_printing_table (concepts, table_with thy (concept, tbl)) thy);
+  in
+    Reading_Header.put
+      (SOME {concept = concept, table = tbl, rows = rows, statement = statement}) ctxt
+  end;
 
 
 (* deciding the written form of one operation *)
@@ -3642,7 +3885,7 @@ fun forms_of ctxt sources bound_names (row: row) u =
                             reads_back (map (fn (t, c, _) => typed (t, SOME c)) (structure_entries ctxt key [C] K))
                             |> Option.map (fn g =>
                               (([1, 1, size_of_term K * 2 + 1, symbol_rank], (name_of K, place_of g)),
-                               (trigger_of key op_type (Explicit_Form (Const (C, T --> HOLogic.boolT) $ K)), args)))
+                               (trigger_of key op_type (Explicit_Form (printed_concept_fact ctxt C K)), args)))
                         end;
                     in the_list (get_first (with_C o #1) concepts) end;
                 in maps (fn K => plain K @ with_concept K) (below s) end
@@ -3727,8 +3970,10 @@ fun printing_sources ctxt t =
   replaced by its trigger.  Bound variables are opened while walking, so that patterns match.*)
 fun fold_notation ctxt t =
   let
-    val thy = Proof_Context.theory_of ctxt;
-    val rows = printing_table thy;
+    val rows =
+      (case Reading_Header.get ctxt of
+        SOME {rows, ...} => Lazy.force rows
+      | NONE => printing_table (Proof_Context.theory_of ctxt));
   in
     (*no head constant of any row in t: nothing to fold (P1.1)*)
     if not (Term.exists_Const (fn (c, _) => Symtab.defined rows c) t) then t
@@ -3909,8 +4154,43 @@ fun notation_tr' ctxt (Abs (key, _, body) :: args) =
 
 (** what the commands hand over **)
 
-(*a concept is declared: its components and the qualifiers of its views are names of its own*)
-fun declared name thy =
+(*the symbols of the fields of each concept, in the order of its header: each field's name with
+  the key of its template.  Its header registers them before its type exists; its declaration
+  binds them (declared)*)
+structure Pending_Symbols = Theory_Data
+(
+  type T = (string * string) list Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.merge (K true);
+);
+
+(*the concept's own fields and qualifiers, before its type exists
+  (concept_D_header_steps_interface_2026-12-13.md (i)): their names are keys, so that its header
+  is parsed with them; the mixfix of a field registers its template, and its symbol waits for
+  the declaration.  No check (6.16): what a header brings is not checked where it is declared
+  (CONCEPT_DESIGN_D_NOTATION.md 3.7)*)
+fun header_symbols {concept, fields, qualifiers} thy =
+  let
+    fun register (b, T, mx) thy =
+      let
+        val x = Binding.name_of b;
+        val (registered as {key, ...}, thy') =
+          register_template (Proof_Context.init_global thy)
+            {name = x, typ = T, mixfix = mx, owner = Of_Concept concept} thy;
+        val ignored =
+          ignored_registration registered |> Option.map (rpair ("of the component " ^ quote x));
+      in (((x, key), ignored), thy') end;
+    val (symbols, thy') =
+      thy
+      |> fold (add_name_key o Binding.name_of) (qualifiers @ map (fn (b, _, _) => b) fields)
+      |> fold_map register (filter_out (fn (_, _, mx) => Mixfix.is_empty mx) fields);
+    val _ = Option.app warning (declaration_warning_text (map_filter #2 symbols));
+  in Pending_Symbols.map (Symtab.update (concept, map #1 symbols)) thy' end;
+
+(*what a concept declares itself as it is declared, in the order of their build positions: its
+  components and the qualifiers of its views, then the symbols of its fields, after every name;
+  each with its term over \<S>*)
+fun own_declarations thy name =
   let
     val {S, substitution, ...} = Concept_Type.header_context thy name;
     val S' = structure_of thy name;
@@ -3918,36 +4198,221 @@ fun declared name thy =
       (case t of
         Const (c, _) $ s =>
           if s aconv S andalso Long_Name.qualifier c = name andalso Concept_Type.is_field thy c
-          then SOME (Long_Name.base_name c, Term.subst_free [(S, S')] t)
+          then SOME {key = Long_Name.base_name c, term = Term.subst_free [(S, S')] t}
           else NONE
       | _ => NONE));
     val qualifiers = #views (Concept_Type.the_info thy name) |> map_filter
       (fn {name = view, qualifier = SOME q, ...} =>
-          SOME (q, Concept_Type.apply_views thy [view] S')
+          SOME {key = q, term = Concept_Type.apply_views thy [view] S'}
         | _ => NONE);
+    val symbols =
+      these (Symtab.lookup (Pending_Symbols.get thy) name) |> map (fn (x, key) =>
+        {key = key,
+         term = the (get_first (fn {key = y, term} => if y = x then SOME term else NONE) components)});
+  in components @ qualifiers @ symbols end;
+
+(*a concept is declared: its components and the qualifiers of its views are names of its own,
+  the symbols of its fields symbols of its own*)
+fun declared name thy =
+  let
     (*no check (6.16): a concept with a component or a qualifier has a type of its own, and no
       concept below it exists yet*)
-    fun bind (x, t) = declare_own {concept = name, key = x, term = t};
+    fun bind {key, term} = declare_own {concept = name, key = key, term = term};
   in
     (*every concept has its place in the data, so that a declaration is a new value of them
       (theory_cache): the type layer writes a concept only before this*)
     thy
     |> Own_Entries.map (Symtab.default (name, []))
-    |> fold bind (components @ qualifiers)
+    |> fold bind (own_declarations thy name)
   end;
+
+
+(* the header being read (CONCEPT_DESIGN_D_NOTATION.md 6) *)
+
+(*the own entries of a concept before it is declared: those that declared will write, at the
+  build positions that it will give them; then pending, the qualifiers of its views that the
+  theory does not have yet, each with its term*)
+fun header_own thy name pending : own list =
+  own_declarations thy name @ pending
+  |> map_index (fn (i, {key, term}) =>
+    {key = key, term = normal_entry thy name term,
+     id = {theory = Context.theory_long_name thy, build = i}});
+
+(*the parent edge to the major parent before the concept is stored, from its type: the one that
+  Concept_Package.parent_edges will read from its major component*)
+fun major_edge thy name =
+  the_list (Concept_Package.edge_of_kind thy (Concept_Package.major_kind thy name));
+
+(*The table of a concept whose header is being read, from what is known of it: its own entries
+  and the pending ones (header_own), its major parent and the edges, its views with a qualifier;
+  then given the assumptions that say another structure.  Its block has no imports yet.*)
+fun header_table thy name {edges, views, pending} =
+  let
+    val {above, sources, ...} =
+      Concept_Type_Notation_Table.part_with thy name (major_edge thy name @ edges);
+    val own = header_own thy name pending;
+  in
+    fn others =>
+      build_table (table, SOME table_without_imports) thy
+        {name = name, own = own, above = above, sources = sources, views = views,
+         others = others, imports = []}
+  end;
+
+(*the context of the where clauses of a view of a header
+  (concept_D_header_steps_interface_2026-12-13.md (ii)): the concept is the structure there,
+  with the part of its table that the where clauses see; the views before this one, which the
+  theory does not have yet, by their variables (CONCEPT_DESIGN_D_NOTATION.md 6)*)
+fun where_reading {concept, assumptions, views} ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val edges = map_filter (Option.map #2 o class2 ctxt concept) (flat assumptions);
+    val earlier = views |> map (fn (q, P) =>
+      let val u = Free (q, the (Variable.default_type ctxt q))
+      in (q, u, parent_at thy P u) end);
+    val tbl =
+      header_table thy concept
+        {edges = edges, views = earlier,
+         pending = map (fn (q, u, _) => {key = q, term = u}) earlier} [];
+  in put_header concept Where_Right_Side tbl ctxt end;
+
+(*6.11 "在 concept 的 header 里": a statement with a trigger at its head is of class 4 only where
+  some candidate of the trigger reads as a concept fact here*)
+fun reads_as_fact ctxt e =
+  (case implicit_trigger e of
+    SOME (key, body, args) =>
+      implicit_candidates ctxt (sources ctxt) true key body (length args)
+      |> #1 |> exists (fn {wrapped, ...}: candidate => is_some wrapped)
+  | NONE => false);
+
+(*12.3: the whole statement e of the assumption b applies the short name of a concept, Isabelle's
+  own reading of it, that is also a name, to one structure term: refused (6).  The name is that
+  of the table tbl where it has it, else of any concept*)
+fun refuse_concept_name ctxt tbl b e =
+  (case implicit_trigger e of
+    SOME (key, body, [K]) =>
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val concept =
+          type_own ctxt (is_some (carried_variable body)) key |> get_first
+            (fn {term = Const (c, _), ...}: candidate =>
+                if is_some (Concept_Type.get_info thy c) then SOME c else NONE
+              | _ => NONE);
+        val owner =
+          (case (find_first (fn {key = k, ...}: entry => k = key) tbl, concepts_with_key thy key) of
+            (SOME {concept = d, ...}, _) => SOME d
+          | (NONE, d :: _) => SOME d
+          | (NONE, []) => NONE);
+      in
+        (case (concept, owner) of
+          (SOME c, SOME d) =>
+            error ("The assumption " ^ Concept_Package.quoted_name b ^ " applies " ^ quote key ^
+              " to " ^ quote (line_of_term ctxt (as_written K)) ^ ", but " ^ quote key ^
+              " is both a concept and a name in concept " ^ quote (Long_Name.base_name d) ^
+              ". Please write " ^
+              quote (line_of_term (Proof_Context.exclude_consts (Symset.make [key]) ctxt)
+                (as_written (Const (c, dummyT) $ K))) ^ " for the concept")
+        | _ => ())
+      end
+  | _ => ());
+
+(*the position of the head of a concept fact C K as written*)
+fun head_pos ctxt e =
+  let
+    fun positions (Const ("_type_constraint_", T) $ u) = positions_of ctxt T @ positions u
+      | positions _ = [];
+  in
+    (case e of
+      h $ _ => (case positions h of {pos, ...} :: _ => pos | [] => Position.none)
+    | _ => Position.none)
+  end;
+
+(*The context of the assumptions of a header (concept_D_header_steps_interface_2026-12-13.md
+  (iii)): the concept X is the structure there, with its table; the assumptions with those of
+  classes 2 and 4 checked.  Each proposition is classified once (header_class).  Class 4 (H1.2):
+  each candidate in writing order, checked alone with the table that the earlier ones of class 4
+  add to; one that a variable of its for is free in is none, as its for closes it; one with a
+  trigger at its head only by 6.11.  A checked one is of class 4 as the stored concept will say
+  (structure_fact), its structure term over \<S> a source.*)
+fun header_reading {concept = X} (ctxt, assumptions) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val {S, substitution, ...} = Concept_Type.header_context thy X;
+    val export = Concept_Type.substitute substitution;
+    val determined = Term.add_tfreesT (fastype_of S) [];
+    val props =
+      assumptions |> maps (maps (fn (b, ts) => map (fn t => (b, t, header_class ctxt X t)) ts));
+    val class2s = props |> map (fn (_, t, Class2_Candidate) => class2_edge ctxt X t | _ => NONE);
+    val table_with_others =
+      header_table thy X
+        {edges = map_filter (Option.map #2) class2s, views = qualified_views thy X, pending = []};
+    val _ =
+      let val base = table_with_others [] in
+        props |> List.app (fn (b, _, Trigger_Head e) => refuse_concept_name ctxt base b e | _ => ())
+      end;
+    (*a variable of its for is free in t*)
+    fun free_for t = exists (not o Variable.is_fixed ctxt) (Term.add_free_names t []);
+    (*the type of K has a type variable that is no type parameter of X (12.3)*)
+    fun check_type_variables ctxt' b K =
+      (case subtract (op =) determined (Term.add_tfreesT (fastype_of K) []) of
+        [] => ()
+      | extra =>
+          error (cat_lines
+            [Concept_Type.extra_type_variables_message (Long_Name.base_name X) extra,
+             "The assumption " ^ Concept_Package.quoted_name b ^ " may need " ^
+              Undetermined_Types.annotations ctxt' (Undetermined_Types.to_annotate determined K)]));
+    fun header_ctxt statement others = put_header X statement (table_with_others others) ctxt;
+    (*a candidate of class 4 checked alone in ctxt': checked, where it is of class 4, and then
+      its source added; else as it is*)
+    fun alone ctxt' b t others =
+      let val t' = Syntax.check_prop ctxt' t in
+        (case structure_fact thy t' of
+          SOME (C, K) => (check_type_variables ctxt' b K; (t', others @ [(C, export K)]))
+        | NONE => (t, others))
+      end;
+    (*the concept fact of a candidate of class 4 where it is written as one; none where a variable
+      of its for is free in it, as its for closes it*)
+    fun written_fact (_, t, Class4_Candidate (_, written)) = if free_for t then NONE else written
+      | written_fact _ = NONE;
+    (*a proposition in writing order: as checked by class 2 or alone, or as it is.  facts: the
+      written concept facts of the propositions from this one on*)
+    fun read ((b, t, class), c2) (others, facts) =
+      let
+        val (t', others') =
+          (case c2 of
+            SOME (t', _) => (t', others)
+          | NONE =>
+              if free_for t then (t, others)
+              else
+                (case class of
+                  Class4_Candidate (e, written) =>
+                    let
+                      val statement =
+                        if is_some written then
+                          Alone_Check
+                            {fact = e, pos = head_pos ctxt e, later = map_filter I (tl facts)}
+                        else Header_Assumption;
+                    in alone (header_ctxt statement others) b t others end
+                | Trigger_Head e =>
+                    let val ctxt' = header_ctxt Header_Assumption others in
+                      if reads_as_fact ctxt' e then alone ctxt' b t others else (t, others)
+                    end
+                | _ => (t, others)));
+      in (t', (others', tl facts)) end;
+    val (checked, (others, _)) = fold_map read (props ~~ class2s) ([], map written_fact props);
+    val assumptions' =
+      (burrow o burrow) (K checked) (map (map #2) assumptions)
+      |> map2 (map2 (fn (b, _) => pair b)) assumptions;
+  in (put_header X Header_Assumption (table_with_others others) ctxt, assumptions') end;
 
 (*a symbol that a declaration in a block of the concept writes: its template, the checks of
   6.16, the entry; the registration when its template is not the one in force (D15)*)
 fun bind_symbol {concept, name, term, mixfix} thy =
   let
-    val (registered as {key, own, in_force}, thy') =
+    val (registered as {key, ...}, thy') =
       register_template (Proof_Context.init_global thy)
         {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
     val _ = check_binding thy' {concept = concept, key = key, term = term};
-  in
-    (if same_priorities (own, #template in_force) then NONE else SOME registered,
-     declare_own {concept = concept, key = key, term = term} thy')
-  end;
+  in (ignored_registration registered, declare_own {concept = concept, key = key, term = term} thy') end;
 
 (*the name of an instance as texts give it: without the theory ("group.sub")*)
 fun instance_text instance = Long_Name.implode (tl (Long_Name.explode instance));
@@ -3961,7 +4426,7 @@ fun check_instance_binding thy {instance, instance_term = K, key, term} =
     val symbol = is_symbol_key key;
     val T = fastype_of K;
     val found =
-      concept_entries thy key (concepts_on thy T) K |> map (fn (t, _, e, _) => (t, e))
+      concept_entries ctxt key (concepts_on thy T) K |> map (fn (t, _, e, _) => (t, e))
       |> filter (fn (t, _) => clashes thy symbol t term);
   in
     (case found of
@@ -3983,13 +4448,13 @@ fun check_instance_binding thy {instance, instance_term = K, key, term} =
 fun bind_instance_symbol {instance, instance_term, name, term, mixfix} thy =
   let
     val concept = #2 (Concept_Instance.instance_term_and_concept thy instance);
-    val (registered as {key, own, in_force}, thy') =
+    val (registered as {key, ...}, thy') =
       register_template (Proof_Context.init_global thy)
         {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
     val _ =
       check_instance_binding thy' {instance = instance, instance_term = instance_term, key = key, term = term};
   in
-    (if same_priorities (own, #template in_force) then NONE else SOME registered,
+    (ignored_registration registered,
      add_instance_entry instance {key = key, instance_term = instance_term, term = term} thy')
   end;
 
@@ -4234,12 +4699,15 @@ val setup =
       (fn (ctxt, c) => fn b => b orelse is_template (Proof_Context.theory_of ctxt) c) #>
     Syntax_Phases.Decode_Free.add 0 decode_free #>
     (*priority: concept_reasoner.ML has 0 and concept_import.ML 10 in the same theory*)
+    Concept_Package.Header_Symbols.add 0 header_symbols #>
     Concept_Package.Declared.add 5 declared #>
     Concept_Package.Defined.add 0 defined #>
     (*priority: concept_import.ML has 0 in the same theory*)
     Concept_Instance.Declared.add 5 nested_instance_declared #>
     Concept_Instance.Defined.add 0 nested_instance_defined #>
     Concept_Instance.Link_Reading.add 0 (fn () => type_fit_reading) #>
+    Concept_Type.Where_Reading.add 0 where_reading #>
+    Concept_Package.Header_Reading.add 0 header_reading #>
     Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>
     Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
       refuse_structure_in_for ctxt keyword vars) #>

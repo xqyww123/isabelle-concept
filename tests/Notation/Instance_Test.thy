@@ -306,6 +306,12 @@ val ctxt = \<^context>;
 val twice_i = Syntax.read_term ctxt "Instance_Test.twice (i::int)";
 val _ = prints ctxt "twice i" twice_i;
 val _ = prints (Proof_Context.read_bracket [("zint", SOME "int monoid")] ctxt) "Instance_Test.twice i" twice_i;
+val _ =
+  (case Exn.result (Syntax.read_term ctxt) "twice\<^bsub>G\<^esub> x" of
+    Exn.Exn exn =>
+      \<^assert> (Protocol_Message.clean_output (Runtime.exn_message exn) =
+        "The name \"twice\<^bsub>G\<^esub>\" cannot be resolved: no concept provides \"twice\"")
+  | Exn.Res _ => error "Expected an error for an instance-only name on a structure of unknown type");
 \<close>
 
 text \<open>A bracket on a global instance whose name is also a name of a concept: the stored bracket

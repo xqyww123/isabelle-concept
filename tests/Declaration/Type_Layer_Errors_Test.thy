@@ -49,30 +49,43 @@ ML \<open>
       run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text)
         (Toplevel.make_state (SOME (Context.Theory thy)))
     end;
+  (*the type layer alone reads no inherited name: written as the term that zone D's table gives,
+    on the view of the major parent, or on \<S> itself where the concept is a refinement (e9)*)
   val tests =
    [(*the path of a where clause*)
     ("no field, below a view",
-      declared "e1" [view "v" ordered_group [("ord.foo", "carrier")]]),
+      declared "e1"
+        [view "v" ordered_group [("ord.foo", "monoid.carrier (group.monoid (e1.group \<S>))")]]),
     ("no field, below the name of the major parent",
-      declared "e2" [view "v" ([A], \<^type_name>\<open>group\<close>) [("monoid.foo", "carrier")]]),
-    ("no field, below a leaf", declared "e3" [view "ord" order [("carrier.foo", "carrier")]]),
+      declared "e2"
+        [view "v" ([A], \<^type_name>\<open>group\<close>)
+          [("monoid.foo", "monoid.carrier (group.monoid (e2.group \<S>))")]]),
+    ("no field, below a leaf",
+      declared "e3"
+        [view "ord" order [("carrier.foo", "monoid.carrier (group.monoid (e3.group \<S>))")]]),
     ("super on a node with a major parent",
       declared "e4" [view "v" ([A], \<^type_name>\<open>group\<close>) [("super", "\<S>")]]),
     ("no field, the node has a major parent",
-      declared "e16" [view "v" ([A], \<^type_name>\<open>group\<close>) [("foo", "carrier")]]),
+      declared "e16"
+        [view "v" ([A], \<^type_name>\<open>group\<close>)
+          [("foo", "monoid.carrier (group.monoid (e16.group \<S>))")]]),
     ("a field twice, as a whole and in part",
       declared "e5"
        [view "o1" order [],
         view "v" ([A], \<^type_name>\<open>po\<close>) [("w", "o1"), ("w.le", "\<lambda>x y. True")]]),
     (*a leaf that the parent's own header gives*)
     ("given by the parent, a leaf",
-      declared "e6" [view "v" ([A], \<^type_name>\<open>fixed\<close>) [("w.carrier", "carrier")]]),
+      declared "e6"
+        [view "v" ([A], \<^type_name>\<open>fixed\<close>)
+          [("w.carrier", "monoid.carrier (group.monoid (e6.group \<S>))")]]),
     ("given by the parent, through a node",
       declared "e7" [view "o1" order [], view "v" ([A], \<^type_name>\<open>fixed\<close>) [("w", "o1")]]),
     (*the type of the right-hand side*)
     ("type of a leaf", declared "e8" [view "ord" order [("le", "\<lambda>x y. x")]]),
     ("type of the major parent's part",
-      declared "e9" [view "cm" ([A], "Type_Layer_Test.comm_group") [("group", "carrier")]]),
+      declared "e9"
+        [view "cm" ([A], "Type_Layer_Test.comm_group")
+          [("group", "monoid.carrier (group.monoid \<S>)")]]),
     ("undetermined type", declared "e10" [view "ord" order [("le", "\<lambda>x y. finite {}")]]),
     (*what the right-hand side uses*)
     ("a view declared later",

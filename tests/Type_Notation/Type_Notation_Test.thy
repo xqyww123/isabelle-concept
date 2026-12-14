@@ -322,7 +322,7 @@ type_synonym k = "nat"
 type_synonym k2 = "'a list"
 end
 
-concept 'a r2 = "'a group" + assumes d: "inv x = x"
+concept 'a r2 = "'a group" + assumes d: "inv (x::'a) = x"
 begin
 type_synonym k = "bool"
 type_synonym k2 = "'a list"
@@ -347,7 +347,7 @@ end
 
 text \<open>two concepts on one type, where the types of their structures overlap\<close>
 
-concept 'a r3 = "'a group" + assumes e: "inv x = x"
+concept 'a r3 = "'a group" + assumes e: "inv (x::'a) = x"
 
 ML \<open>
   val thy = \<^theory>;
@@ -394,7 +394,7 @@ ML \<open>
 \<close>
 
 context r3 begin type_synonym k = "bool" end
-concept 'a r4 = "'a group" + assumes f: "inv x = x"
+concept 'a r4 = "'a group" + assumes f: "inv (x::'a) = x"
 begin type_synonym k = "bool" end
 
 ML \<open>

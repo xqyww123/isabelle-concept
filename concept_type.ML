@@ -126,11 +126,19 @@ sig
   | View of
      {qualifier: binding, parent: parent, where_: ((string * Position.T) list * string) list}
   val item_types: item -> typ list
+  val extra_type_variables_message: string -> (string * sort) list -> string
   val extra_type_variables: string -> (string * sort) list -> 'a
   val header_context: theory -> string ->
     {context: Proof.context, S: term, substitution: (string * term) list}
   val substitute: (string * term) list -> term -> term
   val major_view_coercions: bool Config.T
+  structure Where_Reading: HOOKS
+    where type arg =
+      {concept: string, assumptions: term list list, views: (string * string) list}
+    and type state = Proof.context
+  val declare_with_assumptions: (Proof.context -> term list list) ->
+    {name: binding, args: (string * sort) list, parent: parent option,
+      items: item list, no_type_reuse: bool} -> theory -> info * theory
   val declare: {name: binding, args: (string * sort) list, parent: parent option,
     items: item list, no_type_reuse: bool} -> theory -> info * theory
   (*per view with a qualifier, in header order: its qualifier, its where clauses as stored*)
@@ -3681,10 +3689,12 @@ fun check_parent thy cname (Ts, name) =
   in () end;
 
 (*type variables in the declaration of the concept cname that are no type parameters of it*)
-fun extra_type_variables cname extra =
-  error ("Extra " ^ plural extra "type variable" ^ " " ^ commas (map #1 extra) ^
+fun extra_type_variables_message cname extra =
+  "Extra " ^ plural extra "type variable" ^ " " ^ commas (map #1 extra) ^
     " in concept " ^ quote cname ^
-    ": every type variable must be a type parameter of the concept");
+    ": every type variable must be a type parameter of the concept";
+
+fun extra_type_variables cname extra = error (extra_type_variables_message cname extra);
 
 (*before any constant is declared*)
 fun check_declaration thy b args parent items =
@@ -3814,19 +3824,22 @@ fun substitute substitution =
   Term.map_aterms (fn a as Free (x, _) => the_default a (AList.lookup (op =) substitution x)
     | a => a);
 
-(*the context in which the terms of a header of the concept are read: S, every named field and
-  every view with a qualifier defined so far is a variable, and so is each of pending; with what
-  the variables that are defined stand for*)
+(*the context in which the terms of a header of the concept are read: S, the concept's own
+  fields (the named leaves of its own layer) and its own views with a qualifier defined so far
+  are variables, and so is each of pending; with what the variables that are defined stand for.
+  No inherited name is a variable (concept_D_header_steps_interface_2026-12-13.md (e))*)
 fun reading_context thy name pending =
   let
     val {args, scheme = sT, ...} = the_entry thy name;
     val p_C = (map TFree args, name);
     val fields =
-      flat_leaves thy p_C |> map_index I |> map_filter (fn (i, {name = SOME c, typ, ...}) =>
-        SOME (Long_Name.base_name c, typ, i) | _ => NONE);
+      flat_leaves thy p_C |> map_index I |> map_filter (fn (i, {name = SOME c, typ, owner, ...}) =>
+          if owner = name then SOME (Long_Name.base_name c, typ, i) else NONE
+        | _ => NONE);
     val defined =
-      children thy p_C |> map_filter (fn (x, (View_Child {views, parent, ...}, _)) =>
-        SOME (x, views, value_type thy parent) | _ => NONE);
+      children thy p_C |> map_filter (fn (x, (View_Child {views, parent, ...}, (_, d))) =>
+          if d = name then SOME (x, views, value_type thy parent) else NONE
+        | _ => NONE);
     val ctxt0 = Proof_Context.init_global thy |> fold (Variable.declare_typ o TFree) args;
     val ([s_name], ctxt1) = Proof_Context.add_fixes [(Binding.name "\<S>", SOME sT, NoSyn)] ctxt0;
     val S = Free (s_name, sT);
@@ -3863,7 +3876,17 @@ fun prove_definitional thy p def xs lhs constraint value =
     val code_eq = prove_unfolded thy xs lhs value [def];
   in (concept_eq, code_eq) end;
 
-fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
+(*the context in which the where clauses of view k of a header are read: zone D's, given the
+  concept's full name, the header's assumptions per clause, parsed and closed, not checked, and
+  views 1..k-1, each the name of its variable and its parent concept's full name; only for a view
+  with where clauses (concept_D_header_steps_interface_2026-12-13.md (ii))*)
+structure Where_Reading =
+  Hooks(type arg = {concept: string, assumptions: term list list, views: (string * string) list}
+    type state = Proof.context);
+
+(*parse: the header's assumptions per clause, parsed and closed in a context, not checked; only
+  Where_Reading sees them*)
+fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse} thy0 =
   let
     val _ = check_declaration thy0 b args parent items;
     val cname = Binding.name_of b;
@@ -3909,13 +3932,20 @@ fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
         (views |> map (fn {qualifier, parent = p, ...} =>
           (qualifier, SOME (value_type thy1 p), NoSyn)));
     val s_name = #1 (dest_Free S);
+    (*parsed at most once, where the first where clause is read*)
+    val assumptions = Lazy.lazy (fn () => parse ctxt);
+    (*the context of the where clauses of view idx*)
+    fun where_context idx =
+      Where_Reading.invoke (Context.Proof ctxt)
+        {concept = name, assumptions = Lazy.force assumptions,
+         views = take idx (view_names ~~ map (#2 o #parent) views)} ctxt;
 
-    fun read_entry idx qname view_consts (entry as (path, _, given)) =
+    fun read_entry where_ctxt idx qname view_consts (entry as (path, _, given)) =
       let
         val pos = #2 (List.last path);
         val {parent = p_R, ...} = nth views idx;
         val owner = In_Header qname;
-        val t = read_given thy1 ctxt p_R owner entry;
+        val t = read_given thy1 where_ctxt p_R owner entry;
         val field = component_at owner (map #1 path) pos;
         val _ = Term.add_frees t [] |> List.app (fn (x, _) =>
           (case find_index (fn v => v = x) view_names of
@@ -3932,7 +3962,7 @@ fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
                   error (assignment_of field ^ " uses " ^ quote x' ^
                     ", which is not defined yet. Please move " ^ quote x' ^ " before " ^ quote qname)
                 end));
-        val _ = check_determined ctxt sT (assignment_of field) t;
+        val _ = check_determined where_ctxt sT (assignment_of field) t;
         val subst =
           base_subst @ map2 (fn x => fn c => (x, c $ S)) (take idx view_names) view_consts;
       in (given, substitute subst t) end;
@@ -3941,7 +3971,9 @@ fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
     fun define_view ((idx, {qualifier, parent = p_R, ...}), (entries, anon)) (view_consts, thy) =
       let
         val qname = Binding.name_of qualifier;
-        val read = map (read_entry idx qname view_consts) entries;
+        val read =
+          if null entries then []
+          else map (read_entry (where_context idx) idx qname view_consts) entries;
         val given = maps (uncurry (given_values thy1)) read;
         (*the leaves of the concept, each with every read of it: the header may read a leaf
           through any view that holds it*)
@@ -4004,6 +4036,8 @@ fun declare {name = b, args, parent, items, no_type_reuse} thy0 =
       fold define_view (map_index I views ~~ (entriess ~~ anons)) ([], thy1);
     val thy3 = add_equality name thy2;
   in (the_info thy3 name, thy3) end;
+
+val declare = declare_with_assumptions (K []);
 
 
 (* the where clauses of a header, from what is stored *)

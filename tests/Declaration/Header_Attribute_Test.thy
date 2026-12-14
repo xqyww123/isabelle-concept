@@ -204,10 +204,10 @@ ML \<open>
 local
 
 val not_statement =
-  "The conclusion is not a statement of the relation \"hax.ry \<S>\":\nhax.rx \<S> x x";
+  "The conclusion is not a statement of the relation \"ry\<^bsub>\<S>\<^esub>\":\nrx\<^bsub>\<S>\<^esub> x x";
 val no_transitivity =
-  "No transitivity rule for the relation \"hax.rx \<S>\": declare the transitivity rule with " ^
-  "[trans] first:\n\<lbrakk>hax.rx \<S> x y; hax.rx \<S> y z\<rbrakk> \<Longrightarrow> hax.rx \<S> x z";
+  "No transitivity rule for the relation \"rx\<^bsub>\<S>\<^esub>\": declare the transitivity rule with " ^
+  "[trans] first:\n\<lbrakk>rx\<^bsub>\<S>\<^esub> x y; rx\<^bsub>\<S>\<^esub> y z\<rbrakk> \<Longrightarrow> rx\<^bsub>\<S>\<^esub> x z";
 val schematic = "cong \"hax.rx ?\<S>\"";
 
 in
@@ -455,7 +455,7 @@ text \<open>As the assumption is written it has no premise; as it is stored, the
 ML \<open>
 val _ =
   HA.check (HA.error_of (HA.one "r_refl" "dest" "rx x x"))
-    "Ill-formed destruction rule\nhax.rx \<S> ?x ?x";
+    "Ill-formed destruction rule\nrx\<^bsub>\<S>\<^esub> ?x ?x";
 val _ =
   \<^assert> (String.isSubstring "elimination rule with no premises"
     (HA.error_of (HA.one "r_refl" "sym" "rx x x")));

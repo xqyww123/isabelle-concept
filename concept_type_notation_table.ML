@@ -70,6 +70,7 @@ sig
     sources: source list}
   val get_part: theory -> string -> part option
   val parameters_at: theory -> string -> typ -> (typ * typ) list
+  val part_with: theory -> string -> (string * string list) list -> part
   val part_of: theory -> string -> part
   type entry =
    {concept: string, key: string, params: string list, rhs: typ, pos: Position.T,
@@ -125,7 +126,9 @@ fun parameters_at thy D T =
     args |> map (fn (a, sort) => (TFree (a, sort), Envir.subst_type tyenv (TVar ((a, 0), sort))))
   end;
 
-fun part_of thy name : part =
+(*the part of a concept with the given parent edges, as Concept_Package.parent_edges has them:
+  also before the concept is stored*)
+fun part_with thy name edges : part =
   let
     val {args, parent, owner, scheme, ...} = Concept_Type.the_info thy name;
     val S = Free ("\<S>", scheme);
@@ -138,8 +141,10 @@ fun part_of thy name : part =
   in
     {args = args, scheme = scheme, owner = owner,
      above = Option.map (fn (_, P) => #owner (Concept_Type.the_info thy P)) parent,
-     sources = map source (Concept_Package.parent_edges thy name)}
+     sources = map source edges}
   end;
+
+fun part_of thy name = part_with thy name (Concept_Package.parent_edges thy name);
 
 (*priority: concept_reasoner.ML has 0 and concept_import.ML 10 in the same theory*)
 val _ =

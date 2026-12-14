@@ -23,8 +23,12 @@ setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>group_hom\<close>, args = [a, b],
     parent = SOME ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>monoid_hom\<close>),
     items =
-     [view "GA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [("monoid", "MA")],
-      view "GB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>group\<close>) [("monoid", "MB")]]} #> snd\<close>
+     (*the type layer alone reads no inherited name: written as the term that zone D's table
+       gives*)
+     [view "GA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>)
+        [("monoid", "monoid_hom.MA (group_hom.monoid_hom \<S>)")],
+      view "GB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>group\<close>)
+        [("monoid", "monoid_hom.MB (group_hom.monoid_hom \<S>)")]]} #> snd\<close>
 
 lemma "group.monoid (group_hom.GA h) = monoid_hom.MA (group_hom.monoid_hom h)" by simp
 lemma "group.monoid (group_hom.GB h) = monoid_hom.MB (group_hom.monoid_hom h)" by simp
@@ -216,8 +220,10 @@ setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>og_hom\<close>, args = [a, b],
     parent = SOME ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>),
     items =
-     [view "OA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [("group", "GA")],
-      view "OB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>ordered_group\<close>) [("group", "GB")]]} #> snd\<close>
+     [view "OA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>)
+        [("group", "group_hom.GA (og_hom.group_hom \<S>)")],
+      view "OB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>ordered_group\<close>)
+        [("group", "group_hom.GB (og_hom.group_hom \<S>)")]]} #> snd\<close>
 
 setup \<open>fn thy =>
   let
@@ -278,8 +284,10 @@ setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>o3_hom\<close>, args = [a, b],
     parent = SOME ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>og_hom\<close>),
     items =
-     [view "QA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>og3\<close>) [("ordered_group", "OA")],
-      view "QB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>og3\<close>) [("ordered_group", "OB")]]} #> snd\<close>
+     [view "QA" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>og3\<close>)
+        [("ordered_group", "og_hom.OA (o3_hom.og_hom \<S>)")],
+      view "QB" ([\<^typ>\<open>'b\<close>], \<^type_name>\<open>og3\<close>)
+        [("ordered_group", "og_hom.OB (o3_hom.og_hom \<S>)")]]} #> snd\<close>
 
 setup \<open>fn thy =>
   let

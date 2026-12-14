@@ -151,6 +151,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Conjoined_Test
     Header_Attribute_Test
     Header_For_Test
+    Header_Hooks_Test
     Normalize_Simp_Test
     Where_Clauses_Test
 
@@ -439,3 +440,4 @@ session Concept_Notation_Test in "Notation" = Concept +
     Explicit_Merge_Test
     Marks_Test
     Composite_Test
+    Header_Test

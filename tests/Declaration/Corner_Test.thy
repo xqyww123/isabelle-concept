@@ -46,9 +46,13 @@ text \<open>og3: ord stores the leaf le; ord2 takes it from ord, so both hold it
 setup \<open>
   let
     val A = \<^typ>\<open>'a\<close>;
+    (*the type layer alone reads no inherited name: written as the term that zone D's table
+      gives*)
     fun order q wh =
       Concept_Type.View {qualifier = Binding.name q, parent = ([A], \<^type_name>\<open>order\<close>),
-        where_ = map (apfst I.path) (("carrier", "carrier") :: wh)};
+        where_ =
+          map (apfst I.path)
+            (("carrier", "monoid.carrier (group.monoid (og3.group \<S>))") :: wh)};
   in
     Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>og3\<close>, args = [a],
       parent = SOME ([A], \<^type_name>\<open>group\<close>),
@@ -117,7 +121,7 @@ setup \<open>
       parent = SOME ([A], \<^type_name>\<open>group\<close>),
       items =
        [Concept_Type.View {qualifier = \<^binding>\<open>o1\<close>, parent = ([A], \<^type_name>\<open>order\<close>),
-          where_ = [(I.path "carrier", "carrier")]},
+          where_ = [(I.path "carrier", "monoid.carrier (group.monoid (og6.group \<S>))")]},
         Concept_Type.View {qualifier = \<^binding>\<open>o2\<close>, parent = ([A], \<^type_name>\<open>order\<close>),
           where_ = [(I.path "carrier", "order.carrier o1")]}]} #> snd
   end\<close>

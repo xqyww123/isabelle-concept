@@ -35,6 +35,8 @@ sig
   val the_concept: theory -> string -> concept
   (*the name space of the concepts, as Locale.locale_space is that of the locales*)
   val concept_space: theory -> Name_Space.T
+  (*the name of an assumption as a complaint has it: quoted, with its position*)
+  val quoted_name: binding -> string
   val header_assumes: theory -> string -> Attrib.fact list
   val header_rules: theory -> string -> thm list
   val entailment: theory -> string -> string -> entailment option
@@ -42,6 +44,8 @@ sig
   val view_rules: theory -> string -> {rule: thm, concept: string, views: string list} list
   val view_facts: theory -> string -> (binding * thm) list
   val presupposed: theory -> term -> (string * term) list
+  val major_kind: theory -> string -> kind
+  val edge_of_kind: theory -> kind -> (string * string list) option
   val parent_edges: theory -> string -> (string * string list) list
   type step = string * string * string list
   val along_parent_edges: (term -> bool) -> theory -> string * term ->
@@ -57,6 +61,8 @@ sig
   val steps_in_search: theory -> string * term -> term -> (string * step list) list
   val given_in_search: theory -> string * term -> term -> string list
   val dest_fact: theory -> term -> (string * string * term) option
+  (*the parent edge that a proposition about the structure is: its concept and views*)
+  val dest_edge: theory -> term -> term -> (string * string list) option
   val fill_concept_premise: Proof.context -> int -> thm -> thm -> thm option
   val refuse_fill: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> unit
   val no_concept_premise: Proof.context -> thm -> 'a
@@ -78,10 +84,17 @@ sig
   type noted = {concept: string, kind: string, facts: Attrib.fact list}
   structure Noted: HOOKS where type arg = noted and type state = local_theory
   val auto_extraction: bool Config.T
+  structure Header_Symbols: HOOKS
+    where type arg =
+      {concept: string, fields: (binding * typ * mixfix) list, qualifiers: binding list}
+    and type state = theory
   structure For_Variables: HOOKS
     where type arg = Proof.context * string * (binding * string option * mixfix) list
     and type state = unit
   structure Clause_Reading: HOOKS where type arg = unit and type state = Proof.context
+  structure Header_Reading: HOOKS
+    where type arg = {concept: string}
+    and type state = Proof.context * (binding * term list) list list
   val declare: header -> theory -> concept * theory
   datatype place = In_Concept of string | In_Instance of string | Outside
   val place_of: Proof.context -> place
@@ -213,10 +226,20 @@ fun dest_written thy (Type (c, Ts)) =
       if is_some (Concept_Type.get_info thy c) then SOME (Ts, c) else NONE
   | dest_written _ _ = NONE;
 
+(*the concept's full name, its own fields, each with its type and the mixfix that the parser
+  has, and its own qualifiers in the order of the header, before the type exists: zone D, whose
+  file is loaded after this one, registers the templates and the name keys
+  (concept_D_header_steps_interface_2026-12-13.md (i))*)
+structure Header_Symbols =
+  Hooks(type arg =
+      {concept: string, fields: (binding * typ * mixfix) list, qualifiers: binding list}
+    type state = theory);
+
 (*the type of a concept from the items of its header: the first parent without a name is the
   major parent, a named item is a parent with a qualifier when its type names a concept, else a
-  field*)
-fun declare_type ({no_type_reuse, args, name = b, major, items, ...}: header) thy =
+  field.  parse: the assumptions of the header, for the where clauses
+  (Concept_Type.declare_with_assumptions)*)
+fun declare_type parse ({no_type_reuse, args, name = b, major, items, ...}: header) thy =
   let
     val ctxt0 = Proof_Context.init_global thy;
     val args' = map (apsnd (Typedecl.read_constraint ctxt0)) args;
@@ -243,27 +266,39 @@ fun declare_type ({no_type_reuse, args, name = b, major, items, ...}: header) th
               Concept_Type.View
                {qualifier = x, parent = (map expand Ts, c), where_ = these (Option.map #2 where_)}
             else error (concept_syntax (Mixfix.pos_of mixfix))
-        | (NONE, NONE) => Concept_Type.Field (x, expand T)
+        | (NONE, NONE) =>
+            (case mixfix of
+              Structure _ => error (concept_syntax (Mixfix.pos_of mixfix))
+            | _ => Concept_Type.Field (x, expand T))
         | (NONE, SOME (pos, _)) => error (concept_syntax pos)));
+    val fields =
+      (items ~~ items') |> map_filter (fn ({mixfix, ...}: item, Concept_Type.Field (x, T)) =>
+          SOME (x, T, mixfix)
+        | _ => NONE);
+    val qualifiers =
+      map_filter (fn Concept_Type.View {qualifier, ...} => SOME qualifier | _ => NONE) items';
     (*the sorts of the type parameters that the types determine*)
     val Ts = maps #1 (the_list parent) @ maps Concept_Type.item_types items';
     val ctxt' = fold Variable.declare_typ Ts ctxt;
     val args'' = map (Proof_Context.check_tfree ctxt') args';
   in
-    Concept_Type.declare
-      {name = b, args = args'', parent = parent, items = items', no_type_reuse = no_type_reuse} thy
+    thy
+    |> Header_Symbols.invoke (Context.Theory thy)
+      {concept = Sign.full_name thy b, fields = fields, qualifiers = qualifiers}
+    |> Concept_Type.declare_with_assumptions parse
+      {name = b, args = args'', parent = parent, items = items', no_type_reuse = no_type_reuse}
   end;
 
 
 (* assumptions *)
 
 (*the name of an assumption as a complaint has it: quoted, with its position*)
-fun at (a: binding) = quote (Binding.name_of a) ^ Position.here (Binding.pos_of a);
+fun quoted_name (a: binding) = quote (Binding.name_of a) ^ Position.here (Binding.pos_of a);
 
 (*the name of the assumption a is that of the assumption first, which says the propositions
   props as they are written*)
 fun name_used_twice a first props =
-  error ("The name " ^ at a ^ " is already used by another assumption" ^
+  error ("The name " ^ quoted_name a ^ " is already used by another assumption" ^
     Position.here (Binding.pos_of first) ^ ": " ^ commas (map quote props));
 
 (*the names of assumptions in their order, each with the propositions that it says as they
@@ -284,6 +319,37 @@ fun conjoined_concept_facts ctxt prem =
     [_] => []
   | conjuncts => filter (Concept.is_concept_prop ctxt) conjuncts);
 
+(*what flex mode warns of is an error: a choice of the user (CONCEPT_FACT_ENTRY_PLAN.md 3.6),
+  read here and in concept_reasoner.ML*)
+val strict_mode = Attrib.setup_config_bool \<^binding>\<open>concept_strict_mode\<close> (K false);
+
+(*the approved text where the propositions of the assumption a, parsed and without constraints,
+  have concept facts inside a conjunction (CONCEPT_DESIGN_D_NOTATION.md 3.2, 12.3): a warning, an
+  error in strict mode.  The facts are printed as parsed, without the uncheck phases, which
+  expect a checked term*)
+fun check_conjoined ctxt a props =
+  (case distinct (op aconv) (maps (conjoined_concept_facts ctxt) props) of
+    [] => ()
+  | facts =>
+      let
+        val strict = Config.get ctxt strict_mode;
+        val print = quote o Pretty.string_of o Syntax.unparse_term ctxt;
+        val (subject, rest) =
+          (case facts of
+            [_] =>
+              ("The concept fact ",
+                " be an assumption of its own, but in assumption " ^ quoted_name a ^
+                  " it appears inside a conjunction")
+          | _ =>
+              ("The concept facts ",
+                " each be an assumption of their own, but in assumption " ^ quoted_name a ^
+                  " they appear inside a conjunction"));
+      in
+        (if strict then error else warning)
+          (subject ^ Concept_Type.commas_and (map print facts) ^
+            (if strict then " must" else " should") ^ rest)
+      end);
+
 (*the variables of a for as written, with the keyword as written, before they are fixed: zone D,
   whose file is loaded after this one, refuses (structure) on them (CONCEPT_DESIGN_A_DECLARATION.md
   1.4)*)
@@ -295,20 +361,51 @@ structure For_Variables =
   is a statement of its own (CONCEPT_DESIGN_A_DECLARATION.md 2.2)*)
 structure Clause_Reading = Hooks(type arg = unit type state = Proof.context);
 
+(*the context in which the clauses are checked, with the assumptions per clause, each by its
+  name with its propositions, parsed and closed, not checked: zone D's, given the concept's full
+  name, which hands back the same shape with some propositions in their checked form
+  (concept_D_header_steps_interface_2026-12-13.md (iii))*)
+structure Header_Reading =
+  Hooks(type arg = {concept: string}
+    type state = Proof.context * (binding * term list) list list);
+
+(*the variables of a for fixed as in a proof body (Variable.focus_params): a variable of the for
+  hides a name of the header, as \<And> does*)
+fun fix_for vars ctxt =
+  ctxt
+  |> Variable.set_body true
+  |> Proof_Context.add_fixes_cmd vars
+  ||> Variable.restore_body ctxt;
+
+(*an assumes clause parsed in ctxt with the variables of its for fixed: each proposition parsed
+  by parse and closed over its undeclared variables on its own*)
+fun parse_clause parse ctxt
+    ((assumes, vars):
+      (Attrib.binding * (string * string list) list) list *
+        (binding * string option * mixfix) list) =
+  let
+    val _ = For_Variables.invoke (Context.Proof ctxt) (ctxt, "for", vars) ();
+    val (xs, clause_ctxt) = fix_for vars ctxt;
+    val parsed = map (maps (parse clause_ctxt o #1) o #2) assumes;
+    val closed =
+      (map o map) (Specification.close_form clause_ctxt [] [])
+        (Specification.dummy_frees clause_ctxt [] parsed);
+  in {fixed = xs, context = clause_ctxt, parsed = parsed, closed = closed} end;
+
 (*the assumptions as closed propositions over the structure S alone, in the order of the
-  header, with the context in which they are read: there S, the fields and the parents with a
-  qualifier are variables.  A clause is read there with the variables of its for fixed.  Each
-  proposition is parsed and closed over its undeclared variables on its own; those of a clause
-  are checked together, then each is closed over the variables of the for.  The arguments of
-  the attributes are read in the context of the header (define)*)
+  header, with the context in which they are checked: there S, the fields and the parents with
+  a qualifier are variables.  Every clause is parsed in the context of the header (parse_clause)
+  before any is checked; each is checked, as Header_Reading hands its propositions back, in the
+  context that Header_Reading gives, with the variables of its for fixed again.  Those of a
+  clause are checked together, then each is closed over the variables of the for.  The
+  arguments of the attributes are read in the context that Header_Reading gives (define)*)
 fun read_assumptions thy name
     (clauses:
       ((Attrib.binding * (string * string list) list) list *
         (binding * string option * mixfix) list) list) =
   let
     val cname = Long_Name.base_name name;
-    val reading as {context = ctxt, S, substitution} =
-      Concept_Type.header_context thy name;
+    val {context = ctxt, S, substitution} = Concept_Type.header_context thy name;
     val _ = maps #1 clauses |> List.app (fn (_, props) =>
       if forall (null o #2) props then () else error "Illegal term bindings in context element");
     val _ =
@@ -318,35 +415,47 @@ fun read_assumptions thy name
     (*a type variable that is no type parameter: written, or left by type inference*)
     val determined = Term.add_tfreesT (fastype_of S) [];
     val export = Concept_Type.substitute substitution;
-    fun read_clause (assumes, vars) =
+    (*a clause parsed: the variables of its for, its closed propositions, and the type variables
+      that the user wrote, in the propositions and in the for*)
+    fun parse (clause as (assumes, _)) =
       let
-        val _ = For_Variables.invoke (Context.Proof ctxt) (ctxt, "for", vars) ();
-        (*fixed as in a proof body (Variable.focus_params): a variable of the for hides a name
-          of the header, as \<And> does*)
-        val (xs, clause_ctxt) = ctxt
-          |> Variable.set_body true
-          |> Proof_Context.add_fixes_cmd vars
-          ||> Variable.restore_body ctxt;
-        val parsed = map (map (Syntax.parse_prop clause_ctxt o #1) o #2) assumes;
+        val {fixed = xs, context = clause_ctxt, parsed, closed} =
+          parse_clause (single oo Syntax.parse_prop) ctxt clause;
         (*the concept has no predicate yet: its name would be closed as a variable*)
         val _ = (assumes ~~ parsed) |> List.app (fn ((a, _), props) =>
           if exists (fn prop => member (op =) (Variable.add_free_names clause_ctxt prop []) cname)
             props
           then
-            error ("The assumption " ^ at (#1 a) ^ " uses " ^ quote cname ^
+            error ("The assumption " ^ quoted_name (#1 a) ^ " uses " ^ quote cname ^
               " itself, which is a circular reference")
           else ());
-        (*the type variables that the user wrote, in the propositions and in the for*)
+        val _ = (assumes ~~ parsed) |> List.app (fn ((a, _), props) =>
+          check_conjoined clause_ctxt (#1 a) (map Type.strip_constraints props));
         val written =
           filter (String.isPrefix "'")
             (fold Term.add_tfree_namesT (map_filter (Variable.default_type clause_ctxt) xs)
               ((fold o fold) Term.add_tfree_names parsed []));
-        val closed =
-          (map o map) (Specification.close_form clause_ctxt [] [])
-            (Specification.dummy_frees clause_ctxt [] parsed);
+      in (xs, closed, written) end;
+    val parsed_clauses = map parse clauses;
+    val (checking_ctxt, assumptions) =
+      Header_Reading.invoke (Context.Proof ctxt) {concept = name}
+        (ctxt,
+          map2 (fn (assumes, _) => fn (_, closed, _) =>
+              map2 (fn (a, _) => pair (#1 a)) assumes closed)
+            clauses parsed_clauses);
+    fun read_clause ((assumes, vars), ((xs0, closed, written), asms)) =
+      let
+        val (xs, clause_ctxt) = fix_for vars checking_ctxt;
+        (*the variables of the for by their names in this context*)
+        val rename =
+          Term.map_aterms (fn a as Free (x, T) =>
+              (case AList.lookup (op =) (xs0 ~~ xs) x of
+                SOME x' => Free (x', T)
+              | NONE => a)
+            | a => a);
         val checked =
           Syntax.check_props (Clause_Reading.invoke (Context.Proof clause_ctxt) () clause_ctxt)
-            (flat closed);
+            (map rename (maps #2 asms));
         (*the variables of the for with the types that the check gave them, each bound by the
           name that the user wrote (Proof.gen_assume)*)
         val params =
@@ -361,12 +470,15 @@ fun read_assumptions thy name
             | extra =>
                 (case filter (member (op =) written o #1) extra of
                   [] =>
-                    error ("The assumption " ^ at (#1 a) ^ " " ^
-                      Undetermined_Types.message ctxt
+                    error ("The assumption " ^ quoted_name (#1 a) ^ " " ^
+                      Undetermined_Types.message checking_ctxt
                         (Undetermined_Types.to_annotate determined prop))
                 | named => Concept_Type.extra_type_variables cname named))));
       in map2 (fn (a, _) => fn props => (a, map export props)) assumes propss end;
-  in (reading, maps read_clause clauses) end;
+  in
+    ({context = checking_ctxt, S = S, substitution = substitution},
+      maps read_clause (clauses ~~ (parsed_clauses ~~ assumptions)))
+  end;
 
 
 (** concepts **)
@@ -375,6 +487,18 @@ fun read_assumptions thy name
 fun dest_fact thy (\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ t\<close>\<close>) =
       Concept.concept_of_predicate thy c |> Option.map (fn C => (C, c, t))
   | dest_fact _ _ = NONE;
+
+(*a proposition D u about the structure S, for a concept D other than the base, u being S under
+  views of major parents: D with the constants of the views, the one applied first at the head*)
+fun dest_edge thy S prop =
+  (case dest_fact thy prop of
+    SOME (D, _, t) =>
+      let val (views, u) = Concept_Type.strip_major_views thy t in
+        if u aconv S andalso D <> Concept_Type.base_name thy
+        then SOME (D, map dest_Const_name views)
+        else NONE
+      end
+  | NONE => NONE);
 
 (*what a conjunct of the predicate's definition says.
   Major: this concept holds of the structure: the major parent of a concept without a type of
@@ -389,6 +513,15 @@ datatype kind =
 | View of string * string
 | Edge of string * string list
 | Plain;
+
+(*the kind of the major component of concept name, Major or View: the major parent's view where
+  the concept has a type of its own, else the major parent itself; without a major parent the
+  base*)
+fun major_kind thy name =
+  (case Concept_Type.the_info thy name of
+    {parent = NONE, ...} => Major (Concept_Type.base_name thy)
+  | {parent = SOME (_, P), views = {name = c, qualifier = NONE, ...} :: _, ...} => View (c, P)
+  | {parent = SOME (_, P), ...} => Major P);
 
 (*The records with their theorems as 'thm: theorems as they are handed out, or as the data of
   a theory keep them, without their theory (Concept_Type.stored), so that looking a record up
@@ -558,19 +691,21 @@ fun view_facts thy name =
       (Binding.qualify_name true (Binding.name q) "concept",
         Drule.zero_var_indexes (concept_eq RS @{thm eqTrueE}))));
 
+(*the parent edge that a component of this kind gives: none for the base, for a view with a
+  qualifier, and for a plain assumption*)
+fun edge_of_kind thy kind =
+  (case kind of
+    Major P => if P = Concept_Type.base_name thy then NONE else SOME (P, [])
+  | View (v, P) => if is_some (Concept_Type.major_view thy v) then SOME (P, [v]) else NONE
+  | Edge edge => SOME edge
+  | Plain => NONE);
+
 (*the parent edges of a concept, each as the concept at its other end with the constants of the
   views that it crosses, the one applied first at the head, none for an edge on the structure
   itself: its major parent, on the structure or under its view, and its assumptions on the
   structure or under views of major parents.  The base is no parent*)
 fun parent_edges thy name =
-  let val base = Concept_Type.base_name thy in
-    #components (the_stored_concept thy name) |> map_filter (fn {kind, ...} =>
-      (case kind of
-        Major P => if P = base then NONE else SOME (P, [])
-      | View (v, P) => if is_some (Concept_Type.major_view thy v) then SOME (P, [v]) else NONE
-      | Edge edge => SOME edge
-      | Plain => NONE))
-  end;
+  map_filter (edge_of_kind thy o #kind) (#components (the_stored_concept thy name));
 
 (*the concepts that a concept reaches along parent edges, each before every concept that it
   reaches: by the longest way to each, among equals in the order of the headers.  Parent edges
@@ -907,10 +1042,6 @@ fun note_fact name b ths thy =
     |> #2
   end;
 
-(*what flex mode warns of is an error: a choice of the user (CONCEPT_FACT_ENTRY_PLAN.md 3.6),
-  read here and in concept_reasoner.ML*)
-val strict_mode = Attrib.setup_config_bool \<^binding>\<open>concept_strict_mode\<close> (K false);
-
 (*run when a concept is declared, after its data are stored*)
 structure Declared = Hooks(type arg = string type state = theory);
 
@@ -1018,7 +1149,7 @@ fun atomize ctxt a prop =
     (case Thm.term_of (Thm.rhs_of eq) of
       \<^Const_>\<open>Trueprop for t\<close> => (t, eq)
     | _ =>
-        error ("The assumption " ^ at a ^ " is not a formula of HOL: " ^
+        error ("The assumption " ^ quoted_name a ^ " is not a formula of HOL: " ^
           quote (Syntax.string_of_term ctxt prop)))
   end;
 
@@ -1061,7 +1192,7 @@ fun left_shows_instance th =
 
 (*the predicate of the declared concept b over the structure S, with its
   definition, its rules and its construction rule.  The context in which the
-  header is read comes with S and with what its variables stand for
+  header is checked comes with S and with what its variables stand for
   (read_assumptions).  parents: the conjuncts of the parents, the major one
   first, or the predicate concept for a concept without one: the name of the
   fact, none for the rule to the predicate concept; what the conjunct says; the
@@ -1084,7 +1215,7 @@ fun define b {context = header_ctxt, S, substitution}
       assumptions |> maps (fn ((a, _), ps) =>
         Thm_Name.make_list (full (Binding.name_of a), ps)
         |> map (fn (thm_name, prop) => (a, thm_name, prop)));
-    val atoms = map (fn (a, _, prop) => atomize ctxt a prop) props;
+    val atoms = map (fn (a, _, prop) => atomize header_ctxt a prop) props;
     val body = foldr1 HOLogic.mk_conj (map #3 parents @ map #1 atoms);
     val (def, thy1) = thy
       |> Sign.declare_const_global ((b, fastype_of S --> \<^Type>\<open>bool\<close>), NoSyn) |> #2
@@ -1136,15 +1267,6 @@ fun define b {context = header_ctxt, S, substitution}
     val assumption_locals =
       map2 (fn (_, eq) => local_form o Thm.equal_elim (Thm.symmetric eq))
         atoms atom_facts;
-    (*D u for a concept D other than the base, u being S under views of major parents: an
-      edge*)
-    fun edge prop =
-      (case dest_fact thy1 prop of
-        SOME (D, _, t) =>
-          let val (views, u) = Concept_Type.strip_major_views thy1 t in
-            if u aconv S andalso D <> base then SOME (D, map dest_Const_name views) else NONE
-          end
-      | NONE => NONE);
     val parent_components : component list =
       map2 (fn (a, kind, _) => fn th =>
         {kind = kind, name = Option.map (rpair 0 o full) a,
@@ -1152,7 +1274,7 @@ fun define b {context = header_ctxt, S, substitution}
         parents parent_locals;
     val assumption_components : component list =
       map2 (fn (_, thm_name, prop) => fn th =>
-        {kind = (case edge prop of SOME e => Edge e | NONE => Plain),
+        {kind = (case dest_edge thy1 S prop of SOME e => Edge e | NONE => Plain),
          name = SOME thm_name, rule = Morphism.thm to_theory th})
         props assumption_locals;
 
@@ -1287,13 +1409,19 @@ fun define b {context = header_ctxt, S, substitution}
 (*the concept of a header: its type, then its predicate*)
 fun declare (header as {name = b, assumes, ...}: header) thy =
   let
-    val ({name, parent, views, ...}, thy1) = declare_type header thy;
+    (*for the where clauses, on the theory before the views: a proposition that names one of
+      them does not parse there, and is none that a where uses; read_assumptions parses it
+      again, where an error is reported.  A parse error is ERROR, or EXCEPTIONS where no parse
+      decodes (Syntax_Phases.parse_term)*)
+    fun parse_where ctxt s =
+      [Syntax.parse_prop ctxt s] handle ERROR _ => [] | Exn.EXCEPTIONS _ => [];
+    fun parse ctxt = map (flat o #closed o parse_clause parse_where ctxt) assumes;
+    val ({name, parent, views, ...}, thy1) = declare_type parse header thy;
     val assumes' =
       (map o apfst o map o apfst o apsnd o map)
         (Attrib.check_src (Proof_Context.init_global thy1)) assumes;
     val (reading as {S, ...}, assumptions) =
       read_assumptions thy1 name assumes';
-    val base = Concept_Type.base_name thy1;
     (*a parent with a qualifier that is the name of a fact of the concept: equality, where the
       concept has a type of its own, and item_rules.  The name of the major parent is refused by
       the type layer*)
@@ -1311,14 +1439,11 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
     val _ = maps #1 assumes |> List.app (fn ((a, _), _) =>
       check_reserved_name "an assumption" [item_rules] a);
     fun part c = Concept_Type.apply_views thy1 [c] S;
-    (*the major parent holds of its view of S, or of S itself for a concept without a type of
-      its own; without a major parent the predicate concept holds of S*)
     val major =
-      (case (parent, views) of
-        (NONE, _) => (NONE, Major base, holds base S)
-      | (SOME (_, P), {name = c, qualifier = NONE, ...} :: _) =>
-          (SOME (Long_Name.base_name P), View (c, P), holds P (part c))
-      | (SOME (_, P), _) => (SOME (Long_Name.base_name P), Major P, holds P S));
+      (case major_kind thy1 name of
+        kind as View (c, P) => (SOME (Long_Name.base_name P), kind, holds P (part c))
+      | kind as Major P => (Option.map (Long_Name.base_name o #2) parent, kind, holds P S)
+      | _ => raise Match);
     val qualified =
       views |> map_filter (fn {name = c, qualifier = SOME q, parent = (_, P), ...} =>
           SOME (SOME q, View (c, P), holds P (part c))

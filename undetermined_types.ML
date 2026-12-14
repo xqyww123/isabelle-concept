@@ -10,6 +10,7 @@ whose annotation determines these types, as the user wrote them.
 signature UNDETERMINED_TYPES =
 sig
   val to_annotate: (string * sort) list -> term -> term list
+  val annotations: Proof.context -> term list -> string
   val message: Proof.context -> term list -> string
 end;
 
@@ -41,16 +42,20 @@ fun to_annotate determined t =
     val chosen = map term_for (fold (union (op =) o open_vars) candidates []);
   in filter (member (op aconv) chosen) candidates end;
 
-(*what to say about a term with these terms to annotate, each printed as the user wrote it*)
-fun message ctxt terms =
+(*the annotations that these terms need, as a noun phrase, each term printed as the user wrote
+  it*)
+fun annotations ctxt terms =
   let
     (*a number literal without the type that the printer would add*)
     val ctxt' = Config.put Printer.show_type_emphasis false ctxt;
     val print = quote o Syntax.string_of_term ctxt';
   in
     (case terms of
-      [u] => "needs a type annotation on the term " ^ print u
-    | _ => "needs type annotations on the terms " ^ commas (map print terms))
+      [u] => "a type annotation on the term " ^ print u
+    | _ => "type annotations on the terms " ^ commas (map print terms))
   end;
+
+(*what to say about a term with these terms to annotate*)
+fun message ctxt terms = "needs " ^ annotations ctxt terms;
 
 end;
