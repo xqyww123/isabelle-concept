@@ -109,6 +109,40 @@ ML \<open>
   val _ = \<^assert> (path = [\<^const_name>\<open>pointed.monoid\<close>] andalso term aconv \<^term>\<open>z.monoid\<close>);
 \<close>
 
+text \<open>The term of such a clause is read as any term is: the constant written by an alias or by
+  an abbreviation says nothing too.\<close>
+
+concept 'a ptd_a = "'a monoid" + pa :: 'a
+concept 'a ptd_b = "'a monoid" + pb :: 'a
+concept_family zq
+
+concept_instance zq: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  by (auto simp: algebra_simps)
+
+alias zqm = zq.monoid
+abbreviation "zqm' \<equiv> zq.monoid"
+
+concept_instance zq: "int ptd_a"
+  where monoid = zqm  pa = "0"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance zq: "int ptd_b"
+  where monoid = zqm'  pb = "0"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    [(\<^const_name>\<open>zq.ptd_a\<close>, \<^const_name>\<open>ptd_a.monoid\<close>),
+     (\<^const_name>\<open>zq.ptd_b\<close>, \<^const_name>\<open>ptd_b.monoid\<close>)] |> List.app (fn (c, view) =>
+      let val [{path, term, ...}] = sources thy c
+      in \<^assert> (path = [view] andalso term aconv \<^term>\<open>zq.monoid\<close>) end);
+\<close>
+
 text \<open>A deeper member continues the nearest member.\<close>
 
 concept_instance z: marked
@@ -584,6 +618,13 @@ ML \<open>
           "if G: \"'a monoid\" for H :: \"'a set\""))
       ("Cannot define \"s.pointed\"⌂ with \"monoid = s.monoid G UNIV\". The monoid part of " ^
         "\"s.pointed\" must be \"s.monoid G H\"");
+  (*the term is read as any term is: a view that does not fit the parameter is the type error
+    of Isabelle*)
+  val _ =
+    \<^assert> (String.isPrefix "Type unification failed"
+      (#1 (marks (error_of
+        ("s: \"'a pointed\" where monoid = \"s.monoid (cmark.monoid G) H\"  " ^
+          "pt = \"monoid.one (group.monoid G)\" if G: \"'a group\" for H")))));
   (*the node that the path names has no constant of its own: the member that is continued is
     named*)
   val _ = check (error_of "u: \"int marked\" where group = zg  mark = \"0\"")
@@ -935,9 +976,10 @@ text \<open>An equation of rewrites whose left side, as read, is the structure t
   under views of major parents, one or several or a composite name, with premises or not, is
   refused in both modes, before the other checks of the equation; the text names the part by
   the owner concept of its type and the where clause to write instead
-  (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7).  Not looked at: a part on the right side, the
-  instance itself on the left, a view of another term, the instance's constant on other
-  arguments, the view of a component, and an equation under a quantifier.\<close>
+  (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7).  An item that is not an equation under premises
+  (under a quantifier, a conjunction, a meta equality) is refused before that.  Not looked at:
+  a part on the right side, the instance itself on the left, a view of another term, the
+  instance's constant on other arguments, and the view of a component.\<close>
 
 definition under :: "'a group \<Rightarrow> 'a monoid" where "under G = group.monoid G"
 
@@ -1014,11 +1056,21 @@ ML \<open>
     "The rewriting \"group.monoid t.group = t.monoid\"⌂ cannot have the monoid part of \"t.comm_group\" as its left side\n\
     \Please write the where clause \"monoid = t.monoid\" instead";
 
+  (*not an equation under premises: refused, before the other checks*)
+  fun not_equation eq =
+    check (on_ints eq)
+      ("The rewriting \"" ^ eq ^ "\"⌂ must have the form \"left = right\" or " ^
+        "\"premises \<Longrightarrow> left = right\"");
+  val _ = not_equation "\<And>n::int. group.monoid e = zint";
+  val _ = not_equation "\<forall>n::int. dbl (group.monoid e) n = n + n";
+  val _ = not_equation "group.monoid e = zint \<and> True";
+  val _ = not_equation "group.monoid e \<equiv> zint";
+  val _ = not_equation "0 < (n::int) \<Longrightarrow> group.monoid e = zint \<and> True";
+
   (*not looked at*)
   val _ = check (on_ints "under e = group.monoid e") "no error";
   val _ = check (on_ints "e = zg") "no error";
   val _ = check (on_ints "group.monoid zg = zint") "no error";
-  val _ = check (on_ints "\<And>n::int. group.monoid e = zint") "no error";
   val _ =
     check (declared "" "holder" " where carrier = \"UNIV :: int set\"  part = zint" "holder.part e = zint")
       "no error";

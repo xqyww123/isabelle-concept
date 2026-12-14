@@ -753,34 +753,27 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     (* the clauses whose path walks the major chain only, in a family *)
 
     (*A member that continues another has every node from that node on from it.  A clause
-      whose path walks the major chain only gives such a node: its term must be the constant of
-      the node that the path names, on the parameters of the member; the clause then says
-      nothing.  Else the approved text.  The term is compared as it is written, before types:
-      a parameter stands with or without views of major parents, written one by one or as a
-      composite name, and types that do not fit are those of the member that is continued,
-      which the type layer reports.  Zone D reads none of the names compared: the constant
-      stands under its family, a view of a major parent or a composite name under its concept,
-      and the parameters are fixed*)
+      whose path walks the major chain only gives such a node: read as any term is, it must be
+      the constant of the node that the path names on the parameters of the member, as the
+      member that is continued takes them; the clause then says nothing.  Else the approved
+      text*)
     val param_names = map (#1 o dest_Free) params;
-    fun parameter t =
-      (case Concept_Type.below_major_views thy t of
-        Const (c, _) $ u => if Concept_Type.is_composite_name thy c then parameter u else NONE
-      | Free (x, _) => SOME x
-      | _ => NONE);
     fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
       let
         val own =
           (case Concept_Type.own_layer thy {family = a, concept = node} of
             (_, SOME {member, exact = true, ...}) => SOME member
           | _ => NONE);
-        val (head, args) = strip_comb (Type.strip_constraints (Syntax.parse_term context rhs));
-        val on_params =
-          (case head of
-            Const (c, _) => SOME c = own andalso map parameter args = map SOME param_names
-          | _ => false);
+        val read = Syntax.read_term context rhs;
+        val restates =
+          (case own of
+            SOME c =>
+              read aconv Syntax.check_term context
+                (list_comb (Const (c, dummyT), Concept_Type.passed_to thy c params))
+          | NONE => false);
         val xname = member_name a D;
       in
-        on_params orelse
+        restates orelse
           error ("Cannot define " ^ quote xname ^ Position.here pos ^ " with " ^
             quote (space_implode "." (map #1 path) ^ " = " ^ as_written rhs) ^ ". The " ^
             Long_Name.base_name layer ^ " part of " ^ quote xname ^ " must be " ^
@@ -1453,28 +1446,27 @@ fun check_conjoined ctxt s prop =
 (*the approved text where the left side of the equation s of rewrites, read as prop with the
   sides given, is, under views of major parents, the structure term t of the instance named
   xname (8.2): an error, which names the where clause to write instead*)
-fun check_left_side ctxt (xname, t) s prop sides =
-  sides |> Option.app (fn (lhs, rhs) =>
-    let val thy = Proof_Context.theory_of ctxt in
-      (case Concept_Type.strip_major_views thy lhs of
-        (_ :: _, u) =>
-          if u aconv t then
-            let
-              val part =
-                Long_Name.base_name (#1 (the (Concept_Type.owner_of_type thy (fastype_of lhs))));
-              val suffix =
-                (case Logic.strip_imp_prems prop of
-                  [] => ""
-                | [_] => ", if the rewriting holds without its premise"
-                | _ => ", if the rewriting holds without its premises");
-            in
-              error ("The rewriting " ^ quoted s ^ " cannot have the " ^ part ^ " part of " ^
-                quote xname ^ " as its left side\nPlease write the where clause " ^
-                quote (part ^ " = " ^ Syntax.string_of_term ctxt rhs) ^ " instead" ^ suffix)
-            end
-          else ()
-      | _ => ())
-    end);
+fun check_left_side ctxt (xname, t) s prop (lhs, rhs) =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case Concept_Type.strip_major_views thy lhs of
+      (_ :: _, u) =>
+        if u aconv t then
+          let
+            val part =
+              Long_Name.base_name (#1 (the (Concept_Type.owner_of_type thy (fastype_of lhs))));
+            val suffix =
+              (case Logic.strip_imp_prems prop of
+                [] => ""
+              | [_] => ", if the rewriting holds without its premise"
+              | _ => ", if the rewriting holds without its premises");
+          in
+            error ("The rewriting " ^ quoted s ^ " cannot have the " ^ part ^ " part of " ^
+              quote xname ^ " as its left side\nPlease write the where clause " ^
+              quote (part ^ " = " ^ Syntax.string_of_term ctxt rhs) ^ " instead" ^ suffix)
+          end
+        else ()
+    | _ => ())
+  end;
 
 (*The context of the obligation on the instance t: the constant at the head of t, below views of
   major parents, is read at the type that it has in t.  Else, on an instance with a type
@@ -1488,7 +1480,8 @@ fun constrain_instance t ctxt =
 
 (*The equations of rewrites that are kept (step 3), of the instance named xname with the
   structure term t, read in the context of the obligation, with the names of their attributes
-  checked there.  One whose left side is t under views of major parents is refused.  It is
+  checked there.  One that is not an equation under premises is refused, and so is one whose
+  left side is t under views of major parents.  It is
   redundant where its two sides are the same term once the arguments of the constant at the
   head of each are rewritten by the selector Simpset, in the context judging: the approved
   warning, and the equation is left out*)
@@ -1502,13 +1495,15 @@ fun read_rewrites ctxt (xname, t) judging rewrites =
       let
         val binding = (a, map (Attrib.check_src ctxt) atts);
         val prop = Syntax.read_prop ctxt s;
-        val sides = try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl) prop;
-        val _ = check_left_side ctxt (xname, t) s prop sides;
+        val (lhs, rhs) =
+          (case try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl) prop of
+            SOME sides => sides
+          | NONE =>
+              error ("The rewriting " ^ quoted s ^ " must have the form \"left = right\" or " ^
+                "\"premises \<Longrightarrow> left = right\""));
+        val _ = check_left_side ctxt (xname, t) s prop (lhs, rhs);
         val _ = check_conjoined ctxt s prop;
-        val redundant =
-          (case sides of
-            SOME (lhs, rhs) => normal lhs aconv normal rhs
-          | NONE => false);
+        val redundant = normal lhs aconv normal rhs;
       in
         if redundant then
           (warning ("The rewriting " ^ quoted s ^ " is redundant and thus ignored"); NONE)
