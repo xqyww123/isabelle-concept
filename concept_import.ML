@@ -1513,7 +1513,10 @@ fun provided_elsewhere thy t =
       (case Option.mapPartial (Concept_Type.get_instance thy) name of
         NONE => true
       | SOME {sources, ...} =>
-          (case find_first (fn {path, by_major, ...} => by_major andalso path = views) sources of
+          (case
+            find_first (fn {path, origin, ...} =>
+              origin = Concept_Type.From_Major_Clause andalso path = views) sources
+           of
             SOME {term = s, ...} => unconditional_instance thy s
           | NONE => false));
     (*each node: the concepts of the lookup chain of its concept on it, and the views with a

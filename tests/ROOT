@@ -155,6 +155,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Header_Hooks_Test
     Normalize_Simp_Test
     Where_Clauses_Test
+    Print_Concept_Test
 
 session Concept_Reasoner_Test in "Reasoner" = Concept +
   description "

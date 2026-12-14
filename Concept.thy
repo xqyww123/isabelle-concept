@@ -3,7 +3,8 @@ theory Concept
   keywords "concept" :: thy_decl_block
     and "concept_instance" :: thy_goal_defn
     and "concept_family" :: thy_decl
-    and "print_instances_of_concept" "print_instances_of_family" "print_concept_notations" :: diag
+    and "print_instances_of_concept" "print_instances_of_family" "print_concept_notations"
+      "print_concept" :: diag
     and "import_concept" :: thy_decl
     and "use_concept" :: prf_goal % "proof"
   abbrevs "=_{}" = "\<^sub>\<emptyset>"
@@ -91,6 +92,8 @@ ML_file \<open>view_step.ML\<close>
 ML_file \<open>concept_notation.ML\<close>
 
 setup \<open>Concept_Notation.setup\<close>
+
+ML_file \<open>concept_print.ML\<close>
 
 text \<open>An implication and a bounded quantification at the head of a conclusion are opened by
   extraction rules: what they add as a premise stays on what is taken out.\<close>

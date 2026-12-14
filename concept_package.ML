@@ -142,7 +142,9 @@ sig
     chain: theory -> string list, errors: {global_interpretation: string, sublocale: string}}
   type defined = {whose: whose, binding: binding, mixfix: mixfix, lhs: term}
   structure Defined: HOOKS where type arg = defined and type state = local_theory
+  val concept_block: theory -> string -> block
   val target: block -> Named_Target.other_target
+  val check_concept: theory -> xstring * Position.T -> string
   val check_constant: string -> binding -> Proof.context -> unit
   val strict_mode: bool Config.T
   val check_fact_name: string -> binding -> Proof.context -> unit
@@ -2009,16 +2011,15 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
        pretty = pretty}}
   end;
 
+(*the full name of a concept as a user writes it, reported at the name as a locale is*)
+fun check_concept thy = #1 o Name_Space.check (Context.Theory thy) (#concepts (Data.get thy));
+
 (*a name that a user writes for a target is first tried as the name of a concept*)
 val _ =
   Theory.setup (Context.theory_map (Named_Target.Other_Target.add 0 (fn (thy, (xname, pos)) =>
     fn NONE =>
-        if names_concept thy xname then
-          (*reported at the name, as a locale is*)
-          let
-            val (name, _) =
-              Name_Space.check (Context.Theory thy) (#concepts (Data.get thy)) (xname, pos);
-          in SOME (target (concept_block thy name)) end
+        if names_concept thy xname
+        then SOME (target (concept_block thy (check_concept thy (xname, pos))))
         else NONE
       | some => some)));
 

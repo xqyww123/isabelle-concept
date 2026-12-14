@@ -10,6 +10,7 @@ signature THREAD_MESSAGES =
 sig
   val warnings: (unit -> 'a) -> 'a * string list
   val tracing: (unit -> 'a) -> 'a * string list
+  val writelns: (unit -> 'a) -> 'a * string list
 end;
 
 structure Thread_Messages: THREAD_MESSAGES =
@@ -24,6 +25,7 @@ fun hooked name (hook: (string list -> unit) Unsynchronized.ref) =
 
 val warning_hook = hooked "warning" Private_Output.warning_fn;
 val tracing_hook = hooked "tracing" Private_Output.tracing_fn;
+val writeln_hook = hooked "writeln" Private_Output.writeln_fn;
 
 fun capture {hook, sinks, installed} f =
   let
@@ -52,5 +54,6 @@ fun capture {hook, sinks, installed} f =
 
 fun warnings f = capture warning_hook f;
 fun tracing f = capture tracing_hook f;
+fun writelns f = capture writeln_hook f;
 
 end;
