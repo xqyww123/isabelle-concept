@@ -210,6 +210,34 @@ val _ = check ("the list in pz's block: " ^ listed \<^context> false)
      "infixl \<open>\<circledcirc>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>",
      "\<open>_\<dagger>\<close> [1000] 999    'a \<Rightarrow> 'a  \<leadsto>  pz.pinv \<S>",
      "infixl \<open>\<odot>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>"]);
+(*the exports for print_concept and the search: the list key by key; a key's annotation with an
+  index after its first delimiter, in either quotes*)
+val ctxt = \<^context>;
+val listed_keys = Concept_Notation.notations ctxt {names = false};
+val _ = check "the lines key by key"
+  (maps (Concept_Notation.key_lines ctxt) listed_keys = Concept_Notation.notation_lines ctxt {names = false});
+fun annotations index quote_with =
+  map (fn (key, _) => Concept_Notation.key_annotation \<^theory> key index quote_with) listed_keys;
+val _ = check ("annotations with an index: " ^ commas (annotations (SOME "\<S>") quote))
+  (annotations (SOME "\<S>") quote =
+    ["infixl \"\<cdot>\<^bsub>\<S>\<^esub>\" 70", "infixl \"\<circledcirc>\<^bsub>\<S>\<^esub>\" 70",
+     "\"_\<dagger>\<^bsub>\<S>\<^esub>\" [1000] 999", "infixl \"\<odot>\<^bsub>\<S>\<^esub>\" 70"]);
+val _ = check ("annotations without an index: " ^ commas (annotations NONE cartouche))
+  (annotations NONE cartouche =
+    ["infixl \<open>\<cdot>\<close> 70", "infixl \<open>\<circledcirc>\<close> 70", "\<open>_\<dagger>\<close> [1000] 999",
+     "infixl \<open>\<odot>\<close> 70"]);
+\<close>
+
+end
+
+context monoid
+begin
+
+ML \<open>
+val _ = check "a constant's annotation with an index"
+  (map (fn (key, _) => Concept_Notation.key_annotation \<^theory> key (SOME "\<S>") quote)
+      (Concept_Notation.notations \<^context> {names = false}) =
+    ["infixl \"*\<^bsub>\<S>\<^esub>\" 70", "\"\<one>\<^bsub>\<S>\<^esub>\""]);
 \<close>
 
 end

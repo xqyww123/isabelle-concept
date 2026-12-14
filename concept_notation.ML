@@ -71,6 +71,9 @@ sig
   val examine: theory -> string -> candidate list -> typ -> examined
   val type_fit_reading: Proof.context -> Proof.context
   val folding: bool Config.T
+  val key_annotation: theory -> string -> string option -> (string -> string) -> string
+  val notations: Proof.context -> {names: bool} -> (string * candidate list) list
+  val key_lines: Proof.context -> string * candidate list -> string list
   val notation_lines: Proof.context -> {names: bool} -> string list
   val notations_text: Proof.context -> {names: bool} -> string
   val separate_statements: Proof.context -> Proof.context
@@ -310,9 +313,9 @@ fun plain_template ctxt mx =
     | _ => raise Fail "plain_template: no template")
   end;
 
-(*The text of a mixfix template with one more argument right after its first delimiter, and
-  the number of arguments before it.  This follows the scanner of Syntax_Ext.read_mfix.*)
-fun insert_argument text =
+(*The text of a mixfix template with s right after its first delimiter, and the number of
+  arguments before it.  This follows the scanner of Syntax_Ext.read_mfix.*)
+fun insert_after_delimiter s text =
   let
     val meta = member (op =) ["'", "(", ")", "/", "_", "\<index>", Symbol.open_, Symbol.close];
     fun plain s = not (meta s) andalso not (Symbol.is_blank s);
@@ -340,10 +343,10 @@ fun insert_argument text =
 
     fun scan ss args acc =
       (case delimiter ss [] of
-        (d as _ :: _, rest) => (implode (rev acc) ^ implode (rev d) ^ "_" ^ implode rest, args)
+        (d as _ :: _, rest) => (implode (rev acc) ^ implode (rev d) ^ s ^ implode rest, args)
       | ([], _) =>
           (case ss of
-            [] => (implode (rev acc) ^ "_", args)
+            [] => (implode (rev acc) ^ s, args)
           | "_" :: rest => scan rest (args + 1) ("_" :: acc)
           | "'" :: s :: rest => scan rest args (s :: "'" :: acc)
           | "(" :: (rest as s :: _) =>
@@ -354,6 +357,9 @@ fun insert_argument text =
                 in scan rest' args (rev digits @ ("(" :: acc)) end
           | s :: rest => scan rest args (s :: acc)));
   in scan (Symbol.explode text) 0 [] end;
+
+(*one more argument right after the first delimiter*)
+val insert_argument = insert_after_delimiter "_";
 
 
 (* the productions of a key *)
@@ -637,30 +643,41 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
 (*the annotation of a template, as messages and the list of notations quote it (2.7): an infix
   or a binder as such, else the template, without a list of priorities that are all 0 and without
   the priority 1000; index: what follows the first delimiter, "\<index>" for an indexed
-  production*)
-fun annotation_with index ({key, text, priorities, priority}: template) =
+  production; quote_with: cartouche or quote*)
+fun annotation_with quote_with index ({key, text, priorities, priority}: template) =
   let
     val p = string_of_int priority;
     fun template () =
-      cartouche text ^
+      quote_with text ^
       (if forall (fn q => q = 0) priorities then "" else " [" ^ commas (map string_of_int priorities) ^ "]") ^
       (if priority = 1000 then "" else " " ^ p);
   in
     (case (key, priorities) of
       ([Term_Slot, Delimiter d, Term_Slot], [p1, p2]) =>
-        let val sy = cartouche (Syntax_Ext.escape d ^ index) in
+        let val sy = quote_with (Syntax_Ext.escape d ^ index) in
           if p1 = priority andalso p2 = priority + 1 then "infixl " ^ sy ^ " " ^ p
           else if p1 = priority + 1 andalso p2 = priority then "infixr " ^ sy ^ " " ^ p
           else if p1 = priority + 1 andalso p2 = priority + 1 then "infix " ^ sy ^ " " ^ p
           else template ()
         end
     | ([Delimiter d, Binder_Slot, Delimiter ".", Term_Slot], [0, q]) =>
-        "binder " ^ cartouche (Syntax_Ext.escape d ^ index) ^
+        "binder " ^ quote_with (Syntax_Ext.escape d ^ index) ^
           (if q = priority then "" else " [" ^ string_of_int q ^ "]") ^ " " ^ p
     | _ => template ())
   end;
 
-val annotation = annotation_with "";
+val annotation = annotation_with cartouche "";
+
+(*the annotation of the template in force for a symbol key, with the index of the given
+  structure, or none, right after its first delimiter; quote_with: cartouche or quote*)
+fun key_annotation thy key index_structure quote_with =
+  let
+    val {key = k, text, priorities, priority} = #template (the (registration thy key));
+    val index = index_text (case index_structure of SOME s => Explicit_Form s | NONE => Implicit_Form);
+  in
+    annotation_with quote_with index
+      {key = k, text = #1 (insert_after_delimiter index text), priorities = priorities, priority = priority}
+  end;
 
 (*an indexed production as its library wrote it, for D16's variant: the template it amounts to,
   its index written "\<index>"*)
@@ -671,7 +688,7 @@ fun indexed_annotation key (xprod as Syntax_Ext.XProd (_, xsymbs, _, p)) =
       | text (Syntax_Ext.Space s) = s
       | text _ = "";
   in
-    annotation_with "\<index>"
+    annotation_with cartouche "\<index>"
       {key = key, text = implode (map text xsymbs), priorities = argument_priorities xprod, priority = p}
   end;
 
@@ -4312,28 +4329,29 @@ fun notations ctxt {names} =
     fun delimiters key = implode (map_filter (fn Delimiter d => SOME d | _ => NONE) (the_key thy key));
   in sort (string_ord o apply2 (delimiters o #1)) symbols @ sort (string_ord o apply2 #1) others end;
 
-(*The lines of the list: a key with one candidate on one line, key, type and term; else the key
-  on a line of its own, and each candidate on its own line below, the arrows aligned.  Terms in
-  the stock form, the key excluded, so that a name's own reading prints with its long name.*)
-fun notation_lines ctxt names =
+(*The lines of a key with its candidates in the list: one candidate on one line, key, type and
+  term; else the key on a line of its own, and each candidate on its own line below, the arrows
+  aligned.  Terms in the stock form, the key excluded, so that a name's own reading prints with
+  its long name.*)
+fun key_lines ctxt (key, cands) =
   let
     val thy = Proof_Context.theory_of ctxt;
     val stock = Config.put folding false ctxt;
     val arrow = "  \<leadsto>  ";
-    fun key_text key =
-      if is_symbol_key key then annotation (#template (the (registration thy key))) else key;
-    fun item key ({term, ...}: candidate) =
-      let
-        val ctxt' =
-          if is_symbol_key key then stock else Proof_Context.exclude_consts (Symset.make [key]) stock;
-      in (string_of_type ctxt' {sorts = false} (fastype_of term), line_of_term ctxt' term) end;
-    fun group (key, cands) =
-      (case map (item key) cands of
-        [(T, t)] => [key_text key ^ "    " ^ T ^ arrow ^ t]
-      | items =>
-          let val w = fold (Integer.max o width o #1) items 0
-          in key_text key :: map (fn (T, t) => "  " ^ pad w T ^ arrow ^ t) items end);
-  in maps group (notations ctxt names) end;
+    val key_text = if is_symbol_key key then annotation (#template (the (registration thy key))) else key;
+    val ctxt' = if is_symbol_key key then stock else Proof_Context.exclude_consts (Symset.make [key]) stock;
+    fun item ({term, ...}: candidate) =
+      (string_of_type ctxt' {sorts = false} (fastype_of term), line_of_term ctxt' term);
+  in
+    (case map item cands of
+      [(T, t)] => [key_text ^ "    " ^ T ^ arrow ^ t]
+    | items =>
+        let val w = fold (Integer.max o width o #1) items 0
+        in key_text :: map (fn (T, t) => "  " ^ pad w T ^ arrow ^ t) items end)
+  end;
+
+(*the lines of the list*)
+fun notation_lines ctxt names = maps (key_lines ctxt) (notations ctxt names);
 
 (*what print_concept_notations prints (12.7 where there is nothing to list)*)
 fun notations_text ctxt {names} =
