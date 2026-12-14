@@ -77,6 +77,8 @@ sig
   val holds: string -> term -> term
   val app: theory -> term -> term -> term
   val making_form: Proof.context -> bool
+  val call_simpset: Proof.context -> simpset option
+  val note_call_simpset: simpset -> Proof.context -> Proof.context
   val replaced_simpset: Proof.context -> simpset option
   val contextual_simpset: Proof.context -> simpset
   val trace: bool Config.T
@@ -1695,6 +1697,20 @@ fun bounded simplifying f ctxt =
     | result => result)
   end;
 
+(*The simpset of a call: the one that the outermost call of simp came in with (noted at
+  Concept.simp_entry), or that a search outside any simp starts from.  The first one noted
+  stays: a simplification inside does not replace it.  Searches under simpsets that are not the
+  same value share no record*)
+structure Call_Simpset = Proof_Data
+(
+  type T = simpset option;
+  fun init _ = NONE;
+);
+
+val call_simpset = Call_Simpset.get;
+
+fun note_call_simpset ss = Call_Simpset.map (fn NONE => SOME ss | noted => noted);
+
 (*the simpset that the selector Simpset replaced on a context, where it is put on one that has
   not had it: the contextual simpset of a search that a run of the selector Simpset starts*)
 structure Replaced_Simpset = Proof_Data
@@ -1827,7 +1843,7 @@ fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
   replaces is that of the simp call where none is noted (4.13 of the cache plan)*)
 fun put_as_selector_simpset ss ctxt =
   ctxt
-  |> Concept.note_call_simpset (Simplifier.simpset_of ctxt)
+  |> note_call_simpset (Simplifier.simpset_of ctxt)
   |> Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept)
   |> Simplifier.put_simpset ss
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)

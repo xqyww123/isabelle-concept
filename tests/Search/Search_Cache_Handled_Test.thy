@@ -114,7 +114,7 @@ proof -
   ML_val \<open>
     val ctxt = \<^context>;
     val ss5 = Simplifier.simpset_of (ctxt |> Simplifier.add_proc \<^simproc>\<open>u5\<close>);
-    fun in5 c = Concept.note_call_simpset ss5 (put_simpset ss5 c);
+    fun in5 c = Concept_Type.note_call_simpset ss5 (put_simpset ss5 c);
     fun outer closing s c =
       (seen5 := []; calls := 0;
        ignore (Concept_Search.search_with_counts {max_distance = NONE, closing = closing}
@@ -176,7 +176,7 @@ proof -
     val P2 = Thm.assume (Thm.cterm_of ctxt (S.goal ctxt "grp K0"));
     fun dealt ths c =
       c |> fold (fn th => #2 o Simplifier.mksimps_context th) ths |> Simplifier.add_prems [P1, P2];
-    fun asked ths c = [shown c (searched (dealt ths (Concept.note_call_simpset ss5 c)) "grp K0")];
+    fun asked ths c = [shown c (searched (dealt ths (Concept_Type.note_call_simpset ss5 c)) "grp K0")];
     val (f12, f21) = (asked [P1, P2], asked [P2, P1]);
     val (a, b, ab, aa) = (made [f12], made [f21], made [f12, f21], made [f12, f12]);
     val (rs, _) = in_table (fn c => (f12 c, f21 c)) ctxt;
@@ -226,7 +226,7 @@ proof -
       (seen5 := [];
        ignore (Concept_Search.search_with_counts
          {max_distance = NONE, closing = Concept_Search.simplifier NONE}
-         (Concept.note_call_simpset ss (put_simpset ss c)) (S.goal c s));
+         (Concept_Type.note_call_simpset ss (put_simpset ss c)) (S.goal c s));
        ! seen5);
     val Fa = outer "grp (o5f G K)" and Fb = outer "grp (o5f' G K)";
     fun q fs = (q_made := 0; ignore (made_by ctxt (map (fn f => ignore o f) fs)); ! q_made);

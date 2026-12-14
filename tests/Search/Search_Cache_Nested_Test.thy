@@ -87,7 +87,7 @@ proof -
       premises of the two searches are the same; those of the simpset of the call are not*)
     val ss_user =
       basic_with [\<^simproc>\<open>outer_probing\<close>, \<^simproc>\<open>user_probing\<close>, \<^simproc>\<open>user_sub\<close>] ctxt;
-    fun user c = Concept.note_call_simpset ss_user (put_simpset ss_user c);
+    fun user c = Concept_Type.note_call_simpset ss_user (put_simpset ss_user c);
     fun by_user c = simp_on (user c) "Q 0 \<Longrightarrow> oprobe G";
     fun by_selector c =
       ignore (Seq.pull (Concept_Type.selector_simp_tac (user c) [] 1
@@ -218,7 +218,7 @@ proof -
         (put_simpset HOL_basic_ss ctxt
          |> Simplifier.add_proc \<^simproc>\<open>user_unconditional\<close>
          |> Simplifier.add_simps @{thms if_cancel subset_refl});
-    fun unc c = Concept.note_call_simpset ss_unc (put_simpset ss_unc c);
+    fun unc c = Concept_Type.note_call_simpset ss_unc (put_simpset ss_unc c);
     fun x_alone c = simp_on (unc c) "uunc G";
     fun outer_O c =
       shown c (Concept_Search.search_with_counts {max_distance = NONE, closing = ! unc_closing}
@@ -412,7 +412,7 @@ proof -
           [\<^simproc>\<open>user_unconditional\<close>, \<^simproc>\<open>user_o\<close>, \<^simproc>\<open>user_lp\<close>,
            \<^simproc>\<open>user_unc_lp\<close>, \<^simproc>\<open>user_lp_o\<close>, \<^simproc>\<open>user_ok\<close>]
          |> Simplifier.add_simps @{thms if_cancel subset_refl});
-    fun unc c = Concept.note_call_simpset ss_unc (put_simpset ss_unc c);
+    fun unc c = Concept_Type.note_call_simpset ss_unc (put_simpset ss_unc c);
     fun x_alone c = (simp_on (unc c) "uunc G"; "X");
     fun outer s c =
       shown c (Concept_Search.search_with_counts
@@ -577,7 +577,7 @@ proof -
         (put_simpset HOL_basic_ss ctxt
          |> Simplifier.add_proc \<^simproc>\<open>user_x\<close>
          |> Simplifier.add_simps @{thms if_cancel subset_refl});
-    fun x c = Concept.note_call_simpset ss_x (put_simpset ss_x c);
+    fun x c = Concept_Type.note_call_simpset ss_x (put_simpset ss_x c);
     fun x1_alone c = (simp_on (x c) "ux G"; "X1");
     fun outer_O1 c =
       shown c (Concept_Search.search_with_counts

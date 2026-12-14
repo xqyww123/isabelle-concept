@@ -218,8 +218,7 @@ fun without_cache_where wrap f ctxt x =
 (*ctxt without a table of the concept cache, which is not put back: an attribute that changes
   the concept data of a proof context takes it out before the change, so that no table spans it
   (6.2 of the plan of the cache)*)
-fun take_table_out ctxt =
-  #1 (Concept.Cache_Slot.invoke (Context.Proof ctxt) Concept.No_Table (ctxt, I));
+val take_table_out = Concept.put_slot Concept.No_Table;
 
 
 

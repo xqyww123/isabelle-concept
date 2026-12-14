@@ -2947,7 +2947,8 @@ fun call_simpset ctxt =
   let
     val ss = Concept_Type.contextual_simpset ctxt;
     val solvers =
-      Simplifier.solvers (Simplifier.put_simpset (the_default ss (Concept.call_simpset ctxt)) ctxt);
+      Simplifier.solvers
+        (Simplifier.put_simpset (the_default ss (Concept_Type.call_simpset ctxt)) ctxt);
   in
     Concept_Type.closing_simpset ctxt
       (Simplifier.simpset_of (Simplifier.put_solvers solvers (Simplifier.put_simpset ss ctxt)))
@@ -3233,7 +3234,7 @@ fun cache_key_of ({max_leaps, unconditional, ...}: search_args)
    premises = map Thm.prop_of (Premises.get ctxt),
    simp_prems = map Thm.prop_of (Simplifier.prems_of ctxt),
    assumed = map Thm.prop_of (Simplifier.assumed_prems ctxt), closing = closing,
-   call_prems = call_prems, came_in = Concept.call_simpset ctxt,
+   call_prems = call_prems, came_in = Concept_Type.call_simpset ctxt,
    making_form = Concept_Type.making_form ctxt, handled = Intro.handled_premises ctxt}: cache_key;
 
 fun same_key (k: cache_key, k': cache_key) =
@@ -4004,15 +4005,22 @@ structure Cache = Proof_Data
 
 fun new_table () = SOME (Synchronized.var "concept_cache" Termtab.empty);
 
-(*for the slot of the cache in Pure: a new table, one where none is, or none; and what puts
-  the slot back as it was*)
+(*for the slot of the cache in Pure (Concept.cache_slot): a new table; one where none is; that
+  with the simpset of the call noted; none; the table of another context*)
 val _ =
-  Theory.setup (Context.theory_map (Concept.Cache_Slot.add 0 (fn what => fn (ctxt, put_back) =>
-    (case what of
-      Concept.New_Table => (Cache.put (new_table ()) ctxt, Cache.put (Cache.get ctxt) o put_back)
-    | Concept.Table_If_None =>
-        (if is_some (Cache.get ctxt) then ctxt else Cache.put (new_table ()) ctxt, put_back)
-    | Concept.No_Table => (Cache.put NONE ctxt, Cache.put (Cache.get ctxt) o put_back)))));
+  Theory.setup (Context.theory_map (Concept.Cache_Slot.add 0 (fn what => fn ctxt =>
+    let
+      fun table_if_none ctxt =
+        if is_some (Cache.get ctxt) then ctxt else Cache.put (new_table ()) ctxt;
+    in
+      (case what of
+        Concept.New_Table => Cache.put (new_table ()) ctxt
+      | Concept.Table_If_None => table_if_none ctxt
+      | Concept.Simp_Entry =>
+          table_if_none (Concept_Type.note_call_simpset (Simplifier.simpset_of ctxt) ctxt)
+      | Concept.No_Table => Cache.put NONE ctxt
+      | Concept.Slot_Of from => Cache.put (Cache.get from) ctxt)
+    end)));
 
 (*under a trace the cache neither gives a search nor keeps it: the trace shows all that the
   call does (4.5 of the cache plan)*)

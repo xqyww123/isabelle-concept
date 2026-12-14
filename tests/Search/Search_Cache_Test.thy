@@ -65,7 +65,7 @@ ML \<open>
       cgrp_G;
   (*the simpset of the call is noted first, as at the entry of simp: add_prems makes another
     simpset, and the key compares the one of the call by identity*)
-  fun noted c = Concept.note_call_simpset (Simplifier.simpset_of c) c;
+  fun noted c = Concept_Type.note_call_simpset (Simplifier.simpset_of c) c;
   fun made_for preps =
     #2 (in_table (fn c => map (fn prep => searched (prep (noted c)) "cgrp (center G)") preps)
       ctxt);

@@ -185,7 +185,7 @@ proof -
     val ss17 =
       Simplifier.simpset_of
         (put_simpset HOL_basic_ss ctxt |> Simplifier.add_proc \<^simproc>\<open>w_trig\<close>);
-    fun in17 c = Concept.note_call_simpset ss17 (put_simpset ss17 c);
+    fun in17 c = Concept_Type.note_call_simpset ss17 (put_simpset ss17 c);
     fun outer s c =
       shown c (Concept_Search.search_with_counts
         {max_distance = NONE, closing = Concept_Search.simplifier NONE} (in17 c) (S.goal c s));
@@ -246,7 +246,7 @@ proof -
     val ss19 =
       Simplifier.simpset_of
         (put_simpset HOL_basic_ss ctxt |> Simplifier.add_proc \<^simproc>\<open>w_swallow\<close>);
-    fun in19 c = Concept.note_call_simpset ss19 (put_simpset ss19 c);
+    fun in19 c = Concept_Type.note_call_simpset ss19 (put_simpset ss19 c);
     (*the search alone inside the bound; what it gave is shown outside*)
     fun search c =
       Concept_Search.search_with_counts
@@ -301,7 +301,7 @@ proof -
       Simplifier.simpset_of
         (ctxt |> Simplifier.add_proc \<^simproc>\<open>w_20\<close> |> Simplifier.add_proc \<^simproc>\<open>w_r\<close>
          |> Simplifier.add_simps @{thms p q gc});
-    fun in20 c = Concept.note_call_simpset ss20 (put_simpset ss20 c);
+    fun in20 c = Concept_Type.note_call_simpset ss20 (put_simpset ss20 c);
     fun with_tac tac s c =
       (seen := [];
        ignore (Seq.pull (tac (in20 c) 1 (goal_state c s)));
@@ -406,7 +406,7 @@ proof -
         (put_simpset HOL_basic_ss ctxt
          |> Simplifier.add_proc \<^simproc>\<open>ok_proc\<close> |> Simplifier.add_proc \<^simproc>\<open>ok2_proc\<close>
          |> Simplifier.add_simps @{thms if_True});
-    fun in8 c = Concept.note_call_simpset ss8 (put_simpset ss8 c);
+    fun in8 c = Concept_Type.note_call_simpset ss8 (put_simpset ss8 c);
     fun outer s c =
       shown c (Concept_Search.search_with_counts
         {max_distance = NONE, closing = Concept_Search.simplifier NONE} (in8 c) (S.goal c s));
@@ -532,7 +532,7 @@ proof -
     fun outer s c =
       shown c (Concept_Search.search_with_counts
         {max_distance = NONE, closing = Concept_Search.simplifier NONE}
-        (Concept.note_call_simpset ss (put_simpset ss c)) (S.goal c s));
+        (Concept_Type.note_call_simpset ss (put_simpset ss c)) (S.goal c s));
     val O8 = outer "grp (o8 G)" and O9 = outer "grp (o9 G)";
     fun at d =
       let

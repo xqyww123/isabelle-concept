@@ -117,7 +117,7 @@ proof -
            \<^simproc>\<open>p_wm2\<close>, \<^simproc>\<open>p_wi2\<close>, \<^simproc>\<open>p_wk\<close>, \<^simproc>\<open>p_wj\<close>,
            \<^simproc>\<open>p_wmg\<close>, \<^simproc>\<open>p_wq\<close>, \<^simproc>\<open>p_wpp\<close>]
          |> Simplifier.add_simps @{thms if_cancel subset_refl});
-    fun in10 c = Concept.note_call_simpset ss10 (put_simpset ss10 c);
+    fun in10 c = Concept_Type.note_call_simpset ss10 (put_simpset ss10 c);
     fun outer s c =
       shown c (Concept_Search.search_with_counts
         {max_distance = NONE, closing = Concept_Search.simplifier NONE} (in10 c) (S.goal c s));
