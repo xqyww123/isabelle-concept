@@ -71,15 +71,15 @@ lemma rx_cong [cong "cs.rx ?G"]:
 
 text \<open>With it, the conditions cs G and cs idd of reflexivity and transitivity go to the item,
   which leaves them to the prover: cs G is assumed, cs idd is proved by concept_fact.  Without
-  the item they count as not proved.  At the instance csn, whose rx has a value, simp proves
-  the goal with the item and without it\<close>
+  the item they are proved as every condition is.  At the instance csn, whose rx has a value,
+  simp proves the goal with the item and without it\<close>
 
 ML \<open>
 CS.check "the item" \<^context> variable true;
 CS.check "the item" \<^context> known true;
 CS.check "the item" \<^context> valued true;
-CS.check "without the item" (CS.without_item \<^context>) variable false;
-CS.check "without the item" (CS.without_item \<^context>) known false;
+CS.check "without the item" (CS.without_item \<^context>) variable true;
+CS.check "without the item" (CS.without_item \<^context>) known true;
 CS.check "without the item" (CS.without_item \<^context>) valued true;
 \<close>
 
@@ -88,7 +88,7 @@ begin
 ML \<open>
 CS.check "the block, the item" \<^context> "rx a b \<Longrightarrow> rx (f a) (f b)" true;
 CS.check "the block, without the item" (CS.without_item \<^context>)
-  "rx a b \<Longrightarrow> rx (f a) (f b)" false;
+  "rx a b \<Longrightarrow> rx (f a) (f b)" true;
 \<close>
 end
 

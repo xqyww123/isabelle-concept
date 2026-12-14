@@ -40,7 +40,7 @@ val from_prems : Raw_Simplifier.condition_solver =
 setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (fn ctxt =>
   ctxt
   |> Simplifier.add_simp @{thm eqm_refl}
-  |> (fn c => Context.proof_of (the (Simplifier.add_extended_cong @{thm fm_cong} (Context.Proof c))))
+  |> (fn c => Context.proof_of (the (Simplifier.add_extended_cong NONE @{thm fm_cong} (Context.Proof c))))
   |> Simplifier.add_simp @{thm at5_at1}
   |> Simplifier.add_simp @{thm fm_fm}
   |> Raw_Simplifier.add_condition_solver ("G6_Extended_Held.from_prems", from_prems)))\<close>
