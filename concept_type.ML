@@ -1597,7 +1597,8 @@ val trace = Attrib.setup_config_bool \<^binding>\<open>concept_fact_trace\<close
   the selector Simpset, a comparison of two values.  A unit that needs more gives NONE from
   bounded, and under concept_fact_trace says so, with what it was simplifying; each unit says
   what it then gives.  Nested units count on the bounds around them too; where the option is
-  the same for all of them a nested unit never gives NONE: the outermost unit stops*)
+  the same for all of them a nested unit never gives NONE: the outermost unit stops.  In the key
+  of the cache of searches (Concept_Search.option_values)*)
 val selector_simp_step_limit =
   Attrib.setup_config_int \<^binding>\<open>concept_selector_simp_step_limit\<close> (K 150);
 
@@ -1931,7 +1932,8 @@ fun closing_simpset ctxt ss =
   Closing_Simpset (Simplifier.simpset_map ctxt Simplifier.reset_simp_depth ss);
 
 (*the simplifier steps of one closing of a condition, where the package bounds them: the bound
-  of the closings of its call sites, and that of closing_rewrite*)
+  of the closings of its call sites, and that of closing_rewrite.  In the key of the cache of
+  searches (Concept_Search.option_values)*)
 val condition_solver_step_limit =
   Attrib.setup_config_int \<^binding>\<open>concept_fact_condition_solver_step_limit\<close>
     (K 400);
@@ -2188,7 +2190,8 @@ fun select ctxt ct =
 
 (*a value of a field as it is compared with another: rewritten by the selector Simpset, with
   nothing assumed, then once more with the values that begin with a pattern, so that values
-  the selector Simpset makes equal stay equal; beta-eta normal*)
+  the selector Simpset makes equal stay equal; beta-eta normal.  It runs where no table of
+  searches is open: concept_pattern_values is not in their key*)
 fun value_conv ctxt =
   selector_conv ctxt then_conv
   selector_conv (Config.put pattern_values true ctxt) then_conv

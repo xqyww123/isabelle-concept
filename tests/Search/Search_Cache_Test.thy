@@ -158,7 +158,6 @@ ML \<open>
      ("concept_fact_condition_solver_step_limit",
        other_int Concept_Type.condition_solver_step_limit),
      ("concept_selector_simp_step_limit", other_int Concept_Type.selector_simp_step_limit),
-     ("concept_extraction_limit", other_int Concept_Reasoner.extraction_limit),
      ("concept_extraction_limit_in_nested",
        other_int Concept_Reasoner.extraction_limit_in_nested),
      ("concept_fact_instantiate_rule_variables",

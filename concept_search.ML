@@ -1417,15 +1417,24 @@ val solver_in_simp =
   the runs of the selector Simpset, the mksimps handler), taken by the outermost search of a
   call: a record made under other values is not given (item 1 of the key, 37.1 of
   CONCEPT_DESIGN_B_REASONING.md).  Not here: the traces, which turn the cache off;
-  concept_fact_max_leaps, which comes in as max_leaps; concept_making_form, item 7 of the key*)
-type option_values = int list * bool list;
+  concept_fact_max_leaps, which comes in as max_leaps; concept_making_form, item 7 of the key;
+  concept_pattern_values, which select reads: only value_conv sets it, for define_instance,
+  where no table of searches spans the change*)
+type option_values =
+ {goal_limit: int, condition_solver_goal_limit: int, max_search_distance: int,
+  max_solution_number: int, condition_solver_step_limit: int, selector_simp_step_limit: int,
+  extraction_limit_in_nested: int, instantiate_rule_variables: bool, solver_in_simp: bool};
 
 fun option_values ctxt : option_values =
-  (map (Config.get ctxt)
-    [goal_limit, condition_solver_goal_limit, max_search_distance, max_solution_number,
-     Concept_Type.condition_solver_step_limit, Concept_Type.selector_simp_step_limit,
-     Intro.extraction_limit, Intro.extraction_limit_in_nested],
-   map (Config.get ctxt) [instantiate_rule_variables, solver_in_simp]);
+ {goal_limit = Config.get ctxt goal_limit,
+  condition_solver_goal_limit = Config.get ctxt condition_solver_goal_limit,
+  max_search_distance = Config.get ctxt max_search_distance,
+  max_solution_number = Config.get ctxt max_solution_number,
+  condition_solver_step_limit = Config.get ctxt Concept_Type.condition_solver_step_limit,
+  selector_simp_step_limit = Config.get ctxt Concept_Type.selector_simp_step_limit,
+  extraction_limit_in_nested = Config.get ctxt Intro.extraction_limit_in_nested,
+  instantiate_rule_variables = Config.get ctxt instantiate_rule_variables,
+  solver_in_simp = Config.get ctxt solver_in_simp};
 
 
 
@@ -3166,20 +3175,18 @@ fun join_books (b: book) (b': book) : book =
 fun note books book = List.app (fn b => Unsynchronized.change b (join_books book)) books;
 
 (*What the searches of one call from outside share.  levels: of the searches around, the
-  innermost first; closing: of the call, with closing_goals, the goals that the searches inside
-  one run of its solver may tell, and with its simpset, made when first needed, and the
+  innermost first; closing: of the call, with its simpset, made when first needed, and the
   premises of the simplifier around the outermost search, all those of its contextual simpset
-  (call_prems);
-  instantiate: whether the variables that a rule leaves get values; options: the values of the
-  options that the searches of the call and their work read (option_values); counted: the way
-  of the goal told or the step with values that the call counted last; for a solution of a run
-  for values, which counts after the goals that the searches inside the run tell, the way of
-  the last of those goals, else of the run's step; books: of the searches around, the
-  innermost first*)
+  (call_prems); options: the values of the options that the searches of the call and their
+  work read (option_values), among them the goals that the searches inside one run of the
+  solver of the closing may tell, and whether the variables that a rule leaves get values;
+  counted: the way of the goal told or the step with values that the call counted last; for a
+  solution of a run for values, which counts after the goals that the searches inside the run
+  tell, the way of the last of those goals, else of the run's step; books: of the searches
+  around, the innermost first*)
 type around =
- {levels: level list, closing: closing, closing_goals: int,
-  simpset: Concept_Type.closing_simpset lazy, call_prems: term list, instantiate: bool,
-  options: option_values, counted: Intro.entry list Unsynchronized.ref,
+ {levels: level list, closing: closing, simpset: Concept_Type.closing_simpset lazy,
+  call_prems: term list, options: option_values, counted: Intro.entry list Unsynchronized.ref,
   books: book Unsynchronized.ref list};
 
 structure Around = Proof_Data
@@ -3199,15 +3206,12 @@ fun around_of ({closing, ...}: search_args) ctxt =
   (case Around.get ctxt of
     SOME around => around
   | NONE =>
-      {levels = [], closing = closing,
-       closing_goals = Config.get ctxt condition_solver_goal_limit,
-       simpset = Lazy.lazy (fn () => call_simpset ctxt),
+      {levels = [], closing = closing, simpset = Lazy.lazy (fn () => call_simpset ctxt),
        call_prems =
         map Thm.prop_of
           (Simplifier.prems_of
             (Simplifier.put_simpset (Concept_Type.contextual_simpset ctxt) ctxt)),
-       instantiate = Config.get ctxt instantiate_rule_variables, options = option_values ctxt,
-       counted = Unsynchronized.ref [], books = []});
+       options = option_values ctxt, counted = Unsynchronized.ref [], books = []});
 
 (* the key of the cache of the searches (WITH_CONCEPT_CACHE_PLAN.md) *)
 
@@ -3385,8 +3389,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
     let
       val id = serial ();
       val around = Around.get ctxt0;
-      val {levels, closing, closing_goals, simpset, call_prems, instantiate, options, counted,
-        books = books_around} = call;
+      val {levels, closing, simpset, call_prems, options, counted, books = books_around} = call;
       (*what this search meets goes into its book and into those of the searches around*)
       val book = Unsynchronized.ref no_book;
       val books = book :: books_around;
@@ -3428,9 +3431,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         in
           ctxt |> Around.put
             (SOME
-              {levels = level :: levels, closing = closing, closing_goals = closing_goals,
-               simpset = simpset, call_prems = call_prems, instantiate = instantiate,
-               options = options, counted = counted, books = books})
+              {levels = level :: levels, closing = closing, simpset = simpset,
+               call_prems = call_prems, options = options, counted = counted, books = books})
         end;
 
       (*the marks of this search, and those of the searches around*)
@@ -3473,8 +3475,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       fun solve situation way in_force subgoal =
         Concept_Type.searches_started
           (fn ctxt' =>
-            run_solver closing closing_goals (Lazy.force simpset) (gave_up situation) ctxt'
-              (in_force, subgoal))
+            run_solver closing (#condition_solver_goal_limit options) (Lazy.force simpset)
+              (gave_up situation) ctxt' (in_force, subgoal))
           (inside way situation);
       (*The values of a set of variables that a rule leaves, in a situation of this search
         under the hypotheses in force around: the subgoals of the run are its conditions, each
@@ -3492,8 +3494,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
              around = around};
           val _ = count way;
           val {taken, reached} =
-            run_for_values closing closing_goals (Lazy.force simpset) (gave_up situation)
-              (inside way situation)
+            run_for_values closing (#condition_solver_goal_limit options) (Lazy.force simpset)
+              (gave_up situation) (inside way situation)
               {in_force = length hyps, subgoals = map under_hyps conditions, free = free,
                watched = watched};
           (*a condition of the set that stays open, and of which no run of its own says more*)
@@ -3777,7 +3779,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
                 close_known = fn situation => fn way => fn w => fn cond =>
                   closed_with known_subgoal situation way w cond NONE,
                 memo_empty = fn () => Subgoals.is_empty (! simplified),
-                values = if instantiate then SOME values else NONE,
+                values = if #instantiate_rule_variables options then SOME values else NONE,
                 (*a step with values counts as one goal of the call, as a goal told does*)
                 made = fn way => fn n => (count way; Goal_Count.charge n ctxt),
                 discharged = discharging ctxt, trace = trace}
@@ -3870,8 +3872,9 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
               val at_end = unless_stopped (map (close_literal otherwise) conditions);
             in
               if is_none around then
-                trace_conditions ctxt {steps = #bound closing, goals = closing_goals} derivation
-                  (map_filter #2 at_end)
+                trace_conditions ctxt
+                  {steps = #bound closing, goals = #condition_solver_goal_limit options}
+                  derivation (map_filter #2 at_end)
               else ();
               Intro.Found
                {value = {derivation = shown, closed = map_filter #1 at_end},

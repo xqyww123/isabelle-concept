@@ -2104,6 +2104,8 @@ val extraction_limit = Attrib.setup_config_int \<^binding>\<open>concept_extract
   a copy there.  What this limit stops is said only where concept_extraction_trace is on.*)
 val extraction_limit_in_nested =
   Attrib.setup_config_int \<^binding>\<open>concept_extraction_limit_in_nested\<close> (K 50);
+(*concept_extraction_limit_in_nested is in the key of the cache of searches
+  (Concept_Search.option_values); concept_extraction_limit is not: no search reads it*)
 val extraction_trace = Attrib.setup_config_bool \<^binding>\<open>concept_extraction_trace\<close> (K false);
 (*a declaration of concept_extraction that the check does not accept is an error and registers
   nothing, not a warning: strict mode against flex mode*)
