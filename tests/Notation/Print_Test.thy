@@ -53,6 +53,8 @@ val one = Const (\<^const_name>\<open>monoid.one\<close>, \<^typ>\<open>'a monoi
 val carrier = Const (\<^const_name>\<open>monoid.carrier\<close>, \<^typ>\<open>'a monoid \<Rightarrow> 'a set\<close>) $ S;
 
 val _ = prints ctxt "x * y" (mult $ x $ y);
+val show_all = Config.put Concept_View_Step.show_concepts true ctxt;
+val _ = prints show_all "x *\<^bsub>\<S>\<^esub> y" (mult $ x $ y);
 val _ = prints ctxt "x * \<one> * y" (mult $ (mult $ x $ one) $ y);
 val _ = prints ctxt "x \<in> carrier" (HOLogic.mk_mem (x, carrier));
 (*the original constant at a type that the block's operation does not have*)
@@ -119,7 +121,13 @@ val pop =
   Const (\<^const_name>\<open>pa.pop\<close>, \<^typ>\<open>'a pa \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>) $
     (Const (\<^const_name>\<open>pz.pa\<close>, \<^typ>\<open>'a pz \<Rightarrow> 'a pa\<close>) $ Free ("\<S>", \<^typ>\<open>'a pz\<close>));
 (*the concept's own entry before those from its major parent*)
-val _ = prints ctxt "x \<cdot> y" (pop $ Free ("x", \<^typ>\<open>'a\<close>) $ Free ("y", \<^typ>\<open>'a\<close>));
+val t = pop $ Free ("x", \<^typ>\<open>'a\<close>) $ Free ("y", \<^typ>\<open>'a\<close>);
+val _ = prints ctxt "x \<cdot> y" t;
+val show_all = Config.put Concept_View_Step.show_concepts true ctxt;
+val shown = print show_all t;
+val _ = check ("shows the major-parent view: " ^ quote shown) (String.isSubstring "pa \<S>" shown);
+val _ = check ("reads back with the major-parent view: " ^ quote shown)
+  (Syntax.read_term (Variable.declare_term t show_all) shown aconv t);
 \<close>
 
 notation pinv (\<open>_\<dagger>\<close> [1000] 999)
@@ -148,6 +156,71 @@ val t =
 val printed = print ctxt t;
 val _ = check ("a structure named x, its operand taken by eta-contraction: " ^ quote printed ^ " reads back")
   (Syntax.read_term (Variable.declare_term t ctxt) printed aconv t);
+\<close>
+
+text \<open>The list of notations (8.7, 12.7): by key, symbols first; a key's candidates in the order
+  of reading, what the type has of its own last; with \<open>!\<close> the names too.  The lines are
+  kept in a file to be read.\<close>
+
+ML \<open>
+val list_file = \<^master_dir> + \<^path>\<open>notation_list.out\<close>;
+val _ = File.write list_file "";
+fun listed ctxt names =
+  Protocol_Message.clean_output
+    (Print_Mode.setmp [] (fn () => Concept_Notation.notations_text ctxt {names = names}) ());
+fun keep_list label text = File.append list_file ("== " ^ label ^ "\n" ^ text ^ "\n\n");
+(*at the top of the theory there is no structure*)
+val _ = check "nothing to list" (listed \<^context> false = "No concept notations in this context");
+val _ = check "nothing to list, names" (listed \<^context> true = "No concept notations in this context");
+val monoid_list = cat_lines
+  ["infixl \<open>*\<close> 70",
+   "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult \<S>",
+   "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+   "\<open>\<one>\<close>    'a  \<leadsto>  monoid.one \<S>"];
+\<close>
+
+context monoid
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = keep_list "monoid" (listed ctxt false);
+val _ = keep_list "monoid, names" (listed ctxt true);
+val _ = check ("the list in monoid's block: " ^ listed ctxt false) (listed ctxt false = monoid_list);
+(*with the names, after the symbols*)
+val _ = check ("the list with the names: " ^ listed ctxt true)
+  (listed ctxt true = cat_lines
+    [monoid_list,
+     "carrier    'a set  \<leadsto>  monoid.carrier \<S>",
+     "mult    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  monoid.mult \<S>",
+     "one    'a  \<leadsto>  monoid.one \<S>"]);
+\<close>
+
+end
+
+context pz
+begin
+
+ML \<open>
+val _ = keep_list "pz" (listed \<^context> false);
+(*the symbols by their delimiters; those of the major parent through its view, which is hidden*)
+val _ = check ("the list in pz's block: " ^ listed \<^context> false)
+  (listed \<^context> false = cat_lines
+    ["infixl \<open>\<cdot>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>",
+     "infixl \<open>\<circledcirc>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>",
+     "\<open>_\<dagger>\<close> [1000] 999    'a \<Rightarrow> 'a  \<leadsto>  pz.pinv \<S>",
+     "infixl \<open>\<odot>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>"]);
+\<close>
+
+end
+
+print_concept_notations
+print_concept_notations! monoid
+
+ML \<open>
+(*with a name: what context monoid begin lists*)
+val _ = check "with the name of a concept"
+  (listed (Target_Context.context_begin_named_cmd [] ("monoid", Position.none) \<^theory>) false = monoid_list);
 \<close>
 
 end

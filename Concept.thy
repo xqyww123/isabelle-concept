@@ -3,7 +3,7 @@ theory Concept
   keywords "concept" :: thy_decl_block
     and "concept_instance" :: thy_goal_defn
     and "concept_family" :: thy_decl
-    and "print_instances_of_concept" "print_instances_of_family" :: diag
+    and "print_instances_of_concept" "print_instances_of_family" "print_concept_notations" :: diag
     and "import_concept" :: thy_decl
     and "use_concept" :: prf_goal % "proof"
   abbrevs "=_{}" = "\<^sub>\<emptyset>"

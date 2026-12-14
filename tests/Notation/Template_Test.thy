@@ -157,9 +157,17 @@ val _ = check "binder"
 (*printing a binder's trigger, as a placeholder prints in a message: not through the filling of
   operands taken by eta-contraction (P1.3), which a binder does not have*)
 val binder_trigger = parse ctxt \<open>\<Otimes>x y. f x y\<close>;
-val _ = check "a binder's trigger is no abstraction over its operands"
-  (not (String.isPrefix "\<lambda>"
-    (Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) binder_trigger))));
+val binder_printed =
+  Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) binder_trigger);
+val _ = check ("a binder's trigger prints as binder notation: " ^ quote binder_printed)
+  (String.isPrefix "\<Otimes>" binder_printed);
+val _ = check "a binder's printed trigger parses again"
+  (case dest (parse ctxt (Input.string binder_printed)) of
+    SOME ("_binder_Otimes", Bound 0, [Abs (_, _, t)]) =>
+      (case dest t of
+        SOME ("_binder_Otimes", Bound 0, [Abs (_, _, Free ("f", _) $ Bound 1 $ Bound 0)]) => true
+      | _ => false)
+  | _ => false);
 val _ = check "binder with a structure"
   (case dest (parse ctxt \<open>\<Otimes>\<^bsub>R\<^esub>x. f x\<close>) of
     SOME ("_binder_Otimes", Free ("R", _), [Abs ("x", _, _)]) => true | _ => false);

@@ -20,6 +20,7 @@ sig
   val around: Proof.context -> (term list -> (term list * Proof.context) option) -> term list ->
     term list * Proof.context
   val hide: Proof.context -> term -> term
+  val printing_known: Proof.context -> (unit -> term) -> term -> bool
 end;
 
 structure Concept_View_Step: CONCEPT_VIEW_STEP =
@@ -558,38 +559,41 @@ fun alone ctxt env site bs a =
 
 (* 3.3.5: the concept of an argument *)
 
-fun concept_of ctxt env site bs a =
+(*clause: the answer where only the clause decides*)
+fun concept_by clause ctxt env bs a =
   let
     val (h, args) = spine a;
     val n = length args;
     fun from_type T =
       (case Option.map (expand ctxt) (range_after ctxt n T) of
-        SOME (U as Type (c, _)) => if c = "dummy" then alone ctxt env site bs a else owner ctxt U
+        SOME (U as Type (c, _)) => if c = "dummy" then clause () else owner ctxt U
       | SOME (TFree _) => NONE
-      | _ => alone ctxt env site bs a);
+      | _ => clause ());
     fun var t =
       if n = 0 then Symtab.lookup env (the (atom_key t))
-      else (case declared ctxt t of SOME T => from_type T | NONE => alone ctxt env site bs a);
+      else (case declared ctxt t of SOME T => from_type T | NONE => clause ());
   in
     (case strip_pos h of
       Bound i =>
         (case try (nth bs) i of
           SOME (slot, known) =>
             if n = 0 then owner ctxt known
-            else if slot = dummyT then alone ctxt env site bs a else from_type slot
+            else if slot = dummyT then clause () else from_type slot
         | NONE => NONE)
-    | c $ _ => (case written c of SOME T => from_type T | NONE => alone ctxt env site bs a)
+    | c $ _ => (case written c of SOME T => from_type T | NONE => clause ())
     | Const (c, _) =>
         (case const_info ctxt c of
           SOME (_, results) =>
             (case try (nth results) n of
               SOME (Res r) => r
-            | _ => alone ctxt env site bs a)
+            | _ => clause ())
         | NONE => NONE)
     | t as Free _ => var t
     | t as Var _ => var t
-    | _ => alone ctxt env site bs a)
+    | _ => clause ())
   end;
+
+fun concept_of ctxt env site bs a = concept_by (fn () => alone ctxt env site bs a) ctxt env bs a;
 
 
 
@@ -711,6 +715,28 @@ fun hidden_all ctxt t =
             | _ => hidden_all ctxt a);
       in list_comb (h', map_index arg args) end
   | _ => erase t);
+
+(*D's design P1.1 (一): on the printed text p (a thunk), every candidate stack hidden, the step
+  finds for the structure term K a concept of K's own type, so that reading puts back the views
+  over K.  As the step judges an argument (3.3.5) but without the clause: a variable by its
+  declared type, else by the asks on p*)
+fun printing_known ctxt p =
+  let
+    val run = run_context ctxt;
+    val env = Lazy.lazy (fn () => table run [hidden_all run (p ())]);
+    fun found t =
+      (case atom_key t of
+        SOME k =>
+          (case declared run t of
+            SOME T => owner run T
+          | NONE => Symtab.lookup (Lazy.force env) k)
+      | NONE => concept_by (fn () => NONE) run Symtab.empty [] t);
+  in
+    fn K =>
+      (case found (erase K) of
+        SOME d => owner run (fastype_of K) = SOME d
+      | NONE => false)
+  end;
 
 fun hidden v b = Const (\<^const_name>\<open>hidden_view\<close>, fastype_of v --> fastype_of v) $ v $ b;
 

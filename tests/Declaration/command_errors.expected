@@ -8,7 +8,7 @@
     The name "o" is already bound to the fact e3.o: e3 ?\<S> \<Longrightarrow> order (e3.o ?\<S>)
     Please use a different name
   'a e4 = "'a group" + f :: 'a + assumes equality: "x = (x :: 'a)"
-    The name "equality" is already bound to the fact e4.equality: \<lbrakk>e4 ?x; e4 ?y; carrier\<^bsub>Command_Test.group (e4.group ?x)\<^esub> = carrier\<^bsub>Command_Test.group (e4.group ?y)\<^esub>; mult\<^bsub>Command_Test.group (e4.group ?x)\<^esub> = mult\<^bsub>Command_Test.group (e4.group ?y)\<^esub>; one\<^bsub>Command_Test.group (e4.group ?x)\<^esub> = one\<^bsub>Command_Test.group (e4.group ?y)\<^esub>; inv\<^bsub>e4.group ?x\<^esub> = inv\<^bsub>e4.group ?y\<^esub>; e4.f ?x = e4.f ?y\<rbrakk> \<Longrightarrow> ?x = ?y
+    The name "equality" is already bound to the fact e4.equality: \<lbrakk>e4 ?x; e4 ?y; carrier\<^bsub>Command_Test.monoid ?x\<^esub> = carrier\<^bsub>Command_Test.monoid ?y\<^esub>; mult\<^bsub>Command_Test.monoid ?x\<^esub> = mult\<^bsub>Command_Test.monoid ?y\<^esub>; one\<^bsub>Command_Test.monoid ?x\<^esub> = one\<^bsub>Command_Test.monoid ?y\<^esub>; inv\<^bsub>Command_Test.group ?x\<^esub> = inv\<^bsub>Command_Test.group ?y\<^esub>; e4.f ?x = e4.f ?y\<rbrakk> \<Longrightarrow> ?x = ?y
     Please use a different name
   'a e5 = "'a group" + assumes a: "e5 \<S>"
     The assumption "a" (line 1) uses "e5" itself, which is a circular reference

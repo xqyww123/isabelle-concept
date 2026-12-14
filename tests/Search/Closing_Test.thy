@@ -660,7 +660,7 @@ proof -
         REVIEW: as for the search on this goal above*)
       ("a condition closed as it is given to the user",
         "a condition was closed by rewriting and lookup:\n" ^
-          "  condition: a \<in> H \<Longrightarrow> a \<in> carrier\<^bsub>grp (pam.grp G H)\<^esub>",
+          "  condition: a \<in> H \<Longrightarrow> a \<in> carrier\<^bsub>pam.grp G H\<^esub>",
         C.trace C.full (C.assuming ctxt ["a \<in> H"]) "cgrp (tw (pam.grp G H) H a)"),
       (*tock_grp closes cyclic H at its step, but tock_free solves the goal*)
       ("a closing outside the result is not traced", "",

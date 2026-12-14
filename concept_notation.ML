@@ -71,6 +71,8 @@ sig
   val examine: theory -> string -> candidate list -> typ -> examined
   val type_fit_reading: Proof.context -> Proof.context
   val folding: bool Config.T
+  val notation_lines: Proof.context -> {names: bool} -> string list
+  val notations_text: Proof.context -> {names: bool} -> string
   val separate_statements: Proof.context -> Proof.context
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
@@ -632,18 +634,31 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
 
 (* theory merges (6.12 (1), (2)) *)
 
-(*the annotation of a template, as messages quote it; index: what follows the delimiter of an
-  infix, "\<index>" for an indexed production*)
+(*the annotation of a template, as messages and the list of notations quote it (2.7): an infix
+  or a binder as such, else the template, without a list of priorities that are all 0 and without
+  the priority 1000; index: what follows the first delimiter, "\<index>" for an indexed
+  production*)
 fun annotation_with index ({key, text, priorities, priority}: template) =
-  (case (key, priorities) of
-    ([Term_Slot, Delimiter d, Term_Slot], [p1, p2]) =>
-      let val sy = cartouche (Syntax_Ext.escape d ^ index) in
-        if p1 = priority andalso p2 = priority + 1 then "infixl " ^ sy ^ " " ^ string_of_int priority
-        else if p1 = priority + 1 andalso p2 = priority then "infixr " ^ sy ^ " " ^ string_of_int priority
-        else if p1 = priority + 1 andalso p2 = priority + 1 then "infix " ^ sy ^ " " ^ string_of_int priority
-        else cartouche text ^ " [" ^ commas (map string_of_int priorities) ^ "] " ^ string_of_int priority
-      end
-  | _ => cartouche text ^ " [" ^ commas (map string_of_int priorities) ^ "] " ^ string_of_int priority);
+  let
+    val p = string_of_int priority;
+    fun template () =
+      cartouche text ^
+      (if forall (fn q => q = 0) priorities then "" else " [" ^ commas (map string_of_int priorities) ^ "]") ^
+      (if priority = 1000 then "" else " " ^ p);
+  in
+    (case (key, priorities) of
+      ([Term_Slot, Delimiter d, Term_Slot], [p1, p2]) =>
+        let val sy = cartouche (Syntax_Ext.escape d ^ index) in
+          if p1 = priority andalso p2 = priority + 1 then "infixl " ^ sy ^ " " ^ p
+          else if p1 = priority + 1 andalso p2 = priority then "infixr " ^ sy ^ " " ^ p
+          else if p1 = priority + 1 andalso p2 = priority + 1 then "infix " ^ sy ^ " " ^ p
+          else template ()
+        end
+    | ([Delimiter d, Binder_Slot, Delimiter ".", Term_Slot], [0, q]) =>
+        "binder " ^ cartouche (Syntax_Ext.escape d ^ index) ^
+          (if q = priority then "" else " [" ^ string_of_int q ^ "]") ^ " " ^ p
+    | _ => template ())
+  end;
 
 val annotation = annotation_with "";
 
@@ -1729,6 +1744,11 @@ fun candidates ctxt (own: candidate list) (sources: source list) key : candidate
         | (NONE, SOME k) => SOME k
         | _ => source)};
   in (map (rank o over_copies) (of_sources' @ of_type), maps (map #2 o #2) copied) end;
+
+(*what reading the bare key gives here: the candidates of the sources, then what the type has of
+  its own*)
+fun bare_candidates ctxt sources key =
+  #1 (candidates ctxt (type_own ctxt (reads_as_variable ctxt key) key) sources key);
 
 (*k\<^bsub>r\<^esub> where r is the structure of the sources srcs (6.4 (c) item 2): their candidates,
   with their copies; never what the type has of its own*)
@@ -3771,25 +3791,82 @@ fun name_index_in_grammar ctxt =
       handle ERROR _ => false
   end;
 
+(*a row that can match an application of its head to m arguments, with the number of arguments
+  that its pattern takes: an infix's row with more arguments than the operation has gives its
+  section, the missing operands being the last arguments of the pattern*)
+fun fitting thy m (r as {pattern, slots, key, structure_var, concepts}: row) =
+  let val (ph, pargs) = strip_comb pattern; val j = length pargs in
+    if j <= m then SOME (r, j)
+    else
+      let val missing = j - m in
+        if missing <= length slots andalso
+          (case the_key thy key of [Term_Slot, Delimiter _, Term_Slot] => true | _ => false) andalso
+          eq_list (op aconv) (drop m pargs, drop (length slots - missing) slots)
+        then
+          SOME ({pattern = Term.list_comb (ph, take m pargs), key = key,
+            slots = take (length slots - missing) slots, structure_var = structure_var,
+            concepts = concepts}, m)
+        else NONE
+      end
+  end;
+
+(*where the row matches u: the instantiation, with the row's slots and structure variable, their
+  variables apart from those of u*)
+fun match_row thy ({pattern, slots, structure_var, ...}: row) u =
+  let val shift = Logic.incr_indexes ([], Int.max (Term.maxidx_of_term u, 0) + 1) in
+    try (Pattern.match thy (shift pattern, u)) (Vartab.empty, Vartab.empty)
+    |> Option.map (fn env => (env, map shift slots, Option.map shift structure_var))
+  end;
+
+(*the rows of the printing table that can match an application of c to m arguments, each with
+  the number of arguments its pattern takes*)
+fun rows_at thy rows c m = these (Symtab.lookup rows c) |> map_filter (fitting thy m);
+
+(*f on the body of the abstraction opened at a fresh free variable v, abstracted again: printing
+  matches patterns on terms without loose bound variables*)
+fun under_abs ctxt f (x, T, b) =
+  let
+    val (y, _) = Name.variant x (Variable.names_of ctxt |> fold Name.declare (Term.add_free_names b []));
+    val v = Free (y, T);
+  in Abs (x, T, abstract_over (v, f v (Term.subst_bound (v, b)))) end;
+
+(*the text as printing leaves it to the step (P1.1 (一)), before the forms are chosen: every
+  operation that a row matches as if it folded into notation, whose structure and head the step
+  does not read; there a dummy head applied to what every row that matches it takes as operands*)
+fun visible ctxt rows t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun vis (Abs abs) = under_abs ctxt (K vis) abs
+      | vis u =
+          (case strip_comb u of
+            (h as Const (c, _), args) =>
+              let
+                fun operands (r, j) =
+                  match_row thy r (Term.list_comb (h, take j args))
+                  |> Option.map (fn (env, slots, _) => map (Envir.subst_term env) slots @ drop j args);
+              in
+                (case map_filter operands (rows_at thy rows c (length args)) of
+                  [] => Term.list_comb (h, map vis args)
+                | uss as us :: _ => Term.list_comb (Term.dummy, map vis (fold (inter (op aconv)) uss us)))
+              end
+          | (h, args) => Term.list_comb (case h of Abs _ => vis h | _ => h, map vis args));
+  in vis t end;
+
 (*The written forms of the operation u that a row matches and that read back as u, with their
   ranks (6.4 "打印" steps 2 and 3): first the form without a structure, if reading the key here
   at u's own type gives u; else the forms with a structure k\<^bsub>K\<^esub> or k\<^bsub>C K\<^esub>, K the structure of the row
   or a term below major views on it.  A form that leaves out views directly above K is printed
-  only where K's concept is known from the text: K a variable with a declared type or a constant;
-  or C is a concept of K's own type.*)
-fun forms_of ctxt sources bound_names (row: row) u =
+  only where the printed text gives K's concept (known, P1.1 (一)), or where C is a concept of
+  K's own type (P1.1 (二)).*)
+fun forms_of ctxt sources bound_names known (row: row) u =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val {key, slots, pattern, structure_var, concepts} = row;
-    (*the variables of the row apart from those of u*)
-    val k = Int.max (Term.maxidx_of_term u, 0) + 1;
-    val pattern' = Logic.incr_indexes ([], k) pattern;
-    val slots' = map (Logic.incr_indexes ([], k)) slots;
-    val R' = Option.map (Logic.incr_indexes ([], k)) structure_var;
+    val {key, pattern, structure_var, concepts, ...} = row;
+    val show = Config.get ctxt Concept_View_Step.show_concepts;
   in
-    (case try (Pattern.match thy (pattern', u)) (Vartab.empty, Vartab.empty) of
+    (case match_row thy row u of
       NONE => []
-    | SOME env =>
+    | SOME (env, slots', R') =>
         let
           val args = map (Envir.subst_term env) slots';
           val op_type = map fastype_of args ---> fastype_of u;
@@ -3803,9 +3880,10 @@ fun forms_of ctxt sources bound_names (row: row) u =
             the_default no_place (Option.mapPartial (AList.lookup (op =) concepts) (#concept g));
           val symbol_rank = if is_symbol_key key then 0 else 1;
           val bare =
-            if is_symbol_key key orelse bare_name_possible ctxt bound_names key then
-              (case reads_back
-                  (#1 (candidates ctxt (type_own ctxt (reads_as_variable ctxt key) key) sources key)) of
+            if not (show andalso is_some R') andalso
+              (is_symbol_key key orelse bare_name_possible ctxt bound_names key)
+            then
+              (case reads_back (bare_candidates ctxt sources key) of
                 SOME g =>
                   [(([0, the_default 1000 (#source g), 0, symbol_rank], ("", place_of g)),
                     (trigger_of key op_type Implicit_Form, args))]
@@ -3837,15 +3915,12 @@ fun forms_of ctxt sources bound_names (row: row) u =
                 else
                 let
                   val view_in_row =
-                    Term.exists_subterm (fn Const (c, _) $ x => x aconv R andalso is_some (Concept_Type.major_view thy c) | _ => false) pattern';
+                    Term.exists_subterm (fn Const (c, _) $ x =>
+                        x aconv the structure_var andalso is_some (Concept_Type.major_view thy c)
+                      | _ => false) pattern;
                   fun typed (term, concept) =
                     {term = term, source = NONE, concept = concept, from = K "",
                      wrapped = NONE}: candidate;
-                  fun concept_known K =
-                    (case K of
-                      Free (x, _) => is_some (Proof_Context.def_type ctxt (x, ~1))
-                    | Const _ => true
-                    | _ => false);
                   fun same_sources K =
                     sources |> filter (fn {structure_term, ...} => same_structure thy (K, written_structure structure_term));
                   fun name_of K = (case head_of K of Const (c, _) => c | Free (x, _) => x | _ => "");
@@ -3865,7 +3940,7 @@ fun forms_of ctxt sources bound_names (row: row) u =
                             [] => []
                           | cs => if read_by_type thy cs then by_type () else cs);
                     in
-                      if omitted andalso not (concept_known K) then []
+                      if omitted andalso not (known K) then []
                       else
                         (case reads_back cands of
                           SOME g =>
@@ -3874,21 +3949,30 @@ fun forms_of ctxt sources bound_names (row: row) u =
                               (trigger_of key op_type (Explicit_Form K), args))]
                         | NONE => [])
                     end;
-                  (*C, the first of the row's concepts by which it reads back (P1.1)*)
+                  (*C, the first of the row's concepts by which it reads back (P1.1): one of K's own
+                    type, or one above it where the text gives K's concept*)
                   fun with_concept K =
                     let
                       val T = fastype_of K;
                       fun with_C C =
                         let val scheme = Logic.varifyT_global (#scheme (Concept_Type.the_info thy C)) in
-                          if not (can (Sign.typ_match thy (scheme, T)) Vartab.empty) then NONE
+                          if not (can (Sign.typ_match thy (scheme, T)) Vartab.empty orelse known K) then NONE
                           else
-                            reads_back (map (fn (t, c, _) => typed (t, SOME c)) (structure_entries ctxt key [C] K))
+                            (*as reading takes C K: K under the views up to the owner of C*)
+                            the_default K (Concept_Type.under_views_to thy (owner_of thy C) K)
+                            |> structure_entries ctxt key [C]
+                            |> map (fn (t, c, _) => typed (t, SOME c))
+                            |> reads_back
                             |> Option.map (fn g =>
                               (([1, 1, size_of_term K * 2 + 1, symbol_rank], (name_of K, place_of g)),
                                (trigger_of key op_type (Explicit_Form (printed_concept_fact ctxt C K)), args)))
                         end;
                     in the_list (get_first (with_C o #1) concepts) end;
-                in maps (fn K => plain K @ with_concept K) (below s) end
+                  fun forms K = plain K @ with_concept K;
+                in
+                  if show then (if view_in_row then [] else forms s)
+                  else maps forms (below s)
+                end
                 end);
         in if not (null bare) then bare else emptyset () @ explicit () end)
   end;
@@ -3987,48 +4071,32 @@ and fold_rows ctxt rows t =
       | names (u $ v) = names u o names v
       | names _ = I;
     val bound_names = names t [];
-    fun walk (Abs (x, T, b)) =
-          let
-            val (y, _) = Name.variant x (Variable.names_of ctxt |> fold Name.declare (Term.add_free_names b []));
-            val v = Free (y, T);
-          in Abs (x, T, abstract_over (v, walk (Term.subst_bound (v, b)))) end
-      | walk u =
+    (*P1.1 (一) on the text u: the text is made only where a form asks about a variable*)
+    fun known_in u = Concept_View_Step.printing_known ctxt (fn () => visible ctxt rows u);
+    fun walk known (Abs abs) =
+          under_abs ctxt (fn v => fn b =>
+            (*the bound variable by the asks in its body*)
+            let val known_v = known_in b
+            in walk (fn K => if K aconv v then known_v K else known K) b end) abs
+      | walk known u =
           (case strip_comb u of
             (h as Const (c, _), args) =>
               let
-                val m = length args;
-                (*a row of an infix with more arguments than the operation has: its section, the
-                  missing operands being the last arguments of the pattern*)
-                fun fitting (r as {pattern, slots, key, structure_var, concepts}: row) =
-                  let val (ph, pargs) = strip_comb pattern; val j = length pargs in
-                    if j <= m then SOME (r, j)
-                    else
-                      let val missing = j - m in
-                        if missing <= length slots andalso
-                          (case the_key thy key of [Term_Slot, Delimiter _, Term_Slot] => true | _ => false) andalso
-                          eq_list (op aconv) (drop m pargs, drop (length slots - missing) slots)
-                        then
-                          SOME ({pattern = Term.list_comb (ph, take m pargs), key = key,
-                            slots = take (length slots - missing) slots, structure_var = structure_var,
-                            concepts = concepts}, m)
-                        else NONE
-                      end
-                  end;
                 (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
                 val forms =
-                  these (Symtab.lookup rows c) |> map_filter fitting |> maps (fn (r, j) =>
-                    forms_of ctxt sources bound_names r (Term.list_comb (h, take j args))
+                  rows_at thy rows c (length args) |> maps (fn (r, j) =>
+                    forms_of ctxt sources bound_names known r (Term.list_comb (h, take j args))
                     |> map (fn (rank, (trigger, slot_args)) => (rank, (trigger, slot_args, j))));
                 val rank_ord = prod_ord (list_ord int_ord) (prod_ord string_ord int_ord);
               in
                 (case sort (rank_ord o apply2 #1) forms of
                   (_, (trigger, slot_args, j)) :: _ =>
-                    Term.list_comb (trigger, map walk slot_args @ map walk (drop j args))
-                | [] => Term.list_comb (h, map walk args))
+                    Term.list_comb (trigger, map (walk known) slot_args @ map (walk known) (drop j args))
+                | [] => Term.list_comb (h, map (walk known) args))
               end
-          | (h as Abs _, args) => Term.list_comb (walk h, map walk args)
-          | (h, args) => Term.list_comb (h, map walk args));
-  in walk t end;
+          | (h as Abs _, args) => Term.list_comb (walk known h, map (walk known) args)
+          | (h, args) => Term.list_comb (h, map (walk known) args));
+  in walk (known_in t) t end;
 
 (*The last step of printing (7.3): a stack of two or more views of major parents, each view
   constant typed, prints as its composite name; where the whole stack has none, the stack below
@@ -4117,20 +4185,25 @@ fun notation_tr' ctxt (Abs (key, _, body) :: args) =
               | Explicit_Form s => Syntax.const "_concept_index" $ s);
             val n_slots = length (filter_out is_delimiter k);
             val before_index = length (filter_out is_delimiter (take (first_delimiter k) k));
-          in
-            if length args >= n_slots then
+            fun applied operands =
               let
-                val (args1, rest) = chop before_index args;
+                val (args1, rest) = chop before_index operands;
                 val (args2, more) = chop (n_slots - before_index) rest;
-              in Term.list_comb (Term.list_comb (Syntax.const key, args1 @ [index] @ args2), more) end
+              in Term.list_comb (Term.list_comb (Syntax.const key, args1 @ [index] @ args2), more) end;
+          in
+            if is_binder_key k then
+              (case args of
+                Abs abs :: more =>
+                  let val (x, body) = Syntax_Trans.atomic_abs_tr' ctxt abs
+                  in applied (x :: body :: more) end
+              | _ => raise Match)
+            else if length args >= n_slots then applied args
             else
               (case k of
                 [Term_Slot, Delimiter _, Term_Slot] => Term.list_comb (Syntax.const key $ index, args)
               | _ =>
                   (*operands of a template that binds nothing, taken by the printer's
                     eta-contraction: bound variables of _abs (P1.3)*)
-                  if is_binder_key k then raise Match
-                  else
                   let
                     val xs =
                       Syntax_Trans.variant_bounds ctxt (Term.list_comb (Syntax.const key, index :: args))
@@ -4150,6 +4223,77 @@ fun notation_tr' ctxt (Abs (key, _, body) :: args) =
       end
   | notation_tr' _ _ = raise Match;
 
+
+
+(** the list of notations (8.7) **)
+
+(*For each key that a source gives here (names only with names), the candidates of reading it
+  here in their order; a key whose only candidate is what the type has of its own is left out.
+  Symbols first, by the delimiters of their templates, then names in alphabetical order.*)
+fun notations ctxt {names} =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val srcs = sources ctxt;
+    val keys =
+      if null srcs then []
+      else
+        distinct (op =)
+          (maps (fn {concepts, ...}: source => maps (map #key o table_in ctxt) concepts) srcs @
+            Symtab.keys (Instance_Entries.get thy))
+        |> filter (fn key => names orelse is_symbol_key key);
+    fun listed key =
+      let val cands = bare_candidates ctxt srcs key
+      in if exists (is_some o #concept) cands then SOME (key, cands) else NONE end;
+    val (symbols, others) = List.partition (is_symbol_key o #1) (map_filter listed keys);
+    fun delimiters key = implode (map_filter (fn Delimiter d => SOME d | _ => NONE) (the_key thy key));
+  in sort (string_ord o apply2 (delimiters o #1)) symbols @ sort (string_ord o apply2 #1) others end;
+
+(*The lines of the list: a key with one candidate on one line, key, type and term; else the key
+  on a line of its own, and each candidate on its own line below, the arrows aligned.  Terms in
+  the stock form, the key excluded, so that a name's own reading prints with its long name.*)
+fun notation_lines ctxt names =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val stock = Config.put folding false ctxt;
+    val arrow = "  \<leadsto>  ";
+    fun key_text key =
+      if is_symbol_key key then annotation (#template (the (registration thy key))) else key;
+    fun item key ({term, ...}: candidate) =
+      let
+        val ctxt' =
+          if is_symbol_key key then stock else Proof_Context.exclude_consts (Symset.make [key]) stock;
+      in (string_of_type ctxt' {sorts = false} (fastype_of term), line_of_term ctxt' term) end;
+    fun group (key, cands) =
+      (case map (item key) cands of
+        [(T, t)] => [key_text key ^ "    " ^ T ^ arrow ^ t]
+      | items =>
+          let val w = fold (Integer.max o width o #1) items 0
+          in key_text key :: map (fn (T, t) => "  " ^ pad w T ^ arrow ^ t) items end);
+  in maps group (notations ctxt names) end;
+
+(*what print_concept_notations prints (12.7 where there is nothing to list)*)
+fun notations_text ctxt {names} =
+  (case notation_lines ctxt {names = names} of
+    [] =>
+      if not names andalso not (null (notations ctxt {names = true})) then
+        "No concept symbols in this context. You may want to use \"print_concept_notations!\" " ^
+          "to print the names of components, definitions and instances"
+      else "No concept notations in this context"
+  | lines => cat_lines lines);
+
+(*with a name, what context <name> begin prints there*)
+val _ =
+  Outer_Syntax.command \<^command_keyword>\<open>print_concept_notations\<close>
+    "print the notations of concepts in this context"
+    (Parse.opt_bang -- Scan.option Parse.name_position >> (fn (names, target) =>
+      Toplevel.keep (fn state =>
+        let
+          val ctxt = Toplevel.context_of state;
+          val ctxt' =
+            (case target of
+              NONE => ctxt
+            | SOME name => Target_Context.context_begin_named_cmd [] name (Proof_Context.theory_of ctxt));
+        in writeln (notations_text ctxt' {names = names}) end)));
 
 
 (** what the commands hand over **)
@@ -4626,9 +4770,7 @@ fun takes_over ctxt key =
   bare_trigger ctxt key andalso
   let
     val thy = Proof_Context.theory_of ctxt;
-    val (own, of_sources) =
-      List.partition (is_none o #concept)
-        (#1 (candidates ctxt (type_own ctxt (reads_as_variable ctxt key) key) (sources ctxt) key));
+    val (own, of_sources) = List.partition (is_none o #concept) (bare_candidates ctxt (sources ctxt) key);
   in exists (fn g => not (exists (fn h => precedes thy key h g) own)) of_sources end;
 
 (*a constant does not print by a short name whose parsing the concept mechanism takes over

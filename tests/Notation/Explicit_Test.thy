@@ -109,12 +109,20 @@ val _ = check "the same term of two owners: two lines"
 
 ML \<open>
 (*printing with a written structure (6.4 "打印" step 3): the printed text reads back*)
-fun print ctxt t = Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) t);
+fun print ctxt t =
+  Protocol_Message.clean_output
+    (Print_Mode.setmp [] (fn () => Pretty.unformatted_string_of (Syntax.pretty_term ctxt t)) ());
+(*the term up to the names of its type variables*)
+fun canonical t =
+  let val ren = map_index (fn (i, (a, S)) => ((a, S), TFree ("'t" ^ string_of_int i, S))) (rev (Term.add_tfrees t []))
+  in Term.map_types (Term.map_atyps (fn TFree v => the_default (TFree v) (AList.lookup (op =) ren v) | T => T)) t end;
+(*t prints as s, and s read from the text alone, no variable declared, is t*)
 fun prints ctxt s t =
-  let val printed = print ctxt t in
-    check ("prints " ^ quote s ^ ", got " ^ quote printed) (printed = s);
-    check ("reads back " ^ quote s) (Syntax.read_term (Variable.declare_term t ctxt) s aconv t)
-  end;
+  let
+    val printed = print ctxt t;
+    val _ = check ("prints " ^ quote s ^ ", got " ^ quote printed) (printed = s);
+    val back = Syntax.read_term ctxt s;
+  in check ("reads back " ^ quote s ^ ", got " ^ @{make_string} back) (canonical back aconv canonical t) end;
 val G = Free ("G", \<^typ>\<open>'a grp\<close>);
 val H = Free ("H", \<^typ>\<open>'a grp\<close>);
 val x = Free ("x", \<^typ>\<open>'a\<close>);
@@ -385,6 +393,73 @@ val _ = check "PBD 6: without the step"
 fun rhs th = #2 (HOLogic.dest_eq (HOLogic.dest_Trueprop (Thm.prop_of th)));
 val _ = check "PBD 7: a definition equals its explicit twin"
   (rhs @{thm pbd7_def} aconv rhs @{thm pbd7_twin_def});
+\<close>
+
+text \<open>Printing: a subscript leaves out the views directly above its structure only where the
+  printed text gives the structure's concept (P1.1 (一)), or with a concept of the structure's own
+  type (P1.1 (二)).  \<open>sq\<close> and the symbol of \<open>dbl\<close> are bound again by grp.\<close>
+
+context mon begin
+definition sq :: "'a \<Rightarrow> 'a" where "sq x = x \<otimes> x"
+end
+
+context grp begin
+definition sq :: "'a \<Rightarrow> 'a" where "sq x = gi x"
+end
+
+context mon begin
+definition dbl :: "'a \<Rightarrow> 'a" (\<open>_\<sharp>\<close> [1000] 999) where "dbl x = x \<otimes> x"
+end
+
+context grp begin
+definition dbl :: "'a \<Rightarrow> 'a" (\<open>_\<sharp>\<close> [1000] 999) where "dbl x = gi x"
+end
+
+text \<open>A row that takes as an operand what other rows take as the structure: amk's notation on
+  \<open>mon.carrier\<close>, whose row comes before those of mon and grp.\<close>
+
+concept 'a amk = ak :: 'a + assumes amk_triv: "True"
+
+context amk begin
+notation mon.carrier (\<open>\<guillemotleft>_\<guillemotright>\<close>)
+end
+
+ML \<open>
+val ctxt0 = \<^context>;
+fun schematic t = Term.map_aterms (fn Free ("G", T) => Var (("G", 0), T) | u => u) t;
+
+(*8: a schematic variable named by a concept fact; the step finds its concept in the text*)
+(*read back where schematic variables may stand*)
+val schematic_ctxt = Proof_Context.set_mode Proof_Context.mode_schematic ctxt0;
+val pbd8 = schematic (Syntax.read_prop ctxt0 "grp G \<Longrightarrow> mon.carrier (grp.mon G) = A");
+val _ = prints schematic_ctxt "grp ?G \<Longrightarrow> carrier\<^bsub>?G\<^esub> = A" pbd8;
+(*without the fact the text does not give it: the concept is written, of the variable's own type*)
+val _ = prints schematic_ctxt "carrier\<^bsub>grp ?G\<^esub> = A"
+  (schematic (Syntax.read_term ctxt0 "mon.carrier (grp.mon (G :: 'a grp)) = A"));
+
+(*the guard: H occurs only in subscripts, so its concept is not in the text and the second
+  subscript keeps its view; with the concept fact, a concept above H's type is written*)
+val _ = prints ctxt0 "P (sq\<^bsub>H\<^esub> x) (sq\<^bsub>grp.mon H\<^esub> x)"
+  (Syntax.read_term ctxt0 "P (grp.sq H x) (mon.sq (grp.mon H) x)");
+val _ = prints ctxt0 "grp H \<longrightarrow> sq\<^bsub>H\<^esub> x = sq\<^bsub>mon H\<^esub> x"
+  (Syntax.read_term ctxt0 "grp H \<longrightarrow> grp.sq H x = mon.sq (grp.mon H) x");
+
+(*a symbol that grp binds again, on an operand bound inside the term: both operations fold, so H
+  occurs only in subscripts and the second keeps its view; the same with H bound*)
+val _ = prints ctxt0 "\<forall>x. P (x\<sharp>\<^bsub>H\<^esub>) (x\<sharp>\<^bsub>grp.mon H\<^esub>)"
+  (Syntax.read_term ctxt0 "\<forall>x. P (grp.dbl H x) (mon.dbl (grp.mon H) x)");
+val _ = prints ctxt0 "\<forall>H x. P (x\<sharp>\<^bsub>H\<^esub>) (x\<sharp>\<^bsub>grp.mon H\<^esub>)"
+  (Syntax.read_term ctxt0 "\<forall>(H :: 'a grp) x. P (grp.dbl H x) (mon.dbl (grp.mon H) x)");
+
+(*an operand only by some of the rows that match: not an operand, H stays in subscripts only*)
+val _ = prints ctxt0 "Q carrier\<^bsub>grp H\<^esub> (sq\<^bsub>H\<^esub> x) (sq\<^bsub>grp.mon H\<^esub> x)"
+  (Syntax.read_term ctxt0 "Q (mon.carrier (grp.mon H)) (grp.sq H x) (mon.sq (grp.mon H) x)");
+
+(*a bound variable: by the asks in its body*)
+val _ = prints ctxt0 "\<forall>H. carrier\<^bsub>grp H\<^esub> = A"
+  (Syntax.read_term ctxt0 "\<forall>H :: 'a grp. mon.carrier (grp.mon H) = A");
+val _ = prints ctxt0 "\<forall>H. grp H \<longrightarrow> carrier\<^bsub>H\<^esub> = A"
+  (Syntax.read_term ctxt0 "\<forall>H :: 'a grp. grp H \<longrightarrow> mon.carrier (grp.mon H) = A");
 \<close>
 
 end

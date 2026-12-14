@@ -67,6 +67,8 @@ val mixed =
     (read "x \<in> ct1.c1 (ct2.ct1 (ct4.ct3 (ct5.ct4 (S :: 'a ct5)))) \<and> P (ct2.ct1 (ct4.ct3 (ct5.ct4 S)))");
 val _ = keep "a subscript and a chain, every view shown" (SOME mixed);
 val _ = check ("a subscript and a chain: " ^ quote mixed) (has "P (ct5.ct1 S)" mixed);
+(*every view shown, the subscript leaves none out: its chain prints as the composite name (8.6)*)
+val _ = check ("the subscript, every view shown: " ^ quote mixed) (has "c1\<^bsub>ct5.ct1 S\<^esub>" mixed);
 (*not where abbreviations do not print, nor in abbreviation mode*)
 val _ = prints "show_abbrevs off" (Config.put Proof_Context.show_abbrevs false show_all) chain
   "ct2.ct1 (ct4.ct3 (ct5.ct4 S))";
