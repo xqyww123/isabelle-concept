@@ -2898,6 +2898,32 @@ lemma (in xc) op_cong_y [cong "ueqy"]:
 ML \<open>
 val _ = Test.check "xn: the copy of a cong rule whose relation is not registered yet is held"
   (Test.has \<^context> "xn" "ueqy (opx ?x ?y) (opx ?x' ?y')");
+val _ = Test.check "xc.xk: no copy of it, covered by the general rule"
+  (not (Test.has \<^context> "xc.xk" "ueqy (xc.op"));
+\<close>
+
+lemma (in xc) op_cong_sub_y [cong "ueqy"]:
+  "\<S> = G' \<Longrightarrow> ueqy x x' \<Longrightarrow> ueqy y y' \<Longrightarrow> ueqy (xc.op \<S> x y) (xc.op G' x' y')"
+  sorry
+
+lemma (in xc) op_cong_y1 [cong "ueqy"]: "ueqy x x' \<Longrightarrow> ueqy (xc.op \<S> x y) (xc.op \<S> x' y)"
+  sorry
+
+ML \<open>
+val _ = Test.check "xw: the copy of the rule with a subscript premise, its relation not registered yet"
+  (exists (String.isSubstring "ueqy (opw ?k ?x ?y) (opw ?k' ?x' ?y')") (extended_congs \<^context>));
+val _ = Test.check "xn: the copy of a second such rule is declared"
+  (exists (String.isSubstring "ueqy (opx ?x ?y) (opx ?x' ?y)") (extended_congs \<^context>));
+\<close>
+
+text \<open>deleted before the relation is registered, the copy goes too: the deletion reads it by the
+  relation of its shape\<close>
+
+declare (in xc) op_cong_y1 [cong del "ueqy"]
+
+ML \<open>
+val _ = Test.check "xn: deleted before its relation is registered, the copy is gone"
+  (not (exists (String.isSubstring "ueqy (opx ?x ?y) (opx ?x' ?y)") (extended_congs \<^context>)));
 \<close>
 
 lemma ueqy_refl: "ueqy x x"
