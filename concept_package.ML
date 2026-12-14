@@ -87,6 +87,7 @@ sig
   val dest_fact: theory -> term -> (string * string * term) option
   (*the parent edge that a proposition about the structure is: its concept and views*)
   val dest_edge: theory -> term -> term -> (string * string list) option
+  val base_premise_term: theory -> term -> term -> term option
   val fill_concept_premise: Proof.context -> int -> thm -> thm -> thm option
   val refuse_fill: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> unit
   val no_concept_premise: Proof.context -> thm -> 'a
@@ -886,6 +887,20 @@ fun gives_along_parent_edges thy (C, t) (D, u) =
 fun steps_in_search thy = steps_along_parent_edges (ancestor_names thy) thy;
 fun given_in_search thy fact u = map #1 (steps_in_search thy fact u);
 
+(*The term a premise of the predicate concept reads from the given structure.*)
+fun base_premise_term thy s t =
+  let
+    val below = Concept_Type.below_major_views thy;
+    val u = below t;
+  in
+    (case below s of
+      Var (_, T) =>
+        (case Concept_Type.owner_of_type thy T of
+          SOME (owner, _) => Concept_Type.under_views_to thy owner u
+        | NONE => SOME u)
+    | _ => SOME u)
+  end;
+
 (*Filling a concept premise (2.6 of the declaration plan, 5.3 of the import plan).  rule: its
   premise number i is a concept fact P s; fact: C t, without premises.  The rule with that
   premise filled by what the fact gives on the major chain of t.  For the predicate of a
@@ -921,14 +936,7 @@ fun fill_concept_premise ctxt i rule fact =
           if A = base then
             let
               val concept_t = if C = base then fact else by_steps thy [(C, base, [])] fact;
-              val u = below (#2 (the (dest (Thm.concl_of concept_t))));
-              val object =
-                (case below s of
-                  Var (_, S) =>
-                    (case Concept_Type.owner_of_type thy S of
-                      SOME (X, _) => Concept_Type.under_views_to thy X u
-                    | NONE => SOME u)
-                | _ => SOME u);
+              val object = base_premise_term thy s (#2 (the (dest (Thm.concl_of concept_t))));
             in
               object |> Option.mapPartial (matched (below o #2 o the o dest))
               |> Option.mapPartial (fn rule' =>

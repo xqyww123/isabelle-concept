@@ -21,20 +21,23 @@ sig
   val canonical: term -> term
   val normal: Proof.context -> thm -> thm
   val quiet: Proof.context -> Proof.context
+  val opening_rules: term -> thm list
   val open_moves: thm -> (thm list * thm) list
   val open_fact: thm -> thm list
   val can_grow: thm -> bool
   val can_deepen: thm -> bool
-  type step = {key: string * int, name: Thm_Name.T, rule: thm, moves: thm list, prop: term}
-  type chain
-  val start: term -> chain
+  type 'a step = {key: string * int, label: 'a, rule: thm, moves: thm list, prop: term}
+  type 'a chain
+  val used: 'a chain -> string * int -> bool
+  val start: term -> 'a chain
+  val restart: term -> 'a chain -> 'a chain
   type run
   val new_run: unit -> run
-  val extend: run -> step -> chain -> chain
-  type loop = {domain: term, image: term, start: term, round: step list}
-  val find_loop: Proof.context -> run -> {bound: int, accept: loop -> bool} -> chain ->
-    string * int -> loop option
-  val round_origins: theory -> loop -> {writers: int list, joiners: int list} option
+  val extend: run -> 'a step -> 'a chain -> 'a chain
+  type 'a loop = {domain: term, image: term, start: term, round: 'a step list}
+  val find_loop: Proof.context -> run -> {bound: int, accept: 'a loop -> bool} -> 'a chain ->
+    string * int -> 'a loop option
+  val round_origins: theory -> 'a loop -> {writers: int list, joiners: int list} option
 end;
 
 structure Forward_Loop_Detection: FORWARD_LOOP_DETECTION =
@@ -62,17 +65,20 @@ fun canonical t =
 fun normal ctxt th =
   Raw_Simplifier.norm_hhf ctxt th |> Conv.fconv_rule Drule.beta_eta_conversion;
 
-(*a theorem opened at the conjunctions and universal quantifications of HOL at the head of its
-  conclusion: each part in beta-eta normal form, with the rules that took it out, in order; its
-  premises stay on every part*)
+(*the rules that open a conclusion at its head, in order: a conjunction of HOL by its two
+  sides, a universal quantification of HOL by spec; none for anything else*)
+fun opening_rules (\<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for _ _\<close>\<close>) =
+      [@{thm conjunct1}, @{thm conjunct2}]
+  | opening_rules (\<^Const_>\<open>Trueprop for \<^Const_>\<open>All _ for _\<close>\<close>) = [@{thm spec}]
+  | opening_rules _ = [];
+
+(*a theorem opened at the head of its conclusion as far as opening_rules go: each part in
+  beta-eta normal form, with the rules that took it out, in order; its premises stay on every
+  part*)
 fun open_moves th =
-  (case Thm.concl_of th of
-    \<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for _ _\<close>\<close> =>
-      map (apfst (cons @{thm conjunct1})) (open_moves (th RS @{thm conjunct1})) @
-      map (apfst (cons @{thm conjunct2})) (open_moves (th RS @{thm conjunct2}))
-  | \<^Const_>\<open>Trueprop for \<^Const_>\<open>All _ for _\<close>\<close> =>
-      map (apfst (cons @{thm spec})) (open_moves (th RS @{thm spec}))
-  | _ => [([], Conv.fconv_rule Drule.beta_eta_conversion th)]);
+  (case opening_rules (Thm.concl_of th) of
+    [] => [([], Conv.fconv_rule Drule.beta_eta_conversion th)]
+  | rules => rules |> maps (fn rule => map (apfst (cons rule)) (open_moves (th RS rule))));
 
 fun open_fact th = map #2 (open_moves th);
 
@@ -317,25 +323,34 @@ fun can_deepen rule =
 (** steps and chains **)
 
 (*A step: the rule that was applied, by a key that tells the rules of the host apart and with
-  the name that a message gives it; the moves that took its part out; prop: what it gave*)
-type step = {key: string * int, name: Thm_Name.T, rule: thm, moves: thm list, prop: term};
+  a label supplied by the host; the moves that took its part out; prop: what it gave*)
+type 'a step = {key: string * int, label: 'a, rule: thm, moves: thm list, prop: term};
 
-fun step_code ({key, moves, ...}: step) = (key, map move_code moves);
+fun step_code ({key, moves, ...}: 'a step) = (key, map move_code moves);
 
 fun key_name (n, i) = n ^ "#" ^ string_of_int i;
 
 (*The steps that led from the proposition base to a proposition, each by its depth, the number
   of steps up to it.  larger: the depth of the last step by a rule that can make a fact larger,
   0 if none; uses: for each rule, by the name of its key, the depths of the propositions that
-  it was applied to, the nearest first, four at most.  stamp: tells the chains apart*)
-datatype chain = Chain of
- {stamp: int, depth: int, base: term, larger: int, steps: step Inttab.table,
+  it was applied to, the nearest first, four at most; a rule used before the chain began again
+  (restart) is there with no depth.  stamp: tells the chains apart*)
+datatype 'a chain = Chain of
+ {stamp: int, depth: int, base: term, larger: int, steps: 'a step Inttab.table,
   uses: int list Symtab.table};
 
-fun start base =
-  Chain {stamp = serial (), depth = 0, base = base, larger = 0, steps = Inttab.empty,
-    uses = Symtab.empty};
+(*whether the rule of the key was used on the chain, or before it began again*)
+fun used (Chain {uses, ...}) key = Symtab.defined uses (key_name key);
 
+fun begin_chain base uses =
+  Chain {stamp = serial (), depth = 0, base = base, larger = 0, steps = Inttab.empty,
+    uses = uses};
+
+fun start base = begin_chain base Symtab.empty;
+
+(*a chain that begins again at base, where a step from the proposition before cannot be made
+  again: no step is kept; the keys of the rules used stay, so that used still finds them*)
+fun restart base (Chain {uses, ...}) = begin_chain base (Symtab.map (K (K [])) uses);
 
 
 (** a step made again on a proposition **)
@@ -350,7 +365,7 @@ fun open_code 1 \<^Const_>\<open>Trueprop for \<^Const_>\<open>conj for A _\<clo
 
 (*a step made again on a conclusion, by matching as the host does: the conclusion of the part it
   took, or NONE where the rule does not apply*)
-fun dry_step thy ({rule, moves, ...}: step) t =
+fun dry_step thy ({rule, moves, ...}: 'a step) t =
   let
     val prop = Logic.incr_indexes ([], Term.maxidx_of_term t + 1) (Thm.prop_of rule);
     val P = Envir.beta_eta_contract (hd (Logic.strip_imp_prems prop));
@@ -511,7 +526,7 @@ fun joining growing (t, org) =
 
 (*a step made again, as dry_step makes it, with the origins of the nodes of its result; NONE
   where the step does not apply or the origins cannot be followed*)
-fun dry_step_origins thy (step as {rule, moves, ...}: step) i (t, org) =
+fun dry_step_origins thy (step as {rule, moves, ...}: 'a step) i (t, org) =
   let
     val prop = Logic.incr_indexes ([], Term.maxidx_of_term t + 1) (Thm.prop_of rule);
     val P = Envir.beta_eta_contract (hd (Logic.strip_imp_prems prop));
@@ -743,7 +758,7 @@ fun new_trie segment =
   Trie {segment = segment, children = Unsynchronized.ref [], domains = Unsynchronized.ref Start};
 
 (*the segment of a node of the tree with one more step in front*)
-fun trie_child ctxt (Trie {segment, children, ...}) (step as {rule, moves, ...}: step) =
+fun trie_child ctxt (Trie {segment, children, ...}) (step as {rule, moves, ...}: 'a step) =
   let val code = step_code step in
     (case AList.lookup (op =) (! children) code of
       SOME t => t
@@ -851,7 +866,7 @@ fun memo table f key =
       let val x = f () in Unsynchronized.change table (Symtab.update (key_name key, x)); x end);
 
 (*a chain with one more step*)
-fun extend (Run {ending, growing, ...}) (step as {key, rule, ...}: step)
+fun extend (Run {ending, growing, ...}) (step as {key, rule, ...}: 'a step)
     (Chain {stamp, depth, base, larger, steps, uses}) =
   let
     val code = step_code step;
@@ -876,7 +891,7 @@ fun extend (Run {ending, growing, ...}) (step as {key, rule, ...}: step)
 (*A loop: domain, image: the propositions from which its round repeats for ever, and what a
   round makes of them, with the premises that it adds; the round as it ran: start, the
   proposition where it began, and its steps*)
-type loop = {domain: term, image: term, start: term, round: step list};
+type 'a loop = {domain: term, image: term, start: term, round: 'a step list};
 
 (*The loop that the rule of key, about to be applied to the proposition at the end of the chain,
   would repeat.  For each of the nearest four uses of the rule on the chain, the segment of
@@ -1058,7 +1073,7 @@ fun find_loop ctxt (Run {segments, specials, ending, applied, ...}) {bound, acce
                   (case test m of
                     SOME (D, image) =>
                       let
-                        val loop: loop =
+                        val loop =
                           {domain = D, image = image, start = prop_at m,
                            round = map step_at (m + 1 upto dN)};
                       in if accept loop then SOME loop else search ms' (kept @ [n]) end
@@ -1070,7 +1085,7 @@ fun find_loop ctxt (Run {segments, specials, ending, applied, ...}) {bound, acce
   that put it above a growing variable inside the terms of the fact.  writers: the steps of the
   round, counted from 1, that put such a node; joiners: those that joined what grows with other
   terms.  NONE where the steps cannot be made again so or the nodes cannot be followed*)
-fun round_origins thy ({domain = D, image, round, ...}: loop) =
+fun round_origins thy ({domain = D, image, round, ...}: 'a loop) =
   let
     val growing = growing_vars thy D (Logic.strip_imp_concl image);
     fun origins [] _ E = SOME E

@@ -170,7 +170,10 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     nothing held (G_World and the theories after it; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md
     6.4); concept's item of the condition solvers of the simpset, with which simp uses a relation
     declared in the header of a concept, whose reflexivity and transitivity have the concept fact
-    as condition (Condition_Solver_Slot_Test; CONCEPT_DESIGN_B_REASONING.md 6.1).  The proofs
+    as condition (Condition_Solver_Slot_Test; CONCEPT_DESIGN_B_REASONING.md 6.1); the forward
+    half: the kinds of row of the introduction rules about an arbitrary structure that only
+    activation reads, their deletion, and the step to the predicate concept on a fact of a
+    schematic type (Forward_Half_Test; CONCEPT_DESIGN_B_REASONING.md 31).  The proofs
     are checked in place, so that the warnings in them are counted under their section.
   "
   options [parallel_proofs = 0]
@@ -183,6 +186,7 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Attribute_Table_Test
     Item_Rule_Names_Test
     Arbitrary_Structure_Rules_Test
+    Forward_Half_Test
     G_World
     G1_Held
     G2_Counter
@@ -210,7 +214,10 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     completing at the instance's declaration, at registration and at a merge, with a condition, a
     parameter, rewrites in the same declaration, a right side that is a variable and a source of
     the instance's own type, deletion, and which completions are taken apart; and the values of
-    the leaves of instances (S4_Selector_Values); their test worlds state rules with sorry.
+    the leaves of instances (S4_Selector_Values); their test worlds state rules with sorry.  And
+    the forward half: the extra items that the rows of the introduction rules about an arbitrary
+    structure give at a fact, their count, the loops through them, and the continuation of
+    stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31).
     Each check is an assertion, which fails the build; the theories also write what they check to
     NAME.out next to them.  The proofs are checked in place, so that the checks in them run in
     order.
@@ -352,6 +359,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Taken_Apart
     S4_Selector_Values
     Items_Moved
+    Forward_Half_Items_Test
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "
