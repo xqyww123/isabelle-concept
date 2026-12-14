@@ -4813,31 +4813,23 @@ type premise_data = table * status masked Termtab.table * context_facts;
 fun data_of ctxt : premise_data =
   (contextual_part ctxt, #seen (Destruction.get ctxt), context_facts_part ctxt);
 
-(*The memo of the merges of the work on one premise: from the theory of a run and the data that
-  the merge starts from, known as the objects that they are, to the merged data; the newest 16.
-  It stands in for Generation_Cache of the feature extended_cong until the base of concept has
-  that*)
-type merges = ((Context.id * premise_data) * premise_data) list Synchronized.var;
-
-fun new_merges () : merges = Synchronized.var "concept_merges" [];
-
-fun same_start ((stage: Context.id, start: premise_data), (stage', start': premise_data)) =
-  let val ((tab, seen, facts), (tab', seen', facts')) = (start, start') in
-    stage = stage' andalso pointer_eq (tab, tab') andalso pointer_eq (seen, seen') andalso
-    pointer_eq (facts, facts')
-  end;
-
-fun merged_from (merges: merges) start =
-  AList.lookup same_start (Synchronized.value merges) start;
-
-fun note_merge (merges: merges) (start, merged: premise_data) =
-  Synchronized.change merges (fn made => take 16 ((start, merged) :: made));
+(*The memo of the merges of the work on one premise, kept with the work: from the theory of a
+  run and the data that the merge starts from, known as the objects that they are, to the merged
+  data.  The theory is in the key, though registered_work already asks for that of the
+  registration, so that the memo does not rest on that check*)
+structure Merges = Generation_Cache
+(
+  structure Key = Inttab.Key;  (*the theory of the run*)
+  type dep = premise_data;  (*the data that the merge starts from*)
+  fun eq_dep ((tab, seen, facts), (tab', seen', facts')) =
+    pointer_eq (tab, tab') andalso pointer_eq (seen, seen') andalso pointer_eq (facts, facts');
+);
 
 type premise_work =
  {rows: ((string * term) * stored) list,
   notes: (term * status masked) list,
   facts: context_rows,
-  merges: merges};
+  merges: premise_data Merges.T};
 
 fun stage_of ctxt = Context.theory_identifier (Proof_Context.theory_of ctxt);
 
@@ -4885,9 +4877,9 @@ fun work_of_premise ctxt P () : premise_work option =
       Exn.Res ctxt2 =>
         let
           val data2 as (tab2, seen2, facts2) = data_of ctxt2;
-          val merges = new_merges ();
+          val merges = Merges.make 16;
         in
-          note_merge merges ((stage_of ctxt0, data0), data2);
+          Merges.insert merges [((stage_of ctxt0, data0), data2)];
           SOME
            {rows = changed_rows tab0 tab2, notes = changed_notes seen0 seen2,
             facts = changed_context_facts facts0 facts2, merges = merges}
@@ -4942,13 +4934,13 @@ fun merge_work (P, {rows, notes, facts, merges}: premise_work) ctxt =
     val stage = stage_of ctxt;
     val data as (tab, seen, facts0) = data_of ctxt;
     val (tab', seen', facts') =
-      (case merged_from merges (stage, data) of
+      (case Merges.lookup merges (stage, data) of
         SOME merged => merged
       | NONE =>
           let
             val merged =
               (merge_rows rows tab, fold merge_note notes seen, merge_context_rows facts facts0)
-          in note_merge merges ((stage, data), merged); merged end);
+          in Merges.insert merges [((stage, data), merged)]; merged end);
   in
     ctxt
     |> put_contextual_part tab'
