@@ -255,4 +255,86 @@ ML \<open>
     | _ => false);
 \<close>
 
+
+section \<open>What declare' tells of the assumptions, and the attributes it asks for\<close>
+
+text \<open>For a caller that declares a concept as data (TAT): per proposition, the variables that the
+  command closed by itself and those of the for that do not occur in it; per assumption, the
+  attributes that the caller adds, after those written, as if written there\<close>
+
+concept 'a hfd = elems :: "'a set" + mul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+
+ML \<open>
+local
+
+val thy = \<^theory>;
+fun told s =
+  #2 (#1 (Concept_Package.declare' (K (K [])) (HA.header s) thy))
+  |> map (fn {undeclared, unused_for, ...}: Concept_Package.read_assumption =>
+    (undeclared, unused_for));
+fun expect actual expected =
+  if actual = expected then () else error ("Unexpected: " ^ \<^make_string> actual);
+val src = Token.make_src ("intro", Position.none) [];
+fun is_member (Const (\<^const_name>\<open>Set.member\<close>, _)) = true
+  | is_member _ = false;
+(*intro on an assumption about membership; what ask was given, the latest first*)
+val given = Unsynchronized.ref ([]: (Proof.context * term list) list);
+fun ask ctxt props =
+  (given := (ctxt, props) :: ! given;
+   if exists (Term.exists_subterm is_member) props then [src] else []);
+fun header atts_t =
+  "'a hfd4 = \"'a hfd\" + assumes s [simp]: \"mul x x = x\"" ^
+  " and t [" ^ atts_t ^ "]: \"mul x y \<in> elems\"";
+val ((_, told_ask), thy_ask) = Concept_Package.declare' ask (HA.header (header "simp")) thy;
+val (name_written, thy_written) = HA.declare_in thy (header "simp, intro");
+fun kept thy =
+  Concept_Package.header_assumes thy name_written |> map (fn (a, facts) =>
+    (Binding.name_of (#1 a),
+      facts |> map (fn (ths, srcs) => (map Thm.prop_of ths, map (#1 o Token.name_of_src) srcs))));
+
+in
+
+(*an inherited name is read through the table, so it is no variable; x is*)
+val _ =
+  expect (told "'a hfd1 = \"'a hfd\" + assumes r: \"x \<in> elems \<Longrightarrow> mul x x \<in> elems\"")
+    [([["x"]], [[]])];
+(*a misspelt component is a variable that the command closed; a dummy is none; per proposition*)
+val _ =
+  expect (told
+    ("'a hfd2 = \"'a hfd\" + assumes m: \"mul x y \<in> elemz\" and d: \"mul _ x \<in> elems\"" ^
+      " and two: \"mul x x \<in> elems\" \"mul y elemz \<in> elems\""))
+    [([["x", "y", "elemz"]], [[]]), ([["x"]], [[]]), ([["x"], ["y", "elemz"]], [[], []])];
+(*a variable of the for is never closed by the command; one is unused in a proposition where
+  it occurs only under the user's own \<And>*)
+val _ =
+  expect (told
+    ("'a hfd3 = \"'a hfd\" + assumes f: \"mul x y \<in> elems\"" ^
+      " and g: \"\<And>z. mul z x \<in> elems\" for x y z :: 'a"))
+    [([[]], [["z"]]), ([[]], [["y", "z"]])];
+
+(*ask is given the propositions over the structure, the inherited name read, in the context in
+  which they were checked: there the structure is fixed*)
+val _ =
+  \<^assert> (length (! given) = 2 andalso
+    forall (fn (ctxt, props) =>
+        forall (fn prop =>
+            let val frees = Term.add_free_names prop [] in
+              not (member (op =) frees "elems") andalso not (null frees) andalso
+              forall (Variable.is_fixed ctxt) frees
+            end) props)
+      (! given));
+(*added as ask answered; the theory as with the attributes written after the others*)
+val _ =
+  \<^assert> (map (map (#1 o Token.name_of_src) o #added) told_ask = [[], ["intro"]]);
+val _ =
+  \<^assert> (kept thy_ask = kept thy_written andalso
+    map #1 (kept thy_written) = ["s", "t"] andalso
+    (case kept thy_written of
+      [_, (_, [(_, [simp, intro])])] =>
+        Long_Name.base_name simp = "simp" andalso Long_Name.base_name intro = "intro"
+    | _ => false));
+
+end
+\<close>
+
 end

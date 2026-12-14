@@ -121,6 +121,11 @@ sig
   structure Header_Reading: HOOKS
     where type arg = {concept: string}
     and type state = Proof.context * (binding * term list) list list
+  type read_assumption =
+   {name: binding, undeclared: string list list, unused_for: string list list,
+    added: Token.src list}
+  val declare': (Proof.context -> term list -> Token.src list) -> header -> theory ->
+    (concept * read_assumption list) * theory
   val declare: header -> theory -> concept * theory
   datatype place = In_Concept of string | In_Instance of string | Outside
   val place_of: Proof.context -> place
@@ -424,7 +429,9 @@ fun parse_clause parse ctxt
   before any is checked; each is checked, as Header_Reading hands its propositions back, in the
   context that Header_Reading gives, with the variables of its for fixed again.  Those of a
   clause are checked together, then each is closed over the variables of the for.  The
-  arguments of the attributes are read in the context that Header_Reading gives (define)*)
+  arguments of the attributes are read in the context that Header_Reading gives (define).  With
+  each assumption, per proposition, the variables that the command closed by itself and those
+  of the for that do not occur in it (read_assumption)*)
 fun read_assumptions thy name
     (clauses:
       ((Attrib.binding * (string * string list) list) list *
@@ -447,10 +454,12 @@ fun read_assumptions thy name
       let
         val {fixed = xs, context = clause_ctxt, parsed, closed} =
           parse_clause (single oo Syntax.parse_prop) ctxt clause;
+        (*per proposition, the free variables that the user wrote*)
+        val written_frees =
+          (map o map) (fn prop => Variable.add_free_names clause_ctxt prop []) parsed;
         (*the concept has no predicate yet: its name would be closed as a variable*)
-        val _ = (assumes ~~ parsed) |> List.app (fn ((a, _), props) =>
-          if exists (fn prop => member (op =) (Variable.add_free_names clause_ctxt prop []) cname)
-            props
+        val _ = (assumes ~~ written_frees) |> List.app (fn ((a, _), frees) =>
+          if exists (fn names => member (op =) names cname) frees
           then
             error ("The assumption " ^ quoted_name (#1 a) ^ " uses " ^ quote cname ^
               " itself, which is a circular reference")
@@ -461,15 +470,15 @@ fun read_assumptions thy name
           filter (String.isPrefix "'")
             (fold Term.add_tfree_namesT (map_filter (Variable.default_type clause_ctxt) xs)
               ((fold o fold) Term.add_tfree_names parsed []));
-      in (xs, closed, written) end;
+      in (xs, closed, written, written_frees) end;
     val parsed_clauses = map parse clauses;
     val (checking_ctxt, assumptions) =
       Header_Reading.invoke (Context.Proof ctxt) {concept = name}
         (ctxt,
-          map2 (fn (assumes, _) => fn (_, closed, _) =>
+          map2 (fn (assumes, _) => fn (_, closed, _, _) =>
               map2 (fn (a, _) => pair (#1 a)) assumes closed)
             clauses parsed_clauses);
-    fun read_clause ((assumes, vars), ((xs0, closed, written), asms)) =
+    fun read_clause ((assumes, vars), ((xs0, closed, written, written_frees), asms)) =
       let
         val (xs, clause_ctxt) = fix_for vars checking_ctxt;
         (*the variables of the for by their names in this context*)
@@ -500,7 +509,25 @@ fun read_assumptions thy name
                       Undetermined_Types.message checking_ctxt
                         (Undetermined_Types.to_annotate determined prop))
                 | named => Concept_Type.extra_type_variables cname named))));
-      in map2 (fn (a, _) => fn props => (a, map export props)) assumes propss end;
+        (*per proposition: the variables that the command closed by itself, the head binders of
+          the checked proposition that bind a name the user wrote: those of the close, since
+          the user's own outermost \<And> binds its name everywhere and a dummy's name is
+          internal; the check has dropped those that the notation reads (zone D).  And the
+          variables of the for, by the names that the user wrote, that do not occur in it*)
+        val for_names = xs ~~ map (Binding.name_of o #1) vars;
+        fun read_variables frees prop =
+          let val occurring = Term.add_free_names prop [] in
+            (filter (member (op =) frees) (map #1 (Term.strip_all_vars prop)),
+             map_filter (fn (x, b) => if member (op =) occurring x then NONE else SOME b)
+              for_names)
+          end;
+        val (undeclared, unused_for) =
+          split_list (map2 read_variables (flat written_frees) checked);
+      in
+        map2 (fn (a, _) => fn (props, (undeclared, unused_for)) =>
+            ((a, map export props), {undeclared = undeclared, unused_for = unused_for}))
+          assumes (propss ~~ (unflat closed undeclared ~~ unflat closed unused_for))
+      end;
   in
     ({context = checking_ctxt, S = S, substitution = substitution},
       maps read_clause (clauses ~~ (parsed_clauses ~~ assumptions)))
@@ -1541,8 +1568,19 @@ fun define b {context = header_ctxt, S, substitution}
           |> record_prefix name (concept_path name));
   in (concept, Declared.invoke (Context.Theory thy4) name thy4) end;
 
-(*the concept of a header: its type, then its predicate*)
-fun declare (header as {name = b, assumes, ...}: header) thy =
+(*an assumption of a header as declare' read it.  name: its name; undeclared: per proposition,
+  the variables that the command closed by itself, the dummies and those of the for apart, in
+  the order of their binders, as the checked proposition has them; unused_for: per proposition,
+  the variables of the for that do not occur in it; added: the attributes that the caller added*)
+type read_assumption =
+ {name: binding, undeclared: string list list, unused_for: string list list,
+  added: Token.src list};
+
+(*the concept of a header: its type, then its predicate.  ask, after the assumptions are read and
+  before their attributes are evaluated: the attributes to add to an assumption, after those
+  written, given the context in which the assumptions are checked and the assumption's
+  propositions, closed and over S*)
+fun declare' ask (header as {name = b, assumes, ...}: header) thy =
   let
     (*for the where clauses, on the theory before the views: a proposition that names one of
       them does not parse there, and is none that a where uses; read_assumptions parses it
@@ -1552,10 +1590,9 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
       [Syntax.parse_prop ctxt s] handle ERROR _ => [] | Exn.EXCEPTIONS _ => [];
     fun parse ctxt = map (flat o #closed o parse_clause parse_where ctxt) assumes;
     val ({name, parent, views, ...}, thy1) = declare_type parse header thy;
-    val assumes' =
-      (map o apfst o map o apfst o apsnd o map)
-        (Attrib.check_src (Proof_Context.init_global thy1)) assumes;
-    val (reading as {S, ...}, assumptions) =
+    val check_src = Attrib.check_src (Proof_Context.init_global thy1);
+    val assumes' = (map o apfst o map o apfst o apsnd o map) check_src assumes;
+    val (reading as {context = header_ctxt, S, ...}, read) =
       read_assumptions thy1 name assumes';
     (*a parent with a qualifier that is the name of a fact of the concept: equality, where the
       concept has a type of its own, and item_rules.  The name of the major parent is refused by
@@ -1583,7 +1620,15 @@ fun declare (header as {name = b, assumes, ...}: header) thy =
       views |> map_filter (fn {name = c, qualifier = SOME q, parent = (_, P), ...} =>
           SOME (SOME q, View (c, P), holds P (part c))
         | _ => NONE);
-  in define b reading (major :: qualified) assumptions thy1 end;
+    val (assumptions, told) =
+      read |> map_split (fn (((a, srcs), props), {undeclared, unused_for}) =>
+        let val added = ask header_ctxt props in
+          (((a, srcs @ map check_src added), props),
+           {name = a, undeclared = undeclared, unused_for = unused_for, added = added})
+        end);
+  in define b reading (major :: qualified) assumptions thy1 |>> rpair told end;
+
+fun declare header = apfst #1 o declare' (K (K [])) header;
 
 
 (** the block **)
