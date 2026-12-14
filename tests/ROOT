@@ -168,9 +168,9 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     proves with them (ai-artifacts/CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1, 3.3, 8.5);
     the guard of Form.of_thm, which first brings a theorem with premises into its form with
     nothing held (G_World and the theories after it; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md
-    6.4); concept's item of the condition solvers of the simpset, with which simp uses a relation
-    declared in the header of a concept, whose reflexivity and transitivity have the concept fact
-    as condition (Condition_Solver_Slot_Test; CONCEPT_DESIGN_B_REASONING.md 6.1); the forward
+    6.4); that simp uses a relation declared in the header of a concept, whose reflexivity and
+    transitivity have the concept fact as condition (Condition_Solver_Slot_Test;
+    CONCEPT_DESIGN_B_REASONING.md 6.1); the forward
     half: the kinds of row of the introduction rules about an arbitrary structure that only
     activation reads, their deletion, and the step to the predicate concept on a fact of a
     schematic type (Forward_Half_Test; CONCEPT_DESIGN_B_REASONING.md 31).  The proofs
