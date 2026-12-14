@@ -269,7 +269,7 @@ local
 
 val thy = \<^theory>;
 fun told s =
-  #2 (#1 (Concept_Package.declare' (K (K [])) (HA.header s) thy))
+  #2 (#1 (Concept_Package.declare' (K (K (K []))) (HA.header s) thy))
   |> map (fn {undeclared, unused_for, ...}: Concept_Package.read_assumption =>
     (undeclared, unused_for));
 fun expect actual expected =
@@ -278,9 +278,9 @@ val src = Token.make_src ("intro", Position.none) [];
 fun is_member (Const (\<^const_name>\<open>Set.member\<close>, _)) = true
   | is_member _ = false;
 (*intro on an assumption about membership; what ask was given, the latest first*)
-val given = Unsynchronized.ref ([]: (Proof.context * term list) list);
-fun ask ctxt props =
-  (given := (ctxt, props) :: ! given;
+val given = Unsynchronized.ref ([]: (Proof.context * binding * term list) list);
+fun ask ctxt a props =
+  (given := (ctxt, a, props) :: ! given;
    if exists (Term.exists_subterm is_member) props then [src] else []);
 fun header atts_t =
   "'a hfd4 = \"'a hfd\" + assumes s [simp]: \"mul x x = x\"" ^
@@ -312,11 +312,12 @@ val _ =
       " and g: \"\<And>z. mul z x \<in> elems\" for x y z :: 'a"))
     [([[]], [["z"]]), ([[]], [["y", "z"]])];
 
-(*ask is given the propositions over the structure, the inherited name read, in the context in
-  which they were checked: there the structure is fixed*)
+(*ask is given each assumption's name, in order, and its propositions over the structure, the
+  inherited name read, in the context in which they were checked: there the structure is fixed*)
+val _ = expect (map (Binding.name_of o #2) (rev (! given))) ["s", "t"];
 val _ =
   \<^assert> (length (! given) = 2 andalso
-    forall (fn (ctxt, props) =>
+    forall (fn (ctxt, _, props) =>
         forall (fn prop =>
             let val frees = Term.add_free_names prop [] in
               not (member (op =) frees "elems") andalso not (null frees) andalso

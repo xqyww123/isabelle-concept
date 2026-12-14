@@ -125,7 +125,7 @@ sig
   type read_assumption =
    {name: binding, undeclared: string list list, unused_for: string list list,
     added: Token.src list}
-  val declare': (Proof.context -> term list -> Token.src list) -> header -> theory ->
+  val declare': (Proof.context -> binding -> term list -> Token.src list) -> header -> theory ->
     (concept * read_assumption list) * theory
   val declare: header -> theory -> concept * theory
   datatype place = In_Concept of string | In_Instance of string | Outside
@@ -1586,8 +1586,8 @@ type read_assumption =
 
 (*the concept of a header: its type, then its predicate.  ask, after the assumptions are read and
   before their attributes are evaluated: the attributes to add to an assumption, after those
-  written, given the context in which the assumptions are checked and the assumption's
-  propositions, closed and over S*)
+  written, given the context in which the assumptions are checked, the assumption's name and
+  its propositions, closed and over S*)
 fun declare' ask (header as {name = b, assumes, ...}: header) thy =
   let
     (*for the where clauses, on the theory before the views: a proposition that names one of
@@ -1630,13 +1630,13 @@ fun declare' ask (header as {name = b, assumes, ...}: header) thy =
         | _ => NONE);
     val (assumptions, told) =
       read |> map_split (fn (((a, srcs), props), {undeclared, unused_for}) =>
-        let val added = ask header_ctxt props in
+        let val added = ask header_ctxt a props in
           (((a, srcs @ map check_src added), props),
            {name = a, undeclared = undeclared, unused_for = unused_for, added = added})
         end);
   in define b reading (major :: qualified) assumptions thy1 |>> rpair told end;
 
-fun declare header = apfst #1 o declare' (K (K [])) header;
+fun declare header = apfst #1 o declare' (K (K (K []))) header;
 
 
 (** the block **)
