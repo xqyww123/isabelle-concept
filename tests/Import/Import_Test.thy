@@ -2886,6 +2886,38 @@ val _ = Test.check "xn: the copy of a simp rule of a relation with a parameter"
   (Test.has \<^context> "xn" "ueqm ?n (opx ?x ?x) ?x");
 \<close>
 
+text \<open>a cong rule written before its relation is registered: read by the relation of its shape,
+  as [cong "R"] reads it, its copy is kept and acts once the relation is registered (4.4)\<close>
+
+definition ueqy :: "'a \<Rightarrow> 'a \<Rightarrow> bool" where "ueqy x y \<longleftrightarrow> x = y"
+
+lemma (in xc) op_cong_y [cong "ueqy"]:
+  "ueqy x x' \<Longrightarrow> ueqy y y' \<Longrightarrow> ueqy (xc.op \<S> x y) (xc.op \<S> x' y')"
+  sorry
+
+ML \<open>
+val _ = Test.check "xn: the copy of a cong rule whose relation is not registered yet is held"
+  (Test.has \<^context> "xn" "ueqy (opx ?x ?y) (opx ?x' ?y')");
+\<close>
+
+lemma ueqy_refl: "ueqy x x"
+  and ueqy_trans [trans]: "ueqy x y \<Longrightarrow> ueqy y z \<Longrightarrow> ueqy x z"
+  by (simp_all add: ueqy_def)
+
+declare ueqy_refl [cong "ueqy"]
+
+lemma ueqy_cong [cong "ueqy"]: "ueqy x x' \<Longrightarrow> ueqy y y' \<Longrightarrow> ueqy x y = ueqy x' y'"
+  by (simp add: ueqy_def)
+
+lemma (in xc) op_idem_y [simp]: "ueqy (xc.op \<S> x x) x"
+  sorry
+
+ML \<open>
+val _ = Test.check "xn: once the relation is registered, the copy rewrites under it"
+  (can (Goal.prove \<^context> ["a1", "b"] []
+    \<^prop>\<open>ueqy (opx (opx a1 a1) b) (opx a1 b)\<close>) (fn {context, ...} => simp_tac context 1));
+\<close>
+
 ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"
   (null (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>"));

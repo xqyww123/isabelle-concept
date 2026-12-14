@@ -570,25 +570,38 @@ val none_handler : handler =
    part = K (K []), known_by = as_stated, at_own = Itself, at_view_or_global_instance = true,
    deletion_where_added = false};
 
+(*the relation of a theorem shaped as an extended cong rule, registered or not: it is read as
+  [cong "R"] reads it (4.4 of CONCEPT_DESIGN_E_IMPORT.md); NONE: by the registered relations*)
+fun written_relation ctxt th =
+  (case Simplifier.rule_kind ctxt th of
+    Simplifier.Extended_Rule (R, _) => SOME R
+  | _ => NONE);
+
 (*the left side of an extended cong rule; none for another theorem*)
 fun cong_left ctxt th =
-  (case Simplifier.read_cong ctxt NONE th of
+  (case Simplifier.read_cong ctxt (written_relation ctxt th) th of
     Simplifier.Extended {lhs, ...} => [lhs]
   | _ => []);
 
 (*An extended cong rule is imported where its copy is one too, and the general rule does not do
   at the left side of the copy what the copy does, or does it only on a structure where its
   concept does not hold.  So a plain cong rule never is, nor a theorem that registers a
-  relation*)
+  relation.  Each rule is read, declared and deleted by the relation of its shape, and the two
+  are compared under the general rule's: a copy of a rule whose relation is not registered yet
+  is kept, to act once it is*)
 val cong_handler : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso not (null (cong_left ctxt (#copy arg))) andalso
-    (not (Simplifier.covers_extended_cong ctxt (#general arg) (#copy arg)) orelse
+    (not
+      (Simplifier.covers_extended_cong ctxt (written_relation ctxt (#general arg))
+        (#general arg) (#copy arg)) orelse
       on_other_structure cong_left ctxt arg),
    declare =
     fold (fn {copy, source, ...} => fn context =>
-      if is_deletion source then Simplifier.del_extended_cong copy context
-      else the_default context (Simplifier.add_extended_cong copy context)),
+      let val R = written_relation (Context.proof_of context) copy in
+        if is_deletion source then Simplifier.del_extended_cong R copy context
+        else the_default context (Simplifier.add_extended_cong R copy context)
+      end),
    gathered = false, plain = false, part = cong_left, known_by = as_stated, at_own = Itself,
    at_view_or_global_instance = true, deletion_where_added = false};
 
@@ -851,7 +864,7 @@ fun subscript_premises ctxt thaw th =
       |> map_filter (fn (k, t) => Option.map (pair k) (equation t)) of
       [] => NONE
     | candidates =>
-        (case Simplifier.read_cong ctxt NONE th of
+        (case Simplifier.read_cong ctxt (written_relation ctxt th) th of
           Simplifier.Extended {premises, ...} =>
             (case filter (fn (k, _) => exists (fn {index, ...} => index = k) premises) candidates of
               [] => NONE
