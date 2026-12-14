@@ -12,12 +12,22 @@ sig
   type provider =
    {concept: string, structure_type: typ option, type_then: string -> string,
     written: unit -> string, pos: Position.T}
+  val structure_of: theory -> string -> term
+  val block_structures: Proof.context -> (string * term) list
   val block_providers: Proof.context -> provider list
   val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
   val without_stand_ins: Proof.context -> (typ -> Position.report list * typ) -> typ -> typ
-  val alias_check: local_theory -> (unit -> provider list) ->
-    {kind: string, binding: binding, name: string} -> unit
+  type alias_kind =
+   {markup: string, noun: string, overloaded_with: string, taken: string -> bool,
+    no_effect: string * string -> bool, declared: string -> bool, extern: string -> string}
+  val alias_error_text: local_theory -> alias_kind ->
+    {kind: string, binding: binding, name: string} -> string option
+  val alias_warning_text: local_theory -> alias_kind ->
+    {kind: string, binding: binding, name: string} -> string option
+  val alias_check: local_theory -> alias_kind -> {kind: string, binding: binding, name: string} ->
+    unit
+  val type_alias_kind: local_theory -> (unit -> provider list) -> alias_kind
   val printable: Proof.context -> (unit -> provider list) -> string -> bool
 end;
 
@@ -109,28 +119,17 @@ type provider =
  {concept: string, structure_type: typ option, type_then: string -> string,
   written: unit -> string, pos: Position.T};
 
-(*The structures of a block provide the short names of their concepts: the structure of the
-  block of a concept; in the context of an instance the instance term and, for an instance in
-  a concept whose instance term has its structure, that structure.  A block starts from the
-  names of the theory and replays no alias, and its declarations get into the theory under its
-  mandatory path only: the theory reads a name as the block did when it was opened.  For a
-  short name that the block of a concept has declared, the structure counts from that
-  declaration*)
-fun block_providers ctxt : provider list =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val theory_type = Name_Space.intern (Sign.type_space thy);
-    fun provider concept T type_then written : provider =
-      {concept = concept, structure_type = SOME T, type_then = type_then, written = written,
-       pos = Position.none};
-  in
+(*the structure that the entries of a concept speak of*)
+fun structure_of thy name = Free ("\<S>", #scheme (Concept_Type.the_info thy name));
+
+(*The structures of the block that the context lies in, each with its concept, for both tables
+  of notations: the structure of the block of a concept; in the context of an instance the
+  instance term and, for an instance in a concept whose instance term has its structure, that
+  structure*)
+fun block_structures ctxt =
+  let val thy = Proof_Context.theory_of ctxt in
     (case Concept_Package.place_of ctxt of
-      Concept_Package.In_Concept concept =>
-        let
-          val declared = Declared_Here.get ctxt;
-          fun type_then key = the_default (theory_type key) (Symtab.lookup declared key);
-          val T = #scheme (Concept_Type.the_info thy concept);
-        in [provider concept T type_then (K "\<S>")] end
+      Concept_Package.In_Concept concept => [(concept, structure_of thy concept)]
     | Concept_Package.In_Instance x =>
         let
           val (term, concept) = Concept_Instance.instance_term_and_concept thy x;
@@ -139,13 +138,28 @@ fun block_providers ctxt : provider list =
               (Concept_Instance.host_concept thy x,
                AList.lookup (op =) (Term.add_frees term []) "\<S>")
              of
-              (SOME C, SOME T) => [provider C T theory_type (K "\<S>")]
+              (SOME C, SOME T) => [(C, Free ("\<S>", T))]
             | _ => []);
-        in
-          provider concept (fastype_of term) theory_type
-            (fn () => Syntax.string_of_term ctxt term) :: host
-        end
+        in (concept, term) :: host end
     | Concept_Package.Outside => [])
+  end;
+
+(*The structures of a block provide the short names of their concepts.  A block starts from the
+  names of the theory and replays no alias, and its declarations get into the theory under its
+  mandatory path only: the theory reads a name as the block did when it was opened.  For a
+  short name that the block of a concept has declared, the structure counts from that
+  declaration*)
+fun block_providers ctxt : provider list =
+  let
+    val theory_type = Name_Space.intern (Sign.type_space (Proof_Context.theory_of ctxt));
+    val declared = Declared_Here.get ctxt;
+    fun type_then key = the_default (theory_type key) (Symtab.lookup declared key);
+    fun written (Free ("\<S>", _)) () = "\<S>"
+      | written t () = Syntax.string_of_term ctxt t;
+  in
+    block_structures ctxt |> map (fn (concept, t) =>
+      {concept = concept, structure_type = SOME (fastype_of t), type_then = type_then,
+       written = written t, pos = Position.none})
   end;
 
 (*the reports of a short name that is read by an entry: those of the type constructor that
@@ -309,46 +323,77 @@ fun without_stand_ins ctxt read T =
     in Context_Position.reports ctxt reports; T' end
   else T;
 
+(*The checks of an alias of a name of one kind (markup), for both tables of notations: noun, what
+  a name already declared is; overloaded_with, what a short name is overloaded with; taken, of a
+  short name, whether the concept mechanism takes over its parsing here; no_effect, of a short
+  name and the name the alias is to, whether it still does so after the alias*)
+type alias_kind =
+ {markup: string, noun: string, overloaded_with: string, taken: string -> bool,
+  no_effect: string * string -> bool, declared: string -> bool, extern: string -> string};
+
+fun alias_here binding = quote (Binding.name_of binding) ^ Position.here (Binding.pos_of binding);
+
 (*In the block of a concept and in the context of an instance, an alias gets the prefix of the
-  block and reaches the theory.  An alias there of a name that a structure provides is refused,
-  and so is one whose full name is that of a type already; an alias to its own full name is the
-  one that a package gives to the type it declares, and passes both.  Elsewhere, an alias after
-  which a structure still provides the name has no effect.  The structures are found only for
-  a short name*)
-fun alias_check lthy providers {kind, binding, name} =
+  block and reaches the theory.  An alias there of a name whose parsing the concept mechanism
+  takes over is refused, and so is one whose full name names another one already; an alias to
+  its own full name is the one that a package gives to what it declares, and passes both*)
+fun alias_error_text lthy ({markup, noun, taken, declared, extern, ...}: alias_kind)
+    {kind, binding, name} =
   let
-    val thy = Proof_Context.theory_of lthy;
-    val key = Binding.name_of binding;
-    val full = Local_Theory.full_name lthy binding;
-    val alias = quote key ^ Position.here (Binding.pos_of binding);
-    fun provided c = Table.is_key thy key andalso exists (provides thy c key) (providers ());
     fun refused place reason hint =
-      error ("The alias " ^ alias ^ " is not allowed in " ^ place ^ ", because " ^ reason ^
-        "\n" ^ hint);
+      SOME ("The alias " ^ alias_here binding ^ " is not allowed in " ^ place ^ ", because " ^
+        reason ^ "\n" ^ hint);
+    (*in a block only: a local theory*)
     fun check place =
-      if full = name then ()
-      else if provided (type_name lthy key) then
-        refused place "the concept mechanism takes over the parsing of this short name"
-          ("Please write " ^ quote name ^ " instead")
-      else if Sign.declared_tyname thy full then
-        refused place
-          (quote (Proof_Context.extern_type (Proof_Context.init_global thy) full) ^
-            " is already a type")
-          "Please use a different name"
-      else ();
+      let val full = Local_Theory.full_name lthy binding in
+        if full = name then NONE
+        else if taken (Binding.name_of binding) then
+          refused place "the concept mechanism takes over the parsing of this short name"
+            ("Please write " ^ quote name ^ " instead")
+        else if declared full then
+          refused place (quote (extern full) ^ " is already a " ^ noun) "Please use a different name"
+        else NONE
+      end;
   in
-    if kind <> Markup.type_nameN then ()
+    if kind <> markup then NONE
     else
       (case Concept_Package.place_of lthy of
         Concept_Package.In_Concept _ => check "concept"
       | Concept_Package.In_Instance _ => check "instance contexts"
-      | Concept_Package.Outside =>
-          if provided name then
-            warning ("The alias " ^ alias ^ " has no effect, because the concept mechanism " ^
-              "takes over the parsing of the short name " ^ quote key ^
-              ", and the short name is overloaded with multiple types\nPlease write " ^
-              quote name ^ " instead")
-          else ())
+      | Concept_Package.Outside => NONE)
+  end;
+
+(*Elsewhere, an alias after which the concept mechanism still takes over the name has no effect*)
+fun alias_warning_text lthy ({markup, overloaded_with, no_effect, ...}: alias_kind)
+    {kind, binding, name} =
+  let val key = Binding.name_of binding in
+    if kind = markup andalso Concept_Package.place_of lthy = Concept_Package.Outside andalso
+      no_effect (key, name)
+    then
+      SOME ("The alias " ^ alias_here binding ^ " has no effect, because the concept mechanism " ^
+        "takes over the parsing of the short name " ^ quote key ^
+        ", and the short name is overloaded with multiple " ^ overloaded_with ^
+        "\nPlease write " ^ quote name ^ " instead")
+    else NONE
+  end;
+
+(*an alias of one kind: its refusal is an error, otherwise its warning is shown*)
+fun alias_check lthy alias_kind alias =
+  (Option.app error (alias_error_text lthy alias_kind alias);
+   Option.app warning (alias_warning_text lthy alias_kind alias));
+
+(*An alias of a type: the concept mechanism takes over a short name that a structure provides.
+  The structures are found only for a short name*)
+fun type_alias_kind lthy providers : alias_kind =
+  let
+    val thy = Proof_Context.theory_of lthy;
+    fun provided key c = Table.is_key thy key andalso exists (provides thy c key) (providers ());
+  in
+    {markup = Markup.type_nameN, noun = "type", overloaded_with = "types",
+     taken = fn key => provided key (type_name lthy key),
+     no_effect = fn (key, name) => provided key name,
+     declared = Sign.declared_tyname thy,
+     extern = fn full => Proof_Context.extern_type (Proof_Context.init_global thy) full}
   end;
 
 (*Whether a type may print by the name x where the structures are those that providers give:

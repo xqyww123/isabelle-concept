@@ -591,4 +591,34 @@ ML \<open>
   val _ = \<^assert> (String.isSubstring "no structure here provides it" (read_error \<^context> "q"));
 \<close>
 
+
+text \<open>a (structure) variable whose type is a short name that an earlier one provides: it is
+  declared with that type, also where the theory has a type of that name, and it provides the
+  short names of its own concept\<close>
+
+concept 'a holder = val :: 'a
+begin
+type_synonym hm = "'a monoid"
+end
+
+lemma fixes G :: "nat holder" (structure) and H :: hm (structure)
+  shows "(H :: nat monoid) = H" and "(x :: q) = (x :: nat list)"
+  by (rule refl)+
+
+ML \<open>
+  val _ = check (run_in \<^theory>
+    "typedecl hm lemma fixes G :: \"nat holder\" (structure) and H :: hm (structure) shows \"(H :: nat monoid) = H\" and \"(x :: q) = (x :: nat list)\" by (rule refl)+")
+    "no error";
+\<close>
+
+text \<open>the variables of the "for" of an instance are read in one context: a (structure) variable
+  there provides no short names to the types of the others\<close>
+
+ML \<open>
+  val msg = run_in \<^theory>
+    "concept_instance mi: monoid where carrier = \"UNIV :: nat set\" mult = \"(+)\" one = \"0 :: nat\" for G :: \"nat monoid\" (structure) and H :: q";
+  val _ = \<^assert> (String.isPrefix "Undefined type name: \"q\" (line 1)\n" msg andalso
+    String.isSubstring "no structure here provides it" msg);
+\<close>
+
 end

@@ -228,7 +228,8 @@ ML \<open>
     provider \<^type_name>\<open>monoid\<close> (SOME \<^typ>\<open>nat monoid\<close>)
       (Name_Space.intern (Proof_Context.type_space lthy)) "G";
   fun alias_warnings lthy ps key name =
-    warnings_of (Concept_Type_Notation.alias_check lthy (K ps))
+    warnings_of
+      (Concept_Type_Notation.alias_check lthy (Concept_Type_Notation.type_alias_kind lthy (K ps)))
       {kind = Markup.type_nameN, binding = Binding.name key, name = name};
   fun no_effect key name =
     ["The alias \"" ^ key ^ "\" has no effect, because the concept mechanism takes over the parsing of the short name \"" ^ key ^ "\", and the short name is overloaded with multiple types",

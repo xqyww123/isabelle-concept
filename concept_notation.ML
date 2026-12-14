@@ -858,8 +858,7 @@ fun written_key_with thy (form: string form) key =
 
 fun written_key thy = written_key_with thy Implicit_Form;
 
-(*the structure that the entries of a concept speak of*)
-fun structure_of thy name = Free ("\<S>", #scheme (Concept_Type.the_info thy name));
+val structure_of = Concept_Type_Notation.structure_of;
 
 (*An entry that a concept declares itself: a component, the qualifier of a view, a definition
   of its block, a notation, the name of an instance of its body.  The term is over \<S> at the
@@ -1505,26 +1504,11 @@ fun read_structure ctxt bound_types T K : structure_term =
   instance context the instance term, then the structure of the host (6.3.7 item 5), whose
   concept is that of "(in C)"*)
 fun block_sources ctxt : source list =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    fun of_concept name =
-      [{structure_term = typed_structure (structure_of thy name), concepts = [name], origin = Block}];
-  in
-    (case (Reading_Header.get ctxt, Concept_Package.place_of ctxt) of
-      (SOME {concept, ...}, _) => of_concept concept
-    | (NONE, Concept_Package.In_Concept name) => of_concept name
-    | (NONE, Concept_Package.In_Instance x) =>
-        let
-          val (term, concept) = Concept_Instance.instance_term_and_concept thy x;
-          val fixes = Term.add_frees term [];
-          val host =
-            (case (Concept_Instance.host_concept thy x, AList.lookup (op =) fixes "\<S>") of
-              (SOME C, SOME T) =>
-                [{structure_term = typed_structure (Free ("\<S>", T)), concepts = [C], origin = Block}]
-            | _ => []);
-        in {structure_term = typed_structure term, concepts = [concept], origin = Block} :: host end
-    | (NONE, Concept_Package.Outside) => [])
-  end;
+  (case Reading_Header.get ctxt of
+    SOME {concept, ...} => [(concept, structure_of (Proof_Context.theory_of ctxt) concept)]
+  | NONE => Concept_Type_Notation.block_structures ctxt)
+  |> map (fn (concept, t) =>
+    {structure_term = typed_structure t, concepts = [concept], origin = Block});
 
 (*a mark C K of the slot: checked*)
 fun slot_source ({term, pos, consts, ...}: Proof_Context.mark) : source =
@@ -4857,58 +4841,30 @@ fun takes_over ctxt key =
   (6.4 "打印" step 4)*)
 fun printable_const (ctxt, x) ok = ok andalso not (takes_over ctxt x);
 
-(*In the block of a concept and in the context of an instance, a name gets the prefix of the
-  block and a declaration reaches the theory.  An alias there of a name whose parsing the
-  concept mechanism takes over is refused: it would take the name under the prefix, that of the
-  accessor for a component of the concept itself.  So is any alias whose full name is that of
-  another constant already.*)
-fun alias_error_text lthy {kind, binding, name} =
+(*An alias of a constant (Concept_Type_Notation.alias_error_text).  In a block, an alias of a
+  name whose parsing the concept mechanism takes over would take the name under the prefix, that
+  of the accessor for a component of the concept itself.  Elsewhere, where the concept mechanism
+  takes over the name, an alias to what the short name already reads changes nothing, and the
+  sources stay in front of it*)
+fun constant_alias_kind lthy : Concept_Type_Notation.alias_kind =
   let
-    val key = Binding.name_of binding;
-    fun refused place reason hint =
-      SOME ("The alias " ^ quote key ^ Position.here (Binding.pos_of binding) ^
-        " is not allowed in " ^ place ^ ", because " ^ reason ^ "\n" ^ hint);
-    fun check place =
-      let val full = Local_Theory.full_name lthy binding in
-        (*a package names what it has just declared: nothing is taken*)
-        if full = name then NONE
-        else if takes_over lthy key then
-          refused place "the concept mechanism takes over the parsing of this short name"
-            ("Please write " ^ quote name ^ " instead")
-        else if Sign.declared_const (Proof_Context.theory_of lthy) full then
-          refused place (quote (Proof_Context.extern_const lthy full) ^ " is already a constant")
-            "Please use a different name"
-        else NONE
-      end;
-  in
-    if kind <> Markup.constantN then NONE
-    else
-      (case Concept_Package.place_of lthy of
-        Concept_Package.In_Concept _ => check "concept"
-      | Concept_Package.In_Instance _ => check "instance contexts"
-      | Concept_Package.Outside => NONE)
-  end;
-
-(*Elsewhere, where the concept mechanism takes over the name: an alias to what the short name
-  already reads changes nothing, and the sources stay in front of it*)
-fun alias_warning_text lthy {kind, binding, name} =
-  let
-    val key = Binding.name_of binding;
-    fun reads_target () =
+    fun reads_target (key, name) =
       is_none (Proof_Context.lookup_free lthy key) andalso
       (case try (#1 o Proof_Context.check_const {proper = true, strict = false} lthy) (key, []) of
         SOME (Const (c, _)) => c = name
       | _ => false);
   in
-    if kind = Markup.constantN andalso Concept_Package.place_of lthy = Concept_Package.Outside
-      andalso reads_target () andalso takes_over lthy key
-    then
-      SOME ("The alias " ^ quote key ^ Position.here (Binding.pos_of binding) ^
-        " has no effect, because the concept mechanism takes over the parsing of the short name " ^
-        quote key ^ ", and the short name is overloaded with multiple terms\n" ^
-        "Please write " ^ quote name ^ " instead")
-    else NONE
+    {markup = Markup.constantN, noun = "constant", overloaded_with = "terms",
+     taken = takes_over lthy,
+     no_effect = fn (key, name) => reads_target (key, name) andalso takes_over lthy key,
+     declared = Sign.declared_const (Proof_Context.theory_of lthy),
+     extern = Proof_Context.extern_const lthy}
   end;
+
+fun alias_error_text lthy =
+  Concept_Type_Notation.alias_error_text lthy (constant_alias_kind lthy);
+fun alias_warning_text lthy =
+  Concept_Type_Notation.alias_warning_text lthy (constant_alias_kind lthy);
 
 
 
@@ -4939,12 +4895,11 @@ val setup =
         (SOME _, _) => declare
       | (NONE, Concept_Package.Outside) => NONE
       | (NONE, place) => SOME (block_notation place))) #>
-    (*an alias of a constant (term side), then of a type*)
+    (*an alias of a constant (term side) or of a type*)
     Local_Theory.Local_Alias.add 0 (fn (lthy, alias) => fn () =>
-      ((case alias_error_text lthy alias of
-          SOME msg => error msg
-        | NONE => Option.app warning (alias_warning_text lthy alias));
-       Concept_Type_Notation.alias_check lthy (fn () => type_providers lthy) alias)) #>
+      [constant_alias_kind lthy,
+       Concept_Type_Notation.type_alias_kind lthy (fn () => type_providers lthy)]
+      |> List.app (fn alias_kind => Concept_Type_Notation.alias_check lthy alias_kind alias)) #>
     Syntax_Phases.Read_Stand_Ins.add 0 (fn ctxt =>
       Concept_Type_Notation.read ctxt (type_providers ctxt)) #>
     Proof_Context.Printable_Type.add 0 (fn (ctxt, x) => fn ok =>
