@@ -4815,8 +4815,9 @@ fun data_of ctxt : premise_data =
 
 (*The memo of the merges of the work on one premise, kept with the work: from the theory of a
   run and the data that the merge starts from, known as the objects that they are, to the merged
-  data.  The theory is in the key, though registered_work already asks for that of the
-  registration, so that the memo does not rest on that check*)
+  data.  The merge reads no theory, and registered_work hands the work only to runs in the
+  theory of the registration; the theory is in the key all the same, as Generation_Cache asks of
+  results with theorems, so that a hit rests on neither*)
 structure Merges = Generation_Cache
 (
   structure Key = Inttab.Key;  (*the theory of the run*)
