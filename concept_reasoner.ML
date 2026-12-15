@@ -469,7 +469,8 @@ fun activation_key name = "?act " ^ name;
   name it is filed under and the proposition of its rule.  Printed once, at registration, and
   kept as a tag of the row's theorem*)
 val loop_key_tag = "concept_loop_key";
-fun loop_key name L = "?rule " ^ name ^ " " ^ ML_Syntax.print_term (Term.map_abs_vars (K "") L);
+fun print_rule_prop L = ML_Syntax.print_term (Term.map_abs_vars (K "") L);
+fun loop_key name L = "?rule " ^ name ^ " " ^ print_rule_prop L;
 
 fun key_of t =
   (case Term.head_of t of
@@ -912,13 +913,21 @@ datatype declaration = Concept_Definition of string | Instance of string;
 fun declaration_name (Concept_Definition c) = "concept " ^ c
   | declaration_name (Instance c) = "instance " ^ c;
 
-(*a declaration as a theory records it.  instance: an instance made it, so that a step of it
-  that gives values closes; in_body: an instance in a concept, whose step makes what has passed
-  through it, and which an entry that has passed through one does not take (33.4)*)
-type declared = {instance: bool, in_body: bool, rewrites: rewrite list};
+(*the equations of a declaration as a theory records them.  instance: an instance made them, so
+  that a step of it that gives values closes; in_body: an instance in a concept, whose step makes
+  what has passed through it, and which an entry that has passed through one does not take
+  (33.4)*)
+type equations = {instance: bool, in_body: bool, rewrites: rewrite list};
+
+(*A declaration as a theory records it (32.2): equations, or an introduction rule about an
+  arbitrary structure by its proposition, which completes by the late pass (32.5)*)
+datatype declared = Equations of equations | Arbitrary_Rule of term;
+
+(*the name of the record of such a rule, apart from those of declarations of equations*)
+fun rule_declaration_name L = "rule " ^ print_rule_prop L;
 
 (*the constants at the heads of the left sides of the equations of a declaration*)
-fun declaration_heads ({rewrites, ...}: declared) = distinct (op =) (map left_head rewrites);
+fun declaration_heads ({rewrites, ...}: equations) = distinct (op =) (map left_head rewrites);
 
 
 (* the work that the limit has stopped *)
@@ -1380,9 +1389,10 @@ fun unregister_theory rule thy =
         SOME (put_back,
           Static.put
            {entries = fold_places delete candidates entries,
-            by_constant = fold_places unindex candidates by_constant, declared = declared,
-            by_head = by_head, pending = pending, joined = joined,
-            work = forget_names leaving work} thy)
+            by_constant = fold_places unindex candidates by_constant,
+            declared = Symtab.delete_safe (rule_declaration_name rule) declared,
+            by_head = by_head, pending = Symtab.delete_safe (rule_declaration_name rule) pending,
+            joined = joined, work = forget_names leaving work} thy)
       end
   end;
 
@@ -1423,12 +1433,16 @@ fun theory_propositions thy = map (#2 o #1) (theory_entries thy);
 (*the declaration of this name that the theory has recorded*)
 fun declaration_of thy name = Symtab.lookup (#declared (Static.get thy)) name;
 
+(*the equations of the declaration of this name; none for a rule*)
+fun equations_of thy name =
+  (case declaration_of thy name of SOME (Equations e) => SOME e | _ => NONE);
+
 (*the recorded declarations whose equations have the left sides of some of them headed by a
   constant of cs, each with its name*)
 fun declarations_meeting thy cs =
-  let val {declared, by_head, ...} = Static.get thy in
+  let val {by_head, ...} = Static.get thy in
     fold (fn c => fold (Library.insert (op =)) (Symtab.lookup_list by_head c)) cs []
-    |> map (fn name => (name, the (Symtab.lookup declared name)))
+    |> map (fn name => (name, the (equations_of thy name)))
   end;
 
 (*the entries of the theory whose structure terms have one of the constants cs, each with its
@@ -1457,9 +1471,11 @@ fun index_agrees thy =
         by_constant [];
     val scanned = maps (fn (place, s) => map (rpair place) (entry_constants thy s)) entries;
     fun scan c = map_filter (fn (c', place) => if c' = c then SOME place else NONE) scanned;
+    val equations = map_filter (fn (name, Equations e) => SOME (name, e) | _ => NONE)
+      (Symtab.dest declared);
     fun meeting c =
-      Symtab.fold (fn (name, d) => member (op =) (declaration_heads d) c ? cons name) declared [];
-    val heads = maps (declaration_heads o #2) (Symtab.dest declared);
+      fold (fn (name, e) => member (op =) (declaration_heads e) c ? cons name) equations [];
+    val heads = maps (declaration_heads o #2) equations;
   in
     Symtab.forall (Key_Entries.index_agrees o #2) (theory_part thy) andalso
     eq_set (eq_pair (op =) eq_place) (indexed, scanned) andalso
@@ -1485,13 +1501,24 @@ fun record_declaration declaration equations thy =
     thy |> Static.map (fn {entries, by_constant, declared, by_head, pending, joined, work} =>
       {entries = entries, by_constant = by_constant,
        declared =
-         Symtab.update (name, {instance = instance, in_body = in_body, rewrites = rewrites'})
-           declared,
+         Symtab.update (name,
+           Equations {instance = instance, in_body = in_body, rewrites = rewrites'}) declared,
        by_head =
          fold (fn c => Symtab.map_default (c, []) (Library.insert (op =) name))
            (map left_head rewrites') by_head,
        pending = pending, joined = joined, work = work})
   end;
+
+(*the rule L recorded (32.2); it is completed against at once, so it is not pending*)
+fun record_arbitrary_rule L =
+  Static.map (fn {entries, by_constant, declared, by_head, pending, joined, work} =>
+    {entries = entries, by_constant = by_constant,
+     declared = Symtab.update (rule_declaration_name L, Arbitrary_Rule L) declared,
+     by_head = by_head, pending = pending, joined = joined, work = work});
+
+(*the recorded rules, by their propositions*)
+fun recorded_rules thy =
+  Symtab.fold (fn (_, Arbitrary_Rule L) => cons L | _ => I) (#declared (Static.get thy)) [];
 
 (*whether every entry of the theory is completed against the declaration of this name*)
 fun completed_in thy name =
@@ -1774,6 +1801,12 @@ fun activation_rules ctxt name =
 fun has_activation_rules thy name =
   not (Termtab.is_empty (entries_of (theory_part thy) (activation_key name)));
 
+(*the names under which rows that only activation reads are filed*)
+fun activation_names thy =
+  Symtab.fold (fn (key, _) => fn names =>
+      (case try (unprefix "?act ") key of SOME name => name :: names | NONE => names))
+    (theory_part thy) [];
+
 (*whether the theory has introduction rules about an arbitrary structure: a traversal asks this
   once (31.4)*)
 fun has_arbitrary_structure_rules thy =
@@ -1807,19 +1840,12 @@ fun add_arbitrary_structure_rule safety pos th fact rows thy =
        [])) thy
   end;
 
-(*the rule that states prop leaves the table where it is one of them, as a rule leaves the
-  simpset by "simp del"; another rule of its form stays.  Whether there was one*)
-fun delete_arbitrary_structure_rule prop thy =
-  let
-    fun declares (_, e) =
-      exists (fn (source, _) => eq_source (source, Rule prop)) (source_rows e);
-  in
-    if Termtab.exists declares (entries_of (theory_part thy) arbitrary_structure_key) then
-      (*an entry has the rule among its sources, so unregister_theory finds it*)
-      let val (put_back, thy') = the (unregister_theory prop thy)
-      in (true, write_theory (K (put_back, [])) thy') end
-    else (false, thy)
-  end;
+(*whether prop is that of an introduction rule about an arbitrary structure of the theory: then
+  unregister_theory finds it among the sources of an entry*)
+fun declares_arbitrary_rule prop thy =
+  Termtab.exists (fn (_, e) =>
+      exists (fn (source, _) => eq_source (source, Rule prop)) (source_rows e))
+    (entries_of (theory_part thy) arbitrary_structure_key);
 
 end;
 
@@ -2781,26 +2807,6 @@ fun as_arbitrary_structure_rule ctxt th =
   | Table_Rule _ => NONE)
   handle ERROR _ => NONE;
 
-(*The declaration of th, which the attribute kind makes, into the table.  The warning of 7.2 of
-  CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md where the only concept premise is concept ?S: printed
-  on each application to the visible theory, not at an activation; written in a locale, once for
-  each interpretation that it has there.  i numbers the premises of th too, for the form keeps
-  them in their order; the text quotes the premise as the user wrote it*)
-fun register_arbitrary_structure_rule kind safety pos th {fact, concept_only, rows} thy =
-  let
-    val _ =
-      (case concept_only of
-        SOME i =>
-          if Context_Position.is_visible_global thy then
-            warning ("A " ^ kind ^ " rule whose only concept premise is " ^
-              quote (Syntax.string_of_term_global thy (nth (Thm.prems_of th) i)) ^
-              " performs poorly" ^ Position.here pos)
-          else ()
-      | NONE => ());
-  in add_arbitrary_structure_rule safety pos th fact rows thy end;
-
-
-
 (** which declarations of concept_extraction are accepted **)
 
 (*An extraction rule takes a fact apart, so its conclusion may speak only of what its first
@@ -3070,58 +3076,6 @@ fun check_extraction ctxt th =
 
 end;
 
-(*the rules live in the theory (on_theory), as introduction rules about an arbitrary structure
-  do.  pos: where the attribute stands*)
-fun register_extraction pos th =
-  on_theory {kind = "concept_extraction", deleted = false} pos (fn thy =>
-    let val ctxt = Proof_Context.init_global thy in
-      (case as_arbitrary_structure_rule ctxt th of
-        SOME arbitrary =>
-          register_arbitrary_structure_rule "concept_extraction" Unsafe pos th arbitrary thy
-      | NONE =>
-          let
-            val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
-            val _ =
-              (case extraction_verdict ctxt th of
-                Accepted => ()
-              | Refused msg => error msg
-              | Not_Accepted {text, ...} =>
-                  (if Config.get ctxt extraction_strict then error else warning) text);
-            val ancestors = length (Context.ancestors_of thy);
-            val name = Context.theory_long_name thy;
-          in
-            thy |> Extractions.map (fn (rules, declared) =>
-              let val number = the_default 0 (Symtab.lookup declared name) in
-                (Item_Net.update
-                  {rule = Thm.trim_context rule, key = (ancestors, (name, number)),
-                   name = if Thm.has_name_hint th then Thm.get_name_hint th else Thm_Name.empty,
-                   deepens = Loop.can_deepen rule}
-                  rules,
-                 Symtab.update (name, number + 1) declared)
-              end)
-          end)
-    end);
-
-(*The rules of the theory that state the proposition of th, whatever the names of its
-  variables, leave it, as a rule leaves the simpset by "simp del": a merge with a theory that
-  still has such a rule brings it back, and what the rule has stored stays (2.3 of the entry
-  plan).  So does such an introduction rule about an arbitrary structure, whichever attribute
-  declared it*)
-fun delete_extraction pos th =
-  on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
-    let
-      val prop = rule_prop th;
-      val stated =
-        Item_Net.content (extraction_rules thy)
-        |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
-      val (in_record, thy') = delete_arbitrary_structure_rule prop thy;
-    in
-      thy'
-      |> Extractions.map (apfst (fold Item_Net.remove stated))
-      |> note_deletion "concept_extraction" pos (prop, th)
-          {found = not (null stated) orelse in_record}
-    end);
-
 (*an attribute that its parser makes from the position of its name: it is defined on its whole
   source, which has that position; Attrib.setup hands over the arguments alone*)
 fun setup_attribute binding parser comment =
@@ -3130,14 +3084,6 @@ fun setup_attribute binding parser comment =
       (fn src => Attrib.attribute_syntax (parser (#2 (Token.name_of_src src))) src) comment
       #> #2);
 
-val _ =
-  setup_attribute \<^binding>\<open>concept_extraction\<close>
-    (fn pos =>
-      Attrib.add_del
-        (Thm.declaration_attribute (register_extraction pos))
-        (Thm.declaration_attribute (delete_extraction pos)))
-    "declaring a so-called extraction rule, used to extract concept facts from the applicable \
-    \propositions";
 
 
 
@@ -3248,6 +3194,127 @@ fun activation_list thy C =
 
 (*the item rules of C, in the order of its list*)
 fun item_rules_of thy C = filter #own (activation_items thy C) |> map (Thm.transfer thy o #rule);
+
+(*the names under which a fact of K fetches rows: K and its ancestors (31.4)*)
+fun fetch_names thy K = K :: Concept_Package.ancestor_names thy K;
+
+
+(* what reaches a rule about an arbitrary structure (32.5) *)
+
+(*The heads of the structure terms of the facts of a concept from which a rule is reached: any,
+  or these constants*)
+datatype heads = Any_Head | Heads of string list;
+
+fun join_heads (Any_Head, _) = Any_Head
+  | join_heads (_, Any_Head) = Any_Head
+  | join_heads (Heads cs, Heads cs') = Heads (Library.union (op =) cs cs');
+
+fun has_head Any_Head _ = true
+  | has_head (Heads cs) (SOME c) = member (op =) cs c
+  | has_head (Heads cs) NONE = not (null cs);
+
+(*A step from a fact on a term v to one on a term u keeps the term, or makes one whose head is
+  not followed: the selector Simpset and the views may change it.  The heads before the step,
+  from those after it*)
+fun heads_before keeps hs =
+  if keeps then hs else if has_head hs NONE then Any_Head else Heads [];
+
+(*the steps (C, A, keeps) from a fact of C on S to a fact of an ancestor A, on the term at A's
+  type, at which a fact of C fetches the rows under A (fetch_at); the predicate concept has no
+  ancestors*)
+fun ancestor_steps thy C =
+  let val base = Concept_Type.base_name thy in
+    if C = base then []
+    else
+      let val S = Free ("S", #scheme (Concept_Type.the_info thy C)) in
+        Concept_Package.ancestor_names thy C |> map_filter (fn A =>
+          if A = base then SOME (C, A, true)
+          else
+            Concept_Type.under_views_to thy (#owner (Concept_Type.the_info thy A)) S
+            |> Option.map (fn u => (C, A, u aconv S)))
+      end
+  end;
+
+(*The steps of the closure (32.5) besides those to ancestors: from a concept to the concept of
+  each item of its list, keeping the term where the item is on ?S itself; from a name that rows
+  are filed under to the concept of each row's conclusion, keeping the term where premise 1 and
+  the conclusion are on one variable, but under the predicate concept, whose premise 1 is on the
+  term at the base type.  Rows filed under a relation's predicate give none: a relation fact is
+  no concept fact (dest_fact)*)
+fun reach_steps thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val base = Concept_Type.base_name thy;
+    fun item_steps C =
+      activation_items thy C |> map (fn {parts = (D, _, over), ...} =>
+        (C, D, (case over of Abs (_, _, Bound 0) => true | _ => false)));
+    fun row_steps N =
+      activation_rules ctxt N |> map_filter (fn {rule, ...} =>
+        let val prop = Thm.prop_of rule in
+          (case (dest_fact thy (Logic.nth_prem (1, prop)),
+                 dest_fact thy (Logic.strip_imp_concl prop)) of
+            (SOME (_, _, f), SOME (D, _, u)) =>
+              SOME (N, D, N <> base andalso is_Var f andalso u aconv f)
+          | _ => NONE)
+        end);
+    val listed = Symtab.keys (Activation.get thy);
+    val steps =
+      maps item_steps listed @ maps row_steps (activation_names thy);
+    val concepts = distinct (op =) (listed @ map #2 steps);
+  in steps @ maps (ancestor_steps thy) concepts end;
+
+(*For a rule (by its proposition) the heads, by concept, of the facts from which it is reached:
+  its seeds, the concepts it is filed under with the head that its premise 1 asks there, closed
+  backwards under the steps*)
+fun reach_of thy steps L =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val base = Concept_Type.base_name thy;
+    fun seed N =
+      activation_rules ctxt N
+      |> filter (fn {source, ...} => source aconv L)
+      |> map (fn {rule, ...} =>
+          (case (N = base, dest_fact thy (Logic.nth_prem (1, Thm.prop_of rule))) of
+            (false, SOME (_, _, f)) =>
+              (case Term.head_of f of Const (c, _) => Heads [c] | _ => Any_Head)
+          | _ => Any_Head))
+      |> (fn [] => NONE | hs => SOME (N, foldl1 join_heads hs));
+    fun lookup tab C = the_default (Heads []) (Symtab.lookup tab C);
+    fun round tab =
+      fold (fn (C, D, keeps) => fn (tab, changed) =>
+          let
+            val old = lookup tab C;
+            val new = join_heads (old, heads_before keeps (lookup tab D));
+          in if new = old then (tab, changed) else (Symtab.update (C, new) tab, true) end)
+        steps (tab, false);
+    fun fix tab = (case round tab of (tab', true) => fix tab' | (tab', false) => tab');
+  in fix (Symtab.make (map_filter seed (activation_names thy))) end;
+
+(*the head of a structure term that reach follows: a constant, or none known*)
+fun head_name t = (case Term.head_of t of Const (c, _) => SOME c | _ => NONE);
+
+(*Which of the rules Ls a fact of C on a term with the head h reaches: where the heads at C, or
+  at an ancestor along its step, have h; NONE for a head not known.  Wider than what a traversal
+  reaches, never narrower: what is walked for nothing only costs time*)
+fun reached_rules _ [] = K []
+  | reached_rules thy Ls =
+  let
+    val steps = reach_steps thy;
+    val reaches = map (fn L => (L, reach_of thy steps L)) Ls;
+    val at_concept = Unsynchronized.ref (Symtab.empty: (term * heads) list Symtab.table);
+    fun heads_at C =
+      (case Symtab.lookup (! at_concept) C of
+        SOME hs => hs
+      | NONE =>
+          let
+            fun lookup tab A = the_default (Heads []) (Symtab.lookup tab A);
+            val ancestors = ancestor_steps thy C;
+            fun via tab (_, A, keeps) h = join_heads (h, heads_before keeps (lookup tab A));
+            val hs = reaches |> map (fn (L, tab) => (L, fold (via tab) ancestors (lookup tab C)));
+          in Unsynchronized.change at_concept (Symtab.update (C, hs)); hs end);
+  in
+    fn (C, h) => heads_at C |> map_filter (fn (L, hs) => if has_head hs h then SOME L else NONE)
+  end;
 
 fun mentions P = Term.exists_Const (P o #1);
 fun mentions_instance thy = mentions (is_some o Concept_Type.get_instance thy);
@@ -3808,10 +3875,15 @@ fun path_has thy path (C, t) =
   at the level of a theory (at_theory_level); an entry that it reaches is recorded as put also
   where the table has it already, so that the theory knows all that the fact gives (the sources
   of an entry, 2.3 of the entry plan); inside a proof such an entry is left out.  stored: the
-  traversal comes to the work that the limit has stopped at declarations of the theory.  It
-  gives the new context, the entries put, what rules and instances have given of the fact,
-  whether the limit has left work below the fact (4A.4), and the loops that were stopped*)
-fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, record_met, stored}
+  traversal comes to the work that the limit has stopped at declarations of the theory.  late: a
+  late pass (32.5): the root, one entry, is neither visited, counted, put nor taken apart, and
+  its own list is a road; new: the rules that the pass is for; known: the propositions that a
+  road does not follow; reach: the rules, of new and perhaps others, that a concept on a term
+  reaches (reached_rules), made once for the passes of a registration.  It gives the new
+  context, the entries put, what rules and instances have given of the fact, whether the limit
+  has left work below the fact (4A.4), and the loops that were stopped*)
+fun traverse
+    {limit, safe_intro, mask, recorder, own_variables, declaring, record_met, stored, late}
     root ctxt0 =
   let
     val thy = Proof_Context.theory_of ctxt0;
@@ -4336,6 +4408,15 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
 
     (*whether there are rules to fetch (31.4); their rows by name, each name looked up once*)
     val forward = not declaring andalso has_arbitrary_structure_rules thy;
+    (*A late pass (32.5): the rules it is for, and what reaches them.  A road looks at an item,
+      or at the D s of a row, whose concept reaches one of them on some term: wider than the
+      heads say, which only costs time*)
+    val new_rules = (case late of SOME {new, ...} => new | NONE => []);
+    fun is_new L = member (op aconv) new_rules L;
+    val reached = (case late of SOME {reach, ...} => reach | NONE => K []);
+    fun reaches_new (C, t) = exists is_new (reached (C, head_name t));
+    fun looks_at C = exists is_new (reached (C, NONE));
+    val known = (case late of SOME {known, ...} => known | NONE => K false);
     val rows_by_name =
       Unsynchronized.ref
         (Symtab.empty: {rule: thm, source: term, key: string * int} list Symtab.table);
@@ -4351,7 +4432,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       (case Symtab.lookup (! fetching) K of
         SOME b => b
       | NONE =>
-          let val b = exists (not o null o rows_of) (K :: Concept_Package.ancestor_names thy K)
+          let val b = exists (not o null o rows_of) (fetch_names thy K)
           in Unsynchronized.change fetching (Symtab.update (K, b)); b end);
     (*the rules used on a proposition D s, or blocked there, and the D s walked to: each once in
       a traversal (31.4)*)
@@ -4444,12 +4525,18 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
     val extra_by_row = Unsynchronized.ref
       (Termtab.empty: (int * item) list Symtab.table Symtab.table Termtab.table);
 
-    (*the extra items of the row of L read under the concept facing, at a fact of the concept
-      walked (none on the relation route): once in a traversal, on the registered row with its
-      variables fixed, so that what is extra does not depend on the structure met first*)
+    (*the extra items of the row of L read under the concept facing, at a fact of the concept K
+      walked, with the bridge from K to the row's premise 1 (fetch_at), none where that is K's
+      own fact; no walked fact on the relation route: once in a traversal for each bridge, on
+      the registered row with its variables fixed, so that what is extra does not depend on the
+      structure met first*)
     fun extra_at facing walked rule L items =
       let
-        val name = the_default "" walked;
+        val name =
+          (case walked of
+            NONE => ""
+          | SOME (K, NONE) => K
+          | SOME (_, SOME ((key, _), _)) => key);
         val by_facing = the_default Symtab.empty (Termtab.lookup (! extra_by_row) L);
         val by_walked = the_default Symtab.empty (Symtab.lookup by_facing facing);
       in
@@ -4461,24 +4548,22 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
               val (giver, row') =
                 (case walked of
                   NONE => (NONE, row)
-                | SOME K =>
-                    if K = facing then (SOME (Logic.nth_prem (1, row)), row)
-                    else
-                      let
-                        val bridge = #entailment (the (Concept_Package.entailment thy K facing));
-                        val prop = Logic.incr_indexes ([], Term.maxidx_of_term row + 1)
-                          (Thm.prop_of bridge);
-                        val s = facing_term row;
-                        val u =
-                          if facing = Concept_Type.base_name thy then
-                            the (Concept_Package.base_premise_term thy s (facing_term prop))
-                          else #3 (fact_of (Logic.strip_imp_concl prop));
-                        val env = Pattern.unify (Context.Proof (Loop.quiet ctxt0))
-                          (u, s) (Envir.empty (Term.maxidx_of_term prop));
-                      in
-                        (SOME (Envir.norm_term env (Logic.nth_prem (1, prop))),
-                         Envir.norm_term env row)
-                      end);
+                | SOME (_, NONE) => (SOME (Logic.nth_prem (1, row)), row)
+                | SOME (_, SOME (_, bridge)) =>
+                    let
+                      val prop = Logic.incr_indexes ([], Term.maxidx_of_term row + 1)
+                        (Thm.prop_of bridge);
+                      val s = facing_term row;
+                      val u =
+                        if facing = Concept_Type.base_name thy then
+                          the (Concept_Package.base_premise_term thy s (facing_term prop))
+                        else #3 (fact_of (Logic.strip_imp_concl prop));
+                      val env = Pattern.unify (Context.Proof (Loop.quiet ctxt0))
+                        (u, s) (Envir.empty (Term.maxidx_of_term prop));
+                    in
+                      (SOME (Envir.norm_term env (Logic.nth_prem (1, prop))),
+                       Envir.norm_term env row)
+                    end);
               val extra = extra_items ctxt0 (giver, row') items;
               val by_facing' =
                 Symtab.update (facing, Symtab.update (name, extra) by_walked) by_facing;
@@ -4495,8 +4580,11 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       and appears in its table (4A.3); a new one that needs more than the list waits for the end
       of the round.  at: the fact, by its form, whether it has premises, and its theorem, made
       where it is needed: an entry of the table (activate_entry), or a D s that a row gives
-      (run_extra, 31.2).  path: that of the fact (31.4); source: that of what is stored;
-      fetch: whether rows are fetched at the fact itself; steps: the chain of the detection*)
+      (run_extra, 31.2).  path: that of the fact (31.4); source: that of what is stored, none
+      on a road of a late pass, where nothing is counted or stored, the entries are met as by
+      an item not stored, and only an item that the pass looks at fetches (32.5); fetch:
+      whether rows are fetched at the fact itself;
+      steps: the chain of the detection*)
     fun activate items {at = {form, premised, thm}, node = nd, chain, path, source, fetch, steps} =
       let
         (*the items formed: counted when the activation ends, so that a check of the limit
@@ -4513,8 +4601,9 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           item that supplement_items has left out*)
         val (of_fact, fate, passed_record) = fate_of form;
         val records = Unsynchronized.ref (Inttab.empty: recorded Inttab.table);
-        val proofs = Unsynchronized.ref (Inttab.empty: (bool * (unit -> thm)) Inttab.table);
-        fun premise_proof NONE = SOME (premised, thm)
+        val proofs =
+          Unsynchronized.ref (Inttab.empty: ((unit -> bool) * (unit -> thm)) Inttab.table);
+        fun premise_proof NONE = SOME (K premised, thm)
           | premise_proof (SOME j) = Inttab.lookup (! proofs) j;
         fun put_proof i proof = Unsynchronized.change proofs (Inttab.update (i, proof));
         fun recorded NONE = SOME of_fact
@@ -4613,7 +4702,16 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           else
             fetch_at {form = item_form, premised = item_premised, thm = item_thm,
               path = below (), node = nd, chain = chain,
-              steps = once (item_steps place item_form), resume = NONE};
+              steps = once (item_steps place item_form), resume = NONE,
+              road = is_none source};
+        (*on a road, an item of a concept that reaches a rule of the pass is looked at, and
+          followed where the theory does not have it (32.5): stated without premises, or, for a
+          formed item with premises, as its theorem states it*)
+        fun looked C = is_some source orelse looks_at C;
+        fun followed item_form premised_prop =
+          is_some source orelse
+          not (known (Form.prop item_form) orelse
+            (case premised_prop of SOME prop => known prop | NONE => false));
         fun one (place as (i, item as {mark, parts, ...}: item)) =
           if passed_over place then
             let
@@ -4645,26 +4743,56 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                   val _ = Option.app (put_proof i) recorded_proof;
                   val (structure_term, item_premised, proof) =
                     (case recorded_proof of
-                      SOME (with_prems, prove) => (s, with_prems, prove)
+                      SOME (with_prems, prove) => (s, with_prems (), prove)
                     | NONE =>
                         (on_fact, premised orelse Thm.nprems_of (#rule item) > 1,
                          once (fn () => item_on_fact (! context) item)));
                 in
-                  if may_fetch (#1 parts) then
-                    fetch_item place
-                      (Form.of_prop thy
-                        (HOLogic.mk_Trueprop (Concept_Package.holds c (structure_term ()))))
-                      item_premised proof
+                  if may_fetch (#1 parts) andalso looked (#1 parts) then
+                    let
+                      val item_form =
+                        Form.of_prop thy
+                          (HOLogic.mk_Trueprop (Concept_Package.holds c (structure_term ())));
+                    in
+                      if followed item_form NONE then
+                        fetch_item place item_form item_premised proof
+                      else ()
+                    end
                   else ()
                 end
+              else ()
+            end
+          else if not (looked (#1 parts)) then
+            (*on a road, an item that is not looked at keeps its form, made where the gate or the
+              theorem of a later item asks for it; else no theorem is made (32.5).  It meets its
+              entries as an item that is not stored does*)
+            let
+              val result =
+                once (fn () => the (Form.of_thm (! context) (item_thm (! context) item)));
+              val structure_term =
+                once (fn () => Form.structure_term (Form.conclusion (result ())));
+            in
+              if #1 parts = Concept_Type.base_name thy then ()
+              else
+                (put_record i
+                  {form = structure_term,
+                   dependent =
+                     once (fn () => Concept_Type.may_depend_on_context ctxt0 (structure_term ()))};
+                 if forward then
+                   put_proof i (fn () => not (Thm.no_prems (Form.thm_of (result ()))),
+                     Form.thm_of o result)
+                 else ());
+              if named_at structure_term then
+                let val ctxt = ! context
+                in meet_unstored (result ()); meet_on_fact ctxt item (item_thm ctxt item) end
               else ()
             end
           else
             let
               val ctxt = ! context;
               val th = item_thm ctxt item;
-              (*a formed item counts 1*)
-              val _ = Unsynchronized.inc formed;
+              (*a formed item counts 1; not on a road*)
+              val _ = if is_some source then ignore (Unsynchronized.inc formed) else ();
               val result = the (Form.of_thm ctxt th);   (*an item is a concept fact*)
               val form = Form.conclusion result;
               val (_, _, s) = the (dest_fact thy (Thm.concl_of th));
@@ -4673,14 +4801,17 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                 else
                   (put_record i (of_term (Form.structure_term form));
                    if forward then
-                     put_proof i (not (Thm.no_prems (Form.thm_of result)), K (Form.thm_of result))
+                     put_proof i
+                       (K (not (Thm.no_prems (Form.thm_of result))), K (Form.thm_of result))
                    else ());
               val named = named_at (fn () => Form.structure_term form);
               val _ = if named then meet_on_fact ctxt item th else ();
+              val item_premised = not (Thm.no_prems (Form.thm_of result));
               val _ =
-                if forward then
-                  fetch_item place form (not (Thm.no_prems (Form.thm_of result)))
-                    (K (Form.thm_of result))
+                if forward andalso
+                  followed form
+                    (if item_premised then SOME (Thm.prop_of (Form.thm_of result)) else NONE)
+                then fetch_item place form item_premised (K (Form.thm_of result))
                 else ();
             in
               if not declaring andalso (case mark of SOME m => reached form s m | NONE => false)
@@ -4689,13 +4820,14 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                  (*an item rule reaches it: it is not stored, but a goal may instantiate its
                    schematic variables from it (6 of the plan of item rules); filed by its form
                    alone, as a stored item is*)
-                 case mark of
-                   SOME {by_item_rule = true, ...} =>
-                     if not (eq_source (source, Given)) then ()
-                     else context := add_context_fact {stated = false} mask result NONE (! context)
+                 case (mark, source) of
+                   (SOME {by_item_rule = true, ...}, SOME Given) =>
+                     context := add_context_fact {stated = false} mask result NONE (! context)
                  | _ => ())
-              else if is_some (schematic_head form) orelse given_by_premise ctxt result
-              then ()
+              else if is_none source then
+                (*on a road nothing is stored; the item meets its entries all the same*)
+                (if named then meet_unstored result else ())
+              else if is_some (schematic_head form) orelse given_by_premise ctxt result then ()
               else
                 let
                   val rn =
@@ -4706,14 +4838,14 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                       stated = false, root = false, at_place = false}
                      (th, Concept_Fact result);
                   val _ = appear rn;
-                in store source rn result s end
+                in store (the source) rn result s end
             end;
       in
         (if forward andalso fetch andalso may_fetch (Form.concept form) andalso
             not (on_own_form form)
          then
           fetch_at {form = form, premised = premised, thm = thm, path = path, node = nd,
-            chain = chain, steps = steps, resume = NONE}
+            chain = chain, steps = steps, resume = NONE, road = is_none source}
          else ());
         List.app one items;
         count := ! count + ! formed
@@ -4727,8 +4859,10 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
       place; else it is neither counted nor refused.  Where a kept piece is at the batch's
       place, the batch runs at that piece's continuation (continuing).  resume: the batch
       continues a stopped one; the keys withheld then are left out, and neither the detection,
-      the count, the limit nor the kept pieces are asked*)
-    and fetch_at {form, premised, thm, path, node = nd, chain, steps, resume} =
+      the count, the limit nor the kept pieces are asked.  road: the fact is on a road of a late
+      pass (32.5): unless a kept piece is at its place, a row of a rule of the pass is new work,
+      a row whose D s reaches one of them a road, and the others are dropped*)
+    and fetch_at {form, premised, thm, path, node = nd, chain, steps, resume, road} =
       let
         val ctxt = ! context;
         val K = Form.concept form;
@@ -4739,6 +4873,11 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           if A = K orelse A = Concept_Type.base_name thy then SOME t
           else Concept_Type.under_views_to thy (#owner (Concept_Type.the_info thy A)) t;
         val base_name = Concept_Type.base_name thy;
+        val P = Form.prop form;
+        val prop = if premised then Logic.mk_implies (P, P) else P;
+        (*a kept piece at the place: the batch is its continuation, never a road*)
+        val kept_here = is_none resume andalso Piece_Ids.defined (#pieces kept) (3, canonical prop);
+        val on_road = road andalso not kept_here;
         fun heads_differ u v =
           (case (Term.head_of u, Term.head_of v) of
             (Const (a, _), Const (b, _)) => a <> b
@@ -4752,23 +4891,25 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
             else if heads_differ s u then NONE
             else read_row facing_term u rule
           end;
-        (*the chain at the row's premise 1: a step along the definitions from K t, to an ancestor
-          A on t or to the predicate concept on the term the row faces*)
-        fun steps_at base A row =
-          let
-            val prop = Logic.nth_prem (1, row);
-            fun along (key, rule) =
+        (*the step from K t to the row's premise 1, where that is not K t itself: along the
+          definitions to an ancestor A on t, or to the predicate concept on the term the row
+          faces, read below the views of t (base_step)*)
+        fun bridge_at A row =
+          if A = base_name andalso not (facing_term row aconv t) then
+            SOME (base_step K t (facing_term row))
+          else if K = A then NONE
+          else
+            SOME (("?entailment " ^ K ^ " " ^ A, 0),
+              #entailment (the (Concept_Package.entailment thy K A)));
+        (*the chain at the row's premise 1: base, extended by the bridge*)
+        fun steps_at base bridge row =
+          (case bridge of
+            NONE => base ()
+          | SOME (key, rule) =>
               Loop.extend run
-                {key = key, label = By_Definition K, rule = rule, moves = [], prop = prop}
-                (base ());
-          in
-            if A = base_name andalso not (facing_term row aconv t) then
-              along (base_step K t (facing_term row))
-            else if K = A then base ()
-            else
-              along (("?entailment " ^ K ^ " " ^ A, 0),
-                #entailment (the (Concept_Package.entailment thy K A)))
-          end;
+                {key = key, label = By_Definition K, rule = rule, moves = [],
+                 prop = Logic.nth_prem (1, row)}
+                (base ()));
         fun candidates A =
           (case at_type A of
             NONE => []
@@ -4788,7 +4929,10 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
               (ignore (first_use (L, key)); (held, ready))
             else if member (op =) (the_default [] resume) step_key then (held, ready)
             else
-              let val prior = steps_at steps A row in
+              let
+                val bridge = bridge_at A row;
+                val prior = steps_at steps bridge row;
+              in
                 if is_none resume andalso looping_at nd prior step_key then
                   (step_key :: held, ready)
                 else
@@ -4799,21 +4943,25 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                         SOME (fn () =>
                           the (Concept_Package.fill_concept_premise ctxt 1 rule (thm ())));
                     fun apply node reset =
-                      run_extra node chain (path' ()) (SOME K) product (A, step_key)
-                        (case reset of NONE => prior | SOME base => steps_at base A row)
+                      run_extra (on_road andalso not (is_new L)) node chain (path' ())
+                        (SOME (K, bridge)) product (A, step_key)
+                        (case reset of NONE => prior | SOME base => steps_at base bridge row)
                         rule L read
                       |> Option.app (fn at =>
                         Unsynchronized.change scheduled (cons (At_Place at)));
                   in (held, (Loop.used prior step_key, apply) :: ready) end
               end
           end;
+        fun runs (_, _, L, _, (row, _)) =
+          not on_road orelse is_new L orelse
+          (case dest_fact thy (Logic.strip_imp_concl row) of
+            SOME (D, _, s) => reaches_new (D, s)
+          | NONE => false);
         val (held, ready) =
-          (K :: Concept_Package.ancestor_names thy K)
+          fetch_names thy K
           |> filter_out (fn A => null (rows_of A) orelse path_has thy path (A, t))
-          |> maps candidates |> (fn rows => fold inspect rows ([], []));
+          |> maps candidates |> filter runs |> (fn rows => fold inspect rows ([], []));
         val counted = is_none resume andalso exists #1 ready;
-        val P = Form.prop form;
-        val prop = if premised then Logic.mk_implies (P, P) else P;
         fun batch () =
           let
             val fact = Form.formed ctxt
@@ -4829,9 +4977,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
           let
             val _ = if counted then ignore (Unsynchronized.inc count) else ();
             val (node, reset) =
-              if is_none resume andalso
-                Piece_Ids.defined (#pieces kept) (3, canonical prop)
-              then
+              if kept_here then
                 let
                   val (place, step) = batch ();
                   val next = continuing place step;
@@ -4845,8 +4991,10 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
     (*The extra items of D on s that a row of L gives (31.2), activated on the form of D s; the
       record of uses and walks is by that form, the path and check 2 by s as it was read.  On
       the routes where no fact on s was walked (31.3), the place where D s is walked: its node
-      and fact.  product: the row filled by the walked fact, where that has no premises*)
-    and run_extra nd chain path walked product (facing, step_key) steps rule L (row, form) =
+      and fact.  product: the row filled by the walked fact, where that has no premises.  road:
+      on a road of a late pass the items are activated as a road, outside the estimate, and no
+      place is returned*)
+    and run_extra road nd chain path walked product (facing, step_key) steps rule L (row, form) =
       let
         val Ds = Logic.strip_imp_concl row;
         val (D, _, s) = the (dest_fact thy Ds);
@@ -4881,12 +5029,15 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                 {key = step_key, label = By_Rule (hint, L), rule = rule, moves = [], prop = Ds}
                 steps
               |> not (P aconv Ds) ? Loop.restart P);
+            val activation =
+              {at = {form = form, premised = is_none product', thm = thm}, node = nd,
+               chain = chain, path = path, source = if road then NONE else SOME (Rule L),
+               fetch = fetch, steps = steps'};
           in
-            within_estimate (will_form form items) (fn () =>
-              activate items
-               {at = {form = form, premised = is_none product', thm = thm}, node = nd,
-                chain = chain, path = path, source = Rule L, fetch = fetch, steps = steps'});
-            if not fetch orelse Termtab.defined path (Concept_Type.below_major_views thy s)
+            if road then activate items activation
+            else within_estimate (will_form form items) (fn () => activate items activation);
+            if road orelse not fetch orelse
+              Termtab.defined path (Concept_Type.below_major_views thy s)
             then NONE
             else
               let val fact = Form.formed ctxt (thm ())
@@ -4935,7 +5086,8 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                     end;
                 val more = rows |> maps (fn (name, rule, L, step_key, read) =>
                   (case
-                    run_extra nd (#chain nd) (#path nd) NONE NONE (name, step_key) (chain_of nd)
+                    run_extra false nd (#chain nd) (#path nd) NONE NONE (name, step_key)
+                      (chain_of nd)
                       rule L read
                    of
                     SOME (place, fact) => visit_entries place fact
@@ -4962,7 +5114,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
         {at =
           {form = Form.conclusion fact, premised = not (Thm.no_prems (Form.thm_of fact)),
            thm = K (Form.thm_of fact)},
-         node = node, chain = chain, path = #path node, source = Given, fetch = true,
+         node = node, chain = chain, path = #path node, source = SOME Given, fetch = true,
          steps = once (fn () =>
            if leaf_key (Form.thm_of fact) (Concept_Fact fact) aconv #key node then chain_of node
            else Loop.start (Form.thm_of fact |> Thm.prop_of))};
@@ -5055,7 +5207,7 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
                   fetch_at
                    {form = Form.conclusion fact, premised = not (Thm.no_prems (Form.thm_of fact)),
                     thm = K (Form.thm_of fact), path = #path c, node = c, chain = #chain c,
-                    steps = K steps, resume = SOME held};
+                    steps = K steps, resume = SOME held, road = false};
                   []
                 end
             | Take_Apart fact => take_apart (fact_node fact) fact
@@ -5146,13 +5298,48 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
         derived = false, stated = true, root = is_root, at_place = false} part;
     val opened = open_fact root;
     val single = (case opened of [th] => Thm.eq_thm_prop (th, root) | _ => false);
-    val root_node = stated NONE true (root, if single then leaf_of ctxt0 root else Nothing);
-    val initial =
-      if single then [root_node]
-      else map (fn th => stated (SOME (#id root_node)) false (th, leaf_of ctxt0 th)) opened;
-    (*what is stated appears in the table of the traversal from the start (4A.3)*)
-    val _ = List.app count_fact initial;
-    val _ = rounds (fold Queue.enqueue initial Queue.empty);
+    (*A late pass starts at its root, a node of a place, which is never visited, counted, put or
+      taken apart; its entries are those of the walked entry, and head the chain of its
+      activation, as an entered entry's do, so that work stopped below it is named under them;
+      its own list is activated as a road (3.1 of the plan of part c)*)
+    fun late_start fact =
+      let
+        val nd =
+          make
+           {parent = NONE, chain = [], path = Termtab.empty, inherited = Termset.empty,
+            table = 0, derived = false, stated = true, root = true, at_place = true}
+           (root, Concept_Fact fact);
+        val props = entries_of ctxt0 fact;
+        val _ = set_entry_props nd props;
+        val th = Form.thm_of fact;
+      in
+        (nd, fn () =>
+          activate (items_on fact)
+           {at = {form = Form.conclusion fact, premised = not (Thm.no_prems th), thm = K th},
+            node = nd, chain = props, path = Termtab.empty, source = NONE, fetch = true,
+            steps = once (fn () => Loop.start (Thm.prop_of th))})
+      end;
+    val (root_node, begin) =
+      (case late of
+        NONE =>
+          let
+            val nd = stated NONE true (root, if single then leaf_of ctxt0 root else Nothing);
+            val initial =
+              if single then [nd]
+              else map (fn th => stated (SOME (#id nd)) false (th, leaf_of ctxt0 th)) opened;
+          in
+            (*what is stated appears in the table of the traversal from the start (4A.3)*)
+            (nd, fn () => (List.app count_fact initial;
+              rounds (fold Queue.enqueue initial Queue.empty)))
+          end
+      | SOME _ =>
+          (*a walked row is a concept fact*)
+          (case leaf_of ctxt0 root of
+            Concept_Fact fact =>
+              let val (nd, activation) = late_start fact
+              in (nd, fn () => (activation (); rounds Queue.empty)) end
+          | leaf => (stated NONE true (root, leaf), K ())));
+    val _ = begin ();
 
 
     (* the end of the traversal (4A.4, 4A.5) *)
@@ -5277,7 +5464,8 @@ fun traverse {limit, safe_intro, mask, recorder, own_variables, declaring, recor
   apart again on what its context had before, at the present limit, and the outcome is merged
   into the context of now (4A.5).  It gives the entries put, and what rules and instances have
   given*)
-fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_work) site th0 ctxt =
+fun destruct_fact own_variables late ({safe_intro, masked_entries, ...}: destruct_work) site th0
+    ctxt =
   let
     val th = normal ctxt th0;
     val leaf = leaf_of ctxt th;
@@ -5289,17 +5477,19 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
       | Internal_Call => Config.get ctxt extraction_limit_in_nested
       | _ => Config.get ctxt extraction_limit);
     val mask = if masked_entries then SOME (mask_of th0) else NONE;
-    (*a concept fact is filed as it came in, whether it is taken apart or passed over*)
+    (*a concept fact is filed as it came in, whether it is taken apart or passed over; the row
+      that a late pass walks is filed already*)
     val ctxt =
-      (case leaf of
-        Concept_Fact fact => add_context_fact {stated = true} mask fact (SOME th) ctxt
+      (case (late, leaf) of
+        (NONE, Concept_Fact fact) => add_context_fact {stated = true} mask fact (SOME th) ctxt
       | _ => ctxt);
     fun traversal safe =
       traverse
        {limit = limit, safe_intro = safe, mask = mask, recorder = key,
         own_variables = own_variables, declaring = (site = Activation_List),
         record_met = at_theory_level site,
-        stored = is_none mask andalso member (op =) [In_Context, Theory_Level] site} th;
+        stored = is_none mask andalso member (op =) [In_Context, Theory_Level] site,
+        late = late} th;
     fun set_status status = map_seen (add_note mask (key, status));
     val nothing = {put = [], products = [], stopped = false, loops = []};
     (*the fact with the loops stopped in a traversal of it*)
@@ -5318,7 +5508,7 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
           else Not_Capped;
       in
         ({put = put, products = products, stopped = capped, loops = told loops},
-         ctxt'' |> set_status status)
+         ctxt'' |> is_none late ? set_status status)
       end;
 
     (*the six points of the merge, 4A.5; the pieces of the theory that the context has taken in
@@ -5374,10 +5564,13 @@ fun destruct_fact own_variables ({safe_intro, masked_entries, ...}: destruct_wor
                 taken_in = taken_in}
              else Not_Capped))
       end;
+    (*a late pass walks a row of the table, whatever the set says of it (32.5)*)
     val status =
-      (case leaf of
-        Concept_Fact fact => status_of ctxt mask fact
-      | _ => noted ctxt mask (#seen (Destruction.get ctxt)) key);
+      if is_some late then NONE
+      else
+        (case leaf of
+          Concept_Fact fact => status_of ctxt mask fact
+        | _ => noted ctxt mask (#seen (Destruction.get ctxt)) key);
   in
     (case (status, site) of
       (NONE, _) => first ctxt
@@ -5413,13 +5606,14 @@ fun together
   stops under a premise is not continued.  At the theory level the set starts empty, and that of
   the context is the same afterwards.  It gives the entries put and what rules and
   instances have given, of all the facts*)
-fun destruct_facts own_variables (work as {masked_entries, ...}: destruct_work) site ths ctxt =
+fun destruct_facts own_variables late (work as {masked_entries, ...}: destruct_work) site ths
+    ctxt =
   if masked_entries then
     let
       fun one th ctxt' =
         ctxt'
         |> put_stopped_work no_stopped_work
-        |> with_premise th (destruct_fact own_variables work site th)
+        |> with_premise th (destruct_fact own_variables late work site th)
         ||> put_stopped_work (stopped_work ctxt');
     in fold_map one ths ctxt |>> together end
   else
@@ -5432,13 +5626,13 @@ fun destruct_facts own_variables (work as {masked_entries, ...}: destruct_work) 
         else I;
       val finish = if apart then map_seen (K (#seen outer)) else I;
     in
-      ctxt |> start |> fold_map (destruct_fact own_variables work site) ths
+      ctxt |> start |> fold_map (destruct_fact own_variables late work site) ths
       |>> together ||> finish
     end;
 
 (*for the callers that tell the user nothing: the loops are said under the trace only*)
 fun destruct_assms work site ths ctxt =
-  let val ({loops, ...}, ctxt') = destruct_facts [] work site ths ctxt in
+  let val ({loops, ...}, ctxt') = destruct_facts [] NONE work site ths ctxt in
     List.app (fn loop => trace ctxt (fn () => [loop_message ctxt NONE loop])) loops;
     ctxt'
   end;
@@ -5620,7 +5814,7 @@ fun declare_activation name thy =
     val holds =
       Thm.trivial (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds name S)));
     val ({put, stopped, loops, ...}, _) =
-      destruct_facts [] plain Activation_List
+      destruct_facts [] NONE plain Activation_List
         (map (fn {rule, ...} => elim_first ctxt rule holds) components) ctxt;
     val _ = (warn_loops ctxt (SOME (Thm.concl_of holds)) loops; warn_stopped ctxt stopped);
     val facts =
@@ -5835,16 +6029,21 @@ fun stored_safety thy th =
   A name that is an entry reached here is the entry that the theory has for it, each entry
   keeping its place through the export; one that th itself puts, the stored own entries; another
   name is an entry of the theory, and stays*)
-fun destruction_entries stored_own pos thy th =
+fun destruction_entries stored_own late pos thy th =
   let
     val outer = Proof_Context.init_global thy;
     val ((fact, renaming), ctxt) = fixed_fact outer th;
+    (*for a late pass, known reads a proposition of the traversal as the theory writes it*)
+    val late' =
+      late |> Option.map (fn {new, known, reach} =>
+        {new = new, reach = reach,
+         known = known o canonical o singleton (Variable.export_terms ctxt outer)});
     (*the root as destruct_fact reads it*)
     val own =
       (case Form.of_thm ctxt (normal ctxt fact) of SOME f => entries_of ctxt f | NONE => []);
     val variables = Thm.fold_terms {hyps = true} Term.add_free_names fact [];
     val ({put, stopped, loops, ...}, ctxt') =
-      destruct_facts variables plain Theory_Level [fact] ctxt;
+      destruct_facts variables late' plain Theory_Level [fact] ctxt;
     val _ = (warn_loops ctxt NONE loops; warn_stopped ctxt stopped);
 
     val export = Proof_Context.export ctxt' outer;
@@ -5902,7 +6101,10 @@ fun destruction_entries stored_own pos thy th =
 
 (*what goes into the table of the theory with th beside the entries of th itself, which its
   declaration gives with its own marks*)
-val activation_entries = destruction_entries o SOME;
+fun activation_entries own = destruction_entries (SOME own) NONE;
+
+(*a late pass (32.5) of the entry th of the theory, whose stored entries are own*)
+fun late_entries own late = destruction_entries (SOME own) (SOME late);
 
 type marks = {user: bool, safety: safety, pos: Position.T};
 
@@ -6019,6 +6221,63 @@ fun canonical_variables prop =
 fun places_in names xs =
   map_filter (fn x => (case find_index (fn y => y = x) names of ~1 => NONE | i => SOME i)) xs;
 
+(*The row of a registration r under a source, with the depth note of what r was made from: its
+  depth, none for an entry in its own right, and whether it has passed through an instance in a
+  concept; the positions of the record moved from the variables of prop onto those of r's
+  proposition, which r calls as rename and renameT say (32.4, 32.5)*)
+fun noted_row prop (rename, renameT) ((depth, through_body): depth option * bool) source r =
+  let
+    val (names, tnames) = canonical_variables prop;
+    val (row_names, row_tnames) = canonical_variables (Thm.prop_of (Form.thm_of (#fact r)));
+    fun placed names' row_names' ren is = places_in row_names' (map_filter (ren o nth names') is);
+    val depth' =
+      depth |> Option.map (fn {walked, record} =>
+        {walked = walked,
+         record =
+           record |> Option.map (fn {closed, brought = (is, js)} =>
+             {closed = closed,
+              brought = (placed names row_names rename is, placed tnames row_tnames renameT js)})});
+  in row_at (place r) source (depth', through_body) r end;
+
+(*whether the theory, or extra, has an entry of the proposition, as the theory writes it*)
+fun known_in thy extra prop =
+  Termtab.defined extra prop orelse
+  (case prop_structure prop of SOME t => in_theory thy (key_of t, prop) | NONE => false);
+
+(*Which of the rules of reach, made by reached_rules, an entry of the theory, ((key, prop),
+  stored), reaches; none for a row of these rules themselves*)
+fun entry_reach reach ((key, prop), s: stored) =
+  if key = arbitrary_structure_key orelse String.isPrefix "?act " key then []
+  else reach (#concept s, head_name (the (prop_structure prop)));
+
+(*The late passes (32.5) of entries that did not meet the recorded rules new when they were put,
+  each entry with its new: each entry is one walked row.  What a pass stores carries the row's
+  depth note (noted_row) and the source that its traversal gives.  known: the propositions, as
+  the theory writes them, that a road does not follow; reach: made by reached_rules for every
+  rule of the walks, once*)
+fun late_rows thy known reach (walks: (((string * term) * stored) * term list) list) =
+  let
+    val passes =
+      walks |> map_filter (fn (_, []) => NONE | (((_, prop), s: stored), new) =>
+        let
+          val th = Thm.transfer thy (first_rule s);
+          val {given, renaming = (ren, renT), delta} =
+            late_entries [prop] {new = new, known = known, reach = reach} (#pos s) thy th;
+          val renames = (AList.lookup (op =) ren, AList.lookup (op =) renT);
+        in
+          SOME
+            (map (fn (source, r) =>
+                noted_row (Thm.prop_of th) renames (#depth s, #through_body s) source r)
+              given,
+             delta)
+        end);
+  in (maps #1 passes, map #2 passes) end;
+
+(*the late passes of the entries for the rules Ls that each reaches*)
+fun late_rows_reaching thy known Ls entries =
+  let val reach = reached_rules thy Ls
+  in late_rows thy known reach (map (fn entry => (entry, entry_reach reach entry)) entries) end;
+
 (*what a step of completion makes, before it is stored: its fact and mark; the declarations
   walked, and its record, the variables brought in by their places in the order of canonical on
   the proposition of the fact, so that completions of one proposition have their records alike;
@@ -6041,7 +6300,7 @@ type completion =
   premise of an equation being none of those held.  The mark is that of the entry; with a
   condition in front, the judgment at a declaration, but unsafe where the entry is (32.4 of
   CONCEPT_DESIGN_B_REASONING.md).  ctxt: the context of the theory*)
-fun completions ctxt (name, {instance, in_body, rewrites}: declared)
+fun completions ctxt (name, {instance, in_body, rewrites}: equations)
     (th0, safety, depth: depth option, through_body) : completion list =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -6176,7 +6435,7 @@ fun completions ctxt (name, {instance, in_body, rewrites}: declared)
 fun entry_completions ctxt declarations ((_, prop), s: stored) =
   let
     val walked = (case #depth s of SOME d => #walked d | NONE => []);
-    fun takes (name, {in_body, ...}: declared) =
+    fun takes (name, {in_body, ...}: equations) =
       not (member (op =) walked name) andalso not (#through_body s andalso in_body);
   in
     declarations s |> filter takes |> maps (fn declaration =>
@@ -6190,31 +6449,33 @@ fun entry_completions ctxt declarations ((_, prop), s: stored) =
   what that gives, under the source Given, once for those of one proposition, a row for each of
   them.  Each row has the depth of its completion, on the row's own proposition, and passes
   through an instance in a concept where it does.  Beside the rows, what the traversals leave of
-  the work that the limit has stopped*)
-fun completion_entries ctxt (made: (term * completion * Position.T) list) =
+  the work that the limit has stopped.  seen: the propositions put in the rounds before, which,
+  with the table and the own rows, a road of a late pass does not follow*)
+fun completion_entries ctxt seen (made: (term * completion * Position.T) list) =
   let
     val thy = Proof_Context.theory_of ctxt;
-    (*the row of a registration r under a source, for a completion of the proposition of th,
-      whose term and type variables r calls as rename and renameT say*)
-    fun completion_row source th (rename, renameT)
+    (*the row of a registration r under a source, for a completion of the proposition of th*)
+    fun completion_row source th renames
         ({walked, record, through_body, ...}: completion) r =
-      let
-        val (names, tnames) = canonical_variables (Thm.prop_of th);
-        val (row_names, row_tnames) = canonical_variables (Thm.prop_of (Form.thm_of (#fact r)));
-        fun placed names' row_names' ren is =
-          places_in row_names' (map_filter (ren o nth names') is);
-        val depth =
-          {walked = walked,
-           record =
-             Option.map (fn {closed, brought = (is, js)} =>
-               {closed = closed,
-                brought = (placed names row_names rename is, placed tnames row_tnames renameT js)})
-               record};
-      in row_at (place r) source (SOME depth, through_body) r end;
-    val own =
-      made |> maps (fn (completed, c as {fact, safety, ...}, pos) =>
-        own_entries ctxt {user = false, safety = safety, pos = pos} fact
-        |> map (completion_row (Completion completed) (Form.thm_of fact) (SOME, SOME) c));
+      noted_row (Thm.prop_of th) renames
+        (SOME {walked = walked, record = record}, through_body) source r;
+    val own_by_made =
+      made |> map (fn (completed, c as {fact, safety, taken_apart, ...}, pos) =>
+        (taken_apart,
+         own_entries ctxt {user = false, safety = safety, pos = pos} fact
+         |> map (completion_row (Completion completed) (Form.thm_of fact) (SOME, SOME) c)));
+    val own = maps #2 own_by_made;
+    val own_props = Termtab.make_set (map (#2 o #1) own);
+    (*the own rows of a completion stored alone meet the recorded rules by a late pass (4.2 of
+      the plan of part c); those of one taken apart meet them in its traversal*)
+    val alone = maps #2 (filter_out #1 own_by_made);
+    val (late, late_deltas) =
+      if null alone then ([], [])
+      else
+        late_rows_reaching thy
+          (fn prop => known_in thy seen prop orelse Termtab.defined own_props prop)
+          (recorded_rules thy)
+          (map (fn (place, (_, s)) => (place, s)) alone);
     val given =
       fold (fn (made1 as (_, {fact, taken_apart, ...}, _)) =>
           taken_apart ? Termtab.map_default (entry_prop fact, (made1, [])) (apsnd (cons made1)))
@@ -6230,7 +6491,7 @@ fun completion_entries ctxt (made: (term * completion * Position.T) list) =
             group,
            delta)
         end);
-  in (own @ maps #1 given, map #2 given) end;
+  in (own @ late @ maps #1 given, late_deltas @ map #2 given) end;
 
 (*What a pass stores, given the completions that begin it: these, the completions of what they
   store against the recorded declarations that it takes, and so on; beside it, what the
@@ -6253,7 +6514,8 @@ fun pass_entries ctxt seen first =
     fun rounds _ [] = ([], [])
       | rounds seen made =
           let
-            val (rows, deltas) = completion_entries ctxt made;
+            val (rows, deltas) =
+              completion_entries ctxt seen made;
             val stored =
               table_entries (put_rows rows Symtab.empty)
               |> map_filter (fn (place, s) =>
@@ -6273,7 +6535,7 @@ fun complete_declaration name =
   write_theory (fn thy =>
     let
       val ctxt = Proof_Context.init_global thy;
-      val declaration = (name, the (declaration_of thy name));
+      val declaration = (name, the (equations_of thy name));
       val met = entries_with thy (declaration_heads (#2 declaration));
     in
       pass_entries ctxt Termtab.empty (maps (entry_completions ctxt (K [declaration])) met)
@@ -6328,14 +6590,57 @@ fun add_concept_equations name thy =
     (map (fn e => {equation = e, conditions = 0, taken_apart = false})
       (Concept_Type.concept_equations thy name)) thy;
 
+(*What a writing stores of rows registered first: these, and what the completion pass stores,
+  beginning with the completions of those rows that the theory does not have as they are, and
+  with more; beside it, the work that the limit has stopped*)
+fun completing thy (registered, deltas) more =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val begun =
+      table_entries (put_rows registered Symtab.empty)
+      |> map_filter (fn (place, s) =>
+          (case theory_entry thy place of
+            NONE => SOME (place, s)
+          | SOME s0 =>
+              let val s' = join_entries (s0, s)
+              in if completion_covers (s0, s') then NONE else SOME (place, s') end));
+    val (completed, deltas') =
+      pass_entries ctxt (Termtab.make (map (fn ((_, prop), s) => (prop, s)) begun))
+        (maps (entry_completions ctxt (declarations_meeting thy o entry_constants thy)) begun @
+         more ctxt);
+  in (registered @ completed, deltas @ deltas') end;
+
+(*Every registration in a theory: what it puts is completed against the recorded declarations,
+  in the same writing.  The entries are completed as the rows give them, joined.  One that is
+  new to the theory is completed; one that the theory has only where the registration joins it
+  into an entry that completion takes further (completion_covers): a more open depth, a
+  stronger mark, or one that has not passed through an instance in a concept*)
+fun register_theory (made: theory -> row list * work_delta list) =
+  write_theory (fn thy => completing thy (made thy) (K []));
+
+(*The rule L about an arbitrary structure, its rows stored, recorded (32.2); the entries of the
+  theory that reach it are walked for it, as if it had been there when they were put (32.5).  A
+  rule that the theory has completed already is not walked for again: its rows were stored
+  again, which can only strengthen them*)
+fun complete_arbitrary_rule L thy =
+  if completed_in thy (rule_declaration_name L) then thy
+  else
+    thy
+    |> record_arbitrary_rule L
+    |> register_theory (fn thy' =>
+        late_rows_reaching thy' (known_in thy' Termtab.empty) [L] (theory_entries thy'));
+
 (*The beginning of a theory with several parents (32.6 of CONCEPT_DESIGN_B_REASONING.md).  The merge
   has the entries of every parent and their declarations.  An entry is completed against a
   declaration unless some parent has completed against the declaration and has an entry there
   that covers the merged one: against a pending declaration, the entries that its equations can
   meet; against every declaration that they can meet, the entries that the merge joined from
-  two that are not one object.  Where every parent has completed against everything, nothing is
-  done.  Theory.at_begin applies its functions until none has anything to do; after this one
-  nothing is pending*)
+  two that are not one object.  A rule about an arbitrary structure is due at an entry that
+  reaches it where it is pending: at a joined place a parent that has recorded it has walked the
+  entry, and the products' notes join as the entries' do; the entry is walked once for the rules
+  due there, unless one parent has done them all (32.5, 32.6).  Where every parent has completed
+  against everything, nothing is done.  One writing; Theory.at_begin applies its functions until
+  none has anything to do; after this one nothing is pending*)
 fun complete_merge thy =
   let
     val {pending, joined} = merge_state thy;
@@ -6346,10 +6651,11 @@ fun complete_merge thy =
     fun due name entry = not (exists (done_in name entry) parents);
     val at_pending =
       Symtab.keys pending |> maps (fn name =>
-        let val declaration = (name, the (declaration_of thy name)) in
-          entries_with thy (declaration_heads (#2 declaration))
-          |> filter (due name) |> map (rpair declaration)
-        end);
+        (case equations_of thy name of
+          SOME equations =>
+            entries_with thy (declaration_heads equations)
+            |> filter (due name) |> map (rpair (name, equations))
+        | NONE => []));
     val at_joined =
       joined |> maps (fn place =>
         (case theory_entry thy place of
@@ -6359,14 +6665,28 @@ fun complete_merge thy =
                 not (Symtab.defined pending name) andalso due name (place, s))
             |> map (pair (place, s))
         | NONE => []));
+    val pending_rules =
+      recorded_rules thy |> map (fn L => (rule_declaration_name L, L))
+      |> filter (fn (name, _) => Symtab.defined pending name);
+    val reach = reached_rules thy (map #2 pending_rules);
+    fun rules_due entry =
+      let
+        val reached = entry_reach reach entry;
+        val due = filter (fn (_, L) => member (op aconv) reached L) pending_rules;
+      in
+        if exists (fn p => forall (fn (name, _) => done_in name entry p) due) parents then []
+        else map #2 due
+      end;
+    val walks =
+      if null pending_rules then []
+      else map (fn entry => (entry, rules_due entry)) (theory_entries thy);
   in
     thy
     |> write_theory (fn thy' =>
-        let val ctxt = Proof_Context.init_global thy' in
-          pass_entries ctxt Termtab.empty
-            (maps (fn (entry, declaration) => entry_completions ctxt (K [declaration]) entry)
-              (at_pending @ at_joined))
-        end)
+        completing thy' (late_rows thy' (known_in thy' Termtab.empty) reach walks)
+          (fn ctxt =>
+            maps (fn (entry, declaration) => entry_completions ctxt (K [declaration]) entry)
+              (at_pending @ at_joined)))
     |> merge_done
   end;
 
@@ -6376,28 +6696,14 @@ val _ =
       if Symtab.is_empty pending andalso null joined then NONE else SOME (complete_merge thy)
     end));
 
-(*Every registration in a theory: what it puts is completed against the recorded declarations,
-  in the same writing.  The entries are completed as the rows give them, joined.  One that is
-  new to the theory is completed; one that the theory has only where the registration joins it
-  into an entry that completion takes further (completion_covers): a more open depth, a
-  stronger mark, or one that has not passed through an instance in a concept*)
-fun register_theory (made: theory -> row list * work_delta list) =
-  write_theory (fn thy =>
-    let
-      val ctxt = Proof_Context.init_global thy;
-      val (registered, deltas) = made thy;
-      val begun =
-        table_entries (put_rows registered Symtab.empty)
-        |> map_filter (fn (place, s) =>
-            (case theory_entry thy place of
-              NONE => SOME (place, s)
-            | SOME s0 =>
-                let val s' = join_entries (s0, s)
-                in if completion_covers (s0, s') then NONE else SOME (place, s') end));
-      val (completed, deltas') =
-        pass_entries ctxt (Termtab.make (map (fn ((_, prop), s) => (prop, s)) begun))
-          (maps (entry_completions ctxt (declarations_meeting thy o entry_constants thy)) begun);
-    in (registered @ completed, deltas @ deltas') end);
+(*The rule that states prop leaves the part of the theory (unregister_theory), with its record
+  where it is an introduction rule about an arbitrary structure, and what the sources that stay
+  put there is registered again, and so completed again as every registration is: both
+  deletions so (31.6).  Whether the rule was there*)
+fun unregister_and_complete prop thy =
+  (case unregister_theory prop thy of
+    SOME (put_back, thy') => (true, register_theory (K (put_back, [])) thy')
+  | NONE => (false, thy));
 
 
 (* declarations *)
@@ -6501,7 +6807,16 @@ fun register_item_rules name thy =
                 not base andalso Form.concept (Form.conclusion fact) = D andalso
                 canonical (Form.structure_term (Form.conclusion fact)) aconv concluded));
           in rows_of own_note (map (pair Given) own) end;
-      in register_theory (fn thy' => (maps (rows thy') items, [])) thy end);
+      in
+        register_theory (fn thy' =>
+          let
+            val registered = maps (rows thy') items;
+            (*the rows meet the recorded rules about an arbitrary structure (26)*)
+            val (late, deltas) =
+              late_rows_reaching thy' (known_in thy' Termtab.empty) (recorded_rules thy')
+                (map (fn (place, (_, s)) => (place, s)) registered);
+          in (registered @ late, deltas) end) thy
+      end);
 
 (*Every concept intro rule that the system makes is a named fact (the owner, 2026-12-09).  An
   item rule that states what the stored fact of a header assumption states, after its
@@ -6535,7 +6850,8 @@ val _ =
   and instances have given, for the lookup table, the loops stopped in its traversal, and
   whether the limit has stopped it.  A run of simp passes the fact over then*)
 fun take_in th =
-  destruct_facts [] {safe_intro = true, notation = false, masked_entries = false} In_Context [th]
+  destruct_facts [] NONE {safe_intro = true, notation = false, masked_entries = false} In_Context
+    [th]
   #> (fn ({products, stopped, loops, ...}, ctxt) =>
     ((products, (loops, stopped)),
      Premise_Registrations.map (Termtab.update (premise_key th, Done)) ctxt));
@@ -6550,6 +6866,87 @@ structure Taken_Out = Proof_Data
   fun init _ = [];
 );
 
+(*The declaration of th, which the attribute kind makes, into the table.  The warning of 7.2 of
+  CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md where the only concept premise is concept ?S: printed
+  on each application to the visible theory, not at an activation; written in a locale, once for
+  each interpretation that it has there.  i numbers the premises of th too, for the form keeps
+  them in their order; the text quotes the premise as the user wrote it.  The rule is recorded,
+  and the entries of the theory that reach it are walked for it (complete_arbitrary_rule)*)
+fun register_arbitrary_structure_rule kind safety pos th {fact, concept_only, rows} thy =
+  let
+    val _ =
+      (case concept_only of
+        SOME i =>
+          if Context_Position.is_visible_global thy then
+            warning ("A " ^ kind ^ " rule whose only concept premise is " ^
+              quote (Syntax.string_of_term_global thy (nth (Thm.prems_of th) i)) ^
+              " performs poorly" ^ Position.here pos)
+          else ()
+      | NONE => ());
+  in
+    thy
+    |> add_arbitrary_structure_rule safety pos th fact rows
+    |> complete_arbitrary_rule (rule_prop th)
+  end;
+
+(*The layer ctxt of a block, a level whose bottom target is no locale or class, when the rule L
+  about an arbitrary structure is registered inside the block (32.7; D 11.4): the concept facts
+  of its contextual part that reach L are walked for L at the context level, as a fact that
+  comes in is taken in (take_in), and the walk puts what it stores into the layer
+  (add_contextual).  A masked entry holds under its premise alone, and is not walked.  A road
+  does not follow what the theory or the layer has.  What the parts of the products give enters
+  the lookup table, and the loops and the limit are told, as for a fact that comes in
+  (extract_concepts)*)
+fun complete_layer L ctxt =
+  let
+    val entries = table_entries (contextual_part ctxt);
+    val unmasked =
+      entries |> map_filter (fn entry as (_, s: stored) =>
+        (case #rules s of Unmasked th => SOME (entry, th) | Masked _ => NONE));
+  in
+    if null unmasked then ctxt
+    else
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val reach = reached_rules thy [L];
+        val walked =
+          map_filter (fn (entry, th) => if null (entry_reach reach entry) then NONE else SOME th)
+            unmasked;
+        val known = known_in thy (Termtab.make_set (map (#2 o #1 o #1) unmasked)) o canonical;
+        val ({products, stopped, loops, ...}, ctxt') =
+          destruct_facts [] (SOME {new = [L], known = known, reach = reach})
+            {safe_intro = true, notation = false, masked_entries = false} In_Context walked ctxt;
+      in
+        (warn_loops ctxt NONE loops; warn_stopped ctxt stopped; fold enter_lookup products ctxt')
+      end
+  end;
+
+(*The application of the registration of th to a level that does not speak: where the level is a
+  layer of a block (D 11.4), it is completed for the rule that the theory has recorded from this
+  registration.  A concept's block and an instance context give each level the theorem of the
+  theory; another block gives the level its own, which the theory has exported, with the
+  assumptions of the block as premises (32.7).  In an evaluation, which leaves nothing (D 11.5),
+  and where the theory has recorded no rule about an arbitrary structure, it does nothing*)
+fun level_registration th context =
+  (case context of
+    Context.Proof ctxt =>
+      if Context_Position.application_of ctxt = Context_Position.Evaluation orelse
+        is_some (Named_Target.bottom_locale_of ctxt)
+      then context
+      else
+        let
+          val thy = Proof_Context.theory_of ctxt;
+          fun recorded L =
+            if is_some (declaration_of thy (rule_declaration_name L)) then SOME L else NONE;
+          fun exported () =
+            rule_prop (singleton (Proof_Context.export ctxt (Proof_Context.init_global thy)) th);
+        in
+          (case (case recorded (rule_prop th) of NONE => recorded (exported ()) | some => some) of
+            SOME L => Context.Proof (complete_layer L ctxt)
+          | NONE => context)
+        end
+  | Context.Theory _ => context);
+
 (*pos: where the attribute stands.  In a proof, and on an assumption of a statement, the
   attribute runs before the function on the indexed facts: it takes the table of the concept
   cache out (take_table_out), takes the rule in itself, and then puts the entries of the rule
@@ -6563,12 +6960,12 @@ fun register_rule {safe} pos th context =
     val safety = if safe then Safe_By_User else Unsafe;
   in
     if on_level context then
-      (if speaks context then
-         if is_some (as_arbitrary_structure_rule (Context.proof_of context) th) then
+      if speaks context then
+        (if is_some (as_arbitrary_structure_rule (Context.proof_of context) th) then
            warn_local_context {deleted = false, in_proofs = false} ("A " ^ arbitrary) pos
-         else warn_local_context {deleted = false, in_proofs = true} "A concept_intro rule" pos
-       else ();
-       context)
+         else warn_local_context {deleted = false, in_proofs = true} "A concept_intro rule" pos;
+         context)
+      else level_registration th context
     else
       (case check_rule (Context.proof_of context) th of
         Arbitrary_Structure_Rule rule =>
@@ -6608,10 +7005,7 @@ fun delete_rule pos th =
   on_theory {kind = "concept_intro", deleted = true} pos (fn thy =>
     let
       val prop = rule_prop th;
-      val (in_table, thy') =
-        (case unregister_theory prop thy of
-          SOME (put_back, thy') => (true, register_theory (K (put_back, [])) thy')
-        | NONE => (false, thy));
+      val (in_table, thy') = unregister_and_complete prop thy;
     in thy' |> note_deletion "concept_intro" pos (prop, th) {found = in_table} end);
 
 (*"add" and "del" as the attribute iff of HOL has them*)
@@ -6623,6 +7017,76 @@ val _ =
          Scan.option Args.add |-- Scan.optional (Args.bang >> K true) false >> (fn safe =>
            Thm.declaration_attribute (register_rule {safe = safe} pos))))
     "declaring an introduction rule, used to prove that a structure is a concept";
+
+(*an extraction rule declared in the theory; an introduction rule about an arbitrary
+  structure goes into the table.  pos: where the attribute stands*)
+fun extraction_in_theory pos th thy =
+  let val ctxt = Proof_Context.init_global thy in
+    (case as_arbitrary_structure_rule ctxt th of
+      SOME arbitrary =>
+        register_arbitrary_structure_rule "concept_extraction" Unsafe pos th arbitrary thy
+    | NONE =>
+        let
+          val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
+          val _ =
+            (case extraction_verdict ctxt th of
+              Accepted => ()
+            | Refused msg => error msg
+            | Not_Accepted {text, ...} =>
+                (if Config.get ctxt extraction_strict then error else warning) text);
+          val ancestors = length (Context.ancestors_of thy);
+          val name = Context.theory_long_name thy;
+        in
+          thy |> Extractions.map (fn (rules, declared) =>
+            let val number = the_default 0 (Symtab.lookup declared name) in
+              (Item_Net.update
+                {rule = Thm.trim_context rule, key = (ancestors, (name, number)),
+                 name = if Thm.has_name_hint th then Thm.get_name_hint th else Thm_Name.empty,
+                 deepens = Loop.can_deepen rule}
+                rules,
+               Symtab.update (name, number + 1) declared)
+            end)
+        end)
+  end;
+
+(*the rules live in the theory (on_theory), as introduction rules about an arbitrary structure
+  do; such a rule completes a layer of a block as concept_intro does (level_registration)*)
+fun register_extraction pos th context =
+  if on_level context andalso not (speaks context) then level_registration th context
+  else
+    on_theory {kind = "concept_extraction", deleted = false} pos (extraction_in_theory pos th)
+      context;
+
+(*The rules of the theory that state the proposition of th, whatever the names of its
+  variables, leave it, as a rule leaves the simpset by "simp del": a merge with a theory that
+  still has such a rule brings it back, and what the rule has stored stays (2.3 of the entry
+  plan).  So does such an introduction rule about an arbitrary structure, whichever attribute
+  declared it*)
+fun delete_extraction pos th =
+  on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
+    let
+      val prop = rule_prop th;
+      val stated =
+        Item_Net.content (extraction_rules thy)
+        |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
+      val (in_record, thy') =
+        if declares_arbitrary_rule prop thy then unregister_and_complete prop thy
+        else (false, thy);
+    in
+      thy'
+      |> Extractions.map (apfst (fold Item_Net.remove stated))
+      |> note_deletion "concept_extraction" pos (prop, th)
+          {found = not (null stated) orelse in_record}
+    end);
+
+val _ =
+  setup_attribute \<^binding>\<open>concept_extraction\<close>
+    (fn pos =>
+      Attrib.add_del
+        (Thm.declaration_attribute (register_extraction pos))
+        (Thm.declaration_attribute (delete_extraction pos)))
+    "declaring a so-called extraction rule, used to extract concept facts from the applicable \
+    \propositions";
 
 
 
@@ -6737,7 +7201,7 @@ fun extract_declaration pos th context =
       Context.Theory
         (register_theory
           (fn thy' =>
-            destruction_entries NONE pos thy' th
+            destruction_entries NONE NONE pos thy' th
             |> (fn {given, delta, ...} => (rows_of own_note given, [delta]))) thy)
   | Context.Proof ctxt =>
       if on_level context then

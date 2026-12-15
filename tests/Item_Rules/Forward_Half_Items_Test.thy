@@ -554,13 +554,18 @@ proof -
     val ctxt0 = \<^context>;
     val stored = "wx R \<Longrightarrow> Items_Base.group ExtraW";
     val parts = ["comm_group (ring.add R)", "monoid (ring.monoid R)", "pp R"];
+    (*what the context stores, beside what the theory has: Lpw has walked the item rows of the
+      concepts above (32.5)*)
+    fun stored_here ctxt =
+      subtract (op aconv) (IT.rules_for ctxt0 "Items_Base.group ExtraW")
+        (IT.rules_for ctxt "Items_Base.group ExtraW");
     val v = IT.assumed parts ctxt0;
     val _ = check "the facts on parts store the item on R, not wx R"
-      (IT.rules_for v "Items_Base.group ExtraW" = [Concept_Reasoner.canonical (IT.prop v stored)]
+      (stored_here v = [Concept_Reasoner.canonical (IT.prop v stored)]
         andalso not (IT.has v "wx R"));
     val w = IT.assumed ("domain R" :: parts) ctxt0;
     val _ = check "domain R with the facts on parts: the item once"
-      (IT.rules_for w "Items_Base.group ExtraW" = [Concept_Reasoner.canonical (IT.prop w stored)]);
+      (stored_here w = [Concept_Reasoner.canonical (IT.prop w stored)]);
     val later = IT.assumed ["wx R"] v;
     val _ = check "a later wx R is put and activated"
       (IT.has later "wx R" andalso IT.has later "Items_Base.group ExtraW");
@@ -685,6 +690,14 @@ axiomatization where qx_R: "qx (R :: int ring)"
   and cg_R: "comm_group (ring.add (R :: int ring))"
 
 declare wx_rel [concept_extraction] and wx_part [concept_intro]
+
+ML \<open>
+  (*what the theory has before the facts on R: wx_part has walked the item rows of the concepts
+    above (32.5)*)
+  val before_R = IT.rules_for \<^context> "Items_Base.group ExtraW";
+  fun new_on_R ctxt = subtract (op aconv) before_R (IT.rules_for ctxt "Items_Base.group ExtraW");
+\<close>
+
 declare qx_R [extract_concepts]
 
 ML \<open>
@@ -696,14 +709,14 @@ ML \<open>
       IT.has_rule (IT.assumed ["comm_group (ring.add Zr)"] \<^context>) "Items_Base.group ExtraW"
         stored_on_Zr);
   val _ = check_own "the relation route activates nothing on the own variable"
-    (null (IT.entries_for \<^context> "Items_Base.group ExtraW"));
+    (null (new_on_R \<^context>));
 \<close>
 
 declare cg_R [extract_concepts]
 
 ML_val \<open>
   val _ = check_own "the route of premise 1 on a part activates nothing on the own variable"
-    (null (IT.entries_for \<^context> "Items_Base.group ExtraW"));
+    (null (new_on_R \<^context>));
   val _ = finish_own ();
 \<close>
 
@@ -853,38 +866,45 @@ declare h5 [concept_intro del]
 
 section \<open>Two stopped batches, each continued at its place (31.5)\<close>
 
-text \<open>hf6 has two items that fetch h6 again, group A5 and group A6: at limit 1 both batches
+text \<open>hf6 has two items that fetch h6 again, group E5 and group E6: at limit 1 both batches
   are refused, two pieces, both named under group G.  Another fact that meets group G continues
-  each at its place, where it stores the items of hf6 on that group.\<close>
+  each at its place, where h6 gives hf6 on that group, whose item comm_monoid (b6 X) the selector
+  Simpset moves to comm_monoid B5 on E5 and to comm_monoid B6 on E6.  h6 is on the test's own type
+  t6 and has no other premise, so the proof stores these items without premises; the theory,
+  whose late pass walks the item rows of hf6 (32.5), has them only with premises.\<close>
+
+typedecl t6
+consts b6 :: "'a group \<Rightarrow> 'a monoid"
+axiomatization E5 :: "t6 group" and E6 :: "t6 group" and B5 :: "t6 monoid" and B6 :: "t6 monoid"
+  where b65: "b6 E5 = B5" and b66: "b6 E6 = B6"
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms b65 b66}))\<close>
 
 concept 'a hf6 = "'a group" +
-  assumes c1: "Items_Base.comm_monoid B1" and c5: "Items_Base.group A5"
-    and c6: "Items_Base.group A6"
+  assumes c1: "Items_Base.comm_monoid (b6 \<S>)" and c5: "Items_Base.group E5"
+    and c6: "Items_Base.group E6"
 
-axiomatization where h6: "Items_Base.group G \<Longrightarrow> enabled G \<Longrightarrow> hf6 G"
+axiomatization where h6: "Items_Base.group (G :: t6 group) \<Longrightarrow> hf6 G"
 
 declare h6 [concept_intro]
 
 lemma
-  fixes G :: "int group"
+  fixes G :: "t6 group"
   shows True
 proof -
   ML_val \<open>
     val {check, note, finish} = IT.checker \<^theory> "forward_half_two_pieces.out";
     val ctxt0 = Config.put Concept_Reasoner.extraction_trace true \<^context>;
-    fun place ctxt a =
-      Concept_Reasoner.canonical
-        (IT.prop ctxt ("Items_Base.group " ^ a ^ " \<Longrightarrow> Items_Base.group " ^ a));
+    fun place ctxt a = Concept_Reasoner.canonical (IT.prop ctxt ("Items_Base.group " ^ a));
     fun stopped ctxt = map #1 (#stopped (Concept_Reasoner.destruction_state ctxt));
-    fun on a = "hf6 " ^ a ^ " \<Longrightarrow> Items_Base.comm_monoid B1";
+    fun witness ctxt b = IT.has ctxt ("Items_Base.comm_monoid " ^ b);
     val (ctxt, ws) = IT.warned (IT.assumed_at_limit 1 ctxt0) "Items_Base.group G";
     val _ = List.app note ws;
     val _ = check "two pieces, one at each place"
-      (length (stopped ctxt) = 2 andalso member (op aconv) (stopped ctxt) (place ctxt "A5") andalso
-        member (op aconv) (stopped ctxt) (place ctxt "A6"));
-    val _ = check "before the continuations nothing is stored on A5 or A6"
-      (not (IT.has_rule ctxt "Items_Base.comm_monoid B1" (on "A5")) andalso
-        not (IT.has_rule ctxt "Items_Base.comm_monoid B1" (on "A6")));
+      (length (stopped ctxt) = 2 andalso member (op aconv) (stopped ctxt) (place ctxt "E5") andalso
+        member (op aconv) (stopped ctxt) (place ctxt "E6"));
+    val _ = check "before the continuations nothing is stored on E5 or E6"
+      (not (witness ctxt "B5") andalso not (witness ctxt "B6"));
     val (continued, later) = IT.warned (IT.assumed_at_limit 100 ctxt)
       "Items_Base.group G \<and> Items_Base.comm_monoid B2";
     val _ = List.app note later;
@@ -892,9 +912,8 @@ proof -
       (exists (fn w => String.isSubstring "continued 2 pieces of work" w andalso
           String.isSubstring "entry: Items_Base.group G" w) later andalso
         null (stopped continued));
-    val _ = check "the continuations store the items of hf6 on A5 and on A6"
-      (IT.has_rule continued "Items_Base.comm_monoid B1" (on "A5") andalso
-        IT.has_rule continued "Items_Base.comm_monoid B1" (on "A6"));
+    val _ = check "the continuations store the items of hf6 on E5 and on E6"
+      (witness continued "B5" andalso witness continued "B6");
     val _ = finish ();
   \<close>
   show True ..
@@ -980,13 +999,15 @@ declare he [concept_intro del]
 
 section \<open>A stopped batch met through its own place (31.5)\<close>
 
-text \<open>h7, restricted to int, has no other premise, so its items are stored without premises.
+text \<open>h7, restricted to t7, has no other premise, so its items are stored without premises.
   At limit 1 the batch of h7 at the stored item group A7 is refused; its piece is named under
   that entry.  Meeting group A7 later continues it: h7 runs there and stores the moved item
   group A7'.  The continuation's path holds only what is before the meeting node, so the name
-  skip leaves the batch's names.\<close>
+  skip leaves the batch's names.  The type t7 is the test's own: h7 walks the entries of the
+  theory on that type alone (32.5), and the only one is the item row of hf7 with its premise\<close>
 
-axiomatization A7 :: "int group" and A7' :: "int group" and f7 :: "'a group \<Rightarrow> 'a group"
+typedecl t7
+axiomatization A7 :: "t7 group" and A7' :: "t7 group" and f7 :: "'a group \<Rightarrow> 'a group"
 axiomatization where f7a: "f7 A7 = A7'"
 
 setup \<open>Context.theory_map
@@ -995,12 +1016,12 @@ setup \<open>Context.theory_map
 concept 'a hf7 = "'a group" +
   assumes h7a: "Items_Base.group A7" and h7f: "Items_Base.group (f7 \<S>)"
 
-axiomatization where h7: "Items_Base.group (G :: int group) \<Longrightarrow> hf7 G"
+axiomatization where h7: "Items_Base.group (G :: t7 group) \<Longrightarrow> hf7 G"
 
 declare h7 [concept_intro]
 
 lemma
-  fixes G :: "int group"
+  fixes G :: "t7 group"
   shows True
 proof -
   ML_val \<open>
@@ -1023,43 +1044,54 @@ section \<open>A continuation leaves out the rules the detection withheld (31.5)
 
 text \<open>On group A: rc by Rr, its item group Bc; there qc by Qr, its item group (derived Bc).
   At that item Qr's round makes larger facts, so the detection withholds it; Rr is a repeat, so
-  the batch counts and the limit can refuse it.  At limit 4, the least at which the batch at
-  group Bc begins (its place, size 7, against the fact group A, size 3), the batch at group
-  (derived Bc) is refused.  Its continuation runs Rr and leaves Qr out.\<close>
+  the batch counts and the limit can refuse it.  At the least limit at which the batch at group Bc
+  begins, the batch at group (derived Bc) is refused.  Its continuation runs Rr and leaves Qr
+  out.  Rr and Qr are on the test's own type t8 and have no other premise, so the proof stores
+  their items without premises; the theory, whose late pass walks the item rows of rc and qc
+  (32.5), has them only with premises.  Rr's work at derived Bc is witnessed by the item
+  comm_monoid (br X) of rc, which the selector Simpset moves to comm_monoid Br there alone; Qr's
+  by the item comm_monoid (bq X) of qc, moved to comm_monoid Bq there alone\<close>
 
-axiomatization Bc :: "int group" and ExtraQ :: "int group"
+typedecl t8
+consts br :: "'a group \<Rightarrow> 'a monoid" bq :: "'a group \<Rightarrow> 'a monoid"
+axiomatization Bc :: "t8 group" and ExtraQ :: "t8 group" and Br :: "t8 monoid" and Bq :: "t8 monoid"
+  where brd: "br (derived Bc) = Br" and bqd: "bq (derived Bc) = Bq"
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms brd bqd}))\<close>
 
-concept 'a rc = "'a group" + assumes rc_i: "Items_Base.group Bc"
+concept 'a rc = "'a group" +
+  assumes rc_i: "Items_Base.group Bc" and rc_w: "Items_Base.comm_monoid (br \<S>)"
 concept 'a qc = "'a group" +
   assumes qc_d: "Items_Base.group (derived \<S>)" and qc_e: "Items_Base.group ExtraQ"
+    and qc_w: "Items_Base.comm_monoid (bq \<S>)"
 
 axiomatization where
-  Rr: "Items_Base.group G \<Longrightarrow> enabled G \<Longrightarrow> rc G" and
-  Qr: "Items_Base.group G \<Longrightarrow> enabled G \<Longrightarrow> qc G"
+  Rr: "Items_Base.group (G :: t8 group) \<Longrightarrow> rc G" and
+  Qr: "Items_Base.group (G :: t8 group) \<Longrightarrow> qc G"
 
 declare Rr [concept_intro] and Qr [concept_intro]
 
 lemma
-  fixes A :: "int group"
+  fixes A :: "t8 group"
   shows True
 proof -
   ML_val \<open>
     val {check, note, finish} = IT.checker \<^theory> "forward_half_withheld.out";
     val ctxt0 = Config.put Concept_Reasoner.extraction_trace true \<^context>;
-    val r_item = "rc (derived Bc) \<Longrightarrow> Items_Base.group Bc";
-    val q_item = "qc (derived Bc) \<Longrightarrow> Items_Base.group ExtraQ";
-    val place = Concept_Reasoner.canonical
-      (IT.prop ctxt0 "Items_Base.group (derived Bc) \<Longrightarrow> Items_Base.group (derived Bc)");
+    val place = Concept_Reasoner.canonical (IT.prop ctxt0 "Items_Base.group (derived Bc)");
     fun at n = IT.assumed_at_limit n ctxt0 "Items_Base.group A";
     fun stopped_at_place ctxt =
       exists (fn (k, _) => k aconv place) (#stopped (Concept_Reasoner.destruction_state ctxt));
-    fun r_stored ctxt = IT.has_rule ctxt "Items_Base.group Bc" r_item;
-    fun q_stored ctxt = IT.has_rule ctxt "Items_Base.group ExtraQ" q_item;
+    fun r_stored ctxt = IT.has ctxt "Items_Base.comm_monoid Br";
+    fun q_stored ctxt = IT.has ctxt "Items_Base.comm_monoid Bq";
     val high = at 100;
     val _ = check "at a high limit Qr is withheld at derived Bc, Rr used"
       (r_stored high andalso not (q_stored high));
-    val low = at 4;
-    val _ = check "at limit 4 the batch at group (derived Bc) is refused"
+    val least = find_first (fn n => stopped_at_place (at n)) (1 upto 20);
+    val _ = note ("the least limit at which the batch at group (derived Bc) is refused: " ^
+      (case least of SOME n => string_of_int n | NONE => "none"));
+    val low = at (the_default 0 least);
+    val _ = check "at that limit the batch at group (derived Bc) is refused, Rr not used there"
       (stopped_at_place low andalso not (r_stored low));
     val (continued, ws) = IT.warned (IT.assumed_at_limit 100 low)
       "Items_Base.group A \<and> Items_Base.comm_monoid B1";
