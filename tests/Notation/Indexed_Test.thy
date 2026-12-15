@@ -51,4 +51,67 @@ val _ = check "the symbol is the concept's in its block"
 \<close>
 end
 
+
+section \<open>The displaced constant as a candidate (2.11)\<close>
+
+text \<open>On Isabelle's default structure, after every implicit structure and before what the type
+  has of its own; on a written structure of its type, by type, without (structure).  It prints
+  as the symbol, with the structure where the default one is not it.\<close>
+
+ML \<open>
+fun message f =
+  (case Exn.result f () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+fun print ctxt t = Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) t);
+\<close>
+
+context mloc
+begin
+ML \<open>
+val ctxt = \<^context>;
+val mmul_M = Syntax.read_term ctxt "mmul M (x::'a) y";
+val _ = check "the default structure of the library's locale"
+  (Syntax.read_term ctxt "x \<odot> y" aconv mmul_M);
+val _ = check "it prints as the symbol" (print ctxt mmul_M = "x \<odot> y");
+val _ = check "a mark on the same element type comes first"
+  (Syntax.read_prop ctxt "mag (N::'a mag) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<odot> y = z" aconv
+    Syntax.read_prop ctxt "mag (N::'a mag) \<Longrightarrow> mag.op N x y = z");
+val _ = check "a mark on another element type: the default structure where the type says so"
+  (Syntax.read_prop ctxt "mag (N::'b mag) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<odot> y = z" aconv
+    Syntax.read_prop ctxt "mag (N::'b mag) \<Longrightarrow> mmul M x y = z");
+val ctxt_H = ctxt |> Proof_Context.add_fixes [(\<^binding>\<open>H\<close>, SOME \<^typ>\<open>'a mstruct\<close>, NoSyn)] |> #2;
+val _ = check "another structure of the library's type prints with its structure"
+  (print ctxt_H (Syntax.read_term ctxt_H "mmul H (x::'a) y") = "x \<odot>\<^bsub>H\<^esub> y");
+val _ = check "both fit: ambiguous, the line of the default structure"
+  (case message (fn () => Syntax.read_prop ctxt "mag (N::'b mag) \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<odot> y = z") of
+    SOME msg =>
+      String.isPrefix "Ambiguous notation" msg andalso
+      String.isSubstring "(from the structure \"M\")" msg
+  | NONE => false);
+\<close>
+end
+
+ML \<open>
+val ctxt = \<^context> |> Proof_Context.add_fixes [(\<^binding>\<open>H\<close>, SOME \<^typ>\<open>'a mstruct\<close>, NoSyn)] |> #2;
+val mmul_H = Syntax.read_term ctxt "mmul H (x::'a) y";
+val _ = check "a written structure of the library's type, by type"
+  (Syntax.read_term ctxt "x \<odot>\<^bsub>H\<^esub> y" aconv mmul_H);
+val _ = check "it prints with its structure" (print ctxt mmul_H = "x \<odot>\<^bsub>H\<^esub> y");
+val _ = check "a written structure whose type is not known yet: the library's constant by type"
+  (Syntax.read_term ctxt "x \<odot>\<^bsub>K\<^esub> y = mmul K x y" aconv
+    Syntax.read_term ctxt "mmul K x y = mmul K x y");
+val _ = check "without a structure nothing provides it"
+  (is_some (message (fn () => Syntax.read_term ctxt "(x::'a) \<odot> y")));
+\<close>
+
+context mag
+begin
+ML \<open>
+val ctxt = \<^context> |> Proof_Context.add_fixes [(\<^binding>\<open>H\<close>, SOME \<^typ>\<open>'a mstruct\<close>, NoSyn)] |> #2;
+val _ = check "in a block, a written structure of the library's type"
+  (Syntax.read_term ctxt "x \<odot>\<^bsub>H\<^esub> y" aconv Syntax.read_term ctxt "mmul H (x::'a) y");
+\<close>
+end
+
 end

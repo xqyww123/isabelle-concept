@@ -10,4 +10,6 @@ notation mmul (infixl \<open>\<odot>\<index>\<close> 70)
 
 lemma "x \<odot>\<^bsub>M\<^esub> y = mmul M x y" ..
 
+locale mloc = fixes M :: "'a mstruct" (structure)
+
 end

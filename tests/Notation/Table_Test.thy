@@ -232,6 +232,9 @@ ML \<open>
 val ctxt = \<^context>;
 val _ = check "the symbol of a view whose field the where clause gives a term"
   (reads ctxt "x \<lhd> y" "plus2 x y = y");
+val _ = check "that term prints as the symbol"
+  (Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt)
+    (Syntax.read_term ctxt "plus2 (x::'a) y = y")) = "x \<lhd> y");
 \<close>
 end
 

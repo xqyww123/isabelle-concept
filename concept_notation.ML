@@ -65,7 +65,7 @@ sig
    {term: term, source: int option, concept: string option, from: unit -> string,
     wrapped: (term * string) option}
   val pattern_of: candidate -> typ
-  val candidates: Proof.context -> candidate list -> source list -> string ->
+  val candidates: Proof.context -> bool -> candidate list -> source list -> string ->
     candidate list * term list
   datatype examined = Decided of int | Refined of typ | Waiting
   val examine: theory -> string -> candidate list -> typ -> examined
@@ -1441,9 +1441,33 @@ fun structure_entries ctxt key cs K =
   map (fn (t, c, _, inst) => (t, c, inst)) (concept_entries ctxt key cs K) @
   map (fn (t, i) => (t, i, I)) (instance_entries ctxt key K);
 
-(*the same, read by the type of K (6.3.9, R2)*)
+(*the displaced indexed constants of the key applied to K, where K has the type of their
+  structure (2.11): each with its name and the instantiation of the types of K*)
+fun indexed_on ctxt key K =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case registration thy key of
+      SOME {indexed, ...} =>
+        indexed |> map_filter (fn (c, _) =>
+          let
+            val T = Logic.incr_tvar (Term.maxidx_of_term K + 1) (Sign.the_const_type thy c);
+            val maxidx = Int.max (Term.maxidx_of_term K, Term.maxidx_of_typ T);
+          in
+            (case try (Sign.typ_unify thy (domain_type T, fastype_of K)) (Vartab.empty, maxidx) of
+              SOME (tyenv, _) =>
+                let val inst = Envir.norm_type tyenv
+                in SOME (Const (c, inst T) $ Term.map_types inst K, c, inst) end
+            | NONE => NONE)
+          end)
+    | NONE => [])
+  end;
+
+(*the same, read by the type of K (6.3.9, R2); where K's type is no concept type, the displaced
+  indexed constants (2.11)*)
 fun entries_by_type ctxt key K =
-  structure_entries ctxt key (concepts_on (Proof_Context.theory_of ctxt) (fastype_of K)) K;
+  let val thy = Proof_Context.theory_of ctxt in
+    structure_entries ctxt key (concepts_on thy (fastype_of K)) K @
+    (if is_some (Concept_Type.owner_of_type thy (fastype_of K)) then [] else indexed_on ctxt key K)
+  end;
 
 (*two structure terms are one structure: the same term below its major views, types and
   constraints left aside (R1)*)
@@ -1619,11 +1643,12 @@ fun printed_concept_fact ctxt C K =
 
 (*A candidate of an occurrence.  term: what the occurrence is read as if it is chosen, typed;
   its type variables other than those of the structure are schematic.  pattern: its type.
-  source: its rank, the place of its source in the list; none for what the type has of its own
-  (the original constants of a symbol, Isabelle's own reading of a name here), which comes after
-  every source, unless the exception of marks plan 4.1 gives Isabelle's reading of a name a
-  rank.  concept: the concept or the instance by whose table the structure is read; none exactly
-  for what the type has of its own.  from: where the line of a message says it comes from; made only for a message,
+  source: its rank, the place of its source in the list, one past the last for Isabelle's default
+  structure (2.11); none for what the type has of its own (the original constants of a symbol,
+  Isabelle's own reading of a name here), which comes after every source, unless the exception
+  of marks plan 4.1 gives Isabelle's reading of a name a rank.  concept: the concept or the
+  instance by whose table the structure is read, or the displaced indexed constant (2.11); none
+  exactly for what the type has of its own.  from: where the line of a message says it comes from; made only for a message,
   because printing asks for candidates.*)
 type candidate =
  {term: term, source: int option, concept: string option, from: unit -> string,
@@ -1708,11 +1733,31 @@ fun type_own ctxt variable key : candidate list =
       Const (c, _) => own_constant ctxt c
     | _ => []);
 
-(*the candidates of the key from the sources, then own, what the type has of its own (6.1)*)
-fun candidates ctxt (own: candidate list) (sources: source list) key : candidate list * term list =
+(*Isabelle's default structure (2.11): the displaced indexed constants of the key applied to it,
+  at the rank given*)
+fun default_candidates ctxt key rank : candidate list =
+  (case (registration (Proof_Context.theory_of ctxt) key, Syntax_Trans.default_struct ctxt) of
+    (SOME {indexed = _ :: _, ...}, SOME x) =>
+      (case Variable.default_type ctxt x of
+        SOME T =>
+          let val X = Free (x, T) in
+            indexed_on ctxt key X |> map (fn (t, c, _) =>
+              {term = t, source = SOME rank, concept = SOME c,
+               from = fn () => "from the structure " ^ quote (line_of_term ctxt X),
+               wrapped = NONE})
+          end
+      | NONE => [])
+  | _ => []);
+
+(*the candidates of the key from the sources, then, with default, from Isabelle's default
+  structure, then own, what the type has of its own (6.1)*)
+fun candidates ctxt default (own: candidate list) (sources: source list) key
+    : candidate list * term list =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val of_sources = source_candidates ctxt sources key;
+    val of_sources =
+      source_candidates ctxt sources key @
+      (if default then default_candidates ctxt key (length sources) else []);
     (*the copies: those of each source that gave a candidate, in source order*)
     val copied =
       sources |> map_index I |> map_filter (fn (i, {structure_term = {copies, ...}, ...}: source) =>
@@ -1722,7 +1767,7 @@ fun candidates ctxt (own: candidate list) (sources: source list) key : candidate
       are never left out (R6.3)*)
     fun typed ({source, ...}: candidate) =
       (case source of
-        SOME i => null (#copies (#structure_term (nth sources i)))
+        SOME i => i >= length sources orelse null (#copies (#structure_term (nth sources i)))
       | NONE => true);
     val of_sources' =
       fold (fn c => fn acc =>
@@ -1776,14 +1821,14 @@ fun candidates ctxt (own: candidate list) (sources: source list) key : candidate
         | _ => source)};
   in (map (rank o over_copies) (of_sources' @ of_type), maps (map #2 o #2) copied) end;
 
-(*what reading the bare key gives here: the candidates of the sources, then what the type has of
-  its own*)
+(*what reading the bare key gives here: the candidates of the sources, then of Isabelle's default
+  structure, then what the type has of its own*)
 fun bare_candidates ctxt sources key =
-  #1 (candidates ctxt (type_own ctxt (reads_as_variable ctxt key) key) sources key);
+  #1 (candidates ctxt true (type_own ctxt (reads_as_variable ctxt key) key) sources key);
 
 (*k\<^bsub>r\<^esub> where r is the structure of the sources srcs (6.4 (c) item 2): their candidates,
   with their copies; never what the type has of its own*)
-fun candidates_of_sources ctxt srcs key = candidates ctxt [] srcs key;
+fun candidates_of_sources ctxt srcs key = candidates ctxt false [] srcs key;
 
 (*an instance's entries only add to those of concepts: where no concept of the sources has the
   key, reading goes on by type (item 3)*)
@@ -2537,13 +2582,14 @@ fun implicit_trigger e =
   | NONE => NONE);
 
 (*the candidates of the implicit form of a trigger with this body and m arguments, with their
-  copies: those of its key from the sources, then what the type has of its own (6.1); at the whole
+  copies: those of its key from the sources, then from Isabelle's default structure, then what the
+  type has of its own (6.1); at the whole
   e of Trueprop e as 6.11 step 2 makes them.  Reading and the header's class 4 (6.11 "在 concept
   的 header 里") take them from here.*)
 fun implicit_candidates ctxt sources whole key body m =
   let
     val (cands, copies) =
-      candidates ctxt (type_own ctxt (is_some (carried_variable body)) key) sources key;
+      candidates ctxt true (type_own ctxt (is_some (carried_variable body)) key) sources key;
   in (prop_candidates (Proof_Context.theory_of ctxt) whole (length copies) m cands, copies) end;
 
 (*what an occurrence reads as once a candidate is chosen, its type variables new parameters of
@@ -3533,9 +3579,11 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                   fun whole T = let val v = Free ("structure_1__", T) in {term = v, copies = [(v, r)]} end;
                   val owners = distinct (op =) (map (owner_of thy) (concepts_with_key thy key));
                   val cands =
-                    owners |> maps (fn O =>
+                    (owners |> maps (fn O =>
                       let val S_O = whole (Logic.varifyT_global (#scheme (Concept_Type.the_info thy O)))
-                      in closures (entries_by_type ctxt key (#term S_O)) S_O end);
+                      in closures (entries_by_type ctxt key (#term S_O)) S_O end)) @
+                    (*and every displaced indexed constant of the key, r its structure (2.11)*)
+                    closures (indexed_on ctxt key (#term (whole unknown))) (whole unknown);
                 in
                   (case with_copy (recorded (whole unknown)) unprovided (whole unknown) cands of
                     SOME t => t
@@ -4417,8 +4465,17 @@ fun compute_printing_table (concepts, table_of: string -> entry list) thy =
           most_general_first (sort_distinct string_ord (map #1 places))
           |> map (fn c => (c, the (AList.lookup (op =) places c)))}
       end;
+    (*the displaced indexed constants, on their structure (2.11)*)
+    val of_indexed =
+      Symtab.dest (registry thy) |> maps (fn (key, {indexed, ...}) =>
+        indexed |> map_filter (fn (c, _) =>
+          let
+            val T = Sign.the_const_type thy c;
+            val S = Free ("\<S>", domain_type T);
+          in row_of thy NONE key (Const (c, T) $ S) (SOME S) end));
   in
-    Symtab.make_list (map (fn r => (head r, canonical r)) (of_concepts @ of_originals @ of_instances))
+    Symtab.make_list (map (fn r => (head r, canonical r))
+      (of_concepts @ of_originals @ of_instances @ of_indexed))
     |> Symtab.map (K (map merged o partition_eq same))
   end;
 
