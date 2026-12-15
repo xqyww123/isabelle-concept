@@ -1188,6 +1188,23 @@ ML \<open>
     \<^assert> (map (map Thm.nprems_of o Concept_Type.instance_equations thy)
         [\<^const_name>\<open>grp.res\<close>, \<^const_name>\<open>grp.res2\<close>, \<^const_name>\<open>og.r\<close>] =
       [[1], [2], [1]]);
+  (*what the sources store: the equation without premise where the term and the views of the
+    path applied to the instance both have the hidden field True: int.og3, cg.int, int.eer's
+    three (the first of its own type), ee.of's made source, and eeo.p's at od, an instance with
+    conditions below a view with a qualifier; else the equation under its two premises
+    concept _: where the term below the views of major parents is a parameter (ee.of and eeo.p
+    at v, og.r at ord, grp.res), or where the path stays on the major chain of an instance with
+    conditions (eeo.p at ee, grp.res)*)
+  fun stored_premises name =
+    map (Thm.nprems_of o #fields) (#sources (the (Concept_Type.get_instance thy name)));
+  val stored =
+    map stored_premises
+      [\<^const_name>\<open>int.og3\<close>, \<^const_name>\<open>cg.int\<close>, \<^const_name>\<open>int.eer\<close>,
+       \<^const_name>\<open>ee.of\<close>, \<^const_name>\<open>og.r\<close>, \<^const_name>\<open>grp.res\<close>,
+       \<^const_name>\<open>eeo.p\<close>];
+  val _ =
+    if stored = [[0], [0], [0, 0, 0], [2, 0], [2], [2], [2, 2, 0]] then ()
+    else error ("The premises of the stored sources: " ^ \<^make_string> stored);
   (*none for an instance without sources, and for a name that is no instance constant: a view,
     a constant that is no structure, a declaration without define, which makes no constant*)
   fun no_equations thy' name = null (Concept_Type.instance_equations thy' name);
