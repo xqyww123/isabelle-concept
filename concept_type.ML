@@ -93,6 +93,7 @@ sig
   val selector_simplify: Proof.context -> simpset -> thm -> thm option
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   val may_rewrite: Proof.context -> term -> bool
+  val fold_constant_heads: (term -> 'a -> 'a) -> term -> 'a -> 'a
   val may_rewrite_at_head: Proof.context -> term -> bool
   val may_depend_on_context: Proof.context -> term -> bool
   val other_rule_within: Proof.context -> (string * typ) list -> bool
@@ -1769,11 +1770,12 @@ local
 
 (*A simpset with what the package asks of its left sides, made in one pass when first asked
   for.  heads: the constants at the head of a left side of its rewrite rules, simprocs and
-  congruence rules, each with its type there and where the left side comes from; others: of
-  each left side that is not that of a selector simproc, its constants with their types, by the
-  constant at its head; procedure: whether some left side is that of a procedure other than a
-  selector simproc; extended: whether the simpset has an extended cong rule, a relation simp or
-  a condition solver (Simplifier.dest_extended, which dest_ss does not show).
+  congruence rules, each with its type there, where the left side comes from, and the left side
+  with its number of arguments; others: of each left side that is not that of a selector
+  simproc, its constants with their types, by the constant at its head; procedure: whether some
+  left side is that of a procedure other than a selector simproc; extended: whether the simpset
+  has an extended cong rule, a relation simp or a condition solver (Simplifier.dest_extended,
+  which dest_ss does not show).
   None when some left side has no constant at its head.  own: the constants whose selector
   simprocs the package has added (map_selector_simpset_own): a simproc named as the constant
   at the head of its left side is the selector simproc of that constant only then*)
@@ -1803,7 +1805,9 @@ fun with_heads own ss =
           map (fn (_, th) => (lhs th, Congruence {assumes = assumes th})) congs;
         val consts =
           lhss |> map (fn (t, origin) =>
-            try dest_Const (Term.head_of t) |> Option.map (fn (c, T) => (c, (T, origin))));
+            (case Term.strip_comb t of
+              (Const (c, T), args) => SOME (c, (T, origin, (t, length args)))
+            | _ => NONE));
       in
         if forall is_some consts then
           SOME
@@ -1848,7 +1852,7 @@ structure Selector_Simpset = Generic_Data
 (
   type T =
     simpset * Symtab.set *
-    {heads: (typ * left_side_origin) list Symtab.table,
+    {heads: (typ * left_side_origin * (term * int)) list Symtab.table,
      others: (string * typ) list list Symtab.table, procedure: bool, extended: bool}
       option lazy;
   val empty = with_heads Symtab.empty selector_simpset_init;
@@ -1912,7 +1916,7 @@ fun may_rewrite ctxt t =
     SOME {heads, ...} =>
       let val thy = Proof_Context.theory_of ctxt in
         t |> Term.exists_Const (fn (c, T) =>
-          exists (fn (U, _) => Sign.typ_instance thy (T, U)) (Symtab.lookup_list heads c))
+          exists (fn (U, _, _) => Sign.typ_instance thy (T, U)) (Symtab.lookup_list heads c))
       end
   | NONE => true);
 
@@ -3228,33 +3232,53 @@ val _ =
 
 fun has_simproc ctxt c = not (null (kind_arities (Proof_Context.theory_of ctxt) c));
 
-(*False only where no entry of the selector Simpset rewrites t at its head, its arguments being
-  as they stand.  A view at the head: the theory has neither a source nor a node equation for t,
-  by the lookups of the selector simproc itself (where it has a source, the rewrite still waits
-  for the premises of the source equation: that counts as may), and no other entry has the view
-  at the head of a left side.  Any other head: no entry has it at the head of a left side.  True
-  where some left side has no constant at its head*)
+(*the entries of the selector Simpset (with_heads) whose left side may match t, a term with a
+  constant at its head, or that head applied to the first arguments of t: the simplifier rewrites
+  the function part of an application.  Read off the constant at the head with its type, and the
+  left side with Term.could_unify on t cut to as many arguments*)
+fun entries_at thy heads t =
+  (case Term.strip_comb t of
+    (h as Const (c, T), args) =>
+      Symtab.lookup_list heads c |> filter (fn (U, _, (lhs, k)) =>
+        Sign.typ_instance thy (T, U) andalso Term.could_unify (lhs, list_comb (h, take k args)))
+  | _ => []);
+
+(*f folded over the terms with a constant at their head that a rewrite of t, a beta-normal term,
+  may start at: under abstractions, each application with a constant at its head, then its
+  arguments*)
+fun fold_constant_heads f (Abs (_, _, t)) = fold_constant_heads f t
+  | fold_constant_heads f t =
+      let val (h, args) = Term.strip_comb t
+      in (if is_Const h then f t else I) #> fold (fold_constant_heads f) args end;
+
+(*False only where no entry of the selector Simpset rewrites t at its head (at t, or at its head
+  applied to its first arguments), its arguments being as they stand.  A view at the head: the
+  theory has neither a source nor a node equation for t, by the lookups of the selector simproc
+  itself (where it has a source, the rewrite still waits for the premises of the source
+  equation: that counts as may), and no other entry has a left side that may match there.  Any
+  other head: no entry has a left side that may match there.  True where some left side has no
+  constant at its head*)
 fun may_rewrite_at_head ctxt t =
   (case (selector_heads ctxt, Term.head_of t) of
     (NONE, _) => true
-  | (SOME {heads, ...}, Const (c, T)) =>
+  | (SOME {heads, ...}, Const (c, _)) =>
       let
         val thy = Proof_Context.theory_of ctxt;
         val is_view = (case get_kind thy c of SOME (View_Const _) => true | _ => false);
       in
-        Symtab.lookup_list heads c |> exists (fn (U, origin) =>
-          not (is_view andalso origin = Selector_Simproc) andalso
-          Sign.typ_instance thy (T, U)) orelse
+        entries_at thy heads t |> exists (fn (_, origin, _) =>
+          not (is_view andalso origin = Selector_Simproc)) orelse
         is_view andalso (is_some (source_at thy t) orelse is_some (node_at thy t))
       end
   | (SOME _, _) => false);
 
 (*False only where what the selector Simpset makes of t does not depend on the context.  That is:
-  no instance constant of t has a source, whose equation has premises; and no constant of t is,
-  at an instance of its type, at the head of a left side of a rewrite rule with premises, of a
-  procedure other than the selector simprocs, which may read the context, or of a congruence
-  rule under which the simplifier assumes, since what it assumes of t may become a rule with
-  premises.  True where some left side has no constant at its head*)
+  no instance constant of t has a source, whose equation has premises; and at no term of
+  fold_constant_heads on t beta-normalized, as simp has it, may a left side match, as
+  may_rewrite_at_head reads it, of a rewrite rule with premises, of a procedure other than the
+  selector simprocs, which may read the context, or of a congruence rule under which the
+  simplifier assumes, since what it assumes of t may become a rule with premises.  True where
+  some left side has no constant at its head*)
 fun may_depend_on_context ctxt t =
   (case selector_heads ctxt of
     NONE => true
@@ -3266,12 +3290,12 @@ fun may_depend_on_context ctxt t =
           | dependent (Procedure _) = true
           | dependent (Congruence {assumes}) = assumes;
       in
-        t |> Term.exists_Const (fn (c, T) =>
+        t |> Term.exists_Const (fn (c, _) =>
           (case get_instance_entry thy c of
             SOME {sources, ...} => not (null sources)
-          | NONE => false) orelse
-          Symtab.lookup_list heads c |> exists (fn (U, origin) =>
-            dependent origin andalso Sign.typ_instance thy (T, U)))
+          | NONE => false)) orelse
+        fold_constant_heads cons (Envir.beta_norm t) [] |> exists (fn u =>
+          exists (dependent o #2) (entries_at thy heads u))
       end);
 
 (*Whether some entry of the selector Simpset other than the selector simprocs (a rewrite rule,

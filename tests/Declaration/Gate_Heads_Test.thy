@@ -89,9 +89,10 @@ ML \<open>
   val _ = \<^assert> (at_head "gcore (M :: 'a monoid)");
   val _ = \<^assert> (depends "gcore (M :: 'a monoid)");
   val _ = \<^assert> (depends "insert x (gcore (M :: 'a monoid))");
-  (*a plain rule with the view at its head: the view may now be rewritten at any argument (the
-    heads alone are read); it brings no dependence on the context*)
-  val _ = \<^assert> (at_head "ordered_group.ord (G :: 'a ordered_group)");
+  (*a plain rule with the view at its head: its left side is read, not only its head, so the view
+    may be rewritten only where that left side may match; it brings no dependence on the context*)
+  val _ = \<^assert> (at_head "ordered_group.ord (gshift (G :: 'a ordered_group))");
+  val _ = \<^assert> (not (at_head "ordered_group.ord (G :: 'a ordered_group)"));
   val _ = \<^assert> (not (depends "ordered_group.ord (G :: 'a ordered_group)"));
   (*the rule is at the type of its left side: the view of another concept is not concerned*)
   val _ = \<^assert> (not (at_head "group_hom.GA (h :: ('a, 'b) group_hom)"));
@@ -111,6 +112,54 @@ ML \<open>
   val _ = \<^assert> (Concept_Type.may_rewrite ctxt (read "gother (M :: 'a monoid)"));
   val _ = \<^assert> (Concept_Type.may_rewrite ctxt (read "monoid.carrier (M :: 'a monoid)"));
   val _ = \<^assert> (not (Concept_Type.may_rewrite ctxt (read "Suc 0")));
+\<close>
+
+text \<open>Rules on terms with a view or another constant at the head, as a rewrites equation
+  gives them: the left side is read, with the term cut to its number of arguments.\<close>
+
+axiomatization gzg gzh gzp :: "'a group" and gm :: "'a monoid"
+    and gfam gfamp :: "'a group \<Rightarrow> nat \<Rightarrow> 'a group" and gf :: "nat \<Rightarrow> 'a group"
+    and gany :: "'a group"
+  where gzg_monoid: "group.monoid gzg = gm"
+    and gzp_monoid: "gok gm \<Longrightarrow> group.monoid gzp = gm"
+    and gfam_zg: "gfam gzg = gf"
+    and gfamp_zg: "gok gm \<Longrightarrow> gfamp gzg = gf"
+    and gall: "gok (group.monoid (group_hom.GA H)) \<Longrightarrow> group_hom.GA H = gany"
+
+setup \<open>
+  Context.theory_map
+    (Concept_Type.map_selector_simpset
+      (Simplifier.add_simps @{thms gzg_monoid gzp_monoid gfam_zg gfamp_zg gall}))\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val read = Syntax.read_term ctxt;
+  val at_head = Concept_Type.may_rewrite_at_head ctxt o read;
+  val depends = Concept_Type.may_depend_on_context ctxt o read;
+
+  (*a left side with a view on a constant: only that constant*)
+  val _ = \<^assert> (at_head "group.monoid (gzg :: int group)");
+  val _ = \<^assert> (not (at_head "group.monoid (G :: 'a group)"));
+  val _ = \<^assert> (not (at_head "group.monoid (gzh :: int group)"));
+  (*the same under a premise: a term that has the left side depends on the context*)
+  val _ = \<^assert> (depends "monoid.carrier (group.monoid (gzp :: int group))");
+  val _ = \<^assert> (not (depends "group.monoid (G :: 'a group)"));
+  val _ = \<^assert> (not (depends "monoid.carrier (group.monoid (gzh :: int group))"));
+  (*a left side with fewer arguments than the term: the term is cut to them*)
+  val _ = \<^assert> (at_head "gfam (gzg :: int group) 0");
+  val _ = \<^assert> (not (at_head "gfam (gzh :: int group) 0"));
+  val _ = \<^assert> (depends "gfamp (gzg :: int group) 0");
+  val _ = \<^assert> (not (depends "gfamp (gzh :: int group) 0"));
+  (*under a binder, and in an abstraction at the head of an application*)
+  val _ = \<^assert> (depends "\<forall>n. gok (group.monoid (gfamp (gzg :: int group) n))");
+  val _ = \<^assert> (not (depends "\<forall>n. gok (group.monoid (gfamp (gzh :: int group) n))"));
+  val _ =
+    \<^assert> (Concept_Type.may_depend_on_context ctxt
+      (Abs ("x", \<^typ>\<open>int group\<close>, \<^Const>\<open>gfamp \<^typ>\<open>int\<close>\<close> $ Bound 0 $ \<^term>\<open>0 :: nat\<close>)
+        $ \<^Const>\<open>gzg \<^typ>\<open>int\<close>\<close>));
+  (*a left side that is a view of a variable may match every term under that view*)
+  val _ = \<^assert> (at_head "group_hom.GA (h :: ('a, 'b) group_hom)");
+  val _ = \<^assert> (depends "group_hom.GA (h :: ('a, 'b) group_hom)");
 \<close>
 
 end
