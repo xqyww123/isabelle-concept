@@ -148,7 +148,7 @@ fun equation conditioned th thy =
   Context.theory_map
     (R.add_instance_equations
       {declaration = R.Instance ("test: " ^ Thm.string_of_thm_global thy th),
-       conditioned = conditioned, rewrites = [th]}) thy;
+       conditioned = conditioned, rewrites = [th], pos = Position.none}) thy;
 
 (*an instance, and its facts and rule without proofs; a qualified name n has mandatory
   qualifiers*)

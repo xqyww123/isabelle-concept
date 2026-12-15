@@ -26,7 +26,7 @@ axiomatization hgz3 :: "nat \<Rightarrow> 'a graded" and gz3 :: "nat \<Rightarro
 setup \<open>Context.theory_map
   (Concept_Reasoner.add_instance_equations
     {declaration = Concept_Reasoner.Instance "test: egz3", conditioned = true,
-     rewrites = @{thms egz3}})\<close>
+     rewrites = @{thms egz3}, pos = Position.none})\<close>
 
 lemma
   fixes G :: "'a graded"

@@ -66,7 +66,8 @@ fun expect name ok text =
 (*equations fed as the declaration declares them*)
 fun feed declaration ths =
   Context.theory_map
-    (R.add_instance_equations {declaration = declaration, conditioned = false, rewrites = ths});
+    (R.add_instance_equations
+      {declaration = declaration, conditioned = false, rewrites = ths, pos = Position.none});
 
 fun read ctxt = Syntax.read_term (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
 fun read_prop ctxt = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);

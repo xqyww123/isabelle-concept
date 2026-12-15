@@ -132,9 +132,10 @@ sig
   val add_system_entries: Position.T -> {rule: thm, safety: safety, through_body: bool} list ->
     theory -> theory
   datatype declaration = Concept_Definition of string | Instance of string
+  val variable_below_views: theory -> term -> term option
   val add_instance_equations:
-    {declaration: declaration, conditioned: bool, rewrites: thm list} -> Context.generic ->
-      Context.generic
+    {declaration: declaration, conditioned: bool, rewrites: thm list, pos: Position.T} ->
+      Context.generic -> Context.generic
   val rule_prop: thm -> term
   val has_work: theory -> term -> bool  (*for tests*)
   val premises_given: theory -> thm -> bool  (*for tests*)
@@ -913,6 +914,11 @@ datatype declaration = Concept_Definition of string | Instance of string;
 fun declaration_name (Concept_Definition c) = "concept " ^ c
   | declaration_name (Instance c) = "instance " ^ c;
 
+(*whether a declaration is that of an instance in a concept, through whose body what it puts
+  passes*)
+fun in_body thy (Instance c) = is_some (Concept_Package.ambient_of thy c)
+  | in_body _ (Concept_Definition _) = false;
+
 (*the equations of a declaration as a theory records them.  instance: an instance made them, so
   that a step of it that gives values closes; in_body: an instance in a concept, whose step makes
   what has passed through it, and which an entry that has passed through one does not take
@@ -1492,7 +1498,7 @@ fun record_declaration declaration equations thy =
     val (instance, in_body) =
       (case declaration of
         Concept_Definition _ => (false, false)
-      | Instance c => (true, is_some (Concept_Package.ambient_of thy c)));
+      | Instance _ => (true, in_body thy declaration));
     val rewrites' =
       map (fn {equation, conditions, taken_apart} =>
         {equation = Thm.trim_context equation, conditions = conditions,
@@ -3375,16 +3381,13 @@ fun gate ctxt over ({form, dependent}: recorded) =
     val thy = Proof_Context.theory_of ctxt;
     val u = form ();
     val hole = Free (singleton (Name.variant_list (Term.add_free_names u [])) "u", fastype_of u);
-    (*the terms with a constant at their head that over builds around the hole; one under a
-      binder of over cannot be asked, and refuses*)
-    fun around (Abs (_, _, t)) = around t
-      | around t =
-          (case Term.strip_comb t of
-            (h, args) => (if is_Const h then cons t else I) #> fold around args);
+    (*each term with a constant at its head that over builds around the hole
+      (Concept_Type.fold_constant_heads); one under a binder of over cannot be asked, and
+      refuses*)
     fun quiet t =
       let val t' = subst_free [(hole, u)] t
       in not (Term.is_open t') andalso not (Concept_Type.may_rewrite_at_head ctxt t') end;
-  in forall quiet (around (apply_over thy over hole) []) end;
+  in forall quiet (Concept_Type.fold_constant_heads cons (apply_over thy over hole) []) end;
 
 (*The fast step in front of the gate: whether an activation of a fact of the concept C may pass
   over every item that has a mark and mentions no instance constant, with no work on the item.
@@ -6572,31 +6575,6 @@ fun type_layer_equations thy (Instance c) =
         (Concept_Type.instance_equations thy c @ Concept_Type.instance_leaf_equations thy c)
   | type_layer_equations _ (Concept_Definition _) = [];
 
-(*The way of an instance declaration to put its rewrites into a selector Simpset and all of its
-  equations to completion; those that the type layer gives are not put in, as the selector
-  simproc applies them already.  declaration: what declares them, which gives all of its
-  equations in one call; conditioned: each rewrite has one condition in front, concept (c ?xs),
-  which the command rewrites left there.  On a theory the rewrites are put into its selector
-  Simpset, and the theory is completed against them and those the type layer gives, as the one
-  declaration: a completion is taken apart where a rewrite of an instance is among the
-  equations of its step, and stored alone where only the others are (32.4).  On a context, as at
-  a level of a block, the rewrites are put into its selector Simpset and nothing more: the
-  application to the theory has recorded the declaration and completed the entries, which every
-  context reads, and the contextual part is not completed.  A Concept_Definition, as tests feed
-  one, has its equations completed as those of a concept are: not taken apart, and with none of
-  the type layer*)
-fun add_instance_equations {declaration, conditioned, rewrites} =
-  let
-    val taken_apart = (case declaration of Instance _ => true | Concept_Definition _ => false);
-    fun rewrite e =
-      {equation = e, conditions = if conditioned then 1 else 0, taken_apart = taken_apart};
-  in
-    Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
-    #> Context.mapping (fn thy =>
-      thy |> complete_against declaration
-        (map rewrite rewrites @ type_layer_equations thy declaration)) I
-  end;
-
 (*The equations of the concept of this name, which the type layer gives: the node equations and
   those of the leaves that its headers map or give, as one declaration.  They are in its
   selector Simpset already*)
@@ -6737,6 +6715,93 @@ fun system_entries source pos rules =
 
 (*the rules of an import*)
 val add_system_entries = system_entries (Rule o rule_prop);
+
+(*Of a left side l = V u, V a nonempty chain of views of major parents: u, where it is a
+  variable or has one at its head.  An equation with such a left side would rewrite V of every
+  structure of that type, or of every application of the variable, and no rule can stand for it
+  in the table, whose key would be schematic*)
+fun variable_below_views thy l =
+  (case Concept_Type.strip_major_views thy l of
+    (_ :: _, u) => (case Term.head_of u of Var _ => SOME u | Free _ => SOME u | _ => NONE)
+  | ([], _) => NONE);
+
+(*The rule about concept that a rewrite A ==> V u = r proves, V a chain of views of major
+  parents: A ==> concept r ==> concept (V u), whose entry is A ==> concept r' ==> concept u
+  (B 3.6).  So a fact that the rewrite takes from the form V u still gives concept u, as
+  strengthening gives it on that form.  A rewrite l == r is read as l = r.  None where
+  strengthening gives nothing on u either: V empty, u under a variable at its head, a view of a
+  field at the head of u, the hidden field of u literally True; and none that the search cannot
+  use: a concept premise about u below views, or one with a variable that neither the
+  conclusion nor a condition has, which stays schematic (B 8.1)*)
+fun rewrite_concept_rule thy e =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val e' =
+      (case Logic.strip_imp_concl (Thm.prop_of e) of
+        \<^Const_>\<open>Pure.eq _ for _ _\<close> => e RS @{thm meta_eq_to_obj_eq}
+      | _ => e);
+    val l = left_side e';
+    val (views, u) = Concept_Type.strip_major_views thy l;
+    val nothing_on_u =
+      is_some (variable_below_views thy l) orelse
+      (case Term.head_of u of
+        Const (c, _) => is_some (Concept_Type.view_concept thy c)
+      | _ => false);
+  in
+    if null views orelse nothing_on_u orelse is_some (Concept_Type.concept_holds ctxt u)
+    then NONE
+    else
+      let
+        val P = Term.head_of (Concept_Package.holds (Concept_Type.base_name thy) l);
+        val i = Thm.maxidx_of e' + 1;
+        val rule =
+          e' RS infer_instantiate ctxt [(("P", i), Thm.cterm_of ctxt P)]
+            (Thm.incr_indexes i @{thm ssubst});
+        val (concept_prems, conditions) =
+          List.partition (is_concept_premise thy) (Thm.prems_of rule);
+        val others = Thm.concl_of rule :: conditions;
+        val (vars, tvars) = (fold Term.add_vars others [], fold Term.add_tvars others []);
+        fun useless prem =
+          (case dest_fact thy (Logic.strip_assums_concl prem) of
+            SOME (_, _, w) => Concept_Type.below_major_views thy w aconv u
+          | NONE => false) orelse
+          exists (not o member (op =) vars) (Term.add_vars prem []) orelse
+          exists (not o member (op =) tvars) (Term.add_tvars prem []);
+      in if exists useless concept_prems then NONE else SOME rule end
+  end;
+
+(*The way of an instance declaration to put its rewrites into a selector Simpset and all of its
+  equations to completion; those that the type layer gives are not put in, as the selector
+  simproc applies them already.  declaration: what declares them, which gives all of its
+  equations in one call; conditioned: each rewrite has one condition in front, concept (c ?xs),
+  which the command rewrites left there.  On a theory the rewrites are put into its selector
+  Simpset, and the theory is completed against them and those the type layer gives, as the one
+  declaration: a completion is taken apart where a rewrite of an instance is among the
+  equations of its step, and stored alone where only the others are (32.4).  On a context, as at
+  a level of a block, the rewrites are put into its selector Simpset and nothing more: the
+  application to the theory has recorded the declaration and completed the entries, which every
+  context reads, and the contextual part is not completed.  A Concept_Definition, as tests feed
+  one, has its equations completed as those of a concept are: not taken apart, and with none of
+  the type layer.  Last, on a theory, the rule about concept that each rewrite proves
+  (rewrite_concept_rule) is registered, unsafe, at pos, in the form that the rewrites give*)
+fun add_instance_equations {declaration, conditioned, rewrites, pos} =
+  let
+    val taken_apart = (case declaration of Instance _ => true | Concept_Definition _ => false);
+    fun rewrite e =
+      {equation = e, conditions = if conditioned then 1 else 0, taken_apart = taken_apart};
+    fun register [] thy = thy
+      | register rules thy =
+          add_system_entries pos
+            (map (fn rule =>
+              {rule = rule, safety = Unsafe, through_body = in_body thy declaration}) rules) thy;
+  in
+    Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
+    #> Context.mapping (fn thy =>
+      thy
+      |> complete_against declaration
+        (map rewrite rewrites @ type_layer_equations thy declaration)
+      |> register (map_filter (rewrite_concept_rule thy) rewrites)) I
+  end;
 
 (*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
   from concept t to the declared concept is taken apart.  pos: where the instance is declared*)

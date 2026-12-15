@@ -1021,4 +1021,106 @@ ML \<open>
   val _ = \<^assert> (for_ = [\<^term>\<open>n :: int\<close>]);
 \<close>
 
+section \<open>An equation of rewrites on a view of a major parent gives the rule that it proves\<close>
+
+text \<open>The equation rewrites the monoid part of vqf vqx, a group that no instance makes, to vqfoo.
+  A fact on that part is then stored on vqfoo, where strengthening reads nothing of vqf vqx;
+  the declaration has also stored concept vqfoo \<Longrightarrow> concept (vqf vqx), so the goal
+  concept (vqf vqx) is proved however the fact is written.\<close>
+
+axiomatization vqf :: "int \<Rightarrow> int group" and vqx :: int and vqfoo :: "int monoid"
+    and vqm0 :: "int monoid"
+  where vqf_monoid: "group.monoid (vqf vqx) = vqfoo"
+    and vqm0_eq: "vqm0 = group.monoid (vqf vqx)"
+
+concept_instance vqi: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "group.monoid (vqf vqx) = vqfoo"
+  by (auto simp: algebra_simps vqf_monoid)
+
+lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> concept (vqf vqx)" by concept_fact
+lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> monoid vqfoo" by concept_fact
+lemma "monoid vqfoo \<Longrightarrow> concept (vqf vqx)" by concept_fact
+lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> concept (vqf vqx)"
+  apply (simp only: vqf_monoid)
+  by concept_fact
+
+ML \<open>
+  (*the entries for the goal whose premises are exactly these, after the form*)
+  fun entries_with ctxt goal prems =
+    Concept_Reasoner.entries_for ctxt goal |> filter (fn {rule, ...}: Concept_Reasoner.entry =>
+      eq_list (op aconv) (Thm.prems_of rule, prems));
+  (*the rule: unsafe, with concept vqfoo as its only premise*)
+  val _ =
+    \<^assert>
+      (map #safety (entries_with \<^context> \<^prop>\<open>concept (vqf vqx)\<close> [\<^prop>\<open>concept vqfoo\<close>]) =
+        [Concept_Reasoner.Unsafe]);
+  val _ = \<^assert> (Concept_Reasoner.sources_agree \<^theory>);
+  val _ = \<^assert> (Concept_Reasoner.index_agrees \<^theory>);
+\<close>
+
+text \<open>Stored as a meta equation, after an attribute: the same.  Turned around by an attribute:
+  the equation is read as it is stored.\<close>
+
+axiomatization vqf2 vqf3 :: "int \<Rightarrow> int group"
+  where vqf2_monoid: "group.monoid (vqf2 vqx) = vqfoo"
+    and vqf3_monoid: "group.monoid (vqf3 vqx) = vqfoo"
+
+concept_instance vqi2: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e [THEN eq_reflection]: "group.monoid (vqf2 vqx) = vqfoo"
+    and e3 [symmetric]: "vqfoo = group.monoid (vqf3 vqx)"
+  by (auto simp: algebra_simps vqf2_monoid vqf3_monoid)
+
+lemma "monoid (group.monoid (vqf2 vqx)) \<Longrightarrow> concept (vqf2 vqx)" by concept_fact
+lemma "monoid vqfoo \<Longrightarrow> concept (vqf2 vqx)" by concept_fact
+lemma "monoid (group.monoid (vqf3 vqx)) \<Longrightarrow> concept (vqf3 vqx)" by concept_fact
+
+text \<open>Two equations: the first takes vqm0 to the monoid part of vqf vqx, which the equation of
+  vqi takes to vqfoo.  A fact written on vqm0 gives concept (vqf vqx).\<close>
+
+concept_instance vqi4: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "vqm0 = group.monoid (vqf vqx)"
+  by (auto simp: algebra_simps vqm0_eq)
+
+lemma "monoid vqm0 \<Longrightarrow> concept (vqf vqx)" by concept_fact
+
+text \<open>An instance with a condition on a parameter that the equation does not mention: its stored
+  equation has concept (vqc ?n) in front, with ?n in no other place, which the search would
+  leave schematic.  No rule is made; the selector Simpset does not rewrite with the equation
+  either (its condition has a variable), so strengthening reads concept (vqf4 vqx) as before.
+  Where a condition that the user wrote has ?n too, the rule is made.\<close>
+
+axiomatization vqf4 vqf5 :: "int \<Rightarrow> int group"
+  where vqf4_monoid: "group.monoid (vqf4 vqx) = vqfoo"
+    and vqf5_monoid: "group.monoid (vqf5 vqx) = vqfoo"
+
+concept_instance vqc: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "group.monoid (vqf4 vqx) = vqfoo"
+    and e5: "0 \<le> n \<Longrightarrow> group.monoid (vqf5 vqx) = vqfoo"
+  if nonneg: "0 \<le> n"
+  for n :: int
+  by (auto simp: algebra_simps vqf4_monoid vqf5_monoid)
+
+lemma "monoid (group.monoid (vqf4 vqx)) \<Longrightarrow> concept (vqf4 vqx)" by concept_fact
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (null (entries_with \<^context> \<^prop>\<open>concept (vqf4 vqx)\<close> [\<^prop>\<open>concept vqfoo\<close>]));
+  val _ =
+    \<^assert>
+      (Concept_Reasoner.entries_for \<^context> \<^prop>\<open>concept (vqf5 vqx)\<close>
+        |> exists (fn {rule, safety, ...}: Concept_Reasoner.entry =>
+          safety = Concept_Reasoner.Unsafe andalso
+          (case map (Concept_Package.dest_fact \<^theory>) (Thm.prems_of rule) of
+            [SOME (_, _, c), NONE, SOME (_, _, foo)] =>
+              Term.head_of c aconv \<^Const>\<open>vqc\<close> andalso foo aconv \<^Const>\<open>vqfoo\<close>
+          | _ => false)));
+  val _ = \<^assert> (Concept_Reasoner.sources_agree \<^theory>);
+  val _ = \<^assert> (Concept_Reasoner.index_agrees \<^theory>);
+\<close>
+
 end

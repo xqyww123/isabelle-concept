@@ -52,7 +52,7 @@ axiomatization hw3 :: "'b \<Rightarrow> 'a twin" and gw3 :: "'b \<Rightarrow> 'a
 setup \<open>Context.theory_map
   (Concept_Reasoner.add_instance_equations
     {declaration = Concept_Reasoner.Instance "test: ew3", conditioned = true,
-     rewrites = @{thms ew3}})\<close>
+     rewrites = @{thms ew3}, pos = Position.none})\<close>
 
 lemma
   fixes c :: 'b

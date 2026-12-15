@@ -67,7 +67,8 @@ fun note thy s = File.append (out thy) (s ^ "\n");
 (*equations fed as the declaration declares them*)
 fun feed declaration ths =
   Context.theory_map
-    (R.add_instance_equations {declaration = declaration, conditioned = false, rewrites = ths});
+    (R.add_instance_equations
+      {declaration = declaration, conditioned = false, rewrites = ths, pos = Position.none});
 
 (*a proposition as the table knows it: read with schematic variables, its type variables
   schematic, with canonical variables*)

@@ -28,7 +28,7 @@ axiomatization hgg :: "'b \<Rightarrow> 'a gg" and hgz :: "nat \<Rightarrow> 'a 
 setup \<open>Context.theory_map
   (Concept_Reasoner.add_instance_equations
     {declaration = Concept_Reasoner.Instance "test: egz", conditioned = true,
-     rewrites = @{thms egz}})\<close>
+     rewrites = @{thms egz}, pos = Position.none})\<close>
 
 section \<open>Test 4: a fact handed over, on each shape\<close>
 

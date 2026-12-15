@@ -94,7 +94,8 @@ fun simp_left ctxt p =
 (*equations fed as the declaration declares them, as an instance with rewrites feeds them*)
 fun feed declaration ths =
   Context.theory_map
-    (R.add_instance_equations {declaration = declaration, conditioned = false, rewrites = ths});
+    (R.add_instance_equations
+      {declaration = declaration, conditioned = false, rewrites = ths, pos = Position.none});
 
 (*a check of a goal by concept_fact*)
 fun expect ctxt label s expect_proved =

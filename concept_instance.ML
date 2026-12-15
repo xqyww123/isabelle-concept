@@ -1301,7 +1301,8 @@ fun note_rewrites b {declaration, bindings: Attrib.binding list, conditioned}
     lthy'
     |> declare_everywhere
         (Concept_Reasoner.add_instance_equations
-          {declaration = declaration, conditioned = conditioned, rewrites = rules})
+          {declaration = declaration, conditioned = conditioned, rewrites = rules,
+           pos = Binding.pos_of b})
   end;
 
 (*An instance whose constant is defined, with what its obligation is stated from (steps 2 and
