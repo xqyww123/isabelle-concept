@@ -464,6 +464,46 @@ begin
 declare m2I [concept_intro]
 end
 
+ML \<open>section "s59" (*an entailment that the user registers (30 of
+  CONCEPT_DESIGN_B_REASONING.md) in a locale: 1, in the words of the introduction rules about an
+  arbitrary structure*)\<close>
+concept 'a mon3 = "'a mon" + assumes m3_one: "one \<in> carrier"
+axiomatization where m23: "mon2 M \<Longrightarrow> mon3 M"
+locale L13 = fixes c :: nat
+begin
+declare m23 [concept_intro]
+end
+
+ML \<open>section "s60" (*the same entailment as a concept_extraction rule in a locale: 1*)\<close>
+context L13
+begin
+declare m23 [concept_extraction]
+end
+
+ML \<open>section "s61" (*the same entailment in a class: 1*)\<close>
+class cl13 = fixes c13 :: 'a
+begin
+declare m23 [concept_intro]
+end
+
+ML \<open>section "s62" (*the same entailment through include in a proof: 1, no error*)\<close>
+bundle bm23 = m23 [concept_intro]
+notepad
+begin
+  include bm23
+end
+
+ML \<open>section "s63" (*the same entailment in a proof, and one that the definitions give: the
+  errors, 0*)\<close>
+ML \<open>
+  val _ = fails \<^theory> "s63, concept_intro" "lemma True proof - note m23 [concept_intro] show True .. qed"
+    "Cannot declare a concept_intro rule about an arbitrary structure inside a proof context";
+  val _ = fails \<^theory> "s63, concept_intro !" "lemma True proof - note m23 [concept_intro !] show True .. qed"
+    "Cannot declare a concept_intro rule about an arbitrary structure inside a proof context";
+  val _ = fails \<^theory> "s63, concept_extraction" "lemma True proof - note m23 [concept_extraction] show True .. qed"
+    "Cannot declare a concept_extraction rule inside a proof context";
+\<close>
+
 ML \<open>section "end"\<close>
 
 ML \<open>
@@ -485,7 +525,8 @@ ML \<open>
      ("s31", 0), ("s32", 1), ("s33", 0), ("s34", 0), ("s35", 0), ("s36", 0), ("s37", 0),
      ("s38", 2), ("s39", 0), ("s40", 1), ("s41", 1), ("s42", 1), ("s43", 1), ("s44", 0),
      ("s45", 0), ("s46", 1), ("s47", 0), ("s48", 1), ("s49", 0), ("s50", 0), ("s51", 0),
-     ("s52", 0), ("s53", 0), ("s54", 1), ("s55", 1), ("s56", 1), ("s57", 0), ("s58", 0)];
+     ("s52", 0), ("s53", 0), ("s54", 1), ("s55", 1), ("s56", 1), ("s57", 0), ("s58", 0),
+     ("s59", 1), ("s60", 1), ("s61", 1), ("s62", 1), ("s63", 0)];
   val _ = expected |> List.app (fn (s, n) =>
     (case AList.lookup (op =) counts s of
       SOME m =>
@@ -499,9 +540,9 @@ ML \<open>
     [("A concept_intro rule (line ",
       ") cannot be added to a local context; it takes effect only in the theory and in proofs", 23),
      ("A concept_extraction rule (line ",
-      ") cannot be added to a local context; it takes effect only in the theory", 10),
+      ") cannot be added to a local context; it takes effect only in the theory", 11),
      ("A concept_intro rule about an arbitrary structure (line ",
-      ") cannot be added to a local context; it takes effect only in the theory", 2),
+      ") cannot be added to a local context; it takes effect only in the theory", 5),
      ("A concept_intro rule (line ",
       ") cannot be deleted in a local context; the deletion takes effect only in the theory", 2),
      ("A concept_extraction rule (line ",

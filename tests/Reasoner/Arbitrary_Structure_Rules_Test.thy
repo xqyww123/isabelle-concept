@@ -122,12 +122,25 @@ fun safety_of thy th =
   | SOME R.Safe_By_System => "safe by the system"
   | NONE => "not in the record");
 
-(*what a declaration does with th: "record"; "table", an entry of the intro table at another
-  key than that of the record; "neither"; or its error*)
+(*whether th, C ?S ==> D ?S, is registered as an entailment: the search reads one from C to D,
+  which the definitions do not give (30 of CONCEPT_DESIGN_B_REASONING.md)*)
+fun registered thy th =
+  (case (Thm.prems_of th, Concept_Package.dest_fact thy (Thm.concl_of th)) of
+    ([prem], SOME (D, _, _)) =>
+      (case Concept_Package.dest_fact thy prem of
+        SOME (C, _, _) =>
+          is_some (Concept_Package.entailment_in_search thy C D) andalso
+            is_none (Concept_Package.entailment thy C D)
+      | NONE => false)
+  | _ => false);
+
+(*what a declaration does with th: "record"; "entailment", registered as one; "table", an entry
+  of the intro table at another key than that of the record; "neither"; or its error*)
 fun outcome text th =
   (case said (declared text th) base of
     (Exn.Res thy, _, _) =>
       if in_record thy th then "record"
+      else if registered thy th then "entailment"
       else if member (op aconv) (R.theory_propositions thy) (R.rule_prop th) then "table"
       else "neither"
   | (Exn.Exn (ERROR msg), _, _) => msg
@@ -187,12 +200,13 @@ ML \<open>
 
 section \<open>Which rules go into the record (3.1, 3.3; 7.3 to 7.5)\<close>
 
-text \<open>Catches: a shape that the plan takes refused, or one that it refuses taken (C ?S ==>
-  D ?S at every type, a premise of the predicate concept on a view, a premise on another variable
-  or on an index with the structure in it); a part that is a component under an index not counted;
-  concept_extraction not doing what concept_intro does, also where it took the rule as an
-  extraction rule before (6.8); the rule put at another key of the intro table (that of its
-  structure).\<close>
+text \<open>Catches: a shape that the plan takes refused, or one that it refuses taken (a premise
+  of the predicate concept on a view, a premise on another variable or on an index with the
+  structure in it); C ?S ==> D ?S at every type not registered as an entailment, or at one type
+  registered as one (30 of CONCEPT_DESIGN_B_REASONING.md); a part that is a component under an
+  index not counted; concept_extraction not doing what concept_intro does, also where it took the
+  rule as an extraction rule before (6.8); the rule put at another key of the intro table (that
+  of its structure).\<close>
 
 ML \<open>
   val _ = AR.note "== which rules go into the record";
@@ -216,8 +230,8 @@ ML \<open>
       "record", "record"),
      ("gI: a premise on a component under an index, under !! and ==>", AR.thm "gI", "record",
       "record"),
-     ("fd: C ?S ==> D ?S at every type, an entailment", AR.thm "fd", refused "field" "?R",
-      "A concept_extraction rule cannot have a concept fact as its premise"),
+     ("fd: C ?S ==> D ?S at every type, an entailment", AR.thm "fd", "entailment",
+      "entailment"),
      ("ring_cv: on a view, of the predicate concept only", AR.thm "ring_cv",
       refused "ring" "?R",
       "A concept_extraction rule cannot have a concept fact as its first premise"),
@@ -295,7 +309,7 @@ ML \<open>
 section \<open>check_extraction (7.3)\<close>
 
 text \<open>Catches: the answer to a tool still the refusal of a concept fact as the first
-  premise.\<close>
+  premise, also for an entailment (30 of CONCEPT_DESIGN_B_REASONING.md).\<close>
 
 ML \<open>
   val _ = AR.note "== check_extraction";
@@ -313,8 +327,7 @@ ML \<open>
       (AR.check ("flex mode, " ^ name) (verdict flex th) "accepted";
        AR.check ("strict mode, " ^ name) (verdict strict th) "accepted"));
   val _ =
-    AR.check "fd" (verdict flex (AR.thm "fd"))
-      "refused: A concept_extraction rule cannot have a concept fact as its premise";
+    AR.check "fd, an entailment" (verdict flex (AR.thm "fd")) "accepted";
 \<close>
 
 

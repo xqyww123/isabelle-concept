@@ -174,7 +174,10 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     CONCEPT_DESIGN_B_REASONING.md 6.1); the forward
     half: the kinds of row of the introduction rules about an arbitrary structure that only
     activation reads, their deletion, and the step to the predicate concept on a fact of a
-    schematic type (Forward_Half_Test; CONCEPT_DESIGN_B_REASONING.md 31).  The proofs
+    schematic type (Forward_Half_Test; CONCEPT_DESIGN_B_REASONING.md 31); the entailments that
+    the user registers: how the search reads them, and what the attributes concept_intro and
+    concept_extraction make of them, delete and say (Entailment_Storage_Test,
+    Entailment_Registration_Test; CONCEPT_DESIGN_B_REASONING.md 30).  The proofs
     are checked in place, so that the warnings in them are counted under their section.
   "
   options [parallel_proofs = 0]
@@ -188,6 +191,8 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Item_Rule_Names_Test
     Arbitrary_Structure_Rules_Test
     Forward_Half_Test
+    Entailment_Storage_Test
+    Entailment_Registration_Test
     G_World
     G1_Held
     G2_Counter
