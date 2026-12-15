@@ -1460,7 +1460,8 @@ fun finish lthy
         (destructions @ [("of_concept", export of_concept_x)] |> map (fn (a, th) =>
           ((Binding.qualify_name true b a, []), [([th], [])])));
     val (destructions', of_concept) = split_last (map (the_single o #2) stored);
-    val lthy' =
+    (*the rule as it is noted, with the name that the intro table records*)
+    val (noted_rule, lthy2) =
       lthy1
       |> Local_Theory.raw_theory (fn thy =>
           thy
@@ -1473,7 +1474,9 @@ fun finish lthy
             [((b, []), [([fact], [])]),
              (*the rule has no name*)
              ((Binding.empty, []), [([export rule], [intro])])])
-      |> #2
+      |>> (the_single o #2 o List.last);
+    val lthy' =
+      lthy2
       |> note_rewrites b
           {declaration = Concept_Reasoner.Instance c, bindings = bindings,
            conditioned = not (null table)}
@@ -1481,7 +1484,7 @@ fun finish lthy
            assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises),
            leave = leave}
       (*the rule goes into the intro table, and the fact is activated*)
-      |> declared (export rule) written {name = c, binding = b, theorem = of_concept};
+      |> declared noted_rule written {name = c, binding = b, theorem = of_concept};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results
@@ -1516,17 +1519,20 @@ fun finish_member lthy
       that is assumed*)
     val leave = export o from_concept;
     val name = member_name family D;
-    val lthy' =
+    (*the fact as it is noted, with the name that the intro table records*)
+    val (noted_fact, lthy1) =
       lthy
       |> note_facts [((b, []), [([fact], [Classical.safe_intro NONE])])]
-      |> #2
+      |>> (the_single o #2 o the_single);
+    val lthy' =
+      lthy1
       |> note_rewrites b
           {declaration = Concept_Reasoner.Instance name, bindings = bindings,
            conditioned = is_some assumed}
           {context = ctxt, premise = ds, proved = proved_equations, assumption = NONE,
            leave = leave}
       (*the fact is the rule of the member, and it is what is activated*)
-      |> declared fact written {name = name, binding = b, theorem = fact};
+      |> declared noted_fact written {name = name, binding = b, theorem = fact};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results then
