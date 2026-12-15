@@ -1229,10 +1229,11 @@ ML \<open>
 section \<open>The search of the first stage at the goal limit\<close>
 
 text \<open>The goal at the top, from a source of the same type, is tried by concept_fact without
-  conditions; a rule that loops makes that search reach concept_fact_goal_limit.  The search
-  gives up with the warning of the search, naming the rule, and the goal is taken apart as it
-  is without the search: the five axioms of a monoid.  The rule is on a type of its own, so
-  that no other search meets it.\<close>
+  conditions.  A rule that loops makes that search reach concept_fact_goal_limit: it gives up
+  with the warning of the search, naming the rule, and the goal is taken apart as it is without
+  the search, into the five axioms of a monoid.  Where no rule gives the goal, the search fails
+  without a word.  The rule is on a type of its own, so that no other search meets it; the limit
+  is set only in the text that is run.\<close>
 
 typedecl lq
 axiomatization lw :: "lq monoid \<Rightarrow> lq monoid" and lqm :: "lq monoid"
@@ -1241,26 +1242,31 @@ declare lw_loop [concept_intro]
 
 ML \<open>
   val thy = \<^theory>;
-  val (msg, warnings) =
+  (*the declaration under a limit of 20 goals, its five axioms checked: the messages of the
+    search, and the error if any*)
+  fun searched source =
     capturing "Tactic concept_fact" (complaint thy)
-      "declare [[concept_fact_goal_limit = 20]]\nconcept_instance zlq: monoid = \"lw lqm\"";
+      ("declare [[concept_fact_goal_limit = 20]]\n" ^
+        "concept_instance zlq: monoid = " ^ quote source ^ "\n" ^
+        "  apply (tactic \<open>left (5, 0) \<^context>\<close>)");
+
+  val (msg, warnings) = searched "lw lqm";
   val _ = check msg "no error";
   val _ =
     (case warnings of
       [w] =>
         (case split_lines w of
           first :: "The following rule may loop:" :: rule :: _ =>
-            \<^assert> (first =
-              "Tactic concept_fact gave up after searching 20 goals (please increase it by \"declare [[concept_fact_goal_limit = 40]]\")"
-              andalso String.isSubstring "lw (lw" rule)
+            (check first
+              "Tactic concept_fact gave up after searching 20 goals (please increase it by \"declare [[concept_fact_goal_limit = 40]]\")";
+             \<^assert> (String.isSubstring "lw (lw" rule))
         | _ => error ("Unexpected warning: " ^ w))
     | _ => error ("Expected one warning, got " ^ string_of_int (length warnings)));
+
+  (*no rule gives monoid lqm: the search fails, silently*)
+  val (msg, warnings) = searched "lqm";
+  val _ = check msg "no error";
+  val _ = \<^assert> (null warnings);
 \<close>
-
-declare [[concept_fact_goal_limit = 20]]
-
-concept_instance zlq: monoid = "lw lqm"
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
-  oops
 
 end
