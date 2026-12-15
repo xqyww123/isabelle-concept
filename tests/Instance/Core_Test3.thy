@@ -1282,9 +1282,12 @@ text \<open>An equation of rewrites whose left side is, under views of major par
   its head would rewrite that part of every structure of its type: refused in both modes, with
   the approved text (CONCEPT_DESIGN_C_INSTANCE.md 8.2), on the left side as it is stored, the
   arguments of its head rewritten.  Also where an attribute makes the equation so: then after
-  the proof, citing the equation as it is stored, at the equation.\<close>
+  the proof, citing the equation as it is stored, at the equation.  What the attributes make no
+  equation is refused there too.\<close>
 
 definition vbase :: "'a group \<Rightarrow> 'a monoid" where "vbase G = group.monoid G"
+
+lemma in_singleton: "x = y \<Longrightarrow> x \<in> {y}" by simp
 
 concept_instance vm: "'a marked"
   where group = "G"  mark = "monoid.one (group.monoid G)"
@@ -1332,6 +1335,27 @@ ML \<open>
   val _ =
     check (turned "[symmetric, THEN eq_reflection]")
       (every_variable "group.monoid G \<equiv> vbase G" "G" "int group");
+  (*no equation after the attribute, or the attributes: the equation as written, and what is
+    left of it*)
+  val msg = turned "[THEN in_singleton]";
+  val _ =
+    check msg
+      ("The attribute of the rewriting \"vbase (G :: int group) = group.monoid G\"⌂ turns it into " ^
+        "\"vbase G \<in> {group.monoid G}\", which is not an equation\nPlease remove it");
+  val _ = \<^assert> (places_of msg = ["2"]);
+  val _ =
+    check (turned "[symmetric, THEN in_singleton]")
+      ("The attributes of the rewriting \"vbase (G :: int group) = group.monoid G\"⌂ turn it into " ^
+        "\"group.monoid G \<in> {vbase G}\", which is not an equation\n\
+        \Please remove the attribute that does so");
+  (*the second of two equations, also where an attribute before declares it: that equation*)
+  val msg =
+    complaint thy ("concept_instance e: \"int group\"" ^ group_fields ^
+      "\n  rewrites \"vbase e = group.monoid e\"\n\
+      \    and [simp, THEN in_singleton]: \"vbase (G :: int group) = group.monoid G\"\n\
+      \  by (auto simp: algebra_simps vbase_def)");
+  val _ = \<^assert> (String.isPrefix "The attributes of the rewriting \"vbase (G :: int group)" msg);
+  val _ = \<^assert> (places_of msg = ["3"]);
 \<close>
 
 end

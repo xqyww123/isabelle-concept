@@ -1293,16 +1293,17 @@ fun check_variable_left_side ctxt shown lhs =
   theory, a fact among them by the rule for existing facts with the assumption of the block,
   else as the equation.  They act on the global form, the same at the theory and at every level
   of a block.
-  An equation whose left side, as it is stored after the attributes, is a part of a variable is
-  refused there, as one so written is when it is read (check_variable_left_side).
-  declaration: the instance, which declares them; bindings: of each equation, with where it is
-  written; conditioned: they have the premise concept t of their instance in front.
+  What the attributes leave is refused after the proof where it is no equation, and where its
+  left side, as it is stored, is a part of a variable, as one so written is when it is read
+  (check_variable_left_side).
+  declaration: the instance, which declares them; bindings: of each equation, with the equation
+  as it is written; conditioned: they have the premise concept t of their instance in front.
   context: that of the obligation; premise: D t, by which each of
   proved, D t ==> the equation, is the equation; assumption: that of the block, for a nested
   instance; leave: how a result just proved leaves for the theory, never as a fact that exists
   already: each equation, and a fact among the arguments that the rule for existing facts does
   not take*)
-fun note_rewrites b {declaration, bindings: (Attrib.binding * Position.T) list, conditioned}
+fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, conditioned}
     {context, premise, proved, assumption, leave} lthy =
   let
     val (rules, lthy') =
@@ -1319,20 +1320,32 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * Position.T) list, 
               (map2 (fn ((a, atts), _) => fn th =>
                 ((if Binding.is_empty a then a else Binding.qualify_name true b (Binding.name_of a),
                   atts @ [simp]), [([Thm.implies_elim th premise], [])])) bindings proved);
-          (*an equation as it is stored, after its attributes, written at pos; its variables
-            renumbered, as an attribute may have raised them*)
-          fun check_stored pos th =
+          (*a theorem in quotes, its variables renumbered, as an attribute may have raised them*)
+          val shown =
+            quote o Syntax.string_of_term (Config.put show_question_marks false ctxt) o
+              Thm.prop_of o Drule.zero_var_indexes;
+          (*th: what the attributes atts of the equation written s leave of it*)
+          fun check_result ((_, atts), s) th =
             let val stored = Drule.zero_var_indexes (stored_equation ctxt th) in
               (case try Concept_Reasoner.left_side stored of
                 SOME lhs =>
                   check_variable_left_side ctxt
-                    (quote (Syntax.string_of_term (Config.put show_question_marks false ctxt)
-                      (Thm.prop_of stored)) ^ Position.here pos) lhs
-              | NONE => ())
+                    (shown stored ^ Position.here (Input.pos_of (Syntax.read_input s))) lhs
+              | NONE =>
+                  let
+                    val (attributes, turn, culprit) =
+                      (case atts of
+                        [_] => ("attribute", "turns", "it")
+                      | _ => ("attributes", "turn", "the attribute that does so"));
+                  in
+                    error ("The " ^ attributes ^ " of the rewriting " ^ quoted s ^ " " ^ turn ^
+                      " it into " ^ shown th ^ ", which is not an equation\nPlease remove " ^
+                      culprit)
+                  end)
             end;
           val _ =
-            (map #2 bindings ~~ groups) |> List.app (fn (pos, group) =>
-              List.app (check_stored pos) (maps #1 (#2 (List.last group))));
+            (bindings ~~ groups) |> List.app (fn (binding, group) =>
+              List.app (check_result binding) (maps #1 (#2 (List.last group))));
           (*The equations leave first, with no hyps and no fixed variables, so that the morphism
             moves the arguments alone.  A fact among them that the rule for existing facts does
             not take, one under a condition of the instance, leaves as the equations do*)
@@ -1372,12 +1385,12 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * Position.T) list, 
   parameters; conditional: the declaration has a condition, from an if clause or from a named
   clause; eq: concept x = the hidden field; concept_x: concept x from the premises of the
   table, which the context of the obligation assumes; bindings: the name and the attributes of
-  each equation of rewrites that is kept, with where it is written; implications: what the type
-  layer gets once the proof is finished; written: the declaration as it is written*)
+  each equation of rewrites that is kept, with the equation as it is written; implications: what
+  the type layer gets once the proof is finished; written: the declaration as it is written*)
 type obligation =
  {binding: binding, concept: string, instance: Concept_Type.instance, x: term,
   premises: premises, conditional: bool, eq: thm, concept_x: thm,
-  bindings: (Attrib.binding * Position.T) list, implications: implication list,
+  bindings: (Attrib.binding * string) list, implications: implication list,
   written: written};
 
 (*the host of an instance in a concept: the concept of the conclusion of its destruction lemma
@@ -1498,7 +1511,7 @@ fun finish lthy
   an instance whose constant is defined*)
 type member_obligation =
  {binding: binding, family: string, concept: string, continued: string, assumed: thm option,
-  bindings: (Attrib.binding * Position.T) list, written: written};
+  bindings: (Attrib.binding * string) list, written: written};
 
 (*leading: D s; proved_equations: for each equation of rewrites that is kept, D s ==> the
   equation; in the context of the obligation.  The fact, under the premise concept s where
@@ -1623,7 +1636,7 @@ fun constrain_instance t ctxt =
   in Proof_Context.add_const_constraint (c, SOME T) ctxt end;
 
 (*The equations of rewrites that are kept (step 3), read in the context of the obligation, with
-  the names of their attributes checked there, each with where it is written.  One that is not an
+  the names of their attributes checked there, each as it is written too.  One that is not an
   equation under premises is refused, and so is one whose left side is a part of a variable
   (check_variable_left_side).  Each is judged on its whole left side as it is stored, in the
   context judging (CONCEPT_DESIGN_C_INSTANCE.md 8.2): redundant where the selector Simpset brings
@@ -1656,7 +1669,7 @@ fun read_rewrites ctxt own judging rewrites =
           (warning ("The rewriting " ^ quoted s ^ " is redundant and thus ignored"); NONE)
         else
           (check_conflict ctxt own judging form s (left, right);
-           SOME ((binding, Input.pos_of (Syntax.read_input s)), prop))
+           SOME ((binding, s), prop))
       end)
   end;
 
