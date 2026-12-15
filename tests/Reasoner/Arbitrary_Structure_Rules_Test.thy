@@ -135,13 +135,16 @@ fun registered thy th =
   | _ => false);
 
 (*what a declaration does with th: "record"; "entailment", registered as one; "table", an entry
-  of the intro table at another key than that of the record; "neither"; or its error*)
+  of the intro table at another key than that of the record; "forward-use rule", recorded as
+  one (28 of CONCEPT_DESIGN_B_REASONING.md); "neither"; or its error*)
 fun outcome text th =
   (case said (declared text th) base of
     (Exn.Res thy, _, _) =>
       if in_record thy th then "record"
       else if registered thy th then "entailment"
       else if member (op aconv) (R.theory_propositions thy) (R.rule_prop th) then "table"
+      else if member (op aconv) (R.forward_use_rules thy) (R.rule_prop th)
+      then "forward-use rule"
       else "neither"
   | (Exn.Exn (ERROR msg), _, _) => msg
   | (Exn.Exn exn, _, _) => Exn.reraise exn);
@@ -206,7 +209,9 @@ text \<open>Catches: a shape that the plan takes refused, or one that it refuses
   registered as one (30 of CONCEPT_DESIGN_B_REASONING.md); a part that is a component under an
   index not counted; concept_extraction not doing what concept_intro does, also where it took the
   rule as an extraction rule before (6.8); the rule put at another key of the intro table (that
-  of its structure).\<close>
+  of its structure).  A refused rule that concept_extraction accepts without a word is pointed
+  there; with a concept fact as its first premise it is a forward-use rule (28 of
+  CONCEPT_DESIGN_B_REASONING.md).\<close>
 
 ML \<open>
   val _ = AR.note "== which rules go into the record";
@@ -216,6 +221,12 @@ ML \<open>
     let val C' = Proof_Context.extern_const \<^context> (Sign.intern_const \<^theory> C) in
       arbitrary ^ quote C' ^ " structure. The " ^ v ^ " in your " ^ quote (C' ^ " " ^ v) ^
         " must not be a variable"
+    end;
+  (*in the theory, where concept_extraction accepts the rule without a word (28 of
+    CONCEPT_DESIGN_B_REASONING.md)*)
+  fun to_extraction C =
+    let val C' = Proof_Context.extern_const \<^context> (Sign.intern_const \<^theory> C) in
+      arbitrary ^ quote C' ^ " structure. Please declare your rule [concept_extraction] instead"
     end;
   val cases =
     [("fdc", AR.thm "fdc", "record", "record"),
@@ -233,11 +244,11 @@ ML \<open>
      ("fd: C ?S ==> D ?S at every type, an entailment", AR.thm "fd", "entailment",
       "entailment"),
      ("ring_cv: on a view, of the predicate concept only", AR.thm "ring_cv",
-      refused "ring" "?R",
-      "A concept_extraction rule cannot have a concept fact as its first premise"),
+      to_extraction "ring", "forward-use rule"),
      ("iso: on another variable", AR.thm "iso", refused "group" "?H",
-      "A concept_extraction rule cannot have a concept fact as its first premise"),
-     ("no_concept: no concept premise", AR.thm "no_concept", refused "comm_monoid" "?M",
+      "A concept_extraction rule cannot have a conclusion about a structure unconstrained in \
+      \the first premise: ?H. Please move a premise that contains ?H to the front"),
+     ("no_concept: no concept premise", AR.thm "no_concept", to_extraction "comm_monoid",
       "neither")];
   val _ = cases |> List.app (fn (name, th, intro, extraction) =>
     (AR.check ("concept_intro, " ^ name) (AR.outcome "concept_intro" th) intro;

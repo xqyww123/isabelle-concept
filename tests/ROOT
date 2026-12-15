@@ -177,7 +177,9 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     schematic type (Forward_Half_Test; CONCEPT_DESIGN_B_REASONING.md 31); the entailments that
     the user registers: how the search reads them, and what the attributes concept_intro and
     concept_extraction make of them, delete and say (Entailment_Storage_Test,
-    Entailment_Registration_Test; CONCEPT_DESIGN_B_REASONING.md 30).  The proofs
+    Entailment_Registration_Test; CONCEPT_DESIGN_B_REASONING.md 30); what the two attributes
+    make of forward-use rules, and say (Forward_Use_Rules_Test; CONCEPT_DESIGN_B_REASONING.md
+    28).  The proofs
     are checked in place, so that the warnings in them are counted under their section.
   "
   options [parallel_proofs = 0]
@@ -193,6 +195,7 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Forward_Half_Test
     Entailment_Storage_Test
     Entailment_Registration_Test
+    Forward_Use_Rules_Test
     G_World
     G1_Held
     G2_Counter
@@ -223,7 +226,10 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     the leaves of instances (S4_Selector_Values); their test worlds state rules with sorry.  And
     the forward half: the extra items that the rows of the introduction rules about an arbitrary
     structure give at a fact, their count, the loops through them, and the continuation of
-    stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31).
+    stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31); and the
+    forward-use rules in a traversal: where they act, their products, the count and the limit,
+    the root, and the items passed over (Forward_Use_Items_Test; CONCEPT_DESIGN_B_REASONING.md
+    28).
     Each check is an assertion, which fails the build; the theories also write what they check to
     NAME.out next to them.  The proofs are checked in place, so that the checks in them run in
     order.
@@ -366,6 +372,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Selector_Values
     Items_Moved
     Forward_Half_Items_Test
+    Forward_Use_Items_Test
     Late_World
     Late_Rules_First
     Late_Lcg_Last

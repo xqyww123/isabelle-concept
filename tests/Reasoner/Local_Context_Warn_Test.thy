@@ -504,6 +504,36 @@ ML \<open>
     "Cannot declare a concept_extraction rule inside a proof context";
 \<close>
 
+ML \<open>section "s64" (*a forward-use rule (28 of CONCEPT_DESIGN_B_REASONING.md) as a
+  concept_extraction rule in a locale: 1*)\<close>
+axiomatization mprod :: "'a mon \<Rightarrow> 'a mon \<Rightarrow> 'a mon"
+  where pgm: "mon (mprod M N) \<Longrightarrow> mon M"
+locale L14 = fixes c :: nat
+begin
+declare pgm [concept_extraction]
+end
+
+ML \<open>section "s65" (*the same rule as a concept_intro rule in a locale: 1, in the words of an
+  ordinary concept_intro rule*)\<close>
+context L14
+begin
+declare pgm [concept_intro]
+end
+
+ML \<open>section "s66" (*the same rule in a proof: the errors, the refusal of concept_intro in its
+  own second sentence, 0*)\<close>
+ML \<open>
+  val _ =
+    fails \<^theory> "s66, concept_extraction"
+      "lemma True proof - note pgm [concept_extraction] show True .. qed"
+      "Cannot declare a concept_extraction rule inside a proof context";
+  val _ =
+    fails \<^theory> "s66, concept_intro"
+      "lemma True proof - note pgm [concept_intro] show True .. qed"
+      ("A concept_intro rule cannot have a conclusion about an arbitrary \"mon\" structure. " ^
+        "The ?M in your \"mon ?M\" must not be a variable");
+\<close>
+
 ML \<open>section "end"\<close>
 
 ML \<open>
@@ -526,7 +556,8 @@ ML \<open>
      ("s38", 2), ("s39", 0), ("s40", 1), ("s41", 1), ("s42", 1), ("s43", 1), ("s44", 0),
      ("s45", 0), ("s46", 1), ("s47", 0), ("s48", 1), ("s49", 0), ("s50", 0), ("s51", 0),
      ("s52", 0), ("s53", 0), ("s54", 1), ("s55", 1), ("s56", 1), ("s57", 0), ("s58", 0),
-     ("s59", 1), ("s60", 1), ("s61", 1), ("s62", 1), ("s63", 0)];
+     ("s59", 1), ("s60", 1), ("s61", 1), ("s62", 1), ("s63", 0), ("s64", 1), ("s65", 1),
+     ("s66", 0)];
   val _ = expected |> List.app (fn (s, n) =>
     (case AList.lookup (op =) counts s of
       SOME m =>
@@ -538,9 +569,9 @@ ML \<open>
     position after "rule", "fact" or "structure"*)
   val texts =
     [("A concept_intro rule (line ",
-      ") cannot be added to a local context; it takes effect only in the theory and in proofs", 23),
+      ") cannot be added to a local context; it takes effect only in the theory and in proofs", 24),
      ("A concept_extraction rule (line ",
-      ") cannot be added to a local context; it takes effect only in the theory", 11),
+      ") cannot be added to a local context; it takes effect only in the theory", 12),
      ("A concept_intro rule about an arbitrary structure (line ",
       ") cannot be added to a local context; it takes effect only in the theory", 5),
      ("A concept_intro rule (line ",
