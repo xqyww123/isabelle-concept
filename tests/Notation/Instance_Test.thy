@@ -854,6 +854,76 @@ concept_instance vi7: vc
 lemma "concept (vi7 K L) \<Longrightarrow> vc.velems (vi7 K L) = {x. vm L \<and> vm.vmul K x x \<in> vm.vcar K}"
   by simp
 
+section \<open>A proposition whose head is written with its structure (5.10)\<close>
+
+text \<open>It reads as the one written as a concept fact; so does a mark after it, by the type of the
+  structure, by a structure in scope, and where the type is not known.\<close>
+
+context fixes G :: "'a group" begin
+ML \<open>
+val ctxt = \<^context>;
+fun same name s t = check name (Syntax.read_prop ctxt s aconv Syntax.read_prop ctxt t);
+val _ = same "the proposition" "sub\<^bsub>G\<^esub> K" "group (group.sub G K)";
+val _ = same "the proposition, the structure says its concept" "sub\<^bsub>group G\<^esub> K"
+  "group (group.sub G K)";
+val _ = same "the proposition, on an implicit structure whose type is not known"
+  "group P \<lbrakk>structure\<rbrakk> \<Longrightarrow> sub\<^bsub>P\<^esub> K" "group P \<Longrightarrow> group (group.sub P K)";
+val _ = same "the proposition, the type of the structure not known" "sub\<^bsub>U\<^esub> K" "group (group.sub U K)";
+val _ = same "a mark after it" "sub\<^bsub>G\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
+  "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
+val _ = same "the structure says its concept" "sub\<^bsub>group G\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
+  "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
+val _ = same "nested" "sub\<^bsub>sub\<^bsub>G\<^esub> K\<^esub> L \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
+  "group (group.sub (group.sub G K) L) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
+val _ = same "on an implicit structure"
+  "group (P::'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> sub\<^bsub>P\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
+  "group (P::'a group) \<Longrightarrow> group (group.sub P K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
+val _ = same "the head of a structure term, no proposition" "carrier\<^bsub>sub\<^bsub>G\<^esub> K\<^esub> = {}"
+  "carrier\<^bsub>group.sub G K\<^esub> = {}";
+\<close>
+end
+
+context group begin
+ML \<open>
+val _ = check "in the block, the proposition with its structure"
+  (Syntax.read_prop \<^context> "sub\<^bsub>\<S>\<^esub> K" aconv Syntax.read_prop \<^context> "group (group.sub \<S> K)");
+\<close>
+end
+
+text \<open>a constant of the same name is a candidate too, and no concept fact\<close>
+
+concept_instance (in group) quotient: group
+  where carrier = "monoid.carrier (group.monoid \<S>)"
+    mult = "monoid.mult (group.monoid \<S>)"
+    one = "monoid.one (group.monoid \<S>)"
+    inv = "group.inv \<S>"
+  for N :: "'a set"
+  by (simp_all add: group.l_inv[OF group_axiom] group.inv_closed[OF group_axiom]
+    monoid.closed[OF group.monoid[OF group_axiom]] monoid.assoc[OF group.monoid[OF group_axiom]]
+    group.monoid[OF group_axiom])
+
+context group begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "a mark after a name that Isabelle has a constant of"
+  (Syntax.read_prop ctxt "quotient (N::'a set) \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult (x::'a) y = y" aconv
+    Syntax.read_prop ctxt "group (group.quotient \<S> (N::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult (x::'a) y = y");
+\<close>
+end
+
+ML \<open>
+val got =
+  (case Exn.result (Syntax.read_prop \<^context>) "sub\<^bsub>(m :: 'a monoid)\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True" of
+    Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn)
+  | Exn.Res _ => "no error");
+val _ = check ("a mark after a head that its structure does not provide: the error of the head, got: " ^ got)
+  (String.isPrefix "The name \"sub\<^bsub>" got andalso
+    String.isSubstring "cannot be resolved: no concept with the type \"'a monoid\"" got);
+val _ = check "the type of the structure not known"
+  (Syntax.read_prop \<^context> "sub\<^bsub>U\<^esub> (K::'a set) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y" aconv
+    Syntax.read_prop \<^context> "group (group.sub U (K::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y");
+\<close>
+
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
 
 text \<open>No candidate is preferred by its order: the mark is refused.\<close>
@@ -873,6 +943,18 @@ val _ = check "candidates of two concepts: no concept fact"
   | Exn.Res _ => false);
 \<close>
 end
+
+ML \<open>
+val _ = check "the type of the structure not known, owners of two concepts: the proposition by type"
+  (Syntax.read_prop \<^context> "sub\<^bsub>U\<^esub> K \<Longrightarrow> (U::'a group) = U" aconv
+    Syntax.read_prop \<^context> "group (group.sub U K) \<Longrightarrow> (U::'a group) = U");
+val _ = check "the type of the structure not known, owners of two concepts: no concept fact"
+  (case Exn.result (Syntax.read_prop \<^context>) "sub\<^bsub>U\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True" of
+    Exn.Exn exn =>
+      Protocol_Message.clean_output (Runtime.exn_message exn) =
+        "The marked term \"sub\<^bsub>U\<^esub> K\" must be a concept fact"
+  | Exn.Res _ => false);
+\<close>
 
 section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>
 

@@ -413,6 +413,34 @@ val _ = check "5.10: the symbol that it brings"
       "ht_cg.op5 (ht_magma.hpw (ht_wt.ht_magma \<S>)) (ht_wt.a5 \<S>) (ht_wt.a5 \<S>) = ht_wt.a5 \<S>");
 \<close>
 
+text \<open>the same with the structure written at the instance's name\<close>
+
+concept 'a ht_ws = "'a ht_magma" + M :: "'a ht_magma" + a5 :: 'a
+  + assumes q: "hpw\<^bsub>M\<^esub>" and c: "a5 \<diamond> a5 = a5"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "5.10: the instance's name with its structure as an assumption"
+  (stated @{thm ht_ws.q} aconv
+    schematic ctxt "Header_Test.ht_cg (ht_magma.hpw (ht_ws.M \<S>))");
+val _ = check "5.10: the symbol that it brings, with its structure"
+  (stated @{thm ht_ws.c} aconv
+    schematic ctxt
+      "ht_cg.op5 (ht_magma.hpw (ht_ws.M \<S>)) (ht_ws.a5 \<S>) (ht_ws.a5 \<S>) = ht_ws.a5 \<S>");
+\<close>
+
+text \<open>a structure that cannot be read yet, as the assumption that brings its symbol comes later:
+  the error of the structure, as without a structure written\<close>
+
+axiomatization hmF :: "'a \<Rightarrow> 'a ht_magma"
+
+ML \<open>
+val _ = refused \<^theory> "5.10: a symbol in the structure that only a later assumption brings"
+  (String.isPrefix "Notation \"\<diamond>\" cannot be resolved")
+  ("concept 'a ht_wl = \"'a ht_magma\" + a5 :: 'a + N :: \"'a set\" " ^
+   "+ assumes q: \"hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>\" and p: \"ht_cg (hqt N)\"");
+\<close>
+
 text \<open>6.11's filter: a whole assumption whose head is a name that reads as no concept fact is
   not of class 4, so it is not checked alone, before the assumption that brings its symbol\<close>
 
@@ -430,6 +458,26 @@ val _ = check "6.11's filter"
     schematic \<^context>
       ("ht_magma.hcomm (ht_fl.ht_magma \<S>) " ^
        "(ht_cg.op5 (hqt (ht_fl.N \<S>)) (ht_fl.a5 \<S>) (ht_fl.b5 \<S>)) (ht_fl.N \<S>)"));
+\<close>
+
+text \<open>the same with the structure written, whose type says the concept: not that of another
+  concept with an instance of the name\<close>
+
+concept 'a ht_o = oe :: "'a set"
+concept_instance (in ht_o) hcomm: ht_cg
+  where cg_e = "B"  op5 = "\<lambda>_ _. b"
+  for b :: 'a and B :: "'a set"
+  by -
+
+concept 'a ht_fm = "'a ht_magma" + M :: "'a ht_magma" + N :: "'a set" + a5 :: 'a + b5 :: 'a
+  + assumes c: "hcomm\<^bsub>M\<^esub> (a5 \<diamond> b5) N" and q: "ht_cg (hqt N)"
+
+ML \<open>
+val _ = check "6.11's filter, the structure written"
+  (stated @{thm ht_fm.c} aconv
+    schematic \<^context>
+      ("ht_magma.hcomm (ht_fm.M \<S>) " ^
+       "(ht_cg.op5 (hqt (ht_fm.N \<S>)) (ht_fm.a5 \<S>) (ht_fm.b5 \<S>)) (ht_fm.N \<S>)"));
 \<close>
 
 

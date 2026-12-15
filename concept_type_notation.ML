@@ -17,8 +17,12 @@ sig
   val block_structures: Proof.context -> (string * term) list
   val block_providers: Proof.context -> provider list
   val provides_name: Proof.context -> provider list -> string -> provider list
-  val late_name_check: Proof.context -> provider list -> provider list ->
-    (unit -> {place: string, cause: string, name: string}) -> typ -> unit
+  datatype written_at =
+    Structure_Type of string |
+    Structure of string |
+    Binder of {var: string, used_in: string, used_in_pos: Position.T}
+  val late_name_check: Proof.context -> provider list -> provider list -> (unit -> written_at) ->
+    typ -> unit
   val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
   val without_stand_ins: Proof.context -> (typ -> Position.report list * typ) -> typ -> typ
@@ -284,11 +288,16 @@ fun provides thy c key ({concept, type_then, ...}: provider) =
 fun provides_name ctxt providers key =
   filter (provides (Proof_Context.theory_of ctxt) (type_name ctxt key) key) providers;
 
+(*where a type that R2 of concept D is about is written: as the type of the structure given, inside
+  that structure, or as the type of the bound variable var, which the structure used_in uses*)
+datatype written_at =
+  Structure_Type of string |
+  Structure of string |
+  Binder of {var: string, used_in: string, used_in_pos: Position.T};
+
 (*R2 of concept D: an error where a short name of a type in T, read before the structures written
   after its place, is provided by none of providers, those before the place, but by one of later,
-  those written after it whose scopes hold the place.  written_at, found only for the error: the
-  place of T in words; why T is read before them, where the place does not say it; the name that
-  they are written after*)
+  those written after it whose scopes hold the place.  written_at: found only for the error*)
 fun late_name_check ctxt providers later written_at T =
   let
     fun late (name as (key, _)) =
@@ -302,7 +311,16 @@ fun late_name_check ctxt providers later written_at T =
       NONE => ()
     | SOME ((key, pos), ls) =>
         let
-          val {place, cause, name} = written_at ();
+          (*the place of T; why T is read before the later structures, where the place does not
+            say it; the name that they are written after*)
+          val (place, cause, name) =
+            (case written_at () of
+              Structure_Type K => ("in the type of the structure " ^ quote K, "", K)
+            | Structure K => ("in the structure " ^ quote K, "", K)
+            | Binder {var, used_in, used_in_pos} =>
+                ("in the type of " ^ quote var,
+                 "the structure " ^ quote used_in ^ Position.here used_in_pos ^ " uses " ^
+                  quote var ^ ", and ", var));
           (*a structure with several marks once*)
           val structures =
             distinct (eq_fst (op =)) (map (fn {written, pos, ...} => (quote (written ()), pos)) ls);
