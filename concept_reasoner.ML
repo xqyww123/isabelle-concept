@@ -128,7 +128,7 @@ sig
   val setup_attribute: binding -> (Position.T -> attribute context_parser) -> string -> unit
   val fact_context: Proof.context -> thm -> thm * Proof.context
   val add_instance_entries: Position.T -> {rule: thm, theorem: thm} -> theory -> theory
-  (*through_body: made at an instance in a concept, or made of a row that was*)
+  (*through_body: made at an instance in a concept, or made of a concept's note that was*)
   val add_system_entries: Position.T -> {rule: thm, safety: safety, through_body: bool} list ->
     theory -> theory
   datatype declaration = Concept_Definition of string | Instance of string
@@ -7054,11 +7054,7 @@ fun variable_below_views thy l =
 fun rewrite_concept_rule thy e =
   let
     val ctxt = Proof_Context.init_global thy;
-    val e' =
-      (case Logic.strip_imp_concl (Thm.prop_of e) of
-        \<^Const_>\<open>Pure.eq _ for _ _\<close> => e RS @{thm meta_eq_to_obj_eq}
-      | _ => e);
-    val l = left_side e';
+    val l = left_side e;
     val (views, u) = Concept_Type.strip_major_views thy l;
     val nothing_on_u =
       is_some (variable_below_views thy l) orelse
@@ -7070,6 +7066,12 @@ fun rewrite_concept_rule thy e =
     then NONE
     else
       let
+        (*an equation between propositions, which has no such form, does not come here: its left
+          side is under no view*)
+        val e' =
+          (case Logic.strip_imp_concl (Thm.prop_of e) of
+            \<^Const_>\<open>Pure.eq _ for _ _\<close> => e RS @{thm meta_eq_to_obj_eq}
+          | _ => e);
         val P = Term.head_of (Concept_Package.holds (Concept_Type.base_name thy) l);
         val i = Thm.maxidx_of e' + 1;
         val rule =
