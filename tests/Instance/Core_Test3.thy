@@ -143,6 +143,29 @@ ML \<open>
       in \<^assert> (path = [view] andalso term aconv \<^term>\<open>zq.monoid\<close>) end);
 \<close>
 
+text \<open>A member whose constant has a type variable that no parameter fixes: a clause with the type
+  of the part written out says nothing too; at another type it is refused.\<close>
+
+concept_family pw
+
+concept_instance pw: "'a set monoid"
+  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  by auto
+
+ML \<open>
+  val thy = \<^theory>;
+  fun new_member concept rhs =
+    complaint thy ("concept_instance pw: \"" ^ concept ^ "\"\n  where monoid = \"" ^ rhs ^
+      "\"  pa = \"{}\"");
+  val _ = check (new_member "int set ptd_a" "pw.monoid :: int set monoid") "no error";
+  val _ = check (new_member "'a set ptd_a" "pw.monoid :: 'a set monoid") "no error";
+  val _ = check (new_member "int set ptd_a" "pw.monoid") "no error";
+  val _ =
+    check (new_member "int set ptd_a" "pw.monoid :: nat set monoid")
+      ("Cannot define \"pw.ptd_a\"⌂ with \"monoid = pw.monoid :: nat set monoid\". " ^
+        "The monoid part of \"pw.ptd_a\" must be \"pw.monoid\"");
+\<close>
+
 text \<open>A deeper member continues the nearest member.\<close>
 
 concept_instance z: marked
@@ -278,6 +301,25 @@ lemma "concept (s.group G H) \<Longrightarrow> group.monoid (s.group G H) = s.mo
 lemma "concept (s.group G H) \<Longrightarrow> group G" by (rule s.group.G)
 lemma "group.inv (s.group G H) = group.inv G" by simp
 lemma "monoid.carrier (group.monoid (s.group G H)) = H" by simp
+
+text \<open>The constant of a member with parameters, by an abbreviation and by a notation, on the
+  structure under the view at which the member takes it.\<close>
+
+abbreviation sm where "sm G H \<equiv> s.monoid G H"
+notation s.monoid ("subm'_of _ _" [1000, 1000] 999)
+
+ML \<open>
+  val thy = \<^theory>;
+  fun new_member rhs =
+    complaint thy ("concept_instance s: ptd_b\n  where monoid = \"" ^ rhs ^
+      "\"  pb = \"monoid.one (group.monoid G)\"\n  if G: \"'a group\"\n  for H :: \"'a set\"");
+  val _ = check (new_member "sm (group.monoid G) H") "no error";
+  val _ = check (new_member "subm_of (group.monoid G) H") "no error";
+  val _ =
+    check (new_member "sm (group.monoid G) {}")
+      ("Cannot define \"s.ptd_b\"⌂ with \"monoid = sm (group.monoid G) {}\". " ^
+        "The monoid part of \"s.ptd_b\" must be \"s.monoid G H\"");
+\<close>
 
 text \<open>A member of a refinement with a condition defines its constant, of the type of the
   member that it continues.  What its concept says of its parent is said of that member,

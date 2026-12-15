@@ -816,10 +816,10 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     (* the clauses whose path walks the major chain only, in a family *)
 
     (*A member that continues another has every node from that node on from it.  A clause
-      whose path walks the major chain only gives such a node: read as any term is, it must be
-      the constant of the node that the path names on the parameters of the member, as the
-      member that is continued takes them; the clause then says nothing.  Else the approved
-      text*)
+      whose path walks the major chain only gives such a node: read as any term is, at the type
+      of that node where it fits, it must be the constant of the node that the path names on the
+      parameters of the member, as that constant takes them; the clause then says nothing.  Else
+      the approved text*)
     val param_names = map (#1 o dest_Free) params;
     fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
       let
@@ -827,12 +827,17 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
           (case Concept_Type.own_layer thy {family = a, concept = node} of
             (_, SOME {member, exact = true, ...}) => SOME member
           | _ => NONE);
-        val read = Syntax.read_term context rhs;
+        (*both are read at the type of the node, so that a type variable that no parameter fixes
+          is the same in both*)
+        val T = the (Concept_Type.part_type thy node p_D');
+        val check_at = Syntax.check_term context o Type.constraint T;
+        val parsed = Syntax.parse_term context rhs;
+        val read = check_at parsed handle ERROR _ => Syntax.check_term context parsed;
         val restates =
           (case own of
             SOME c =>
-              read aconv Syntax.check_term context
-                (list_comb (Const (c, dummyT), Concept_Type.passed_to thy c params))
+              read aconv
+                check_at (list_comb (Const (c, dummyT), Concept_Type.passed_to thy c params))
           | NONE => false);
         val xname = member_name a D;
       in
@@ -1473,7 +1478,7 @@ fun finish lthy
         (destructions @ [("of_concept", export of_concept_x)] |> map (fn (a, th) =>
           ((Binding.qualify_name true b a, []), [([th], [])])));
     val (destructions', of_concept) = split_last (map (the_single o #2) stored);
-    (*the rule as it is noted, with the name that the intro table records*)
+    (*the rule as it is noted, with its name where it has one, which the intro table records*)
     val (noted_rule, lthy2) =
       lthy1
       |> Local_Theory.raw_theory (fn thy =>
