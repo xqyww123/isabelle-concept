@@ -170,7 +170,11 @@ ML_val \<open>
 
 text \<open>On the variable R the item of rich is a new monoid each time, which rich_intro reads again
   on the view group.monoid: a loop.  The step from the fact to the predicate concept on the view
-  is a step of the chain, so the detection stops the loop after one round, as for hd (31.5).\<close>
+  is a step of the chain, so the detection stops the loop after one round, as for hd (31.5).  It
+  does so at the item group (mark_group M) of rich, for ring.monoid R and for
+  group.monoid (ring.add R) as M: 2 places.  At the item after it,
+  monoid (group.monoid (mark_group M)), the item before is on the path (31.4), so the name of the
+  predicate concept is not fetched again; else there would be 4.\<close>
 
 lemma
   fixes R :: "int ring"
@@ -185,7 +189,7 @@ proof -
       (not (exists (String.isSubstring "at its limit") warnings));
     val _ = check "the loop through rich_intro is stopped after one round"
       (exists (fn w =>
-        String.isSubstring "stopped loops of rules after one round, at 4 places" w andalso
+        String.isSubstring "stopped loops of rules after one round, at 2 places" w andalso
         String.isSubstring "by rich_intro:" w andalso
         String.isSubstring "by the definition of \"rich\":" w) warnings);
     val _ = check "no term has mark_group twice"
@@ -573,6 +577,69 @@ proof -
   \<close>
   show True ..
 qed
+
+section \<open>An earlier item is on the path of a later one (31.4)\<close>
+
+text \<open>At the item wx (wh.w U) of wh's list the path refuses Lpw, read under the owner ring.
+  Lpw is read again under comm_group at the later item comm_group (ring.add (wh.w U)): there the
+  earlier item, which gives wx (wh.w U), is on the path.  Were it not, Lpw would be used there:
+  it would form the item group ExtraW once more, one more count, and store
+  wx (wh.w U) ==> group ExtraW beside group ExtraW.\<close>
+
+concept 'a wh = w: "'a wx"
+
+lemma
+  fixes U :: "int wh"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_half_earlier_item.out";
+    val ctxt = IT.assumed ["wh U"] \<^context>;
+    val goal = "Items_Base.group ExtraW";
+    val _ = note ("the entries for group ExtraW: " ^
+      commas (map (IT.show ctxt) (IT.rules_for ctxt goal)));
+    val _ = check "the item group ExtraW is stored without premises" (IT.has ctxt goal);
+    val _ = check "Lpw is not used at the later item comm_group (ring.add (wh.w U))"
+      (not (IT.has_rule ctxt goal ("wx (wh.w U) \<Longrightarrow> " ^ goal)));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+text \<open>The same where a forward-use rule is left out at the earlier item (28): uq matches
+  wx (wh.w U), which the table has.  The item is on the path all the same, so that the path
+  refuses Lpw at the later item.\<close>
+
+axiomatization qw :: "'a ring \<Rightarrow> bool" where uq: "ring R \<Longrightarrow> qw R"
+
+declare uq [concept_extraction]
+
+lemma
+  fixes U :: "int wh"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_half_earlier_item_left_out.out";
+    val ctxt0 = \<^context>;
+    val goal = "Items_Base.group ExtraW";
+    fun handed ctxt =
+      let val ([th], assumed) = Assumption.add_assumes [\<^cprop>\<open>wh U\<close>] ctxt
+      in Concept_Reasoner.extract_concepts [th] assumed end;
+    fun uq_acts ctxt =
+      is_some (Concept_Reasoner.lookup_fact ctxt (IT.prop ctxt "qw (wh.w U)"));
+    val with_item = handed (IT.assumed ["wx (wh.w U)"] ctxt0);
+    val _ = check "where the table does not have wx (wh.w U), uq acts at it"
+      (uq_acts (handed ctxt0));
+    val _ = check "where the table has wx (wh.w U), uq is left out at it"
+      (not (uq_acts with_item));
+    val _ = check "Lpw is not used at the later item comm_group (ring.add (wh.w U))"
+      (not (IT.has_rule with_item goal ("wx (wh.w U) \<Longrightarrow> " ^ goal)));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare uq [concept_extraction del]
 
 declare Lpw [concept_intro del]
 

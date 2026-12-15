@@ -2,8 +2,9 @@
   3.2): where they act, on the form of a walked concept fact and through its definitional
   ancestors, the predicate concept included; their products, with the premises of the place's
   theorem; the count, the limit, the continuation, of a piece that the theory keeps too, and a
-  fact taken apart again; the identical-fact skip and the root; the path, whose refusal is not a
-  use; the items that an activation passes over, which stay passed over; the items that the
+  fact taken apart again; the identical-fact skip, which holds only without premises, and the
+  root; the path, the items before in the activation among it, whose refusal is not a use; the
+  items that an activation passes over, which stay passed over; the items that the
   conclusion of a row gives beyond those of its fact (31.2); a rule that comes back to itself,
   and its next round; a rule whose first premise names a part (5.8 of DECISION.md of
   concept_B2_forward_use_rules_pending_2026-12-14); and the activation list of a concept declared
@@ -53,12 +54,20 @@ text \<open>pg is filed under group; a comm_group fact on gprod A B reaches it t
   comm_group (gprod S S): there pg would give group S, which the path has from sqg S, so it is
   refused; handed over alone, comm_group (gprod T T) gives group T; and at the item of sqh,
   comm_group (gprod (f3 n0 S) S), whose group (f3 n0 S) no fact or item before it gives, pg acts.
+  At the item comm_group (gprod g g) of sqg_part, the item group g before it in the list is on the
+  path (31.4), so pg is refused: else group g would be stored, one more count.  The item
+  group (f3 n0 S) of sqg_if holds only under tp one, so it is not on the path of the later item
+  comm_group (gprod (f3 n0 S) S), where pg gives it without premises.
   Concept facts go into the table, not into the lookup table (lookup_parts).\<close>
 
 axiomatization gprod :: "'a group \<Rightarrow> 'b group \<Rightarrow> ('a \<times> 'b) group"
 
 concept 'a sqg = "'a group" + assumes sq_prod: "comm_group (gprod \<S> \<S>)"
 concept 'a sqh = "'a group" + assumes sqh_prod: "comm_group (gprod (f3 n0 \<S>) \<S>)"
+concept 'a sqg_part = g: "'a group" + assumes sqg_part_prod: "comm_group (gprod g g)"
+concept 'a sqg_if = "'a group" +
+  assumes if_group: "tp one \<Longrightarrow> Items_Base.group (f3 n0 \<S>)"
+    and if_prod: "comm_group (gprod (f3 n0 \<S>) \<S>)"
 
 axiomatization where pg: "Items_Base.group (gprod G H) \<Longrightarrow> Items_Base.group G"
 
@@ -72,6 +81,7 @@ setup \<open>Context.theory_map
 
 lemma
   fixes A :: "'a group" and B :: "'b group" and Q :: bool and T :: "'a group"
+    and Tg :: "'a sqg_part"
   shows True
 proof -
   ML_val \<open>
@@ -94,6 +104,10 @@ proof -
       (IT.has (IT.assumed ["comm_group (gprod T T)"] ctxt0) "Items_Base.group T");
     val _ = check "sqh T: at its item comm_group (gprod (f3 n0 T) T) pg acts"
       (IT.has (IT.assumed ["sqh T"] ctxt0) "Items_Base.group (f3 n0 T)");
+    val _ = check "sqg_part Tg: at its item comm_group (gprod g g) the item group g refuses pg"
+      (not (IT.has (IT.assumed ["sqg_part Tg"] ctxt0) "Items_Base.group (sqg_part.g Tg)"));
+    val _ = check "sqg_if T: the item group (f3 n0 T) under tp one does not refuse pg"
+      (IT.has (IT.assumed ["sqg_if T"] ctxt0) "Items_Base.group (f3 n0 T)");
     val _ = finish ();
   \<close>
   show True ..
@@ -141,6 +155,53 @@ qed
 
 declare ps [concept_extraction del]
 
+text \<open>On Zc the selector Simpset moves the item, so that it is stored, as
+  cyc Zc ==> comm_group (dbl Zc Hc), by whichever route comes first.  Below H ==> cc2 Zc the path
+  refuses pd there.  The table is not read at a theorem with premises, so below H2 ==> cyc Zc pd
+  is asked although the table has that theorem: in every order, in one fact and in two,
+  cyc Zc ==> comm_group Zc is stored.  Without premises cc2 Zc itself gives comm_group Zc.\<close>
+
+axiomatization dbl :: "'a group \<Rightarrow> 'a group \<Rightarrow> 'a group"
+  where pd: "comm_group (dbl G H) \<Longrightarrow> comm_group G"
+
+axiomatization Zc :: "int group" and Hc :: "int group" where sq_zc: "sq Zc = dbl Zc Hc"
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms sq_zc}))\<close>
+
+declare pd [concept_extraction]
+
+lemma
+  fixes H :: bool and H2 :: bool
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_stored_item.out";
+    fun handed facts = fold (fn fact => IT.assumed [fact]) facts \<^context>;
+    val product = "cyc Zc \<Longrightarrow> comm_group Zc";
+    fun stores facts = IT.has_rule (handed facts) "comm_group Zc" product;
+    val (below_H, below_H2) = ("H \<Longrightarrow> cc2 Zc", "H2 \<Longrightarrow> cyc Zc");
+    val _ = check "cc2 Zc alone: the item is stored"
+      (IT.has_rule (handed [below_H]) "comm_group (dbl Zc Hc)"
+        "cyc Zc \<Longrightarrow> comm_group (dbl Zc Hc)");
+    val _ = check "cc2 Zc alone: the path refuses pd" (not (stores [below_H]));
+    val _ = check "cc2 Zc first, in one fact"
+      (stores ["(H \<longrightarrow> cc2 Zc) \<and> (H2 \<longrightarrow> cyc Zc)"]);
+    val _ = check "cyc Zc first, in one fact"
+      (stores ["(H2 \<longrightarrow> cyc Zc) \<and> (H \<longrightarrow> cc2 Zc)"]);
+    val _ = check "cc2 Zc first, in two facts" (stores [below_H, below_H2]);
+    val _ = check "cyc Zc first, in two facts" (stores [below_H2, below_H]);
+    val _ = check "without premises, cc2 Zc first: comm_group Zc proved"
+      (IT.proves (handed ["cc2 Zc \<and> cyc Zc"]) "comm_group Zc");
+    val _ = check "without premises, cyc Zc first: comm_group Zc proved"
+      (IT.proves (handed ["cyc Zc \<and> cc2 Zc"]) "comm_group Zc");
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare pd [concept_extraction del]
+
 
 section \<open>At a walked fact without premises (31.2, 31.4)\<close>
 
@@ -167,7 +228,65 @@ proof -
   show True ..
 qed
 
-declare ccg [concept_intro del] and pcg [concept_extraction del]
+declare pcg [concept_extraction del]
+
+text \<open>kc is asked at comm_group G, walked from cyc G, only where the table does not have it
+  (28).  Where the table has it, cyc G counts 1, and the batch at the item comm_group (sq G) gives
+  relk (sq G) at the limit 2.  Where it has not, the batch at the walked comm_group G counts 1
+  before that: the limit 3.\<close>
+
+axiomatization relk :: "'a group \<Rightarrow> bool"
+  where kc: "comm_group G \<Longrightarrow> relk G"
+
+declare kc [concept_extraction]
+
+lemma
+  fixes G :: "'a group"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_in_table.out";
+    val ctxt0 = \<^context>;
+    fun least ctxt = FU.least_in_hand ctxt "relk (sq G)" "cyc G";
+    val without = least ctxt0;
+    val known = least (FU.handed ["comm_group G"] ctxt0);
+    val _ = note ("the least limits for relk (sq G): the table without comm_group G " ^
+      IT.limit_text without ^ ", with it " ^ IT.limit_text known);
+    val _ = check "without comm_group G in the table, kc is asked at the walked fact"
+      (without = SOME 3);
+    val _ = check "with comm_group G in the table, it is not: no batch there" (known = SOME 2);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+text \<open>The limit 1 refuses the batch of kc at comm_group G, so that the entry has not had kc.
+  cyc G walks comm_group G, where kc is left out as the table has it; there it meets the entry, and
+  the stopped batch goes on (4A.5).\<close>
+
+lemma
+  fixes G :: "'a group"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_meets.out";
+    val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
+    val stopped_ctxt = FU.handed_at 1 traced "comm_group G";
+    val _ = check "at the limit 1: the batch at comm_group G is stopped work"
+      (IT.has stopped_ctxt "comm_group G" andalso not (null (FU.stopped stopped_ctxt)));
+    val _ = check "at the limit 1: no relk G" (not (FU.in_hand stopped_ctxt "relk G"));
+    val (met, at_meeting) = IT.warned (FU.handed_at 100 stopped_ctxt) "cyc G";
+    val _ = List.app note at_meeting;
+    val _ = check "comm_group G walked from cyc G meets its entry: the piece is continued"
+      (exists (String.isSubstring "continued 1 piece") at_meeting);
+    val _ = check "... and kc acts in it: relk G" (FU.in_hand met "relk G");
+    val _ = check "... no work is left" (null (FU.stopped met));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare ccg [concept_intro del] and kc [concept_extraction del]
 
 
 section \<open>A rule whose first premise names a part (DECISION.md 5.8)\<close>
@@ -475,6 +594,32 @@ ML_val \<open>
   val _ = finish ();
 \<close>
 
+text \<open>The item bag (bag_holder.hb Bh) is moved to bag (bprod Bc Bd), which the table has, so
+  that pb and bq are left out there.  bI walks bag2 (bprod Bc Bd) from it, where pb2 is asked:
+  the fact counts 1 and the item waits, so that the limit 2 refuses that batch.  pb is not asked
+  there under bag, as bag2 (bprod Bc Bd) is walked below bag (bprod Bc Bd), whose entry has had
+  pb (28, 31.4).\<close>
+
+concept 'a bag_holder = hb: "'a bag"
+
+axiomatization Bh :: "(int \<times> int) bag_holder" where bh: "bag_holder.hb Bh = bprod Bc Bd"
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms bh}))\<close>
+
+ML_val \<open>
+  val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_left_out.out";
+  val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
+  val (_, warnings) = IT.warned (IT.assumed_at_limit 2 traced) "bag_holder Bh";
+  val _ = List.app note warnings;
+  val _ = check "bag2 (bprod Bc Bd) is walked: the limit 2 refuses the batch there"
+    (exists (String.isSubstring "not taken further: bag2 (bprod Bc Bd)") warnings);
+  val ctxt = IT.assumed ["bag_holder Bh"] \<^context>;
+  val _ = check "pb is not asked there under bag, left out at bag (bprod Bc Bd)"
+    (not (IT.has_rule ctxt "bag Bc" "bag2 (bprod Bc Bd) \<Longrightarrow> bag Bc"));
+  val _ = finish ();
+\<close>
+
 declare bI [concept_intro del]
 declare pb [concept_extraction del] and bq [concept_extraction del]
   and pb2 [concept_extraction del]
@@ -651,7 +796,62 @@ proof -
   show True ..
 qed
 
-declare gr [concept_extraction del] and relg_ex [concept_extraction del]
+text \<open>holder2 has two items on one part, cg2 (holder2.h S) and kg (holder2.h S), and gr is
+  filed under group, which both give.  Where the table has one of them, gr is left out there.
+  That item is on the path of the other, but with the name group as not asked, so that gr is
+  asked at the other and acts there, whichever the table has and whichever comes first.  relg_ex
+  is deleted first: with it the declaration of yg gives the table kg (holder2.h Yg) too.\<close>
+
+declare relg_ex [concept_extraction del]
+
+concept 'a holder2 = h: "'a cg2" + assumes hk: "kg h"
+
+axiomatization Yg :: "int holder2" and Yk :: "int holder2"
+  where yg: "cg2 (holder2.h Yg)" and yk: "kg (holder2.h Yk)"
+
+declare yg [concept_intro] and yk [concept_intro]
+
+ML_val \<open>
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_names.out";
+  fun acts s = FU.in_hand (FU.handed ["holder2 " ^ s] \<^context>) ("relg (holder2.h " ^ s ^ ")");
+  val _ = check "the table has one of the two items alone"
+    (not (IT.has \<^context> "kg (holder2.h Yg)") andalso
+      not (IT.has \<^context> "cg2 (holder2.h Yk)"));
+  val _ = check "the table has cg2 (holder2.h Yg): gr acts at kg (holder2.h Yg)" (acts "Yg");
+  val _ = check "the table has kg (holder2.h Yk): gr acts at cg2 (holder2.h Yk)" (acts "Yk");
+  val _ = finish ();
+\<close>
+
+text \<open>The same where the other item has a premise of its own: the table has
+  cg2 (holder3.h Y3), where gr is left out, and gr acts at Ph ==> kg (holder3.h Y3).  relg_late
+  makes of its product Ph ==> comm_group (holder3.h Y3).  The table has no comm_group fact on
+  holder3.h Y3 otherwise: relg_late is declared after y3, and the theory keeps no relation.\<close>
+
+axiomatization Ph :: bool
+
+concept 'a holder3 = h: "'a cg2" + assumes hk3: "Ph \<Longrightarrow> kg h"
+
+axiomatization Y3 :: "int holder3" where y3: "cg2 (holder3.h Y3)"
+
+axiomatization where relg_late: "relg G \<Longrightarrow> comm_group G"
+
+declare y3 [concept_intro]
+declare relg_late [concept_extraction]
+
+ML_val \<open>
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_names_premise.out";
+  val _ = check "the table has cg2 (holder3.h Y3), and not comm_group (holder3.h Y3)"
+    (IT.has \<^context> "cg2 (holder3.h Y3)" andalso
+      not (IT.has \<^context> "comm_group (holder3.h Y3)"));
+  val _ = check "gr acts at Ph ==> kg (holder3.h Y3): Ph ==> comm_group (holder3.h Y3)"
+    (IT.has_rule (IT.assumed ["holder3 Y3"] \<^context>) "comm_group (holder3.h Y3)"
+      "Ph \<Longrightarrow> comm_group (holder3.h Y3)");
+  val _ = finish ();
+\<close>
+
+declare relg_late [concept_extraction del]
+
+declare gr [concept_extraction del]
 
 
 section \<open>A root on an instance term; the premises of the theorem in the record of a use (28;

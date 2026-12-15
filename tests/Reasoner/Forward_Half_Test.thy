@@ -1,6 +1,7 @@
 (*The forward half (31 of CONCEPT_DESIGN_B_REASONING.md): the rows of introduction rules about an
-  arbitrary structure that only activation reads (31.3, 31.6), and their deletion.  Each check is
-  an assertion; what is checked goes to forward_half_test.out next to this theory*)
+  arbitrary structure that only activation reads (31.3, 31.6), and their deletion; a refusal by
+  the path, which is not a use (31.4); and the one walk of a D s in a traversal (31.7).  Each
+  check is an assertion; what is checked goes to forward_half_test.out next to this theory*)
 theory Forward_Half_Test
   imports Concept.Concept
 begin
@@ -231,5 +232,164 @@ proof -
 qed
 
 declare pc_intro [concept_intro del]
+
+section \<open>A refusal by the path is not a use (31.4)\<close>
+
+text \<open>The item group Extra of with_x is on no part, so that each use of dx stores
+  with_x R ==> group Extra.  A: below A ==> with_x R the path refuses dx; below B ==> domain R it
+  does not.  B: on ring R, gx walks rich_x R, where the path refuses dx, and gd walks domain R,
+  where it does not.  gx' and gd' are gx and gd with p1 and p2 exchanged, so that the rows under
+  ring are read in the other order.  The item is stored whichever comes first.\<close>
+
+declare fdc_swapped [concept_intro del] and gI [concept_intro del] and fdc_r [concept_intro del]
+  and cmc [concept_intro del] and Lm [concept_intro del] and Lm_extra [concept_intro del]
+
+concept 'a with_x = "'a domain" + assumes x: "group Extra"
+concept 'a rich_x = "'a with_x" + assumes rx: "one \<in> carrier"
+
+axiomatization pd :: "'a ring \<Rightarrow> bool"
+  and p1 :: "'a ring \<Rightarrow> bool" and p2 :: "'a ring \<Rightarrow> bool"
+  where dx: "domain R \<Longrightarrow> pd R \<Longrightarrow> with_x R"
+    and gx: "ring R \<Longrightarrow> p1 R \<Longrightarrow> rich_x R"
+    and gd: "ring R \<Longrightarrow> p2 R \<Longrightarrow> domain R"
+    and gx': "ring R \<Longrightarrow> p2 R \<Longrightarrow> rich_x R"
+    and gd': "ring R \<Longrightarrow> p1 R \<Longrightarrow> domain R"
+
+declare dx [concept_intro]
+
+ML \<open>
+structure FP =
+struct
+  (*whether the table has prop after the facts are handed over, one after the other*)
+  fun stores ctxt facts prop =
+    let
+      val handed =
+        fold (fn fact => fn ctxt' =>
+          let val ([th], assumed) = Assumption.add_assumes [Thm.cterm_of ctxt' fact] ctxt'
+          in Concept_Reasoner.extract_concepts [th] assumed end) facts ctxt;
+    in
+      exists (fn {rule, ...} =>
+          Concept_Reasoner.canonical (Thm.prop_of rule) aconv Concept_Reasoner.canonical prop)
+        (Concept_Reasoner.entries_for handed (Logic.strip_imp_concl prop))
+    end;
+  (*the concepts that the rows under ring give, in the order in which they are read*)
+  fun under_ring ctxt = map #2 (FH.row_heads ctxt \<^const_name>\<open>ring\<close>);
+end
+\<close>
+
+lemma
+  fixes R :: "int ring" and A :: bool and B :: bool
+  shows True
+proof -
+  ML_val \<open>
+    val item = \<^prop>\<open>with_x R \<Longrightarrow> group Extra\<close>;
+    fun stores facts = FP.stores \<^context> facts item;
+    val a = \<^prop>\<open>A \<Longrightarrow> with_x R\<close>;
+    val b = \<^prop>\<open>B \<Longrightarrow> domain R\<close>;
+    val a_b =
+      \<^prop>\<open>(A \<longrightarrow> with_x R) \<and> (B \<longrightarrow> domain R)\<close>;
+    val b_a =
+      \<^prop>\<open>(B \<longrightarrow> domain R) \<and> (A \<longrightarrow> with_x R)\<close>;
+    val _ = FH.check "A: with_x R alone: the path refuses dx" (not (stores [a]));
+    val _ = FH.check "A: with_x R first, in one fact" (stores [a_b]);
+    val _ = FH.check "A: domain R first, in one fact" (stores [b_a]);
+    val _ = FH.check "A: with_x R first, in two facts" (stores [a, b]);
+    val _ = FH.check "A: domain R first, in two facts" (stores [b, a]);
+  \<close>
+  show True ..
+qed
+
+declare gx [concept_intro] and gd [concept_intro]
+
+ML \<open>val order_B = FP.under_ring \<^context>;\<close>
+
+lemma
+  fixes R :: "int ring"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = FH.report \<^context> \<^const_name>\<open>ring\<close>;
+    val item = \<^prop>\<open>with_x R \<Longrightarrow> group Extra\<close>;
+    val _ = FH.check "B: gx and gd" (FP.stores \<^context> [\<^prop>\<open>ring R\<close>] item);
+  \<close>
+  show True ..
+qed
+
+declare gx [concept_intro del] and gd [concept_intro del]
+declare gx' [concept_intro] and gd' [concept_intro]
+
+lemma
+  fixes R :: "int ring"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = FH.report \<^context> \<^const_name>\<open>ring\<close>;
+    val _ = FH.check "B: gx' and gd' are read in the other order"
+      (length order_B = 2 andalso FP.under_ring \<^context> = rev order_B);
+    val item = \<^prop>\<open>with_x R \<Longrightarrow> group Extra\<close>;
+    val _ = FH.check "B: gx' and gd'" (FP.stores \<^context> [\<^prop>\<open>ring R\<close>] item);
+  \<close>
+  show True ..
+qed
+
+declare gx' [concept_intro del] and gd' [concept_intro del] and dx [concept_intro del]
+
+section \<open>A D s is walked once, on the path that comes first (31.7, item 14)\<close>
+
+text \<open>On ring R, gy walks yy R, and there yd walks domain R, where the path refuses dy, for yy
+  gives with_y; gd walks domain R without yy on the path.  Only the first of the two walks of
+  domain R is made, so with_y R ==> group Extra is stored only where gd is read before gy: an
+  accepted cost, recorded here as it is today.  gy' and gd' are read in the other order.\<close>
+
+concept 'a with_y = "'a ring" + assumes y: "group Extra"
+concept 'a yy = "'a with_y" + assumes yy_one: "one \<in> carrier"
+
+axiomatization p3 :: "'a ring \<Rightarrow> bool" and pe :: "'a ring \<Rightarrow> bool"
+  where gy: "ring R \<Longrightarrow> p1 R \<Longrightarrow> yy R"
+    and gy': "ring R \<Longrightarrow> p2 R \<Longrightarrow> yy R"
+    and yd: "yy R \<Longrightarrow> pe R \<Longrightarrow> domain R"
+    and dy: "domain R \<Longrightarrow> p3 R \<Longrightarrow> with_y R"
+
+declare yd [concept_intro] and dy [concept_intro]
+declare gy [concept_intro] and gd [concept_intro]
+
+ML \<open>val order_once = FP.under_ring \<^context>;\<close>
+
+lemma
+  fixes R :: "int ring"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = FH.report \<^context> \<^const_name>\<open>ring\<close>;
+    val item = \<^prop>\<open>with_y R \<Longrightarrow> group Extra\<close>;
+    val stored = FP.stores \<^context> [\<^prop>\<open>ring R\<close>] item;
+    val _ = FH.check "walked once: gy and gd, stored only where gd is read first"
+      (stored = (hd order_once = \<^const_name>\<open>domain\<close>));
+  \<close>
+  show True ..
+qed
+
+declare gy [concept_intro del] and gd [concept_intro del]
+declare gy' [concept_intro] and gd' [concept_intro]
+
+lemma
+  fixes R :: "int ring"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = FH.report \<^context> \<^const_name>\<open>ring\<close>;
+    val order = FP.under_ring \<^context>;
+    val _ = FH.check "walked once: gy' and gd' are read in the other order"
+      (length order = 2 andalso order = rev order_once);
+    val item = \<^prop>\<open>with_y R \<Longrightarrow> group Extra\<close>;
+    val stored = FP.stores \<^context> [\<^prop>\<open>ring R\<close>] item;
+    val _ = FH.check "walked once: gy' and gd', stored only where gd' is read first"
+      (stored = (hd order = \<^const_name>\<open>domain\<close>));
+  \<close>
+  show True ..
+qed
+
+declare gy' [concept_intro del] and gd' [concept_intro del]
+  and yd [concept_intro del] and dy [concept_intro del]
 
 end
