@@ -38,7 +38,8 @@ lemma uses_new_foo: "alg.pm.p \<S> = alg.pm.p \<S>"
   by (rule foo) (rule pm_axiom)
 end
 
-text \<open>a theory that stored facts of a concept under two namings has two prefixes, by name\<close>
+text \<open>a theory that stored facts of a concept under two namings has two prefixes, the one with
+  the path first\<close>
 ML \<open>
   val prefixes = Concept_Package.recorded_prefixes \<^theory> "Side_Test.alg.pm";
   val _ =

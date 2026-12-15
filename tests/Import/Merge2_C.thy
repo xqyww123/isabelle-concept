@@ -121,4 +121,20 @@ val _ = if null (! failures) then () else error ("merge2_test: " ^ commas (rev (
 end
 \<close>
 
+text \<open>an instance declared under a path of the theory, with a lemma of its own by the name of a
+  rule that its concept has marked: Merge2_E reads that name\<close>
+
+setup \<open>Sign.mandatory_path "alg"\<close>
+
+concept_instance ab: m0
+  where carrier = "{6::nat}"
+  by -
+
+context alg.ab begin
+lemma r_b: "(6::nat) \<in> {6} \<or> False"
+  by simp
+end
+
+setup \<open>Sign.local_path\<close>
+
 end

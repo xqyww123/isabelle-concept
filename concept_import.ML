@@ -1123,12 +1123,13 @@ fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
   prefix: the segments under which copies are bound by names; with it, a note marked by
   concept_export gets its copy whatever the handlers say, with every declaration of the note,
   and the copies of a fact are bound by its name, as full_name and stored_facts have names;
-  without it the mark says nothing.  kind: that of the site, No_Site for a call with none.  At a
-  view every copy becomes a note of the host, whether declared there or not; at an instance in
-  a concept opened in a block, what is declared there, with the declarations that it has got;
-  at both a deletion becomes a note of the host where a note has been made under its key; a site
-  of another kind makes no note.  It gives the steps, the facts to bind, what is held and made and
-  named afterwards, the notes for the host, and the keys of the copies held since this call.
+  without it the mark says nothing.  prefixes: see site_prefixes.  kind: that of the site,
+  No_Site for a call with none.  At a view every copy becomes a note of the host, whether
+  declared there or not; at an instance in a concept opened in a block, what is declared there,
+  with the declarations that it has got; at both a deletion becomes a note of the host where a
+  note has been made under its key; a site of another kind makes no note.  It gives the steps,
+  the facts to bind, what is held and made and named afterwards, the notes for the host, and the
+  keys of the copies held since this call.
   make: how a copy is made, as make_copy at the place, given the number of the premise, the
   term with whether it is that of a note, and the fact.  holds: whether a concept fact holds at
   the place, for the handlers.  handler: that of a declaration at the place*)
@@ -1136,9 +1137,9 @@ fun import_notes thy
     {prepared: prepared, make: int -> term * bool * thm -> thm -> made option,
      holds: term -> bool, handler: Token.src -> handler option,
      todo: (string * term * thm lazy * note) list, concepts: string list,
-     kind: kind, name, prefix: (string * bool) list option, stored_facts,
-     full_name: binding -> string, named: string Symtab.table, copies: site_copy Termtab.table,
-     made: (thm * term) Termtab.table} =
+     kind: kind, name, prefix: (string * bool) list option, prefixes: string list,
+     stored_facts, full_name: binding -> string, named: string Symtab.table,
+     copies: site_copy Termtab.table, made: (thm * term) Termtab.table} =
   let
     val ctxt = Proof_Context.init_global thy;
     val at_view = (case kind of View _ => true | _ => false);
@@ -1240,14 +1241,17 @@ fun import_notes thy
       (facts |> sort (int_ord o apply2 (fn (A, _, _) => ~ (position A))), ([], []))
       |-> fold (fn (A, b, copies) => fn (taken, segments) =>
         let
-          val short = Long_Name.implode (map #1 (the prefix) @ [written_name b]);
-          val current = Facts.intern stored_facts short;
+          val under_prefix = Long_Name.implode (map #1 (the prefix));
+          val short = Long_Name.append under_prefix (written_name b);
+          fun means_another q =
+            let val current = Facts.intern stored_facts (Long_Name.append q (written_name b)) in
+              Facts.defined stored_facts current andalso
+                (case Symtab.lookup named current of
+                  SOME A' => position A' > position A
+                | NONE => true)
+            end;
           val mandatory =
-            member (op =) taken short orelse
-            Facts.defined stored_facts current andalso
-              (case Symtab.lookup named current of
-                SOME A' => position A' > position A
-              | NONE => true);
+            member (op =) taken short orelse exists means_another (under_prefix :: prefixes);
         in
           (*an entry without copies leaves the short name to the next*)
           ((not mandatory andalso not (null copies)) ? cons short) taken
@@ -1553,6 +1557,37 @@ fun provided_elsewhere thy t =
       in exists (fn (chain, cs) => reaches chain cs A id) nodes end;
   in excluded end;
 
+(*The concepts and instances in whose blocks the names of the copies of a site are read, each
+  with the path of its block, with which the prefix of the site begins: the concept of a view or
+  of an instance in a concept; the instance in that concept with which the path begins, by its
+  constant, which another theory may declare; the instance in whose context import_concept has
+  opened the site; a global instance itself*)
+fun blocks_of_site thy ({name, theorem, kind, prefix, ...}: site) =
+  let val path = map #1 prefix in
+    (case kind of
+      View C => [(C, [hd path])]
+    | Body (C, _) =>
+        (C, [hd path]) ::
+          (Term.add_const_names (structure_of thy (Thm.concl_of theorem)) []
+            |> filter (fn c =>
+                Concept_Instance.host_concept thy c = SOME C andalso
+                  Long_Name.base_name c = nth path 1)
+            |> map (rpair (take 2 path)))
+    | In_Context x => [(x, #segments (Concept_Instance.instance_elements thy x))]
+    | _ => [(name, path)])
+  end;
+
+(*for the lookup chain of those blocks: copies by a name are bound in this theory (7.4 of
+  CONCEPT_DESIGN_A_DECLARATION.md)*)
+fun record_prefixes site thy =
+  fold (uncurry Concept_Package.record_prefix) (blocks_of_site thy site) thy;
+
+(*the prefix of the site as those blocks read it, in each theory that has stored under it*)
+fun site_prefixes thy (site as {prefix, ...}: site) =
+  blocks_of_site thy site |> maps (fn (x, path) =>
+    Concept_Package.recorded_prefixes thy x |> map (fn q =>
+      Long_Name.implode (q :: drop (length path) (map #1 prefix))));
+
 (*A site is taken through the notes of its groups that it has not been through; an instance in
   a concept takes no note that has been through such an instance; of the ways by which the
   rules of one group come, one is taken, see by_one_way.  valid: see valid_notes; taken: the
@@ -1631,6 +1666,7 @@ fun process thy valid (site: site) taken =
             holds = holds, handler = get_handler thy,
             todo = todo, concepts = map #1 groups,
             kind = #kind site, name = #name site, prefix = SOME (#prefix site),
+            prefixes = site_prefixes thy site,
             stored_facts = Global_Theory.facts_of thy, full_name = Sign.full_name thy,
             named = #named site, copies = #copies site, made = #made site};
         (*the site has been through the notes of its groups: those offered to the ways that it
@@ -1757,8 +1793,11 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
           fold (fn key =>
             let val (u, prop) = dest_key key
             in Termtab.cons_list (prop, (#name site, u)) end) keys) results)
-      |> fold (fn (binding, copies) =>
-          Global_Theory.note_thms "" ((binding, []), [(copies, [])]) #> #2) (maps #bound results)
+      |> fold (fn {site, bound, ...} =>
+          not (null bound) ?
+            (fold (fn (binding, copies) =>
+              Global_Theory.note_thms "" ((binding, []), [(copies, [])]) #> #2) bound
+             #> record_prefixes site)) results
       |> Context.theory_map (apply_steps calls)
       |> add_notes made;
   in
@@ -1834,7 +1873,8 @@ fun import_at_own (notes: (string * note) list) thy =
            {prepared = prepared, make = proof_copy (import_simpset thy) parts,
             holds = #holds parts, handler = handler_at_own thy,
             todo = map (fn note => (C, #term prepared, fact, note)) notes', concepts = [C],
-            kind = No_Site, name = "", prefix = NONE, stored_facts = Global_Theory.facts_of thy,
+            kind = No_Site, name = "", prefix = NONE, prefixes = [],
+            stored_facts = Global_Theory.facts_of thy,
             full_name = Sign.full_name thy, named = Symtab.empty,
             copies = the_default Termtab.empty (Symtab.lookup (Own_Copies.get thy) C),
             made = Termtab.empty};
@@ -2683,7 +2723,7 @@ fun import_at prefix pos fact ctxt =
              {prepared = prepared, make = proof_copy (import_simpset thy) parts,
               holds = #holds parts, handler = get_handler thy, todo = todo,
               concepts = map #1 groups, kind = No_Site, name = "",
-              prefix = Option.map (fn b => [(Binding.name_of b, true)]) prefix,
+              prefix = Option.map (fn b => [(Binding.name_of b, true)]) prefix, prefixes = [],
               stored_facts = Proof_Context.facts_of ctxt,
               full_name = Proof_Context.full_name ctxt, named = Symtab.empty,
               copies = Termtab.empty, made = Termtab.empty};

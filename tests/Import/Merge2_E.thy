@@ -55,4 +55,38 @@ val _ = if null (! failures) then () else error ("merge2e_test: " ^ commas (rev 
 end
 \<close>
 
+text \<open>the lookup chain of a block has the prefixes of the theories whose copies by a name are
+  under it, also of one that has opened no block of it: Merge2_C has the rule r_b, but no block
+  of the instance mb, of w, of m0.part or of m0.part_b, which another theory than that of m0
+  declares, nor of mp, in whose context part is a site (7.4)\<close>
+
+ML \<open>fun meant ctxt name = #1 (Thm.get_name_hint (Proof_Context.get_thm ctxt name))\<close>
+
+context mb begin
+ML \<open>\<^assert> (meant \<^context> "r_b" = "Merge2_C.mb.m0.r_b")\<close>
+end
+
+context w begin
+ML \<open>\<^assert> (meant \<^context> "v.r_b" = "Merge2_C.w.v.m0.r_b")\<close>
+end
+
+context m0.part begin
+ML \<open>\<^assert> (meant \<^context> "r_b" = "Merge2_C.m0.part.m0.r_b")\<close>
+end
+
+context m0.part_b begin
+ML \<open>\<^assert> (meant \<^context> "r_b" = "Merge2_C.m0.part_b.m0.r_b")\<close>
+end
+
+context mp begin
+ML \<open>\<^assert> (meant \<^context> "part.r_b" = "Merge2_C.mp.part.m0.r_b")\<close>
+end
+
+text \<open>what a block has stored under a path of the theory comes before the copies of that
+  theory, which are bound without the path\<close>
+
+context alg.ab begin
+ML \<open>\<^assert> (meant \<^context> "r_b" = "Merge2_C.alg.ab.r_b")\<close>
+end
+
 end

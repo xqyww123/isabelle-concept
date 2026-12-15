@@ -676,15 +676,15 @@ fun close entailments (registered: registered_entailment Termtab.table) =
       |> Symtab.map (K (fn (distance, _, props) => {distance = distance, path = rev props}));
   in Symtab.map (K o pairs) by_premise end;
 
-(*prefixes: by the name of a concept or an instance, the prefixes under which its declaration and
-  its blocks store, each with the number of ancestors of the theory.  given: by the name of a
-  concept, the concepts of the concept facts that a fact of it gives along parent edges
-  (concepts_given), itself included; made where the concept is declared, which is right since the
-  edges of a concept are written there alone and do not change.  registered: the entailments
-  that the user registers, by the propositions by which they are registered.  closure: theirs
-  (close), made again where they change, and at a merge unless the merged ones are those of one
-  side, whose closure it keeps, as at almost every merge.  No declaration of a concept changes
-  it, since the ancestors of a concept are fixed where it is declared*)
+(*prefixes: by the name of a concept or an instance, the prefixes under which its declaration,
+  its blocks and the import store, each with the number of ancestors of the theory.  given: by
+  the name of a concept, the concepts of the concept facts that a fact of it gives along parent
+  edges (concepts_given), itself included; made where the concept is declared, which is right
+  since the edges of a concept are written there alone and do not change.  registered: the
+  entailments that the user registers, by the propositions by which they are registered.
+  closure: theirs (close), made again where they change, and at a merge unless the merged ones
+  are those of one side, whose closure it keeps, as at almost every merge.  No declaration of a
+  concept changes it, since the ancestors of a concept are fixed where it is declared*)
 structure Data = Theory_Data
 (
   type T =
@@ -732,8 +732,8 @@ fun block_prefix thy path =
   (length (Context.ancestors_of thy),
     Long_Name.qualifier (Name_Space.full_name (block_naming path (Sign.naming_of thy)) unnamed));
 
-(*that a concept, an instance or a block of one stores under the prefix of a path in this
-  theory, for the lookup chain of its blocks*)
+(*that a concept, an instance, a block of one, or the import of named copies there stores under
+  the prefix of a path in this theory, for the lookup chain of its blocks*)
 fun record_prefix name path thy =
   thy |> Data.map (fn {concepts, entailments, prefixes, given, registered, closure} =>
     {concepts = concepts, entailments = entailments,
@@ -1828,11 +1828,15 @@ fun declare header = apfst #1 o declare' (K (K (K []))) header;
 
 (* the lookup chain *)
 
-(*the prefixes under which the declaration and the blocks of a concept or an instance store: that
-  of a theory with more ancestors first, so a theory before those it imports; then by name*)
+(*the prefixes under which the declaration and the blocks of a concept or an instance store, and
+  the import its named copies: that of a theory with more ancestors first, so a theory before
+  those it imports; then the longer one, so in a theory with its own path what a block stores
+  before the copies, which are bound without that path; then by name*)
 fun recorded_prefixes thy name =
   Symtab.lookup_list (#prefixes (Data.get thy)) name
-  |> sort (prod_ord (rev_order o int_ord) string_ord) |> map #2;
+  |> sort (prod_ord (rev_order o int_ord)
+      (rev_order o int_ord o apply2 Long_Name.count ||| string_ord))
+  |> map #2;
 
 (*the prefixes that resolve a short name in a block first: that of the block in this theory,
   then those recorded under its name*)

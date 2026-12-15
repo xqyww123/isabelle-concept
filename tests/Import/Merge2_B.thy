@@ -17,4 +17,25 @@ concept_instance wj: w
 concept 'a q0 = carrier :: "'a set"
   + q: "'a w" where carrier = carrier
 
+text \<open>an instance in the concept of another theory\<close>
+
+concept_instance (in m0) part_b: m0
+  where carrier = A
+  if s: "A \<subseteq> m0.carrier \<S>"
+  for A :: "'a set"
+  sorry
+
+import_concept (in m0) part_b
+
+text \<open>an instance with a parameter, which is no site itself, and in its context a site\<close>
+
+concept_instance mp: m0
+  where carrier = "{n}"
+  for n :: nat
+  by -
+
+context mp begin
+import_concept part
+end
+
 end

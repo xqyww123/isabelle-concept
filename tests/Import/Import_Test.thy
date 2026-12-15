@@ -94,6 +94,11 @@ fun fact ctxt name part =
   | SOME ths => (out ("  " ^ name ^ ": " ^ string_of_int (length ths) ^ " theorems"); false)
   | NONE => (out ("  " ^ name ^ ": no such fact"); false));
 
+(*the full name of the fact that a name means*)
+fun meant ctxt name =
+  let val full = #1 (Thm.get_name_hint (Proof_Context.get_thm ctxt name))
+  in out ("  " ^ name ^ " means " ^ full); full end;
+
 (*the attribute of this name with these arguments on the fact fails with this text*)
 fun fails ctxt (fact, attribute, args) part =
   let
@@ -802,6 +807,55 @@ val _ = instance_case \<^context>
         map (Test.shown_term \<^context>) (Thm.hyps_of th) =
           [Test.shown \<^context> assumed]
     end);
+\<close>
+
+text \<open>a name with its concept is the copy that the instance has by a name, where it has one; with
+  its theory it is the fact of the concept (11.5 of CONCEPT_DESIGN_C_INSTANCE.md)\<close>
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  val general = "Import_Test.monoid.twice";
+in
+  val _ = Test.check "context monoid.sub: monoid.twice is the copy"
+    (Test.meant ctxt "monoid.twice" = "Import_Test.monoid.sub.monoid.twice");
+  val _ = Test.check "context monoid.sub: monoid.one_in is the copy, one_in the fact of the instance"
+    (Test.meant ctxt "monoid.one_in" = "Import_Test.monoid.sub.monoid.one_in" andalso
+      Test.meant ctxt "one_in" = "Import_Test.monoid.sub.one_in");
+  val _ = Test.check "context monoid.sub: with its theory, the fact of the concept"
+    (Test.meant ctxt general = general);
+  val _ = Test.check "context monoid.sub: that fact is printed by a name that is read back"
+    (Test.meant ctxt (#2 (Proof_Context.markup_extern_fact ctxt general)) = general);
+end
+\<close>
+end
+
+text \<open>an instance declared under a path of the theory: its own fact keeps the short name (7.4)\<close>
+
+concept 'a np = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+setup \<open>Sign.mandatory_path "alg"\<close>
+
+concept_instance npi: np
+  where carrier = "{3::nat}"  one = 3
+  by auto
+
+context alg.npi begin
+lemma np_own: "(3::nat) \<in> {3} \<or> False"
+  by simp
+end
+
+setup \<open>Sign.local_path\<close>
+
+lemma (in np) np_own [concept_export]: "np.one \<S> \<in> np.carrier \<S> \<or> False"
+  sorry
+
+context alg.npi begin
+ML \<open>
+val _ = Test.check "context alg.npi: np_own is the fact of the instance, np.np_own the copy"
+  (Test.meant \<^context> "np_own" = "Import_Test.alg.npi.np_own" andalso
+    Test.meant \<^context> "np.np_own" = "Import_Test.npi.np.np_own");
 \<close>
 end
 
