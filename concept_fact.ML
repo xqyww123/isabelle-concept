@@ -45,8 +45,15 @@ val search = Concept_Search.search;
 
 val prove = Concept_Search.prove;
 
-fun unconditional_fact closing ctxt goal =
-  Option.map (prove ctxt) (Concept_Search.search_unconditional closing ctxt goal);
+(*what a search without conditions proves; stopped: what is done with the way where the counter
+  of goals stops it*)
+fun unconditional_proof stopped closing ctxt goal =
+  (case Concept_Search.unconditional_with_way closing ctxt goal of
+    (Intro.Found {value, ...}, _) => SOME (prove ctxt value)
+  | (Intro.Failed Intro.Stopped, way) => (stopped way; NONE)
+  | (Intro.Failed _, _) => NONE);
+
+fun unconditional_fact closing = unconditional_proof (K ()) closing;
 
 (*the closing of the call sites that bound it: the simplifier, within the steps of
   concept_fact_condition_solver_step_limit*)
@@ -100,8 +107,8 @@ type how =
 (** the solver of the selector Simpset; a subgoal closed without conditions **)
 
 (*a concept fact is searched without conditions; what the search proves closes the subgoal*)
-fun solve_fact_tac closing ctxt goal i =
-  (case unconditional_fact closing ctxt goal of
+fun solve_fact_tac stopped closing ctxt goal i =
+  (case unconditional_proof stopped closing ctxt goal of
     SOME th => resolve_tac ctxt [th] i
   | NONE => no_tac);
 
@@ -115,7 +122,7 @@ val concept_condition =
       \<^Const_>\<open>Trueprop for \<open>Const (c, _) $ _\<close>\<close> =>
         if c = Concept_Type.base_name (Proof_Context.theory_of ctxt) andalso
           not (Term.exists_subterm is_Var goal)
-        then solve_fact_tac (bounded_simplifier ctxt) ctxt goal i
+        then solve_fact_tac (K ()) (bounded_simplifier ctxt) ctxt goal i
         else no_tac
     | _ => no_tac)));
 
@@ -132,19 +139,20 @@ val solver_in_simp = Concept_Search.solver_in_simp;
   premises of the subgoal are assumed as the caller says (how): at the solvers as simp assumes
   those of a subgoal (assumed_by_simp), so the handler concept treats them as it treats the
   premises of every simplification.  Nothing is instantiated; a schematic type variable stays as
-  it is, since an entry is matched against the goal*)
-fun unconditional_tac ({closing, assume}: how) ctxt =
+  it is, since an entry is matched against the goal.  stopped: as for unconditional_proof*)
+fun unconditional_tac stopped ({closing, assume}: how) ctxt =
   SUBGOAL (fn (goal, i) =>
     let
       val thy = Proof_Context.theory_of ctxt;
       val concl = Logic.strip_assums_concl goal;
     in
       if Term.exists_subterm is_Var concl then no_tac
-      else if is_some (Intro.dest_fact thy goal) then solve_fact_tac (closing ctxt) ctxt goal i
+      else if is_some (Intro.dest_fact thy goal) then
+        solve_fact_tac stopped (closing ctxt) ctxt goal i
       else if is_some (Intro.dest_fact thy concl) then
         Concept_Type.FOCUS_PREMS (fn {context = ctxt', asms, concl, ...} =>
           let val ctxt'' = #2 (assume asms ctxt')
-          in solve_fact_tac (closing ctxt'') ctxt'' (Thm.term_of concl) 1 end) ctxt i
+          in solve_fact_tac stopped (closing ctxt'') ctxt'' (Thm.term_of concl) 1 end) ctxt i
       else no_tac
     end);
 
@@ -275,6 +283,9 @@ fun told {warn_goal_limit} ctxt (result, way) =
     | Intro.Failed Intro.Stopped => (warn (gave_up ctxt); NONE)
     | Intro.Failed _ => NONE)
   end;
+
+(*what the user is told where the counter of goals stops a search without conditions*)
+fun told_stopped args ctxt way = ignore (told args ctxt (Intro.Failed Intro.Stopped, way));
 
 
 
@@ -453,8 +464,9 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
                 proved_in {max_distance = max_distance, maxidx = maxidx} closing sc;
             in (told {warn_goal_limit = warn_goal_limit} ctxt (result, way), report) end
           else
-            (Concept_Search.search_unconditional (closing ctxt') ctxt' concl
-              |> Option.map (lift_to_subgoal maxidx sc o prove ctxt'), K ());
+            (unconditional_proof (told_stopped {warn_goal_limit = warn_goal_limit} ctxt)
+                (closing ctxt') ctxt' concl
+              |> Option.map (lift_to_subgoal maxidx sc), K ());
         fun instantiated () = if instantiate then instantiations ctxt i st sc else Seq.empty;
       in
         (case as_it_stands of
@@ -491,12 +503,13 @@ fun fact_tac {instantiate, conditions, max_distance, warn_goal_limit} (how: how)
         {instantiate = instantiate andalso schematic, conditions = conditions,
          max_distance = max_distance, warn_goal_limit = warn_goal_limit}
         how ctxt i st
-    else unconditional_tac how ctxt i st
+    else
+      unconditional_tac (told_stopped {warn_goal_limit = warn_goal_limit} ctxt) how ctxt i st
   end;
 
 (*the conditions closed by the simplifier within its bound and the premises assumed, as by the
-  method; with the table of the concept cache that with_assumed_cache gives.  max_distance and
-  warn_goal_limit act only on the search with conditions*)
+  method; with the table of the concept cache that with_assumed_cache gives.  max_distance acts
+  only on the search with conditions; warn_goal_limit on both*)
 fun concept_fact_tac args ctxt =
   SUBGOAL (fn (subgoal, i) =>
     with_assumed_cache subgoal
@@ -523,7 +536,8 @@ fun concept_fact_solver {instantiate} =
   Simplifier.mk_solver "concept_fact" (fn ctxt =>
     let val how = {closing = K (Concept_Search.simplifier NONE), assume = assumed_by_simp} in
       if not (Config.get ctxt solver_in_simp) then K no_tac
-      else if instantiate andalso Concept_Type.making_form ctxt then unconditional_tac how ctxt
+      else if instantiate andalso Concept_Type.making_form ctxt then
+        unconditional_tac (K ()) how ctxt
       else
         fact_tac
           {instantiate = instantiate, conditions = false, max_distance = NONE,

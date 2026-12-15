@@ -1369,6 +1369,8 @@ sig
   val search_with_way: {max_distance: int option, closing: closing} -> Proof.context -> term ->
     found Concept_Reasoner.result * Concept_Reasoner.entry list * ((term -> term) -> unit)
   val may_loop: Proof.context -> Concept_Reasoner.entry list -> string
+  val unconditional_with_way: closing -> Proof.context -> term ->
+    found Concept_Reasoner.result * Concept_Reasoner.entry list
   val search_unconditional: closing -> Proof.context -> term -> found option
   val closing_run_for_tests: closing -> Proof.context -> term -> term * thm option option
   val tidy: Proof.context -> found -> {conditions: term list, proof: thm lazy}
@@ -4107,8 +4109,14 @@ fun may_loop ctxt way =
     | _ => "\nThe following rules may loop:" ^ implode (map (fn e => "\n  " ^ shown e) named))
   end;
 
+(*a search without conditions: its result, and the way as search_with_way gives it*)
+fun unconditional_with_way closing ctxt prop =
+  let val (result, {way, ...}, _) =
+    run {max_leaps = 1, unconditional = true, closing = closing} ctxt prop
+  in (result, way) end;
+
 fun search_unconditional closing ctxt prop =
-  (case #1 (run {max_leaps = 1, unconditional = true, closing = closing} ctxt prop) of
+  (case #1 (unconditional_with_way closing ctxt prop) of
     Intro.Found {value, ...} => SOME value
   | Intro.Failed _ => NONE);
 
