@@ -1076,4 +1076,63 @@ ML \<open>
       "no error";
 \<close>
 
+section \<open>A rewriting whose left side is a part of a variable\<close>
+
+text \<open>An equation of rewrites whose left side is, under views of major parents, a variable (a
+  parameter, the structure of a block, a variable of the equation) or a term with a variable at
+  its head would rewrite that part of every structure of its type: refused in both modes, with
+  the approved text (CONCEPT_DESIGN_C_INSTANCE.md 8.2), on the left side as it is stored, the
+  arguments of its head rewritten.  Also where an attribute makes the equation so: then after
+  the proof, citing the equation as it is stored, at the equation.\<close>
+
+definition vbase :: "'a group \<Rightarrow> 'a monoid" where "vbase G = group.monoid G"
+
+concept_instance vm: "'a marked"
+  where group = "G"  mark = "monoid.one (group.monoid G)"
+  if G: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val simp_lemma = "\nPlease state it as a simp lemma instead";
+  fun every_variable eq x T =
+    "The rewriting \"" ^ eq ^ "\"⌂ cannot have the monoid part of the variable \"" ^ x ^
+      "\" as its left side, since it would rewrite that of every \"" ^ T ^ "\"" ^ simp_lemma;
+
+  (*a parameter; a variable of the equation, in both modes*)
+  val _ = check (on_param "group.monoid K = under K") (every_variable "group.monoid K = under K" "K" "'a group");
+  val _ = check (on_ints "group.monoid G = zint") (every_variable "group.monoid G = zint" "G" "int group");
+  val _ =
+    check (declared "declare [[concept_strict_mode]]\n" "\"int group\"" group_fields "group.monoid G = zint")
+      (every_variable "group.monoid G = zint" "G" "int group");
+  (*a term with a variable at its head*)
+  val _ = check (on_ints "group.monoid (F (0::int)) = zint")
+    ("The rewriting \"group.monoid (F (0::int)) = zint\"⌂ cannot have the monoid part of \"F 0\" as its left side, as \"F\" is a variable" ^
+      simp_lemma);
+  (*the structure of a block*)
+  val _ =
+    check (complaint thy ("concept_instance (in group) sub10: group = \"\<S>\"\n\
+      \  rewrites \"group.monoid \<S> = under \<S>\""))
+    (every_variable "group.monoid \<S> = under \<S>" "\<S>" "'a group");
+  (*a parameter under a part that its source gives, where its condition holds: as stored (on
+    this theory, which has vm)*)
+  val _ =
+    check (complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\"  inv = \"group.inv K\"\n\
+      \  rewrites \"group.monoid (marked.group (vm K)) = under K\"\n  if K: \"'a group\""))
+    (every_variable "group.monoid (marked.group (vm K)) = under K" "K" "'a group");
+  (*made so by attributes: after the proof, at the equation (line 2), as a meta equality too;
+    printed as stored, so with vbase, whose name no constant of HOL has (HOL has an under)*)
+  fun turned atts =
+    complaint thy ("concept_instance e: \"int group\"" ^ group_fields ^
+      "\n  rewrites " ^ atts ^ ": \"vbase (G :: int group) = group.monoid G\"\n\
+      \  by (auto simp: algebra_simps vbase_def)");
+  val msg = turned "[symmetric]";
+  val _ = check msg (every_variable "group.monoid G = vbase G" "G" "int group");
+  val _ = \<^assert> (#2 (marks msg) = ["2"]);
+  val _ =
+    check (turned "[symmetric, THEN eq_reflection]")
+      (every_variable "group.monoid G \<equiv> vbase G" "G" "int group");
+\<close>
+
 end
