@@ -132,6 +132,7 @@ sig
   val add_system_entries: Position.T -> {rule: thm, safety: safety, through_body: bool} list ->
     theory -> theory
   datatype declaration = Concept_Definition of string | Instance of string
+  val left_side: thm -> term
   val variable_below_views: theory -> term -> term option
   val add_instance_equations:
     {declaration: declaration, conditioned: bool, rewrites: thm list, pos: Position.T} ->
@@ -6713,26 +6714,28 @@ fun system_entries source pos rules =
         |>> through_body ? map row_through_body)
     |> split_list |>> flat ||> flat);
 
-(*the rules of an import*)
+(*rules of the system: those of an import, and the rule that a rewrite proves*)
 val add_system_entries = system_entries (Rule o rule_prop);
 
 (*Of a left side l = V u, V a nonempty chain of views of major parents: u, where it is a
   variable or has one at its head.  An equation with such a left side would rewrite V of every
-  structure of that type, or of every application of the variable, and no rule can stand for it
-  in the table, whose key would be schematic*)
+  structure of that type, or of every application of the variable.  Schematic in a stored
+  rewrite, where no rule can stand for it, as its key would be schematic; fixed where zone C
+  reads the equation before it is stored (Concept_Instance.check_variable_left_side)*)
 fun variable_below_views thy l =
   (case Concept_Type.strip_major_views thy l of
     (_ :: _, u) => (case Term.head_of u of Var _ => SOME u | Free _ => SOME u | _ => NONE)
   | ([], _) => NONE);
 
 (*The rule about concept that a rewrite A ==> V u = r proves, V a chain of views of major
-  parents: A ==> concept r ==> concept (V u), whose entry is A ==> concept r' ==> concept u
-  (B 3.6).  So a fact that the rewrite takes from the form V u still gives concept u, as
-  strengthening gives it on that form.  A rewrite l == r is read as l = r.  None where
-  strengthening gives nothing on u either: V empty, u under a variable at its head, a view of a
-  field at the head of u, the hidden field of u literally True; and none that the search cannot
-  use: a concept premise about u below views, or one with a variable that neither the
-  conclusion nor a condition has, which stays schematic (B 8.1)*)
+  parents: A ==> concept r ==> concept (V u), whose entry is A ==> concept r' ==> concept u.
+  So a fact that the rewrite takes from the form V u still gives concept u, as strengthening
+  gives it on that form.  A rewrite l == r is read as l = r.  None where strengthening gives
+  nothing on u either: V empty, u a variable or under one at its head (variable_below_views),
+  a view of a field at the head of u, the hidden field of u literally True.  None where it adds
+  nothing: a concept premise is about u below views, and gives concept u by itself.  None that
+  the search cannot use: a concept premise with a variable that neither the conclusion nor a
+  condition has, which stays schematic (B 8.1)*)
 fun rewrite_concept_rule thy e =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -6757,13 +6760,15 @@ fun rewrite_concept_rule thy e =
         val rule =
           e' RS infer_instantiate ctxt [(("P", i), Thm.cterm_of ctxt P)]
             (Thm.incr_indexes i @{thm ssubst});
+        (*u as the rule has it, its variables renamed by the resolution*)
+        val u' = Concept_Type.below_major_views thy (#3 (the (dest_fact thy (Thm.concl_of rule))));
         val (concept_prems, conditions) =
           List.partition (is_concept_premise thy) (Thm.prems_of rule);
         val others = Thm.concl_of rule :: conditions;
         val (vars, tvars) = (fold Term.add_vars others [], fold Term.add_tvars others []);
         fun useless prem =
           (case dest_fact thy (Logic.strip_assums_concl prem) of
-            SOME (_, _, w) => Concept_Type.below_major_views thy w aconv u
+            SOME (_, _, w) => Concept_Type.below_major_views thy w aconv u'
           | NONE => false) orelse
           exists (not o member (op =) vars) (Term.add_vars prem []) orelse
           exists (not o member (op =) tvars) (Term.add_tvars prem []);

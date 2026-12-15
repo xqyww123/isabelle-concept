@@ -1107,9 +1107,22 @@ concept_instance vqc: monoid
 lemma "monoid (group.monoid (vqf4 vqx)) \<Longrightarrow> concept (vqf4 vqx)" by concept_fact
 
 ML \<open>
+  (*whether some entry for the goal has a concept premise on a term with the constant c at its
+    head*)
+  fun has_premise_on ctxt goal c =
+    Concept_Reasoner.entries_for ctxt goal |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
+      Thm.prems_of rule |> exists (fn prem =>
+        (case Concept_Package.dest_fact (Proof_Context.theory_of ctxt) prem of
+          SOME (_, _, w) => (case Term.head_of w of Const (d, _) => d = c | _ => false)
+        | NONE => false)));
   val _ =
     \<^assert>
-      (null (entries_with \<^context> \<^prop>\<open>concept (vqf4 vqx)\<close> [\<^prop>\<open>concept vqfoo\<close>]));
+      (not (has_premise_on \<^context> \<^prop>\<open>concept (vqf4 vqx)\<close> \<^const_name>\<open>vqfoo\<close>));
+  (*a goal that nothing gives fails as without the equation*)
+  val _ =
+    \<^assert>
+      (complaint \<^theory> "lemma \"monoid vqfoo \<Longrightarrow> concept (vqf4 vqx)\" by concept_fact" <>
+        "no error");
   val _ =
     \<^assert>
       (Concept_Reasoner.entries_for \<^context> \<^prop>\<open>concept (vqf5 vqx)\<close>
@@ -1119,6 +1132,96 @@ ML \<open>
             [SOME (_, _, c), NONE, SOME (_, _, foo)] =>
               Term.head_of c aconv \<^Const>\<open>vqc\<close> andalso foo aconv \<^Const>\<open>vqfoo\<close>
           | _ => false)));
+  val _ = \<^assert> (Concept_Reasoner.sources_agree \<^theory>);
+  val _ = \<^assert> (Concept_Reasoner.index_agrees \<^theory>);
+\<close>
+
+text \<open>A rule of the theory with the conclusion on the monoid part.  Registered before the
+  equation, strengthening has stored concept of the structure below the view beside it, and
+  completion rewrites the entry itself to vqfoo.  Registered after it, the entry is stored on
+  vqfoo, and only the rule of the equation gives the goal on the structure.\<close>
+
+axiomatization vqP :: bool and vqf6 :: "int \<Rightarrow> int group"
+  where vqf6_monoid: "group.monoid (vqf6 vqx) = vqfoo"
+    and vqP_monoid: "vqP \<Longrightarrow> monoid vqfoo"
+
+lemma [concept_intro]: "vqP \<Longrightarrow> monoid (group.monoid (vqf6 vqx))"
+  by (simp add: vqf6_monoid vqP_monoid)
+
+concept_instance vqi6: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "group.monoid (vqf6 vqx) = vqfoo"
+  by (auto simp: algebra_simps vqf6_monoid)
+
+lemma [concept_intro]: "vqP \<Longrightarrow> monoid (group.monoid (vqf vqx))"
+  by (simp add: vqf_monoid vqP_monoid)
+
+lemma "vqP \<Longrightarrow> concept (vqf6 vqx)" by concept_fact
+lemma "vqP \<Longrightarrow> concept (vqf vqx)" by concept_fact
+
+text \<open>A view of a field at the head of the term below the views: strengthening reads nothing
+  there, and no rule is made.\<close>
+
+axiomatization vqR :: "int rgm"
+  where vqR_monoid: "group.monoid (rgm.add vqR) = vqfoo"
+
+concept_instance vqi7: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e: "group.monoid (rgm.add vqR) = vqfoo"
+  by (auto simp: algebra_simps vqR_monoid)
+
+ML \<open>
+  val _ =
+    \<^assert> (is_some (Concept_Type.view_concept \<^theory> \<^const_name>\<open>rgm.add\<close>));
+  val _ =
+    \<^assert>
+      (not (has_premise_on \<^context> \<^prop>\<open>concept (rgm.add vqR)\<close> \<^const_name>\<open>vqfoo\<close>));
+\<close>
+
+text \<open>An equation on the instance's own view, under its condition, as the reasoner gets it: the
+  premise concept (vqg ?n) is the conclusion of the rule below the view, and no rule is made.\<close>
+
+concept_instance vqg: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  if c: "0 \<le> n"
+  for n :: int
+  by (auto simp: algebra_simps)
+
+axiomatization vqM :: "int \<Rightarrow> int monoid"
+  where vqg_own: "concept (vqg n) \<Longrightarrow> group.monoid (vqg n) = vqM n"
+
+setup \<open>
+  Context.theory_map
+    (Concept_Reasoner.add_instance_equations
+      {declaration = Concept_Reasoner.Instance "test: vqg_own", conditioned = true,
+       rewrites = @{thms vqg_own}, pos = Position.none})\<close>
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (not (has_premise_on \<^context> \<^prop>\<open>concept (vqg n)\<close> \<^const_name>\<open>vqM\<close>) andalso
+        not (has_premise_on \<^context> \<^prop>\<open>group (vqg n)\<close> \<^const_name>\<open>vqM\<close>));
+\<close>
+
+text \<open>An instance in a concept: the rule passes through the instance.  The equation mentions
+  the structure of the block, so the rule keeps it.\<close>
+
+axiomatization vqf8 :: "'a group \<Rightarrow> 'a group" and vqfoo8 :: "'a group \<Rightarrow> 'a monoid"
+  where vqf8_monoid: "group.monoid (vqf8 G) = vqfoo8 G"
+
+concept_instance (in group) vqs: monoid = "group.monoid \<S>"
+  rewrites e: "group.monoid (vqf8 \<S>) = vqfoo8 \<S>"
+  by (auto simp: vqf8_monoid)
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (Concept_Reasoner.entries_for \<^context> \<^prop>\<open>concept (vqf8 (G :: int group))\<close>
+        |> exists (fn {rule, ...}: Concept_Reasoner.entry =>
+          has_premise_on \<^context> (Thm.concl_of rule) \<^const_name>\<open>vqfoo8\<close> andalso
+          (case Concept_Reasoner.entry_note \<^theory> (Concept_Reasoner.rule_prop rule) of
+            SOME (_, through_body) => through_body
+          | NONE => false)));
   val _ = \<^assert> (Concept_Reasoner.sources_agree \<^theory>);
   val _ = \<^assert> (Concept_Reasoner.index_agrees \<^theory>);
 \<close>
