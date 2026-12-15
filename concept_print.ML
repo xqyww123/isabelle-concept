@@ -43,6 +43,13 @@ fun spaced prts = Pretty.block (separate (Pretty.str " ") prts);
 fun clause_item ctxt (path, t) =
   spaced [Pretty.str (space_implode "." path), Pretty.str "=", Syntax.pretty_term ctxt t];
 
+(*a: prt*)
+fun labelled a prt = spaced [Pretty.str (a ^ ":"), prt];
+
+(*x :: "T"*)
+fun typed ctxt (x, T) =
+  spaced [Pretty.str x, Pretty.str "::", Pretty.quote (Syntax.pretty_typ ctxt T)];
+
 (*the head: concept, the option no_type_reuse where it gave the concept its type, the type
   parameters, the name, and the major parent*)
 fun pretty_head ctxt name =
@@ -83,44 +90,47 @@ fun pretty_assumes ctxt name S =
     fun assumption {kind = Concept_Package.Major _, ...} = NONE
       | assumption {kind = Concept_Package.View _, ...} = NONE
       | assumption ({name = SOME (a, _), rule, ...}: Concept_Package.component) =
-          SOME (spaced
-            [Pretty.str (Long_Name.base_name a ^ ":"), Syntax.pretty_term ctxt (prop rule)])
+          SOME (labelled (Long_Name.base_name a) (Syntax.pretty_term ctxt (prop rule)))
       | assumption _ = NONE;
   in map_filter assumption (#components (Concept_Package.the_concept thy name)) end;
 
-(*the nested instances whose host is the concept, by their base names; each term with the
-  structure of the host as S.  The clauses if and for, and named clauses, wait for zone C's
-  record of the declaration (CONCEPT_PRINT_CONCEPT_PLAN.md 2.4): an instance declared by named
-  clauses has its head alone*)
-fun pretty_instances ctxt explicit name S =
+(*the nested instances whose host is the concept, by their base names, as zone C's record of
+  each declaration has them, the values of the where clauses from the type layer; the terms over
+  the parameters of the instance, the structure of the host being S.  The where clauses are
+  printed with the structure written, the conditions in the block; in both the instance's other
+  parameters are fixed*)
+fun pretty_instances ctxt explicit name =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun instance ({name = x, concept = (Ts, D), params, ...}: Concept_Type.instance) =
+    fun instance ({name = x, concept = (Ts, D), named, if_, for_, ...}
+        : Concept_Instance.declared_instance) =
       let
-        val (host, others) = (hd params, tl params);
-        val tyenv =
-          Sign.typ_match thy (Logic.varifyT_global (fastype_of host), fastype_of S) Vartab.empty;
-        val inst_typ = Envir.subst_type tyenv o Logic.varifyT_global;
-        val host' = Term.map_types inst_typ host;
-        val inst = Term.subst_free [(host', S)] o Term.map_types inst_typ;
-        val (_, explicit') =
-          Proof_Context.add_fixes
-            (map (fn t => let val (y, T) = dest_Free (inst t) in (Binding.name y, SOME T, NoSyn) end)
-              others) explicit;
+        val {params, ...} = the (Concept_Type.get_instance thy x);
+        val fixes = map ((fn (y, T) => (Binding.name y, SOME T, NoSyn)) o dest_Free) (tl params);
+        val (_, explicit') = Proof_Context.add_fixes fixes explicit;
+        val (_, block) = Proof_Context.add_fixes fixes ctxt;
+        fun pretty_parent (Us, E) = Pretty.quote (Syntax.pretty_typ ctxt (Type (E, Us)));
         val short = Long_Name.base_name x;
-        val typ = Pretty.quote (Syntax.pretty_typ ctxt (Type (D, map inst_typ Ts)));
-        val name_typ = [Pretty.str (short ^ ":"), typ];
+        val name_typ = labelled short (pretty_parent (Ts, D));
         val (head, where_) =
           (case Concept_Type.instance_where_clauses thy x of
-            Concept_Type.Where_Named => (spaced name_typ, [])
+            Concept_Type.Where_Named =>
+              (name_typ,
+                map (fn (a, t) => labelled a (Syntax.pretty_term explicit' t)) named)
           | Concept_Type.Where_Whole t =>
-              (spaced (name_typ @ [Pretty.str "=", Syntax.pretty_term explicit' (inst t)]), [])
+              (spaced [name_typ, Pretty.str "=", Syntax.pretty_term explicit' t], [])
           | Concept_Type.Where_Clauses clauses =>
-              (spaced name_typ, map (clause_item explicit' o apsnd inst) clauses));
-      in {name = short, head = head, where_ = where_, if_ = [], for_ = []} end;
+              (name_typ, map (clause_item explicit') clauses));
+        fun condition (a, Concept_Instance.Structure_Clause p) = labelled a (pretty_parent p)
+          | condition (a, Concept_Instance.Proposition_Clause prop) =
+              labelled a (Syntax.pretty_term block prop);
+      in
+        {name = short, head = head, where_ = where_, if_ = map condition if_,
+         for_ = map (typed ctxt o dest_Free) for_}
+      end;
   in
-    Concept_Type.instances thy
-    |> filter (fn {name = x, ...} => Concept_Instance.host_concept thy x = SOME name)
+    Concept_Instance.declared_instances thy
+    |> filter (fn {host, ...} => host = SOME name)
     |> map instance
     |> sort (string_ord o apply2 #name)
   end;
@@ -151,7 +161,7 @@ fun print_of thy name =
         val keys = notations |> filter (fn (_, cands) => exists (fn c => own c term) cands);
       in
         {name = x, const = const, concept = concept,
-         line = spaced [Pretty.str x, Pretty.str "::", Pretty.quote (Syntax.pretty_typ ctxt T)],
+         line = typed ctxt (x, T),
          symbols = map (annotation o #1) keys,
          where_ = map (clause_item explicit) where_}
       end;
@@ -163,7 +173,7 @@ fun print_of thy name =
         | rest => map Pretty.str (Concept_Notation.key_lines ctxt (key, rest))));
   in
     {head = pretty_head ctxt name, components = map component components,
-     assumes = pretty_assumes ctxt name S, instances = pretty_instances ctxt explicit name S,
+     assumes = pretty_assumes ctxt name S, instances = pretty_instances ctxt explicit name,
      other_symbols = other_symbols}
   end;
 

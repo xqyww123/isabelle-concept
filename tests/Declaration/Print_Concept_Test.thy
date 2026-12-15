@@ -4,10 +4,7 @@ begin
 
 text \<open>The command print_concept (zone A's design 7.12, CONCEPT_PRINT_CONCEPT_PLAN.md): what it
   prints of a concept, word for word, wherever it is asked, and the data its parts come from.  The
-  clauses if and for of an instance, and its named clauses, wait for zone C's record of the
-  declaration (the plan, 10 step 4): an instance declared by named clauses has its head alone,
-  and the instances here have no if and for.  The failed checks are gathered; the last command
-  fails the build with all of them.\<close>
+  failed checks are gathered; the last command fails the build with all of them.\<close>
 
 ML_file "../thread_messages.ML"
 
@@ -179,7 +176,12 @@ section \<open>Nested instances\<close>
 text \<open>In alphabetical order, whatever the order of declaration.  One given field by field; one
   given as a whole by a term recognised at its own node, on a concept without a major parent,
   on one with a major parent, and on one with views with a qualifier: = t alone.  One declared
-  by a named clause: its head alone, until zone C's record.\<close>
+  by a named clause: the clause as written, its condition not under if; one by two, one of them
+  a term of a concept below pm: the record keeps it as read, without the views to pm, and it
+  prints as zone D prints a term, the views of major parents inside it left out.  One with conditions and a for,
+  its propositions as written, with their \<And>; one with a structure clause, whose concept, a
+  refinement, is printed as written; one whose condition writes a subscript on a structure
+  parameter, printed as written, with a for variable of a type variable that the host lacks.\<close>
 
 concept_instance (in pm) whole: pm
   where carrier = "pm.carrier \<S>"  mult = "pm.mult \<S>"  one = "pm.one \<S>"
@@ -199,17 +201,65 @@ concept_instance (in pm) nm: pm
   where w: "pm.whole \<S>"
   done
 
+concept_instance (in pm) psub: pm
+  where carrier = "H"  mult = "pm.mult \<S>"  one = "pm.one \<S>"
+  if h_closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> x * y \<in> H"
+    and h_one: "\<one> \<in> H"
+    and h_unit: "\<And>x. x \<in> H \<Longrightarrow> \<one> * x = x"
+  for H :: "'a set"
+  apply (simp_all add: h_closed h_one h_unit)?
+  done
+
+concept_instance (in pm) kc: pm = "K"
+  if K: "'a pcm"
+  done
+
+concept_instance (in pm) gv: pm
+  where a: "pog.pg G"  b: "pg.pm (pog.pg G)"
+  for G :: "'a pog"
+  done
+
+concept_instance (in pm) kg: pm = "\<S>"
+  if K: "'a pg"
+    and k_sub: "carrier\<^bsub>K\<^esub> \<subseteq> carrier"
+    and z_refl: "z = z"
+  for z :: 'b
+  done
+
 ML \<open>
+(*w: how the instance whole of the named clause prints, with the structure written*)
+fun pm_instances w =
+  ["instances",
+   "- gv: \"'a pm\" where",
+   "    a: pog.pg G",
+   "    b: pg.pm G",
+   "  for G :: \"'a pog\"",
+   "- kc: \"'a pm\" = K",
+   "  if K: \"'a pcm\"",
+   "- kg: \"'a pm\" = \<S>",
+   "  if",
+   "    K: \"'a pg\"",
+   "    k_sub: carrier\<^bsub>K\<^esub> \<subseteq> carrier",
+   "    z_refl: z = z",
+   "  for z :: \"'b\"",
+   "- nm: \"'a pm\" where w: " ^ w,
+   "- psub: \"'a pm\" where",
+   "    carrier = H",
+   "    mult = (*\<^bsub>\<S>\<^esub>)",
+   "    one = \<one>\<^bsub>\<S>\<^esub>",
+   "  if",
+   "    h_closed: \<And>x y. \<lbrakk>x \<in> H; y \<in> H\<rbrakk> \<Longrightarrow> x * y \<in> H",
+   "    h_one: \<one> \<in> H",
+   "    h_unit: \<And>x. x \<in> H \<Longrightarrow> \<one> * x = x",
+   "  for H :: \"'a set\"",
+   "- same: \"'a pm\" = \<S>",
+   "- whole: \"'a pm\" where",
+   "    carrier = carrier\<^bsub>\<S>\<^esub>",
+   "    mult = (*\<^bsub>\<S>\<^esub>)",
+   "    one = \<one>\<^bsub>\<S>\<^esub>"];
 val _ =
   prints \<^theory> (full "pm")
-    (pm_lines @
-     ["instances",
-      "- nm: \"'a pm\"",
-      "- same: \"'a pm\" = \<S>",
-      "- whole: \"'a pm\" where",
-      "    carrier = carrier\<^bsub>\<S>\<^esub>",
-      "    mult = (*\<^bsub>\<S>\<^esub>)",
-      "    one = \<one>\<^bsub>\<S>\<^esub>"]);
+    (pm_lines @ pm_instances "whole\<^bsub>\<S>\<^esub>");
 val _ =
   prints \<^theory> (full "pg")
     (["concept 'a pg = \"'a pm\""] @ pg_components @
@@ -221,6 +271,14 @@ val _ =
     (["concept 'a pog = \"'a pg\""] @ pog_components @
      ["instances",
       "- osame: \"'a pog\" = \<S>"]);
+val _ =
+  check "gv's second clause as read"
+    (case
+      find_first (fn {name, ...} => name = \<^const_name>\<open>pm.gv\<close>)
+        (Concept_Instance.declared_instances \<^theory>)
+     of
+      SOME {named = [_, (_, t)], ...} => t aconv \<^term>\<open>pg.pm (pog.pg (G :: 'a pog))\<close>
+    | _ => false);
 val _ = check "the instances of the type layer"
   (Concept_Type.instance_where_clauses \<^theory> \<^const_name>\<open>pm.same\<close> =
     Concept_Type.Where_Whole (Free ("\<S>", \<^typ>\<open>'a pm\<close>)) andalso
@@ -336,15 +394,8 @@ end
 ML \<open>
 val _ =
   prints \<^theory> (full "pm")
-    (pm_lines @
-     ["instances",
-      "- nm: \"'a pm\"",
-      "- same: \"'a pm\" = \<S>",
-      "- whole: \"'a pm\" where",
-      "    carrier = carrier\<^bsub>\<S>\<^esub>",
-      "    mult = (*\<^bsub>\<S>\<^esub>)",
-      "    one = \<one>\<^bsub>\<S>\<^esub>",
-      "other symbols",
+    (pm_lines @ pm_instances "\<W>\<^bsub>\<S>\<^esub>" @
+     ["other symbols",
       "  \<open>\<W>\<close>    'a pm  \<leadsto>  pm.whole \<S>"]);
 \<close>
 
