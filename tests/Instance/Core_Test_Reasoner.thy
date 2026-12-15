@@ -1203,6 +1203,36 @@ ML \<open>
         not (has_premise_on \<^context> \<^prop>\<open>group (vqg n)\<close> \<^const_name>\<open>vqM\<close>));
 \<close>
 
+text \<open>The same through the command, which keeps an equation on the instance's own view where
+  that view has no source (CONCEPT_DESIGN_C_INSTANCE.md 8.2): with a condition, the premise
+  concept (vqg5 ?n) is the conclusion of the rule below the view; without one, the hidden field
+  of vqg6 is True.  No rule is made in either case.\<close>
+
+concept_instance vqg5: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  rewrites e: "group.monoid (vqg5 n) = vbase (vqg5 n)"
+  if c: "0 \<le> n"
+  for n :: int
+  by (auto simp: algebra_simps vbase_def)
+
+concept_instance vqg6: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  rewrites e: "group.monoid vqg6 = vbase vqg6"
+  by (auto simp: algebra_simps vbase_def)
+
+lemma "concept (vqg5 m) \<Longrightarrow> group.monoid (vqg5 m) = vbase (vqg5 m)" by (rule vqg5.e)
+lemma "group.monoid vqg6 = vbase vqg6" by (rule vqg6.e)
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (not (has_premise_on \<^context> \<^prop>\<open>concept (vqg5 n)\<close> \<^const_name>\<open>vbase\<close>) andalso
+        not (has_premise_on \<^context> \<^prop>\<open>group (vqg5 n)\<close> \<^const_name>\<open>vbase\<close>) andalso
+        not (has_premise_on \<^context> \<^prop>\<open>concept vqg6\<close> \<^const_name>\<open>vbase\<close>));
+  val _ = \<^assert> (Concept_Reasoner.sources_agree \<^theory>);
+  val _ = \<^assert> (Concept_Reasoner.index_agrees \<^theory>);
+\<close>
+
 text \<open>An instance in a concept: the rule passes through the instance.  The equation mentions
   the structure of the block, so the rule keeps it.\<close>
 

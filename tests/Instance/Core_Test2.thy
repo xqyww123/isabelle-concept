@@ -582,6 +582,13 @@ ML \<open>
 lemma "concept (group.same2 G) \<Longrightarrow> tw (group.monoid G) x = monoid.mult (group.monoid G) x x"
   by (rule group.same2.t)
 
+text \<open>A constant for each instance below: the equation of same2 is in the selector Simpset, where a
+  second one on tw would be redundant.\<close>
+
+definition tw3 :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a" where "tw3 M x = monoid.mult M x x"
+definition tw4 :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a" where "tw4 M x = monoid.mult M x x"
+definition tw5 :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a" where "tw5 M x = monoid.mult M x x"
+
 text \<open>In the block, an argument of an attribute on an equation is read as the block reads it:
   \<S> is the structure of the block, which the obligation of the instance fixes.  It leaves
   with the equation, as ?\<S>; the block declares the same pair as the theory.\<close>
@@ -590,9 +597,9 @@ context group begin
 concept_instance same3: "'a group"
   where monoid = "\<S>"  inv = "group.inv \<S>"
   rewrites t [recorded "group.inv \<S>"]:
-    "tw (group.monoid (group.same3 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
+    "tw3 (group.monoid (group.same3 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
-    group.monoid[OF group_axiom] tw_def)
+    group.monoid[OF group_axiom] tw3_def)
 ML \<open>
   val in_block = hd (Recorded.get (Context.Proof \<^context>));
 \<close>
@@ -618,24 +625,24 @@ context group begin
 concept_instance same4: "'a group"
   where monoid = "\<S>"  inv = "group.inv \<S>"
   rewrites t [symmetric]:
-    "monoid.mult (group.monoid \<S>) x x = tw (group.monoid (group.same4 \<S>)) x"
+    "monoid.mult (group.monoid \<S>) x x = tw4 (group.monoid (group.same4 \<S>)) x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
-    group.monoid[OF group_axiom] tw_def)
+    group.monoid[OF group_axiom] tw4_def)
 end
 
 ML \<open>
   val (lhs, _) =
     HOLogic.dest_eq (HOLogic.dest_Trueprop
       (Logic.strip_imp_concl (Thm.prop_of @{thm group.same4.t})));
-  (*tw (group.monoid ?S) ?x, not tw (group.monoid (group.same4 ?S)) ?x*)
+  (*tw4 (group.monoid ?S) ?x, not tw4 (group.monoid (group.same4 ?S)) ?x*)
   val _ =
     (case lhs of
       Const (c, _) $ (Const (v, _) $ Var _) $ _ =>
-        \<^assert> (c = \<^const_name>\<open>tw\<close> andalso v = \<^const_name>\<open>group.monoid\<close>)
+        \<^assert> (c = \<^const_name>\<open>tw4\<close> andalso v = \<^const_name>\<open>group.monoid\<close>)
     | _ => \<^assert> false);
 \<close>
 
-lemma "concept (group.same4 G) \<Longrightarrow> tw (group.monoid G) x = monoid.mult (group.monoid G) x x"
+lemma "concept (group.same4 G) \<Longrightarrow> tw4 (group.monoid G) x = monoid.mult (group.monoid G) x x"
   by (simp only: group.same4.t)
 
 text \<open>A fact as an argument leaves by the rule for existing facts: the assumption of the block,
@@ -647,10 +654,10 @@ context group begin
 concept_instance same5: "'a group"
   where monoid = "\<S>"  inv = "group.inv \<S>"
   rewrites t [recorded_fact fin, recorded_fact group_axiom]:
-    "tw (group.monoid (group.same5 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
+    "tw5 (group.monoid (group.same5 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   if fin: "finite (monoid.carrier (group.monoid \<S>))"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
-    group.monoid[OF group_axiom] tw_def)
+    group.monoid[OF group_axiom] tw5_def)
 ML \<open>
   val facts_in_block = take 2 (Recorded_Fact.get (Context.Proof \<^context>));
 \<close>

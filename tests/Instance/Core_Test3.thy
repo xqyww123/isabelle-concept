@@ -970,91 +970,298 @@ ML \<open>
 \<close>
 
 
-section \<open>A rewriting whose left side is a part of the instance\<close>
+section \<open>A rewriting judged on its whole left side\<close>
 
-text \<open>An equation of rewrites whose left side, as read, is the structure term of the instance
-  under views of major parents, one or several or a composite name, with premises or not, is
-  refused in both modes, before the other checks of the equation; the text names the part by
-  the owner concept of its type and the where clause to write instead
-  (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7).  An item that is not an equation under premises
-  (under a quantifier, a conjunction, a meta equality) is refused before that.  Not looked at:
-  a part on the right side, the instance itself on the left, a view of another term, the
-  instance's constant on other arguments, and the view of a component.\<close>
+text \<open>Every equation of rewrites is judged on its whole left side as it is stored, the arguments
+  of its head rewritten, whichever instance it speaks of (CONCEPT_DESIGN_C_INSTANCE.md 8.2,
+  16.7).  The selector Simpset brings both sides into their form: the same term is redundant,
+  the approved warning.  Else an equation of the type layer that takes the left side at its
+  head, or at its head applied to its first arguments, to a term of another form is a conflict,
+  refused in both modes, also where the premises of that equation cannot be closed; the second
+  line names where that equation comes from: a clause of the declaration as written, at the
+  clause; another instance, at its declaration; or a concept, at its declaration.  Else the
+  equation is kept: a view without a source among them, under premises or not, and a left side
+  that another equation of rewrites rewrites.  An item that is not an equation under premises is
+  refused before all this, and a concept fact inside a conjunction is reported before it.\<close>
 
 definition under :: "'a group \<Rightarrow> 'a monoid" where "under G = group.monoid G"
 
+text \<open>a concept whose header gives the monoid part of a view as a whole: a node equation\<close>
+concept 'a gview = mpart: "'a monoid" + gpart: "'a group" where monoid = mpart
+
 ML \<open>
   val thy = \<^theory>;
-  fun declared opening concept clauses eq =
-    complaint thy (opening ^ "concept_instance e: " ^ concept ^ clauses ^
-      "\n  rewrites \"" ^ eq ^ "\"");
+  fun declaration opening concept clauses eq =
+    opening ^ "concept_instance e: " ^ concept ^ clauses ^ "\n  rewrites \"" ^ eq ^ "\"";
+  fun declared opening concept clauses = complaint thy o declaration opening concept clauses;
   val group_fields = fields ^ "  inv = \"uminus\"";
   val on_ints = declared "" "\"int group\"" group_fields;
+  (*the same, with a check that n subgoals are left, none of them on a concept*)
+  fun leaves n eq =
+    complaint thy (declaration "" "\"int group\"" group_fields eq ^
+      "\n  apply (tactic \<open>left (" ^ string_of_int n ^ ", 0) \<^context>\<close>)");
+  val zint_clauses = " where monoid = zint  inv = \"uminus\"";
+  val on_zint = declared "" "\"int group\"" zint_clauses;
   val on_marked = declared "" "\"int marked\"" " where monoid = zint  inv = \"uminus\"  mark = \"0\"";
-
-  (*one view, at the equation; in strict mode the same*)
-  val one_view =
-    "The rewriting \"group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = zint\" instead";
-  val msg = on_ints "group.monoid e = zint";
-  val _ = check msg one_view;
-  val _ = \<^assert> (places_of msg = ["2"]);
-  val _ =
-    check (declared "declare [[concept_strict_mode]]\n" "\"int group\"" group_fields
-      "group.monoid e = zint") one_view;
-
-  (*with premises*)
-  val _ = check (on_ints "0 < (n::int) \<Longrightarrow> group.monoid e = zint")
-    "The rewriting \"0 < (n::int) \<Longrightarrow> group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = zint\" instead, if the rewriting holds without its premise";
-  val _ = check (on_ints "0 < (n::int) \<Longrightarrow> n < 5 \<Longrightarrow> group.monoid e = zint")
-    "The rewriting \"0 < (n::int) \<Longrightarrow> n < 5 \<Longrightarrow> group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = zint\" instead, if the rewriting holds without its premises";
-
-  (*this check comes first: no warning on the conjunction in its premise*)
-  val (msg, warnings) =
-    capturing "The rewriting" on_ints "comm_group K \<and> 0 < (n::int) \<Longrightarrow> group.monoid e = zint";
-  val _ = check msg
-    "The rewriting \"comm_group K \<and> 0 < (n::int) \<Longrightarrow> group.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = zint\" instead, if the rewriting holds without its premise";
-  val _ = \<^assert> (null warnings);
-
-  (*several views, and a composite name; the part is the outermost one*)
-  val _ = check (on_marked "group.monoid (marked.group e) = zint")
-    "The rewriting \"group.monoid (marked.group e) = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = zint\" instead";
-  val _ = check (on_marked "marked.monoid e = zint")
-    "The rewriting \"marked.monoid e = zint\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = zint\" instead";
-  val _ = check (on_marked "marked.group e = zg")
-    "The rewriting \"marked.group e = zg\"⌂ cannot have the group part of \"e\" as its left side\n\
-    \Please write the where clause \"group = zg\" instead";
-
-  (*the part is named by the owner concept of its type, not by the view*)
-  val _ = check (declared "" "\"int cmark\"" " where group = zh2  cm = \"0\"" "cmark.comm_group e = zh2")
-    "The rewriting \"cmark.comm_group e = zh2\"⌂ cannot have the group part of \"e\" as its left side\n\
-    \Please write the where clause \"group = zh2\" instead";
-
-  (*an instance with a parameter: its constant on the parameter, and on another argument*)
+  val on_leaves = declared "" "\"int monoid\"" " where carrier = \"UNIV\"  mult = \"(+)\"  one = \"0\"";
   fun on_param eq =
     complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\"  inv = \"group.inv K\"\n\
       \  rewrites \"" ^ eq ^ "\"\n  if K: \"'a group\"");
-  val _ = check (on_param "group.monoid (e K) = group.monoid K")
-    "The rewriting \"group.monoid (e K) = group.monoid K\"⌂ cannot have the monoid part of \"e\" as its left side\n\
-    \Please write the where clause \"monoid = group.monoid K\" instead";
-  val _ = check (on_param "group.monoid (e L) = group.monoid L") "no error";
+  (*the warnings on rewritings of f x, where it gives no error*)
+  fun warned f x =
+    let val (msg, warnings) = capturing "The rewriting" f x
+    in (check msg "no error"; cat_lines warnings) end;
+  fun redundant eq = "The rewriting \"" ^ eq ^ "\"⌂ is redundant and thus ignored";
+  fun conflict eq existing origin =
+    "The rewriting \"" ^ eq ^ "\"⌂ conflicts with the existing rewriting \"" ^ existing ^ "\"\n\
+    \The existing rewriting comes from " ^ origin;
 
-  (*a nested instance*)
+  (*redundant: the source of the view, also through several views and a composite name, also
+    under a condition; the source of another instance; a leaf, also a function applied to its
+    arguments; a left side that another equation of rewrites rewrites; a nested instance; a
+    member that defines no constant, whose structure term is the member that it continues*)
+  val _ = check (warned on_zint "group.monoid e = zint") (redundant "group.monoid e = zint");
   val _ =
-    check (complaint thy ("concept_instance (in group) sub9: group = \"\<S>\"\n\
-      \  rewrites \"group.monoid (group.sub9 \<S>) = group.monoid \<S>\""))
-    "The rewriting \"group.monoid (group.sub9 \<S>) = group.monoid \<S>\"⌂ cannot have the monoid part of \"group.sub9\" as its left side\n\
-    \Please write the where clause \"monoid = group.monoid \<S>\" instead";
+    check (warned on_marked "group.monoid (marked.group e) = zint")
+      (redundant "group.monoid (marked.group e) = zint");
+  val _ = check (warned on_marked "marked.monoid e = zint") (redundant "marked.monoid e = zint");
+  val _ =
+    check (warned on_param "group.monoid (e K) = group.monoid K")
+      (redundant "group.monoid (e K) = group.monoid K");
+  val _ = check (warned on_ints "group.monoid zh2 = zint") (redundant "group.monoid zh2 = zint");
+  val _ = check (warned on_leaves "monoid.carrier e = UNIV") (redundant "monoid.carrier e = UNIV");
+  val _ =
+    check (warned on_leaves "monoid.mult e x y = x + y") (redundant "monoid.mult e x y = x + y");
+  val _ = check (warned on_ints "dbl zr x = 2 * x") (redundant "dbl zr x = 2 * x");
+  (*left out: the seven axioms of a group and no obligation on the equation*)
+  val _ = check (leaves 7 "group.monoid zh2 = zint") "no error";
+  val _ =
+    check
+      (warned (complaint thy)
+        "concept_instance (in group) sub9: group = \"\<S>\"\n\
+        \  rewrites \"group.monoid (group.sub9 \<S>) = group.monoid \<S>\"")
+      (redundant "group.monoid (group.sub9 \<S>) = group.monoid \<S>");
+  val _ =
+    check
+      (warned (complaint thy)
+        "concept_instance t: comm_group\n  rewrites \"group.monoid t.group = t.monoid\"")
+      (redundant "group.monoid t.group = t.monoid");
 
-  (*a member that defines no constant: its structure term is the member that it continues*)
-  val _ = check (complaint thy "concept_instance t: comm_group\n  rewrites \"group.monoid t.group = t.monoid\"")
-    "The rewriting \"group.monoid t.group = t.monoid\"⌂ cannot have the monoid part of \"t.comm_group\" as its left side\n\
-    \Please write the where clause \"monoid = t.monoid\" instead";
+  (*a conflict with a clause of the declaration: the clause as written, at the clause.  One that
+    walks the major chain, at the last name of its path; in strict mode the same*)
+  val zr_conflict = conflict "group.monoid e = zr" "group.monoid e = zint" "\"monoid = zint\"⌂";
+  val msg = on_zint "group.monoid e = zr";
+  val _ = check msg zr_conflict;
+  val _ = \<^assert> (places_of msg = ["2", "1"]);
+  val _ =
+    check (declared "declare [[concept_strict_mode]]\n" "\"int group\"" zint_clauses
+      "group.monoid e = zr") zr_conflict;
+  (*the existing rewriting prints without the view that reading puts back*)
+  val _ =
+    check (on_marked "group.monoid (marked.group e) = zr")
+      (conflict "group.monoid (marked.group e) = zr" "group.monoid e = zint"
+        "\"monoid = zint\"⌂");
+  (*the path as written, not the view*)
+  val _ =
+    check (declared "" "\"int cmark\"" " where group = zh2  cm = \"0\"" "cmark.comm_group e = zg2")
+      (conflict "cmark.comm_group e = zg2" "cmark.comm_group e = zh2" "\"group = zh2\"⌂");
+  (*a view with a qualifier given as a whole*)
+  val _ =
+    check
+      (declared "" "holder" " where carrier = \"UNIV :: int set\"  part = zint" "holder.part e = zr")
+      (conflict "holder.part e = zr" "part\<^bsub>e\<^esub> = zint" "\"part = zint\"⌂");
+  (*the term after =, as others = t at the term; a named clause as it is written, at its name*)
+  val msg = declared "" "\"int group\" =\n  zg" "" "group.monoid e = zr";
+  val _ =
+    check msg (conflict "group.monoid e = zr" "group.monoid e = group.monoid zg" "\"others = zg\"⌂");
+  val _ = \<^assert> (places_of msg = ["3", "2"]);
+  val msg = declared "" "group" "\n  where g: zg" "group.monoid e = zr";
+  val _ =
+    check msg (conflict "group.monoid e = zr" "group.monoid e = group.monoid zg" "g: \"zg\"⌂");
+  val _ = \<^assert> (places_of msg = ["3", "2"]);
+  (*others = t as the source of a view with a qualifier alone: the other view has a component of
+    its own*)
+  val msg =
+    complaint thy
+      "concept_instance e: \"int gview\"\n\
+      \  where others = P  gpart.inv = \"id\"\n\
+      \  rewrites \"gview.mpart (e P) = zr\"\n  if P: \"int gview\"";
+  val _ =
+    check msg
+      (conflict "gview.mpart (e P) = zr" "mpart\<^bsub>e P\<^esub> = mpart\<^bsub>P\<^esub>" "\"others = P\"⌂");
+  val _ = \<^assert> (places_of msg = ["3", "2"]);
+  (*inside the block of a concept*)
+  val msg =
+    complaint thy
+      "concept_instance (in group) sub9: group = \"\<S>\"\n\
+      \  rewrites \"group.monoid (group.sub9 \<S>) = under \<S>\"";
+  val _ =
+    check msg
+      (conflict "group.monoid (group.sub9 \<S>) = under \<S>"
+        "group.monoid (group.sub9 \<S>) = group.monoid \<S>" "\"others = \<S>\"⌂");
+  val _ = \<^assert> (places_of msg = ["2", "1"]);
+  (*the premises of the equation of the type layer are not closed here: a conflict all the same*)
+  val _ =
+    check (on_param "group.monoid (e L) = under L")
+      (conflict "group.monoid (e L) = under L" "group.monoid (e L) = group.monoid L"
+        "\"monoid = group.monoid K\"⌂");
+  (*a concept fact inside a conjunction is reported first: the warning, then the conflict; in
+    strict mode the error on the conjunction*)
+  val conjoined = "comm_group K \<and> 0 < (n::int) \<Longrightarrow> group.monoid e = zr";
+  val (msg, warnings) = capturing "The rewriting" on_zint conjoined;
+  val _ = check msg (conflict conjoined "group.monoid e = zint" "\"monoid = zint\"⌂");
+  val _ =
+    check (cat_lines warnings)
+      ("The rewriting \"" ^ conjoined ^ "\"⌂ should not have the concept fact \"comm_group K\" " ^
+        "inside a conjunction. Please write it as a premise of its own");
+  val _ =
+    check (declared "declare [[concept_strict_mode]]\n" "\"int group\"" zint_clauses conjoined)
+      ("The rewriting \"" ^ conjoined ^ "\"⌂ cannot have the concept fact \"comm_group K\" " ^
+        "inside a conjunction. Please write it as a premise of its own");
+
+  (*a conflict with another instance: at its declaration; where its source is the member that
+    it continues, that member*)
+  val msg = on_ints "group.monoid zh2 = zr";
+  val _ = check msg (conflict "group.monoid zh2 = zr" "group.monoid zh2 = zint" "the instance \"zh2\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>zh2\<close>);
+  val _ =
+    check (on_ints "group.monoid z.group = zr")
+      (conflict "group.monoid z.group = zr" "group.monoid z.group = z.monoid"
+        "the instance \"z.monoid\"⌂");
+  (*the same for the instance being declared, which continues a member*)
+  val msg =
+    complaint thy
+      "concept_family fw\n\
+      \concept_instance fw: monoid where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"\n\
+      \  by (auto simp: algebra_simps)\n\
+      \concept_instance fw: group where inv = \"uminus\"\n\
+      \  rewrites \"group.monoid fw.group = zr\"";
+  val _ =
+    check msg
+      (conflict "group.monoid fw.group = zr" "group.monoid fw.group = fw.monoid"
+        "the instance \"fw.monoid\"⌂");
+  val _ = \<^assert> (places_of msg = ["5", "2"]);
+
+  (*a member that defines no constant: its structure term is the member that it continues,
+    whose sources are no clauses of this declaration*)
+  val _ =
+    check
+      (complaint thy "concept_instance t: comm_group\n  rewrites \"group.monoid t.group = zr\"")
+      (conflict "group.monoid t.group = zr" "group.monoid t.group = t.monoid"
+        "the instance \"t.monoid\"⌂");
+  val msg = complaint thy "concept_instance v: comm_group\n  rewrites \"group.monoid v.group = zr\"";
+  val _ =
+    check msg
+      (conflict "group.monoid v.group = zr" "group.monoid v.group = zint"
+        "the instance \"v.group\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>v.group\<close>);
+
+  (*a conflict with a concept, at its declaration: a node equation; the source that a node
+    equation makes of the clause gpart = zg; a component that the header maps, here on a
+    parameter*)
+  val msg = on_ints "group.monoid (gview.gpart P) = zr";
+  val _ =
+    check msg
+      (conflict "group.monoid (gview.gpart P) = zr"
+        "group.monoid gpart\<^bsub>P\<^esub> = mpart\<^bsub>P\<^esub>" "the concept \"gview\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>gview\<close>);
+  val _ =
+    check (declared "" "gview" " where gpart = zg" "gview.mpart e = zr")
+      (conflict "gview.mpart e = zr" "mpart\<^bsub>e\<^esub> = group.monoid zg" "the concept \"gview\"⌂");
+  val msg =
+    complaint thy
+      ("concept_instance e: \"int group\"" ^ group_fields ^ "\n\
+       \  rewrites \"monoid.carrier (holder.part H) = {}\"\n  for H :: \"int holder\"");
+  val _ =
+    check msg
+      (conflict "monoid.carrier (holder.part H) = {}"
+        "carrier\<^bsub>holder.part H\<^esub> = carrier\<^bsub>H\<^esub>" "the concept \"holder\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>holder\<close>);
+
+  (*a conflict with the value of a component: the clause that gives it, also for a function
+    applied to its arguments, whose value may begin with a pattern, and on an instance with a
+    condition, where the value has no premise*)
+  val msg = on_leaves "monoid.carrier e = {x. True}";
+  val _ =
+    check msg
+      (conflict "monoid.carrier e = {x. True}" "carrier\<^bsub>e\<^esub> = UNIV" "\"carrier = UNIV\"⌂");
+  val _ = \<^assert> (places_of msg = ["2", "1"]);
+  val _ =
+    check (on_leaves "monoid.mult e x y = x - y")
+      (conflict "monoid.mult e x y = x - y" "mult\<^bsub>e\<^esub> x y = x + y" "\"mult = (+)\"⌂");
+  val msg =
+    declared "" "\"(int \<times> int) monoid\""
+      "\n  where carrier = \"UNIV\"\n    mult = \"\<lambda>(a, b) (c, d). (a + c, b + d)\"\n    one = \"(0, 0)\""
+      "monoid.mult e (a, b) (c, d) = (a - c, b - d)";
+  val _ =
+    check msg
+      (conflict "monoid.mult e (a, b) (c, d) = (a - c, b - d)"
+        "mult\<^bsub>e\<^esub> (a, b) (c, d) = (a + c, b + d)"
+        "\"mult = \<lambda>(a, b) (c, d). (a + c, b + d)\"⌂");
+  val _ = \<^assert> (places_of msg = ["5", "3"]);
+  val _ =
+    check
+      (complaint thy
+        "concept_instance e: monoid where carrier = \"{0..n}\"  mult = \"max\"  one = \"0\"\n\
+        \  rewrites \"monoid.one (e n) = 1\"\n  if nonneg: \"0 \<le> n\"  for n :: int")
+      (conflict "monoid.one (e n) = 1" "one\<^bsub>e n\<^esub> = 0" "\"one = 0\"⌂");
+  (*the clause whose path has a qualifier, others = t and a named clause give the value*)
+  val _ =
+    check
+      (declared "" "holder"
+        " where carrier = \"UNIV :: int set\"  part.mult = \"(+)\"  part.one = \"0\""
+        "monoid.one (holder.part e) = 1")
+      (conflict "monoid.one (holder.part e) = 1" "one\<^bsub>holder.part e\<^esub> = 0"
+        "\"part.one = 0\"⌂");
+  val _ =
+    check (declared "" "\"int group\" = zg" "" "group.inv e = id")
+      (conflict "group.inv e = id" "inv\<^bsub>e\<^esub> = uminus" "\"others = zg\"⌂");
+  val _ =
+    check (declared "" "group" " where g: zg" "group.inv e = id")
+      (conflict "group.inv e = id" "inv\<^bsub>e\<^esub> = uminus" "g: \"zg\"⌂");
+  (*a component of another instance: that instance*)
+  val msg = on_ints "monoid.carrier zint = {x. True}";
+  val _ =
+    check msg
+      (conflict "monoid.carrier zint = {x. True}" "carrier\<^bsub>zint\<^esub> = UNIV"
+        "the instance \"zint\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>zint\<close>);
+  (*a component of a view with a qualifier that the header does not map: the instance, not the
+    concept*)
+  val msg =
+    complaint thy
+      ("concept_instance h: holder\n\
+       \  where carrier = \"UNIV :: int set\"  part.mult = \"(+)\"  part.one = \"0\"\n\
+       \  by (auto simp: algebra_simps)\n" ^
+        declaration "" "\"int group\"" group_fields "monoid.one (holder.part h) = 1");
+  val _ =
+    check msg
+      (conflict "monoid.one (holder.part h) = 1" "one\<^bsub>holder.part h\<^esub> = 0"
+        "the instance \"h\"⌂");
+  val _ = \<^assert> (places_of msg = ["5", "1"]);
+  (*a component that a member of a refinement takes over: the member that it continues*)
+  val msg = on_ints "group.inv (s.comm_group G H) = uminus";
+  val _ =
+    check msg
+      (conflict "group.inv (s.comm_group G H) = uminus"
+        "inv\<^bsub>s.comm_group G H\<^esub> = inv\<^bsub>G\<^esub>" "the instance \"s.group\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>s.group\<close>);
+
+  (*kept: a view without a source, under premises or not; a view of the instance's constant on
+    other arguments, where the premises of the equation of its source are not closed and the
+    term is the same; a left side that another equation of rewrites rewrites; a view of the
+    instance that the source does not reach; the instance itself; parts of other terms*)
+  val _ = check (warned on_ints "group.monoid e = zint") "";
+  (*the obligation on the equation, after the seven axioms of a group*)
+  val _ = check (leaves 8 "group.monoid e = zint") "no error";
+  val _ = check (warned on_ints "0 < (n::int) \<Longrightarrow> group.monoid e = zint") "";
+  val _ = check (warned on_ints "c \<Longrightarrow> group.monoid e = zint") "";
+  val _ = check (warned on_param "group.monoid (e L) = group.monoid L") "";
+  val _ = check (warned on_ints "dbl zr x = 3 * x") "";
+  val _ = check (warned on_marked "marked.group e = zg") "";
+  val _ = check (warned on_ints "e = zg") "";
+  val _ = check (warned on_ints "under e = group.monoid e") "";
+  val _ = check (warned on_ints "group.monoid zg = zint") "";
 
   (*not an equation under premises: refused, before the other checks*)
   fun not_equation eq =
@@ -1066,14 +1273,6 @@ ML \<open>
   val _ = not_equation "group.monoid e = zint \<and> True";
   val _ = not_equation "group.monoid e \<equiv> zint";
   val _ = not_equation "0 < (n::int) \<Longrightarrow> group.monoid e = zint \<and> True";
-
-  (*not looked at*)
-  val _ = check (on_ints "under e = group.monoid e") "no error";
-  val _ = check (on_ints "e = zg") "no error";
-  val _ = check (on_ints "group.monoid zg = zint") "no error";
-  val _ =
-    check (declared "" "holder" " where carrier = \"UNIV :: int set\"  part = zint" "holder.part e = zint")
-      "no error";
 \<close>
 
 section \<open>A rewriting whose left side is a part of a variable\<close>

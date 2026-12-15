@@ -136,6 +136,9 @@ fun check_reserved ({where_, rewrites, if_, ...}: spec) =
     List.app (Concept_Package.check_reserved_name "a rewrite equation" ["rewrites"]) equations
   end;
 
+(*a where clause path = t as the texts quote it, t as written*)
+fun written_clause path t = space_implode "." path ^ " = " ^ t;
+
 
 
 (** the declarations **)
@@ -197,14 +200,15 @@ fun keep_for_context name b theorem ({host, concept, named, if_, for_}: written)
 type declared = {name: string, binding: binding, theorem: thm};
 structure Declared = Hooks(type arg = declared type state = local_theory);
 
-(*the context in which the declaration is read with its links, until the last reading: zone D's,
-  whose file is loaded after this one, where a reading that types leave open reads
-  (CONCEPT_DESIGN_C_INSTANCE.md 4)*)
+(*the context in which the batch of the declaration is read with its links, until the last
+  reading, made on top of Value_Reading's: zone D's, whose file is loaded after this one, where
+  a reading that types leave open reads (CONCEPT_DESIGN_C_INSTANCE.md 4)*)
 structure Link_Reading = Hooks(type arg = unit type state = Proof.context);
 
-(*the context in which the values are read together with the rest of the declaration: zone D's,
-  in which each value is a statement of its own for the marks written in it
-  (CONCEPT_DESIGN_D_NOTATION.md 4.6); arg: the indices of the values in the batch*)
+(*the context of every reading of the batch of the declaration, with Link_Reading's on top of it
+  for the readings with links, until the last: zone D's, in which each value is a statement of
+  its own for the marks written in it (CONCEPT_DESIGN_D_NOTATION.md 4.6); arg: the indices of
+  the values in the batch*)
 structure Value_Reading = Hooks(type arg = int list type state = Proof.context);
 
 (*the constant of an instance defined, before its obligation is stated: zone D checks its name
@@ -364,7 +368,7 @@ fun place thy a pos D =
                 " part from " ^ quote t ^ ", but the " ^ l ^ " part must be " ^ base layer ^
                 " so that " ^ quote xname ^ " can share it",
               "You must define " ^ base layer ^ " first, and then define " ^ other ^
-                " without " ^ quote (space_implode "." path ^ " = " ^ t) ^ ": " ^ other ^
+                " without " ^ quote (written_clause path t) ^ ": " ^ other ^
                 " will then take its " ^ l ^ " part from " ^ base layer])
         | NONE =>
             error (cannot ^ ". You must define " ^ base layer ^ " before " ^ other ^
@@ -576,12 +580,15 @@ type membership =
   concept, with its structure; params: the structure of the host, then the structures of the
   if clauses in the order written, then the for variables; conditions: those of the named
   clauses, then the if clauses as propositions, each in the order written; written: the
-  declaration as it is written.  The context holds the marks of the declaration: every later
-  reading of it is made from this context*)
+  declaration as it is written; clauses: each where clause, by the position under which the
+  type layer records what it gives, a source or the value of a component, as the texts quote
+  it.  The context holds the marks of the declaration: every later reading of it is made from
+  this context*)
 type reading =
  {context: Proof.context, binding: binding, host: (string * term) option,
   concept: Concept_Type.parent, params: term list, conditions: (binding * term) list,
-  wheres: Concept_Type.wheres, written: written, member: membership option};
+  wheres: Concept_Type.wheres, written: written, clauses: (Position.T * string) list,
+  member: membership option};
 
 fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy : reading =
   let
@@ -628,6 +635,12 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
             " because " ^ Binding.name_of a ^ ": " ^ quoted s ^
             " already specifies every component of " ^ quote (Binding.long_name_of b'))
       | _ => ());
+    (*a clause path = term by the position of the last name of its path, a named clause by that
+      of its name, as the type layer records them*)
+    val clause_texts =
+      map (fn (path, t) =>
+        (#2 (List.last path), quote (written_clause (map #1 path) (as_written t)))) clauses @
+      map (fn (a, s) => (Binding.pos_of a, Binding.name_of a ^ ": " ^ quote (as_written s))) named;
 
     (* the parameters *)
 
@@ -825,7 +838,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
       in
         restates orelse
           error ("Cannot define " ^ quote xname ^ Position.here pos ^ " with " ^
-            quote (space_implode "." (map #1 path) ^ " = " ^ as_written rhs) ^ ". The " ^
+            quote (written_clause (map #1 path) (as_written rhs)) ^ ". The " ^
             Long_Name.base_name layer ^ " part of " ^ quote xname ^ " must be " ^
             quote (space_implode " " (member_name a c_P :: param_names)))
       end;
@@ -861,7 +874,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
             | (a, Stated _) => fn prop => (Binding.name_of a, Proposition_Clause prop))
           ifs if_conditions,
        for_ = for_vars},
-     member = member}
+     clauses = clause_texts, member = member}
   end;
 
 
@@ -1555,29 +1568,43 @@ fun check_conjoined ctxt s prop =
             " inside a conjunction. Please write " ^ pronoun ^ " as a premise of its own")
       end);
 
-(*the approved text where the left side of the equation s of rewrites, read as prop with the
-  sides given, is, under views of major parents, the structure term t of the instance named
-  xname (8.2): an error, which names the where clause to write instead*)
-fun check_left_side ctxt (xname, t) s prop (lhs, rhs) =
-  let val thy = Proof_Context.theory_of ctxt in
-    (case Concept_Type.strip_major_views thy lhs of
-      (_ :: _, u) =>
-        if u aconv t then
-          let
-            val part = part_name thy lhs;
-            val suffix =
-              (case Logic.strip_imp_prems prop of
-                [] => ""
-              | [_] => ", if the rewriting holds without its premise"
-              | _ => ", if the rewriting holds without its premises");
-          in
-            error ("The rewriting " ^ quoted s ^ " cannot have the " ^ part ^ " part of " ^
-              quote xname ^ " as its left side\nPlease write the where clause " ^
-              quote (part ^ " = " ^ Syntax.string_of_term ctxt rhs) ^ " instead" ^ suffix)
-          end
-        else ()
-    | _ => ())
+(*Where an equation of the type layer comes from: the second line of the approved text of a
+  conflict (CONCEPT_DESIGN_C_INSTANCE.md 16.7).  own: the constant being declared, with its where
+  clauses by their positions; none for a member that defines no constant*)
+fun existing_origin ctxt own origin =
+  let
+    val consts = Sign.const_space (Proof_Context.theory_of ctxt);
+    fun here c = Position.here (Name_Space.the_entry_pos consts c);
+    fun instance c = "the instance " ^ quote (extern_instance ctxt c) ^ here c;
+  in
+    (case (origin, own) of
+      (Concept_Type.Comes_From_Clause (c, pos), SOME (c', clauses)) =>
+        if c = c' then the (AList.lookup (op =) clauses pos) ^ Position.here pos else instance c
+    | (Concept_Type.Comes_From_Clause (c, _), NONE) => instance c
+    | (Concept_Type.Comes_From_Instance c, _) => instance c
+    | (Concept_Type.Comes_From_Concept C, _) =>
+        "the concept " ^ quote (Long_Name.base_name C) ^ here C)
   end;
+
+(*The approved error where the type layer rewrites left, the left side of the equation s of
+  rewrites as it is stored, at its head, to a term whose form is not right, the form of the right
+  side (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7); form makes a form in the context judging.  The
+  premises of the equation of the type layer do not count: judging may not close them*)
+fun check_conflict ctxt own judging form s (left, right) =
+  (case Concept_Type.rewrite_at_head judging left of
+    SOME (th, origin) =>
+      let
+        (*u: the head of left applied to its first arguments*)
+        val (u, r) = Logic.dest_equals (Thm.concl_of th);
+        val existing = form (betapplys (r, drop (length (Term.args_of u)) (Term.args_of left)));
+      in
+        if existing aconv right then ()
+        else
+          error ("The rewriting " ^ quoted s ^ " conflicts with the existing rewriting " ^
+            quote (Syntax.string_of_term ctxt (HOLogic.mk_eq (left, existing))) ^
+            "\nThe existing rewriting comes from " ^ existing_origin ctxt own origin)
+      end
+  | NONE => ());
 
 (*The context of the obligation on the instance t: the constant at the head of t, below views of
   major parents, is read at the type that it has in t.  Else, on an instance with a type
@@ -1589,19 +1616,19 @@ fun constrain_instance t ctxt =
       dest_Const (Term.head_of (Concept_Type.below_major_views (Proof_Context.theory_of ctxt) t));
   in Proof_Context.add_const_constraint (c, SOME T) ctxt end;
 
-(*The equations of rewrites that are kept (step 3), of the instance named xname with the
-  structure term t, read in the context of the obligation, with the names of their attributes
-  checked there, each with where it is written.  One that is not an equation under premises is
-  refused, and so are one whose left side is t under views of major parents and one whose left
-  side is so a variable (check_variable_left_side).  It is
-  redundant where its two sides are the same term once the arguments of the constant at the
-  head of each are rewritten by the selector Simpset, in the context judging: the approved
-  warning, and the equation is left out*)
-fun read_rewrites ctxt (xname, t) judging rewrites =
+(*The equations of rewrites that are kept (step 3), read in the context of the obligation, with
+  the names of their attributes checked there, each with where it is written.  One that is not an
+  equation under premises is refused, and so is one whose left side is a part of a variable
+  (check_variable_left_side).  Each is judged on its whole left side as it is stored, in the
+  context judging (CONCEPT_DESIGN_C_INSTANCE.md 8.2): redundant where the selector Simpset brings
+  its two sides to the same term, the approved warning, and the equation is left out; else
+  refused where it conflicts with the type layer (check_conflict); else kept.  own: as
+  existing_origin takes it*)
+fun read_rewrites ctxt own judging rewrites =
   let
-    val normal =
-      Thm.term_of o Thm.rhs_of o args_conv (Concept_Type.selector_conv judging) o
-        Thm.cterm_of judging;
+    fun rewritten conv = Thm.term_of o Thm.rhs_of o conv o Thm.cterm_of judging;
+    val form = rewritten (Concept_Type.selector_conv judging);
+    val normal = rewritten (args_conv (Concept_Type.selector_conv judging));
   in
     rewrites |> map_filter (fn ((a, atts), s) =>
       let
@@ -1616,13 +1643,14 @@ fun read_rewrites ctxt (xname, t) judging rewrites =
         (*as it is stored: the arguments of its head rewritten*)
         val left = normal lhs;
         val _ = check_variable_left_side ctxt (quoted s) left;
-        val _ = check_left_side ctxt (xname, t) s prop (lhs, rhs);
         val _ = check_conjoined ctxt s prop;
-        val redundant = left aconv normal rhs;
+        val right = form rhs;
       in
-        if redundant then
+        if form left aconv right then
           (warning ("The rewriting " ^ quoted s ^ " is redundant and thus ignored"); NONE)
-        else SOME ((binding, Input.pos_of (Syntax.read_input s)), prop)
+        else
+          (check_conflict ctxt own judging form s (left, right);
+           SOME ((binding, Input.pos_of (Syntax.read_input s)), prop))
       end)
   end;
 
@@ -1695,7 +1723,7 @@ fun member_cmd rewrites
           |>> (fn [(_, [th])] => SOME th | _ => NONE));
     val concept_s =
       (case assumed of SOME th => th | NONE => the (Concept_Type.concept_holds ctxt s));
-    val equations = read_rewrites ctxt (Binding.long_name_of b', s) ctxt rewrites;
+    val equations = read_rewrites ctxt NONE ctxt rewrites;
     val ds = HOLogic.mk_Trueprop (Concept_Package.holds D s);
   in
     ctxt |> state_obligation
@@ -1708,7 +1736,7 @@ fun member_cmd rewrites
 
 fun defined_cmd rewrites
     (reading as {context, binding = b', concept as (_, D), params, conditions, wheres, written,
-      member, ...}: reading) lthy =
+      clauses, member, ...}: reading) lthy =
   let
     val named = map #1 (#named written);
     val premises = read_premises reading;
@@ -1785,7 +1813,7 @@ fun defined_cmd rewrites
     (*the context that judges an equation assumes the implications which the type layer gets
       after the proof*)
     val judging = ctxt |> Concept_Type.assume_implications (map #prop implications);
-    val equations = read_rewrites ctxt (Binding.long_name_of b', x) judging rewrites;
+    val equations = read_rewrites ctxt (SOME (#name instance, clauses)) judging rewrites;
 
     val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
   in
