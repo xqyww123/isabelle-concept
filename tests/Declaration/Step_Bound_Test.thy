@@ -22,9 +22,10 @@ struct
        concept = ([I.intT], c), params = [], where_ = Concept_Type.Clauses (clauses wh),
        premises = []} thy;
   fun def family = def_in I family true;
-  (*rewriting it by the selector Simpset never ends: the two equations left of the implication
-    are assumed while its right side is rewritten, and undo each other*)
-  val endless = "\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x";
+  (*rewriting it by the selector Simpset never ends: the equation left of the implication is
+    assumed while its right side is rewritten, and makes f a ever larger, never the same term
+    again; its right side is no instance of its left, so simp keeps its orientation*)
+  val endless = "\<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x";
   val endless_set = "{x. " ^ endless ^ "}";
   val endless_le = "\<lambda>x y. " ^ endless;
   val group = [("mult", "(+)"), ("one", "0"), ("inv", "uminus")];
@@ -175,8 +176,8 @@ ML \<open>
     I.error_of (og "sbu5" [("carrier", B.endless_set), ("ord", "int.order")]) thy,
     (*so is the value stored, read from a node*)
     I.error_of (og "sbu6" [("ord", "int.order"), ("ord.le", B.endless_le)]) thy];
-  val endless_set = "{x. \<forall>a b. a = b \<and> b = a \<longrightarrow> a < x}";
-  val endless_le = "\<lambda>x y. \<forall>a b. a = b \<and> b = a \<longrightarrow> a < x";
+  val endless_set = "{x. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x}";
+  val endless_le = "\<lambda>x y. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x";
   val _ = B.expect msgs
    ["Cannot tell whether the two values of the component \"carrier\" of \"sbu1.og\" are the same\n" ^
     "  carrier (line 1) = " ^ endless_set ^ "\n" ^
@@ -213,9 +214,8 @@ section \<open>the entries of the selector Simpset\<close>
 definition tagged :: "nat \<Rightarrow> nat" where "tagged n = n"
 definition guarded :: "bool \<Rightarrow> nat \<Rightarrow> nat" where "guarded P n = n"
 lemma guarded_cond: "P \<Longrightarrow> guarded P n = n" by (simp add: guarded_def)
-definition ping :: nat where "ping = 0"
-definition pong :: nat where "pong = 0"
-lemma ping_pong: "ping = pong" "pong = ping" by (simp_all add: ping_def pong_def)
+definition grow :: "nat \<Rightarrow> nat" where "grow n = 0"
+lemma grow_step: "grow n = grow (Suc n)" by (simp add: grow_def)
 
 ML \<open>
   val ctxt = \<^context>;
@@ -268,7 +268,7 @@ ML \<open>
     (@{thms tagged_def}, "P (tagged n)", SOME ["P n"]),
     ([], "P (tagged n)", SOME ["P (tagged n)"]),
     (*the steps do not suffice: the subgoal stays, the tactic does not fail*)
-    ([], "g (" ^ B.endless ^ ")", SOME ["g (\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x)"])];
+    ([], "g (" ^ B.endless ^ ")", SOME ["g (\<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x)"])];
   (*no such subgoal: the tactic fails*)
   val _ = @{assert} (is_none (left (Concept_Type.selector_simp_tac ctxt [] 2) "P (tagged n)"));
 
@@ -294,10 +294,10 @@ ML \<open>
     (cond, "Q \<Longrightarrow> R (guarded Q n)", SOME "Q \<Longrightarrow> R n"),
     (cond, "Q \<and> B \<Longrightarrow> R (guarded Q n)", SOME "Q \<and> B \<Longrightarrow> R n"),
     (cond, "B \<Longrightarrow> R (guarded Q n)", SOME "B \<Longrightarrow> R (guarded Q n)"),
-    (*what is assumed makes no rules: the two equations do not undo each other*)
-    (ctxt, "g (" ^ B.endless ^ ")", SOME "g (\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x)"),
-    (*two rules of the selector Simpset that undo each other: the steps do not suffice*)
-    (added @{thms ping_pong}, "R ping", NONE)];
+    (*what is assumed makes no rules: the equation does not make the term grow*)
+    (ctxt, "g (" ^ B.endless ^ ")", SOME "g (\<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x)"),
+    (*a rule of the selector Simpset that makes the term ever larger: the steps do not suffice*)
+    (added @{thms grow_step}, "R (grow 0)", NONE)];
   (*rules merged into the selector Simpset for one call (concept_import_simp of zone E): they
     rewrite the premises and the conclusion; the selector Simpset itself stays without them*)
   val more =
@@ -359,14 +359,14 @@ ML \<open>
   val ctxt = \<^context>;
   val on = Config.put Concept_Type.trace true;
   val cterm = Thm.cterm_of ctxt o Syntax.read_term ctxt;
-  val endless = "g (\<forall>a b. a = b \<and> b = a \<longrightarrow> a < x)";
+  val endless = "g (\<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x)";
   val endless_ct = cterm (endless ^ " :: bool");
   (*a goal state with two subgoals, the second with a premise*)
   val two =
     Logic.mk_conjunction (apply2 (Syntax.read_prop ctxt) ("P (tagged n)", "Q \<Longrightarrow> " ^ endless))
     |> Thm.cterm_of ctxt |> Goal.init |> Goal.conjunction_tac 1 |> Seq.hd;
-  val ping_pong =
-    Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms ping_pong}))
+  val growing =
+    Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms grow_step}))
       ctxt;
   val results =
    [("a term", [stopped endless], fn () => ignore (Concept_Type.selector_rewrite (on ctxt) endless_ct)),
@@ -383,11 +383,11 @@ ML \<open>
       fn () => ignore (Seq.pull (Concept_Type.selector_simp_tac (on ctxt) [] 2 two))),
     ("no such subgoal", [],
       fn () => ignore (Seq.pull (Concept_Type.selector_simp_tac (on ctxt) [] 3 two))),
-    ("a theorem", [stopped "B \<Longrightarrow> R ping"],
-      fn () => ignore (Concept_Type.selector_simplify (on ping_pong) Simplifier.empty_ss
-        (Skip_Proof.make_thm thy (Syntax.read_prop ctxt "B \<Longrightarrow> R ping")))),
+    ("a theorem", [stopped "B \<Longrightarrow> R (grow 0)"],
+      fn () => ignore (Concept_Type.selector_simplify (on growing) Simplifier.empty_ss
+        (Skip_Proof.make_thm thy (Syntax.read_prop ctxt "B \<Longrightarrow> R (grow 0)")))),
     (*the comparison is the unit, not the conversions of the two values within it*)
-    ("two values of a field", [stopped "{x. \<forall>a b. a = b \<and> b = a \<longrightarrow> a < x} = UNIV"],
+    ("two values of a field", [stopped "{x. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x} = UNIV"],
       fn () => ignore (I.error_of (B.def_in on false true ("sbt", "og") B.og
         ([("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")] @ B.group @
           [B.norm])) thy))]
