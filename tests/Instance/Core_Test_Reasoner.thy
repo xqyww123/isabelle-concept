@@ -1226,4 +1226,41 @@ ML \<open>
   val _ = \<^assert> (Concept_Reasoner.index_agrees \<^theory>);
 \<close>
 
+section \<open>The search of the first stage at the goal limit\<close>
+
+text \<open>The goal at the top, from a source of the same type, is tried by concept_fact without
+  conditions; a rule that loops makes that search reach concept_fact_goal_limit.  The search
+  gives up with the warning of the search, naming the rule, and the goal is taken apart as it
+  is without the search: the five axioms of a monoid.  The rule is on a type of its own, so
+  that no other search meets it.\<close>
+
+typedecl lq
+axiomatization lw :: "lq monoid \<Rightarrow> lq monoid" and lqm :: "lq monoid"
+  where lw_loop: "monoid (lw (lw S)) \<Longrightarrow> monoid (lw S)"
+declare lw_loop [concept_intro]
+
+ML \<open>
+  val thy = \<^theory>;
+  val (msg, warnings) =
+    capturing "Tactic concept_fact" (complaint thy)
+      "declare [[concept_fact_goal_limit = 20]]\nconcept_instance zlq: monoid = \"lw lqm\"";
+  val _ = check msg "no error";
+  val _ =
+    (case warnings of
+      [w] =>
+        (case split_lines w of
+          first :: "The following rule may loop:" :: rule :: _ =>
+            \<^assert> (first =
+              "Tactic concept_fact gave up after searching 20 goals (please increase it by \"declare [[concept_fact_goal_limit = 40]]\")"
+              andalso String.isSubstring "lw (lw" rule)
+        | _ => error ("Unexpected warning: " ^ w))
+    | _ => error ("Expected one warning, got " ^ string_of_int (length warnings)));
+\<close>
+
+declare [[concept_fact_goal_limit = 20]]
+
+concept_instance zlq: monoid = "lw lqm"
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  oops
+
 end
