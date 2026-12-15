@@ -1076,6 +1076,17 @@ lemma "monoid (group.monoid (vqf2 vqx)) \<Longrightarrow> concept (vqf2 vqx)" by
 lemma "monoid vqfoo \<Longrightarrow> concept (vqf2 vqx)" by concept_fact
 lemma "monoid (group.monoid (vqf3 vqx)) \<Longrightarrow> concept (vqf3 vqx)" by concept_fact
 
+text \<open>An equation on bool that its attributes make a meta equation between propositions: it is
+  stored, and gives no rule.\<close>
+
+axiomatization vqp vqq :: bool
+  where vqp_eq: "vqp = vqq"
+
+concept_instance vqi3: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  rewrites e [THEN eq_reflection, THEN Meson.TruepropI]: "vqp = vqq"
+  by (auto simp: algebra_simps vqp_eq)
+
 text \<open>Two equations: the first takes vqm0 to the monoid part of vqf vqx, which the equation of
   vqi takes to vqfoo.  A fact written on vqm0 gives concept (vqf vqx).\<close>
 
