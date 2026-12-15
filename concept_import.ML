@@ -1992,9 +1992,10 @@ fun global_site thy path =
 
 (*An instance in a concept by a path from a structure S of the concept C: each segment names a
   view or an instance in the concept of what is before it, looked up along the lookup chain of
-  that concept, the nearest first; the last names an instance.  lead: an instance in C already
-  known, on S, from which the path goes.  It gives concept t ==> D t, the variables of S kept
-  apart from the others*)
+  that concept, the nearest first, under the prefixes recorded for each concept, as the short
+  name of a fact is; the last names an instance.  lead: an instance in C already known, on S,
+  from which the path goes.  It gives concept t ==> D t, the variables of S kept apart from the
+  others*)
 fun path_theorem ctxt lead path (C, S) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2025,11 +2026,12 @@ fun path_theorem ctxt lead path (C, S) =
       | _ => NONE);
     fun segment (x, _) (A, u) =
       chain (A, u) |> get_first (fn (A', u', _) =>
-        let val c = Sign.intern_const thy (Long_Name.append (Long_Name.base_name A') x) in
-          (case instance_at (A', u') c of
-            SOME (D, th) => SOME (D, th, true)
-          | NONE => Option.map (fn (E, th) => (E, th, false)) (view_at (A', u') c))
-        end);
+        Concept_Package.recorded_prefixes thy A' |> get_first (fn q =>
+          let val c = Long_Name.append q x in
+            (case instance_at (A', u') c of
+              SOME (D, th) => SOME (D, th, true)
+            | NONE => Option.map (fn (E, th) => (E, th, false)) (view_at (A', u') c))
+          end));
     fun walk [] _ = unknown_instance path
       | walk [seg] at =
           (case segment seg at of

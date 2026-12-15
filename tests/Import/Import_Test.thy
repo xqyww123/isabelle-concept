@@ -830,12 +830,31 @@ end
 \<close>
 end
 
-text \<open>an instance declared under a path of the theory: its own fact keeps the short name (7.4)\<close>
+text \<open>declarations under a path of the theory: import_concept finds an instance in a concept and
+  a view; the own fact of an instance keeps the short name (7.4)\<close>
 
 concept 'a np = carrier :: "'a set" + one :: 'a
   + assumes one_in: "one \<in> carrier"
 
 setup \<open>Sign.mandatory_path "alg"\<close>
+
+concept_instance (in np) sub: np
+  where carrier = H  one = "np.one \<S>"
+  if one_h: "np.one \<S> \<in> H"
+  for H :: "'a set"
+  sorry
+
+import_concept (in np) sub
+
+context alg.np.sub begin
+lemma np_own: "np.one \<S> \<in> H \<or> False"
+  sorry
+end
+
+concept 'a npw = carrier :: "'a set" + one :: 'a
+  + v: "'a np" where carrier = carrier  one = one
+
+import_concept (in alg.npw) v.sub
 
 concept_instance npi: np
   where carrier = "{3::nat}"  one = 3
@@ -850,6 +869,19 @@ setup \<open>Sign.local_path\<close>
 
 lemma (in np) np_own [concept_export]: "np.one \<S> \<in> np.carrier \<S> \<or> False"
   sorry
+
+ML \<open>
+val _ = Test.check "under a path: import_concept has opened np.sub, and npw.v.sub through the view"
+  (Test.is_open \<^context> "np.sub" andalso Test.is_open \<^context> "alg.npw.v.sub");
+\<close>
+
+context alg.np.sub begin
+ML \<open>
+val _ = Test.check "context alg.np.sub: np_own is the fact of the instance, np.np_own the copy"
+  (Test.meant \<^context> "np_own" = "Import_Test.alg.np.sub.np_own" andalso
+    Test.meant \<^context> "np.np_own" = "Import_Test.np.sub.np.np_own");
+\<close>
+end
 
 context alg.npi begin
 ML \<open>
