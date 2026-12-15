@@ -2547,15 +2547,18 @@ fun place wrap t args =
 
 (* structure terms as propositions (6.11) *)
 
-(*the concept of the structure u, where it is an instance or a view applied to all its arguments*)
+(*the concept of the structure u, a term or a pre-term, where it is an instance or a view applied
+  to all its arguments: by its head alone*)
 fun concept_of_application thy u =
-  (case strip_comb u of
-    (Const (c, _), us) =>
-      (case Concept_Instance.concept_of_constant thy c of
-        SOME C =>
-          if length us = length (binder_types (Sign.the_const_type thy c)) then SOME C else NONE
-      | NONE => NONE)
-  | _ => NONE);
+  let
+    fun at_head (Const ("_type_constraint_", _) $ t) n = at_head t n
+      | at_head (t $ _) n = at_head t (n + 1)
+      | at_head (Const (c, _)) n =
+          Concept_Instance.concept_of_constant thy c
+          |> Option.mapPartial (fn C =>
+              if n = length (binder_types (Sign.the_const_type thy c)) then SOME C else NONE)
+      | at_head _ _ = NONE;
+  in at_head u 0 end;
 
 (*A candidate at the whole e of Trueprop e, with m arguments: where it gives an instance or a
   view applied to all its arguments, it reads as the concept C of that structure, C (t as)
@@ -2586,7 +2589,7 @@ fun proposition_concepts thy placeholders e =
           candidates |> map_filter (Option.map #2 o #wrapped o prop_candidate thy copies operands)
           |> distinct (op =)
       | NONE => [])
-  | _ => the_list (concept_of_application thy (Type.strip_constraints e)));
+  | _ => the_list (concept_of_application thy e));
 
 (*a trigger in the implicit form at the head of a whole statement, matched as reading matches
   it: its key and body, and its arguments*)
@@ -2790,6 +2793,64 @@ fun exact_mark ctxt t =
 val has_mark = Term.exists_Const (fn (c, _) => is_some (mark_kind c));
 
 
+(* what is expanded as written *)
+
+(*The abbreviated constants c in pre-terms of which expands c holds, replaced by what they
+  abbreviate, as declared: so expanded again.  The types are left to inference; the name's
+  position constraints stay, around the result or the application.*)
+fun expand_abbreviations expands ctxt ts =
+  let
+    fun rhs c =
+      Term.map_types (K dummyT) (#2 (Consts.the_abbreviation (Proof_Context.consts_of ctxt) c));
+    (*u with the position constraints of the head h around it*)
+    fun rewrap (c $ h) u = if is_position c then c $ rewrap h u else u
+      | rewrap _ u = u;
+    (*the head with its position constraints, and the arguments*)
+    fun dest_app (t as c $ u) args = if is_position c then (t, args) else dest_app c (u :: args)
+      | dest_app t args = (t, args);
+    fun expand t =
+      (case dest_app t [] of
+        (h, args) =>
+          let val args' = map expand args in
+            (case strip_position h of
+              Const (c, _) =>
+                if expands c then expand (place (rewrap h) (rhs c) args')
+                else Term.list_comb (h, args')
+            | Abs (x, T, b) => Term.list_comb (rewrap h (Abs (x, T, expand b)), args')
+            | u as _ $ _ => Term.list_comb (rewrap h (expand u), args')
+            | _ => Term.list_comb (h, args'))
+          end);
+  in if exists (Term.exists_Const (expands o #1)) ts then map expand ts else ts end;
+
+(*The composite names expanded into their chains of views, the first action of stage -200
+  (7.3): structure terms are compared as written.  A chain has views only.*)
+fun expand_composite_names ctxt =
+  expand_abbreviations (Concept_Type.is_composite_name (Proof_Context.theory_of ctxt)) ctxt;
+
+(*Trueprop e says C e where the head of e is an instance or a view written out, applied to all its
+  arguments, and C the concept of that structure (5.10): it is read as if C e were written, under
+  the mark after e*)
+fun expand_propositions ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun says e =
+      (case exact_mark ctxt e of
+        SOME {head, args = a :: args, ...} => Term.list_comb (head, says a :: args)
+      | _ =>
+          (case concept_of_application thy e of
+            SOME C => Const (C, dummyT) $ e
+          | NONE => raise Same.SAME));
+    fun expand ((c as Const (\<^const_name>\<open>Trueprop\<close>, _)) $ e) = c $ says e
+      | expand (t $ u) =
+          (expand t $ Same.commit expand u handle Same.SAME => t $ expand u)
+      | expand (Abs (x, T, t)) = Abs (x, T, expand t)
+      | expand _ = raise Same.SAME;
+  in Same.commit expand end;
+
+(*what stage -200 expands first, as written*)
+fun expand_written ctxt = expand_composite_names ctxt #> map (expand_propositions ctxt);
+
+
 (* the structures that read short names of types (10.5, 10.6, 10.8) *)
 
 (*the type U of a structure under the views to the owner of the concept c*)
@@ -2841,7 +2902,7 @@ fun checked_provider ctxt ({term, pos, type_space, ...}: Proof_Context.mark) =
   | _ => NONE);
 
 (*the provider of a parsed mark of the slot (of the statement being read, of the command's
-  bracket), C K or K :: W, its concept found as written, else with its short names of types read.
+  bracket), C K, K :: W or e that says C e, its concept found as written, else with its short names of types read.
   Its type, where a meaning needs it: the mark prepared as a check prepares its terms, its short
   names of types read by the providers before it (10.6), its structure read as the reading of
   marks reads it; not known where parts of it are left open.  None where no concept is found.*)
@@ -2855,7 +2916,10 @@ fun parsed_provider ctxt earlier ({term, pos, type_space, ...}: Proof_Context.ma
           (case strip_position t of
             Const ("_type_constraint_", Type ("fun", [W, _])) $ K =>
               Option.map (fn c => (c, K, SOME W)) (concept_of_written_type ctxt W)
-          | _ => NONE));
+          | _ =>
+              (*e that says C e (5.10)*)
+              let val e = singleton (expand_composite_names ctxt) t
+              in Option.map (fn c => (c, e, NONE)) (concept_of_application thy e) end));
     val read = Term.map_types (read_with ctxt earlier false);
     fun provider (c, K, _) =
       let
@@ -4106,38 +4170,6 @@ fun drop_marks ctxt t =
       | Abs (x, T, b) => Abs (x, T, drop_marks ctxt b)
       | _ => t));
 
-(*The abbreviated constants c in pre-terms of which expands c holds, replaced by what they
-  abbreviate, as declared: so expanded again.  The types are left to inference; the name's
-  position constraints stay, around the result or the application.*)
-fun expand_abbreviations expands ctxt ts =
-  let
-    fun rhs c =
-      Term.map_types (K dummyT) (#2 (Consts.the_abbreviation (Proof_Context.consts_of ctxt) c));
-    (*u with the position constraints of the head h around it*)
-    fun rewrap (c $ h) u = if is_position c then c $ rewrap h u else u
-      | rewrap _ u = u;
-    (*the head with its position constraints, and the arguments*)
-    fun dest_app (t as c $ u) args = if is_position c then (t, args) else dest_app c (u :: args)
-      | dest_app t args = (t, args);
-    fun expand t =
-      (case dest_app t [] of
-        (h, args) =>
-          let val args' = map expand args in
-            (case strip_position h of
-              Const (c, _) =>
-                if expands c then expand (place (rewrap h) (rhs c) args')
-                else Term.list_comb (h, args')
-            | Abs (x, T, b) => Term.list_comb (rewrap h (Abs (x, T, expand b)), args')
-            | u as _ $ _ => Term.list_comb (rewrap h (expand u), args')
-            | _ => Term.list_comb (h, args'))
-          end);
-  in if exists (Term.exists_Const (expands o #1)) ts then map expand ts else ts end;
-
-(*The composite names expanded into their chains of views, the first action of stage -200
-  (7.3): structure terms are compared as written.  A chain has views only.*)
-fun expand_composite_names ctxt =
-  expand_abbreviations (Concept_Type.is_composite_name (Proof_Context.theory_of ctxt)) ctxt;
-
 (*The statement e that a parsed and closed proposition Trueprop e of a header is as a whole
   (CONCEPT_DESIGN_D_NOTATION.md 6 "整条"), as written: under no outer \<And> but one over a
   variable that occurs only as the one that a trigger carries (2.4), which becomes that free
@@ -4188,7 +4220,7 @@ datatype header_class =
 
 fun header_class ctxt X t =
   let val thy = Proof_Context.theory_of ctxt in
-    (case whole_statement ctxt t of
+    (case whole_statement ctxt (singleton (expand_written ctxt) t) of
       NONE => Neither
     | SOME e =>
         (case header_fact ctxt e of
@@ -4228,13 +4260,14 @@ fun drop_vacated (Const ("_type_constraint_", _) $ t0) ((c as Const ("_type_cons
   | drop_vacated _ t1 = t1;
 
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
-  around it (SPEC_v4 3.4): A0, the types written on binders copied; zone D's reading, the marks
-  first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
-  It is registered through Syntax_Phases.marks_term_check, which runs it once per check.*)
+  around it (SPEC_v4 3.4): composite names and propositions expanded; A0, the types written on
+  binders copied; zone D's reading, the marks first; A4, the views inserted, by the concepts of
+  the variables in the batch as zone D left it.  It is registered through
+  Syntax_Phases.marks_term_check, which runs it once per check.*)
 fun check written ctxt =
   written
   |> not (exists has_mark written) ? read_type_names ctxt
-  |> expand_composite_names ctxt
+  |> expand_written ctxt
   |> Concept_View_Step.around ctxt (fn ts0 =>
       if exists (fn t => has_trigger t orelse has_mark t) ts0 then
         let
@@ -5269,16 +5302,15 @@ fun refuse_concept_name ctxt tbl b e =
       end
   | _ => ());
 
-(*the position of the head of a concept fact C K as written*)
-fun head_pos ctxt e =
+(*the first position in a concept fact C K: of C, or of K where C is not written (5.10)*)
+fun first_pos ctxt e =
   let
-    fun positions (Const ("_type_constraint_", T) $ u) = positions_of ctxt T @ positions u
-      | positions _ = [];
-  in
-    (case e of
-      h $ _ => (case positions h of {pos, ...} :: _ => pos | [] => Position.none)
-    | _ => Position.none)
-  end;
+    fun first (Const ("_type_constraint_", T) $ u) =
+          (case positions_of ctxt T of {pos, ...} :: _ => SOME pos | [] => first u)
+      | first (t $ u) = (case first t of NONE => first u | pos => pos)
+      | first (Abs (_, _, t)) = first t
+      | first _ = NONE;
+  in the_default Position.none (first e) end;
 
 (*The context of the assumptions of a header (concept_D_header_steps_interface_2026-12-13.md
   (iii)): the concept X is the structure there, with its table; the assumptions with those of
@@ -5343,7 +5375,7 @@ fun header_reading {concept = X} (ctxt, assumptions) =
                       val statement =
                         if is_some written then
                           Alone_Check
-                            {fact = e, pos = head_pos ctxt e, later = map_filter I (tl facts)}
+                            {fact = e, pos = first_pos ctxt e, later = map_filter I (tl facts)}
                         else Header_Assumption;
                     in alone (header_ctxt statement others) b t others end
                 | Trigger_Head e =>

@@ -890,6 +890,49 @@ val _ = check "in the block, the proposition with its structure"
 \<close>
 end
 
+text \<open>The same with the long name written: the head alone says the concept.\<close>
+
+concept_instance dcm: cmon
+  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+inductive lnb :: "'a group \<Rightarrow> 'a set \<Rightarrow> bool" where (structure "G" :: "'a group")
+  "group.sub G K \<Longrightarrow> lnb G K"
+
+context fixes G :: "'a group" begin
+ML \<open>
+val ctxt = \<^context>;
+fun same name s t = check name (Syntax.read_prop ctxt s aconv Syntax.read_prop ctxt t);
+val _ = check "in a clause, with the command's bracket around it"
+  (Thm.prop_of @{thm lnb.intros} aconv
+    Logic.varify_global (Syntax.read_prop ctxt "group (group.sub G K) \<Longrightarrow> lnb G K"));
+val _ = same "the long name of an instance" "group.sub G K" "group (group.sub G K)";
+val _ = same "under binders and premises" "\<And>K. group.sub G K \<Longrightarrow> group.sub G (f K)"
+  "\<And>K. group (group.sub G K) \<Longrightarrow> group (group.sub G (f K))";
+val _ = same "a type written on it" "(group.sub G K :: 'a group)" "group (group.sub G K)";
+val _ = same "the long name of a view" "group.monoid G" "monoid (group.monoid G)";
+val _ = same "a mark after it" "group.sub G K \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
+  "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
+val _ = same "an annotation around it" "group.sub G K \<lbrakk>structure: group G\<rbrakk>" "group (group.sub G K)";
+val _ = same "the concept of the declaration, not of the type" "dcm" "cmon dcm";
+fun fails name s =
+  check name (case Exn.result (Syntax.read_prop ctxt) s of Exn.Exn _ => true | Exn.Res _ => false);
+val _ = fails "not applied to all its arguments: no concept fact" "group.sub G";
+val _ = fails "below a connective: no proposition" "group.sub G K \<and> True";
+\<close>
+lemma "group.sub G K \<Longrightarrow> True" by simp
+end
+
+lemma long: fixes G :: "'a group" assumes k: "group.sub G K" (structure) shows "twice (x::'a) = twice x"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "an assumption with its long name is the concept fact"
+      (Thm.prop_of @{thm k} aconv Syntax.read_prop ctxt "group (group.sub G K)");
+  \<close>
+  show ?thesis by (rule refl)
+qed
+
 text \<open>a constant of the same name is a candidate too, and no concept fact\<close>
 
 concept_instance (in group) quotient: group

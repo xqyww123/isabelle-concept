@@ -764,6 +764,11 @@ ML \<open>
         if String.isSubstring "only the structure \"K\", written after \"H\", provides it" msg then ()
         else error ("Unexpected text: " ^ msg)
       end);
+  (*so does a later mark on the long name of an instance (5.10)*)
+  val long_later = error_text read "monoid (H :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> lm \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
+  val _ =
+    if String.isSubstring "only the structure \"lm\", written after \"H\", provides it" long_later then ()
+    else error ("Unexpected text: " ^ long_later);
   (*where Isabelle has a type of that name, the error says how to mean it*)
   val _ = \<^assert> (String.isSubstring
     "or write the intended type directly instead of the name; or please write \"Type_Notation_Test.q\" if that type is meant"
@@ -932,6 +937,8 @@ lemma assumes "monoid G \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x 
 end
 
 lemma fixes G :: "nat group" assumes "monoid G" (structure) fixes x :: q shows "x = (x :: nat list)"
+  by (rule refl)
+lemma fixes G :: "nat group" assumes "group.monoid G" (structure) fixes x :: q shows "x = (x :: nat list)"
   by (rule refl)
 
 lemma assumes "monoid (G :: 'a monoid) \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x :: 'a list)"

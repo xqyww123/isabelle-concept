@@ -429,6 +429,40 @@ val _ = check "5.10: the symbol that it brings, with its structure"
       "ht_cg.op5 (ht_magma.hpw (ht_ws.M \<S>)) (ht_ws.a5 \<S>) (ht_ws.a5 \<S>) = ht_ws.a5 \<S>");
 \<close>
 
+text \<open>the same with the long name of the instance\<close>
+
+concept 'a ht_ln = "'a ht_magma" + M :: "'a ht_magma" + a5 :: 'a
+  + assumes q: "ht_magma.hpw M" and c: "a5 \<diamond> a5 = a5"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "5.10: the long name of an instance as an assumption"
+  (stated @{thm ht_ln.q} aconv
+    schematic ctxt "Header_Test.ht_cg (ht_magma.hpw (ht_ln.M \<S>))");
+val _ = check "5.10: the symbol that it brings, with the long name"
+  (stated @{thm ht_ln.c} aconv
+    schematic ctxt
+      "ht_cg.op5 (ht_magma.hpw (ht_ln.M \<S>)) (ht_ln.a5 \<S>) (ht_ln.a5 \<S>) = ht_ln.a5 \<S>");
+\<close>
+
+text \<open>the same with a composite name of a view: hs2.ht_cg is hs1.ht_cg (hs2.hs1 S)\<close>
+
+concept 'a hs1 = "'a ht_cg" + hs1f :: 'a
+concept 'a hs2 = "'a hs1" + hs2f :: 'a
+axiomatization hi :: "'a \<Rightarrow> 'a hs2"
+concept 'a ht_lc = a5 :: 'a + assumes q: "hs2.ht_cg (hi a5)" and c: "a5 \<diamond> a5 = a5"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "5.10: a composite name as an assumption"
+  (stated @{thm ht_lc.q} aconv
+    schematic ctxt "Header_Test.ht_cg (hs1.ht_cg (hs2.hs1 (hi (ht_lc.a5 \<S>))))");
+val _ = check "5.10: the symbol that it brings, with a composite name"
+  (stated @{thm ht_lc.c} aconv
+    schematic ctxt
+      "ht_cg.op5 (hs1.ht_cg (hs2.hs1 (hi (ht_lc.a5 \<S>)))) (ht_lc.a5 \<S>) (ht_lc.a5 \<S>) = ht_lc.a5 \<S>");
+\<close>
+
 text \<open>a structure that cannot be read yet, as the assumption that brings its symbol comes later:
   the error of the structure, as without a structure written\<close>
 
@@ -439,6 +473,28 @@ val _ = refused \<^theory> "5.10: a symbol in the structure that only a later as
   (String.isPrefix "Notation \"\<diamond>\" cannot be resolved")
   ("concept 'a ht_wl = \"'a ht_magma\" + a5 :: 'a + N :: \"'a set\" " ^
    "+ assumes q: \"hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>\" and p: \"ht_cg (hqt N)\"");
+\<close>
+
+text \<open>the assumption that a message quotes has its position, also where it is a structure term\<close>
+
+ML \<open>
+val _ = ["ht_cg (hqt {a5 \<diamond> a5})", "ht_magma.hpw (hmF (a5 \<diamond> a5))"] |> List.app (fn c =>
+  let
+    val text = "concept 'a ht_wp = \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a\n" ^
+      "  + assumes c: \"" ^ c ^ "\" and q: \"ht_cg (hqt N)\"";
+    val msg =
+      (case Exn.result (fn () =>
+          fold Toplevel.command_exception
+            (Outer_Syntax.parse_text \<^theory> (K {skip_theory = false, theory = \<^theory>})
+              (Position.put_id "0" Position.start) text)
+            (Toplevel.make_state (SOME (Context.Theory \<^theory>)))) () of
+        Exn.Res _ => "no error"
+      | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
+  in
+    check ("the position of the assumption, got:\n" ^ msg)
+      (String.isPrefix "Notation \"\<diamond>\" (line 2) cannot be resolved inside \"ht_cg (" msg andalso
+        String.isSubstring (if String.isPrefix "ht_cg" c then c ^ "\" (line 2)" else c ^ ")\" (line 2)") msg)
+  end);
 \<close>
 
 text \<open>two marks in an assumption, on a field and on a variable that its closure binds: in the order
