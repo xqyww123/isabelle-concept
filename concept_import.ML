@@ -629,12 +629,14 @@ val concept_intro_handler : handler =
    declare = fn declarations => fn context =>
     let
       val (deletions, additions) = List.partition (is_deletion o #source) declarations;
-      fun forms (declaration as {copy, plain, source, through_body}: declaration) =
+      (*without the name hint of the rule, which the attribute would record as the name of the
+        copy*)
+      fun forms ({copy, plain, source, through_body}: declaration) =
         let val plain' = Lazy.force plain in
-          declaration ::
-          (if Thm.eq_thm_prop (copy, plain') then []
-           else
-            [{copy = plain', plain = plain, source = source, through_body = through_body}])
+          copy :: (if Thm.eq_thm_prop (copy, plain') then [] else [plain'])
+          |> map (fn th =>
+            {copy = Thm.untag_rule Markup.nameN th, plain = plain, source = source,
+             through_body = through_body})
         end;
       fun safety source =
         if exists (fn tok => Token.content_of tok = "!") (Token.args_of_src source)
