@@ -2111,21 +2111,25 @@ fun own_row C rule header export sources =
      {id = Own (serial ()), rule = rule, sources = sources, header = header,
       through_body = false, export = export, origin = NONE});
 
-(*The rows of facts as they are stored: each theorem with a declaration or with the mark
-  concept_export is a row of the concept of its first premise (row_concept)*)
-fun rows_of_facts thy header (facts: Attrib.fact list) =
+(*The theorems of facts as they are stored that have a declaration or the mark concept_export,
+  each with the binding of its fact, its declarations and marks, and its row, if it is one: a
+  row of the concept of its first premise (row_concept)*)
+fun theorems_of_facts thy header (facts: Attrib.fact list) =
   facts |> maps (fn ((b, sources), args) =>
     args |> maps (fn (ths, sources') =>
       let val (marks, declarations) = List.partition is_export (sources @ sources') in
         if null marks andalso null declarations then []
         else
-          ths |> map_filter (fn th =>
-            (case try (row_concept thy o hd o Thm.prems_of) th of
-              SOME (SOME C) =>
-                SOME (own_row C th header
-                  (if null marks then NONE else export_binding b th) declarations)
-            | _ => NONE))
+          ths |> map (fn th =>
+            (b, sources @ sources', th,
+              (case try (row_concept thy o hd o Thm.prems_of) th of
+                SOME (SOME C) =>
+                  SOME (own_row C th header
+                    (if null marks then NONE else export_binding b th) declarations)
+              | _ => NONE)))
       end));
+
+fun rows_of_facts thy header facts = map_filter #4 (theorems_of_facts thy header facts);
 
 
 (* a concept is declared *)
@@ -2231,35 +2235,6 @@ fun deletion_rows thy th sources =
   end;
 
 
-(* a concept notes facts *)
-
-(*The rows of the note.  A deletion among the declarations of a row takes back the other own
-  rows that its tool knows as the same rule, as in a theory (deletion_rows), those of the facts
-  before it in the note included; the row itself is the deletion row of its own proposition.
-  The rows taken back come before it, so that at a site it acts last on what they share, as in
-  the theory; then their copies at the concept's own structure variable, and every open site is
-  completed, in the same command*)
-fun noted ({facts, ...}: Concept_Package.noted) lthy =
-  let
-    fun with_taken_back (row as (_, {rule, sources, ...}: row)) thy =
-      let
-        val th = Thm.transfer thy rule;
-        val rows =
-          filter_out (fn (_, {rule = r, ...}: row) => Thm.eq_thm_prop (r, th))
-            (deletion_rows thy th sources) @ [row];
-      in (rows, add_rows rows thy) end;
-  in
-    (case rows_of_facts (Proof_Context.theory_of lthy) false facts of
-      [] => lthy
-    | rows =>
-        lthy
-        |> Local_Theory.background_theory_result (fold_map with_taken_back rows #>> flat)
-        |-> complete_recorded)
-  end;
-
-val _ = Theory.setup (Context.theory_map (Concept_Package.Noted.add 0 noted));
-
-
 (* a theory states rules *)
 
 (*whether the variable of the first premise of a rule is in the part that a tool matches:
@@ -2291,15 +2266,15 @@ fun added_already thy C rule source =
     | NONE => false)
   end;
 
-(*The rows of one theorem written in a theory, with the binding of its fact and its
-  declarations that have a handler or are the mark concept_export: a deletion, a row of each
-  rule that it takes back; the additions and the mark, a row of the rule with its concept premise
-  in front, with the name of the mark and the additions that a copy can take and that the
-  concept does not have already.  The rows, and the theory with them*)
+(*The rows of one theorem written in a theory, or stored as it is by a block that has no row of
+  it (3.3), with the binding of its fact and its declarations and marks concept_export: a
+  deletion, a row of each rule that it takes back; the additions and the mark, a row of the rule
+  with its concept premise in front, with the name of the mark and the additions that a copy can
+  take and that the concept does not have already, every addition where the row is named.  The
+  rows, and the theory with them*)
 fun theorem_rows b sources th thy =
   let
     val ctxt = Proof_Context.init_global thy;
-    val handler = the o get_handler thy;
     val (marks, declarations) = List.partition is_export sources;
     val additions = filter_out is_deletion declarations;
     val taken_back = deletion_rows thy th declarations;
@@ -2315,8 +2290,11 @@ fun theorem_rows b sources th thy =
               if is_some export then additions
               else
                 additions |> filter (fn source =>
-                  in_part ctxt (#part (handler source)) rule andalso
-                  not (added_already thy' C rule source));
+                  (case get_handler thy source of
+                    SOME (handler: handler) =>
+                      in_part ctxt (#part handler) rule andalso
+                      not (added_already thy' C rule source)
+                  | NONE => false));
           in
             if null kept andalso is_none export then []
             else [own_row C rule false export kept]
@@ -2352,6 +2330,42 @@ fun theory_noted {kind = _, facts, stored} lthy =
   end;
 
 val _ = Theory.setup (Context.theory_map (Generic_Target.Theory_Noted.add 0 theory_noted));
+
+
+(* a concept notes facts *)
+
+(*The rows of the note.  A theorem that is a row: a deletion among its declarations takes back
+  the own rows that its tool knows as the same rule, as in a theory (deletion_rows), those of
+  the facts before it in the note included, and the row is itself the deletion row of its own
+  proposition; the rows taken back come before it, so that at a site it acts last on what they
+  share, as in the theory.  A theorem that is no row, stored as it is: the rows of a theorem
+  written in a theory (theorem_rows, 3.3).  Then their copies at the concept's own structure
+  variable, and every open site is completed, in the same command*)
+fun noted ({facts, ...}: Concept_Package.noted) lthy =
+  let
+    fun theorem_rows' (b, sources, th, row) thy =
+      let val th' = Thm.transfer thy th in
+        (case row of
+          SOME own =>
+            let
+              val rows =
+                filter_out (fn (_, {rule, ...}: row) => Thm.eq_thm_prop (rule, th'))
+                  (deletion_rows thy th' sources) @ [own];
+            in (rows, add_rows rows thy) end
+        | NONE => theorem_rows b sources th' thy)
+      end;
+  in
+    (case theorems_of_facts (Proof_Context.theory_of lthy) false facts of
+      [] => lthy
+    | theorems =>
+        (case
+          Local_Theory.background_theory_result (fold_map theorem_rows' theorems #>> flat) lthy
+         of
+          ([], lthy') => lthy'
+        | (rows, lthy') => complete_recorded rows lthy'))
+  end;
+
+val _ = Theory.setup (Context.theory_map (Concept_Package.Noted.add 0 noted));
 
 
 

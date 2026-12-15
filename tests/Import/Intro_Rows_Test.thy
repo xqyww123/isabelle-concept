@@ -410,7 +410,8 @@ ML_val \<open>
   val _ = ITest.check "after it, the table of h9 has each row once" (h9_each_row_once \<^context>);
 \<close>
 
-text \<open>nor when another concept premise follows concept M: a row is filed by its first premise\<close>
+text \<open>nor when another concept premise follows concept M: with two concept premises, it is no row
+  of the theory either (3.3)\<close>
 
 ML \<open>val m5_rows = length (ITest.rows \<^context> "m5")\<close>
 

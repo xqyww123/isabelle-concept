@@ -715,6 +715,72 @@ ML_val \<open>
       is_none (try (Proof_Context.get_thms \<^context>) "zg9.ex9c"));
 \<close>
 
+section \<open>Deletions and declarations again, written in a block\<close>
+
+text \<open>a rule of the theory with its concept premise second is stored as it is when declared in
+  a block, where it is no row of the block: its declarations there give the rows that they give
+  in the theory (3.3)\<close>
+
+lemma flip4_9 [simp]: "x \<in> g9.carrier G \<Longrightarrow> g9 G \<Longrightarrow>
+    g9.flip G (g9.flip G (g9.flip G (g9.flip G x))) = g9.flip G x"
+  sorry
+
+ML \<open>
+val g9_rows_before_del = TTest.row_count \<^context> "g9";
+fun flip4_9_copy ctxt =
+  not (null (TTest.simp_rules ctxt "neg9 (neg9 (neg9 (neg9 ?x))) \<equiv> neg9 ?x"));
+\<close>
+
+ML_val \<open>
+  val _ = TTest.check "before: the copy of flip4_9 at zg9 is a simp rule"
+    (flip4_9_copy \<^context>);
+\<close>
+
+declare (in g9) flip4_9 [simp del]
+
+ML_val \<open>
+  val _ = TTest.check "deleted in the block of g9: one deletion row, and the copy at zg9 goes"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 1 andalso
+      not (flip4_9_copy \<^context>));
+\<close>
+
+declare (in g9) flip4_9 [simp]
+
+ML_val \<open>
+  val _ = TTest.check "declared again in the block of g9: one row more, and the copy is back"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 2 andalso flip4_9_copy \<^context>);
+\<close>
+
+declare (in g9) flip4_9 [simp del, simp]
+
+ML_val \<open>
+  val _ = TTest.check "simp del, simp in the block: a deletion row and a row, the copy stays"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 4 andalso flip4_9_copy \<^context>);
+\<close>
+
+text \<open>an addition with no handler: no row, as in the theory; on a row the mark names, it goes to
+  the copies, as on the rows of the block (3.3)\<close>
+
+named_theorems n9
+
+declare (in g9) flip4_9 [n9]
+
+ML_val \<open>
+  val _ = TTest.check "an addition with no handler in the block, unmarked: no row"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 4);
+\<close>
+
+declare (in g9) flip4_9 [concept_export, n9]
+
+ML_val \<open>
+  val _ = TTest.check "marked in the block of g9 with n9: zg9 has the copy under the name, in n9"
+    (case try (Proof_Context.get_thms \<^context>) "zg9.flip4_9" of
+      SOME [th] =>
+        exists (fn th' => Thm.eq_thm_prop (th, th'))
+          (Named_Theorems.get \<^context> \<^named_theorems>\<open>n9\<close>)
+    | _ => false);
+\<close>
+
 ML_val \<open>TTest.finish ()\<close>
 
 end
