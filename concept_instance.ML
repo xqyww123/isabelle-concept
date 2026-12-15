@@ -561,12 +561,6 @@ fun concept_of_constant thy c =
           (#views (Concept_Type.the_info thy C))
         |> Option.map (#2 o #parent)));
 
-(*the concept that a structure term names by its head*)
-fun head_concept thy t =
-  (case Term.head_of t of
-    Const (c, _) => concept_of_constant thy c
-  | _ => NONE);
-
 (*a member of a family.  continued: the member that it continues, with the node;
   major_clauses: the clauses of the declaration whose path walks the major chain only, each by
   its path and its term as they are written*)
@@ -798,14 +792,11 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     val (for_vars, checked2) = chop (length for_names) checked1;
     val (named_terms, checked3) = chop (length named) (drop (length param_marks) checked2);
     val if_conditions = take (length ifs) checked3;
-    (*the condition of a named clause: its term read as a proposition.  A term whose head
-      names a concept says that this concept holds of it; any other term stands as it is.
-      What is no proposition so gets the type error of Isabelle*)
+    (*the condition of a named clause: its term as a proposition.  A structure term is checked
+      there as its concept (CONCEPT_DESIGN_C_INSTANCE.md 12), by zone D's check; what is no
+      proposition so gets the type error of Isabelle*)
     val named_conditions =
-      named_terms |> map (fn t =>
-        Syntax.check_term ctxt2
-          (HOLogic.mk_Trueprop
-            (case head_concept thy t of SOME C => Const (C, dummyT) $ t | NONE => t)));
+      map (Syntax.check_term ctxt2 o HOLogic.mk_Trueprop) named_terms;
     val conditions = (map #1 named ~~ named_conditions) @ (map #1 ifs ~~ if_conditions);
     val params = the_list (Option.map #2 host) @ Ks @ for_vars;
     val context =
