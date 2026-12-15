@@ -210,9 +210,18 @@ val _ = check ("the list in pz's block: " ^ listed \<^context> false)
      "infixl \<open>\<circledcirc>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>",
      "\<open>_\<dagger>\<close> [1000] 999    'a \<Rightarrow> 'a  \<leadsto>  pz.pinv \<S>",
      "infixl \<open>\<odot>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>"]);
-(*the export for print_concept and the search: a key's annotation with an index after its first
-  delimiter, in either quotes*)
+(*the exports for print_concept, the search and TAT: a key as it is written; a key's annotation
+  with an index after its first delimiter, in either quotes*)
 val listed_keys = Concept_Notation.notations \<^context> {names = false};
+fun texts on = map (fn (key, _) => Concept_Notation.key_text \<^theory> key on) listed_keys;
+val _ = check ("symbols on a structure: " ^ commas (texts (SOME "\<S>")))
+  (texts (SOME "\<S>") =
+    ["\<cdot>\<^bsub>\<S>\<^esub>", "\<circledcirc>\<^bsub>\<S>\<^esub>", "\<dagger>\<^bsub>\<S>\<^esub>", "\<odot>\<^bsub>\<S>\<^esub>"]);
+val _ = check ("symbols without a structure: " ^ commas (texts NONE))
+  (texts NONE = ["\<cdot>", "\<circledcirc>", "\<dagger>", "\<odot>"]);
+val _ = check "a name on a structure, and without one"
+  (Concept_Notation.key_text \<^theory> "pinv" (SOME "pz G") = "pinv\<^bsub>pz G\<^esub>" andalso
+    Concept_Notation.key_text \<^theory> "pinv" NONE = "pinv");
 fun annotations index quote_with =
   map (fn (key, _) => Concept_Notation.key_annotation \<^theory> key index quote_with) listed_keys;
 val _ = check ("annotations with an index: " ^ commas (annotations (SOME "\<S>") quote))

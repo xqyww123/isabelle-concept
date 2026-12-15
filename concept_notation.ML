@@ -72,6 +72,7 @@ sig
   val type_fit_reading: Proof.context -> Proof.context
   val folding: bool Config.T
   val key_annotation: theory -> string -> string option -> (string -> string) -> string
+  val key_text: theory -> string -> string option -> string
   val notations: Proof.context -> {names: bool} -> (string * candidate list) list
   val key_lines: Proof.context -> string * candidate list -> string list
   val notation_lines: Proof.context -> {names: bool} -> string list
@@ -668,12 +669,16 @@ fun annotation_with quote_with index ({key, text, priorities, priority}: templat
 
 val annotation = annotation_with cartouche "";
 
+(*the form with the structure given as text, or without one*)
+fun form_on (SOME s) = Explicit_Form s
+  | form_on NONE = Implicit_Form;
+
 (*the annotation of the template in force for a symbol key, with the index of the given
   structure, or none, right after its first delimiter; quote_with: cartouche or quote*)
-fun key_annotation thy key index_structure quote_with =
+fun key_annotation thy key on quote_with =
   let
     val {key = k, text, priorities, priority} = #template (the (registration thy key));
-    val index = index_text (case index_structure of SOME s => Explicit_Form s | NONE => Implicit_Form);
+    val index = index_text (form_on on);
   in
     annotation_with quote_with index
       {key = k, text = insert_after_delimiter index text, priorities = priorities, priority = priority}
@@ -874,6 +879,10 @@ fun written_key_with thy (form: string form) key =
   if is_symbol_key key then written_with form (the_key thy key) else key ^ index_text form;
 
 fun written_key thy = written_key_with thy Implicit_Form;
+
+(*a symbol or a name as it is written on the structure given as text, or without one:
+  \<otimes>\<^bsub>G\<^esub>, carrier\<^bsub>G\<^esub>*)
+fun key_text thy key on = written_key_with thy (form_on on) key;
 
 val structure_of = Concept_Type_Notation.structure_of;
 
