@@ -17,8 +17,8 @@ sig
   val block_structures: Proof.context -> (string * term) list
   val block_providers: Proof.context -> provider list
   val provides_name: Proof.context -> provider list -> string -> provider list
-  val late_name_check: Proof.context -> provider list -> provider list -> (unit -> string) ->
-    typ list -> unit
+  val late_name_check: Proof.context -> provider list -> provider list ->
+    (unit -> {place: string, cause: string, name: string}) -> typ -> unit
   val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
   val without_stand_ins: Proof.context -> (typ -> Position.report list * typ) -> typ -> typ
@@ -284,34 +284,39 @@ fun provides thy c key ({concept, type_then, ...}: provider) =
 fun provides_name ctxt providers key =
   filter (provides (Proof_Context.theory_of ctxt) (type_name ctxt key) key) providers;
 
-(*R2 of concept D: an error where a short name of a type in Ts, read before the marks written
+(*R2 of concept D: an error where a short name of a type in T, read before the structures written
   after its place, is provided by none of providers, those before the place, but by one of later,
-  the marks written after it whose scopes hold the place.  dependent: the mark that depends on
-  the name, quoted, found only for the error*)
-fun late_name_check ctxt providers later dependent Ts =
+  those written after it whose scopes hold the place.  written_at, found only for the error: the
+  place of T in words; why T is read before them, where the place does not say it; the name that
+  they are written after*)
+fun late_name_check ctxt providers later written_at T =
   let
     fun late (name as (key, _)) =
       if not (null (provides_name ctxt providers key)) then NONE
       else (case provides_name ctxt later key of [] => NONE | ls => SOME (name, ls));
     fun stand_in (Type (a, _)) = (case Term_Position.dest_stand_in a of SOME n => cons n | NONE => I)
       | stand_in _ = I;
-    val names = rev (fold (fold_subtypes stand_in) Ts []);
+    val names = rev (fold_subtypes stand_in T []);
   in
     (case get_first late names of
       NONE => ()
     | SOME ((key, pos), ls) =>
         let
-          val one = length ls = 1;
-          val marks = ls |> map (fn {concept, mark, pos, ...} =>
-            quote (mark concept) ^ Position.here pos);
+          val {place, cause, name} = written_at ();
+          (*a structure with several marks once*)
+          val structures =
+            distinct (eq_fst (op =)) (map (fn {written, pos, ...} => (quote (written ()), pos)) ls);
+          val (provide, it) =
+            (case structures of [(K, _)] => ("provides", K) | _ => ("provide", "one of them"));
           val stock = type_name ctxt key;
         in
-          error ("The type name " ^ quote key ^ Position.here pos ^ " cannot be read yet: " ^
-            dependent () ^ " depends on it, but only " ^ Concept_Type.commas_and marks ^ ", which " ^
-            (if one then "is" else "are") ^ " written after this place, " ^
-            (if one then "provides" else "provide") ^ " it\n" ^
-            "Please mark " ^ (if one then "that structure" else "one of those structures") ^
-            " before this place, or write the intended type directly instead of the name" ^
+          error ("The type name " ^ quote key ^ Position.here pos ^ " " ^ place ^
+            " cannot be read yet: " ^ cause ^ "only the " ^
+            Concept_Type.plural structures "structure" ^ " " ^
+            Concept_Type.commas_and (map (fn (K, pos) => K ^ Position.here pos) structures) ^
+            ", written after " ^ quote name ^ ", " ^ provide ^ " it\n" ^
+            "Please write " ^ it ^ " before " ^ quote name ^
+            ", or write the intended type directly instead of the name" ^
             (if Long_Name.is_hidden stock then ""
              else "; or please write " ^ quote stock ^ " if that type is meant"))
         end)

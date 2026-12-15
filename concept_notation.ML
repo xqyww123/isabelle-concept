@@ -3241,8 +3241,8 @@ type pending_key =
   {key: string, positions: Term_Position.T list, path: int list, meaning: term, pos: Position.T,
    unread: bool};
 
-(*The structure argument and the positions of the first mark in the body of the abstraction u,
-  under its constraints, whose structure term mentions its bound variable: reading that mark
+(*The bound variable of the abstraction u, under its constraints, with the structure argument and
+  the positions of the first mark in its body whose structure term mentions it: reading that mark
   needs the type written on the binder.  The bound variables named after their binders.*)
 fun mark_on_bound ctxt ({binders, ...}: place) u =
   let
@@ -3260,7 +3260,8 @@ fun mark_on_bound ctxt ({binders, ...}: place) u =
     val outer = map (fn {name, ...} => Free (name, dummyT)) binders;
   in
     (case dest_constrained_abs [] u of
-      SOME (_, Abs (x, _, b)) => find (Free (x, dummyT) :: outer) 0 b
+      SOME (_, Abs (x, _, b)) =>
+        find (Free (x, dummyT) :: outer) 0 b |> Option.map (fn (a, ps) => (x, a, ps))
     | _ => NONE)
   end;
 
@@ -3268,23 +3269,37 @@ fun mark_on_bound ctxt ({binders, ...}: place) u =
 fun written_structure_of thy a =
   (case concept_fact thy (Type.strip_constraints a) of SOME (_, K) => K | NONE => Type.strip_constraints a);
 
-(*the mark that depends on a short name, quoted, at ps, from its structure argument a as written:
-  where its concept is not known, its structure*)
-fun dependent_text ctxt concept a ps =
+(*the place of a type read early, as the message of R2 says it (late_name_check)*)
+type written_at = {place: string, cause: string, name: string};
+
+(*T, the type of a constraint in the structure argument a of a mark, as written*)
+fun written_in_structure ctxt a T : written_at =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val K = written_structure_of thy a;
-  in
-    (case (concept_fact thy (Type.strip_constraints a), concept) of
-      (SOME (c, _), _) => quote (Concept_Type_Notation.mark_text ctxt c (written_term K))
-    | (NONE, SOME c) => quote (Concept_Type_Notation.mark_text ctxt c (written_term K))
-    | (NONE, NONE) => "the structure " ^ quote (written_text ctxt K)) ^ here ps
-  end;
+    val name = written_text ctxt (written_structure_of thy a);
+    fun constraints (Const ("_type_constraint_", U) $ t) = U :: constraints t
+      | constraints _ = [];
+    fun on_fact (Const ("_type_constraint_", _) $ t) = on_fact t
+      | on_fact (_ $ K) = constraints K
+      | on_fact _ = [];
+    val on_structure =
+      if is_some (concept_fact thy (Type.strip_constraints a)) then on_fact a else constraints a;
+    val type_of = if member (op =) on_structure T then "the type of " else "";
+  in {place = "in " ^ type_of ^ "the structure " ^ quote name, cause = "", name = name} end;
 
-(*the mark that depends on short names of types read early (R2): how messages quote it, and the
-  structure it is on as written, at the depth of its place, on which no later mark counts as a
-  provider*)
-type dependent = {text: unit -> string, on: (term * int) option};
+(*the type written on the binder of x, read early for the mark at ps with the structure argument a*)
+fun written_on_binder ctxt (x, a, ps) : written_at =
+  (case written_structure_of (Proof_Context.theory_of ctxt) a of
+    Free _ => {place = "in the type of the structure " ^ quote x, cause = "", name = x}
+  | K =>
+     {place = "in the type of " ^ quote x,
+      cause = "the structure " ^ quote (written_text ctxt K) ^ here ps ^ " uses " ^ quote x ^ ", and ",
+      name = x});
+
+(*what depends on short names of types read early (R2): the place of such a type, for messages;
+  the structure of the mark as written, at the depth of its place, on which no later mark counts
+  as a provider*)
+type dependent = {written_at: typ -> written_at, on: (term * int) option};
 
 (*the structure term of a mark being read: the mark's meaning and position, for messages; the
   keys that no candidate reads, of the marks read so far (R3 is decided by the scopes as read);
@@ -3591,9 +3606,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
               for the mark whose structure term it is in; its scope is its term, so its structure
               is constrained here where that uses its inference parameters*)
             val own =
-             {text = fn () =>
-                dependent_text ctxt (try (fn () => #1 (annotation_fact ctxt positions a0)) ())
-                  (named_bounds at a0) positions,
+             {written_at = written_in_structure ctxt (named_bounds at a0),
               on = SOME (written_structure_of thy a0, #depth at)};
             val a = types env own (comb_place at 2 2) a0;
             val (c, K) = annotation_fact ctxt positions a;
@@ -3789,7 +3802,9 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         let
           val providers = providers_at ctxt (Lazy.force context) (without_run run env) at;
           val later = later_providers env {same = #on dependent, run = run} at;
-          val _ = Concept_Type_Notation.late_name_check ctxt providers later (#text dependent) [T];
+          val _ =
+            Concept_Type_Notation.late_name_check ctxt providers later
+              (fn () => #written_at dependent T) T;
         in read_with ctxt providers report T end;
     fun read_types_by env dependent =
       if names then read_types ctxt (read_early env dependent {run = NONE, report = true}) else K I;
@@ -3802,7 +3817,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
       let
         val a0 = structure_arg m;
         val dependent =
-         {text = fn () => dependent_text ctxt (concept_as_written m at) (named_bounds at a0) positions,
+         {written_at = written_in_structure ctxt (named_bounds at a0),
           on = SOME (written_structure_of thy a0, #depth at)};
         val a = read_types_by env dependent (arg_place at) a0;
         val (c, K) =
@@ -3870,12 +3885,9 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
       else
         (case mark_on_bound ctxt at u of
           NONE => ((U, U), env)
-        | SOME (a, ps) =>
+        | SOME on_bound =>
             let
-              val dependent =
-               {text = fn () =>
-                  dependent_text ctxt (Option.map #1 (concept_fact thy (Type.strip_constraints a))) a ps,
-                on = NONE};
+              val dependent = {written_at = fn _ => written_on_binder ctxt on_bound, on = NONE};
               val V = read_early env dependent {run = SOME (run_of at u), report = false} at U;
             in ((U, V), env) end);
     val (ts1, env2) =

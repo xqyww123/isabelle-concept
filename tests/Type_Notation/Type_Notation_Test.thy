@@ -663,17 +663,31 @@ ML \<open>
       "monoid (K :: int monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")));
   (*R2: a name that must be read before a mark, which only marks written after it provide*)
   fun late text = String.isSubstring "cannot be read yet" text;
+  fun check_late text first write =
+    check text (first ^ "\nPlease write " ^ write ^
+      ", or write the intended type directly instead of the name");
   val late_binder = error_text read
     "(\<forall>G :: mq. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> G = G) \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
-  val _ = \<^assert> (late late_binder andalso
-    String.isSubstring "monoid G\" depends on it, but only \"" late_binder andalso
-    String.isSubstring "monoid H\", which is written after this place, provides it\nPlease mark that structure before this place" late_binder);
+  val _ = check_late late_binder
+    "The type name \"mq\" in the type of the structure \"G\" cannot be read yet: only the structure \"H\", written after \"G\", provides it"
+    "\"H\" before \"G\"";
+  (*the structure is another term with the bound variable*)
+  val _ = check_late (error_text read
+      "(\<forall>y :: q. monoid (F y) \<lbrakk>structure\<rbrakk> \<longrightarrow> y = y) \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")
+    "The type name \"q\" in the type of \"y\" cannot be read yet: the structure \"F y\" uses \"y\", and only the structure \"H\", written after \"y\", provides it"
+    "\"H\" before \"y\"";
   val late_own = error_text read
     ("monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
       "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True");
-  val _ = \<^assert> (late late_own andalso
-    String.isSubstring "monoid H\" and \"" late_own andalso
-    String.isSubstring "monoid K\", which are written after this place, provide it\nPlease mark one of those structures" late_own);
+  val _ = check_late late_own
+    "The type name \"q\" in the type of the structure \"G\" cannot be read yet: only the structures \"H\" and \"K\", written after \"G\", provide it"
+    "one of them before \"G\"";
+  (*a structure with two later marks is named once*)
+  val _ = check_late (error_text read
+      ("monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+        "group H \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"))
+    "The type name \"q\" in the type of the structure \"G\" cannot be read yet: only the structure \"H\", written after \"G\", provides it"
+    "\"H\" before \"G\"";
   (*a mark written later on the same structure is no provider for that structure's own type*)
   val same_later = error_text read
     "monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
@@ -691,17 +705,19 @@ ML \<open>
   (*a bound variable in a mark is quoted by its name*)
   val bound_dependent = error_text read
     "(\<forall>G. monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> P G) \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
-  val _ = \<^assert> (String.isSubstring "monoid G\" depends on it" bound_dependent andalso
-    not (String.isSubstring "B." bound_dependent));
+  val _ = check_late bound_dependent
+    "The type name \"q\" in the type of the structure \"G\" cannot be read yet: only the structure \"H\", written after \"G\", provides it"
+    "\"H\" before \"G\"";
   val bound_later = error_text read
     "\<forall>G :: nat monoid. monoid (K :: q monoid) \<lbrakk>structure\<rbrakk> \<longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> P";
-  val _ = \<^assert> (String.isSubstring "monoid G\", which is written after this place" bound_later andalso
-    not (String.isSubstring "B." bound_later));
+  val _ = check_late bound_later
+    "The type name \"q\" in the type of the structure \"K\" cannot be read yet: only the structure \"G\", written after \"K\", provides it"
+    "\"G\" before \"K\"";
   (*a closed bracket of a command with two clauses is named once*)
   val two_clauses = run_in \<^theory>
     "inductive two :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" for G H where (structure \"G :: q monoid\" and \"H :: nat monoid\") \"two G H\" | \"two G H\"";
-  val _ = \<^assert> (String.isSubstring "monoid H\", which is written after this place, provides it\nPlease mark that structure" two_clauses andalso
-    not (String.isSubstring "monoid H\" and \"" two_clauses));
+  val _ = \<^assert> (String.isSubstring
+    "only the structure \"H\", written after \"G\", provides it\nPlease write \"H\" before \"G\"" two_clauses);
   (*where Isabelle has a type of that name, the error says how to mean it*)
   val _ = \<^assert> (String.isSubstring
     "or write the intended type directly instead of the name; or please write \"Type_Notation_Test.q\" if that type is meant"
@@ -709,24 +725,29 @@ ML \<open>
       "typedecl q lemma \"monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" sorry"));
   (*R2 also inside a structure term: the type of an annotation there, also where Isabelle has a
     type of that name; a name in its term, for the mark whose structure term it is in; and a
-    compound structure quoted as a term*)
-  val _ = \<^assert> (late (error_text read
-    "monoid (F (x \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+    name in a compound structure, but not in the type written on it*)
+  val _ = check_late (error_text read
+      "monoid (F (x \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")
+    "The type name \"q\" in the type of the structure \"M\" cannot be read yet: only the structure \"H\", written after \"M\", provides it"
+    "\"H\" before \"M\"";
   val _ = \<^assert> (late (run_in \<^theory>
     "typedecl q lemma \"monoid (F (x \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" sorry"));
-  val _ = \<^assert> (late (error_text read
+  val _ = \<^assert> (String.isPrefix "The type name \"q\" in the structure \"F (x" (error_text read
     "monoid (F ((x :: q) \<lbrakk>structure: holder (M :: nat holder)\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
   val _ = \<^assert> (late (error_text read
     "((x :: q) = x) \<lbrakk>structure: monoid (M :: q monoid)\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
-  val _ = \<^assert> (String.isSubstring "monoid (f G)\" depends on it" (error_text read
-    "monoid (f (G :: q monoid)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+  val _ = check_late (error_text read
+      "monoid (f (G :: q monoid)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")
+    "The type name \"q\" in the structure \"f G\" cannot be read yet: only the structure \"H\", written after \"f G\", provides it"
+    "\"H\" before \"f G\"";
   (*no later provider: a later mark that a binder limits, a later annotation*)
   val _ = \<^assert> (not_provided
     "monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>K :: nat monoid. monoid K \<lbrakk>structure\<rbrakk> \<longrightarrow> True)");
   val _ = \<^assert> (not_provided
     "monoid (G :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True \<lbrakk>structure: monoid (H :: nat monoid)\<rbrakk>");
-  (*a dependent mark whose concept comes from the name: its structure is quoted*)
-  val _ = \<^assert> (String.isSubstring "cannot be read yet: the structure \"K\" depends on it"
+  (*a structure whose concept comes from the name*)
+  val _ = \<^assert> (String.isSubstring
+    "\"hm\" (line 1) in the type of the structure \"K\" cannot be read yet: only the structure \"H\", written after \"K\", provides it"
     (run_in \<^theory> "term (structure \"K :: hm\") \"holder (H :: nat holder) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\""));
   (*the closure of a clause is a run of its own: a binder written at the head of the clause is
     not in it, so the mark on a variable that the closure binds holds its type (4.3, 4.8)*)
