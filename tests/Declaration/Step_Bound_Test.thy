@@ -5,7 +5,8 @@ begin
 ML_file "../thread_messages.ML"
 
 text \<open>The messages about several values of one field of an instance; the bound on the
-  simplifier steps in each unit of work of the type layer.\<close>
+  simplifier steps in each unit of work of the type layer; where a rewrite of the selector
+  simproc comes from.\<close>
 
 ML \<open>
 structure B =
@@ -398,6 +399,87 @@ ML \<open>
     | bad =>
         error (cat_lines (maps (fn (name, _, actual) =>
           (name ^ ": " ^ string_of_int (length actual) ^ " traced") :: actual) bad)));
+\<close>
+
+
+section \<open>where a rewrite of the selector simproc comes from\<close>
+
+text \<open>gg holds a leaf of its view u anonymously and maps its view t to it; jj maps that leaf of
+  gg to a field, and gives a leaf of its view h a value\<close>
+setup \<open>fn thy =>
+  let
+    val A = \<^typ>\<open>'a\<close>;
+    fun full thy n = Sign.full_name thy (Binding.name n);
+    fun declare n items thy =
+      #2 (Concept_Type.declare {no_type_reuse = false, name = Binding.name n, args = [a],
+        parent = NONE, items = items} thy);
+    val pair = ([A], full thy "pair");
+  in
+    thy
+    |> declare "gg"
+      [field "z" A, view "u" pair [("b", "z")], view "t" pair [("a", "pair.a u")]]
+    |> (fn thy' => thy' |> declare "jj"
+      [field "y" A, view "g" ([A], full thy' "gg") [("u.a", "y")],
+       view "h" pair [("a", "undefined")]])
+    |> (fn thy' => thy' |> B.def false ("sbg", "gg") (full thy' "gg")
+      [("z", "7"), ("u.a", "9"), ("t.b", "11")] |> snd)
+    |> (B.def false ("sbo", "monoid") B.monoid [("carrier", "UNIV"), ("others", "sbc.monoid")]
+      #> snd)
+    |> (B.def false ("sbs", "group") B.group_c [("monoid", "sbc.monoid"), ("inv", "uminus")]
+      #> snd)
+  end\<close>
+
+text \<open>a term, what the selector simproc makes of it in one step at its head, and where that
+  comes from\<close>
+ML \<open>
+  val _ =
+    let
+      val ctxt = \<^context>;
+      fun clause c i = Concept_Type.Comes_From_Clause (c, Position.line i);
+      val member = Concept_Type.Comes_From_Instance;
+      val header = Concept_Type.Comes_From_Concept;
+      val rows =
+       [(*a value of an instance: the clause that gives it; others = t's clause*)
+        ("pair.b sbp.pair", SOME ("5 :: int", clause \<^const_name>\<open>sbp.pair\<close> 2)),
+        ("monoid.carrier sbo.monoid", SOME ("UNIV :: int set", clause \<^const_name>\<open>sbo.monoid\<close> 1)),
+        ("monoid.mult sbo.monoid i j",
+          SOME ("monoid.mult sbc.monoid", clause \<^const_name>\<open>sbo.monoid\<close> 2)),
+        (*one taken over from the member that the instance continues: that member*)
+        ("monoid.carrier (group.monoid z.group)",
+          SOME ("UNIV :: int set", member \<^const_name>\<open>z.monoid\<close>)),
+        (*a source: likewise*)
+        ("group.monoid sbs.group", SOME ("sbc.monoid", clause \<^const_name>\<open>sbs.group\<close> 1)),
+        ("group.monoid z.group", SOME ("z.monoid", member \<^const_name>\<open>z.monoid\<close>)),
+        (*a leaf that a header maps, on an instance too, or gives: the concept; the first such
+          header on the way*)
+        ("order.carrier (ordered_group.ord z.og)",
+          SOME ("monoid.carrier (group.monoid (ordered_group.group z.og))",
+            header \<^type_name>\<open>ordered_group\<close>)),
+        ("pair.a (dd.v (ee.w sbe.ee))", SOME ("dd.x (ee.w sbe.ee)", header \<^type_name>\<open>dd\<close>)),
+        ("pair.a (dd.v (ee.w (S :: int ee)))",
+          SOME ("dd.x (ee.w (S :: int ee))", header \<^type_name>\<open>dd\<close>)),
+        ("pair.a (gg.t sbg.gg)", SOME ("9 :: int", header \<^type_name>\<open>gg\<close>)),
+        ("pair.a (jj.h (S :: int jj))", SOME ("undefined :: int", header \<^type_name>\<open>jj\<close>)),
+        (*a view that only holds the leaf gives nothing: the instance, the header that maps the leaf
+          farther on, or no rewrite at all*)
+        ("pair.a (gg.u sbg.gg)", SOME ("9 :: int", clause \<^const_name>\<open>sbg.gg\<close> 2)),
+        ("pair.a (gg.u (jj.g (S :: int jj)))",
+          SOME ("jj.y (S :: int jj)", header \<^type_name>\<open>jj\<close>)),
+        ("pair.a (gg.u (S :: int gg))", NONE),
+        (*nothing to read*)
+        ("monoid.carrier (S :: int monoid)", NONE)];
+      fun right_side th = #2 (Logic.dest_equals (Logic.strip_imp_concl (Thm.prop_of th)));
+    in
+      rows |> List.app (fn (s, expected) =>
+        let
+          val actual =
+            Concept_Type.rewrite_at_head ctxt (Syntax.read_term ctxt s)
+            |> Option.map (apfst right_side);
+        in
+          if actual = Option.map (apfst (Syntax.read_term ctxt)) expected then ()
+          else error ("rewrite_at_head at " ^ quote s ^ ": " ^ \<^make_string> actual)
+        end)
+    end;
 \<close>
 
 end

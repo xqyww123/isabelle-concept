@@ -165,6 +165,17 @@ ML \<open>
   val _ = P.gives "monoid.mult pv.p8 (a, b) (c, d)" "let s = a + c in (s, s + b + d)";
 \<close>
 
+text \<open>the rewrite at the head is that of the field with its arguments, and comes from the clause
+  of the instance; at variables there is none\<close>
+ML \<open>
+  fun comes_from s =
+    Option.map #2 (Concept_Type.rewrite_at_head P.ctxt (Syntax.read_term P.ctxt s));
+  val _ =
+    \<^assert> (comes_from (P.mult "p1" "(a, b) (c, d)") =
+      SOME (Concept_Type.Comes_From_Clause (\<^const_name>\<open>pv.p1\<close>, Position.none)));
+  val _ = \<^assert> (is_none (comes_from (P.mult "p1" "x y")));
+\<close>
+
 
 section \<open>other values\<close>
 

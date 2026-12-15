@@ -338,25 +338,29 @@ concept_instance (in pq) qi: pq
   done
 
 ML \<open>
-val {sources = qi_sources, ...} =
+val {const = qi, params = qi_params, sources = qi_sources, ...} =
   the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>pq.qi\<close>);
 (*where they come from: the clause by the position of its name, on the line after the name of
   the instance; the made one by the view g, whose header gives the node equation that made it.
-  Its term is pm of the clause's term pq.g \<S>, the left side of that equation, where node_at
-  names g too*)
+  So say the rewrites at the two views of qi, and that of the node equation, at the term of the
+  made source, which is pm of the clause's term pq.g \<S>*)
 val _ =
   let
     val thy = \<^theory>;
     val instance_line =
       Position.line_of (Name_Space.the_entry_pos (Sign.const_space thy) \<^const_name>\<open>pq.qi\<close>);
+    fun comes_from t = Option.map #2 (Concept_Type.rewrite_at_head \<^context> t);
+    fun at path = comes_from (Concept_Type.apply_views thy path (list_comb (qi, qi_params)));
+    val by_header = SOME (Concept_Type.Comes_From_Concept \<^type_name>\<open>pq\<close>);
   in
     check "qi: the clause and the made source"
       (case qi_sources of
-        [{origin = Concept_Type.From_Clause pos, ...},
-         {origin = Concept_Type.Made c, term, ...}] =>
+        [{origin = Concept_Type.From_Clause pos, path = written, ...},
+         {origin = Concept_Type.Made c, path = made, term, ...}] =>
           Position.line_of pos = Option.map (fn l => l + 1) instance_line andalso
           c = \<^const_name>\<open>pq.g\<close> andalso
-          Option.map #1 (Concept_Type.node_at thy term) = SOME c
+          at written = SOME (Concept_Type.Comes_From_Clause (\<^const_name>\<open>pq.qi\<close>, pos)) andalso
+          at made = by_header andalso comes_from term = by_header
       | _ => false)
   end;
 val _ =

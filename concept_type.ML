@@ -26,9 +26,8 @@ sig
     scheme: typ, views: view list}
   datatype source_origin =
     From_Clause of Position.T | From_Major_Clause of Position.T | From_Member | Made of string
-  type 'thm source_of =
-    {path: string list, term: term, fields: 'thm, forward: 'thm option, origin: source_origin}
-  type source = thm source_of
+  type source =
+    {path: string list, term: term, fields: thm, forward: thm option, origin: source_origin}
   type instance =
    {name: string, const: term, concept: parent, params: term list, premises: term list,
     constraint: term, concept_eq: thm, family: string option, sources: source list}
@@ -73,9 +72,6 @@ sig
   val FOCUS_PREMS: (Subgoal.focus -> tactic) -> Proof.context -> int -> tactic
   val concept_holds: Proof.context -> term -> thm option
   val selector_equation: Proof.context -> term -> thm option
-  datatype source_hit = At_Views of stored source_of | Of_Whole of stored source_of
-  val source_at: theory -> term -> (term * source_hit) option
-  val node_at: theory -> term -> (string * stored) option
   val source_equation: Proof.context -> term -> thm option
   val whole_equation: Proof.context -> term -> thm option
   val assume_implications: term list -> Proof.context -> Proof.context
@@ -97,6 +93,10 @@ sig
   val selector_simpset_init: simpset
   val selector_simplify: Proof.context -> simpset -> thm -> thm option
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
+  datatype rewrite_origin =
+    Comes_From_Clause of string * Position.T | Comes_From_Instance of string |
+    Comes_From_Concept of string
+  val rewrite_at_head: Proof.context -> term -> (thm * rewrite_origin) option
   val may_rewrite: Proof.context -> term -> bool
   val fold_constant_heads: (term -> 'a -> 'a) -> term -> 'a -> 'a
   val may_rewrite_at_head: Proof.context -> term -> bool
@@ -284,11 +284,13 @@ fun map_source f ({path, term, fields, forward, origin}: 'a source_of) : 'b sour
   concept_eq: concept (x params) = that conjunction; whole: for an instance declared by named
   clauses, concept (x ?params) ==> concept s ==> x ?params = s, s being the term of the first
   of them under the views to the type of the instance; without premise where the source it is
-  taken from has none*)
+  taken from has none.  value_positions: for each leaf, the position of the clause that gave its
+  value, as source_origin has it; none for a value taken over from the member that the instance
+  continues*)
 type instance_entry =
  {name: string, const: term, concept: parent, params: term list, values: term list,
-  premises: term list, def: stored, concept_eq: stored, family: string option,
-  sources: stored source_of list, whole: stored option};
+  value_positions: Position.T option list, premises: term list, def: stored, concept_eq: stored,
+  family: string option, sources: stored source_of list, whole: stored option};
 
 type instance =
  {name: string, const: term, concept: parent, params: term list, premises: term list,
@@ -2897,6 +2899,62 @@ fun kind_arities thy c =
   | SOME (View_Const _) => [1]
   | _ => []);
 
+(*where an equation of the selector simproc comes from: a clause of the declaration of an
+  instance, at its position; an instance, the member that another continues and takes the source
+  or the value over from; the header of a concept*)
+datatype rewrite_origin =
+  Comes_From_Clause of string * Position.T | Comes_From_Instance of string |
+  Comes_From_Concept of string;
+
+(*the step of the selector simproc at the head of t, the head applied to its first arguments
+  alone included: its equation and where that comes from.  A leaf comes from the first view on
+  the way whose header gives it or maps it, as mapped_leaf counts a mapping, else from the
+  instance that the way ends at*)
+fun rewrite_at_head ctxt t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val (head, args) = strip_comb t;
+    val name_of = dest_Const_name o Term.head_of;
+    val of_view = Comes_From_Concept o the o view_concept thy;
+    fun of_source x ({origin, term, ...}: stored source_of) =
+      (case origin of
+        From_Clause pos => Comes_From_Clause (name_of x, pos)
+      | From_Major_Clause pos => Comes_From_Clause (name_of x, pos)
+      | From_Member => Comes_From_Instance (name_of (below_major_views thy term))
+      | Made v => of_view v);
+    (*leaf k of w*)
+    fun of_leaf k w =
+      (case (w, dest_head thy w) of
+        (_, SOME (Instance_Head {sources, value_positions, ...}, _, _)) =>
+          (case nth value_positions k of
+            SOME pos => Comes_From_Clause (name_of w, pos)
+          | NONE =>
+              of_source w
+                (the (find_first (fn {origin = From_Member, ...} => true | _ => false) sources)))
+      | (_ $ s, SOME (Major_Head _, _, _)) => of_leaf k s
+      | (Const (v, _) $ s, SOME (View_Head {qualifier, parent, slots, ...}, _, _)) =>
+          (case nth slots k of
+            Leaf j =>
+              if leaf_path thy (concept_of_structure thy s) j = qualifier :: leaf_path thy parent k
+              then of_leaf j s
+              else of_view v
+          | Given _ => of_view v)
+      | _ => raise Fail "rewrite_at_head: a leaf that nothing gives");
+    fun origin c u =
+      (case get_kind thy c of
+        SOME (Leaf_Sel k) => of_leaf k (hd args)
+      | _ =>
+          (case source_at thy u of
+            SOME (x, At_Views source) => of_source x source
+          | SOME (x, Of_Whole source) => of_source x source
+          | NONE => of_view (#1 (the (node_at thy u)))));
+    fun step c n =
+      if n > length args then NONE
+      else
+        let val u = list_comb (head, take n args)
+        in selector_proc ctxt (Thm.cterm_of ctxt u) |> Option.map (fn th => (th, origin c u)) end;
+  in (case head of Const (c, _) => get_first (step c) (kind_arities thy c) | _ => NONE) end;
+
 (*the simproc on these left sides, in the simpset and in the selector Simpset*)
 fun add_selector_simproc name lhss context =
   let
@@ -4335,8 +4393,8 @@ fun passed_to thy member params =
   of major parents at its head: it is kept for each such source*)
 fun add_implication c th thy =
   let
-    val inst as {name, const, concept, params, values, premises, def, concept_eq, family, sources,
-      whole} = the (get_instance_entry thy c);
+    val inst as {name, const, concept, params, values, value_positions, premises, def, concept_eq,
+      family, sources, whole} = the (get_instance_entry thy c);
     val prop = Thm.prop_of th;
     val u = structure_of prop;
     val (head, args) = strip_comb (premise_structure_of prop);
@@ -4350,8 +4408,8 @@ fun add_implication c th thy =
   in
     thy |> put_instance
      {name = name, const = const, concept = concept, params = params, values = values,
-      premises = premises, def = def, concept_eq = concept_eq, family = family,
-      sources = sources', whole = whole}
+      value_positions = value_positions, premises = premises, def = def,
+      concept_eq = concept_eq, family = family, sources = sources', whole = whole}
   end;
 
 
@@ -4567,6 +4625,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         SOME (Inherited u) => SOME u
       | SOME (Written {value, ...}) => SOME value
       | NONE => AList.lookup (op =) others_given j);
+    (*the position of the clause that gave it, as field_of points at a clause; none where the
+      value is taken over from the member*)
+    fun value_position j =
+      (case stored j of
+        SOME (Inherited _) => NONE
+      | SOME (Written {path, ...}) => SOME (#2 (List.last path))
+      | NONE => Option.map #2 others_term);
 
     (* every value given to a leaf is the same as the one stored *)
     val comparisons =
@@ -4734,8 +4799,9 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         val agreed' = map (Thm.transfer thy1) agreed;
         fun entry sources whole : instance_entry =
          {name = cname, const = c, concept = p_D, params = params, values = values,
-          premises = premises, def = store (mk_meta_eq code_eq), concept_eq = store concept_eq,
-          family = family, sources = sources, whole = whole};
+          value_positions = map_index (value_position o #1) leaves_D, premises = premises,
+          def = store (mk_meta_eq code_eq), concept_eq = store concept_eq, family = family,
+          sources = sources, whole = whole};
         (*the instance is entered first: that it agrees with its sources is read of it*)
         val thy2 = put_instance (entry [] NONE) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
