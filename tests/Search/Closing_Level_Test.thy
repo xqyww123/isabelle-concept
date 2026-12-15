@@ -4,9 +4,9 @@ begin
 
 text \<open>A closing of a condition runs in the level of its search: a search that it starts is a
   search inside, which sees the goal whose steps are made as under way, starts one step further
-  and is refused at the bound on the distance and the steps.  A give-up that reaches a closing
-  leaves the condition open; the marks of searches around go on to the search; such an outcome
-  is recorded as a run that gave none.
+  and is refused beyond the bound on the distance and the steps.  A give-up that reaches a
+  closing leaves the condition open; the marks of searches around go on to the search; such an
+  outcome is recorded as a run that gave none.
 
   The procedure level_fact here is a stand-in for the solver concept_fact of the simpset: a
   procedure on the concept predicate m, in the simpset of the context, which searches without
@@ -141,8 +141,9 @@ text \<open>Further rules of the memo of closings, and of a conjunction among th
     down; m (yz G), the second premise of ya2_m, has no rule, so that this branch ends once the
     trying of ya3_c has run; ya_sh, unsafe and with the condition yshc G that nothing closes,
     brings the same condition to a goal one step down and one leap out, by ysh_c, after its
-    premise m (yw1 G), which yw1_m, yw2_m and yw3_m solve in three steps more: so the deep
-    trying comes first.
+    premise m (yw1 G), which yw1_m, yw2_m and yw3_m solve in three steps more, the last two
+    side by side one step further down: so the deep trying comes first, and under the depth
+    bound 3 no goal of ya_sh's branch is cut.
     yc_r, a simp rule of the context of the case, closes yc G once m (dt G) is proved.
   \<^item> de_m and de_m2 leave the same condition decond G at one goal; de_cond, a simp rule of
     the context of the case, needs the goal m (de G) itself.
@@ -195,8 +196,8 @@ axiomatization gq :: "'a m \<Rightarrow> 'a m"
     and ya2_m: "m (ya3 G) \<Longrightarrow> m (yz G) \<Longrightarrow> m (ya2 G)"
     and ya3_c: "yc G \<Longrightarrow> m (ya3 G)"
     and ya_sh: "yshc G \<Longrightarrow> m (yw1 G) \<Longrightarrow> m (ysh G) \<Longrightarrow> m (ya G)"
-    and yw1_m: "m (yw2 G) \<Longrightarrow> m (yw1 G)"
-    and yw2_m: "m (yw3 G) \<Longrightarrow> m (yw2 G)"
+    and yw1_m: "m (yw2 G) \<Longrightarrow> m (yw3 G) \<Longrightarrow> m (yw1 G)"
+    and yw2_m: "m G \<Longrightarrow> m (yw2 G)"
     and yw3_m: "m G \<Longrightarrow> m (yw3 G)"
     and ysh_c: "yc G \<Longrightarrow> m (ysh G)"
     and yc_r: "m (dt G) \<Longrightarrow> yc G"
@@ -426,19 +427,20 @@ fun run_all ctxt =
     case_of "D-d through an ancestor, another rule solves the goal" conditional
       (ctxt |> simp @{thm eb_cond} |> standin) "m (ea S)";
     (*P1: every closing starts a search for a new goal m (pc (pf ... a)), one step further.
-      Under the bound 12 the twelfth search inside starts after 12 steps and is refused at
-      its entrance: twelve calls, the nesting 12, none refused by the cap of 40; the plan
-      leaves pp (pf a).  The condition stays open, so its closing runs once more where it is
-      read for the result, with nothing under way: there the cache gives the first search
-      inside, one call more.  Under the bound 1000000 only the cap of 30 ends the chain*)
+      Under the bound 12 the thirteenth search inside starts after 13 steps, beyond the bound,
+      and is refused at its entrance: thirteen calls, the nesting 13, none refused by the cap
+      of 40; the plan leaves pp (pf a).  The condition stays open, so its closing runs once
+      more where it is read for the result, with nothing under way: there the cache gives the
+      first search inside, one call more.  Under the bound 1000000 only the cap of 30 ends the
+      chain*)
     case_of "P1, the bound 12" {unconditional = false, cap = 40}
       (ctxt |> simp @{thm pp_m} |> standin |> bound 12) "m (pc a)";
     case_of "P1, the bound 1000000" {unconditional = false, cap = 30}
       (ctxt |> simp @{thm pp_m} |> standin |> bound 1000000) "m (pc a)";
     (*The same chain below the unsafe rule pd_m: m (pc a) stands at the distance 1 after one
       step, and so does the top goal of every search inside.  The distance counts in the
-      entrance test: the k-th search inside starts at 1 and k + 1 steps, so the tenth is
-      refused: ten calls (eleven if only the steps counted), and one more, which the cache
+      entrance test: the k-th search inside starts at 1 and k + 1 steps, so the eleventh is
+      refused: eleven calls (twelve if only the steps counted), and one more, which the cache
       gives, where the condition is read*)
     case_of "P1 at the distance 1, the bound 12" {unconditional = false, cap = 40}
       (ctxt |> simp @{thm pp_m} |> standin |> bound 12) "m (pd a)";
@@ -514,22 +516,23 @@ fun run_all ctxt =
       (ctxt |> simp @{thm qa_u} |> simp @{thm qb_f} |> standin |> bound 2) "m (gp S)";
     case_of "the conjunction the other way round" {unconditional = true, cap = 20}
       (ctxt |> simp @{thm qa_u} |> simp @{thm qb_f} |> standin |> bound 2) "m (gz S)";
-    (*The memo and the situation, under the depth bound 4.  yc S comes first in the trying of
+    (*The memo and the situation, under the depth bound 3.  yc S comes first in the trying of
       ya3_c, at the Done of m (ya3 S), three steps down at the distance 0: the search for
-      m (dt S) inside its closing would start after four steps and is refused, so the condition
-      stays open there, and that branch ends at m (yz S).  Then it comes in the trying of
-      ysh_c, at m (ysh S), one step down at the distance 1: there the search inside is allowed,
-      and the condition is closed.  The failure of the
-      deep goal is not taken at the shallow one: conditions [yshc S]*)
+      m (dt S) inside its closing would start after four steps, beyond the bound, and is
+      refused, so the condition stays open there, and that branch ends at m (yz S).  Then it
+      comes in the trying of ysh_c, at m (ysh S), one step down at the distance 1: there the
+      search inside starts at the bound, which is allowed, and proves m (dt S) by dt_m, a step
+      without goals; the condition is closed.  The failure of the deep goal is not taken at the
+      shallow one: conditions [yshc S]; two calls, whose searches come to none and found*)
     case_of "the memo, a failure at a deep goal and the condition again at a shallow one"
-      conditional (ctxt |> simp @{thm yc_r} |> standin |> bound 4) "m (ya S)";
+      conditional (ctxt |> simp @{thm yc_r} |> standin |> bound 3) "m (ya S)";
     (*A give-up is recorded as a run that gave none.  At the step of m (de S) the closing of
       decond S for de_m starts a search for m (de S), which meets it under way and gives up;
       for de_m2 the same subgoal comes in the same situation and takes that outcome.  Without
       conditions nothing is read afterwards: no plan; one call (two if it ran again)*)
     case_of "a give-up at a closing is taken again in its situation" {unconditional = true, cap = 20}
       (ctxt |> simp @{thm de_cond} |> standin) "m (de S)";
-    (*The memo at a match (L2 of EWC 3.5), under the depth bound 4, without conditions.  lk_d's
+    (*The memo at a match (L2 of EWC 3.5), under the depth bound 3, without conditions.  lk_d's
       branch brings yc S three steps down, to l3_c: at the top goal's check its trying runs, the
       search for m (dt S) inside the closing is refused at its entrance, and the run, which
       started a search, gives none in that situation; m (l3 S) is taken back.  lk_s's branch,
@@ -539,7 +542,7 @@ fun run_all ctxt =
       without conditions; two calls.  Catches: an open run that started a search taken as known
       at another situation (the step of lsh_c dropped at its match: no plan)*)
     case_of "the memo at a match, an open run that started a search at another situation"
-      {unconditional = true, cap = 20} (ctxt |> simp @{thm yc_r} |> standin |> bound 4) "m (lk S)"
+      {unconditional = true, cap = 20} (ctxt |> simp @{thm yc_r} |> standin |> bound 3) "m (lk S)"
   end;
 
 (*the checks; each fails the theory*)
@@ -592,9 +595,9 @@ fun check () =
       (#inside memo4 = ["none", "found"]);
     expect "P1 ends under the bound 12, the cap refusing nothing"
       (#conditions p12 = SOME ["pp (pf a)"] andalso #2 (#level p12) = 0 andalso
-        #3 (#level p12) < 13);
+        #3 (#level p12) = 13);
     expect "P1 under the bound 1000000 is ended by the cap" (#2 (#level pbig) >= 1);
-    expect "the entrance test counts the distance" (#1 (#level pdist) = 11);
+    expect "the entrance test counts the distance" (#1 (#level pdist) = 12);
     expect "three levels: the middle search gives up with the mark of the outer search"
       ((case #middle three of "raised GIVE_UP" :: _ => true | _ => false) andalso
         #conditions three = SOME ["ocond S"]);

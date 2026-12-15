@@ -683,37 +683,41 @@ proof -
         "found: grp (pv G x) by pv_grp [cond x \<in> pcore G]; conditions [x \<in> pcore G]; calls 4",
         search 11 "grp (pv G x)"),
       (*A search inside goes on from the goal that started it, one step further: the rule
-        center_comm, which has a premise, is used inside on a goal after 1 step, where the top
-        goal is after none; and on one at the distance 1 after 2 steps, where the premise of
-        far_grp, an unsafe rule, is one leap out after 1 step.  The bound on the two together
-        then lets the search inside do nothing, and the term stays as written*)
+        center_comm, whose premise g discharges at the match, is used inside on a goal after 1
+        step, where the top goal is after none; and on one at the distance 1 after 2 steps,
+        where the premise of far_grp, an unsafe rule, is one leap out after 1 step.  Under the
+        lower bound of each pair the goal that would start the search inside has reached the
+        bound on the two together: the search is refused at its entrance, and the term stays
+        as written.  Under the higher one it starts at the bound, where center_comm, a step
+        without goals, still closes its goal*)
       ("the bound on distance and steps counts on inside",
         "found: grp (sub G (core G)) by sub_grp [cond core G \<subseteq> mon.carrier (grp.mon G)]; " ^
           "conditions [core G \<subseteq> mon.carrier (grp.mon G)]; calls 2",
-        within 1 "grp (sub G (core G))"),
-      ("one more is enough", in_sub, within 2 "grp (sub G (core G))"),
+        within 0 "grp (sub G (core G))"),
+      ("one more is enough", in_sub, within 1 "grp (sub G (core G))"),
       ("the distance counts on too",
         "found: grp (far G) by far_grp [(grp (sub G (core G)) by sub_grp [" ^
           "cond core G \<subseteq> mon.carrier (grp.mon G)])]; conditions [core G \<subseteq> mon.carrier (grp.mon G)]; calls 2",
-        within 3 "grp (far G)"),
+        within 2 "grp (far G)"),
       ("one more is enough there",
         "found: grp (far G) by far_grp [(grp (sub G (core G)) by " ^
           written "core G" ^ ")]; " ^
           "conditions [" ^ trivial ^ "]; calls 2",
-        within 4 "grp (far G)"),
+        within 3 "grp (far G)"),
       (*The same through two searches.  The search inside for cgrp (lb2 G) starts after 1 step;
         the premise of lb2_boxc, an unsafe rule, is one leap out after 2 steps; the search
-        inside that one, for cgrp (center G), starts there after 3 steps, and center_comm has
-        a premise.  With the bound 4 it does nothing; boxc_grp wants core G simplified, so the
-        search for cgrp (lb2 G) finds nothing, and the term stays as written*)
+        inside that one, for cgrp (center G), starts there after 3 steps.  With the bound 3 it
+        is refused at its entrance; boxc_grp wants core G simplified, so the search for
+        cgrp (lb2 G) finds nothing, and the term stays as written.  With the bound 4 it starts
+        at the bound, where center_comm still closes its goal*)
       ("a search inside a search inside goes on from that one",
         "found: grp (sub G (b2core G)) by sub_grp [cond b2core G \<subseteq> mon.carrier (grp.mon G)]; " ^
           "conditions [b2core G \<subseteq> mon.carrier (grp.mon G)]; calls 3",
-        within 4 "grp (sub G (b2core G))"),
+        within 3 "grp (sub G (b2core G))"),
       ("one more is enough there too",
         "found: grp (sub G (b2core G)) by " ^ written "b2core G" ^
           "; conditions [" ^ trivial ^ "]; calls 3",
-        within 5 "grp (sub G (b2core G))"),
+        within 4 "grp (sub G (b2core G))"),
       (*Goals are compared by their forms.  The top goal is written with law G and the premise
         of lqa_lav with lav G; both are la G to the selector Simpset.  No rule stands under
         the key of law, so the top goal is solved by the goal of its form alone.  For the premise of

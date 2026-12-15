@@ -277,33 +277,35 @@ fun run_all ctxt0 =
       {goals = 1000, closing_goals = 100, depth = 100000000} Concept_Search.no_closing ctxt0
       "m (gl S)";
     (*one counter for the call: with the bound of a closing out of reach, the searches inside
-      the closings use up the goals of the call, before any solution*)
-    case_of "P1 doubled, the bound of the call alone, the depth bound 12" counting
-      {goals = 200, closing_goals = huge, depth = 12} full p1 "m (pc a)";
+      the closings use up the goals of the call, before any solution.  Here and in the cases of
+      P1 that follow, the greatest nesting of the stand-in is one more than the depth bound: the
+      search of its deepest call starts beyond the bound and is refused at its entrance*)
+    case_of "P1 doubled, the bound of the call alone, the depth bound 11" counting
+      {goals = 200, closing_goals = huge, depth = 11} full p1 "m (pc a)";
     (*the bound of a closing: each of the two closings of the top goal is ended after its 100
       goals, its condition stays open, and the search goes on: the result of the patient run,
-      at the depth bound 12 and at the depth bound 100.  Five runs of 101 goals: the two
+      at the depth bound 11 and at the depth bound 99.  Five runs of 101 goals: the two
       conditions where the goal is expanded, the two again where they are read, and the
       condition that joins them*)
-    case_of "P1 doubled, the depth bound 12" counting
-      {goals = 1000, closing_goals = 100, depth = 12} full p1 "m (pc a)";
-    case_of "P1 doubled, the depth bound 100" counting
-      {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pc a)";
+    case_of "P1 doubled, the depth bound 11" counting
+      {goals = 1000, closing_goals = 100, depth = 11} full p1 "m (pc a)";
+    case_of "P1 doubled, the depth bound 99" counting
+      {goals = 1000, closing_goals = 100, depth = 99} full p1 "m (pc a)";
     (*the same where the closing has no bound on its steps: the bound on goals does not rest
       on that*)
-    case_of "P1 doubled, a closing without a bound on steps, the depth bound 100" counting
-      {goals = 1000, closing_goals = 100, depth = 100} (Concept_Search.simplifier NONE) p1
+    case_of "P1 doubled, a closing without a bound on steps, the depth bound 99" counting
+      {goals = 1000, closing_goals = 100, depth = 99} (Concept_Search.simplifier NONE) p1
       "m (pc a)";
     (*the bounds are those of the outermost search: the stand-in starts its searches in a
       context where both are 1*)
-    GBT.set_inner (bounded {goals = 1, closing_goals = 1, depth = 100});
+    GBT.set_inner (bounded {goals = 1, closing_goals = 1, depth = 99});
     case_of "P1 doubled, the searches inside started under other bounds" counting
-      {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pc a)";
+      {goals = 1000, closing_goals = 100, depth = 99} full p1 "m (pc a)";
     GBT.set_inner I;
     (*a closing that runs away does not take the call: the trying of pt_c runs first, and
       pt_u proves the goal, with m (pu a) one goal more*)
     case_of "a rule whose closing runs away beside one that proves the goal" counting
-      {goals = 1000, closing_goals = 100, depth = 100} full p1 "m (pt a)";
+      {goals = 1000, closing_goals = 100, depth = 99} full p1 "m (pt a)";
     (*whatever the bound of the call, the call gives a value: also where the bound is reached
       while the condition that joins the two solutions is closed, after the kernel has ended*)
     GBT.out ("P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: " ^
@@ -490,10 +492,10 @@ val expected =
     "two rules without conditions, a search without conditions: none",
     "a loop and a rule with a condition, the depth bound 100: found, conditions [gcond S]; goals 51",
     "a loop and a rule with a condition, the depth bound out of reach: stopped; goals 1001",
-    "P1 doubled, the bound of the call alone, the depth bound 12: stopped; goals 201; the stand-in: calls 26, greatest nesting 12",
-    "P1 doubled, the depth bound 12: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 57, greatest nesting 12",
-    "P1 doubled, the depth bound 100: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
-    "P1 doubled, a closing without a bound on steps, the depth bound 100: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
+    "P1 doubled, the bound of the call alone, the depth bound 11: stopped; goals 201; the stand-in: calls 26, greatest nesting 12",
+    "P1 doubled, the depth bound 11: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 57, greatest nesting 12",
+    "P1 doubled, the depth bound 99: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
+    "P1 doubled, a closing without a bound on steps, the depth bound 99: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
     "P1 doubled, the searches inside started under other bounds: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
     "a rule whose closing runs away beside one that proves the goal: found, conditions []; goals 103; the stand-in: calls 103, greatest nesting 100",
     "P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: a value each time, stopped or cut short exactly where the goals pass the bound",

@@ -3308,12 +3308,13 @@ fun count_closings_for_tests counters = Closings_Counter.put (SOME counters);
   Every goal told counts on the counters of goals open in the context.  Whether a
   search is stopped is read from them: once one of them has reached its bound, the outermost
   search gives what it has, and a search inside another one gives nothing and raises STOP.  A
-  search inside another one finds nothing where the distance and the number of steps that it
-  starts from add up to concept_fact_max_search_distance.  With the result: the keys that the
-  search has made, the goals that it and the searches inside it have told, and, where a
-  counter of goals has stopped it, the way of what the call counted last, where the counter
-  stopped it; and what it has to say of finding no plan (trace_unproved), which does nothing
-  where it found one, was stopped or does not trace; and its book*)
+  search inside another one finds nothing where the goal whose closing starts it has reached
+  concept_fact_max_search_distance, as the kernel makes no step with goals from such a goal
+  (5.7): its depth is judged at the entrance.  With the result: the keys that the search has
+  made, the goals that it and the searches inside it have told, and, where a counter of goals
+  has stopped it, the way of what the call counted last, where the counter stopped it; and
+  what it has to say of finding no plan (trace_unproved), which does nothing where it found
+  one, was stopped or does not trace; and its book*)
 fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (call: around) ctxt0
     prop =
     let
@@ -3695,9 +3696,11 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (*a search that gives up while the selector Simpset rewrites a condition of this one goes
         through this one, with the marks of this one.  The top goal stands under the premises
         in force here, with no wrapper of its own*)
-      val _ = note (depth_book (start_dist + start_steps));
+      (*the depth of the goal whose closing starts this search, one step above its start*)
+      val from = start_dist + start_steps - 1;
+      val _ = note (depth_book from);
       val found =
-        if is_some around andalso start_dist + start_steps >= distance_bound then
+        if is_some around andalso from >= distance_bound then
           Kernel.Failed (Kernel.No_Plan {cut = NONE, unproved = []})
         else
           Kernel.search
