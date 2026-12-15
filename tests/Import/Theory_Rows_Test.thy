@@ -518,6 +518,43 @@ ML_val \<open>
     (null (TTest.simp_rules \<^context> "neg9 (neg9 (g9.e ?H))"));
 \<close>
 
+text \<open>added again in the theory: it is a row of g9 already, so it is recorded as it is, and the
+  copy comes back; a repetition is no row\<close>
+
+ML \<open>val g9_rows_before_two_blk9 = TTest.row_count \<^context> "g9"\<close>
+
+declare g9.two_blk9 [simp]
+
+ML_val \<open>
+  val _ = TTest.check "added again in the theory: one row more, and the copy is back"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_two_blk9 + 1 andalso
+      not (null (TTest.simp_rules \<^context> "neg9 (neg9 (g9.e ?H))")));
+\<close>
+
+declare g9.two_blk9 [simp]
+
+ML_val \<open>
+  val _ = TTest.check "the same addition again: no row"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_two_blk9 + 1);
+\<close>
+
+text \<open>a lemma of the block with two concept premises and no declaration is no row: declared in
+  the theory, it gives none, and no copy (3.7)\<close>
+
+lemma (in g9) two_plain9:
+  "g9 H \<Longrightarrow> g9.flip \<S> (g9.flip \<S> (g9.flip \<S> (g9.e H))) = g9.flip \<S> (g9.e H)"
+  sorry
+
+ML \<open>val g9_rows_before_two_plain9 = TTest.row_count \<^context> "g9"\<close>
+
+declare g9.two_plain9 [simp]
+
+ML_val \<open>
+  val _ = TTest.check "a lemma of the block with no declaration, declared in the theory: no row"
+    (TTest.row_count \<^context> "g9" = g9_rows_before_two_plain9 andalso
+      null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 (g9.e ?H)))"));
+\<close>
+
 text \<open>an extended cong rule written in the theory, its concept premise second\<close>
 
 definition ueq9 :: "'a \<Rightarrow> 'a \<Rightarrow> bool" where "ueq9 x y \<longleftrightarrow> x = y"

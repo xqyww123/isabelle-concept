@@ -393,6 +393,12 @@ fun row_concept thy prem =
     SOME (C, Var _) => if C = Concept_Type.base_name thy then NONE else SOME C
   | _ => NONE);
 
+(*row_concept of the first premise*)
+fun first_row_concept thy th =
+  (case Thm.prems_of th of
+    prem :: _ => row_concept thy prem
+  | [] => NONE);
+
 (*the premises that are the rule's own: concept premises take no position (7.2 of the fact
   plan)*)
 fun own_prems thy th = filter_out (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of th);
@@ -2113,7 +2119,7 @@ fun own_row C rule header export sources =
 
 (*The theorems of facts as they are stored that have a declaration or the mark concept_export,
   each with the binding of its fact, its declarations and marks, and its row, if it is one: a
-  row of the concept of its first premise (row_concept)*)
+  row of the concept of its first premise (first_row_concept)*)
 fun theorems_of_facts thy header (facts: Attrib.fact list) =
   facts |> maps (fn ((b, sources), args) =>
     args |> maps (fn (ths, sources') =>
@@ -2122,11 +2128,10 @@ fun theorems_of_facts thy header (facts: Attrib.fact list) =
         else
           ths |> map (fn th =>
             (b, sources @ sources', th,
-              (case try (row_concept thy o hd o Thm.prems_of) th of
-                SOME (SOME C) =>
-                  SOME (own_row C th header
-                    (if null marks then NONE else export_binding b th) declarations)
-              | _ => NONE)))
+              first_row_concept thy th
+              |> Option.map (fn C =>
+                own_row C th header (if null marks then NONE else export_binding b th)
+                  declarations)))
       end));
 
 fun rows_of_facts thy header facts = map_filter #4 (theorems_of_facts thy header facts);
@@ -2266,12 +2271,23 @@ fun added_already thy C rule source =
     | NONE => false)
   end;
 
+(*a theorem that is already an own row, as it is, of the concept of its first premise, and that
+  concept: the block has settled it, whatever other concept premises the rule has (3.7)*)
+fun row_already thy th =
+  (case first_row_concept thy th of
+    SOME C =>
+      if rows_of thy C |> exists (fn {rule, origin, ...}: row =>
+        is_none origin andalso Thm.full_prop_of rule aconv Thm.full_prop_of th)
+      then SOME (C, th) else NONE
+  | NONE => NONE);
+
 (*The rows of one theorem written in a theory, or stored as it is by a block that has no row of
   it (3.3), with the binding of its fact and its declarations and marks concept_export: a
   deletion, a row of each rule that it takes back; the additions and the mark, a row of the rule
-  with its concept premise in front, with the name of the mark and the additions that a copy can
-  take and that the concept does not have already, every addition where the row is named.  The
-  rows, and the theory with them*)
+  with its concept premise in front, or, where it is an own row already, of the rule as it is
+  (row_already), with the name of the mark and the additions that a copy can take and that the
+  concept does not have already, every addition where the row is named.  The rows, and the
+  theory with them*)
 fun theorem_rows b sources th thy =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -2279,8 +2295,12 @@ fun theorem_rows b sources th thy =
     val additions = filter_out is_deletion declarations;
     val taken_back = deletion_rows thy th declarations;
     val thy' = add_rows taken_back thy;
-    val added =
+    val placed =
       (case concept_premise_in_front thy' th of
+        NONE => row_already thy' th
+      | placed => placed);
+    val added =
+      (case placed of
         SOME (C, rule) =>
           let
             val export = if null marks then NONE else export_binding b th;
