@@ -1131,12 +1131,12 @@ fun value_with_type ctxt u =
 
 (*the component at this path, written at this position, of the owner expects what the value u
   assigned to it does not have: a type, or a concept type*)
-fun expects ctxt (path, pos) owner what u =
-  error ("The component " ^ component_at owner path pos ^ " expects " ^ what ^
-    ", but the assigned value " ^ value_with_type ctxt u);
+fun expected ctxt (path, pos) owner what u =
+  "The component " ^ component_at owner path pos ^ " expects " ^ what ^
+    ", but the assigned value " ^ value_with_type ctxt u;
 
 fun wrong_type ctxt at owner T u =
-  expects ctxt at owner ("type " ^ quote (Syntax.string_of_typ ctxt T)) u;
+  error (expected ctxt at owner ("type " ^ quote (Syntax.string_of_typ ctxt T)) u);
 
 (*the right-hand side rhs of the where clause at path, of the owner, does not fit the type T*)
 fun misfit ctxt owner path T rhs msg =
@@ -4375,11 +4375,10 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val ctxt = Variable.declare_typ T ctxt;
 
     (*the right-hand side of a clause uses only the parameters and determines its types*)
-    fun checked clause t =
-     (Term.add_frees t [] |> List.app (fn (x, _) =>
+    fun uses_parameters clause t =
+      Term.add_frees t [] |> List.app (fn (x, _) =>
         if member (op =) param_names x then () else undefined_constant clause x);
-      check_determined ctxt T clause t;
-      t);
+    fun checked clause t = (uses_parameters clause t; check_determined ctxt T clause t; t);
     (*a named clause gives every leaf directly, read of its term under the views to the type
       of D where it has such views; the term is checked against the type of D, so that a term
       of another type is an ordinary type error.  Its path, the clause's name, walks no part of
@@ -4466,31 +4465,64 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
             val preferred = get_first (fn pred => find_first pred vs) [of_source, #directly];
           in SOME (Written (the_default (hd vs) preferred)) end);
 
+    (*the leaves that nothing gives: the approved texts*)
+    fun not_specified leaves =
+      let
+        val one = length leaves = 1;
+        fun line (j, {typ, ...}: flat_leaf) =
+          "  " ^ implode_path (leaf_path thy p_D j) ^ " :: " ^
+            quote (Syntax.string_of_typ ctxt typ);
+      in
+        (if one then "This component of " else "These components of ") ^ quote xname ^
+          Position.here (Binding.pos_of b) ^ (if one then " is" else " are") ^
+          " not specified:\n" ^ cat_lines (map line leaves)
+      end;
+
     (* others = t: a leaf that nothing else gives takes the field of t of the same path, where
       the concept of t has such a field; these values are compared with no other.  t is a
-      structure, whose type is the type of a concept, whether or not it gives a leaf *)
+      structure whose concept has a field at a path of D, whether or not it gives a leaf: the
+      leaves at the paths that the two share.  A type that no annotation makes such a concept's
+      is refused before its type variables are asked to be determined *)
     val others_term =
       (case others of
         (path, rhs) :: _ =>
           let
-            val t = checked (of_field path) (Syntax.read_term ctxt rhs);
-            val pos = #2 (hd path);
+            val clause = of_field path;
+            val at as (_, pos) = (map #1 path, #2 (hd path));
+            val t = Syntax.read_term ctxt rhs;
+            val U = fastype_of t;
+            (*the approved texts, with the leaves that nothing else gives after them*)
+            fun refuse what suffix =
+              let val left = filter_out (is_some o stored o #1) (map_index I leaves_D) in
+                error (cat_lines
+                  ((expected ctxt at (Of_Instance xname) what t ^ suffix) ::
+                    (if null left then [] else [not_specified left])))
+              end;
+            val _ = uses_parameters clause t;
           in
-            if is_some (owner_of_type thy (fastype_of t)) then SOME (t, pos)
-            else expects ctxt (map #1 path, pos) (Of_Instance xname) "a concept type" t
+            if is_some (owner_of_type thy U) then
+              let val shared = same_paths thy p_D t in
+                if null shared then
+                  refuse ("a concept type that shares a component with " ^ quote dname) ""
+                else (check_determined ctxt T clause t; SOME (t, pos, shared))
+              end
+            else if is_Type U then refuse "a concept type" ""
+            else
+              (check_determined ctxt T clause t;
+               refuse "a concept type" ", which is a type variable")
           end
       | [] => NONE);
     val others_given =
       (case others_term of
         NONE => []
-      | SOME (t, pos) =>
+      | SOME (_, pos, shared) =>
           let
             fun fitting (j, v) =
               let val {typ, ...} = nth leaves_D j in
                 if fastype_of v = typ then (j, v)
                 else wrong_type ctxt (leaf_path thy p_D j, pos) (Of_Instance xname) typ v
               end;
-          in map fitting (filter_out (is_some o stored o #1) (same_paths thy p_D t)) end);
+          in map fitting (filter_out (is_some o stored o #1) shared) end);
     fun stored_term j =
       (case stored j of
         SOME (Inherited u) => SOME u
@@ -4564,17 +4596,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       | agreed_equation _ = NONE;
     val agreed = map_filter (agreed_equation o #2 o #2) comparisons;
     val missing = filter_out (is_some o stored_term o #1) (map_index I leaves_D);
-    val _ = null missing orelse
-      let
-        val one = length missing = 1;
-        fun line (j, {typ, ...}: flat_leaf) =
-          "  " ^ implode_path (leaf_path thy p_D j) ^ " :: " ^
-            quote (Syntax.string_of_typ ctxt typ);
-      in
-        error ((if one then "This component of " else "These components of ") ^ quote xname ^
-          Position.here (Binding.pos_of b) ^ (if one then " is" else " are") ^
-          " not specified:\n" ^ cat_lines (map line missing))
-      end;
+    val _ = null missing orelse error (not_specified missing);
     val values = map_index (the o stored_term o #1) leaves_D;
     fun views_to_node Q = map dest_Const_name (the (views_to thy (value_type thy p_D) Q));
     (*where all the values compared agree: the equations of those that are the same, but not
@@ -4588,7 +4610,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       of t there as its source*)
     val recognised =
       (case others_term of
-        SOME (t, _) =>
+        SOME (t, _, _) =>
           if null others_given orelse is_some major_clause orelse is_some provided then NONE
           else
             rev (chain thy p_D) |> get_first (fn p_Q as (_, Q) =>
@@ -4628,7 +4650,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val recognised_views =
       (case others_term of
         NONE => []
-      | SOME (t, _) =>
+      | SOME (t, _, _) =>
           children thy p_D |> map_filter
             (fn (_, (View_Child {views, parent, slots}, (c, C))) =>
                 let

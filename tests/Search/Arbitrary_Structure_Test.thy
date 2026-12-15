@@ -343,12 +343,15 @@ ML \<open>
 section \<open>A lemma of the record registered as safe in concept_instance\<close>
 
 text \<open>The first stage of concept_instance leaves an obligation on another structure to the
-  second stage where a rule can be used on it, and else takes it apart; the second stage tries
-  concept_fact at the effective distance 0 (CONCEPT_C_INSTANCE_PLAN.md 5.1, step 4;
+  second stage where a rule can be used on it, else closes it where concept_fact proves it
+  without conditions, and else takes it apart; the second stage tries concept_fact at the
+  effective distance 0 (CONCEPT_C_INSTANCE_PLAN.md 5.1, step 4;
   CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.3, 6.4, 6.13).  The axioms of cx1, cx2 and cx3
   are said of sw and sv, other structures than the instance; facts give the parts of sw X.
-  Unsafe, cringI is no applicable rule: cring (sv kU) is taken apart (mutant: every lemma of the
-  record counted).  Registered again with !, it is one at the concept distance 0 only, where
+  Unsafe, cringI is no applicable rule: cring (sw k8), whose parts and law are known, is proved
+  by it all the same (mutant: only rules with a closed depth record tried: taken apart);
+  cring (sv kU), whose parts nothing gives, is taken apart (mutant: every lemma of the record
+  counted).  Registered again with !, it is one at the concept distance 0 only, where
   the second stage can leave its conditions (CONCEPT_DESIGN_C_INSTANCE.md 8.4), and no other
   check is made: cring (sw k1) is proved by cringI at the distance 0, which leaves its law;
   cring (sv k2), whose parts nothing gives, stays as it is (mutant: the record not read: both
@@ -375,6 +378,7 @@ axiomatization sw :: "'a ring \<Rightarrow> 'a ring" and sv :: "'a ring \<Righta
     and mw :: "'a ring \<Rightarrow> 'a monoid" and iq :: "'a monoid \<Rightarrow> bool"
   where cringI: "comm_group (ring.add R) \<Longrightarrow> comm_monoid (ring.monoid R) \<Longrightarrow> ldist R \<Longrightarrow> cring R"
     and sw_add: "comm_group (ring.add (sw X))" and sw_mon: "comm_monoid (ring.monoid (sw X))"
+    and sw_law: "ldist (sw X)"
     and v0: "ring V0" and fcI: "field R \<Longrightarrow> q R \<Longrightarrow> cring R"
 
 declare sw_add [concept_intro] and sw_mon [concept_intro] and v0 [concept_intro]
@@ -395,6 +399,16 @@ concept_instance kU: cx2 = "V0 :: 'a ring"
     ["concept (sv kU)", "Arbitrary_Structure_Test.monoid (group.monoid (ring.add (sv kU)))",
      "Arbitrary_Structure_Test.monoid (ring.monoid (sv kU))"] \<^context>\<close>)
   sorry
+
+(*left unfinished, so that k1 to k7 find the table as it is; and the law not for simp there,
+  as k1 leaves it*)
+declare sw_law [simp]
+
+concept_instance k8: cx1 = "V0 :: 'a ring"
+  apply (tactic \<open>AS.left [] \<^context>\<close>)
+  oops
+
+declare sw_law [simp del]
 
 declare cfI [concept_intro!]
 

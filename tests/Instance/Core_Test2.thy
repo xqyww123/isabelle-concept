@@ -686,6 +686,10 @@ ML \<open>
 
 typedecl tt
 
+text \<open>A concept that has no component at a path of group's.\<close>
+
+concept 'a only_tag = tag :: 'a
+
 
 section \<open>The complaints\<close>
 
@@ -718,34 +722,97 @@ ML \<open>
   val _ = check (error_of "e: group = foo")
     "The assignment of the component \"others\"⌂ uses undefined constant \"foo\"";
 
-  (*a term that is no structure, as the clause others or after =, is refused: its type is
-    closed and no concept's, or a type variable.  The mark is at the word others, or at the
-    term after =*)
+  (*a term that is no structure, as the clause others or after =, is refused: its type is no
+    concept's, or a type variable.  The mark is at the word others, or at the term after =.
+    The components that nothing else gives follow, as where others is not written; the first
+    line alone is compared where the types of those print open*)
+  fun first_line s = the_default s (Option.map #1 (first_field "\n" s));
+  fun check_first actual expected = check (first_line actual) expected;
+  (*the components listed after the first line, by their paths*)
+  fun listed s =
+    (case String.fields (fn c => c = #"\n") (#1 (marks s)) of
+      _ :: header :: lines =>
+        if header = "These components of \"e\"⌂ are not specified:"
+        then map (fn l => the (Option.map #1 (first_field " :: " (unprefix "  " l)))) lines
+        else error ("Unexpected text:\n" ^ header)
+    | _ => []);
+  val group_leaves = ["carrier", "mult", "one", "inv"];
   val no_structure = "e: group where others =\n  \"UNIV :: int set\"";
-  val _ = check (error_of no_structure)
+  val _ = check_first (error_of no_structure)
     ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
       "\"UNIV\" has type \"int set\"");
-  val _ = \<^assert> (places_of (error_of no_structure) = ["1"]);
+  val _ = \<^assert> (listed (error_of no_structure) = group_leaves);
+  val _ = \<^assert> (places_of (error_of no_structure) = ["1", "1"]);
   val short_form = "e: group =\n  \"UNIV :: int set\"";
-  val _ = check (error_of short_form)
+  val _ = check_first (error_of short_form)
     ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
       "\"UNIV\" has type \"int set\"");
-  val _ = \<^assert> (places_of (error_of short_form) = ["2"]);
-  val _ = check (error_of "e: group where others = H for H :: \"'a set\"")
+  val _ = \<^assert> (places_of (error_of short_form) = ["2", "1"]);
+  (*the components that the other clauses leave, in full*)
+  val _ = check (error_of "e: \"int group\" = \"UNIV :: int set\" where carrier = \"UNIV\"  inv = \"uminus\"")
+    (cat_lines
+      ["The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+         "\"UNIV\" has type \"int set\"",
+       "These components of \"e\"⌂ are not specified:",
+       "  mult :: \"int \<Rightarrow> int \<Rightarrow> int\"",
+       "  one :: \"int\""]);
+  val _ = check_first (error_of "e: group where others = H for H :: \"'a set\"")
     ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
       "\"H\" has type \"'a set\"");
-  val _ = check (error_of "e: group where others = K for K :: \"'s::concept\"")
+  (*a type variable, of the sort concept too, is said to be one*)
+  val _ = check_first (error_of "e: group where others = K for K :: \"'s::concept\"")
     ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
-      "\"K\" has type \"'s\"");
+      "\"K\" has type \"'s\", which is a type variable");
   val _ =
-    if String.isPrefix
-      ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
-        "\"K\" has type \"'")
-      (#1 (marks (error_of "e: \"'a monoid\" where others = K for K")))
-    then ()
-    else error "Unexpected text";
+    let val text = first_line (#1 (marks (error_of "e: \"'a monoid\" where others = K for K"))) in
+      if String.isPrefix
+        ("The component \"others\"⌂ of \"e\" expects a concept type, but the assigned " ^
+          "value \"K\" has type \"'") text andalso String.isSuffix "\", which is a type variable" text
+      then ()
+      else error ("Unexpected text:\n" ^ text)
+    end;
+  (*a structure whose concept has no component at a path of D's gives D nothing, whatever the
+    other clauses give: refused too*)
+  val _ = check (error_of "e: \"int group\" = p for p :: \"int only_tag\"")
+    (cat_lines
+      ["The component \"others\"⌂ of \"e\" expects a concept type that shares a component " ^
+         "with \"group\", but the assigned value \"p\" has type \"int only_tag\"",
+       "These components of \"e\"⌂ are not specified:",
+       "  carrier :: \"int set\"",
+       "  mult :: \"int \<Rightarrow> int \<Rightarrow> int\"",
+       "  one :: \"int\"",
+       "  inv :: \"int \<Rightarrow> int\""]);
+  val _ =
+    check
+      (error_of ("e: \"int group\"" ^ fields ^ "  inv = \"uminus\"  others = p" ^
+        " for p :: \"int only_tag\""))
+      ("The component \"others\"⌂ of \"e\" expects a concept type that shares a component " ^
+        "with \"group\", but the assigned value \"p\" has type \"int only_tag\"");
   (*a constant whose type nothing determines is said so first*)
   val _ = check (error_of "e: group = undefined")
+    "The assignment of the component \"others\"⌂ needs a type annotation on the term \"undefined\"";
+  (*a type whose constructor is no concept's is refused at once: no annotation makes it one*)
+  val _ = check (error_of "e: \"int group\" = \"[]\"")
+    (cat_lines
+      ["The component \"others\"⌂ of \"e\" expects a concept type, but the assigned value " ^
+         "\"[]\" has type \"'a list\"",
+       "These components of \"e\"⌂ are not specified:",
+       "  carrier :: \"int set\"",
+       "  mult :: \"int \<Rightarrow> int \<Rightarrow> int\"",
+       "  one :: \"int\"",
+       "  inv :: \"int \<Rightarrow> int\""]);
+  (*a concept type that shares nothing with D is refused at once too, whatever its type
+    arguments; one that shares components is asked for them*)
+  val _ = check (error_of "e: \"int group\" = \"undefined :: 'b only_tag\"")
+    (cat_lines
+      ["The component \"others\"⌂ of \"e\" expects a concept type that shares a component " ^
+         "with \"group\", but the assigned value \"undefined\" has type \"'b only_tag\"",
+       "These components of \"e\"⌂ are not specified:",
+       "  carrier :: \"int set\"",
+       "  mult :: \"int \<Rightarrow> int \<Rightarrow> int\"",
+       "  one :: \"int\"",
+       "  inv :: \"int \<Rightarrow> int\""]);
+  val _ = check (error_of "e: \"int group\" = \"undefined :: 'b monoid\"")
     "The assignment of the component \"others\"⌂ needs a type annotation on the term \"undefined\"";
   (*a component of the block's structure, written in full: its short name waits for zone D's
     reading (design doc C, section 18).  How the value prints is not the point here*)
@@ -754,6 +821,7 @@ ML \<open>
       val (text, _) =
         marks (complaint thy ("context group begin\n" ^
           "concept_instance x: monoid = \"monoid.carrier (group.monoid \<S>)\""))
+      val text = first_line text;
     in
       if String.isPrefix ("The component \"others\"⌂ of \"group.x\" expects a concept type, " ^
           "but the assigned value \"") text andalso String.isSuffix "\" has type \"'a set\"" text

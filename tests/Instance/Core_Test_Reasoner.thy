@@ -78,7 +78,8 @@ text \<open>A rule that the completion made by giving a variable of a rule the t
   not counted.  The equation of same with its source, group.monoid (group.same ?S) =
   group.monoid ?S, gives the rule of cgrp at group.same ?S, which has the premise
   cgrp (group.same ?S); that rule matches comm_monoid (group.monoid zg), but its depth record is
-  closed, so the goal is still taken apart.\<close>
+  closed; nothing gives its premise, so concept_fact does not prove the goal, which is still
+  taken apart.\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -421,18 +422,43 @@ concept_instance zw: monoid
 lemma "monoid (wrap2 zw)" by concept_fact
 
 text \<open>Such a rule alone is not counted by the first stage: monoid (wrap2 zw) has only the rule
-  that the equation of zw gave at zw, whose depth record is closed.  A declaration that takes
-  wrap2 zw as its monoid gets the axioms of the monoid on it, which the second stage would have
-  proved.\<close>
+  that the equation of zw gave at zw, whose depth record is closed.  The first stage then tries
+  concept_fact without conditions, which proves it: a declaration that takes wrap2 zw as its
+  monoid leaves only the axioms of the group, and one that takes all its fields from wrap2 zw
+  leaves nothing (ga is left unfinished: it would give gw a rule to use).\<close>
 
 ML \<open>
   \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>monoid (wrap2 zw)\<close>))
 \<close>
 
+concept_instance ga: monoid = "wrap2 zw"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  oops
+
 concept_instance gw: group
   where monoid = "wrap2 zw"  inv = "uminus"
-  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (auto simp: algebra_simps wrap2_def)
+
+text \<open>A member that defines no constant states its concept of the member that it continues, a
+  structure that exists: where concept_fact proves that without conditions, nothing is left.
+  Here an earlier instance has given the group of zk as its commutative group.\<close>
+
+concept_family zk
+
+concept_instance zk: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+concept_instance zkr: rgm
+  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"  add = zk.group
+  by (auto simp: algebra_simps)
+
+lemma "comm_group zk.group" by concept_fact
+
+concept_instance zk: comm_group
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
 
 text \<open>A rule that the completion made without giving values is counted: the rule of the user on
   wrap wq.monoid 1 is rewritten as it stands by the equation of wq.\<close>
@@ -720,8 +746,8 @@ concept_instance cc2: monoid = "capq n"
   by (auto simp: algebra_simps)
 
 text \<open>comm_group zg has no rule that can be used on it (a rule of a refinement such as
-  acg ?S \<Longrightarrow> comm_group ?S is not one on zg): the step is not tried, comm_group zg is a goal under
-  construction, and the user gets commutativity.\<close>
+  acg ?S \<Longrightarrow> comm_group ?S is not one on zg): the step is tried and fails, comm_group zg is a goal
+  under construction, and the user gets commutativity.\<close>
 
 ML \<open>\<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>comm_group zg\<close>))\<close>
 
@@ -898,5 +924,101 @@ concept_instance capn: monoid
 concept_instance mg: mgraded where mcomp = "\<lambda>i. capn n i" for n :: nat
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
+
+
+section \<open>The declarations as they are written\<close>
+
+text \<open>What print_concept and the search read of a declaration, by the name of the instance:
+  the host, the concept declared with its type arguments, the named clauses with their terms,
+  the if clauses (a structure clause by the concept as it is written, a proposition as it is
+  read, with its \<open>\<And>\<close>) and the for variables, in the order written, over the parameters
+  of the instance.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  fun declared name =
+    the (find_first (fn {name = n, ...}: Concept_Instance.declared_instance => n = name)
+      (Concept_Instance.declared_instances thy));
+  fun params_of c = #params (the (Concept_Type.get_instance thy c));
+  (*the term is over the parameters of the instance c*)
+  fun over c t = subset (op aconv) (map Free (Term.add_frees t []), params_of c);
+  fun is_all (Const (\<^const_name>\<open>Pure.all\<close>, _) $ _) = true
+    | is_all _ = false;
+  val monoid = \<^const_name>\<open>Core_Test.monoid\<close>;
+  val group = \<^const_name>\<open>Core_Test.group\<close>;
+  val comm_monoid = \<^const_name>\<open>Core_Test3.comm_monoid\<close>;
+  val comm_group = \<^const_name>\<open>Core_Test2.comm_group\<close>;
+  val pointed = \<^const_name>\<open>Core_Test2.pointed\<close>;
+
+  (*where clauses alone, global; the theory and the position of the name*)
+  val {name, theory, pos, host, concept, named, if_, for_} = declared \<^const_name>\<open>zint\<close>;
+  val _ = \<^assert> (name = \<^const_name>\<open>zint\<close>);
+  val _ = \<^assert> (Long_Name.base_name theory = "Core_Test");
+  val _ = \<^assert> (Option.map (String.isSuffix "Core_Test.thy") (Position.file_of pos) = SOME true);
+  val _ = \<^assert> (concept = ([\<^typ>\<open>int\<close>], monoid));
+  val _ = \<^assert> (is_none host andalso null named andalso null if_ andalso null for_);
+
+  (*a proposition clause and a for variable*)
+  val {if_, for_, ...} = declared \<^const_name>\<open>capped\<close>;
+  val _ =
+    \<^assert> (case if_ of
+      [("nonneg", Concept_Instance.Proposition_Clause prop)] =>
+        prop aconv \<^prop>\<open>0 \<le> (n :: int)\<close>
+    | _ => false);
+  val _ = \<^assert> (for_ = [\<^term>\<open>n :: int\<close>]);
+
+  (*a structure clause: the concept and its type arguments as written; the for variable after*)
+  val {concept, if_, for_, ...} = declared \<^const_name>\<open>opp\<close>;
+  val _ = \<^assert> (concept = ([\<^typ>\<open>'a\<close>], monoid));
+  val _ = \<^assert> (if_ = [("K", Concept_Instance.Structure_Clause ([\<^typ>\<open>'a\<close>], monoid))]);
+  val _ = \<^assert> (for_ = [\<^term>\<open>tag :: nat\<close>]);
+  (*the concept of the clause, not that of the instance*)
+  val {concept, if_, ...} = declared \<^const_name>\<open>at_one\<close>;
+  val _ = \<^assert> (concept = ([\<^typ>\<open>'a\<close>], pointed));
+  val _ = \<^assert> (if_ = [("K", Concept_Instance.Structure_Clause ([\<^typ>\<open>'a\<close>], monoid))]);
+
+  (*in a concept: the host, and propositions with \<And> over the host's structure*)
+  val {host, concept, if_, for_, ...} = declared \<^const_name>\<open>group.sub\<close>;
+  val _ = \<^assert> (host = SOME group andalso #2 concept = group);
+  val _ = \<^assert> (map #1 if_ = ["closed", "one_in", "inv_in", "subset"]);
+  val props = map (fn (_, Concept_Instance.Proposition_Clause p) => p | _ => error "structure") if_;
+  val _ = \<^assert> (map is_all props = [true, false, true, false]);
+  val _ = \<^assert> (forall (over \<^const_name>\<open>group.sub\<close>) props);
+  val _ = \<^assert> (map (#1 o dest_Free) for_ = ["H"]);
+  (*the host is not the concept declared*)
+  val {host, concept, if_, ...} = declared \<^const_name>\<open>group.other\<close>;
+  val _ = \<^assert> (host = SOME group andalso #2 concept = monoid);
+  val _ = \<^assert> (if_ = [("K", Concept_Instance.Structure_Clause ([\<^typ>\<open>'a\<close>], monoid))]);
+
+  (*a named clause with its term as read, and an if clause after it*)
+  val {named, if_, ...} = declared \<^const_name>\<open>group.part\<close>;
+  val _ =
+    \<^assert> (case named of
+      [("subgroup", t)] =>
+        over \<^const_name>\<open>group.part\<close> t andalso
+          (case t of Const (c, _) $ _ $ _ => c = \<^const_name>\<open>group.sub\<close> | _ => false)
+    | _ => false);
+  val _ = \<^assert> (map #1 if_ = ["extra"]);
+  val {named, ...} = declared \<^const_name>\<open>twice\<close>;
+  val _ = \<^assert> (named = [("a", \<^term>\<open>zint\<close>), ("b", \<^term>\<open>group.monoid zg\<close>)]);
+
+  (*a refinement as written, not the type it shares*)
+  val {concept, if_, for_, ...} = declared \<^const_name>\<open>sq.comm_monoid\<close>;
+  val _ = \<^assert> (#2 concept = comm_monoid);
+  val _ = \<^assert> (map #1 if_ = ["G", "closed", "one_in", "subset", "c"]);
+  val _ =
+    \<^assert> (case if_ of
+      ("G", Concept_Instance.Structure_Clause ([T], C)) :: _ => T = \<^typ>\<open>'a\<close> andalso C = comm_monoid
+    | _ => false);
+  val _ = \<^assert> (for_ = [\<^term>\<open>H :: 'a set\<close>]);
+
+  (*members that define no constant, by their names a.D, with the concept declared*)
+  val {name, host, concept, named, if_, for_, ...} = declared "z.comm_group";
+  val _ = \<^assert> (name = "z.comm_group" andalso is_none host);
+  val _ = \<^assert> (concept = ([\<^typ>\<open>int\<close>], comm_group));
+  val _ = \<^assert> (null named andalso null if_ andalso null for_);
+  val {for_, ...} = declared "c.comm_monoid";
+  val _ = \<^assert> (for_ = [\<^term>\<open>n :: int\<close>]);
+\<close>
 
 end
