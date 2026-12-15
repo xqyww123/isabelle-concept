@@ -77,6 +77,7 @@ sig
   val notation_lines: Proof.context -> {names: bool} -> string list
   val notations_text: Proof.context -> {names: bool} -> string
   val separate_statements: Proof.context -> Proof.context
+  val separate_terms: int list -> Proof.context -> Proof.context
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
 end;
@@ -2525,6 +2526,16 @@ fun prop_candidate thy n m (cand as {term, source, concept, from, ...}: candidat
 fun prop_candidates thy whole n m cands =
   if whole then map (prop_candidate thy n m) cands else cands;
 
+(*a trigger in the implicit form at the head of a whole statement, matched as reading matches
+  it: its key and body, and its arguments*)
+fun implicit_trigger e =
+  (case dest_trigger_comb e of
+    SOME (_, (key, body), args) =>
+      (case form_of_body body of
+        Implicit_Form => SOME (key, body, args)
+      | _ => NONE)
+  | NONE => NONE);
+
 (*the candidates of the implicit form of a trigger with this body and m arguments, with their
   copies: those of its key from the sources, then what the type has of its own (6.1); at the whole
   e of Trueprop e as 6.11 step 2 makes them.  Reading and the header's class 4 (6.11 "在 concept
@@ -3719,6 +3730,23 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
     fun structure_arg ({args, ...}: mark_node) = List.last args;
     (*a structure mark: a whole term of the batch*)
     fun whole ({kind, ...}: mark_node) (at: place) = kind = Mark andalso length (#path at) = 1;
+    (*the place is the whole e of a Trueprop e (5.10)*)
+    fun whole_proposition ({path, ...}: place) =
+      (case rev path of
+        1 :: (rest as _ :: _) =>
+          (case rev (0 :: rest) of
+            i :: steps =>
+              (case
+                try (fold (fn k => fn t =>
+                  (case (k, t) of
+                    (0, u $ _) => u
+                  | (1, _ $ v) => v
+                  | (0, Abs (_, _, b)) => b
+                  | _ => raise Match)) steps) (the (AList.lookup (op =) its i)) of
+                SOME (Const (\<^const_name>\<open>Trueprop\<close>, _)) => true
+              | _ => false)
+          | [] => false)
+      | _ => false);
     fun closed_bracket (m, _, _) = #kind m = Bracket andalso not (Term.is_open (structure_arg m));
 
     (*the brackets, read first*)
@@ -3831,11 +3859,29 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
          {written_at = written_in_structure ctxt (named_bounds at a0),
           on = SOME (written_structure_of thy a0, #depth at)};
         val a = read_types_by env dependent (arg_place at) a0;
+        (*5.10: after a whole proposition e that is no C K, the concept C that every candidate
+          of its head reading as a concept fact gives; the mark is C e*)
+        val prop_concept =
+          if kind = Mark andalso not (whole m at) andalso is_none (concept_fact thy a) andalso
+            whole_proposition at
+          then
+            (case implicit_trigger a of
+              SOME (key, body, args) =>
+                (case
+                  implicit_candidates ctxt (sources_at thy env (arg_place at)) true key body (length args)
+                  |> #1 |> map_filter (Option.map #2 o #wrapped) |> distinct (op =) of
+                  [C] => SOME C
+                | _ => NONE)
+            | NONE => NONE)
+          else NONE;
+        val stated = whole m at orelse is_some prop_concept;
         val (c, K) =
-          (case kind of
-            Mark => if whole m at then (structure_concept ctxt positions a, without_type a) else marked_fact ctxt positions a
-          | Annotation => annotation_fact ctxt positions a
-          | Bracket => (structure_concept ctxt positions a, without_type a));
+          (case (kind, prop_concept) of
+            (Mark, SOME C) => (C, a)
+          | (Mark, NONE) =>
+              if whole m at then (structure_concept ctxt positions a, without_type a) else marked_fact ctxt positions a
+          | (Annotation, _) => annotation_fact ctxt positions a
+          | (Bracket, _) => (structure_concept ctxt positions a, without_type a));
         val earlier = rev (! pending);
         val ins =
          {meaning = named_bounds at (as_written (Const (c, dummyT) $ K)),
@@ -3843,7 +3889,8 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           pending = pending, types = read_types_by, names = names, dependent = dependent};
         val a' = read_text ctxt env (SOME ins) next table (arg_place at) a;
         val K' =
-          if kind = Bracket orelse whole m at then without_type a'
+          if is_some prop_concept then a'
+          else if kind = Bracket orelse whole m at then without_type a'
           else #2 (the (concept_fact thy a'));
         (*the type written around a bracket's or a whole mark's structure, taken off it (R6.1)*)
         val written_type =
@@ -3860,7 +3907,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         val _ =
           if kind = Mark andalso is_none scope then check_statement_mark ctxt positions K K' else ();
         val source = batch_source ctxt env next names at bound_types c K'' K written_type positions;
-        val a'' = if kind = Mark andalso whole m at then Const (c, dummyT) $ a' else a';
+        val a'' = if kind = Mark andalso stated then Const (c, dummyT) $ a' else a';
       in (a'', env |> add_batch_mark {source = source, scope = scope, path = #path at}) end;
 
     val (bracket_results, env1) =
@@ -3931,11 +3978,25 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         |> constrain_used ctxt (batch_marks env2));
   in (map #2 its', env2) end;
 
-(*a check where each proposition of the batch is a statement of its own: the marks that govern a
-  whole statement govern only their own proposition; the propositions share type inference and
-  the placeholders (design 6, a clause of a header)*)
-structure Separate_Statements = Proof_Data (type T = bool fun init _ = false);
-val separate_statements = Separate_Statements.put true;
+(*A check where terms of the batch are statements of their own: the marks that govern a whole
+  statement govern only their own term.  All_Separate: each term, a proposition of a header's
+  clause (design 6).  Separate is: the terms at the indices is, the values of an instance (4.6);
+  each is read after the others, with their marks for the whole statement after its own (level 4),
+  and hands on no mark.  All terms share type inference and the placeholders.*)
+datatype statements = All_Separate | Separate of int list;
+structure Separate_Statements = Proof_Data (type T = statements option fun init _ = NONE);
+val separate_statements = Separate_Statements.put (SOME All_Separate);
+fun separate_terms is = Separate_Statements.put (SOME (Separate is));
+
+(*t without the marks that govern a whole statement: each stands for its proposition*)
+fun drop_marks ctxt t =
+  (case exact_mark ctxt t of
+    SOME {kind = Mark, args = [a], ...} => drop_marks ctxt a
+  | _ =>
+      (case t of
+        u $ v => drop_marks ctxt u $ drop_marks ctxt v
+      | Abs (x, T, b) => Abs (x, T, drop_marks ctxt b)
+      | _ => t));
 
 (*The abbreviated constants c in pre-terms of which expands c holds, replaced by what they
   abbreviate, as declared: so expanded again.  The types are left to inference; the name's
@@ -4007,16 +4068,6 @@ fun header_fact ctxt e =
       (Type.strip_constraints (singleton (expand_abbreviations abbreviated ctxt) e))
   end;
 
-(*a trigger in the implicit form at the head of a whole statement, matched as reading matches
-  it: its key and body, and its arguments*)
-fun implicit_trigger e =
-  (case dest_trigger_comb e of
-    SOME (_, (key, body), args) =>
-      (case form_of_body body of
-        Implicit_Form => SOME (key, body, args)
-      | _ => NONE)
-  | NONE => NONE);
-
 (*The class of a proposition of the header of X (PLAN.md 4), by its whole statement e as
   written: a candidate of class 2, whose concept fact is on the structure under views of major
   parents; a candidate of class 4, whose concept fact is on another structure, with its concept
@@ -4081,22 +4132,33 @@ fun check written ctxt =
         let
           val next = Unsynchronized.ref (next_index ts0);
           val table = Unsynchronized.ref (Placeholders.get ctxt);
-          fun read its =
+          val env0 = context_env ctxt;
+          fun read env its =
             let
-              val (ts', env as {brackets, marks, ...}) = read_marks ctxt next table (context_env ctxt) its;
-              val ts1 = map2 (fn (i, _) => fn t => read_text ctxt env NONE next table (term_place i t) t) its ts';
-            in (ts1, brackets, marks) end;
+              val (ts', env' as {brackets, marks, ...}) = read_marks ctxt next table env its;
+              val ts1 = map2 (fn (i, _) => fn t => read_text ctxt env' NONE next table (term_place i t) t) its ts';
+            in (map #1 its ~~ ts1, brackets, marks) end;
           val its = map_index I ts0;
-          val results = map read (if Separate_Statements.get ctxt then map single its else [its]);
-          val ts1 = map2 drop_vacated ts0 (maps #1 results);
-          (*level 3, for the messages of this check (P1.7); of separate statements, the brackets,
-            which each has*)
-          val statement =
-            (case results of
-              [(_, brackets, marks)] =>
-                map #source (brackets @ filter (is_none o #scope) marks)
-            | (_, brackets, _) :: _ => map #source brackets
-            | [] => []);
+          fun whole_marks (_, brackets, marks) = map #source (brackets @ filter (is_none o #scope) marks);
+          (*the terms read, by index; level 3, for the messages of this check (P1.7): of separate
+            statements the brackets, which each has; of an instance, those of the others*)
+          val (read_its, statement) =
+            (case Separate_Statements.get ctxt of
+              NONE => let val r = read env0 its in (#1 r, whole_marks r) end
+            | SOME All_Separate =>
+                let val rs = map (read env0 o single) its
+                in (maps #1 rs, (case rs of (_, brackets, _) :: _ => map #source brackets | [] => [])) end
+            | SOME (Separate is) =>
+                let
+                  val (own, shared) = List.partition (member (op =) is o #1) its;
+                  val r = read env0 shared;
+                  val outer = map #source (filter (is_none o #scope) (#3 r));
+                  val env1 =
+                    {block = #block env0, brackets = [], marks = [], outer = outer @ #outer env0,
+                     structures = #structures env0};
+                  val owns = maps (#1 o read env1 o single) own |> map (apsnd (drop_marks ctxt));
+                in (sort (int_ord o apply2 #1) (#1 r @ owns), whole_marks r) end);
+          val ts1 = map2 drop_vacated ts0 (map #2 read_its);
           val ctxt' = ctxt
             |> Placeholders.put (! table)
             |> Statement_Sources.put (SOME statement);
@@ -5451,6 +5513,7 @@ val setup =
     Concept_Instance.Declared.add 5 nested_instance_declared #>
     Concept_Instance.Defined.add 0 nested_instance_defined #>
     Concept_Instance.Link_Reading.add 0 (fn () => type_fit_reading) #>
+    Concept_Instance.Value_Reading.add 0 separate_terms #>
     Concept_Type.Where_Reading.add 0 where_reading #>
     Concept_Package.Header_Reading.add 0 header_reading #>
     Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>

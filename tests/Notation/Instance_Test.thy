@@ -231,6 +231,28 @@ val _ = check "a name no source provides, in the context of an instance: no erro
   (Concept_Notation.alias_error_text ctxt (alias "my_one" \<^const_name>\<open>one_class.one\<close>) = NONE);
 \<close>
 end
+text \<open>A mark written after a proposition that reads as the concept of an instance (5.10): the
+  mark is that concept on the instance term, as if written out.\<close>
+
+context group begin
+ML \<open>
+val ctxt = \<^context>;
+val marked = Syntax.read_prop ctxt "sub (K::'a set) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
+val _ = check "a mark after sub K: the instance's table"
+  (marked aconv
+    Syntax.read_prop ctxt "group (group.sub \<S> K) \<Longrightarrow> group.sub.twice \<S> K (x::'a) = y");
+val _ = check "a mark after sub K: as written out"
+  (marked aconv
+    Syntax.read_prop ctxt "group (sub (K::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y");
+val _ = check "a mark after sub K below a connective: no concept fact"
+  (case Exn.result (Syntax.read_prop ctxt) "sub K \<lbrakk>structure\<rbrakk> \<and> True" of
+    Exn.Exn exn =>
+      Protocol_Message.clean_output (Runtime.exn_message exn) =
+        "The marked term \"sub K\" must be a concept fact"
+  | Exn.Res _ => false);
+\<close>
+end
+
 ML \<open>
 val ctxt = \<^context>;
 val plain = XML.content_of o YXML.parse_body;
@@ -772,6 +794,51 @@ val T = Logic.unvarifyT_global (Sign.the_const_type \<^theory> \<^const_name>\<o
 val _ = check ("the member link gives the type of H: " ^ Syntax.string_of_typ \<^context> T)
   (T = \<^typ>\<open>'a lgroup \<Rightarrow> 'a set \<Rightarrow> 'a lgroup\<close>);
 \<close>
+
+section \<open>A mark written in a value of an instance (4.6)\<close>
+
+text \<open>Each value is a statement of its own for the marks written in it, whether or not the
+  declaration leaves a type open: such a mark reaches neither the other values, the conditions
+  nor the proof.  The declaration's marks reach every value, after the value's own.\<close>
+
+concept 'a vm = vcar :: "'a set" + vmul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<circledast>\<close> 70)
+concept 'a vc = velems :: "'a set" + vop :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+
+ML \<open>
+val unprovided = cat_lines
+  ["Notation \"\<circledast>\" cannot be resolved: no structure here provides it",
+   "Please write \"\<circledast>\<^bsub>the structure\<^esub>\" to say which structure is meant"];
+val marked_value = "velems = \"{x. vm K \<lbrakk>structure\<rbrakk> \<and> x \<in> vcar}\"";
+fun refused_with name text =
+  let val got = complaint \<^theory> text
+  in check (name ^ ": " ^ quote got) (String.isPrefix unprovided got) end;
+val _ = refused_with "types written, a mark in a value, its symbol in another"
+  ("concept_instance vi1: \"nat vc\" where " ^ marked_value ^ " vop = \"\<lambda>x y. x \<circledast> y\" " ^
+   "for K :: \"nat vm\" by -");
+val _ = refused_with "no type written, a mark in a value, its symbol in another"
+  ("concept_instance vi2: vc where " ^ marked_value ^ " vop = \"\<lambda>x y. x \<circledast> y\" for K by -");
+val _ = refused_with "no type written, a mark in a value, its symbol in a condition"
+  ("concept_instance vi3: vc where " ^ marked_value ^ " vop = \"vm.vmul K\" " ^
+   "if c: \"a \<circledast> a = a\" for K a by -");
+val _ = refused_with "no type written, a mark in a value, its symbol in the proof"
+  ("concept_instance vi4: vc where " ^ marked_value ^ " vop = \"vm.vmul K\" for K " ^
+   "proof - have \"a \<circledast> a = a \<circledast> a\" by (rule refl) qed");
+val _ = check "a mark in a value and its symbol in the same value"
+  (complaint \<^theory>
+    ("concept_instance vi5: vc where velems = \"{x. vm K \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}\" " ^
+     "vop = \"vm.vmul K\" for K by -") = "no error");
+\<close>
+
+concept_instance vi6: vc
+  where velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}"  vop = "\<lambda>x y. x \<circledast> y"
+  if k: "vm K" (structure)
+  for K L
+  by -
+
+lemma "concept (vi6 K L) \<Longrightarrow> vc.velems (vi6 K L) = {x. vm L \<and> vm.vmul L x x \<in> vm.vcar L}"
+  by simp
+lemma "concept (vi6 K L) \<Longrightarrow> vc.vop (vi6 K L) = vm.vmul K"
+  by simp
 
 section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>
 
