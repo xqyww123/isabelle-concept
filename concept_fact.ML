@@ -419,13 +419,11 @@ fun instantiations ctxt i st
   in
     if Config.get ctxt trace then
       let
-        val all = Seq.list_of results;
-        val states = Seq.list_of (Concept_Search.distinct_states (Seq.of_list (map #1 all)));
-        val items =
-          states |> map (fn st' =>
-            #2 (the (find_first (fn (st'', _) => pointer_eq (st'', st')) all)) ());
+        (*each state once, the first one staying, as distinct_states gives them*)
+        val kept = distinct (op aconv o apply2 (Thm.full_prop_of o #1)) (Seq.list_of results);
+        val items = map (fn (_, item) => item ()) kept;
         val _ = if null items then () else tracing (instantiation_line (show goal) items);
-      in Seq.of_list states end
+      in Seq.of_list (map #1 kept) end
     else Concept_Search.distinct_states (Seq.map #1 results)
   end;
 

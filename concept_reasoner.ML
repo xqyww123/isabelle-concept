@@ -41,7 +41,7 @@ sig
     read of a group after a change of it puts all its entries in order; past that, what a reader
     that stops early does not take is not looked at*)
   val ordered: term option -> 'a T -> (term * 'a) Seq.seq
-  val index_agrees: 'a T -> bool  (*for tests*)
+  val index_agrees: ('a * 'a -> bool) -> 'a T -> bool  (*for tests*)
 end;
 
 signature CONCEPT_REASONER =
@@ -578,6 +578,16 @@ fun eq_record (r: depth_record, r': depth_record) =
 fun eq_depth (d: depth, d': depth) =
   eq_set (op =) (#walked d, #walked d') andalso eq_option eq_record (#record d, #record d');
 
+(*for tests: two entries alike; the masks of masked rules, functions, are not compared*)
+fun eq_stored (s: stored, s': stored) =
+  #concept s = #concept s' andalso
+  (case (#rules s, #rules s') of
+    (Unmasked th, Unmasked th') => Thm.eq_thm (th, th')
+  | (Masked alts, Masked alts') => eq_list (Thm.eq_thm o apply2 #1) (alts, alts')
+  | _ => false) andalso
+  #user s = #user s' andalso #safety s = #safety s' andalso #pos s = #pos s' andalso
+  eq_option eq_depth (#depth s, #depth s') andalso #through_body s = #through_body s';
+
 (*the variables that a record lets a step give values: none where it is closed*)
 fun open_variables ({closed, brought}: depth_record) = if closed then ([], []) else brought;
 
@@ -766,9 +776,11 @@ fun ordered read (Key_Entries {groups, net, ord, ...}) =
       gs Seq.empty
   end;
 
-(*the net has the structure term of each group once, and nothing else; a group has the
-  entries of the key under its structure term as by_prop has them, in the order of the key*)
-fun index_agrees (Key_Entries {by_prop, groups, net, ord}) =
+(*The net has the structure term of each group once, and nothing else; a group has the
+  entries of the key under its structure term as by_prop has them, in the order of the key.
+  eq: two values alike.  That a value of a group is the object that by_prop has cannot be
+  asked: a minor garbage collection by several threads may copy an immutable object twice*)
+fun index_agrees eq (Key_Entries {by_prop, groups, net, ord}) =
   eq_list (op aconv) (sort Term_Ord.fast_term_ord (Net.content net), Termtab.keys groups) andalso
   Termtab.forall (fn (prop, _) =>
     (case Termtab.lookup groups (structure_of prop) of
@@ -778,9 +790,9 @@ fun index_agrees (Key_Entries {by_prop, groups, net, ord}) =
     member (op aconv) (Net.lookup net (Net.key_of_term s)) s andalso
     Termtab.forall (fn (prop, x) =>
       structure_of prop aconv s andalso
-        (case Termtab.lookup by_prop prop of SOME x' => pointer_eq (x, x') | NONE => false))
+        (case Termtab.lookup by_prop prop of SOME x' => eq (x, x') | NONE => false))
       entries andalso
-    eq_list (fn ((p, x), (p', x')) => p aconv p' andalso pointer_eq (x, x'))
+    eq_list (eq_pair (op aconv) eq)
       (Lazy.force in_order, sort (key_ord ord) (Termtab.dest entries)))
     groups;
 
@@ -842,6 +854,11 @@ datatype sources = One of source | Several of (source * stored) list;
 
 fun source_rows (e: stored, One source) = [(source, e)]
   | source_rows (_, Several rows) = rows;
+
+(*for tests: two entries of a theory with their sources alike*)
+fun eq_with_sources (e, e') =
+  eq_stored (#1 e, #1 e') andalso
+  eq_list (eq_pair eq_source eq_stored) (source_rows e, source_rows e');
 
 (*two entries of one proposition with their sources: the entries joined, and the sources of
   both; what one source has put twice is joined*)
@@ -1152,7 +1169,8 @@ structure Static = Theory_Data
     {entries = Symtab.empty, by_constant = Symtab.empty, declared = Symtab.empty,
      by_head = Symtab.empty, forward_acting = Symtab.empty, pending = Symtab.empty,
      joined = Symtab.empty, work = no_work};
-  (*an entry that both parents have from one ancestor, unchanged, is one object*)
+  (*an entry that both parents have from one ancestor, unchanged, is one object, unless a
+    garbage collection has copied it twice: joined with its copy it is the same*)
   fun merge_entry (e, e') =
     if pointer_eq (e, e') then raise Termtab.SAME else join_with_sources (e, e');
   (*the places where both have an entry and the two are not one object, into joined*)
@@ -1495,7 +1513,7 @@ fun index_agrees thy =
       fold (fn (name, e) => member (op =) (declaration_heads e) c ? cons name) equations [];
     val heads = maps (declaration_heads o #2) equations;
   in
-    Symtab.forall (Key_Entries.index_agrees o #2) (theory_part thy) andalso
+    Symtab.forall (Key_Entries.index_agrees eq_with_sources o #2) (theory_part thy) andalso
     eq_set (eq_pair (op =) eq_place) (indexed, scanned) andalso
     forall (fn (c, _) => eq_set eq_place (map #1 (entries_with thy [c]), scan c)) scanned andalso
     forall (fn c => eq_set (op =) (map #1 (declarations_meeting thy [c]), meeting c))
@@ -1665,7 +1683,9 @@ fun add_contextual (r: registration) ctxt0 =
 val contextual_part = Contextual.get;
 val put_contextual_part = Contextual.put;
 
-(*the rows of the contextual part new that are not those of old: what work on old wrote*)
+(*The rows of the contextual part new that are not those of old: what work on old wrote.  An
+  unchanged row among them, where its object was copied, changes nothing: merge_entries and
+  merge_context_rows add no theorem again*)
 fun changed_rows (old: table) (new: table) =
   Symtab.fold (fn (key, es) => Termtab.fold (fn (prop, e) =>
     (case Termtab.lookup (entries_of old key) prop of
@@ -1883,7 +1903,7 @@ fun masked_theorem_counts ctxt =
 
 (*for tests: the index within each key of the contextual part is exact*)
 fun context_index_agrees ctxt =
-  Symtab.forall (Key_Entries.index_agrees o #2) (contextual_part ctxt);
+  Symtab.forall (Key_Entries.index_agrees eq_stored o #2) (contextual_part ctxt);
 
 
 
@@ -3551,12 +3571,22 @@ fun noted ctxt mask seen key = Option.mapPartial (serving ctxt mask) (Termtab.lo
 fun add_note mask (key, status) seen =
   Termtab.update (key, add_masked (mask, status) (Termtab.lookup seen key)) seen;
 
-(*the notes of new that are not those of old: what work on old wrote*)
+(*The notes of new that are not those of old: what work on old wrote.  An unchanged note must
+  not be among them, as it would go over a newer one (merge_note); that it is not the object
+  that old has does not tell a change, since a garbage collection may copy an object twice.
+  A fact capped is taken apart again only at a higher limit, and alternatives are only added*)
 fun changed_notes old new =
-  Termtab.fold (fn (key, note) =>
-    (case Termtab.lookup old key of
-      SOME note' => if pointer_eq (note, note') then I else cons (key, note)
-    | NONE => cons (key, note))) new [];
+  let
+    fun unchanged (Unmasked Not_Capped, Unmasked Not_Capped) = true
+      | unchanged (Unmasked (Capped {limit = m, ...}), Unmasked (Capped {limit = n, ...})) = m = n
+      | unchanged (Masked alts, Masked alts') = length alts = length alts'
+      | unchanged _ = false;
+  in
+    Termtab.fold (fn (key, note) =>
+      (case Termtab.lookup old key of
+        SOME note' => if unchanged (note, note') then I else cons (key, note)
+      | NONE => cons (key, note))) new []
+  end;
 
 (*a note that work done elsewhere wrote, merged as add_note puts its alternatives*)
 fun merge_note (key, note) seen =

@@ -293,7 +293,7 @@ ML \<open>
   val (res, _) = ER.said (ER.declared "concept_intro del" (ER.thm "fin_dom")) hidden;
   val _ =
     ER.check "control: an attribute that changes nothing gives back the very theory"
-      (pointer_eq (Exn.release res, hidden));
+      (Context.eq_thy (Exn.release res, hidden));
   val _ = cases |> List.app (fn (name, th) =>
     [("concept_intro", "concept_intro"), ("concept_intro !", "concept_intro"),
      ("concept_extraction", "concept_extraction")]
@@ -308,12 +308,12 @@ ML \<open>
             ("The " ^ kind ^ " rule " ^ quote (printed thy0 th) ^
               " is redundant and thus ignored");
           ER.check (label ^ ": nothing stored, the very theory given back")
-            (pointer_eq (thy, thy0))
+            (Context.eq_thy (thy, thy0))
         end)));
   val (res, warnings) = ER.said (ER.declared "concept_intro" (ER.thm "fin_dom")) hidden;
   val _ =
     ER.check "a theory that is not visible: no warning, the very theory given back"
-      (null warnings andalso pointer_eq (Exn.release res, hidden));
+      (null warnings andalso Context.eq_thy (Exn.release res, hidden));
   val _ = [("concept_intro", "concept_intro del"), ("concept_extraction", "concept_extraction del")]
     |> List.app (fn (text, deletion) =>
       let

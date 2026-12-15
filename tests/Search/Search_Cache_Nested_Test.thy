@@ -46,7 +46,10 @@ simproc_setup passive user_sub ("usub G H") = \<open>fn _ => fn ctxt => fn ct =>
   | _ => NONE)\<close>
 
 ML \<open>
-  (*the searches that f makes, in a table of its own, against what is expected*)
+  (*The searches that f makes, in a table of its own, against what is expected.  A record is
+    given only under the very simpset of its key (same_key): should a garbage collection copy
+    that simpset twice between two runs, which is very rare, a check here fails with one search
+    too many*)
   fun expect_made name ctxt fs expected =
     let val n = #2 (in_table (fn c => map (fn f => f c) fs) ctxt) in
       if n = expected then n

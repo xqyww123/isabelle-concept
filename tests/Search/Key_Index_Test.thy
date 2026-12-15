@@ -89,6 +89,10 @@ fun structures ctxt entries =
   map (structure_of ctxt) entries |> distinct (op aconv o apply2 bare) |> map (show ctxt)
   |> sort_strings |> commas;
 
+(*Whether the two are one object, asked anew up to three times: a garbage collection between the
+  two may copy an object twice; a value made anew is never the same object*)
+fun one_object f = exists (fn _ => pointer_eq (f ())) (1 upto 3);
+
 fun same_entry (e: R.entry, e': R.entry) =
   #concept e = #concept e' andalso Thm.eq_thm_prop (#rule e, #rule e');
 
@@ -221,7 +225,7 @@ val _ =
     make (map (read_prop ctxt) ["Pc ?M \<Longrightarrow> comm_monoid (nd ?M)", "comm_monoid (nd ?M)"])
   in
     expect "every entry a candidate: the key's own table"
-      (pointer_eq (K.candidates (K true) (read ctxt "nd cm") es_nd, K.table es_nd)) ""
+      (one_object (fn () => (K.candidates (K true) (read ctxt "nd cm") es_nd, K.table es_nd))) ""
   end;
 val _ =
   let val c = K.candidates (K true) t es in
@@ -232,29 +236,29 @@ val _ =
   let val es_np = make (map (read_prop ctxt) ["comm_group (units (ee 1))", "group (units (ee 1))"])
   in
     expect "without premises, every entry a candidate: the key's own table"
-      (pointer_eq (K.candidates Logic.no_prems t es_np, K.table es_np)) ""
+      (one_object (fn () => (K.candidates Logic.no_prems t es_np, K.table es_np))) ""
   end;
 val _ =
   expect "without premises, an entry with a premise left out: a table of the candidates"
     (exactly (K.candidates Logic.no_prems t es) [p_e1]) "";
 
-(*the writers keep the index exact.  Each writes a value that is a new object, so that a group
-  whose order was not made again shows*)
+(*the writers keep the index exact.  Each writes another term, so that a group whose order was
+  not made again shows*)
 val _ =
   expect "update of a proposition that is there"
     (let val es' = K.update (p_e1, p_e2) es
-     in K.index_agrees es' andalso exactly (K.table es') [p_view, p_var, p_e1, p_e2] end) "";
+     in K.index_agrees (op aconv) es' andalso exactly (K.table es') [p_view, p_var, p_e1, p_e2] end) "";
 val _ =
   let val es' = K.delete_safe p_e1 es in
     expect "delete_safe"
-      (K.index_agrees es' andalso exactly (K.candidates (K true) t es') [p_var] andalso
-        pointer_eq (K.delete_safe p_e1 es', es')) ""
+      (K.index_agrees (op aconv) es' andalso exactly (K.candidates (K true) t es') [p_var] andalso
+        one_object (fn () => (K.delete_safe p_e1 es', es'))) ""
   end;
 val _ =
   let val es' = K.delete_safe p_e1 es in
     expect "map_entry"
-      (K.index_agrees (K.map_entry p_var (fn _ => p_view) es) andalso
-        pointer_eq (K.map_entry p_e1 I es', es'))
+      (K.index_agrees (op aconv) (K.map_entry p_var (fn _ => p_view) es) andalso
+        one_object (fn () => (K.map_entry p_e1 I es', es')))
       ""
   end;
 val _ =
@@ -263,16 +267,17 @@ val _ =
     val b = make [p_e1, p_e2];
     fun joined ab =
       let val j = K.join (fn _ => fn _ => p_view) ab in
-        K.index_agrees j andalso exactly (K.table j) [p_view, p_var, p_e1, p_e2] andalso
+        K.index_agrees (op aconv) j andalso exactly (K.table j) [p_view, p_var, p_e1, p_e2] andalso
           exactly (K.candidates (K true) t2 j) [p_var, p_e2]
       end;
   in
     expect "join, the larger side first" (joined (a, b)) "";
     expect "join, the smaller side first" (joined (b, a)) "";
-    expect "join of one value with itself" (pointer_eq (K.join keep (a, a), a)) "";
-    expect "join with an empty side" (pointer_eq (K.join keep (K.init (fn _ => EQUAL), b), b)) "";
+    expect "join of one value with itself" (one_object (fn () => (K.join keep (a, a), a))) "";
+    expect "join with an empty side"
+      (one_object (fn () => (K.join keep (K.init (fn _ => EQUAL), b), b))) "";
     expect "join where the first side has all"
-      (pointer_eq (K.join keep (a, make [p_e1]), a)) ""
+      (one_object (fn () => (K.join keep (a, make [p_e1]), a))) ""
   end;
 
 end
