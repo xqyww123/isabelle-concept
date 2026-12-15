@@ -2718,16 +2718,19 @@ fun written_term t =
 
 fun written_text ctxt t = Syntax.string_of_term ctxt (written_term t);
 
-(*a structure written with its type, "K" :: "T": the concept of T*)
-fun structure_concept ctxt ps a =
+(*A structure written with its type, "K" :: "T": the concept of T.  Here and below, named gives a
+  term as messages show it: its bound variables by their names.*)
+fun structure_concept ctxt named ps a =
   (case strip_position a of
     Const ("_type_constraint_", Type ("fun", [T, _])) $ K =>
       (case concept_of_written_type ctxt T of
         SOME c => c
       | NONE =>
-          error ("The structure " ^ quote (written_text ctxt K) ^ here ps ^
+          error ("The structure " ^ quote (written_text ctxt (named K)) ^ here ps ^
             " must have a concept type, but its type is " ^ quote (Syntax.string_of_typ ctxt T)))
-  | K => error ("The structure " ^ quote (written_text ctxt K) ^ here ps ^ " must be annotated with a concept type"));
+  | K =>
+      error ("The structure " ^ quote (written_text ctxt (named K)) ^ here ps ^
+        " must be annotated with a concept type"));
 
 (*the sentence of 12.4 for a mark written where it is not accepted, the keyword as written*)
 fun marked_in structure_text keyword =
@@ -2758,16 +2761,18 @@ fun refuse_structure_in_for ctxt keyword =
     | _ => ());
 
 (*a marked term C K, and the term t of t \<lbrakk>structure: C K\<rbrakk>: the concept fact, else the error*)
-fun marked_fact ctxt ps a =
-  (case concept_fact (Proof_Context.theory_of ctxt) a of
-    SOME fact => fact
-  | NONE => error ("The marked term " ^ quote (written_text ctxt a) ^ here ps ^ " must be a concept fact"));
-
-fun annotation_fact ctxt ps a =
+fun marked_fact ctxt named ps a =
   (case concept_fact (Proof_Context.theory_of ctxt) a of
     SOME fact => fact
   | NONE =>
-      error ("The term " ^ quote (written_text ctxt a) ^ " written in " ^
+      error ("The marked term " ^ quote (written_text ctxt (named a)) ^ here ps ^
+        " must be a concept fact"));
+
+fun annotation_fact ctxt named ps a =
+  (case concept_fact (Proof_Context.theory_of ctxt) a of
+    SOME fact => fact
+  | NONE =>
+      error ("The term " ^ quote (written_text ctxt (named a)) ^ " written in " ^
         quote "\<lbrakk>structure: \<dots>\<rbrakk>" ^ here ps ^ " must be a concept fact"));
 
 fun without_type a =
@@ -2913,14 +2918,15 @@ fun read_type_names ctxt ts =
   run.  runs: the runs entered, by the paths of their binders.  A run is a binder with the
   binders directly nested in it (marks plan 4.1): the body of each is the next one, under
   position constraints or as the only argument of a constant.  run_depth is the depth inside the
-  whole run.*)
+  whole run.  closure: the run of the closure that a command puts around a clause, which the term
+  is in.*)
 type binder = {name: string, typ: typ, run: int list, run_depth: int};
 type place =
- {path: int list, depth: int, binders: binder list, runs: (int list * (int list * int)) list};
+ {path: int list, depth: int, binders: binder list, runs: (int list * (int list * int)) list,
+  closure: int list option};
 
-
-fun map_path f ({path, depth, binders, runs}: place) : place =
-  {path = f path, depth = depth, binders = binders, runs = runs};
+fun map_path f ({path, depth, binders, runs, closure}: place) : place =
+  {path = f path, depth = depth, binders = binders, runs = runs, closure = closure};
 
 val fun_place = map_path (fn p => p @ [0]);
 val arg_place = map_path (fn p => p @ [1]);
@@ -2972,14 +2978,15 @@ fun term_place i t : place =
           | (Const ("Pure.all", _), Abs _) => SOME (q @ [1], u)
           | _ => NONE)
       | top _ _ = NONE;
+    val closure = top [i] t;
     val runs =
-      (case top [i] t of
+      (case closure of
         SOME (p, u) => let val paths = run_paths true p u in map (rpair (p, length paths)) paths end
       | NONE => []);
-  in {path = [i], depth = 0, binders = [], runs = runs} end;
+  in {path = [i], depth = 0, binders = [], runs = runs, closure = Option.map #1 closure} end;
 
 (*the place of the body of the abstraction t at the place*)
-fun body_place ({path, depth, binders, runs}: place) (t as Abs (x, T, _)) : place =
+fun body_place ({path, depth, binders, runs, closure}: place) (t as Abs (x, T, _)) : place =
       let
         val (run, runs') =
           (case AList.lookup (op =) runs path of
@@ -2991,7 +2998,8 @@ fun body_place ({path, depth, binders, runs}: place) (t as Abs (x, T, _)) : plac
               in (run, map (rpair run) paths @ runs) end);
       in
         {path = path @ [0], depth = depth + 1,
-         binders = {name = x, typ = T, run = #1 run, run_depth = #2 run} :: binders, runs = runs'}
+         binders = {name = x, typ = T, run = #1 run, run_depth = #2 run} :: binders, runs = runs',
+         closure = closure}
       end
   | body_place _ t = raise TERM ("body_place", [t]);
 
@@ -3005,10 +3013,11 @@ fun named_bounds ({binders, ...}: place) t =
 
 (*A mark of the batch with its scope: the root of the subterm that it governs, and the depth
   there, from which the loose bound variables of its structure count; none for the whole
-  statement.  own: one for the whole statement, in a term that is a statement of its own (4.6),
-  which governs only that term.  path: the place of the mark.*)
+  statement.  bracket: of a mark of the command's bracket, its number there.  own: it is in a term
+  that is a statement of its own (4.6), and governs only that term.  path: the place of the mark.*)
 type scope = {root: int list, depth: int};
-type batch_mark = {source: source, scope: scope option, own: bool, path: int list};
+type batch_mark =
+ {source: source, scope: scope option, bracket: int option, own: bool, path: int list};
 
 (*Whether the term of a batch at an index is a statement of its own: its marks for the whole
   statement govern only it, before those of the other terms; it is read after them and hands on
@@ -3019,29 +3028,19 @@ structure Separate_Statements = Proof_Data (type T = int -> bool fun init _ = K 
 val separate_statements = Separate_Statements.put (K true);
 fun separate_terms is = Separate_Statements.put (member (op =) is);
 
-(*block: the marks of the current proof block (level 2 of marks plan 4.1); brackets: the
-  command's brackets that no binder binds; marks: those of the batch, in writing order; outer:
-  the marks of the outer statements and blocks (level 4); structures: those of the block
-  (level 5)*)
+(*block: the marks of the current proof block (level 2 of marks plan 4.1); marks: those of the
+  batch, in the order read; outer: the marks of the outer statements and blocks (level 4);
+  structures: those of the block (level 5)*)
 type env =
- {block: source list, brackets: batch_mark list, marks: batch_mark list, outer: source list,
-  structures: source list};
+ {block: source list, marks: batch_mark list, outer: source list, structures: source list};
 
 (*the env where a reading in ctxt starts: the sources that the context carries*)
 fun context_env ctxt : env =
   let val {block, outer, structures} = context_sources ctxt
-  in {block = block, brackets = [], marks = [], outer = outer, structures = structures} end;
+  in {block = block, marks = [], outer = outer, structures = structures} end;
 
-fun add_batch_mark mark ({block, brackets, marks, outer, structures}: env) : env =
-  {block = block, brackets = brackets, marks = marks @ [mark], outer = outer,
-   structures = structures};
-
-fun add_bracket mark ({block, brackets, marks, outer, structures}: env) : env =
-  {block = block, brackets = brackets @ [mark], marks = marks, outer = outer,
-   structures = structures};
-
-(*the marks of the batch: the brackets, then the others in writing order*)
-fun batch_marks ({brackets, marks, ...}: env) = brackets @ marks;
+fun map_marks f ({block, marks, outer, structures}: env) : env =
+  {block = block, marks = f marks, outer = outer, structures = structures};
 
 (*f on the copies; the rest of a structure is closed*)
 fun map_structure f ({structure_term = {term, copies}, concepts, origin}: source) : source =
@@ -3051,25 +3050,32 @@ fun map_structure f ({structure_term = {term, copies}, concepts, origin}: source
 fun holds NONE _ = true
   | holds (SOME {root, ...}: scope option) path = is_prefix (op =) root path;
 
-(*marks plan 4.1, levels 1 and 3 at the place, as the batch gives them: the marks whose scopes
-  hold the place, the inner scope first, those of one scope in writing order, their structures at
-  the depth of the place; the brackets, then the marks for the whole statement, those of the
-  place's term first where it is a statement of its own (4.6)*)
-fun batch_sources_at (env as {marks, ...}: env) ({path, depth, ...}: place) =
+(*whether a mark at the path p0 with the scope governs the place at the path p; own: batch_mark's*)
+fun governs own p0 scope p = holds scope p andalso (not own orelse hd p0 = hd p);
+
+(*Marks plan 4.1, levels 1 and 3 at the place, as the batch gives them, their structures at the
+  depth of the place.  Level 1: the marks that a binder written by the user limits, and the
+  annotations, the inner scope first, those of one scope in writing order.  Level 3: the marks for
+  the whole statement or the whole clause, as the closure of a clause gives no order (4.3): those
+  of the bracket in its order; then in writing order, those in a term that is a statement of its
+  own (4.6) first.*)
+fun batch_sources_at ({marks, ...}: env) ({path, depth, closure, ...}: place) =
   let
     fun at_depth ({source, scope = SOME {depth = d, ...}, ...}: batch_mark) =
           map_structure (Term.incr_boundvars (depth - d)) source
       | at_depth {source, ...} = source;
+    fun by_binder ({scope = SOME {root, ...}, ...}: batch_mark) =
+          if closure = SOME root then NONE else SOME (length root)
+      | by_binder _ = NONE;
+    val here = marks |> filter (fn {scope, own, path = p, ...} => governs own p scope path);
     val level1 =
-      marks
-      |> map_filter (fn m as {scope = SOME {root, ...}, ...} =>
-          if is_prefix (op =) root path then SOME (length root, m) else NONE
-        | _ => NONE)
-      |> sort (rev_order o int_ord o apply2 #1)
-      |> map (at_depth o #2);
-    val (own, others) = List.partition #own (filter (is_none o #scope) marks);
-    val level3 = #brackets env @ filter (fn m => hd (#path m) = hd path) own @ others;
-  in {level1 = level1, level3 = map #source level3} end;
+      map_filter (fn m => Option.map (rpair m) (by_binder m)) here
+      |> sort (rev_order o int_ord o apply2 #1) |> map #2;
+    val (bracket, others) =
+      List.partition (is_some o #bracket) (filter (is_none o by_binder) here);
+    val level3 =
+      sort (option_ord int_ord o apply2 #bracket) bracket @ filter #own others @ filter_out #own others;
+  in {level1 = map at_depth level1, level3 = map at_depth level3} end;
 
 (*levels 1 to 5: those of the batch (batch_sources_at); the marks of the proof block; the outer
   marks; the structures of the block*)
@@ -3128,7 +3134,7 @@ fun fix_parameters ctxt env ts =
   let
     val params =
       fold (fn {source = {structure_term = {term, ...}, ...}, ...} => Term.add_tvars term)
-        (batch_marks env) []
+        (#marks env) []
       |> filter (Type_Infer.is_param o #1);
     val names = Name.invent (fold Term.declare_tfree_names ts (Variable.names_of ctxt)) Name.aT (length params);
     val frees = map2 (fn (_, S) => fn a => (a, S)) params names;
@@ -3642,7 +3648,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
             | T =>
                 (*a known type, also a type variable that is no concept type (5.4)*)
                 on_structure (recorded S) unprovided r S (entries_by_type ctxt key (#term S)) (fn () =>
-                  cannot_resolve (message_ctxt ()) ps key r
+                  cannot_resolve (message_ctxt ()) ps key (as_written_here r)
                     (no_concept_provides ctxt key T (Syntax.string_of_typ ctxt T)
                       (Syntax.string_of_term (message_ctxt ()) (as_written_here r)))))
           end;
@@ -3695,7 +3701,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 val C_S = {term = Const (c, fastype_of (#term S) --> HOLogic.boolT) $ #term S, copies = #copies S};
               in
                 on_structure (recorded C_S) [] K S (structure_entries ctxt key [c] K') (fn () =>
-                  cannot_resolve (message_ctxt ()) ps key r
+                  cannot_resolve (message_ctxt ()) ps key (as_written_here r)
                     (quote (Long_Name.base_name c) ^ " does not provide " ^ quote (written_key thy key)))
               end
             else of_sources ()
@@ -3713,23 +3719,26 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
               for the mark whose structure term it is in; its scope is its term, so its structure
               is constrained here where that uses its inference parameters*)
             val a = types env (mark_dependent ctxt at a0) (comb_place at 2 2) a0;
-            val (c, K) = annotation_fact ctxt positions a;
+            val (c, K) = annotation_fact ctxt (named_bounds at) positions a;
             val a' = walk (comb_place at 2 2) a;
             val source =
               batch_source ctxt env next names at (map #typ (#binders at)) c
                 (#2 (the (concept_fact thy a'))) K NONE positions;
             val at_u = comb_place at 2 1;
             val env' =
-              env |> add_batch_mark
-                {source = source, scope = SOME {root = #path at_u, depth = #depth at_u}, own = false,
-                 path = #path at};
+              env |> map_marks (fn marks =>
+                marks @
+                 [{source = source, scope = SOME {root = #path at_u, depth = #depth at_u},
+                   bracket = NONE, own = false, path = #path at}]);
             val u' = read_text ctxt env' inside next table at_u (types env' dependent at_u u);
             val a'' =
               (case used_constraint thy (parameters_in [u']) source of
                 SOME T => constrain_structure thy T a'
               | NONE => a');
           in head $ u' $ a'' end
-      | (SOME ins, _, _) => nested_mark_error (message_ctxt ()) positions t (List.last args) ins
+      | (SOME ins, _, _) =>
+          nested_mark_error (message_ctxt ()) positions (named_bounds at t)
+            (named_bounds at (List.last args)) ins
       | _ => raise TERM ("mark_node", [t]))
 
     (*whole: t is the whole e of Trueprop e*)
@@ -3772,14 +3781,15 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
   in walk end;
 
 (*Pass 1 of the ruling (5.4): the marks of the batch read in writing order, each structure term
-  with the sources before it: first the command's brackets that no binder binds, once for each
-  nesting, the outermost first; then the other marks, term by term, the function before the
-  argument, a mark before its own term.  The scope of a mark is decided by its structure as read
-  (marks plan 3.4).  Where the batch has short names of types (10.5), those in the structure term
-  of a mark are read with it, and the type written on a binder that a mark in its body needs is
-  read for its slot before its body (R1); the rest, binders included, are read at the end by all
-  the marks whose scopes hold their places.  A short name read early that only a later mark
-  provides is an error (R2).  The terms with the structures read, and env with the marks.*)
+  with the sources before it, one of the command's bracket with those of the bracket before it
+  (5.5): the bracket; then the other marks, term by term, the function before the argument, a
+  mark before its own term.  The bracket is read as if in every clause, once where the clauses
+  cannot differ.  The scope of a mark is decided by its structure as read (marks plan 3.4).
+  Where the batch has short names of types (10.5), those in the structure term of a mark are read
+  with it, and the type written on a binder that a mark in its body needs is read for its slot
+  before its body (R1); the rest, binders included, are read at the end by all the marks whose
+  scopes hold their places.  A short name read early that only a later mark provides is an error
+  (R2).  The terms with the structures read, and env with the marks.*)
 fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -3824,12 +3834,21 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           in under (the (AList.lookup (op =) its i)) steps end
       | whole_proposition _ = false;
     fun closed_bracket (m, _, _) = #kind m = Bracket andalso not (Term.is_open (structure_arg m));
+    fun open_bracket (m, _, _) = #kind m = Bracket andalso Term.is_open (structure_arg m);
 
-    (*the brackets, read first*)
-    val brackets =
-      fold (fn node as (_, _, nest) => fn acc =>
-          if exists (fn (_, _, j) => j = nest) acc then acc else acc @ [node])
-        (sort (int_ord o apply2 #3) (filter closed_bracket nodes)) [];
+    (*the marks of the bracket on no variable of a clause as written, each by its first copy*)
+    val closed_brackets =
+      distinct (op = o apply2 #3) (sort (int_ord o apply2 #3) (filter closed_bracket nodes));
+
+    (*those of them read once for the command, as the reading is the same in every clause: where
+      nothing is to be read in the structure term, or no mark before it there is on a variable of a
+      clause*)
+    val once =
+      closed_brackets |> filter (fn (m, _, nest) =>
+        let val a = structure_arg m in
+          not (has_trigger a orelse Term.exists_type Term_Position.has_stand_in a) orelse
+          forall (fn (_, _, j) => nest < j) (filter open_bracket nodes)
+        end);
 
     (*the scope of a mark of the kind at the place whose structure reads as K (an annotation's is
       its term), its structure from there, and the types in the slots of the binders above that*)
@@ -3847,15 +3866,26 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
                   drop (depth - run_depth) (map #typ binders))
               end));
 
-    (*own: a mark for the whole statement, in a term that is a statement of its own (4.6);
-      governs: whether the mark at the place governs the place at the path*)
-    fun own kind (at: place) scope =
-      kind = Mark andalso is_none scope andalso Separate_Statements.get ctxt (hd (#path at));
-    fun governs kind at scope path =
-      holds scope path andalso (not (own kind at scope) orelse hd (#path at) = hd path);
+    (*a mark of the kind at the place: whether it governs only its own term; its number in the
+      bracket*)
+    fun own kind (at: place) = kind = Mark andalso Separate_Statements.get ctxt (hd (#path at));
+    val bracket_numbers =
+      nodes |> map_filter (fn (m, at, nest) => if #kind m = Bracket then SOME (#path at, nest) else NONE);
+    fun bracket_number (at: place) = AList.lookup (op =) bracket_numbers (#path at);
+
+    (*whether the mark of the kind at the place, with the scope, counts for what is read at the path
+      (R2, R3): it governs it; or it is on a variable of its clause, and the path is in a mark of the
+      bracket read once, as the bracket stands in every clause (5.5)*)
+    fun counts_at path kind (at: place) (scope: scope option) =
+      governs (own kind at) (#path at) scope path orelse
+      kind = Mark andalso is_some scope andalso Option.map #root scope = #closure at andalso
+      exists (fn (_, at', _) => is_prefix (op =) (#path (arg_place at')) path) once;
 
     (*the keys that no candidate reads in the structure terms of the marks read so far (R3)*)
     val pending = Unsynchronized.ref ([]: pending_key list);
+
+    (*the marks in once, as read, by their numbers*)
+    val read_brackets = Unsynchronized.ref ([]: (int * term) list);
 
     (*the root of the run of binders (4.3) that the binder of the abstraction u, under the
       constraint at the place, is in; the marks that the run limits do not see the type written
@@ -3866,9 +3896,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
       in (case AList.lookup (op =) (#runs at) p of SOME (r, _) => r | NONE => p) end;
     fun limited_by run (scope: scope option) =
       (case (run, scope) of (SOME r, SOME {root, ...}) => root = r | _ => false);
-    fun without_run run ({block, brackets, marks, outer, structures}: env) : env =
-      {block = block, brackets = brackets, marks = filter_out (limited_by run o #scope) marks,
-       outer = outer, structures = structures};
+    fun without_run run = map_marks (filter_out (limited_by run o #scope));
 
     (*the concept of a mark as written, where it is found without its short names of types*)
     fun concept_as_written (m as {kind, positions, ...}: mark_node) at =
@@ -3876,19 +3904,19 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         try (fn () =>
           (case kind of
             Mark =>
-              if whole m at then structure_concept ctxt positions a
-              else #1 (marked_fact ctxt positions a)
-          | Annotation => #1 (annotation_fact ctxt positions a)
-          | Bracket => structure_concept ctxt positions a)) ()
+              if whole m at then structure_concept ctxt I positions a
+              else #1 (marked_fact ctxt I positions a)
+          | Annotation => #1 (annotation_fact ctxt I positions a)
+          | Bracket => structure_concept ctxt I positions a)) ()
       end;
 
     (*R2: the providers of short names of types that the marks not read yet in env would be at the
-      place, at their concepts as written: those that govern the place as written; but those
+      place, at their concepts as written: those that count for the place as written; but those
       whose structure terms hold it, those on the structure same (4.7), compared at the place, and
-      those that the run limits.  Each mark once: a closed bracket by its copy that is read*)
+      those that the run limits.  Each mark once: one of closed_brackets by its first copy*)
     fun later_providers (env: env) {same, run} place : Concept_Type_Notation.provider list =
       let
-        val read_paths = map #path (batch_marks env);
+        val read_paths = map #path (#marks env);
         fun at_place d = Term.incr_boundvars (#depth place - d);
         fun provider (m as {kind, positions, ...}: mark_node, at, _) =
           let
@@ -3896,7 +3924,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
             val K = written_structure_of thy a;
             val scope = #1 (scope_of kind at a);
             val counts =
-              governs kind at scope (#path place) andalso not (limited_by run scope) andalso
+              counts_at (#path place) kind at scope andalso not (limited_by run scope) andalso
               (case same of
                 SOME (K0, d) => not (same_structure thy (at_place (#depth at) K, at_place d K0))
               | NONE => true);
@@ -3909,7 +3937,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
                pos = (case positions of {pos, ...} :: _ => pos | [] => Position.none)})
           end;
       in
-        brackets @ filter_out closed_bracket nodes
+        closed_brackets @ filter_out closed_bracket nodes
         |> filter_out (fn (_, at, _) =>
             member (op =) read_paths (#path at) orelse is_prefix (op =) (#path at) (#path place))
         |> map_filter provider
@@ -3931,15 +3959,23 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
     fun read_types_by env dependent =
       if names then read_types ctxt (read_early env dependent {run = NONE, report = true}) else K I;
 
-    (*a mark read: the structure argument as read, and env with the mark; R3, a key that no
-      candidate reads in the structure term of a mark read before it, at a place that it governs
-      as read, which its concept provides; R2, a short name of a type in its structure term
-      that only a mark read after it provides*)
+    (*A mark read: the structure argument as read, and env with the mark.  R3: a key that no
+      candidate reads in the structure term of a mark read before it, at a place that it counts for
+      as read, which its concept provides; another copy of a mark of the bracket gives no such
+      error that the first does not.  R2: a short name of a type in its structure term that only a
+      mark read after it provides.  Copies that govern the whole command are one mark in env*)
     fun read_mark (m as {kind, positions, ...}: mark_node, at) env =
       let
+        val number = bracket_number at;
+        (*env with the marks that its structure term sees: of a bracket, those before it there (5.5)*)
+        val seen =
+          (case number of
+            SOME n => map_marks (filter (fn {bracket = SOME i, ...} => i < n | _ => false)) env
+          | NONE => env);
+        val copy = is_some number andalso exists (fn {bracket, ...} => bracket = number) (#marks env);
         val a0 = structure_arg m;
         val dependent = mark_dependent ctxt at a0;
-        val a = read_types_by env dependent (arg_place at) a0;
+        val a = read_types_by seen dependent (arg_place at) a0;
         (*5.10: after a whole proposition e with a trigger at its head, no C K, the mark is C e,
           for the concept C that every candidate reading as a concept fact gives, known once e is
           read*)
@@ -3949,9 +3985,9 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         val written =
           if proposition then NONE
           else if kind = Bracket orelse whole m at then
-            SOME (structure_concept ctxt positions a, without_type a)
-          else if kind = Mark then SOME (marked_fact ctxt positions a)
-          else SOME (annotation_fact ctxt positions a);
+            SOME (structure_concept ctxt (named_bounds at) positions a, without_type a)
+          else if kind = Mark then SOME (marked_fact ctxt (named_bounds at) positions a)
+          else SOME (annotation_fact ctxt (named_bounds at) positions a);
         val earlier = rev (! pending);
         val ins =
          {meaning =
@@ -3959,12 +3995,12 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
               (as_written (case written of SOME (c, K) => Const (c, dummyT) $ K | NONE => a)),
           pos = (case positions of {pos, ...} :: _ => pos | [] => Position.none),
           pending = pending, types = read_types_by, names = names, dependent = dependent};
-        val a' = read_text ctxt env (SOME ins) next table (arg_place at) a;
+        val a' = read_text ctxt seen (SOME ins) next table (arg_place at) a;
         val (c, K) =
           (case (written, proposition_concepts thy (! table) a') of
             (SOME fact, _) => fact
           | (NONE, [C]) => (C, a)
-          | (NONE, _) => marked_fact ctxt positions a);
+          | (NONE, _) => marked_fact ctxt (named_bounds at) positions a);
         val K' =
           if proposition then a'
           else if kind = Bracket orelse whole m at then without_type a'
@@ -3979,7 +4015,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         val _ =
           (case
             find_first (fn {key, path, ...} =>
-              governs kind at scope path andalso provides ctxt c key) earlier of
+              not copy andalso counts_at path kind at scope andalso provides ctxt c key) earlier of
             SOME u => resolved_later_error (Placeholders.put (! table) ctxt) u (named_bounds at K)
           | NONE => ());
         (*brackets, annotations and marks whose scope a binder limits are never refused*)
@@ -3987,31 +4023,32 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           if kind = Mark andalso is_none scope then check_statement_mark ctxt positions K K' else ();
         val source = batch_source ctxt env next names at bound_types c K'' K written_type positions;
         val a'' = if whole m at orelse proposition then Const (c, dummyT) $ a' else a';
+        val _ =
+          if exists (fn (_, at', _) => #path at' = #path at) once then
+            Unsynchronized.change read_brackets (cons (the number, a''))
+          else ();
       in
-        (a'', env |> add_batch_mark {source = source, scope = scope, own = own kind at scope, path = #path at})
+        (a'', env |> not (copy andalso is_none scope) ? map_marks (fn marks =>
+          marks @
+           [{source = source, scope = scope, bracket = number, own = own kind at, path = #path at}]))
       end;
 
-    val (bracket_results, env1) =
-      fold_map (fn (m, at, nest) => fn env =>
-          let
-            val (a', env') = read_mark (m, at) env;
-            (*a bracket that no binder binds is of level 3, before the marks of the statement*)
-          in ((nest, a'), add_bracket (List.last (#marks env')) env) end)
-        brackets env0;
-    val bracket_at =
-      nodes |> map_filter (fn node as (_, at, nest) =>
-        if closed_bracket node then SOME (#path at, the (AList.lookup (op =) bracket_results nest))
-        else NONE);
+    fun read_once (m, at) env =
+      (case Option.mapPartial (AList.lookup (op =) (! read_brackets)) (bracket_number at) of
+        SOME a' => (a', env)
+      | NONE => read_mark (m, at) env);
+
+    (*The bracket comes before the marks of terms that it is not around, those on the parameters
+      of concept_instance.  Where it has a mark on a variable of a clause, it is around every term
+      of the batch, and the walk reads it first*)
+    val env1 =
+      if exists open_bracket nodes then env0
+      else fold (fn (m, at, _) => #2 o read_once (m, at)) closed_brackets env0;
 
     (*then one walk in the order of the text: the other marks, each before its own term; the type
       written on a binder, before the binder's body*)
     fun mark walk at (m as {head, args, ...}: mark_node) env =
-      let
-        val (a', env') =
-          (case AList.lookup (op =) bracket_at (#path at) of
-            SOME a' => (a', env)
-          | NONE => read_mark (m, at) env);
-      in
+      let val (a', env') = read_once (m, at) env in
         (case args of
           [u, _] => walk (comb_place at 2 1) u env' |>> (fn u' => head $ u' $ a')
         | _ => (head $ a', env'))
@@ -4056,7 +4093,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
             (i, #1 (walk_places ctxt
               {mark = keep_structure, binder = late_binder,
                atom = stateless (read_at ctxt (Lazy.force context) env2)} (term_place i t) t ())))
-        |> constrain_used ctxt (batch_marks env2));
+        |> constrain_used ctxt (#marks env2));
   in (map #2 its', env2) end;
 
 (*t without the marks that govern a whole statement: each stands for its proposition*)
@@ -4211,11 +4248,10 @@ fun check written ctxt =
             (i, read_text ctxt env NONE next table (term_place i t) t
               |> separate i ? drop_marks ctxt);
           val read_its = sort (int_ord o apply2 #1) (map2 read its ts);
-          (*level 3, for the messages of this check (P1.7): the brackets, and the marks that
-            govern every term*)
+          (*level 3, for the messages of this check (P1.7): the marks that govern every term, those
+            of the bracket read first*)
           val statement =
-            map #source
-              (#brackets env @ filter (fn m => is_none (#scope m) andalso not (#own m)) (#marks env));
+            map #source (filter (fn m => is_none (#scope m) andalso not (#own m)) (#marks env));
           val ts1 = map2 drop_vacated ts0 (map #2 read_its);
           val ctxt' = ctxt
             |> Placeholders.put (! table)
@@ -4754,7 +4790,7 @@ fun bracket_sources ctxt : source list =
           |> expand_composite_names ctxt;
         val ctxt' = ctxt |> Statement_Sources.put (SOME []) |> Context_Position.set_visible false;
         fun read () =
-          map #source (#brackets (#2 (read_marks ctxt' (Unsynchronized.ref (next_index ts))
+          map #source (#marks (#2 (read_marks ctxt' (Unsynchronized.ref (next_index ts))
             (Unsynchronized.ref (Placeholders.get ctxt')) (context_env ctxt') (map_index I ts))));
         fun stored ({pos, ...}: Proof_Context.mark) ({structure_term, concepts, origin}: source) =
           {structure_term = structure_term, concepts = concepts,

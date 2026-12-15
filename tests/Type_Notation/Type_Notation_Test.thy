@@ -742,6 +742,28 @@ ML \<open>
     "inductive two :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" for G H where (structure \"G :: q monoid\" and \"H :: nat monoid\") \"two G H\" | \"two G H\"";
   val _ = \<^assert> (String.isSubstring
     "only the structure \"H\", written after \"G\", provides it\nPlease write \"H\" before \"G\"" two_clauses);
+  (*whatever is fixed (5.5): the same error; and a mark before it provides the name*)
+  val _ = \<^assert> (String.isSubstring
+    "only the structure \"H\", written after \"G\", provides it\nPlease write \"H\" before \"G\""
+    (run_in \<^theory>
+      "inductive two :: \"nat monoid \<Rightarrow> nat list monoid \<Rightarrow> bool\" for H where (structure \"G :: q monoid\" and \"H :: nat monoid\") \"two H G\""));
+  val _ = check (run_in \<^theory>
+      "inductive two :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" for G where (structure \"H :: nat monoid\" and \"G :: q monoid\") \"two G H\" | \"two G H\"")
+    "no error";
+  (*a mark written in a clause counts as a later one, whatever is fixed and whichever clause it is in*)
+  val _ =
+    [("", ("tc H", "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H")),
+     ("for H", ("tc H", "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H")),
+     ("for H", ("monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H", "tc H"))]
+    |> List.app (fn (fixing, (c1, c2)) =>
+      let
+        val msg = run_in \<^theory>
+          ("typedecl q inductive tc :: \"q monoid \<Rightarrow> bool\" " ^ fixing ^
+            " where (structure \"H :: q monoid\") \"" ^ c1 ^ "\" | \"" ^ c2 ^ "\"");
+      in
+        if String.isSubstring "only the structure \"K\", written after \"H\", provides it" msg then ()
+        else error ("Unexpected text: " ^ msg)
+      end);
   (*where Isabelle has a type of that name, the error says how to mean it*)
   val _ = \<^assert> (String.isSubstring
     "or write the intended type directly instead of the name; or please write \"Type_Notation_Test.q\" if that type is meant"
@@ -819,6 +841,20 @@ ML \<open>
     shares_parameter monoid (free_type "H" P21, free_type "x" P21));
   val _ = \<^assert> (String.isSubstring "monoid (G::_ list monoid)\")" (error_text read
     "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: mq) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+\<close>
+
+text \<open>a type left open in a mark of the bracket is the one that a later mark gives it, in every clause\<close>
+
+consts poly :: "'b monoid \<Rightarrow> bool"
+inductive tw :: "nat list monoid \<Rightarrow> nat \<Rightarrow> bool" for G
+  where (structure "H :: _ monoid" and "G :: q monoid")
+    t1: "poly H \<Longrightarrow> tw G 0" | t2: "poly H \<Longrightarrow> tw G 1"
+
+ML \<open>
+  val _ = [@{thm tw.t1}, @{thm tw.t2}] |> List.app (fn th =>
+    if null (Term.add_tvars (Thm.prop_of th) []) andalso
+      exists_Const (fn c => c = (\<^const_name>\<open>poly\<close>, \<^typ>\<open>nat monoid \<Rightarrow> bool\<close>)) (Thm.prop_of th)
+    then () else error ("Unexpected type: " ^ ML_Syntax.print_term (Thm.prop_of th)));
 \<close>
 
 text \<open>in the head of a statement, a mark's own type sees the marks before it; the types after a

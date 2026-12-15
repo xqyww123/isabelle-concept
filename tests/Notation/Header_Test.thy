@@ -441,6 +441,27 @@ val _ = refused \<^theory> "5.10: a symbol in the structure that only a later as
    "+ assumes q: \"hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>\" and p: \"ht_cg (hqt N)\"");
 \<close>
 
+text \<open>two marks in an assumption, on a field and on a variable that its closure binds: in the order
+  written (4.3)\<close>
+
+concept 'a ht_or = M: "'a ht_cg" + a5 :: 'a
+  + assumes mk: "ht_cg M \<lbrakk>structure\<rbrakk> \<Longrightarrow> ht_cg (K::'a ht_cg) \<lbrakk>structure\<rbrakk> \<Longrightarrow> a5 \<diamond> a5 = a5"
+    and km: "ht_cg (K::'a ht_cg) \<lbrakk>structure\<rbrakk> \<Longrightarrow> ht_cg M \<lbrakk>structure\<rbrakk> \<Longrightarrow> a5 \<diamond> a5 = a5"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "an assumption: the mark on the field first"
+  (stated @{thm ht_or.mk} aconv
+    schematic ctxt
+      ("ht_cg (ht_or.M (\<S>::'a ht_or)) \<Longrightarrow> ht_cg (K::'a ht_cg) \<Longrightarrow> " ^
+       "ht_cg.op5 (ht_or.M \<S>) (ht_or.a5 \<S>) (ht_or.a5 \<S>) = ht_or.a5 \<S>"));
+val _ = check "an assumption: the mark on the closure's variable first"
+  (stated @{thm ht_or.km} aconv
+    schematic ctxt
+      ("ht_cg (K::'a ht_cg) \<Longrightarrow> ht_cg (ht_or.M \<S>) \<Longrightarrow> " ^
+       "ht_cg.op5 K (ht_or.a5 \<S>) (ht_or.a5 \<S>) = ht_or.a5 \<S>"));
+\<close>
+
 text \<open>6.11's filter: a whole assumption whose head is a name that reads as no concept fact is
   not of class 4, so it is not checked alone, before the assumption that brings its symbol\<close>
 
