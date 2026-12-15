@@ -1673,9 +1673,9 @@ fun rule_text ctxt th =
   else quote (one_line ctxt (Thm.prop_of th));
 
 (*a site: a view as a component of its concept; any other as an instance, by the name under
-  which its named copies are bound, which also finds the instance where the site is not its
-  constant*)
-fun site_text thy ({name, kind, prefix, ...}: site) ctxt =
+  which its named copies are bound, with the position of its declaration: an instance in a
+  concept is the constant at the head of the structure term*)
+fun site_text thy ({name, theorem, kind, prefix, ...}: site) ctxt =
   (case kind of
     View C =>
       "the component " ^ Long_Name.base_name name ^ ": " ^
@@ -1685,13 +1685,14 @@ fun site_text thy ({name, kind, prefix, ...}: site) ctxt =
         " of concept " ^ quote (Proof_Context.extern_type ctxt C)
   | _ =>
       let
-        val written = space_implode "." (map #1 prefix);
-        val const =
-          if Sign.declared_const thy name then name
-          else the_default name (Concept_Instance.instance_named thy written);
-      in
-        "the instance " ^ quote written ^ Position.here (entry_pos (Sign.const_space thy) const)
-      end);
+        val instance =
+          (case kind of
+            Global_Instance => name
+          | _ => dest_Const_name (Term.head_of (structure_of thy (Thm.concl_of theorem))));
+        val {pos, ...} =
+          the (find_first (fn declared => #name declared = instance)
+            (Concept_Instance.declared_instances thy));
+      in "the instance " ^ quote (space_implode "." (map #1 prefix)) ^ Position.here pos end);
 
 (*the line under an error of a step (10.1).  into: the place of its call*)
 fun importing ctxt step into =
@@ -2455,7 +2456,11 @@ fun stored_copy thy i rule fact =
   copy; it is not judged.  Where the fact does not fill the premise, the approved text where it
   applies (first: in the words of of_concept), else NONE.  The rule may come with hypotheses*)
 fun copy_at ctxt first pos i rule fact =
-  let val thy = Proof_Context.theory_of ctxt in
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    (*of_concept proves P as it is written, perhaps with outer quantifiers*)
+    val fact = Raw_Simplifier.norm_hhf ctxt fact;
+  in
     (case stored_copy thy i rule fact of
       SOME copy => SOME copy
     | NONE =>

@@ -157,8 +157,8 @@ ML_val \<open>
       ITest.provable \<^context> "m5 (units5 zm6)");
 \<close>
 
-text \<open>a rule of the block is a note by the note alone, not again by the hook of the theory
-  target\<close>
+text \<open>a rule of the block is recorded once, when the block stores it, and not again by the
+  hook of the theory target\<close>
 
 lemma (in r5) units_in [concept_intro]: "m5 (units5' (units5 (r5.m5 \<S>)))"
   sorry

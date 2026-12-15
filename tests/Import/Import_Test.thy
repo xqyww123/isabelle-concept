@@ -688,6 +688,8 @@ lemmas oc_zg = monoid.r_one'[of_concept "group zg"]
 lemmas oc_shifted = monoid.r_one'[of_concept "monoid (shifted 5)"]
 lemmas oc_cnd = monoid.r_one'[of_concept "monoid cnd"]
 lemmas oc_made = monoid.one_in[of_concept "monoid (shifted 5)"]
+lemmas oc_premise = monoid.r_one'[of_concept "?n = 0 \<Longrightarrow> monoid (shifted ?n)"]
+lemmas oc_quantified = monoid.r_one'[of_concept "\<And>n. n = 0 \<Longrightarrow> monoid (shifted n)"]
 
 ML \<open>
 val _ = Test.check "of_concept: at zint" (Test.fact \<^context> "oc_zint" "?x \<in> UNIV \<Longrightarrow> ?x + 0 = ?x");
@@ -700,6 +702,9 @@ val _ = Test.check "of_concept: the fact is proved without the premise of the si
    not (Test.fact \<^context> "oc_cnd" "concept cnd"));
 val _ = Test.check "of_concept: where the site holds a copy of every form it comes back too"
   (Test.fact \<^context> "oc_made" "?n \<in> UNIV");
+val _ = Test.check "of_concept: an outer quantifier of the proposition is read as a schematic variable"
+  (Test.fact \<^context> "oc_quantified" "\<lbrakk>?n = 0; ?x \<in> UNIV\<rbrakk> \<Longrightarrow> ?x + ?n - ?n = ?x" andalso
+    Thm.eq_thm_prop (@{thm oc_quantified}, @{thm oc_premise}));
 val _ = Test.check "of_concept: no proposition outside a concept"
   (Test.fails \<^context> ("monoid.r_one'", "of_concept", [])
     "can be used without a proposition only inside a concept or inside the context of an instance");
@@ -1492,8 +1497,8 @@ val _ = Test.check "pointed.tag_eq [simp] in the theory after it: recorded, the 
   (length (Test.simp_rules \<^context> "tagd {0..5} 3 \<equiv> True") = 1);
 \<close>
 
-text \<open>the same inside one command: the deletion takes back the note that a fact before it in
-  the same note records, as in a theory\<close>
+text \<open>the same inside one command: the deletion takes back the note of a fact before it in the
+  command, as in a theory\<close>
 
 consts tage :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
 
@@ -2194,7 +2199,8 @@ section \<open>of_concept: the copy that a site holds, and one made now\<close>
 
 text \<open>of_concept gives the copy that a site holds, not one made now: after the copy at zint is
   stored, concept_import_simp gains a rule that a copy made now uses; cnd holds its copy under
-  its premise, so there the copy is made now (from a review by concept C, 2026-12-07)\<close>
+  its premise, so there the copy is made now (from a review by concept C, 2026-12-07), and the
+  one that cnd holds comes back for the theorem of the site, as at a view\<close>
 
 definition tick :: "'a \<Rightarrow> 'a" where "tick x = x"
 
@@ -2206,6 +2212,8 @@ lemma tick_import [concept_import_simp]: "tick x = x"
 
 lemmas oc_tick_zint = monoid.tick_one[of_concept "monoid zint"]
 lemmas oc_tick_cnd = monoid.tick_one[of_concept "monoid cnd"]
+lemmas oc_tick_cnd_site = monoid.tick_one[xOF cnd.of_concept]
+lemmas oc_tick_view = monoid.tick_one[xOF wrap.m]
 
 ML \<open>
 val _ = Test.check "of_concept at zint after concept_import_simp has changed: the copy that zint holds"
@@ -2214,6 +2222,10 @@ val _ = Test.check "of_concept at zint after concept_import_simp has changed: th
 val _ = Test.check "of_concept at cnd: the copy made now, by the new rule"
   (Test.fact \<^context> "oc_tick_cnd" "0 \<in> UNIV" andalso
     not (Test.fact \<^context> "oc_tick_cnd" "tick"));
+val _ = Test.check "xOF with the theorem of the site cnd: the copy that cnd holds"
+  (Test.fact \<^context> "oc_tick_cnd_site" "concept cnd \<Longrightarrow> tick 0 \<in> UNIV");
+val _ = Test.check "xOF with the theorem of the view wrap.m: the copy that the view holds"
+  (Test.fact \<^context> "oc_tick_view" "tick (wrap.unit ");
 \<close>
 
 
@@ -2224,8 +2236,8 @@ text \<open>A declaration that fails on a copy says, in a line under its error, 
   concept.  The rules here are stated once each; each failing declaration runs in its own text,
   so that the theory keeps none of them.  The attribute xl_boom fails on a theorem about a
   constant named add (a view) or with a variable H (the parameter of an instance in a
-  concept); the rules have neither.  The merge of theories gives the same line at its header,
-  which a text run in this theory cannot show (measured, 10.1)\<close>
+  concept); the rules have neither.  The merge of theories completes its sites by the same
+  function, so it has no check of its own (measured, 10.1)\<close>
 
 ML \<open>
 val _ =
@@ -2250,11 +2262,51 @@ concept 'a xl_i = carrier :: "'a set" + one :: 'a
 lemma (in xl_i) d: "xl_i.one \<S> \<in> xl_i.carrier \<S>"
   sorry
 
+lemma (in xl_i) e: "{xl_i.one \<S>} \<subseteq> xl_i.carrier \<S>"
+  sorry
+
 concept_instance xl_zi: xl_i
   where carrier = "{10::nat}"  one = "10"
   sorry
 
 import_concept xl_zi
+
+text \<open>several rules: the attribute xl_all_boom fails, and its handler gets the copies of a call
+  together\<close>
+
+ML \<open>
+val _ =
+  Theory.setup
+    (Attrib.setup \<^binding>\<open>xl_all_boom\<close> (Scan.succeed (Thm.declaration_attribute (K I)))
+      "fails on the copies of a call together" #>
+     Context.theory_map
+      (Concept_Import.add_handler "xl_all_boom"
+        {needed = K (K true), declare = fn _ => fn _ => error "boom", gathered = true,
+         plain = false, part = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
+         at_own = Concept_Import.Nothing, at_view_or_global_instance = true,
+         deletion_where_added = false}))
+\<close>
+
+text \<open>into a member of a family that defines no constant: its position is that of its own
+  declaration\<close>
+
+concept 'a xl_n = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+concept 'a xl_nc = "'a xl_n"
+  + assumes one_only: "x \<in> carrier \<Longrightarrow> x = one"
+
+lemma (in xl_nc) d: "xl_n.one \<S> \<in> xl_n.carrier \<S>"
+  sorry
+
+concept_family xl_fa
+
+concept_instance xl_fa: xl_n
+  where carrier = "{10::nat}"  one = "10"
+  by auto
+
+concept_instance xl_fa: xl_nc
+  by auto
 
 text \<open>into a fact in a proof: xl_zq is no site, so use_concept imports there\<close>
 
@@ -2297,6 +2349,26 @@ concept_instance (in xl_b) sub: xl_b
   sorry
 
 import_concept (in xl_b) sub
+
+text \<open>into an instance in a concept that a path through a view names; at the view itself the
+  attribute does not fail\<close>
+
+concept 'a xl_w = carrier :: "'a set" + one :: 'a
+  + assumes one_in: "one \<in> carrier"
+
+lemma (in xl_w) d: "xl_w.one \<S> \<in> xl_w.carrier \<S>"
+  sorry
+
+concept_instance (in xl_w) sub: xl_w
+  where carrier = H  one = "xl_w.one \<S>"
+  if one_in: "xl_w.one \<S> \<in> H"
+  for H :: "'a set"
+  sorry
+
+concept 'a xl_wv = carrier :: "'a set" + one :: 'a
+  + m: "'a xl_w" where carrier = carrier  one = one
+
+import_concept (in xl_wv) m.sub
 
 text \<open>into the concept itself (the block imports into its own structure variable): a
   declaration whose handler acts there, on a rule that a node equation rewrites.  The attribute
@@ -2344,6 +2416,19 @@ in
        "The above error occurred while importing the rule \"xl_i.d\" (line ",
        ") into the instance \"xl_zi\" (line "];
   val _ =
+    line_under "the line under an error: several rules"
+      "declare (in xl_i) d [xl_all_boom] e [xl_all_boom]"
+      ["boom",
+       "The above error occurred while importing the rules \"xl_i.d\" (line ",
+       "), \"xl_i.e\" (line ",
+       ") into the instance \"xl_zi\" (line "];
+  val _ =
+    line_under "the line under an error: into a member that defines no constant"
+      "declare (in xl_nc) d [dest, concept_export]"
+      ["Ill-formed destruction rule",
+       "The above error occurred while importing the rule \"xl_nc.d\" (line ",
+       ") into the instance \"xl_fa.xl_nc\" (line "];
+  val _ =
     line_under "the line under an error: into a fact in a proof"
       "lemma True\nproof -\n  use_concept K: \"xl_p (xl_zq (5::nat))\" sorry\n  show True by simp\nqed"
       ["Ill-formed destruction rule",
@@ -2362,6 +2447,12 @@ in
       ["boom",
        "The above error occurred while importing the rule \"xl_b.d\" (line ",
        ") into the instance \"xl_b.sub\" (line "];
+  val _ =
+    line_under "the line under an error: into an instance in a concept by a path through a view"
+      "declare (in xl_w) d [xl_boom, concept_export]"
+      ["boom",
+       "The above error occurred while importing the rule \"xl_w.d\" (line ",
+       ") into the instance \"xl_wv.m.sub\" (line "];
   val own_text = "declare (in xl_gh) d [xl_own_boom]";
   val _ = Test.out ("  the error into the concept itself: " ^ Test.error_of \<^theory> own_text);
   val _ =

@@ -896,13 +896,13 @@ ML \<open>
   val _ = \<^assert> (can (Proof_Context.get_thms ctxt) "ctw.ctwin_same");
   val _ = \<^assert> (not (can (Proof_Context.get_thms ctxt) "ctw.item_rules"));
   val _ = \<^assert> (not (can (Proof_Context.get_thms ctxt) "ctw.ctwin.item_rules"));
-  (*the import copies the rows of ctwin: the exported lemma is one, no item rule is*)
-  val rows = Concept_Import.notes_of \<^theory> \<^const_name>\<open>ctwin\<close>;
+  (*the import copies the notes of ctwin: the exported lemma is one, no item rule is*)
+  val notes = Concept_Import.notes_of \<^theory> \<^const_name>\<open>ctwin\<close>;
   val items = map Concept_Reasoner.rule_prop (Proof_Context.get_thms ctxt "ctwin.item_rules");
   val _ = \<^assert> (exists (fn {export, ...}: Concept_Import.note =>
-    Option.map Binding.name_of export = SOME "ctwin_same") rows);
+    Option.map Binding.name_of export = SOME "ctwin_same") notes);
   val _ = \<^assert> (not (exists (fn {rule, ...}: Concept_Import.note =>
-    member (op aconv) items (Concept_Reasoner.rule_prop rule)) rows));
+    member (op aconv) items (Concept_Reasoner.rule_prop rule)) notes));
 \<close>
 
 
