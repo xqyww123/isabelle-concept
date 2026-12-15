@@ -1528,7 +1528,8 @@ fun provided_elsewhere thy t =
       | SOME {sources, ...} =>
           (case
             find_first (fn {path, origin, ...} =>
-              origin = Concept_Type.From_Major_Clause andalso path = views) sources
+              (case origin of Concept_Type.From_Major_Clause _ => path = views | _ => false))
+              sources
            of
             SOME {term = s, ...} => unconditional_instance thy s
           | NONE => false));

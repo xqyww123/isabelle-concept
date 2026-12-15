@@ -110,7 +110,7 @@ fun chosen label name expected =
     val terms =
       #sources (the (Concept_Type.get_instance thy name))
       |> map_filter (fn {term, origin, ...} =>
-          if origin = Concept_Type.From_Major_Clause then SOME term else NONE);
+          (case origin of Concept_Type.From_Major_Clause _ => SOME term | _ => NONE));
     val t = Syntax.read_term (Proof_Context.init_global thy) expected;
   in
     (case terms of

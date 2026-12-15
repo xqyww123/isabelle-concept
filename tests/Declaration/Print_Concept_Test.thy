@@ -340,9 +340,25 @@ concept_instance (in pq) qi: pq
 ML \<open>
 val {sources = qi_sources, ...} =
   the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>pq.qi\<close>);
+(*where they come from: the clause by the position of its name, on the line after the name of
+  the instance; the made one by the view g, whose header gives the node equation that made it.
+  Its term is pm of the clause's term pq.g \<S>, the left side of that equation, where node_at
+  names g too*)
 val _ =
-  check "qi has a made source"
-    (exists (fn {origin, ...} => origin = Concept_Type.Made) qi_sources);
+  let
+    val thy = \<^theory>;
+    val instance_line =
+      Position.line_of (Name_Space.the_entry_pos (Sign.const_space thy) \<^const_name>\<open>pq.qi\<close>);
+  in
+    check "qi: the clause and the made source"
+      (case qi_sources of
+        [{origin = Concept_Type.From_Clause pos, ...},
+         {origin = Concept_Type.Made c, term, ...}] =>
+          Position.line_of pos = Option.map (fn l => l + 1) instance_line andalso
+          c = \<^const_name>\<open>pq.g\<close> andalso
+          Option.map #1 (Concept_Type.node_at thy term) = SOME c
+      | _ => false)
+  end;
 val _ =
   check "qi: the clause written alone"
     (Concept_Type.instance_where_clauses \<^theory> \<^const_name>\<open>pq.qi\<close> =

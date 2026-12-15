@@ -24,9 +24,11 @@ sig
   type info =
    {name: string, args: (string * sort) list, parent: parent option, owner: string,
     scheme: typ, views: view list}
-  datatype source_origin = From_Clause | From_Major_Clause | From_Member | Made
-  type source =
-    {path: string list, term: term, fields: thm, forward: thm option, origin: source_origin}
+  datatype source_origin =
+    From_Clause of Position.T | From_Major_Clause of Position.T | From_Member | Made of string
+  type 'thm source_of =
+    {path: string list, term: term, fields: 'thm, forward: 'thm option, origin: source_origin}
+  type source = thm source_of
   type instance =
    {name: string, const: term, concept: parent, params: term list, premises: term list,
     constraint: term, concept_eq: thm, family: string option, sources: source list}
@@ -71,6 +73,9 @@ sig
   val FOCUS_PREMS: (Subgoal.focus -> tactic) -> Proof.context -> int -> tactic
   val concept_holds: Proof.context -> term -> thm option
   val selector_equation: Proof.context -> term -> thm option
+  datatype source_hit = At_Views of stored source_of | Of_Whole of stored source_of
+  val source_at: theory -> term -> (term * source_hit) option
+  val node_at: theory -> term -> (string * stored) option
   val source_equation: Proof.context -> term -> thm option
   val whole_equation: Proof.context -> term -> thm option
   val assume_implications: term list -> Proof.context -> Proof.context
@@ -253,10 +258,12 @@ type info =
 (*where a source s of an instance comes from, and so how the values of its node come from s.
   From_Clause: a clause of the declaration gives the node as s, and they are what the clause read
   of s; From_Major_Clause: so does the clause walking the major chain alone that the definition
-  takes, the one with the fewest steps (the command kept it); From_Member: they are taken over
-  from s, the member of the family that the instance continues, under views, as that member
-  stores them; Made: node equations make s of another source*)
-datatype source_origin = From_Clause | From_Major_Clause | From_Member | Made;
+  takes, the one with the fewest steps (the command kept it); each with the position of the
+  clause.  From_Member: they are taken over from s, the member of the family that the instance
+  continues, under views, as that member stores them; Made c: node equations make s of another
+  source, the last one a node equation of the view c with a qualifier*)
+datatype source_origin =
+  From_Clause of Position.T | From_Major_Clause of Position.T | From_Member | Made of string;
 
 (*where an instance c xs takes a node from.  path: the view constants from the instance to the
   node, those of major parents included, the one applied first at the head; term: over the
@@ -2355,7 +2362,7 @@ fun provided_nodes thy name =
         (case get_instance_entry thy name of
           SOME {sources, ...} =>
             sources |> map_filter (fn {path, term, origin, ...} =>
-              if origin = From_Major_Clause then SOME (at path term) else NONE)
+              (case origin of From_Major_Clause _ => SOME (at path term) | _ => NONE))
         | NONE => []))
   end;
 
@@ -2744,9 +2751,9 @@ fun prove_node thy xs (nx, r) =
       SOME th => resolve_tac ctxt [th] 1
     | NONE => no_tac));
 
-(*the node equation that the theory has for t, as it is stored: t views of a view with a
-  qualifier whose header gives the node of these views as a whole.  A lookup by the term alone,
-  as source_at*)
+(*the node equation that the theory has for t, as it is stored, with the constant of the view:
+  t views of a view with a qualifier whose header gives the node of these views as a whole.  A
+  lookup by the term alone, as source_at*)
 fun node_at thy t =
   let
     (*above: the constants of the views between u and t, the one applied first at the head*)
@@ -2754,7 +2761,7 @@ fun node_at thy t =
       (case (u, dest_head thy u) of
         (Const (c, _) $ s, SOME (View_Head {nodes, ...}, _, _)) =>
           (case AList.lookup (op =) nodes above of
-            SOME th => SOME th
+            SOME th => SOME (c, th)
           | NONE => below (c :: above) s)
       | (Const (c, _) $ s, SOME (Major_Head _, _, _)) => below (c :: above) s
       | _ => NONE);
@@ -2763,7 +2770,7 @@ fun node_at thy t =
 (*the node equation of t, where node_at finds one*)
 fun node_equation ctxt t =
   let val thy = Proof_Context.theory_of ctxt
-  in node_at thy t |> Option.map (instantiate_at ctxt lhs_of t o stored_in thy) end;
+  in node_at thy t |> Option.map (instantiate_at ctxt lhs_of t o stored_in thy o #2) end;
 
 (*for an instance term x declared by named clauses: concept x ==> concept s ==> x = s, s being
   the term of the first of them under the views to the type of x; or the equation without
@@ -4212,7 +4219,7 @@ fun instance_where_clauses thy name =
     val {concept = p_D, values, sources, whole, ...} = the (get_instance_entry thy name);
     val written =
       sources |> filter (fn {origin, ...} =>
-        origin = From_Clause orelse origin = From_Major_Clause);
+        (case origin of From_Clause _ => true | From_Major_Clause _ => true | _ => false));
   in
     if is_some whole then Where_Named
     else
@@ -4642,7 +4649,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       of t there as its source*)
     val recognised =
       (case others_term of
-        SOME (t, _, _) =>
+        SOME (t, pos, _) =>
           if null others_given orelse is_some major_clause orelse is_some provided then NONE
           else
             rev (chain thy p_D) |> get_first (fn p_Q as (_, Q) =>
@@ -4652,27 +4659,33 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                   map_index (fn (j, _) =>
                     compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q))
                     (flat_leaves thy p_Q)
-                  |> all_agree |> Option.map (fn ths => (views_to_node Q, t_Q, ths))))
+                  |> all_agree |> Option.map (pair (views_to_node Q, t_Q, From_Clause pos))))
       | NONE => NONE);
-    val agreed = agreed @ (case recognised of SOME (_, _, ths) => ths | NONE => []);
+    val agreed = agreed @ (case recognised of SOME (_, ths) => ths | NONE => []);
     (*the nodes with a source, by the constants of the views to the node, each with its term
       and the origin of its values: the node of the member that the
       instance continues; outside a family, the whole instance by its first named clause;
       the node of the clause chosen among those walking the major chain alone; each view
       with a qualifier that a clause gives as a whole, by the first such clause; the node
-      recognised of others = t*)
+      recognised of others = t.  A clause by the position of the last name of its path, as
+      field_of*)
     val sourced =
       (case provided of
         SOME {layer, term, ...} => [(views_to_node layer, term, From_Member)]
-      | NONE => (case named_terms of t :: _ => [([], t, From_Clause)] | [] => [])) @
+      | NONE =>
+          (case named ~~ named_terms of
+            (((_, pos), _), t) :: _ => [([], t, From_Clause pos)]
+          | [] => [])) @
       (map_index I read
-        |> map_filter (fn (i, ((_, _, Given_Node (_, _, views, {major, ...})), t)) =>
-            if not (null named) then NONE
-            else if SOME i = major_clause then SOME (views, t, From_Major_Clause)
-            else if not (List.last major) then SOME (views, t, From_Clause)
-            else NONE
+        |> map_filter (fn (i, ((path, _, Given_Node (_, _, views, {major, ...})), t)) =>
+            let val pos = #2 (List.last path) in
+              if not (null named) then NONE
+              else if SOME i = major_clause then SOME (views, t, From_Major_Clause pos)
+              else if not (List.last major) then SOME (views, t, From_Clause pos)
+              else NONE
+            end
           | _ => NONE)) @
-      (case recognised of SOME (views, t, _) => [(views, t, From_Clause)] | NONE => [])
+      the_list (Option.map #1 recognised)
       |> distinct (fn ((views, _, _), (views', _, _)) => views = views');
     (*others = t that gave a leaf of a view with a qualifier, also beside a source of the major
       chain: where no source covers the view (one whose path is not empty and leads to it, a
@@ -4682,7 +4695,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val recognised_views =
       (case others_term of
         NONE => []
-      | SOME (t, _, _) =>
+      | SOME (t, pos, _) =>
           children thy p_D |> map_filter
             (fn (_, (View_Child {views, parent, slots}, (c, C))) =>
                 let
@@ -4702,7 +4715,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                       let val K = apply_views thy [c] t_C in
                         map_index (fn (r, j) =>
                           compare_values ctxt (nth values j) (read_leaf thy parent r K)) leaves
-                        |> all_agree |> Option.map (pair (views, K, From_Clause))
+                        |> all_agree |> Option.map (pair (views, K, From_Clause pos))
                       end)
                 end
               | _ => NONE));
@@ -4743,23 +4756,29 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           kept_sources ctxt2 lhs (all_sources ~~ proved all_sources)
           |> map (fn ((leaves, (views, t)), th) =>
             let
+              (*the view c of the node equation N (c ?S) = r that made it*)
+              fun made node = Made (hd (#1 (strip_views thy2 (lhs_of (Thm.prop_of node)))));
               fun source fields : stored source_of =
                 {path = views, term = t, fields = fields, forward = NONE,
-                 origin = (case leaves of Read origin => origin | _ => Made)};
+                 origin =
+                  (case leaves of
+                    Read origin => origin
+                  | Pulled (_, _, node) => made node
+                  | Moved (_, _, node) => made node)};
               val eq = at_source_fixed ctxt2 lhs (apply_views thy2 views lhs) (source th);
             in source (if Thm.no_prems eq then store (Drule.export_without_context eq) else th) end);
         (*the instance is the term of its first named clause: the equation of that source, or,
           where the instance continues a member of its family, proved on its own*)
         val whole =
-          (case named_terms of
-            t :: _ =>
+          (case named ~~ named_terms of
+            (((_, pos), _), t) :: _ =>
               SOME
                 (case
                   find_first (fn {path, term, ...}: stored source_of =>
                     null path andalso term aconv t) sources
                  of
                   SOME {fields, ...} => fields
-                | NONE => the_single (proved [(Read From_Clause, ([], t))]))
+                | NONE => the_single (proved [(Read (From_Clause pos), ([], t))]))
           | [] => NONE);
         val instance = entry sources whole;
         (*this member provides the nodes of its major chain that nothing provides yet*)
