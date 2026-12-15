@@ -386,6 +386,13 @@ fun apply_attribute (declarations: declaration list) =
 (*the concept of a concept fact C t, and t*)
 fun dest_fact thy = Option.map (fn (C, _, t) => (C, t)) o Concept_Package.dest_fact thy;
 
+(*C for a premise C ?x: a rule with it first is a row of C; none for the base concept, which is
+  on a lookup chain once at each type layer (3.3)*)
+fun row_concept thy prem =
+  (case dest_fact thy prem of
+    SOME (C, Var _) => if C = Concept_Type.base_name thy then NONE else SOME C
+  | _ => NONE);
+
 (*the premises that are the rule's own: concept premises take no position (7.2 of the fact
   plan)*)
 fun own_prems thy th = filter_out (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of th);
@@ -2105,8 +2112,7 @@ fun own_row C rule header export sources =
       through_body = false, export = export, origin = NONE});
 
 (*The rows of facts as they are stored: each theorem with a declaration or with the mark
-  concept_export is a row of the concept of its first premise, where that is a concept fact of
-  a variable*)
+  concept_export is a row of the concept of its first premise (row_concept)*)
 fun rows_of_facts thy header (facts: Attrib.fact list) =
   facts |> maps (fn ((b, sources), args) =>
     args |> maps (fn (ths, sources') =>
@@ -2114,8 +2120,8 @@ fun rows_of_facts thy header (facts: Attrib.fact list) =
         if null marks andalso null declarations then []
         else
           ths |> map_filter (fn th =>
-            (case try (dest_fact thy o hd o Thm.prems_of) th of
-              SOME (SOME (C, Var _)) =>
+            (case try (row_concept thy o hd o Thm.prems_of) th of
+              SOME (SOME C) =>
                 SOME (own_row C th header
                   (if null marks then NONE else export_binding b th) declarations)
             | _ => NONE))
@@ -2162,13 +2168,13 @@ val _ = Theory.setup (Context.theory_map (Concept_Package.Declared.add 10 concep
 (*A rule written in a theory with its one concept premise C ?x moved to the front, and C
   (5.3, "the rules written in a theory"): what it consumes counts the moved premise as xOF
   counts a premise put in front, its other tags and its name stay.  None for a rule with no
-  concept premise or with several, or whose concept premise is on a term that is no variable*)
+  concept premise or with several, or whose concept premise gives no row (row_concept)*)
 fun concept_premise_in_front thy th =
   let val prems = Thm.prems_of th in
     (case filter (Concept_Reasoner.is_concept_premise thy o #2) (map_index I prems) of
       [(i, prem)] =>
-        (case dest_fact thy prem of
-          SOME (C, Var _) =>
+        (case row_concept thy prem of
+          SOME C =>
             let
               val n = Rule_Cases.get_consumes th;
               val moved =
@@ -2180,7 +2186,7 @@ fun concept_premise_in_front thy th =
                   |> (n > 0 andalso i >= n) ? Concept_Package.shift_consumes 1
                   |> Concept_Package.save_hint th;
             in SOME (C, moved) end
-        | _ => NONE)
+        | NONE => NONE)
     | _ => NONE)
   end;
 

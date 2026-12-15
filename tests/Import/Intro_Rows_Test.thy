@@ -371,6 +371,58 @@ ML_val \<open>
     (length (ITest.simp_rules \<^context> "pm8 (pu8 {2})") = 1);
 \<close>
 
+text \<open>a rule whose concept premise is concept M, that of the base concept, is no row (3.7):
+  the base is on the lookup chain of a view once at each type layer, so as a row it would be
+  made twice at h9.w, a view of r5 (at the view and at its m5), under one id in h9's table\<close>
+
+concept 'a m9 = "'a m5"
+concept 'a h9 = carrier :: "'a set" + w: "'a r5" where carrier = carrier
+
+ML \<open>
+fun h9_each_row_once ctxt =
+  ITest.rows ctxt "h9"
+  |> map (fn {id, ...}: Concept_Import.row => id)
+  |> not o has_duplicates (op =);
+\<close>
+
+axiomatization pq9 :: "'a m5 \<Rightarrow> bool" and pr9 :: "'a m5 \<Rightarrow> bool"
+  where m9_intro: "concept M \<Longrightarrow> pq9 M \<Longrightarrow> m9 M"
+    and pr9_concept: "concept M \<Longrightarrow> pr9 M"
+    and pq9_m5: "concept M \<Longrightarrow> m5 M \<Longrightarrow> pq9 M"
+
+declare m9_intro [concept_intro]
+
+ML_val \<open>
+  val _ = ITest.check "a concept_intro rule on concept M written in a theory is no row"
+    (null (ITest.rows \<^context> "concept"));
+  val _ = ITest.check "the table of h9 has each row once" (h9_each_row_once \<^context>);
+  val _ = ITest.check "and the intro table has it as written"
+    (ITest.provable \<^context> "concept M \<Longrightarrow> pq9 M \<Longrightarrow> m9 M");
+\<close>
+
+text \<open>nor in a block, where a fact of the theory is stored as it is\<close>
+
+declare (in h9) pr9_concept [simp]
+
+ML_val \<open>
+  val _ = ITest.check "a simp rule on concept M declared in a block is no row"
+    (null (ITest.rows \<^context> "concept"));
+  val _ = ITest.check "after it, the table of h9 has each row once" (h9_each_row_once \<^context>);
+\<close>
+
+text \<open>nor when another concept premise follows concept M: a row is filed by its first premise\<close>
+
+ML \<open>val m5_rows = length (ITest.rows \<^context> "m5")\<close>
+
+declare (in h9) pq9_m5 [simp]
+
+ML_val \<open>
+  val _ = ITest.check "a simp rule on concept M and m5 M declared in a block is no row"
+    (null (ITest.rows \<^context> "concept") andalso length (ITest.rows \<^context> "m5") = m5_rows);
+  val _ = ITest.check "after it too, the table of h9 has each row once"
+    (h9_each_row_once \<^context>);
+\<close>
+
 ML_val \<open>ITest.finish ()\<close>
 
 end
