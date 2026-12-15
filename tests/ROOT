@@ -361,6 +361,42 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Selector_Values
     Items_Moved
     Forward_Half_Items_Test
+    Late_World
+    Late_Rules_First
+    Late_Lcg_Last
+    Late_L2_Last
+    Late_L3_Last
+    Late_Orders
+    Late_Alone_First
+    Late_Alone_Last
+    Late_Delete_First
+    Late_Delete_Last
+    Late_Merge_A
+    Late_Merge_B
+    Late_Merge
+    Late_Items_First
+    Late_Items_Last
+    Late_FG_World
+    Late_FG_Alone_First
+    Late_FG_Alone_Last
+    Late_FG_Apart_First
+    Late_FG_Apart_Last
+    Late_Put_Back_Intro
+    Late_Put_Back_Extraction
+    Late_Item_Path_First
+    Late_Item_Path_Last
+    Late_Ancestor_First
+    Late_Ancestor_Last
+    Late_Base_First
+    Late_Base_Last
+    Late_Kept
+    Late_Road_A
+    Late_Road_B
+    Late_Sweep
+    Late_Merge_Skip
+    Late_Blocks
+    Late_Block_Warn
+    Late_Compare
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "
