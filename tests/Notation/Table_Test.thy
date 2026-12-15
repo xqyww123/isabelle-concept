@@ -218,8 +218,8 @@ ML \<open>
 val ctxt = \<^context>;
 val _ = check "the symbol of a view whose field the where clause gives a field"
   (reads ctxt "x \<odot> y" "plus2 x y");
-val _ = check "not the view's own field"
-  (not (reads ctxt "x \<odot> y" "nm.mul (nr.add \<S>) x y"));
+val _ = check "a structure written in the index is used as written"
+  (reads ctxt "x \<odot>\<^bsub>nr.add \<S>\<^esub> y" "nm.mul (nr.add \<S>) x y");
 val _ = check "what the where clause gives prints as the symbol"
   (Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt)
     (Syntax.read_term ctxt "plus2 (x::'a) y")) = "x \<odot> y");
@@ -236,6 +236,22 @@ val _ = check "that term prints as the symbol"
   (Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt)
     (Syntax.read_term ctxt "plus2 (x::'a) y = y")) = "x \<lhd> y");
 \<close>
+end
+
+text \<open>The entries of an instance's table are in the normal form too: a symbol for a view's field
+  in an instance context reads as what the where clause gives, and binding a symbol of the
+  concept to the term that it already means is no other term.\<close>
+
+concept_instance ix: "nat nr" where stuff = "UNIV"  plus2 = "(+)" by -
+
+context ix
+begin
+notation "nm.mul (nr.add ix)" (infixl \<open>\<oplus>\<close> 65)
+ML \<open>
+val _ = check "a symbol for a view's field in an instance context"
+  (reads \<^context> "(x::nat) \<oplus> y" "plus2 (x::nat) y");
+\<close>
+notation "nm.mul (nr.add ix)" (infixl \<open>\<odot>\<close> 70)
 end
 
 

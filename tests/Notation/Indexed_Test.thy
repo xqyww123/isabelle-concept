@@ -3,9 +3,8 @@ theory Indexed_Test
 begin
 
 text \<open>A concept template takes the key of an indexed production: the production and its
-  rules leave the grammar, and the constant is recorded with the type of its structure
-  (CONCEPT_D_INDEXED_SYNTAX_PLAN.md 3.3; notation plan 6.12 (4)).  Every failed check fails the
-  build.\<close>
+  rules leave the grammar, and the constant is recorded (CONCEPT_D_INDEXED_SYNTAX_PLAN.md 3.3;
+  notation plan 6.12 (4)).  Every failed check fails the build.\<close>
 
 ML \<open>fun check name b = if b then () else error ("Indexed_Test: failed: " ^ name);\<close>
 
@@ -29,11 +28,7 @@ setup \<open>fn thy =>
 ML \<open>
 val thy = \<^theory>;
 val reg = the (Concept_Notation.registration thy "_infix_odot");
-val _ = check "the indexed constant is recorded with the type of its structure"
-  (case #indexed reg of
-    [(c, T)] => c = \<^const_name>\<open>mmul\<close> andalso
-      (case T of Type (tc, _) => tc = \<^type_name>\<open>mstruct_ext\<close> | _ => false)
-  | _ => false);
+val _ = check "the indexed constant is recorded" (#indexed reg = [\<^const_name>\<open>mmul\<close>]);
 val _ = check "no original constant" (null (#originals reg));
 val indexed_target = Lexicon.mark_indexed (Lexicon.mark_const \<^const_name>\<open>mmul\<close>);
 val _ = check "the indexed productions are gone"
@@ -113,5 +108,63 @@ val _ = check "in a block, a written structure of the library's type"
   (Syntax.read_term ctxt "x \<odot>\<^bsub>H\<^esub> y" aconv Syntax.read_term ctxt "mmul H (x::'a) y");
 \<close>
 end
+
+text \<open>A key that a constant of its own and a displaced indexed constant both had: the default
+  structure comes before what the type has of its own.\<close>
+
+concept 'a mag2 = op2 :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + op3 :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes triv2: "True"
+
+ML \<open>
+fun template name mixfix thy =
+  let
+    val term = #term (the (find_first (fn e: Concept_Notation.own => #key e = name)
+      (Concept_Notation.own_entries thy \<^const_name>\<open>mag2\<close>)));
+  in
+    Concept_Notation.declare_notation
+      {concept = \<^const_name>\<open>mag2\<close>, name = name, term = term, mixfix = mixfix} thy
+  end;
+\<close>
+
+setup \<open>template "op2" (Infixl (Input.string "\<oplus>", 65, Position.no_range))\<close>
+
+ML \<open>
+val reg = the (Concept_Notation.registration \<^theory> "_infix_oplus");
+val _ = check "the constant of its own and the indexed one"
+  (#originals reg = [\<^const_name>\<open>pl\<close>] andalso #indexed reg = [\<^const_name>\<open>padd\<close>]);
+\<close>
+
+context ploc
+begin
+ML \<open>
+val _ = check "the default structure before the constant of its own"
+  (Syntax.read_term \<^context> "(x::'a) \<oplus> y" aconv Syntax.read_term \<^context> "padd P (x::'a) y");
+\<close>
+end
+
+ML \<open>
+val _ = check "without a default structure, the constant of its own"
+  (Syntax.read_term \<^context> "(x::'a) \<oplus> y" aconv Syntax.read_term \<^context> "pl (x::'a) y");
+\<close>
+
+text \<open>A displaced indexed abbreviation.\<close>
+
+setup \<open>template "op3" (Infixl (Input.string "\<oslash>", 70, Position.no_range))\<close>
+
+context mloc
+begin
+ML \<open>
+val ctxt = \<^context>;
+val twice_M = Syntax.read_term ctxt "mtwice M (x::'a) y";
+val _ = check "an indexed abbreviation on the default structure"
+  (Syntax.read_term ctxt "x \<oslash> y" aconv twice_M);
+val _ = check "it prints as the symbol" (print ctxt twice_M = "x \<oslash> y");
+\<close>
+end
+
+ML \<open>
+val ctxt = \<^context> |> Proof_Context.add_fixes [(\<^binding>\<open>H\<close>, SOME \<^typ>\<open>'a mstruct\<close>, NoSyn)] |> #2;
+val _ = check "an indexed abbreviation on a written structure, by type"
+  (Syntax.read_term ctxt "x \<oslash>\<^bsub>H\<^esub> y" aconv Syntax.read_term ctxt "mtwice H (x::'a) y");
+\<close>
 
 end

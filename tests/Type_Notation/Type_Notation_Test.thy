@@ -622,6 +622,30 @@ ML \<open>
     String.isSubstring "no structure here provides it" msg);
 \<close>
 
+text \<open>a value of an instance sees the structures on the parameters and in the conditions (4.6),
+  also where the declaration leaves a type open\<close>
+
+concept_instance lq: monoid
+  where carrier = "UNIV :: nat set"  mult = "\<lambda>x y. hd ([x] :: q)"  one = "0 :: nat"
+  for G :: "nat monoid" (structure)
+  by auto
+
+concept_instance lq2: monoid
+  where carrier = "UNIV :: nat set"  mult = "\<lambda>x y. hd ([x] :: q)"  one = "0 :: nat"
+  if k: "monoid K \<lbrakk>structure\<rbrakk>"
+  for K
+  by auto
+
+ML \<open>
+  val _ = \<^assert> (domain_type (Sign.the_const_type \<^theory> \<^const_name>\<open>lq2\<close>) = \<^typ>\<open>nat monoid\<close>);
+  (*a structure in a value provides nothing to a condition, also not later (R2)*)
+  val msg = run_in \<^theory>
+    ("concept_instance lq3: monoid where carrier = \"{x. monoid (H :: nat monoid) \<lbrakk>structure\<rbrakk> \<and> x = x}\" " ^
+     "mult = \"\<lambda>x y. x\" one = \"0 :: nat\" if k: \"monoid (K :: q monoid) \<lbrakk>structure\<rbrakk>\" for H K");
+  val _ = \<^assert> (String.isPrefix "Undefined type name: \"q\"" msg andalso
+    String.isSubstring "no structure here provides it" msg);
+\<close>
+
 text \<open>the marks written in a batch provide the short names of their concepts at their places
   (10.5): a type sees the marks whose scopes hold its place, also those written after it, but the
   type written on a binder not those that its run of binders limits; where reading a mark in its

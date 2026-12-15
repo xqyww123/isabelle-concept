@@ -210,12 +210,9 @@ val _ = check ("the list in pz's block: " ^ listed \<^context> false)
      "infixl \<open>\<circledcirc>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>",
      "\<open>_\<dagger>\<close> [1000] 999    'a \<Rightarrow> 'a  \<leadsto>  pz.pinv \<S>",
      "infixl \<open>\<odot>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  pa.pop \<S>"]);
-(*the exports for print_concept and the search: the list key by key; a key's annotation with an
-  index after its first delimiter, in either quotes*)
-val ctxt = \<^context>;
-val listed_keys = Concept_Notation.notations ctxt {names = false};
-val _ = check "the lines key by key"
-  (maps (Concept_Notation.key_lines ctxt) listed_keys = Concept_Notation.notation_lines ctxt {names = false});
+(*the export for print_concept and the search: a key's annotation with an index after its first
+  delimiter, in either quotes*)
+val listed_keys = Concept_Notation.notations \<^context> {names = false};
 fun annotations index quote_with =
   map (fn (key, _) => Concept_Notation.key_annotation \<^theory> key index quote_with) listed_keys;
 val _ = check ("annotations with an index: " ^ commas (annotations (SOME "\<S>") quote))

@@ -823,6 +823,9 @@ val _ = refused_with "no type written, a mark in a value, its symbol in a condit
 val _ = refused_with "no type written, a mark in a value, its symbol in the proof"
   ("concept_instance vi4: vc where " ^ marked_value ^ " vop = \"vm.vmul K\" for K " ^
    "proof - have \"a \<circledast> a = a \<circledast> a\" by (rule refl) qed");
+val _ = refused_with "a mark in a value, its symbol in the structure of a mark in a condition"
+  ("concept_instance vi8: vc where " ^ marked_value ^ " vop = \"vm.vmul K\" " ^
+   "if c: \"vm (F (a \<circledast> a)) \<lbrakk>structure\<rbrakk>\" for K F a by -");
 val _ = check "a mark in a value and its symbol in the same value"
   (complaint \<^theory>
     ("concept_instance vi5: vc where velems = \"{x. vm K \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}\" " ^
@@ -839,6 +842,37 @@ lemma "concept (vi6 K L) \<Longrightarrow> vc.velems (vi6 K L) = {x. vm L \<and>
   by simp
 lemma "concept (vi6 K L) \<Longrightarrow> vc.vop (vi6 K L) = vm.vmul K"
   by simp
+
+text \<open>The command's bracket comes before a value's own mark.\<close>
+
+concept_instance vi7: vc
+  where (structure "K" :: "_ vm")
+    velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}"  vop = "vm.vmul L"
+  for K L
+  by -
+
+lemma "concept (vi7 K L) \<Longrightarrow> vc.velems (vi7 K L) = {x. vm L \<and> vm.vmul K x x \<in> vm.vcar K}"
+  by simp
+
+section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
+
+text \<open>No candidate is preferred by its order: the mark is refused.\<close>
+
+concept 'a pt0 = pt0_c :: "'a set" + assumes pt0_triv: "True"
+
+concept_instance (in pt0) sub: pt0 where pt0_c = "H" for H :: "'a set" by -
+
+context group begin
+ML \<open>
+val _ = check "candidates of two concepts: no concept fact"
+  (case Exn.result (Syntax.read_prop \<^context>)
+      "pt0 (P::'a pt0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> sub K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True" of
+    Exn.Exn exn =>
+      Protocol_Message.clean_output (Runtime.exn_message exn) =
+        "The marked term \"sub K\" must be a concept fact"
+  | Exn.Res _ => false);
+\<close>
+end
 
 section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>
 

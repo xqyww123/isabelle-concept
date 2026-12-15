@@ -19,7 +19,7 @@ val _ = check "only the productions of the other key stay"
      [Concept_Notation.Delimiter "(\<boxplus>", Concept_Notation.Delimiter ")"]]));
 val _ = check "the shared rules stay" (length (Syntax.parse_rules (Sign.syntax_of thy) target) = 2);
 val reg = the (Concept_Notation.registration thy "_infix_oplus");
-val _ = check "recorded under the template's key" (map #1 (#indexed reg) = [\<^const_name>\<open>nmul\<close>]);
+val _ = check "recorded under the template's key" (#indexed reg = [\<^const_name>\<open>nmul\<close>]);
 val lib = the (find_first (fn t => Context.theory_long_name t = "Concept_Notation_Test.Indexed_Two_Lib") (Theory.ancestors_of thy));
 val text = Concept_Notation.indexed_warning_text thy [(#key (#template reg), reg)] (productions_of lib);
 val _ = check ("D16's variant names only the displaced notation: " ^ the_default "(none)" text)

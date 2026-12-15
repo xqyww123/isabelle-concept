@@ -14,7 +14,7 @@ fun keys_of thy c = map Concept_Notation.key_of_xprod (productions_of thy c);
 fun rules_of thy c = Syntax.parse_rules (Sign.syntax_of thy) (indexed_target c);
 fun infix_key d = [Concept_Notation.Term_Slot, Concept_Notation.Delimiter d, Concept_Notation.Term_Slot];
 fun section_key d = [Concept_Notation.Delimiter ("(" ^ d), Concept_Notation.Delimiter ")"];
-fun recorded thy name = map #1 (#indexed (the (Concept_Notation.registration thy name)));
+fun recorded thy name = #indexed (the (Concept_Notation.registration thy name));
 fun template_priorities thy name =
   let val {priorities, priority, ...} = #template (the (Concept_Notation.registration thy name))
   in (priorities, priority) end;

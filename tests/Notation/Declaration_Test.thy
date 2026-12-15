@@ -183,6 +183,24 @@ val _ = check "the suggested structure reads"
   (can (Syntax.read_term with_G) "dle\<^bsub>dv\<^bsub>G\<^esub>\<^esub> x");
 \<close>
 
+text \<open>The same for a component that the concept of the structure gets along its major chain.\<close>
+
+concept 'a dog3 = "'a dog" + dl3 :: 'a + assumes dog3_triv: "True"
+
+ML \<open>
+val ([_], with_G3) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a dog3\<close>, NoSyn)] \<^context>;
+val m12 =
+  (case Exn.result (fn () => Syntax.read_term with_G3 "dle\<^bsub>G\<^esub> x") () of
+    Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn))
+  | Exn.Res _ => NONE);
+val _ = check ("a name of an inherited component: " ^ the_default "(none)" m12)
+  (m12 = SOME (cat_lines
+    ["The name \"dle\<^bsub>G\<^esub>\" cannot be resolved: no concept with the type \"'a dog3\" of \"G\" provides \"dle\"",
+     "\"dle\" is a name of the component \"dv\" of \"G\"; please write the structure: \"dle\<^bsub>dv\<^bsub>G\<^esub>\<^esub>\""]));
+val _ = check "the suggested structure reads for the inherited component"
+  (can (Syntax.read_term with_G3) "dle\<^bsub>dv\<^bsub>G\<^esub>\<^esub> x");
+\<close>
+
 text \<open>Two concepts on one type whose type arguments have different names (6.16 invariant 2: the
   two entries compared as functions of their structures).\<close>
 

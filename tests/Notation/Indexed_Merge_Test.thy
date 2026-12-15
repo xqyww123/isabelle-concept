@@ -16,7 +16,7 @@ val _ = check "the indexed productions are gone"
     (Sign.syntax_of thy))));
 val _ = check "its rules are gone" (null (Syntax.parse_rules (Sign.syntax_of thy) indexed_target));
 val _ = check "the indexed constant is recorded"
-  (map #1 (#indexed (the (Concept_Notation.registration thy "_infix_odot"))) = [\<^const_name>\<open>mmul\<close>]);
+  (#indexed (the (Concept_Notation.registration thy "_infix_odot")) = [\<^const_name>\<open>mmul\<close>]);
 \<close>
 
 context cmag
