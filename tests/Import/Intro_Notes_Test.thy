@@ -1,7 +1,7 @@
-(*test of the concept_intro rules written in a theory, which are rows by the hook of the theory
+(*test of the concept_intro rules written in a theory, which are notes by the hook of the theory
   target (3.7 of CONCEPT_DESIGN_E_IMPORT.md, concept E).  At a global instance the import makes
   no copy of them: the completion of the intro table gives what a copy would (4.3)*)
-theory Intro_Rows_Test
+theory Intro_Notes_Test
   imports Concept.Concept
 begin
 
@@ -9,7 +9,7 @@ ML \<open>
 structure ITest =
 struct
 
-val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "intro_rows_test.out");
+val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "intro_notes_test.out");
 val lines = Unsynchronized.ref ([]: string list);
 val failures = Unsynchronized.ref ([]: string list);
 
@@ -27,11 +27,11 @@ fun shown ctxt th =
     (singleton (Proof_Context.standard_term_uncheck ctxt) (Thm.prop_of th))
   |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 
-fun rows ctxt concept =
+fun notes ctxt concept =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val rs = Concept_Import.rows_of thy (Sign.intern_const thy concept);
-    val _ = out ("  rows of " ^ concept ^ ": " ^ string_of_int (length rs));
+    val rs = Concept_Import.notes_of thy (Sign.intern_const thy concept);
+    val _ = out ("  notes of " ^ concept ^ ": " ^ string_of_int (length rs));
     val _ =
       rs |> List.app (fn {rule, sources, ...} =>
         out ("    " ^ shown ctxt rule ^ "   [" ^
@@ -80,7 +80,7 @@ fun all_marked ctxt text safety =
 
 fun finish () =
   (out ("failures: " ^ string_of_int (length (! failures)));
-   if null (! failures) then () else error ("intro_rows_test: " ^ commas (rev (! failures))));
+   if null (! failures) then () else error ("intro_notes_test: " ^ commas (rev (! failures))));
 
 end
 \<close>
@@ -97,7 +97,7 @@ concept_instance zr5: r5 where m5 = zm5  zero = "0" by -
 ML_val \<open>
   val _ = ITest.check "before the rule: concept_fact does not prove the goal on the source"
     (not (ITest.provable \<^context> "m5 (units5 zm5)"));
-  val _ = ITest.rows \<^context> "r5";
+  val _ = ITest.notes \<^context> "r5";
 \<close>
 
 text \<open>a rule whose concept premise has its variable in the conclusion\<close>
@@ -106,8 +106,8 @@ lemma units_r5 [concept_intro]: "r5 R \<Longrightarrow> m5 (units5 (r5.m5 R))"
   sorry
 
 ML_val \<open>
-  val rs = ITest.rows \<^context> "r5";
-  val _ = ITest.check "a rule of the shape in the theory is a row of r5" (length rs = 1);
+  val rs = ITest.notes \<^context> "r5";
+  val _ = ITest.check "a rule of the shape in the theory is a note of r5" (length rs = 1);
   val _ = ITest.check "zr5: no copy; concept_fact proves the goal by the completion"
     (not (ITest.has_copy \<^context> "m5 (units5 zm5)") andalso
       ITest.provable \<^context> "m5 (units5 zm5)");
@@ -121,18 +121,18 @@ lemma units_r5' [concept_intro!]: "r5 R \<Longrightarrow> m5 (units5' (r5.m5 R))
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "with !: a row, and the entries of the goal are Safe_By_User, as the rule is"
-    (length (ITest.rows \<^context> "r5") = 2 andalso
+  val _ = ITest.check "with !: a note, and the entries of the goal are Safe_By_User, as the rule is"
+    (length (ITest.notes \<^context> "r5") = 2 andalso
       ITest.all_marked \<^context> "m5 (units5' zm5)" Concept_Reasoner.Safe_By_User);
-  val _ = ITest.check "with !: the row of the rule has the source concept_intro !"
+  val _ = ITest.check "with !: the note of the rule has the source concept_intro !"
     (exists (fn {rule, sources, ...} =>
         String.isSubstring "units5'" (ITest.shown \<^context> rule) andalso
           exists (exists (fn tok => Token.content_of tok = "!") o Token.args_of_src) sources)
-      (ITest.rows \<^context> "r5"));
+      (ITest.notes \<^context> "r5"));
 \<close>
 
 text \<open>the variable as the whole structure term, or under a constant that is not a field or a
-  view: rows too (3.7 asks only that the conclusion has the variable)\<close>
+  view: notes too (3.7 asks only that the conclusion has the variable)\<close>
 
 consts mk5 :: "'a r5 \<Rightarrow> 'a m5"
 
@@ -142,8 +142,8 @@ lemma made_r5 [concept_intro]: "r5 R \<Longrightarrow> m5 (units5 (mk5 R))"
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "the part as the whole term, the variable under another constant: rows"
-    (length (ITest.rows \<^context> "r5") = 4);
+  val _ = ITest.check "the part as the whole term, the variable under another constant: notes"
+    (length (ITest.notes \<^context> "r5") = 4);
 \<close>
 
 text \<open>an instance declared after the rule: no copy, the completion\<close>
@@ -157,24 +157,24 @@ ML_val \<open>
       ITest.provable \<^context> "m5 (units5 zm6)");
 \<close>
 
-text \<open>a rule of the block is a row by the note alone, not again by the hook of the theory
+text \<open>a rule of the block is a note by the note alone, not again by the hook of the theory
   target\<close>
 
 lemma (in r5) units_in [concept_intro]: "m5 (units5' (units5 (r5.m5 \<S>)))"
   sorry
 
 ML_val \<open>
-  val _ = ITest.check "a rule of the block: one row, not two"
-    (length (ITest.rows \<^context> "r5") = 5);
+  val _ = ITest.check "a rule of the block: one note, not two"
+    (length (ITest.notes \<^context> "r5") = 5);
 \<close>
 
-text \<open>a deletion in the theory is a row, and takes back the completions\<close>
+text \<open>a deletion in the theory is a note, and takes back the completions\<close>
 
 declare units_r5 [concept_intro del]
 
 ML_val \<open>
-  val rs = ITest.rows \<^context> "r5";
-  val _ = ITest.check "the deletion is a row" (length rs = 6);
+  val rs = ITest.notes \<^context> "r5";
+  val _ = ITest.check "the deletion is a note" (length rs = 6);
   val _ = ITest.check "the completions are taken back"
     (not (ITest.provable \<^context> "m5 (units5 zm5)") andalso
       not (ITest.provable \<^context> "m5 (units5 zm6)"));
@@ -217,7 +217,7 @@ ML_val \<open>
 \<close>
 
 text \<open>the same deletion written in the block: a restatement with other names of variables takes
-  back the row of the theory's rule, which the intro table knows as the same rule\<close>
+  back the note of the theory's rule, which the intro table knows as the same rule\<close>
 
 consts unitsb :: "'a m5 \<Rightarrow> 'a m5"
 
@@ -230,7 +230,7 @@ lemma (in r5) units_rb_again: "m5 (unitsb (r5.m5 \<S>))"
 ML \<open>
   val _ = ITest.check "units_rb: concept_fact proves its goal at zr5"
     (ITest.provable \<^context> "m5 (unitsb zm5)");
-  val r5_rows = length (ITest.rows \<^context> "r5");
+  val r5_notes = length (ITest.notes \<^context> "r5");
 \<close>
 
 declare (in r5) units_rb_again [concept_intro del]
@@ -238,8 +238,8 @@ declare (in r5) units_rb_again [concept_intro del]
 ML_val \<open>
   val _ = ITest.check "units_rb_again [concept_intro del] in the block: its goal at zr5 is gone"
     (not (ITest.provable \<^context> "m5 (unitsb zm5)"));
-  val _ = ITest.check "units_rb_again [concept_intro del] in the block: a row of units_rb with the deletion, then its own"
-    (case drop r5_rows (ITest.rows \<^context> "r5") of
+  val _ = ITest.check "units_rb_again [concept_intro del] in the block: a note of units_rb with the deletion, then its own"
+    (case drop r5_notes (ITest.notes \<^context> "r5") of
       [{rule, sources = [src], ...}, {rule = rule', sources = [_], ...}] =>
         String.isSubstring "unitsb (r5.m5 ?R)" (ITest.shown \<^context> rule) andalso
           Concept_Import.is_deletion src andalso
@@ -247,8 +247,8 @@ ML_val \<open>
     | _ => false);
 \<close>
 
-text \<open>a user's rule has the proposition of a row that a view makes for its host.  The deletion
-  of the rule upstream, inside a block, takes back the row of the view and its simp copy at the
+text \<open>a user's rule has the proposition of a note that a view makes for its host.  The deletion
+  of the rule upstream, inside a block, takes back the note of the view and its simp copy at the
   instance zh6 of the host, at the level too, and leaves the user's rule\<close>
 
 consts u6 :: "'a set \<Rightarrow> 'a m5"
@@ -262,7 +262,7 @@ lemma user6 [concept_intro]: "h6 S \<Longrightarrow> m5 (u6 (h6.carrier S))"
 lemma (in m5) up6 [concept_intro, simp]: "m5 (u6 (m5.carrier \<S>))"
   sorry
 
-ML \<open>val h6_rows = length (ITest.rows \<^context> "h6")\<close>
+ML \<open>val h6_notes = length (ITest.notes \<^context> "h6")\<close>
 
 ML_val \<open>
   val _ = ITest.check "before: zh6 has the simp copy of up6 that comes through the view"
@@ -282,23 +282,23 @@ ML_val \<open>
 end
 
 ML_val \<open>
-  val rs = ITest.rows \<^context> "h6";
+  val rs = ITest.notes \<^context> "h6";
   val user6 = Thm.prop_of @{thm user6};
-  val _ = ITest.check "the user's rule stays: its row has no deletion"
+  val _ = ITest.check "the user's rule stays: its note has no deletion"
     (not (exists (fn {id = Concept_Import.Own _, rule, sources, ...} =>
         Thm.prop_of rule aconv user6 andalso exists Concept_Import.is_deletion sources
       | _ => false) rs));
-  val _ = ITest.check "the table of h6: one row more, the deletion of the view, each once"
-    (length rs = h6_rows + 1 andalso
-      not (has_duplicates (op =) (map (fn {id, ...}: Concept_Import.row => id) rs)));
+  val _ = ITest.check "the table of h6: one note more, the deletion of the view, each once"
+    (length rs = h6_notes + 1 andalso
+      not (has_duplicates (op =) (map (fn {id, ...}: Concept_Import.note => id) rs)));
   val _ = ITest.check "after the block: zh6 has no simp copy of up6"
     (null (ITest.simp_rules \<^context> "m5 (u6 {1})"));
   val _ = ITest.check "after the block: concept_fact proves the goal of user6 at zh6"
     (ITest.provable \<^context> "m5 (u6 {1::nat})");
 \<close>
 
-text \<open>the deletion of a user's rule is a row of that rule, not of a row that a view has made of
-  the same proposition: here that row is the later one in the table of h6\<close>
+text \<open>the deletion of a user's rule is a note of that rule, not of a note that a view has made of
+  the same proposition: here that note is the later one in the table of h6\<close>
 
 consts u7 :: "'a set \<Rightarrow> 'a m5"
 
@@ -317,13 +317,13 @@ ML_val \<open>
 declare user7 [concept_intro del]
 
 ML_val \<open>
-  val rs = ITest.rows \<^context> "h6";
-  val _ = ITest.check "the deletion of user7 is a row of the user's rule"
+  val rs = ITest.notes \<^context> "h6";
+  val _ = ITest.check "the deletion of user7 is a note of the user's rule"
     (case List.last rs of
       {id = Concept_Import.Own _, rule, sources = [src], ...} =>
         Thm.prop_of rule aconv Thm.prop_of @{thm user7} andalso Concept_Import.is_deletion src
     | _ => false);
-  val _ = ITest.check "and not of the row that the view has made of up7"
+  val _ = ITest.check "and not of the note that the view has made of up7"
     (not (exists (fn {id = Concept_Import.Made _, rule, sources, ...} =>
         String.isSubstring "u7" (ITest.shown \<^context> rule) andalso
           exists Concept_Import.is_deletion sources
@@ -371,17 +371,17 @@ ML_val \<open>
     (length (ITest.simp_rules \<^context> "pm8 (pu8 {2})") = 1);
 \<close>
 
-text \<open>a rule whose concept premise is concept M, that of the base concept, is no row (3.7):
-  the base is on the lookup chain of a view once at each type layer, so as a row it would be
+text \<open>a rule whose concept premise is concept M, that of the base concept, is no note (3.7):
+  the base is on the lookup chain of a view once at each type layer, so as a note it would be
   made twice at h9.w, a view of r5 (at the view and at its m5), under one id in h9's table\<close>
 
 concept 'a m9 = "'a m5"
 concept 'a h9 = carrier :: "'a set" + w: "'a r5" where carrier = carrier
 
 ML \<open>
-fun h9_each_row_once ctxt =
-  ITest.rows ctxt "h9"
-  |> map (fn {id, ...}: Concept_Import.row => id)
+fun h9_each_note_once ctxt =
+  ITest.notes ctxt "h9"
+  |> map (fn {id, ...}: Concept_Import.note => id)
   |> not o has_duplicates (op =);
 \<close>
 
@@ -393,9 +393,9 @@ axiomatization pq9 :: "'a m5 \<Rightarrow> bool" and pr9 :: "'a m5 \<Rightarrow>
 declare m9_intro [concept_intro]
 
 ML_val \<open>
-  val _ = ITest.check "a concept_intro rule on concept M written in a theory is no row"
-    (null (ITest.rows \<^context> "concept"));
-  val _ = ITest.check "the table of h9 has each row once" (h9_each_row_once \<^context>);
+  val _ = ITest.check "a concept_intro rule on concept M written in a theory is no note"
+    (null (ITest.notes \<^context> "concept"));
+  val _ = ITest.check "the table of h9 has each note once" (h9_each_note_once \<^context>);
   val _ = ITest.check "and the intro table has it as written"
     (ITest.provable \<^context> "concept M \<Longrightarrow> pq9 M \<Longrightarrow> m9 M");
 \<close>
@@ -405,23 +405,23 @@ text \<open>nor in a block, where a fact of the theory is stored as it is\<close
 declare (in h9) pr9_concept [simp]
 
 ML_val \<open>
-  val _ = ITest.check "a simp rule on concept M declared in a block is no row"
-    (null (ITest.rows \<^context> "concept"));
-  val _ = ITest.check "after it, the table of h9 has each row once" (h9_each_row_once \<^context>);
+  val _ = ITest.check "a simp rule on concept M declared in a block is no note"
+    (null (ITest.notes \<^context> "concept"));
+  val _ = ITest.check "after it, the table of h9 has each note once" (h9_each_note_once \<^context>);
 \<close>
 
-text \<open>nor when another concept premise follows concept M: with two concept premises, it is no row
+text \<open>nor when another concept premise follows concept M: with two concept premises, it is no note
   of the theory either (3.3)\<close>
 
-ML \<open>val m5_rows = length (ITest.rows \<^context> "m5")\<close>
+ML \<open>val m5_notes = length (ITest.notes \<^context> "m5")\<close>
 
 declare (in h9) pq9_m5 [simp]
 
 ML_val \<open>
-  val _ = ITest.check "a simp rule on concept M and m5 M declared in a block is no row"
-    (null (ITest.rows \<^context> "concept") andalso length (ITest.rows \<^context> "m5") = m5_rows);
-  val _ = ITest.check "after it too, the table of h9 has each row once"
-    (h9_each_row_once \<^context>);
+  val _ = ITest.check "a simp rule on concept M and m5 M declared in a block is no note"
+    (null (ITest.notes \<^context> "concept") andalso length (ITest.notes \<^context> "m5") = m5_notes);
+  val _ = ITest.check "after it too, the table of h9 has each note once"
+    (h9_each_note_once \<^context>);
 \<close>
 
 ML_val \<open>ITest.finish ()\<close>

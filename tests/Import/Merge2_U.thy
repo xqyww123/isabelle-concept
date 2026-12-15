@@ -1,4 +1,4 @@
-(*merged after a theory whose way is the other one: the way of the first stays, and the row
+(*merged after a theory whose way is the other one: the way of the first stays, and the note
   that the view has passed under the record of its own theory is judged again, so the rule
   comes by the way that stays*)
 theory Merge2_U
@@ -27,11 +27,11 @@ fun shown th =
   |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
   if ok then () else Unsynchronized.change failures (cons label));
-val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w");
+val notes = Concept_Import.notes_of thy (Sign.intern_const thy "w");
 fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
-      String.isSubstring text (shown rule)) rows;
+      String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) name;
 fun has name parts =
   Concept_Import.copies_at thy name
@@ -39,7 +39,7 @@ fun has name parts =
 
 in
 
-val _ = List.app (fn {rule, ...} => out ("  row of w: " ^ shown rule)) rows;
+val _ = List.app (fn {rule, ...} => out ("  note of w: " ^ shown rule)) notes;
 val _ = check "the rule that the view passed in its theory comes by the way that stays"
   (at_part "\<or> ?x = id ?x" |> exists (fn {id, ...} =>
     (case id of

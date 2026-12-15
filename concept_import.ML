@@ -2,8 +2,8 @@
 
 The import of the rules of a concept (5.3 of the import plan): a rule of a concept, stated on a
 variable structure, is copied to a site, an instance, and rewritten to what is written there,
-so that its declarations take effect on that writing.  Here: the rows of the concepts, the
-handlers by which the declarations of a row are judged and declared at a site, the simpset of
+so that its declarations take effect on that writing.  Here: the notes of the concepts, the
+handlers by which the declarations of a note are judged and declared at a site, the simpset of
 concept_import_simp, the copy of a rule, the sites with what they hold, and the calls that keep
 every open site complete.
 
@@ -29,10 +29,10 @@ sig
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
   val add_handler: xstring -> handler -> Context.generic -> Context.generic
   datatype id = Own of serial | Made of string * id
-  type row =
+  type note =
    {id: id, rule: thm, sources: Token.src list, header: bool, through_body: bool,
     export: binding option, origin: (thm * term) option}
-  val rows_of: theory -> string -> row list  (*for tests*)
+  val notes_of: theory -> string -> note list  (*for tests*)
   type copy = {copy: thm, forms: thm list, sources: Token.src list}
   val site_names: theory -> string list  (*for tests*)
   val is_open: theory -> string -> bool  (*for tests*)
@@ -48,12 +48,12 @@ end;
 structure Concept_Import: CONCEPT_IMPORT =
 struct
 
-(** rows, handlers, sites **)
+(** notes, handlers, sites **)
 
-(* rows *)
+(* notes *)
 
-(*the identity of a row: a rule of the concept gets a serial where it is recorded; a row made
-  at a site has the site and the identity of the row it is made from*)
+(*the identity of a note: a rule of the concept gets a serial where it is recorded; a note made
+  at a site has the site and the identity of the note it is made from*)
 datatype id = Own of serial | Made of string * id;
 
 fun id_ord (Own i, Own j) = int_ord (i, j)
@@ -63,15 +63,15 @@ fun id_ord (Own i, Own j) = int_ord (i, j)
 
 structure Idtab = Table(type key = id val ord = id_ord);
 
-(*a row of the table of a concept C.  rule: its first premise is C ?S; sources: its
+(*a note of the table of a concept C.  rule: its first premise is C ?S; sources: its
   declarations as they are written, a deletion among them is one whose first argument is del;
-  header: the rule that the package adds for an assumption of the header, or a row made of
-  one; through_body: a row made at an instance in a concept, or made of such a row: no
+  header: the rule that the package adds for an assumption of the header, or a note made of
+  one; through_body: a note made at an instance in a concept, or made of such a note: no
   instance in a concept takes it; export: of a rule marked by concept_export, the name of its
-  fact below the concept: every site binds its copy by it; origin: of a row made at a site,
+  fact below the concept: every site binds its copy by it; origin: of a note made at a site,
   the rule of the concept that it comes from and the term on which that rule stands in it,
-  in the variables of the row*)
-type row =
+  in the variables of the note*)
+type note =
  {id: id, rule: thm, sources: Token.src list, header: bool, through_body: bool,
   export: binding option, origin: (thm * term) option};
 
@@ -79,11 +79,11 @@ type row =
 (* handlers *)
 
 (*a declaration of a copy.  plain: the copy as the selector Simpset alone rewrites it;
-  through_body: the copy is made at an instance in a concept, or of a row made at one*)
+  through_body: the copy is made at an instance in a concept, or of a note made at one*)
 type declaration = {copy: thm, plain: thm lazy, source: Token.src, through_body: bool};
 
-(*What a handler judges at a place: a declaration source of the row general on its copy;
-  header: the row is a header row.  fixed: the copy with the variables of the place fixed,
+(*What a handler judges at a place: a declaration source of the note general on its copy;
+  header: the note is a header note.  fixed: the copy with the variables of the place fixed,
   which no function renames; holds: whether a concept fact in those variables holds there
   without a condition*)
 type judged =
@@ -94,14 +94,14 @@ type judged =
   declaration on the copy; it runs in the context of the theory.  declare: on a theory, on a
   level of an open block, on the context of a proof.  gathered: the additions are handed over
   together, before the next deletion and at the end of a call; else one by one, in the order
-  of the rows.  plain: it declares the plain form of a copy as well, which the site then holds
+  of the notes.  plain: it declares the plain form of a copy as well, which the site then holds
   beside the copy.  part: the part of a rule that the tool matches.  known_by: the
   propositions by which the tool knows a rule, so that a deletion finds it.  at_own: what it
   does at the concept's own structure variable (5.3, "the block imports into its own structure
   variable"): nothing; Itself, as at a site, the value for a handler of another tool; what
   another handler does, of which only needed, declare, gathered, plain and deletion_where_added
   are read.  at_view_or_global_instance: it declares its additions at a view and at a global
-  instance; else there only a row marked concept_export gets them, and a global instance makes
+  instance; else there only a note marked concept_export gets them, and a global instance makes
   no copy for them (4.1, 4.3 of CONCEPT_DESIGN_E_IMPORT.md).
   deletion_where_added: a site hands a deletion the forms of a key only where it has declared an
   addition of the same attribute under the key, not those held for other declarations (4.6 of
@@ -121,15 +121,15 @@ withtype handler =
 (*What a site holds of a rule on a structure term.  copy: the copy made last, which is what
   of_concept gives; forms: every theorem that the site has declared or bound for it, the copy
   among them, and where a handler has taken it the form that the selector Simpset alone
-  gives: a deletion reaches them all; declarations: what they got, by the row that gave it*)
+  gives: a deletion reaches them all; declarations: what they got, by the note that gave it*)
 type site_copy = {copy: thm, forms: thm list, declarations: (id * Token.src list) list};
 
 (*what a site holds, as it is shown*)
 type copy = {copy: thm, forms: thm list, sources: Token.src list};
 
-(*Where the copies of a site go as rows.  Global_Instance: nowhere.  View: a view of the
-  concept; every copy is a row of the concept.  Body: an instance in the concept, opened in
-  its block; what it declares is a row of the concept, under the premise of the concept,
+(*Where the copies of a site go as notes.  Global_Instance: nowhere.  View: a view of the
+  concept; every copy is a note of the concept.  Body: an instance in the concept, opened in
+  its block; what it declares is a note of the concept, under the premise of the concept,
   which is the term, in the variables of the theorem of the site.  In_Context: an
   instance in a concept on the term of the instance x, opened in the context of x; nowhere, as
   x itself where x is global, and it shares the record of the groups taken of x (5.3, "kept
@@ -144,7 +144,7 @@ fun host_of (View C) = SOME C
   | host_of (In_Context _) = NONE
   | host_of No_Site = NONE;
 
-(*a site at an instance in a concept, which takes no row that has been through such an instance*)
+(*a site at an instance in a concept, which takes no note that has been through such an instance*)
 fun at_body_instance (Body _) = true
   | at_body_instance (In_Context _) = true
   | at_body_instance _ = false;
@@ -152,10 +152,10 @@ fun at_body_instance (Body _) = true
 (*a site.  theorem: [q ==>] D t, what gives its concept fact, its parameters schematic;
   prefix: the name of the site by its segments, under which its named copies are bound, each
   with whether it must be written; opened: the rules of its concept are imported there and
-  kept complete; processed: the rows of its groups that it has been through and not passed,
-  taken or left out by a fixed judgement; passed: the rows that it has not taken because of
+  kept complete; processed: the notes of its groups that it has been through and not passed,
+  taken or left out by a fixed judgement; passed: the notes that it has not taken because of
   what is recorded of their groups, see by_one_way; copies: what it has declared or bound, by
-  the structure term and the proposition of the rule of the concept; made: the rows made there
+  the structure term and the proposition of the rule of the concept; made: the notes made there
   for the host, by the same key, each as its rule and the term of its origin; named: the named
   copies that it has bound, each with the concept of the table of its rule*)
 type site =
@@ -172,7 +172,7 @@ fun dest_key key = apfst Logic.dest_term (Logic.dest_implies key);
 
 (* data *)
 
-fun trim_row ({id, rule, sources, header, through_body, export, origin}: row) : row =
+fun trim_note ({id, rule, sources, header, through_body, export, origin}: note) : note =
   {id = id, rule = Thm.trim_context rule, sources = (map o map) Token.trim_context sources,
    header = header, through_body = through_body, export = export,
    origin = Option.map (apfst Thm.trim_context) origin};
@@ -181,7 +181,7 @@ fun trim_copy ({copy, forms, declarations}: site_copy) : site_copy =
   {copy = Thm.trim_context copy, forms = map Thm.trim_context forms,
    declarations = (map o apsnd o map o map) Token.trim_context declarations};
 
-(*what two theories hold under one key: every form of both, the declarations of every row of
+(*what two theories hold under one key: every form of both, the declarations of every note of
   both, the copy of the first*)
 fun merge_copies
     ({copy, forms, declarations}: site_copy,
@@ -189,14 +189,14 @@ fun merge_copies
   {copy = copy, forms = Library.merge Thm.eq_thm_prop (forms, forms'),
    declarations = AList.merge (op =) (K true) (declarations, declarations')};
 
-(*the rows of the second that the first has not, after those of the first: an addition stays
+(*the notes of the second that the first has not, after those of the first: an addition stays
   in front of the deletion that follows it*)
-fun merge_rows (rows1: row list, rows2: row list) =
-  let val known = Idtab.make_set (map #id rows1)
-  in rows1 @ filter_out (Idtab.defined known o #id) rows2 end;
+fun merge_notes (notes1: note list, notes2: note list) =
+  let val known = Idtab.make_set (map #id notes1)
+  in notes1 @ filter_out (Idtab.defined known o #id) notes2 end;
 
 (*The theorem, kind and prefix of a site are those of a theory that has it opened; what either
-  theory has taken, declared, made or named stays.  A row that only one theory has passed is
+  theory has taken, declared, made or named stays.  A note that only one theory has passed is
   judged again, by what the merged theory has recorded: a theory that has the site closed, or
   has it not, see merge_site_tables, has passed nothing*)
 fun merge_sites (s1: site, s2: site) : site =
@@ -233,7 +233,7 @@ structure Data = Theory_Data
   type T =
    {handlers: handler Symtab.table,  (*by the name of the attribute*)
     simpset: simpset,  (*concept_import_simp*)
-    tables: row list Symtab.table,  (*by the concept, in the order of recording*)
+    tables: note list Symtab.table,  (*by the concept, in the order of recording*)
     sites: site Symtab.table,
     order: string list};  (*the sites, the latest first*)
   val empty =
@@ -244,7 +244,7 @@ structure Data = Theory_Data
        {handlers = handlers2, simpset = ss2, tables = tables2, sites = sites2, order = order2}) =
     {handlers = Symtab.merge (K true) (handlers1, handlers2),
      simpset = Simplifier.merge_ss (ss1, ss2),
-     tables = Symtab.join (K merge_rows) (tables1, tables2),
+     tables = Symtab.join (K merge_notes) (tables1, tables2),
      sites = merge_site_tables (sites1, sites2),
      order = Library.merge (op =) (order1, order2)};
 );
@@ -263,18 +263,18 @@ val import_simpset = #simpset o Data.get;
 
 (*A way by which the rules of a group reach a destination: the site that reads them, "" for a
   call in a proof, and the concept of the table that it reads them from.  It names no site that
-  has made a row, so that it holds whichever way the rows of that table come by*)
+  has made a note, so that it holds whichever way the notes of that table come by*)
 type way = string * string;
 
 (*The groups that a destination has taken, each with its way (5.3, "kept complete", what is
   recorded): a group is the concept of the rules and the term on which they stand.  The
-  destination is the concept to which the rows of a site go, shared by its views and the
+  destination is the concept to which the notes of a site go, shared by its views and the
   instances in it, or a global instance by itself.  A group is recorded when it first comes;
   every open site records its groups when it opens, also while there is no rule yet; later
   rules of the group come by the way recorded.  Where theories are merged the way of the first
-  stays.  A row that a site has made into the table of a concept is valid where every step of
+  stays.  A note that a site has made into the table of a concept is valid where every step of
   its identity is the way recorded for its group at the concept of the table of that step, see
-  valid_rows; every site reads only valid rows*)
+  valid_notes; every site reads only valid notes*)
 structure Groups = Theory_Data
 (
   type T = (string * term * way) list Symtab.table;
@@ -315,17 +315,17 @@ structure Index = Theory_Data
   val merge = Termtab.merge_list (fn ((a, t), (b, u)) => a = b andalso t aconv u);
 );
 
-fun rows_of thy C : row list =
+fun notes_of thy C : note list =
   these (Symtab.lookup (#tables (Data.get thy)) C)
   |> map (fn {id, rule, sources, header, through_body, export, origin} =>
       {id = id, rule = Thm.transfer thy rule, sources = sources, header = header,
        through_body = through_body, export = export,
        origin = Option.map (apfst (Thm.transfer thy)) origin});
 
-fun add_rows rows =
+fun add_notes notes =
   map_data (fn (handlers, simpset, tables, sites, order) =>
     (handlers, simpset,
-      fold (fn (C, row) => Symtab.map_default (C, []) (fn rows => rows @ [row])) rows tables,
+      fold (fn (C, note) => Symtab.map_default (C, []) (fn notes => notes @ [note])) notes tables,
       sites, order));
 
 fun get_site thy = Symtab.lookup (#sites (Data.get thy));
@@ -386,17 +386,17 @@ fun apply_attribute (declarations: declaration list) =
 (*the concept of a concept fact C t, and t*)
 fun dest_fact thy = Option.map (fn (C, _, t) => (C, t)) o Concept_Package.dest_fact thy;
 
-(*C for a premise C ?x: a rule with it first is a row of C; none for the base concept, which is
+(*C for a premise C ?x: a rule with it first is a note of C; none for the base concept, which is
   on a lookup chain once at each type layer (3.3)*)
-fun row_concept thy prem =
+fun note_concept thy prem =
   (case dest_fact thy prem of
     SOME (C, Var _) => if C = Concept_Type.base_name thy then NONE else SOME C
   | _ => NONE);
 
-(*row_concept of the first premise*)
-fun first_row_concept thy th =
+(*note_concept of the first premise*)
+fun first_note_concept thy th =
   (case Thm.prems_of th of
-    prem :: _ => row_concept thy prem
+    prem :: _ => note_concept thy prem
   | [] => NONE);
 
 (*the premises that are the rule's own: concept premises take no position (7.2 of the fact
@@ -449,7 +449,7 @@ fun is_trivial th =
 
 val structure_marker = Name.internal "concept_structure";
 
-(*The parts of the general form of a row, as part gives them, with the structure term ?S of
+(*The parts of the general form of a note, as part gives them, with the structure term ?S of
   its first premise C ?S as the variable named structure_marker, which the part function has
   not renamed; and C*)
 fun marked_parts part ctxt general =
@@ -620,7 +620,7 @@ val cong_handler : handler =
 
 (*the rules of an import go into the theory by the one writing of the reasoner, at the
   position of the command, in both forms; in a proof the attribute puts them.  At a view and at
-  a global instance it declares additions only for a row marked concept_export: the completion
+  a global instance it declares additions only for a note marked concept_export: the completion
   of the intro table gives what a copy there would (4.3 of CONCEPT_DESIGN_E_IMPORT.md).  At the
   concept's own structure variable none: there the intro table puts the entries in form*)
 val concept_intro_handler : handler =
@@ -908,29 +908,29 @@ fun settled {all} eqs th =
   first form that is still a cong rule: see rewritten), exported.  The tags of the rule are kept,
   with what it consumes less the premise that is gone, and its name hint.  Where the steps of
   the rewriting do not suffice the rule stays as it is filled.  i: the number of the concept
-  premise that is filled, the first for a row.  u: the term on which the rule of the concept
-  stands there; for a row made at a site it is given in the variables of the row, and goes
+  premise that is filled, the first for a note.  u: the term on which the rule of the concept
+  stands there; for a note made at a site it is given in the variables of the note, and goes
   with the rule as a premise in front, so that it is instantiated as the rule is.  The
   variables of the rule are put apart from those that the site has once the copy is exported.
   fixed: the copy discharged but not exported, the premises of the place in front and its
-  variables still fixed.  hosted: what a row of the host has, with the term in its variables:
+  variables still fixed.  hosted: what a note of the host has, with the term in its variables:
   the copy, at an instance in a concept under the premise of the concept.  plain: the copy
   rewritten by the selector Simpset alone.  None where the fact does not fill the premise*)
 type made = {copy: thm, fixed: unit -> thm, hosted: (thm * term) lazy, plain: thm lazy};
 
 fun make_copy more ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: prepared)
-    i (u, in_row, fact) rule : made option =
+    i (u, in_note, fact) rule : made option =
   let
     val carried =
       rule
-      |> in_row ? Thm.implies_intr (Thm.cterm_of ctxt (Logic.mk_term u))
+      |> in_note ? Thm.implies_intr (Thm.cterm_of ctxt (Logic.mk_term u))
       |> Thm.incr_indexes (maxidx + 1);
   in
-  Concept_Package.fill_concept_premise ctxt (if in_row then i + 1 else i) carried fact
+  Concept_Package.fill_concept_premise ctxt (if in_note then i + 1 else i) carried fact
   |> Option.map (fn filled' =>
     let
       val (filled, u') =
-        if in_row then
+        if in_note then
           let val l = Thm.dest_arg (Thm.cprem_of filled' 1)
           in (Thm.implies_elim filled' (Drule.mk_term l), Thm.term_of l) end
         else (filled', u);
@@ -1084,7 +1084,7 @@ fun proof_copy more (parts: parts) i arg rule : made option =
 datatype step =
   By_Handler of handler * (thm * declaration) list | By_Attribute of thm * declaration;
 
-(*what a site does with a declaration of a row: an addition goes to its handler, a deletion
+(*what a site does with a declaration of a note: an addition goes to its handler, a deletion
   to its handler on the copy that the site holds, an attribute without a handler is applied
   as it is*)
 datatype action = Add | Delete | Attribute | Skip;
@@ -1097,11 +1097,11 @@ fun under (segments: (string * bool) list) b =
 (*the structure term of a concept fact*)
 fun structure_of thy prop = #2 (the (dest_fact thy prop));
 
-(*the structure term of the first premise of a row*)
-fun row_structure thy = structure_of thy o Thm.major_prem_of;
+(*the structure term of the first premise of a note*)
+fun note_structure thy = structure_of thy o Thm.major_prem_of;
 
-(*the term on which the rule of the concept stands for a row made at a site, where the first
-  premise of the row is filled on the structure term u: the landing of the row, its structure
+(*the term on which the rule of the concept stands for a note made at a site, where the first
+  premise of the note is filled on the structure term u: the landing of the note, its structure
   term s so instantiated*)
 fun landing_on thy (s, landing) u =
   Envir.subst_term (Pattern.match thy (s, u) (Vartab.empty, Vartab.empty)) landing;
@@ -1109,31 +1109,31 @@ fun landing_on thy (s, landing) u =
 (*the concept of the table of a rule: that of its first premise*)
 fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
 
-(*What a call does with rows, at a site or at a fact in a proof.  prepared: the place; todo:
-  the rows in the order of the tables, the root first, each with its concept, the structure
+(*What a call does with notes, at a site or at a fact in a proof.  prepared: the place; todo:
+  the notes in the order of the tables, the root first, each with its concept, the structure
   term of its group and the fact of the group; concepts: those of the groups, the root first.
-  A row gets a copy where it has an addition whose handler declares at the place (at a view,
+  A note gets a copy where it has an addition whose handler declares at the place (at a view,
   any addition with a handler), or is marked for a name; the copies are all made from the
-  theory as it is, then the declarations follow in the order of the rows (5.3, "the order of
+  theory as it is, then the declarations follow in the order of the notes (5.3, "the order of
   the declarations of a call").  A deletion gets no copy: it
   acts on every form held under its key, those that this call has declared before among
   them, or, for a handler with deletion_where_added, only where the key got its attribute.
-  prefix: the segments under which copies are bound by names; with it, a row marked by
-  concept_export gets its copy whatever the handlers say, with every declaration of the row,
+  prefix: the segments under which copies are bound by names; with it, a note marked by
+  concept_export gets its copy whatever the handlers say, with every declaration of the note,
   and the copies of a fact are bound by its name, as full_name and stored_facts have names;
   without it the mark says nothing.  kind: that of the site, No_Site for a call with none.  At a
-  view every copy becomes a row of the host, whether declared there or not; at an instance in
+  view every copy becomes a note of the host, whether declared there or not; at an instance in
   a concept opened in a block, what is declared there, with the declarations that it has got;
-  at both a deletion becomes a row of the host where a row has been made under its key; a site
-  of another kind makes no row.  It gives the steps, the facts to bind, what is held and made and
-  named afterwards, the rows for the host, and the keys of the copies held since this call.
+  at both a deletion becomes a note of the host where a note has been made under its key; a site
+  of another kind makes no note.  It gives the steps, the facts to bind, what is held and made and
+  named afterwards, the notes for the host, and the keys of the copies held since this call.
   make: how a copy is made, as make_copy at the place, given the number of the premise, the
-  term with whether it is that of a row, and the fact.  holds: whether a concept fact holds at
+  term with whether it is that of a note, and the fact.  holds: whether a concept fact holds at
   the place, for the handlers.  handler: that of a declaration at the place*)
-fun import_rows thy
+fun import_notes thy
     {prepared: prepared, make: int -> term * bool * thm -> thm -> made option,
      holds: term -> bool, handler: Token.src -> handler option,
-     todo: (string * term * thm lazy * row) list, concepts: string list,
+     todo: (string * term * thm lazy * note) list, concepts: string list,
      kind: kind, name, prefix: (string * bool) list option, stored_facts,
      full_name: binding -> string, named: string Symtab.table, copies: site_copy Termtab.table,
      made: (thm * term) Termtab.table} =
@@ -1150,20 +1150,20 @@ fun import_rows thy
     (*whether the handler of a declaration reads the plain form of the copy*)
     fun takes_plain source =
       (case handler source of SOME {plain, ...} => plain | NONE => false);
-    (*for each row: its key; the rule of the concept; whether it gets a copy here, and the
+    (*for each note: its key; the rule of the concept; whether it gets a copy here, and the
       copy; what is done with each of its declarations*)
     val judged =
-      todo |> map (fn (A, u, fact, row as {rule, sources, header, origin, ...}: row) =>
+      todo |> map (fn (A, u, fact, note as {rule, sources, header, origin, ...}: note) =>
         let
-          (*the rule of the concept, and the term on which it stands here: for a row made
-            at a site, that of the row as the fact instantiates it*)
+          (*the rule of the concept, and the term on which it stands here: for a note made
+            at a site, that of the note as the fact instantiates it*)
           val (original, u') =
             (case origin of
               NONE => (rule, u)
             | SOME (original, landing) =>
-                (original, landing_on thy (row_structure thy rule, landing) u));
-          val export = if is_some prefix then #export row else NONE;
-          (*at a view also where no handler declares there: the view makes a row of the host
+                (original, landing_on thy (note_structure thy rule, landing) u));
+          val export = if is_some prefix then #export note else NONE;
+          (*at a view also where no handler declares there: the view makes a note of the host
             from every copy*)
           val wanted =
             is_some export orelse
@@ -1192,7 +1192,7 @@ fun import_rows thy
                 | (NONE, _, SOME _) => if is_some export then Attribute else Skip
                 | _ => Skip)));
         in
-          {concept = A, key = copy_key (#thaw prepared u', Thm.prop_of original), row = row,
+          {concept = A, key = copy_key (#thaw prepared u', Thm.prop_of original), note = note,
            export = export, original = original, wanted = wanted, copy = copy,
            decided = decided}
         end);
@@ -1214,8 +1214,8 @@ fun import_rows thy
       | _ => true);
     fun same_rule (((SOME h, _), _), ((SOME h', _), _)) = h = h'
       | same_rule _ = false;
-    (*the facts: the marked rows of a concept by the name of their fact, in the order of the
-      rows, each with the copies that get the name, one for a rule that is marked twice*)
+    (*the facts: the marked notes of a concept by the name of their fact, in the order of the
+      notes, each with the copies that get the name, one for a rule that is marked twice*)
     val facts =
       fold (fn {concept = A, export, original, copy, ...} =>
         (case (export, copy) of
@@ -1265,7 +1265,7 @@ fun import_rows thy
           else ((binding, copies) :: bound, Symtab.update (name, A) named)
         end);
 
-    (* the declarations, and the rows for the host *)
+    (* the declarations, and the notes for the host *)
 
     (*gathered: the additions that wait, by the name of the attribute with its handler, the
       latest first*)
@@ -1293,18 +1293,18 @@ fun import_rows thy
               else (gathered, By_Handler (h, [declaration']) :: steps)
             end)
       end;
-    val ((copies', made', rev_rows), (gathered, steps)) =
+    val ((copies', made', rev_notes), (gathered, steps)) =
       ((copies, made, []), ([], []))
-      |> fold (fn {concept = A, key, row = {id, sources, header, through_body, ...}: row,
+      |> fold (fn {concept = A, key, note = {id, sources, header, through_body, ...}: note,
           export, original, wanted, copy, decided} =>
-        fn ((copies, made, rev_rows), pending) =>
+        fn ((copies, made, rev_notes), pending) =>
           let
             val through_body' = at_body_instance kind orelse through_body;
             val additions =
               map_filter (fn (source, action) =>
                 if action = Add orelse action = Attribute then SOME source else NONE) decided;
             (*the site holds what it declares or binds: under the key every form stays, also
-              when a later row of the same rule comes*)
+              when a later note of the same rule comes*)
             val copies' =
               (case (not (null additions) orelse is_some export, copy) of
                 (true, SOME {copy, plain, ...}) =>
@@ -1346,9 +1346,9 @@ fun import_rows thy
                           {copy = copy, plain = plain, source = source,
                            through_body = through_body'}
                     | NONE => I))) decided;
-            (*what the row of the host has of the declarations, and whether the site makes
+            (*what the note of the host has of the declarations, and whether the site makes
               its rule now: a view from every copy, an instance in a concept from a copy that
-              it declares or binds.  A row without a copy gives the host its deletions only*)
+              it declares or binds.  A note without a copy gives the host its deletions only*)
             val (kept, makes) =
               (case kind of
                 View _ => (if wanted then sources else filter is_deletion sources, wanted)
@@ -1368,17 +1368,17 @@ fun import_rows thy
               (case (export, copy) of
                 (SOME b, SOME _) => SOME (under (tl (the prefix) @ [segment A b]) b)
               | _ => NONE);
-            (*the row for the host; for a row of deletions alone its rule is that of the row
+            (*the note for the host; for a note of deletions alone its rule is that of the note
               that the site has made under the key*)
-            val rev_rows' =
+            val rev_notes' =
               (case (not (null kept) orelse is_some export', Termtab.lookup made' key) of
                 (true, SOME (th, landing)) =>
-                  trim_row
+                  trim_note
                    {id = Made (name, id), rule = th, sources = kept, header = header,
                     through_body = through_body', export = export',
-                    origin = SOME (original, landing)} :: rev_rows
-              | _ => rev_rows);
-          in ((copies', made', rev_rows'), pending') end) judged;
+                    origin = SOME (original, landing)} :: rev_notes
+              | _ => rev_notes);
+          in ((copies', made', rev_notes'), pending') end) judged;
     (*the keys under which a copy is held since this call*)
     val keys =
       judged |> map_filter (fn {key, ...} =>
@@ -1387,42 +1387,42 @@ fun import_rows thy
       |> distinct (op aconv);
   in
     {steps = rev (#2 (flush (gathered, steps))), bound = rev bound, copies = copies',
-     made = made', named = named', rows = rev rev_rows, keys = keys}
+     made = made', named = named', notes = rev rev_notes, keys = keys}
   end;
 
-(*whether the rows of a recorded group have been through an instance in a concept: its term,
+(*whether the notes of a recorded group have been through an instance in a concept: its term,
   in the variable of the host, has the constant of one*)
 fun through_body thy g =
   Term.exists_Const (fn (c, _) => is_some (Concept_Package.ambient_of thy c)) g;
 
-(*The rows of a concept that a site has not been through, and those of them that it takes: an
-  instance in a concept takes no row that has been through such an instance.  waits: there is
-  a row to take in the groups of the site, which are the concepts of its lookup chain: a call
+(*The notes of a concept that a site has not been through, and those of them that it takes: an
+  instance in a concept takes no note that has been through such an instance.  waits: there is
+  a note to take in the groups of the site, which are the concepts of its lookup chain: a call
   takes the site through exactly these, so that nothing waits after it*)
 fun waiting thy (site: site) =
   let
     val at_body = at_body_instance (#kind site);
-    fun rows_new A =
-      rows_of thy A |> filter_out (fn {id, ...} =>
+    fun notes_new A =
+      notes_of thy A |> filter_out (fn {id, ...} =>
         Idtab.defined (#processed site) id orelse Idtab.defined (#passed site) id);
-    fun rows_todo A = rows_new A |> at_body ? filter_out #through_body;
+    fun notes_todo A = notes_new A |> at_body ? filter_out #through_body;
     val concepts =
       (case dest_fact thy (Thm.concl_of (#theorem site)) of
         SOME group => map #1 (group_terms thy group)
       | NONE => []);
   in
-    {rows_new = rows_new, rows_todo = rows_todo,
-     waits = exists (not o null o rows_todo) concepts}
+    {notes_new = notes_new, notes_todo = notes_todo,
+     waits = exists (not o null o notes_todo) concepts}
   end;
 
-(*the group of a row at a place: the concept of the rule of the concept, and the term on
+(*the group of a note at a place: the concept of the rule of the concept, and the term on
   which it stands there*)
-fun group_of thy (prepared: prepared) (A, u, _: thm lazy, {rule, origin, ...}: row) =
+fun group_of thy (prepared: prepared) (A, u, _: thm lazy, {rule, origin, ...}: note) =
   (case origin of
     NONE => (A, #thaw prepared u)
   | SOME (original, landing) =>
       (table_concept thy original,
-        #thaw prepared (landing_on thy (row_structure thy rule, landing) u)));
+        #thaw prepared (landing_on thy (note_structure thy rule, landing) u)));
 
 fun find_group thy groups (A, u) =
   find_first (fn (A', u', _: way) => A = A' andalso Pattern.equiv thy (u', u)) groups;
@@ -1431,32 +1431,32 @@ fun find_group thy groups (A, u) =
 fun recorded_at thy taken dest on_host =
   these (Symtab.lookup taken dest) |> map (fn (A, g, way) => (A, group_on thy on_host g, way));
 
-(*the table of the row that an identity names, inside a row made of the rule original: that of
-  the rule for a rule of the concept, the host of the site for a row made at a site*)
+(*the table of the note that an identity names, inside a note made of the rule original: that of
+  the rule for a rule of the concept, the host of the site for a note made at a site*)
 fun source_table thy _ original (Own _) = table_concept thy original
   | source_table _ (sites: site Symtab.table) _ (Made (site, _)) =
       the (host_of (#kind (the (Symtab.lookup sites site))));
 
-(*Whether a row of the table of the concept C is valid (5.3, "kept complete", what is
-  recorded): a rule of the concept is; a row made at a site is where the way by which it has
-  come into the table, which is that site and the table of the row that it is made from, is
-  the one that C has for its group, and the row that it is made from is valid in its own
-  table.  Every step is judged on the row in its own table and in its own variables, so a row
+(*Whether a note of the table of the concept C is valid (5.3, "kept complete", what is
+  recorded): a rule of the concept is; a note made at a site is where the way by which it has
+  come into the table, which is that site and the table of the note that it is made from, is
+  the one that C has for its group, and the note that it is made from is valid in its own
+  table.  Every step is judged on the note in its own table and in its own variables, so a note
   is valid or not for every reader alike.  taken: the groups of every destination*)
-fun valid_rows thy taken =
+fun valid_notes thy taken =
   let
     val {tables, sites, ...} = Data.get thy;
     val by_id =
-      tables |> Symtab.map (fn _ => fn rows: row list =>
-        Lazy.lazy (fn () => Idtab.make (map (fn row => (#id row, row)) rows)));
-    fun the_row C id = the (Idtab.lookup (Lazy.force (the (Symtab.lookup by_id C))) id);
-    fun valid (_, {id = Own _, ...}: row) = true
+      tables |> Symtab.map (fn _ => fn notes: note list =>
+        Lazy.lazy (fn () => Idtab.make (map (fn note => (#id note, note)) notes)));
+    fun the_note C id = the (Idtab.lookup (Lazy.force (the (Symtab.lookup by_id C))) id);
+    fun valid (_, {id = Own _, ...}: note) = true
       | valid (C, {id = Made (maker, id'), rule, origin, ...}) =
           let
             val (original, landing) = the origin;
             val A = table_concept thy original;
-            val g = mk_group (SOME (row_structure thy rule), landing);
-            (*the table of the row that it is made from*)
+            val g = mk_group (SOME (note_structure thy rule), landing);
+            (*the table of the note that it is made from*)
             val B = source_table thy sites original id';
             val way: way = (maker, B);
           in
@@ -1467,32 +1467,32 @@ fun valid_rows thy taken =
               SOME (_, _, way') => way' = way
             | NONE => true) andalso
             (case id' of
-              Made _ => valid (B, the_row B id')
+              Made _ => valid (B, the_note B id')
             | Own _ => true)
           end;
   in valid end;
 
-(*The valid rows that reach a destination by one way (5.3, "not done twice").  held: the
+(*The valid notes that reach a destination by one way (5.3, "not done twice").  held: the
   groups that the destination has, with their ways; blocked: those that a concept on the
-  lookup chain of the host has, which is by another site.  A row of a group that is held is
-  taken where it lies in the table of the way of the group; a row of a group that comes first
-  is taken unless the group is blocked, and the group is then held by the table of the row.
-  The rows come in the order of the tables, the root first, so that of two ways that come
+  lookup chain of the host has, which is by another site.  A note of a group that is held is
+  taken where it lies in the table of the way of the group; a note of a group that comes first
+  is taken unless the group is blocked, and the group is then held by the table of the note.
+  The notes come in the order of the tables, the root first, so that of two ways that come
   together the one through the table of the ancestor stays.  reader: the site that reads the
-  rows.  It gives the rows taken, and the groups that are new with their ways*)
-fun by_one_way thy {reader, held, blocked, group_of, valid} rows =
+  notes.  It gives the notes taken, and the groups that are new with their ways*)
+fun by_one_way thy {reader, held, blocked, group_of, valid} notes =
   let
-    fun way (A, _, _, _: row) : way = (reader, A);
+    fun way (A, _, _, _: note) : way = (reader, A);
     val (rev_taken, new) =
-      (filter (fn (A, _, _, row) => valid (A, row)) rows, ([], []))
-      |-> fold (fn row => fn (rev_taken, new) =>
-        let val group = group_of row in
+      (filter (fn (A, _, _, note) => valid (A, note)) notes, ([], []))
+      |-> fold (fn note => fn (rev_taken, new) =>
+        let val group = group_of note in
           (case find_group thy (new @ held) group of
             SOME (_, _, way') =>
-              if way' = way row then (row :: rev_taken, new) else (rev_taken, new)
+              if way' = way note then (note :: rev_taken, new) else (rev_taken, new)
           | NONE =>
               if is_some (find_group thy blocked group) then (rev_taken, new)
-              else (row :: rev_taken, (#1 group, #2 group, way row) :: new))
+              else (note :: rev_taken, (#1 group, #2 group, way note) :: new))
         end);
   in (rev rev_taken, rev new) end;
 
@@ -1510,11 +1510,11 @@ fun unconditional_instance thy t =
     SOME t' => is_some (Concept_Type.concept_holds (Proof_Context.init_global thy) t')
   | NONE => false);
 
-(*Whether a row that a structure t reads from the table of A comes from elsewhere, so that it
+(*Whether a note that a structure t reads from the table of A comes from elsewhere, so that it
   is not imported (5.3, "how the two exclusions are judged").  For each node that provided_nodes
   gives at the constant at the head of t: where its path has views of major parents only, the
-  rows read from a table of the lookup chain of its concept; where the path passes through
-  views with a qualifier, the rows made at the sites of those views in turn, from a row of such
+  notes read from a table of the lookup chain of its concept; where the path passes through
+  views with a qualifier, the notes made at the sites of those views in turn, from a note of such
   a table.  A node that a clause walking the major chain alone gives counts only where its
   source is an unconditional instance: only its rules are declared, now and later, without a
   premise.  The node equations of a view have no premise*)
@@ -1540,7 +1540,7 @@ fun provided_elsewhere thy t =
       |> map (fn {views, concept = Q} =>
           (map #1 (group_terms thy (Q, Concept_Type.apply_views thy views t)),
            filter (is_none o Concept_Type.major_view thy) views));
-    fun excluded (A, {id, origin, ...}: row) =
+    fun excluded (A, {id, origin, ...}: note) =
       let
         fun reaches chain [] B _ = member (op =) chain B
           | reaches chain (c :: cs) _ (Made (site, id')) =
@@ -1550,16 +1550,16 @@ fun provided_elsewhere thy t =
       in exists (fn (chain, cs) => reaches chain cs A id) nodes end;
   in excluded end;
 
-(*A site is taken through the rows of its groups that it has not been through; an instance in
-  a concept takes no row that has been through such an instance; of the ways by which the
-  rules of one group come, one is taken, see by_one_way.  valid: see valid_rows; taken: the
-  groups of every destination so far, see Groups.  It gives what import_rows gives, with the
+(*A site is taken through the notes of its groups that it has not been through; an instance in
+  a concept takes no note that has been through such an instance; of the ways by which the
+  rules of one group come, one is taken, see by_one_way.  valid: see valid_notes; taken: the
+  groups of every destination so far, see Groups.  It gives what import_notes gives, with the
   site as it is afterwards, and the groups taken*)
 fun process thy valid (site: site) taken =
   let
     val at_body = at_body_instance (#kind site);
-    val {rows_new, rows_todo, waits} = waiting thy site;
-    (*the concept to which the rows of the site go, with its structure in the variables of
+    val {notes_new, notes_todo, waits} = waiting thy site;
+    (*the concept to which the notes of the site go, with its structure in the variables of
       the site*)
     val host =
       (case #kind site of
@@ -1586,7 +1586,7 @@ fun process thy valid (site: site) taken =
           old @ map (fn (A, u, way) => (A, mk_group (Option.map #2 host, u), way)) new);
     (*An open site has its groups from the beginning, also while there is no rule: those of its
       lookup chain on its structure term, each through its table, and those that the tables of
-      the chain have from their own sites; at an instance in a concept not those whose rows have
+      the chain have from their own sites; at an instance in a concept not those whose notes have
       been through such an instance.  So of two commands that reach one group the first holds
       it, whether or not a rule is there yet.  known: the groups that are there already*)
     fun own known =
@@ -1605,49 +1605,49 @@ fun process thy valid (site: site) taken =
               else kept @ [entry]) entries [])
       | NONE => []);
   in
-    (*a site is prepared only where a row waits for it*)
+    (*a site is prepared only where a note waits for it*)
     if not waits
-    then ({steps = [], bound = [], site = site, rows = [], keys = []},
+    then ({steps = [], bound = [], site = site, notes = [], keys = []},
       record (own (held @ blocked)) taken)
     else
       let
         val {prepared, apart, holds, ...} = prepare_parts thy [] (place_of_site site);
         val groups = groups thy prepared;
-        (*the rows offered to the ways: not those that come from elsewhere*)
+        (*the notes offered to the ways: not those that come from elsewhere*)
         val elsewhere = provided_elsewhere thy (#thaw prepared (#term prepared));
         val offered =
-          groups |> maps (fn (A, u, fact) => rows_todo A |> map (fn row => (A, u, fact, row)))
-          |> filter_out (fn (A, _, _, row) => elsewhere (A, row));
+          groups |> maps (fn (A, u, fact) => notes_todo A |> map (fn note => (A, u, fact, note)))
+          |> filter_out (fn (A, _, _, note) => elsewhere (A, note));
         val (todo, new) =
           offered |> by_one_way thy
             {reader = #name site, held = held, blocked = blocked,
              group_of = group_of thy prepared, valid = valid};
-        val {steps, bound, copies, made, named, rows, keys} =
-          import_rows thy
+        val {steps, bound, copies, made, named, notes, keys} =
+          import_notes thy
            {prepared = prepared, make = make_copy (import_simpset thy) (Lazy.force apart) prepared,
             holds = holds, handler = get_handler thy,
             todo = todo, concepts = map #1 groups,
             kind = #kind site, name = #name site, prefix = SOME (#prefix site),
             stored_facts = Global_Theory.facts_of thy, full_name = Sign.full_name thy,
             named = #named site, copies = #copies site, made = #made site};
-        (*the site has been through the rows of its groups: those offered to the ways that it
+        (*the site has been through the notes of its groups: those offered to the ways that it
           has not taken are passed, every other one is processed, as is one that a fixed
           judgement leaves out*)
-        fun ids rows = map (fn (_, _, _, row: row) => #id row) rows;
+        fun ids notes = map (fn (_, _, _, note: note) => #id note) notes;
         val took = Idtab.make_set (ids todo);
         val declined = Idtab.make_set (filter_out (Idtab.defined took) (ids offered));
         val (processed, passed) =
           (groups, (#processed site, #passed site)) |-> fold (fn (A, _, _) =>
-            fold (fn {id, ...}: row =>
+            fold (fn {id, ...}: note =>
               if Idtab.defined declined id then apsnd (Idtab.update (id, ()))
               else apfst (Idtab.update (id, ())))
-              (rows_new A));
+              (notes_new A));
         val site' : site =
           {name = #name site, theorem = #theorem site, kind = #kind site,
            prefix = #prefix site, opened = #opened site, processed = processed,
            passed = passed, copies = copies, made = made, named = named};
       in
-        ({steps = steps, bound = bound, site = site', rows = rows, keys = keys},
+        ({steps = steps, bound = bound, site = site', notes = notes, keys = keys},
           record (new @ own (new @ held @ blocked)) taken)
       end
   end;
@@ -1724,8 +1724,8 @@ fun apply_steps (calls: ((Proof.context -> string) * step list) list) context =
 
 fun number_of_groups taken = Symtab.fold (fn (_, groups) => fn n => n + length groups) taken 0;
 
-(*Every open site is taken through the rows that it has not been through, in the theory as it
-  is, and what that declares is declared in the theory; the rows that the views have made go
+(*Every open site is taken through the notes that it has not been through, in the theory as it
+  is, and what that declares is declared in the theory; the notes that the views have made go
   into the tables of their hosts, and the sites are taken through those in turn, until none is
   made and no group is recorded (5.3, "kept complete").  It gives the steps of the calls, for
   the levels of an open block*)
@@ -1735,13 +1735,13 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
       site to site in the order of the sites*)
     val (results, taken) =
       (site_names thy |> map (the_site thy) |> filter #opened, Groups.get thy)
-      |-> fold_map (process thy (valid_rows thy (Groups.get thy)));
+      |-> fold_map (process thy (valid_notes thy (Groups.get thy)));
     val calls = map (fn {site, steps, ...} => (site_text thy site, steps)) results;
     val made =
-      results |> maps (fn {site = {kind, ...}: site, rows, ...} =>
-        (case host_of kind of SOME C => map (pair C) rows | NONE => []));
+      results |> maps (fn {site = {kind, ...}: site, notes, ...} =>
+        (case host_of kind of SOME C => map (pair C) notes | NONE => []));
     (*the round is stored and its copies are bound before its declarations take effect; the
-      rows made for the hosts go in after them and are left to the next round here, whose steps
+      notes made for the hosts go in after them and are left to the next round here, whose steps
       reach the levels of an open block*)
     val thy' =
       thy
@@ -1756,7 +1756,7 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
       |> fold (fn (binding, copies) =>
           Global_Theory.note_thms "" ((binding, []), [(copies, [])]) #> #2) (maps #bound results)
       |> Context.theory_map (apply_steps calls)
-      |> add_rows made;
+      |> add_notes made;
   in
     if null made andalso number_of_groups taken = number_of_groups (Groups.get thy)
     then (calls, thy')
@@ -1766,7 +1766,7 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
 (*the named copies are bound by the naming of the theory, whatever target the call comes from*)
 fun complete_theory thy = complete_sites (Sign.local_path thy) ||> Sign.restore_naming thy;
 
-(*Where a theory begins on several parents, one may have rows that a site of another has not
+(*Where a theory begins on several parents, one may have notes that a site of another has not
   been through: they are caught up there (5.3, "kept complete"); stock locales do nothing
   here.  A theory on one parent has every open site complete*)
 val _ =
@@ -1806,30 +1806,30 @@ fun own_text thy C ctxt =
   "concept " ^ quote (Proof_Context.extern_type ctxt C) ^
     Position.here (entry_pos (Sign.type_space thy) C) ^ " itself";
 
-(*The copies of the own rows that a command has recorded, at the concept's own structure
+(*The copies of the own notes that a command has recorded, at the concept's own structure
   variable, for the tools that use a rule as it is (5.3, "the block imports into its own
-  structure variable"): at each concept one call, with no site, of its rows that have a
+  structure variable"): at each concept one call, with no site, of its notes that have a
   declaration whose handler does something there and that an equation needing no context may
   rewrite (Concept_Type.has_node_leaf_redex); each declaration by the handler that it has there.
-  The copies are made as for a call in a proof.  No row, no name.  It gives the steps of the
+  The copies are made as for a call in a proof.  No note, no name.  It gives the steps of the
   calls, which it has declared in the theory, for the levels of an open block*)
-fun import_at_own (rows: (string * row) list) thy =
+fun import_at_own (notes: (string * note) list) thy =
   let
-    fun taken ({rule, sources, ...}: row) =
+    fun taken ({rule, sources, ...}: note) =
       exists (is_some o handler_at_own thy) sources andalso
       Concept_Type.has_node_leaf_redex thy (Thm.prop_of rule);
     val by_concept =
-      fold (fn (C, row) => taken row ? AList.map_default (op =) (C, []) (cons row)) rows []
+      fold (fn (C, note) => taken note ? AList.map_default (op =) (C, []) (cons note)) notes []
       |> rev |> map (apsnd rev);
-    fun call (C, rows') =
+    fun call (C, notes') =
       let
         val parts as {prepared, ...} = prepare_parts thy [] (own_place thy C);
         val fact = Lazy.value (#fact prepared);
         val {steps, copies, ...} =
-          import_rows thy
+          import_notes thy
            {prepared = prepared, make = proof_copy (import_simpset thy) parts,
             holds = #holds parts, handler = handler_at_own thy,
-            todo = map (fn row => (C, #term prepared, fact, row)) rows', concepts = [C],
+            todo = map (fn note => (C, #term prepared, fact, note)) notes', concepts = [C],
             kind = No_Site, name = "", prefix = NONE, stored_facts = Global_Theory.facts_of thy,
             full_name = Sign.full_name thy, named = Symtab.empty,
             copies = the_default Termtab.empty (Symtab.lookup (Own_Copies.get thy) C),
@@ -1845,13 +1845,13 @@ fun import_at_own (rows: (string * row) list) thy =
         |> Context.theory_map (apply_steps calls))
   end;
 
-(*after a command has recorded rows: their copies at the concept's own structure variable,
+(*after a command has recorded notes: their copies at the concept's own structure variable,
   then every open site completed; what both declare reaches the levels of an open block*)
-fun complete_recorded rows lthy =
+fun complete_recorded notes lthy =
   let
     val (calls, lthy') =
       lthy |> Local_Theory.background_theory_result (fn thy =>
-        let val (own_calls, thy') = import_at_own rows thy
+        let val (own_calls, thy') = import_at_own notes thy
         in complete_theory thy' |>> append own_calls end);
   in
     lthy' |> exists (not o null o #2) calls ?
@@ -1965,7 +1965,7 @@ fun path_theorem ctxt lead path (C, S) =
       Concept_Package.view_rules thy A
       |> get_first (fn {rule, concept = E, views} =>
           if views = [c] andalso is_none (Concept_Type.major_view thy c) then
-            SOME (E, on_structure ctxt (row_structure thy) rule u)
+            SOME (E, on_structure ctxt (note_structure thy) rule u)
           else NONE);
     fun instance_at (A, u) c =
       (case
@@ -1976,7 +1976,7 @@ fun path_theorem ctxt lead path (C, S) =
           if Option.map #1 (dest_fact thy (Thm.concl_of ambient)) = SOME A then
             SOME (D,
               on_structure ctxt
-                (hd o #2 o strip_comb o row_structure thy) of_concept u)
+                (hd o #2 o strip_comb o note_structure thy) of_concept u)
           else NONE
       | _ => NONE);
     fun segment (x, _) (A, u) =
@@ -2090,9 +2090,10 @@ val _ =
   end;
 
 
-(* the rows that a concept gets *)
+(* the notes that a concept gets *)
 
-(*concept_export marks the rules of a note of a concept: the attribute itself does nothing*)
+(*concept_export marks the rules of the facts a concept stores: the attribute itself does
+  nothing*)
 val export_name = Sign.full_name \<^theory> \<^binding>\<open>concept_export\<close>;
 
 val _ =
@@ -2110,16 +2111,16 @@ fun export_binding b th =
   then SOME (Binding.name (Long_Name.base_name (#1 (Thm.get_name_hint th))))
   else NONE;
 
-(*an own row of C; export: the name of a marked rule*)
-fun own_row C rule header export sources =
+(*an own note of C; export: the name of a marked rule*)
+fun own_note C rule header export sources =
   (C,
-    trim_row
+    trim_note
      {id = Own (serial ()), rule = rule, sources = sources, header = header,
       through_body = false, export = export, origin = NONE});
 
 (*The theorems of facts as they are stored that have a declaration or the mark concept_export,
-  each with the binding of its fact, its declarations and marks, and its row, if it is one: a
-  row of the concept of its first premise (first_row_concept)*)
+  each with the binding of its fact, its declarations and marks, and its note, if it is one: a
+  note of the concept of its first premise (first_note_concept)*)
 fun theorems_of_facts thy header (facts: Attrib.fact list) =
   facts |> maps (fn ((b, sources), args) =>
     args |> maps (fn (ths, sources') =>
@@ -2128,35 +2129,35 @@ fun theorems_of_facts thy header (facts: Attrib.fact list) =
         else
           ths |> map (fn th =>
             (b, sources @ sources', th,
-              first_row_concept thy th
+              first_note_concept thy th
               |> Option.map (fn C =>
-                own_row C th header (if null marks then NONE else export_binding b th)
+                own_note C th header (if null marks then NONE else export_binding b th)
                   declarations)))
       end));
 
-fun rows_of_facts thy header facts = map_filter #4 (theorems_of_facts thy header facts);
+fun notes_of_facts thy header facts = map_filter #4 (theorems_of_facts thy header facts);
 
 
 (* a concept is declared *)
 
 (*Its views with a qualifier are sites, opened at once; that of the major parent is none.
-  The assumptions of its header that have a declaration are rows of it, and so are the simp
+  The assumptions of its header that have a declaration are notes of it, and so are the simp
   rules that the package has added for assumptions of the header: those the package has
-  declared, here they are rows only.  The rows have their copies at its own structure
+  declared, here they are notes only.  The notes have their copies at its own structure
   variable.  It runs after the reasoner has put the rules of the views*)
 fun concept_declared C thy =
   let
     val simp =
       Attrib.check_src (Proof_Context.init_global thy)
         (Token.make_src ("simp", Position.none) []);
-    val header_rows =
-      rows_of_facts thy true
+    val header_notes =
+      notes_of_facts thy true
         [(Binding.empty_atts, [(Concept_Package.header_rules thy C, [simp])])];
-    val rows = rows_of_facts thy false (Concept_Package.header_assumes thy C) @ header_rows;
+    val notes = notes_of_facts thy false (Concept_Package.header_assumes thy C) @ header_notes;
   in
     thy
-    |> add_rows rows
-    |> import_at_own rows |> #2
+    |> add_notes notes
+    |> import_at_own notes |> #2
     |> fold (fn {kind, rule, ...}: Concept_Package.component =>
         (case kind of
           Concept_Package.View (v, _) =>
@@ -2172,17 +2173,17 @@ fun concept_declared C thy =
 val _ = Theory.setup (Context.theory_map (Concept_Package.Declared.add 10 concept_declared));
 
 
-(* the rows that a deletion takes back *)
+(* the notes that a deletion takes back *)
 
 (*A rule written in a theory with its one concept premise C ?x moved to the front, and C
   (5.3, "the rules written in a theory"): what it consumes counts the moved premise as xOF
   counts a premise put in front, its other tags and its name stay.  None for a rule with no
-  concept premise or with several, or whose concept premise gives no row (row_concept)*)
+  concept premise or with several, or whose concept premise gives no note (note_concept)*)
 fun concept_premise_in_front thy th =
   let val prems = Thm.prems_of th in
     (case filter (Concept_Reasoner.is_concept_premise thy o #2) (map_index I prems) of
       [(i, prem)] =>
-        (case row_concept thy prem of
+        (case note_concept thy prem of
           SOME C =>
             let
               val n = Rule_Cases.get_consumes th;
@@ -2199,12 +2200,12 @@ fun concept_premise_in_front thy th =
     | _ => NONE)
   end;
 
-(*The own rows that a deletion, written in a theory or in the context of a concept, takes
-  back: in the first concept among those of its concept premises that has one, the own rows
+(*The own notes that a deletion, written in a theory or in the context of a concept, takes
+  back: in the first concept among those of its concept premises that has one, the own notes
   that the tool of the deletion knows by a proposition of its rule, taken with its concept
-  premise in front where that gives one; of each proposition of a row the latest.  No shape is
+  premise in front where that gives one; of each proposition of a note the latest.  No shape is
   asked of the rule*)
-fun deleted_rows thy ctxt ({known_by, ...}: handler) th =
+fun deleted_notes thy ctxt ({known_by, ...}: handler) th =
   let
     val props =
       known_by ctxt (case concept_premise_in_front thy th of SOME (_, r) => r | NONE => th);
@@ -2214,27 +2215,27 @@ fun deleted_rows thy ctxt ({known_by, ...}: handler) th =
         if Concept_Reasoner.is_concept_premise thy prem then Option.map #1 (dest_fact thy prem)
         else NONE)
       |> distinct (op =);
-    fun known ({rule, origin, ...}: row) =
+    fun known ({rule, origin, ...}: note) =
       is_none origin andalso exists (member (op aconv) props) (known_by ctxt rule);
     fun latest C =
-      fold (fn row as {rule, ...}: row =>
-          known row ? AList.update (op aconv) (Thm.full_prop_of rule, row))
-        (rows_of thy C) []
+      fold (fn note as {rule, ...}: note =>
+          known note ? AList.update (op aconv) (Thm.full_prop_of rule, note))
+        (notes_of thy C) []
       |> rev |> map #2;
   in
-    concepts |> get_first (fn C => (case latest C of [] => NONE | rows => SOME (C, rows)))
+    concepts |> get_first (fn C => (case latest C of [] => NONE | notes => SOME (C, notes)))
   end;
 
-(*the rows of the deletions among the declarations of a theorem: for each that has a handler,
-  a row of every rule that it takes back, with that deletion alone*)
-fun deletion_rows thy th sources =
+(*the notes of the deletions among the declarations of a theorem: for each that has a handler,
+  a note of every rule that it takes back, with that deletion alone*)
+fun deletion_notes thy th sources =
   let val ctxt = Proof_Context.init_global thy in
     sources |> maps (fn source =>
       (case (is_deletion source, get_handler thy source) of
         (true, SOME handler) =>
-          (case deleted_rows thy ctxt handler th of
-            SOME (C, rows) =>
-              map (fn {rule, header, ...}: row => own_row C rule header NONE [source]) rows
+          (case deleted_notes thy ctxt handler th of
+            SOME (C, notes) =>
+              map (fn {rule, header, ...}: note => own_note C rule header NONE [source]) notes
           | NONE => [])
       | _ => []))
   end;
@@ -2253,58 +2254,58 @@ fun same_source (src, src') =
   eq_list (op =)
     (map Token.content_of (Token.args_of_src src), map Token.content_of (Token.args_of_src src'));
 
-(*an addition that a concept has already: of the own rows of the proposition of the rule, the
+(*an addition that a concept has already: of the own notes of the proposition of the rule, the
   last declaration that is a deletion or of this attribute is this addition.  So a deletion by
   any attribute, rule del after intro, iff del after simp, ends it*)
 fun added_already thy C rule source =
   let
     val prop = Thm.full_prop_of rule;
     val name = #1 (Token.name_of_src source);
-    fun last_of ({rule = r, sources, origin, ...}: row) =
+    fun last_of ({rule = r, sources, origin, ...}: note) =
       if is_some origin orelse not (Thm.full_prop_of r aconv prop) then NONE
       else
         find_first (fn src => is_deletion src orelse #1 (Token.name_of_src src) = name)
           (rev sources);
   in
-    (case get_first last_of (rev (rows_of thy C)) of
+    (case get_first last_of (rev (notes_of thy C)) of
       SOME src => same_source (src, source)
     | NONE => false)
   end;
 
-(*a theorem that is already an own row, as it is, of the concept of its first premise, and that
+(*a theorem that is already an own note, as it is, of the concept of its first premise, and that
   concept: the block has settled it, whatever other concept premises the rule has (3.7)*)
-fun row_already thy th =
-  (case first_row_concept thy th of
+fun note_already thy th =
+  (case first_note_concept thy th of
     SOME C =>
-      if rows_of thy C |> exists (fn {rule, origin, ...}: row =>
+      if notes_of thy C |> exists (fn {rule, origin, ...}: note =>
         is_none origin andalso Thm.full_prop_of rule aconv Thm.full_prop_of th)
       then SOME (C, th) else NONE
   | NONE => NONE);
 
-(*The rows of one theorem written in a theory, or stored as it is by a block that has no row of
+(*The notes of one theorem written in a theory, or stored as it is by a block that has no note of
   it (3.3), with the binding of its fact and its declarations and marks concept_export: a
-  deletion, a row of each rule that it takes back; the additions and the mark, a row of the rule
-  with its concept premise in front, or, where it is an own row already, of the rule as it is
-  (row_already), with the name of the mark and the additions that a copy can take and that the
-  concept does not have already, every addition where the row is named.  The rows, and the
+  deletion, a note of each rule that it takes back; the additions and the mark, a note of the rule
+  with its concept premise in front, or, where it is an own note already, of the rule as it is
+  (note_already), with the name of the mark and the additions that a copy can take and that the
+  concept does not have already, every addition where the note is named.  The notes, and the
   theory with them*)
-fun theorem_rows b sources th thy =
+fun theorem_notes b sources th thy =
   let
     val ctxt = Proof_Context.init_global thy;
     val (marks, declarations) = List.partition is_export sources;
     val additions = filter_out is_deletion declarations;
-    val taken_back = deletion_rows thy th declarations;
-    val thy' = add_rows taken_back thy;
+    val taken_back = deletion_notes thy th declarations;
+    val thy' = add_notes taken_back thy;
     val placed =
       (case concept_premise_in_front thy' th of
-        NONE => row_already thy' th
+        NONE => note_already thy' th
       | placed => placed);
     val added =
       (case placed of
         SOME (C, rule) =>
           let
             val export = if null marks then NONE else export_binding b th;
-            (*a named row keeps every addition, as in the block: the site gives it them
+            (*a named note keeps every addition, as in the block: the site gives it them
               whatever the criterion says*)
             val kept =
               if is_some export then additions
@@ -2317,12 +2318,12 @@ fun theorem_rows b sources th thy =
                   | NONE => false));
           in
             if null kept andalso is_none export then []
-            else [own_row C rule false export kept]
+            else [own_note C rule false export kept]
           end
       | NONE => []);
-  in (taken_back @ added, add_rows added thy') end;
+  in (taken_back @ added, add_notes added thy') end;
 
-(*At the hook of the theory target: the rows of the theorems that a theory states, as it stores
+(*At the hook of the theory target: the notes of the theorems that a theory states, as it stores
   them, for their declarations that have a handler and for the mark concept_export (5.3, "the
   rules written in a theory"); then their copies at the concept's own structure variable, and
   every open site is completed, in the same command*)
@@ -2336,17 +2337,17 @@ fun theory_noted {kind = _, facts, stored} lthy =
           (case filter counted (sources @ sources') of
             [] => NONE
           | counted' => SOME (b, ths, counted'))));
-    fun item_rows (b, ths, sources) =
-      fold (fn th => fn (rows, thy') =>
-        theorem_rows b sources (Thm.transfer thy' th) thy' |>> append rows) ths;
+    fun item_notes (b, ths, sources) =
+      fold (fn th => fn (notes, thy') =>
+        theorem_notes b sources (Thm.transfer thy' th) thy' |>> append notes) ths;
   in
     if null items then lthy
     else
       (case
-        Local_Theory.background_theory_result (fn thy' => fold item_rows items ([], thy')) lthy
+        Local_Theory.background_theory_result (fn thy' => fold item_notes items ([], thy')) lthy
        of
         ([], lthy') => lthy'
-      | (rows, lthy') => complete_recorded rows lthy')
+      | (notes, lthy') => complete_recorded notes lthy')
   end;
 
 val _ = Theory.setup (Context.theory_map (Generic_Target.Theory_Noted.add 0 theory_noted));
@@ -2354,35 +2355,35 @@ val _ = Theory.setup (Context.theory_map (Generic_Target.Theory_Noted.add 0 theo
 
 (* a concept notes facts *)
 
-(*The rows of the note.  A theorem that is a row: a deletion among its declarations takes back
-  the own rows that its tool knows as the same rule, as in a theory (deletion_rows), those of
-  the facts before it in the note included, and the row is itself the deletion row of its own
-  proposition; the rows taken back come before it, so that at a site it acts last on what they
-  share, as in the theory.  A theorem that is no row, stored as it is: the rows of a theorem
-  written in a theory (theorem_rows, 3.3).  Then their copies at the concept's own structure
-  variable, and every open site is completed, in the same command*)
+(*The notes of the facts that a block stores.  A theorem that is a note: a deletion among its
+  declarations takes back the own notes that its tool knows as the same rule, as in a theory
+  (deletion_notes), those of the facts before it included, and the note is itself the deletion
+  note of its own proposition; the notes taken back come before it, so that at a site it acts
+  last on what they share, as in the theory.  A theorem that is no note, stored as it is: the
+  notes of a theorem written in a theory (theorem_notes, 3.3).  Then their copies at the
+  concept's own structure variable, and every open site is completed, in the same command*)
 fun noted ({facts, ...}: Concept_Package.noted) lthy =
   let
-    fun theorem_rows' (b, sources, th, row) thy =
+    fun theorem_notes' (b, sources, th, note) thy =
       let val th' = Thm.transfer thy th in
-        (case row of
+        (case note of
           SOME own =>
             let
-              val rows =
-                filter_out (fn (_, {rule, ...}: row) => Thm.eq_thm_prop (rule, th'))
-                  (deletion_rows thy th' sources) @ [own];
-            in (rows, add_rows rows thy) end
-        | NONE => theorem_rows b sources th' thy)
+              val notes =
+                filter_out (fn (_, {rule, ...}: note) => Thm.eq_thm_prop (rule, th'))
+                  (deletion_notes thy th' sources) @ [own];
+            in (notes, add_notes notes thy) end
+        | NONE => theorem_notes b sources th' thy)
       end;
   in
     (case theorems_of_facts (Proof_Context.theory_of lthy) false facts of
       [] => lthy
     | theorems =>
         (case
-          Local_Theory.background_theory_result (fold_map theorem_rows' theorems #>> flat) lthy
+          Local_Theory.background_theory_result (fold_map theorem_notes' theorems #>> flat) lthy
          of
           ([], lthy') => lthy'
-        | (rows, lthy') => complete_recorded rows lthy'))
+        | (notes, lthy') => complete_recorded notes lthy'))
   end;
 
 val _ = Theory.setup (Context.theory_map (Concept_Package.Noted.add 0 noted));
@@ -2583,28 +2584,28 @@ fun sites_of_group thy (A, u) =
         end)
   end;
 
-(*Whether a call in a proof leaves a row out because a site above has declared it (5.3, "the
-  import in a proof", what is not taken, the second case): the site holds the copy of the row
-  with every declaration of the row that a handler adds.  What the site has declared applies
+(*Whether a call in a proof leaves a note out because a site above has declared it (5.3, "the
+  import in a proof", what is not taken, the second case): the site holds the copy of the note
+  with every declaration of the note that a handler adds.  What the site has declared applies
   on the instance, and for a rule of the concept of_concept gives that copy.  A declaration
   that the site has not made is one that its handler did not need there: judged with the
   parameters as variables (a copy that is no simp rule in that form may be one on the
-  instance), or one that the handler makes at no such site; such a row is taken.  A
-  row with a deletion is taken, so that the deletion acts on what the call has declared
-  before it; in a call with a name a marked row is taken, for its name.  above: sites with
+  instance), or one that the handler makes at no such site; such a note is taken.  A
+  note with a deletion is taken, so that the deletion acts on what the call has declared
+  before it; in a call with a name a marked note is taken, for its name.  above: sites with
   their terms, see sites_of_group*)
-fun declared_above thy named above ({id, rule, sources, export, origin, ...}: row) =
+fun declared_above thy named above ({id, rule, sources, export, origin, ...}: note) =
   let
     val handled = filter (is_some o get_handler thy) sources;
-    (*the key under which a site on the term u' holds the copy: for a row made at a site the
-      term of its origin there, the variables of the row apart from those of u'*)
+    (*the key under which a site on the term u' holds the copy: for a note made at a site the
+      term of its origin there, the variables of the note apart from those of u'*)
     fun key u' =
       (case origin of
         NONE => copy_key (u', Thm.prop_of rule)
       | SOME (original, landing) =>
           let val apart = Logic.incr_indexes ([], Term.maxidx_of_term u' + 1) in
             copy_key
-              (landing_on thy (apart (row_structure thy rule), apart landing) u',
+              (landing_on thy (apart (note_structure thy rule), apart landing) u',
                 Thm.prop_of original)
           end);
   in
@@ -2622,8 +2623,8 @@ fun declared_above thy named above ({id, rule, sources, export, origin, ...}: ro
   of the block (5.3, "the import in a proof"): one call, with no site.  Nothing for a
   structure term that is a variable, where the rules apply as they are; nor for a group that
   a site of the theory has on the term itself or that an earlier call in the proof has taken.
-  Of the rows that come by the way of their group, those that a site above the term has
-  declared are left out, see declared_above.  Every other row is taken, also one that has
+  Of the notes that come by the way of their group, those that a site above the term has
+  declared are left out, see declared_above.  Every other note is taken, also one that has
   been through an instance in a concept (owner, 2026-12-06).  prefix:
   the name of the fact, under which the copies of the rules marked by concept_export are
   bound; pos: where the proposition is written*)
@@ -2657,20 +2658,20 @@ fun import_at prefix pos fact ctxt =
             groups thy prepared |> filter (fn (A, u, _) => is_some (above (A, u)));
           (*of the ways by which the rules of one group come, the first, as at a site, also
             over the calls of the block; what a site above has declared is left out of the
-            rows so taken, so that the way of a group does not depend on it*)
+            notes so taken, so that the way of a group does not depend on it*)
           val elsewhere = provided_elsewhere thy (#thaw prepared (#term prepared));
           val (by_way, new) =
             groups |> maps (fn (A, u, fact) =>
-              rows_of thy A |> map (fn row => (A, u, fact, row)))
-            |> filter_out (fn (A, _, _, row) => elsewhere (A, row))
+              notes_of thy A |> map (fn note => (A, u, fact, note)))
+            |> filter_out (fn (A, _, _, note) => elsewhere (A, note))
             |> by_one_way thy
                 {reader = "", held = taken, blocked = [], group_of = group_of thy prepared,
-                 valid = valid_rows thy (Groups.get thy)};
+                 valid = valid_notes thy (Groups.get thy)};
           val todo =
-            by_way |> filter_out (fn (A, u, _, row) =>
-              declared_above thy (is_some prefix) (the (above (A, u))) row);
+            by_way |> filter_out (fn (A, u, _, note) =>
+              declared_above thy (is_some prefix) (the (above (A, u))) note);
           val {steps, bound, ...} =
-            import_rows thy
+            import_notes thy
              {prepared = prepared, make = proof_copy (import_simpset thy) parts,
               holds = #holds parts, handler = get_handler thy, todo = todo,
               concepts = map #1 groups, kind = No_Site, name = "",

@@ -25,7 +25,7 @@ concept_instance wn2: w
   by -
 
 text \<open>an instance of the concept of the other side that has a view onto w, declared after the
-  merge: of the two rows that the view has made of one rule, one before the merge by the
+  merge: of the two notes that the view has made of one rule, one before the merge by the
   other way and one after it by the way that stays, it takes the latter\<close>
 
 concept_instance qn: q0
@@ -50,11 +50,11 @@ fun shown th =
   |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
   if ok then () else Unsynchronized.change failures (cons label));
-val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w");
+val notes = Concept_Import.notes_of thy (Sign.intern_const thy "w");
 fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
-      String.isSubstring text (shown rule)) rows;
+      String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) name;
 (*the copies of a site that have every part*)
 fun copies name parts =
@@ -80,7 +80,7 @@ fun one_name site parts way =
 
 in
 
-val _ = List.app (fn {rule, ...} => out ("  row of w: " ^ shown rule)) rows;
+val _ = List.app (fn {rule, ...} => out ("  note of w: " ^ shown rule)) notes;
 val _ =
   Concept_Import.site_names thy |> List.app (fn name =>
     (out ("site " ^ name);

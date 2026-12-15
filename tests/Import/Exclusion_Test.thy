@@ -1,6 +1,6 @@
 (*test of the exclusion of a part given by a term, P = t (5.3 of CONCEPT_E_IMPORT_PLAN.md,
   "how the two exclusions are judged"; concept E, 2026-12-07).  Every rule is marked, so that
-  a named copy shows where its row is imported*)
+  a named copy shows where its note is imported*)
 theory Exclusion_Test
   imports Concept.Concept
 begin
@@ -64,7 +64,7 @@ lemma (in r8) r_rule [simp, concept_export]: "tag_r (r8.zero \<S>) = True"
 lemma (in c8) c_rule [simp, concept_export]: "tag_c (c8.flag \<S>) = True"
   sorry
 
-text \<open>an instance in r8, opened in its block: its rows are rows of r8\<close>
+text \<open>an instance in r8, opened in its block: its notes are notes of r8\<close>
 
 concept_instance (in r8) rs: r8
   where carrier = H  one = "m8.one (r8.m8 \<S>)"  zero = "r8.zero \<S>"  rv.one = "m8.one (r8.rv \<S>)"
@@ -100,12 +100,12 @@ ML_val \<open>
   val thy = \<^theory>;
   val a = XTest.named thy "cA" and b = XTest.named thy "cB" and c = XTest.named thy "cC";
   val _ = XTest.named thy "zr8";
-  val _ = XTest.check "cA, r8 = zr8 without parameters and conditions: the rows of r8 and m8 are not imported"
+  val _ = XTest.check "cA, r8 = zr8 without parameters and conditions: the notes of r8 and m8 are not imported"
     (XTest.has_rule a "c_rule" andalso not (XTest.has_rule a "r_rule") andalso
       not (XTest.has_rule a "m_rule"));
-  val _ = XTest.check "cB, r8 = pr8 3 with a parameter: every row is imported"
+  val _ = XTest.check "cB, r8 = pr8 3 with a parameter: every note is imported"
     (XTest.has_rule b "c_rule" andalso XTest.has_rule b "r_rule" andalso XTest.has_rule b "m_rule");
-  val _ = XTest.check "cC, r8 = qr8 with a condition: every row is imported"
+  val _ = XTest.check "cC, r8 = qr8 with a condition: every note is imported"
     (XTest.has_rule c "c_rule" andalso XTest.has_rule c "r_rule" andalso XTest.has_rule c "m_rule");
 \<close>
 
@@ -134,7 +134,7 @@ proof -
     fun bound name = can (Proof_Context.get_thms \<^context>) name;
     val found = filter bound ["K.c8.c_rule", "K.r8.r_rule", "K.m8.m_rule"];
     val _ = XTest.out ("  names below K: " ^ commas found);
-    val _ = XTest.check "use_concept at cP True, r8 = zr8: the rows of r8 and m8 are not imported"
+    val _ = XTest.check "use_concept at cP True, r8 = zr8: the notes of r8 and m8 are not imported"
       (found = ["K.c8.c_rule"]);
   \<close>
   show ?thesis ..
@@ -142,7 +142,7 @@ qed
 
 text \<open>a view whose header gives a node as a whole by a term whose hidden field is True, so that
   the view has a node equation: the m8 node of the view zz of d9 is zm8.  At the view site the
-  rows on that node are not made, those of cm9 itself are\<close>
+  notes on that node are not made, those of cm9 itself are\<close>
 
 consts tag_cm :: "bool \<Rightarrow> bool"
 
@@ -160,17 +160,17 @@ ML_val \<open>
   val _ = XTest.out ("  nodes of d9.zz: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
   val made =
-    Concept_Import.rows_of thy d9 |> filter (is_some o #origin)
+    Concept_Import.notes_of thy d9 |> filter (is_some o #origin)
     |> map (fn {rule, ...} => XTest.shown ctxt rule);
-  val _ = List.app (fn s => XTest.out ("  row of d9 made at a view: " ^ s)) made;
-  val _ = XTest.check "the view zz of d9: the row of cm9 is made, that of m8 on the node is not"
+  val _ = List.app (fn s => XTest.out ("  note of d9 made at a view: " ^ s)) made;
+  val _ = XTest.check "the view zz of d9: the note of cm9 is made, that of m8 on the node is not"
     (not (null nodes) andalso exists (String.isSubstring "tag_cm") made andalso
       not (exists (String.isSubstring "tag_m ") made));
 \<close>
 
-text \<open>the rows of r8 that its view rv and its instance rs make come to zr8 and not to cA (2026-12-07,
+text \<open>the notes of r8 that its view rv and its instance rs make come to zr8 and not to cA (2026-12-07,
   review BC7); then the block of c8 opens rs2, an instance of r8 that the block of r8 has not
-  opened, through the node: those rows are rows of c8, which zr8 does not read, so cA takes
+  opened, through the node: those notes are notes of c8, which zr8 does not read, so cA takes
   them\<close>
 
 ML_val \<open>
@@ -180,11 +180,11 @@ ML_val \<open>
       (Concept_Import.copies_at thy (Sign.intern_const thy name));
   val at_cA = shown_copies "cA" and at_zr8 = shown_copies "zr8";
   val _ = List.app (fn c => XTest.out ("  copy at cA: " ^ c)) at_cA;
-  val _ = XTest.check "the rows of r8 made at rs: at zr8, not at cA"
+  val _ = XTest.check "the notes of r8 made at rs: at zr8, not at cA"
     (exists (String.isSubstring "r8.rs zr8") at_zr8 andalso
       not (exists (String.isSubstring "r8.rs") at_cA));
   val names_zr8 = XTest.named thy "zr8" and names_cA = XTest.named thy "cA";
-  val _ = XTest.check "the rows of r8 made at its view rv: at zr8, not at cA"
+  val _ = XTest.check "the notes of r8 made at its view rv: at zr8, not at cA"
     (exists (String.isPrefix "r8.rv.") names_zr8 andalso
       not (exists (String.isSubstring "rv") names_cA));
 \<close>
@@ -197,14 +197,14 @@ ML_val \<open>
     map (fn {copy, ...} => XTest.shown \<^context> copy)
       (Concept_Import.copies_at thy (Sign.intern_const thy "cA"));
   val _ = List.app (fn c => XTest.out ("  copy at cA: " ^ c)) at_cA;
-  val _ = XTest.check "the block of c8 opens rs2 through the node: cA takes those rows"
+  val _ = XTest.check "the block of c8 opens rs2 through the node: cA takes those notes"
     (exists (String.isSubstring "r8.rs2") at_cA andalso
       not (exists (String.isSubstring "rs2") (XTest.named thy "zr8")));
 \<close>
 
 text \<open>a node whose path passes through a view with a qualifier: the view x of vq has the node of
-  its view rv given as zm8; at the view site the rows that r8 has from rv are not made, the
-  other rows of r8 are\<close>
+  its view rv given as zm8; at the view site the notes that r8 has from rv are not made, the
+  other notes of r8 are\<close>
 
 concept 'a vq = carrier :: "'a set" + x: "int r8" where one = "1"  zero = "0"  rv = zm8
 
@@ -213,20 +213,20 @@ ML_val \<open>
   val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "vq.x");
   val _ = XTest.out ("  nodes of vq.x: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
-  val rows = Concept_Import.rows_of thy (Sign.intern_const thy "vq");
+  val notes = Concept_Import.notes_of thy (Sign.intern_const thy "vq");
   fun through_rv (Concept_Import.Made (_, Concept_Import.Made (s, _))) = String.isSuffix "r8.rv" s
     | through_rv _ = false;
   fun from_x (Concept_Import.Made (s, _)) = String.isSuffix "vq.x" s
     | from_x _ = false;
-  val _ = XTest.check "the view x of vq: none of the rows of r8 from rv, the other rows of r8"
-    (not (null nodes) andalso not (exists (through_rv o #id) rows) andalso
-      exists (from_x o #id) rows);
+  val _ = XTest.check "the view x of vq: none of the notes of r8 from rv, the other notes of r8"
+    (not (null nodes) andalso not (exists (through_rv o #id) notes) andalso
+      exists (from_x o #id) notes);
 \<close>
 
 text \<open>a node whose path passes through a view with a qualifier and then further down (review of
   2026-12-07, AD4): the view y of e9 has the node of cv.m8 given as zm8, where cv is a view of
-  k9 on cm9 and m8 is the major parent of cm9.  The site of cv makes rows of k9 from the
-  tables of cm9 and of m8; at the view y the rows from m8 are not made, the row from cm9 is\<close>
+  k9 on cm9 and m8 is the major parent of cm9.  The site of cv makes notes of k9 from the
+  tables of cm9 and of m8; at the view y the notes from m8 are not made, the note from cm9 is\<close>
 
 concept 'a k9 = carrier :: "'a set" + cv: "'a cm9" where carrier = carrier
 concept 'a e9 = carrier :: "'a set" + y: "int k9" where cv.m8 = zm8
@@ -237,22 +237,22 @@ ML_val \<open>
   val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "e9.y");
   val _ = XTest.out ("  nodes of e9.y: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
-  fun shown ({rule, ...}: Concept_Import.row) = XTest.shown ctxt rule;
+  fun shown ({rule, ...}: Concept_Import.note) = XTest.shown ctxt rule;
   fun through_cv (Concept_Import.Made (_, Concept_Import.Made (s, _))) = String.isSuffix "k9.cv" s
     | through_cv _ = false;
   val from_cv =
-    Concept_Import.rows_of thy (Sign.intern_const thy "e9") |> filter (through_cv o #id)
+    Concept_Import.notes_of thy (Sign.intern_const thy "e9") |> filter (through_cv o #id)
     |> map shown;
-  val _ = List.app (fn s => XTest.out ("  row of e9 made at y from a row made at cv: " ^ s)) from_cv;
-  val _ = XTest.check "the view y of e9: from the rows made at cv, that of cm9, not those of m8"
+  val _ = List.app (fn s => XTest.out ("  note of e9 made at y from a note made at cv: " ^ s)) from_cv;
+  val _ = XTest.check "the view y of e9: from the notes made at cv, that of cm9, not those of m8"
     (not (null nodes) andalso exists (String.isSubstring "tag_cm") from_cv andalso
       not (exists (String.isSubstring "tag_m ") from_cv));
 \<close>
 
 text \<open>a node that the closure of the node equations supplies: gh8 gives the node m8 of its view GA
-  by MA; dd8 gives the node GA of its view h by its view G.  The rule of g8 gives gh8 a row made
+  by MA; dd8 gives the node GA of its view h by its view G.  The rule of g8 gives gh8 a note made
   at GA, which is not made at h.  The closure supplies the node h.mh8.MA (MA of the major parent
-  of gh8), on which the rows of m8 are not made either; the rows that the view MB, no node, makes
+  of gh8), on which the notes of m8 are not made either; the notes that the view MB, no node, makes
   are\<close>
 
 consts tag_g8 :: "'a \<Rightarrow> bool"
@@ -270,26 +270,26 @@ ML_val \<open>
   val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "dd8.h");
   val _ = XTest.out ("  nodes of dd8.h: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
-  val rows = Concept_Import.rows_of thy (Sign.intern_const thy "dd8");
+  val notes = Concept_Import.notes_of thy (Sign.intern_const thy "dd8");
   fun made_at suffix (Concept_Import.Made (s, id)) = String.isSuffix suffix s orelse made_at suffix id
     | made_at _ _ = false;
-  fun at_h ({id, ...}: Concept_Import.row) =
+  fun at_h ({id, ...}: Concept_Import.note) =
     (case id of Concept_Import.Made (s, _) => String.isSuffix "dd8.h" s | _ => false);
-  fun at_g ({id, ...}: Concept_Import.row) =
+  fun at_g ({id, ...}: Concept_Import.note) =
     (case id of Concept_Import.Made (s, _) => String.isSuffix "dd8.G" s | _ => false);
-  fun shown ({rule, ...}: Concept_Import.row) = XTest.shown \<^context> rule;
-  val made_at_g = map shown (filter at_g rows);
-  val _ = List.app (fn s => XTest.out ("  row of dd8 made at G: " ^ s)) made_at_g;
+  fun shown ({rule, ...}: Concept_Import.note) = XTest.shown \<^context> rule;
+  val made_at_g = map shown (filter at_g notes);
+  val _ = List.app (fn s => XTest.out ("  note of dd8 made at G: " ^ s)) made_at_g;
   val _ = XTest.check "dd8.h: the supplied node h.mh8.MA is among its nodes"
     (exists (fn {views, ...} => exists (String.isSuffix "mh8.MA") views) nodes);
-  val _ = XTest.check "dd8.h: no rows that came through the written node GA, where gh8 has one"
-    (exists (made_at "gh8.GA" o #id) (Concept_Import.rows_of thy (Sign.intern_const thy "gh8"))
-      andalso not (exists (fn r => at_h r andalso made_at "gh8.GA" (#id r)) rows));
-  val _ = XTest.check "dd8.h: no rows that came through the supplied node mh8.MA"
-    (not (exists (fn r => at_h r andalso made_at "mh8.MA" (#id r)) rows));
-  val _ = XTest.check "dd8.h: the rows that came through the view MB, no node, are made"
-    (exists (fn r => at_h r andalso made_at "mh8.MB" (#id r)) rows);
-  val _ = XTest.check "dd8.G: the rows of g8 and m8 are made there"
+  val _ = XTest.check "dd8.h: no notes that came through the written node GA, where gh8 has one"
+    (exists (made_at "gh8.GA" o #id) (Concept_Import.notes_of thy (Sign.intern_const thy "gh8"))
+      andalso not (exists (fn r => at_h r andalso made_at "gh8.GA" (#id r)) notes));
+  val _ = XTest.check "dd8.h: no notes that came through the supplied node mh8.MA"
+    (not (exists (fn r => at_h r andalso made_at "mh8.MA" (#id r)) notes));
+  val _ = XTest.check "dd8.h: the notes that came through the view MB, no node, are made"
+    (exists (fn r => at_h r andalso made_at "mh8.MB" (#id r)) notes);
+  val _ = XTest.check "dd8.G: the notes of g8 and m8 are made there"
     (exists (String.isSubstring "tag_g8") made_at_g andalso
       exists (String.isSubstring "tag_m ") made_at_g);
 \<close>

@@ -266,17 +266,17 @@ ML_val \<open>
 \<close>
 
 
-section \<open>No rows (T_B4)\<close>
+section \<open>No notes (T_B4)\<close>
 
 lemma (in ghom7) b4 [intro]: "tag_n (units7 (grp7.mon7 (ghom7.GA \<S>)))" sorry
 
 ML_val \<open>
   val thy = \<^theory>;
-  val rows =
-    Concept_Import.rows_of thy (Sign.intern_type thy "ghom7")
+  val notes =
+    Concept_Import.notes_of thy (Sign.intern_type thy "ghom7")
     |> filter (String.isSubstring "tag_n" o OTest.shown \<^context> o #rule);
-  val _ = OTest.check "no row is made at ghom7 itself: the rule has its own row only"
-    (case rows of [{id = Concept_Import.Own _, ...}] => true | _ => false);
+  val _ = OTest.check "no note is made at ghom7 itself: the rule has its own note only"
+    (case notes of [{id = Concept_Import.Own _, ...}] => true | _ => false);
   val _ = OTest.check "the copy is declared"
     (OTest.by_blast \<^context> "ghom7 h \<Longrightarrow> tag_n (units7 (mhom7.MA (ghom7.mhom7 h)))");
 \<close>

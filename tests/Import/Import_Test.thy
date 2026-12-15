@@ -48,9 +48,9 @@ fun is_open ctxt name =
     SOME full => Concept_Import.is_open (Proof_Context.theory_of ctxt) full
   | NONE => false);
 
-fun rows ctxt concept =
+fun notes ctxt concept =
   let val thy = Proof_Context.theory_of ctxt in
-    Concept_Import.rows_of thy (Sign.intern_const thy concept)
+    Concept_Import.notes_of thy (Sign.intern_const thy concept)
   end;
 
 (*the simp rules of the context with this text in them, their variables without indexes*)
@@ -75,8 +75,8 @@ fun dump ctxt concepts =
              [] => ""
            | others => "   other forms: " ^ commas (map (shown ctxt) others))))));
     concepts |> List.app (fn c =>
-      (out ("rows of " ^ c ^ ":");
-       rows ctxt c |> List.app (fn {rule, sources, through_body, export, ...} =>
+      (out ("notes of " ^ c ^ ":");
+       notes ctxt c |> List.app (fn {rule, sources, through_body, export, ...} =>
          out ("  " ^ shown ctxt rule ^ "   [" ^
            commas (map (fn src =>
              #1 (Token.name_of_src src) ^
@@ -195,7 +195,7 @@ concept_instance zint: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
   by (auto simp: algebra_simps)
 
-text \<open>an instance of group: the rows of monoid under the view of the major parent, and those
+text \<open>an instance of group: the notes of monoid under the view of the major parent, and those
   of group\<close>
 
 concept_instance zg: group
@@ -219,7 +219,7 @@ val _ = Test.check "zg: l_inv" (Test.has \<^context> "zg" "- ?x + ?x = 0");
 
 section \<open>A view; a deletion\<close>
 
-text \<open>the copies of a view are rows of the concept that has it, and reach the instances of
+text \<open>the copies of a view are notes of the concept that has it, and reach the instances of
   that concept; a deletion follows them, and deletes the one rule\<close>
 
 concept 'a order = carrier :: "'a set" + le :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
@@ -253,17 +253,17 @@ val _ = Test.check "before the deletion: both are simp rules"
 declare (in order) le_both [simp del]
 
 ML \<open>
-val _ = Test.check "preorder: two rows and the row of the deletion"
-  (length (Test.rows \<^context> "preorder") = 3);
+val _ = Test.check "preorder: two notes and the note of the deletion"
+  (length (Test.notes \<^context> "preorder") = 3);
 val _ = Test.check "after the deletion: le_refl is a simp rule still"
   (length (Test.simp_rules \<^context> "?x \<in> UNIV \<Longrightarrow> ?x \<le> ?x \<equiv> True") = 1);
 val _ = Test.check "after the deletion: le_both is none"
   (null (Test.simp_rules \<^context> "?x \<le> ?y \<and> ?y \<le> ?x"));
-val preorder_rows = length (Test.rows \<^context> "preorder");
+val preorder_notes = length (Test.notes \<^context> "preorder");
 val natle_copies = length (Test.copies \<^context> "natle");
 \<close>
 
-text \<open>a rule whose only declaration has no handler gets no copy, and the view makes no row
+text \<open>a rule whose only declaration has no handler gets no copy, and the view makes no note
   of it\<close>
 
 lemma (in order) le_trans [trans]:
@@ -271,21 +271,21 @@ lemma (in order) le_trans [trans]:
   sorry
 
 ML \<open>
-val _ = Test.check "a declaration without a handler: no row of the host, nothing held"
-  (length (Test.rows \<^context> "preorder") = preorder_rows andalso
+val _ = Test.check "a declaration without a handler: no note of the host, nothing held"
+  (length (Test.notes \<^context> "preorder") = preorder_notes andalso
     length (Test.copies \<^context> "natle") = natle_copies andalso
-    length (Test.rows \<^context> "order") = 4);
+    length (Test.notes \<^context> "order") = 4);
 \<close>
 
-text \<open>the same for a rule whose copy the view has made a row of before: the view gives the
-  host only the deletions of a row that gets no copy\<close>
+text \<open>the same for a rule whose copy the view has made a note of before: the view gives the
+  host only the deletions of a note that gets no copy\<close>
 
 declare (in order) le_refl [trans]
 
 ML \<open>
-val _ = Test.check "a declaration without a handler of a rule hosted before: no row of the host"
-  (length (Test.rows \<^context> "preorder") = preorder_rows andalso
-    length (Test.rows \<^context> "order") = 5);
+val _ = Test.check "a declaration without a handler of a rule hosted before: no note of the host"
+  (length (Test.notes \<^context> "preorder") = preorder_notes andalso
+    length (Test.notes \<^context> "order") = 5);
 \<close>
 
 
@@ -356,8 +356,8 @@ val _ = Test.check "fin: not opened at its declaration" (not (Test.is_open \<^co
 
 section \<open>An instance in a concept\<close>
 
-text \<open>opened in the block: what it declares is a row of the concept, under the premise of
-  the concept, and reaches the instances of the concept; such a row is not imported at an
+text \<open>opened in the block: what it declares is a note of the concept, under the premise of
+  the concept, and reaches the instances of the concept; such a note is not imported at an
   instance in a concept\<close>
 
 concept_instance (in monoid) sub: monoid
@@ -378,14 +378,14 @@ ML \<open>
 val _ = Test.check "monoid.sub: opened" (Test.is_open \<^context> "monoid.sub");
 val _ = Test.check "monoid.sub: one_in"
   (Test.has \<^context> "monoid.sub" "concept (monoid.sub ?S ?H) \<Longrightarrow> monoid.one ?S \<in> ?H");
-val _ = Test.check "monoid: the row of one_in at sub, under the premise of monoid"
+val _ = Test.check "monoid: the note of one_in at sub, under the premise of monoid"
   (exists (fn {rule, through_body, ...} =>
     through_body andalso
     String.isSubstring "monoid ?S; concept (monoid.sub ?S ?H)\<rbrakk> \<Longrightarrow> monoid.one ?S \<in> ?H"
-      (Test.shown \<^context> rule)) (Test.rows \<^context> "monoid"));
+      (Test.shown \<^context> rule)) (Test.notes \<^context> "monoid"));
 val _ = Test.check "zint: one_in at sub"
   (Test.has \<^context> "zint" "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H");
-val _ = Test.check "monoid.sub: the row made there is not imported there"
+val _ = Test.check "monoid.sub: the note made there is not imported there"
   (not (Test.has \<^context> "monoid.sub" "monoid.sub (monoid.sub"));
 \<close>
 
@@ -533,7 +533,7 @@ val _ = Test.check "zint: the same rule without such an equation"
   (Test.has \<^context> "zint" "dbl zint 0 = 0");
 \<close>
 
-text \<open>the simp rules that the package adds for assumptions of a header are rows; a copy
+text \<open>the simp rules that the package adds for assumptions of a header are notes; a copy
   under a premise whose left-hand side does not show the instance is no simp rule\<close>
 
 concept 'a pointed = carrier :: "'a set" + point :: 'a
@@ -552,15 +552,15 @@ concept_instance pc: pointed
 import_concept pc
 
 ML \<open>
-val _ = Test.check "pointed: two rows for its header"
-  (length (filter #header (Test.rows \<^context> "pointed")) = 2);
+val _ = Test.check "pointed: two notes for its header"
+  (length (filter #header (Test.notes \<^context> "pointed")) = 2);
 val _ = Test.check "pn: the rule for inside" (Test.has \<^context> "pn" "3 \<in> {0..5}");
 val _ = Test.check "pc: opened" (Test.is_open \<^context> "pc");
 val _ = Test.check "pc: no copy under the premise without the instance on the left"
   (null (Test.copies \<^context> "pc"));
 \<close>
 
-text \<open>what these rows are for: an assumption of a header on a relation that simp knows nothing
+text \<open>what these notes are for: an assumption of a header on a relation that simp knows nothing
   of is proved by simp on the writing of an instance, by the copy alone\<close>
 
 consts good :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
@@ -583,7 +583,7 @@ val _ = Test.check "simp proves nothing of good elsewhere"
 \<close>
 
 text \<open>at a view: the copy under the premise of the concept of the view is a simp rule, as its
-  left-hand side shows the structure; the row made of it is a row for a header too, and reaches
+  left-hand side shows the structure; the note made of it is a note for a header too, and reaches
   the instances of that concept\<close>
 
 concept 'a twin = carrier :: "'a set" + p :: 'a + q :: 'a
@@ -598,10 +598,10 @@ val _ = Test.check "twin.vq: the rule for ok under the premise of twin"
   (Test.has \<^context> "twin.vq" "twin ?\<S> \<Longrightarrow> good (twin.carrier ?\<S>) (twin.q ?\<S>)");
 val _ = Test.check "twin.vq: it is a simp rule"
   (length (Test.simp_rules \<^context> "good (twin.carrier ?\<S>) (twin.q ?\<S>)") = 1);
-val _ = Test.check "twin: the row made at the view is a row for a header"
+val _ = Test.check "twin: the note made at the view is a note for a header"
   (exists (fn {rule, header, ...} =>
     header andalso String.isSubstring "good (twin.carrier" (Test.shown \<^context> rule))
-    (Test.rows \<^context> "twin"));
+    (Test.notes \<^context> "twin"));
 val _ = Test.check "t5: the rule for ok through the view" (Test.has \<^context> "t5" "good {0..5} 2");
 val _ = Test.check "t5: simp proves it" (Test.by_simp \<^context> "good {0..5} (2::nat)");
 \<close>
@@ -649,8 +649,8 @@ val _ = Test.check "after the deletion: simp does not prove ok on the writing of
   (not (Test.by_simp \<^context> "good {0..5} (0::nat)"));
 \<close>
 
-text \<open>a deletion carried to the rule of the package takes effect in front of its own row, so
-  that the addition of the row comes last at m5, as in the theory (review of 2026-12-07, CC2)\<close>
+text \<open>a deletion carried to the rule of the package takes effect in front of its own note, so
+  that the addition of the note comes last at m5, as in the theory (review of 2026-12-07, CC2)\<close>
 
 declare (in marked) ok [simp del, simp]
 
@@ -658,17 +658,17 @@ ML \<open>
 val _ = Test.check "ok [simp del, simp]: the theory has the rule, and m5 its copy"
   (length (Test.simp_rules \<^context> "good (marked.carrier ?\<S>) (marked.point ?\<S>)") = 1 andalso
    length (Test.simp_rules \<^context> "good {0..5} 0") = 1);
-val marked_rows = length (Test.rows \<^context> "marked");
+val marked_notes = length (Test.notes \<^context> "marked");
 \<close>
 
-text \<open>a row taken back gets the deletion that takes it back, and no other: rule del does not
+text \<open>a note taken back gets the deletion that takes it back, and no other: rule del does not
   know the rule of the package for ok\<close>
 
 declare (in marked) ok [simp del, rule del]
 
 ML \<open>
-val _ = Test.check "ok [simp del, rule del]: the row of the package taken back has simp del alone"
-  (case drop marked_rows (Test.rows \<^context> "marked") of
+val _ = Test.check "ok [simp del, rule del]: the note of the package taken back has simp del alone"
+  (case drop marked_notes (Test.notes \<^context> "marked") of
     [{header = true, sources = [src], ...}, {header = false, sources = [_, _], ...}] =>
       Concept_Import.is_deletion src andalso
         Long_Name.base_name (#1 (Token.name_of_src src)) = "simp"
@@ -821,7 +821,7 @@ concept_instance zpk: pk where carrier = "UNIV :: int set"  one = "0" by -
 concept_instance ppk: pk where carrier = "UNIV :: int set"  one = "n" for n :: int by -
 concept_instance cpk: pk where carrier = "UNIV :: nat set"  one = "0" if q: "qpk True" sorry
 
-ML \<open>val pk_rows_before = length (Test.rows \<^context> "pk")\<close>
+ML \<open>val pk_notes_before = length (Test.notes \<^context> "pk")\<close>
 
 context zpk begin import_concept ksub end
 context ppk begin import_concept ksub end
@@ -836,9 +836,9 @@ val _ = Test.check "in the context of ppk, with a parameter: the copy on ppk ?n"
 val _ = Test.check "in the context of cpk, with a condition: one premise, not concept cpk"
   (Test.has \<^context> "cpk|ksub" "concept (pk.ksub cpk ?H) \<Longrightarrow>" andalso
     not (Test.has \<^context> "cpk|ksub" "concept cpk"));
-val _ = Test.check "in the context of pk.ksub: the instance in the instance, and no row of pk"
+val _ = Test.check "in the context of pk.ksub: the instance in the instance, and no note of pk"
   (Test.has \<^context> "pk.ksub|ksub" "concept (pk.ksub (pk.ksub" andalso
-    length (Test.rows \<^context> "pk") = pk_rows_before);
+    length (Test.notes \<^context> "pk") = pk_notes_before);
 val zpk_copies = length (Test.copies \<^context> "zpk|ksub");
 val sites = length (Concept_Import.site_names \<^theory>);
 \<close>
@@ -858,28 +858,28 @@ val _ = Test.check "in the context of zpk, opened again: simp has the copy"
 \<close>
 end
 
-text \<open>the block opens the instance in the concept afterwards: its rows go into the table of pk,
+text \<open>the block opens the instance in the concept afterwards: its notes go into the table of pk,
   and zpk does not take them again, the group being taken in its context already\<close>
 
 import_concept (in pk) ksub
 
 ML \<open>
-val _ = Test.check "the block afterwards: rows of pk, the site of zpk takes none of them"
-  (length (Test.rows \<^context> "pk") > pk_rows_before andalso
+val _ = Test.check "the block afterwards: notes of pk, the site of zpk takes none of them"
+  (length (Test.notes \<^context> "pk") > pk_notes_before andalso
     not (Test.has \<^context> "zpk" "pk.ksub") andalso
     length (Test.copies \<^context> "zpk|ksub") = zpk_copies);
 \<close>
 
 text \<open>the record of the context of an instance in a concept is its own: the block opens the
-  same instance in the instance afterwards, and its rows go into the table of pk (2026-12-07)\<close>
+  same instance in the instance afterwards, and its notes go into the table of pk (2026-12-07)\<close>
 
-ML \<open>val pk_rows_mid = length (Test.rows \<^context> "pk")\<close>
+ML \<open>val pk_notes_mid = length (Test.notes \<^context> "pk")\<close>
 
 import_concept (in pk) ksub.ksub
 
 ML \<open>
-val _ = Test.check "the block opens ksub.ksub after the context of pk.ksub: rows of pk, copies there"
-  (length (Test.rows \<^context> "pk") > pk_rows_mid andalso
+val _ = Test.check "the block opens ksub.ksub after the context of pk.ksub: notes of pk, copies there"
+  (length (Test.notes \<^context> "pk") > pk_notes_mid andalso
     not (null (Test.copies \<^context> "pk.ksub.ksub")));
 val _ = Test.check "the named copy in the context of zpk: by the name of the instance and the path"
   (can (Proof_Context.get_thms \<^context>) "zpk.ksub.pk.pk_one");
@@ -891,7 +891,7 @@ val _ = Test.check "an unknown instance in the context of an instance in a conce
 text \<open>the block first while the table of pk2 is empty: every open site records its groups at
   once, so the command in the context of zpk2 takes nothing, and the rule that comes later
   reaches zpk2 by the block; at an instance with a parameter, not opened, the command in its
-  context takes the rows\<close>
+  context takes the notes\<close>
 
 concept 'a pk2 = carrier :: "'a set" + one :: 'a
 
@@ -915,7 +915,7 @@ lemma (in pk2) pk2_one [simp, concept_export]: "pk2.one \<S> \<in> pk2.carrier \
 ML \<open>
 val _ = Test.check "the block first, the table empty: the context of zpk2 takes nothing, zpk2 has it"
   (null (Test.copies \<^context> "zpk2|ksub2") andalso Test.has \<^context> "zpk2" "pk2.ksub2 zpk2");
-val _ = Test.check "at ppk2, not opened: the command in its context takes the rows"
+val _ = Test.check "at ppk2, not opened: the command in its context takes the notes"
   (Test.has \<^context> "ppk2|ksub2" "pk2.ksub2 (ppk2 ?n)");
 \<close>
 
@@ -937,7 +937,7 @@ text \<open>the rules of a concept on one structure term are imported by one way
   instance in a concept that a parent has opened already, and one that a view has brought
   already, take nothing\<close>
 
-ML \<open>val rows_before = length (Test.rows \<^context> "comm_monoid")\<close>
+ML \<open>val notes_before = length (Test.notes \<^context> "comm_monoid")\<close>
 
 import_concept (in comm_monoid) sub
 
@@ -947,10 +947,10 @@ concept 'a wrap = carrier :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow>
 ML \<open>
 val _ = Test.check "comm_monoid.sub: opened, and it takes nothing"
   (Test.is_open \<^context> "comm_monoid.sub" andalso null (Test.copies \<^context> "comm_monoid.sub") andalso
-    length (Test.rows \<^context> "comm_monoid") = rows_before);
+    length (Test.notes \<^context> "comm_monoid") = notes_before);
 val _ = Test.check "wrap.m: the view brings the rules at sub"
   (Test.has \<^context> "wrap.m" "concept (monoid.sub (wrap.m ?\<S>) ?H)");
-val rows_before = length (Test.rows \<^context> "wrap");
+val notes_before = length (Test.notes \<^context> "wrap");
 \<close>
 
 import_concept (in wrap) m.sub
@@ -958,7 +958,7 @@ import_concept (in wrap) m.sub
 ML \<open>
 val _ = Test.check "wrap.m.sub: opened, and it takes nothing"
   (Test.is_open \<^context> "wrap.m.sub" andalso null (Test.copies \<^context> "wrap.m.sub") andalso
-    length (Test.rows \<^context> "wrap") = rows_before);
+    length (Test.notes \<^context> "wrap") = notes_before);
 \<close>
 
 text \<open>also while the concept has no rule yet: the way that came first takes the rules that
@@ -987,7 +987,7 @@ val _ = Test.check "b0.part: the first way takes the rule that comes later"
   (Test.has \<^context> "b0.part" "?x \<in> ?A \<or> False");
 val _ = Test.check "b1.part: the second way takes nothing"
   (Test.is_open \<^context> "b1.part" andalso null (Test.copies \<^context> "b1.part") andalso
-    null (Test.rows \<^context> "b1"));
+    null (Test.notes \<^context> "b1"));
 \<close>
 
 
@@ -1109,7 +1109,7 @@ declare (in pointed) to_b0 [concept_export]
 declare (in pointed) to_b0 [concept_intro del]
 
 ML \<open>
-val _ = Test.check "pn7: the later row has a name" (Test.fact \<^context> "pn7.to_b0" "b0 (wrapc {..7})");
+val _ = Test.check "pn7: the later note has a name" (Test.fact \<^context> "pn7.to_b0" "b0 (wrapc {..7})");
 val _ = Test.check "pn7: after the deletion concept_fact proves neither"
   (not (Test.provable \<^context> "b0 (wrapc {0::nat..7})") andalso
     not (Test.provable \<^context> "b0 (wrapc {..7::nat})"));
@@ -1275,32 +1275,32 @@ val hdp = hd_rules "hdp" "hpa" "hpb" "hpr";
 val hdq = hd_rules "hdq" "hqa" "hqb" "hqr";
 fun hd_count ctxt k (rule, copy) =
   length (Test.simp_rules ctxt rule) = k andalso length (Test.simp_rules ctxt copy) = k;
-fun hd_new_rows ctxt c n =
+fun hd_new_notes ctxt c n =
   let
-    val rows = drop n (Test.rows ctxt c);
-    val _ = rows |> List.app (fn {rule, header, ...}: Concept_Import.row =>
-      Test.out ("  new row of " ^ c ^ (if header then " (header): " else ": ") ^ Test.shown ctxt rule));
-  in rows end;
+    val notes = drop n (Test.notes ctxt c);
+    val _ = notes |> List.app (fn {rule, header, ...}: Concept_Import.note =>
+      Test.out ("  new note of " ^ c ^ (if header then " (header): " else ": ") ^ Test.shown ctxt rule));
+  in notes end;
 (*the deletion written as decl in a theory: the rule i of the concept c and its copy are gone, and
-  one row is recorded, the header row with the deletion*)
+  one note is recorded, the header note with the deletion*)
 fun hd_deleted_in_theory ctxt (c, rules) i n decl =
-  let val rows = hd_new_rows ctxt c n in
+  let val notes = hd_new_notes ctxt c n in
     Test.check (decl ^ ": the rule of the package and its copy are gone")
       (hd_count ctxt 0 (nth rules i));
-    Test.check (decl ^ ": one new row, the header row with the deletion")
-      (case rows of
-        [{header = true, sources = [src], ...}: Concept_Import.row] => Concept_Import.is_deletion src
+    Test.check (decl ^ ": one new note, the header note with the deletion")
+      (case notes of
+        [{header = true, sources = [src], ...}: Concept_Import.note] => Concept_Import.is_deletion src
       | _ => false)
   end;
-(*the same in a block, where the row of the fact itself follows the header row*)
+(*the same in a block, where the note of the fact itself follows the header note*)
 fun hd_deleted_in_block ctxt (c, rules) i n decl =
-  let val rows = hd_new_rows ctxt c n in
+  let val notes = hd_new_notes ctxt c n in
     Test.check (decl ^ ": the rule of the package and its copy are gone")
       (hd_count ctxt 0 (nth rules i));
-    Test.check (decl ^ ": the header row with the deletion, then the row of the fact")
-      (case rows of
-        [{header = true, sources = [src], ...}: Concept_Import.row,
-         {header = false, sources = [_], ...}: Concept_Import.row] => Concept_Import.is_deletion src
+    Test.check (decl ^ ": the header note with the deletion, then the note of the fact")
+      (case notes of
+        [{header = true, sources = [src], ...}: Concept_Import.note,
+         {header = false, sources = [_], ...}: Concept_Import.note] => Concept_Import.is_deletion src
       | _ => false)
   end;
 val _ = Test.check "hdp, hdq: the rules of the package for eq, neg, both, rel and their copies are simp"
@@ -1312,64 +1312,64 @@ declare hdp.eq[THEN Eq_TrueI, simp del]
 ML \<open>
 val _ = Test.check "hdp.eq[THEN Eq_TrueI, simp del]: the rule of the package and its copy stay"
   (hd_count \<^context> 1 (nth (#2 hdp) 0));
-val hdp_rows = length (Test.rows \<^context> "hdp");
+val hdp_notes = length (Test.notes \<^context> "hdp");
 \<close>
 
 declare hdp.eq[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_theory \<^context> hdp 0 hdp_rows "hdp.eq[THEN eqTrueI, simp del]";
-val hdp_rows = length (Test.rows \<^context> "hdp");
+val _ = hd_deleted_in_theory \<^context> hdp 0 hdp_notes "hdp.eq[THEN eqTrueI, simp del]";
+val hdp_notes = length (Test.notes \<^context> "hdp");
 \<close>
 
 declare hdp.neg[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_theory \<^context> hdp 1 hdp_rows "hdp.neg[THEN eqTrueI, simp del]";
-val hdp_rows = length (Test.rows \<^context> "hdp");
+val _ = hd_deleted_in_theory \<^context> hdp 1 hdp_notes "hdp.neg[THEN eqTrueI, simp del]";
+val hdp_notes = length (Test.notes \<^context> "hdp");
 \<close>
 
 declare hdp.both[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_theory \<^context> hdp 2 hdp_rows "hdp.both[THEN eqTrueI, simp del]";
-val hdq_rows = length (Test.rows \<^context> "hdq");
+val _ = hd_deleted_in_theory \<^context> hdp 2 hdp_notes "hdp.both[THEN eqTrueI, simp del]";
+val hdq_notes = length (Test.notes \<^context> "hdq");
 \<close>
 
 declare (in hdq) eq[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_block \<^context> hdq 0 hdq_rows "(in hdq) eq[THEN eqTrueI, simp del]";
-val hdq_rows = length (Test.rows \<^context> "hdq");
+val _ = hd_deleted_in_block \<^context> hdq 0 hdq_notes "(in hdq) eq[THEN eqTrueI, simp del]";
+val hdq_notes = length (Test.notes \<^context> "hdq");
 \<close>
 
 declare (in hdq) neg[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_block \<^context> hdq 1 hdq_rows "(in hdq) neg[THEN eqTrueI, simp del]";
-val hdq_rows = length (Test.rows \<^context> "hdq");
+val _ = hd_deleted_in_block \<^context> hdq 1 hdq_notes "(in hdq) neg[THEN eqTrueI, simp del]";
+val hdq_notes = length (Test.notes \<^context> "hdq");
 \<close>
 
 declare (in hdq) both[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_block \<^context> hdq 2 hdq_rows "(in hdq) both[THEN eqTrueI, simp del]";
+val _ = hd_deleted_in_block \<^context> hdq 2 hdq_notes "(in hdq) both[THEN eqTrueI, simp del]";
 val _ = Test.check "after the deletions of eq, neg and both: the rules of rel and their copies stay"
   (hd_count \<^context> 1 (nth (#2 hdp) 3) andalso hd_count \<^context> 1 (nth (#2 hdq) 3));
-val hdp_rows = length (Test.rows \<^context> "hdp");
-val hdq_rows = length (Test.rows \<^context> "hdq");
+val hdp_notes = length (Test.notes \<^context> "hdp");
+val hdq_notes = length (Test.notes \<^context> "hdq");
 \<close>
 
 declare hdp.rel[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_theory \<^context> hdp 3 hdp_rows "hdp.rel[THEN eqTrueI, simp del]";
+val _ = hd_deleted_in_theory \<^context> hdp 3 hdp_notes "hdp.rel[THEN eqTrueI, simp del]";
 \<close>
 
 declare (in hdq) rel[THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_block \<^context> hdq 3 hdq_rows "(in hdq) rel[THEN eqTrueI, simp del]";
+val _ = hd_deleted_in_block \<^context> hdq 3 hdq_notes "(in hdq) rel[THEN eqTrueI, simp del]";
 \<close>
 
 text \<open>an assumption written at the meta level (\<equiv>, &&&) is stored as written, so that eqTrueI
@@ -1408,37 +1408,37 @@ val _ = Test.check "hmp, hmq: the rules of the package for me and mc and their c
   (forall (hd_count \<^context> 1) (#2 hmp @ #2 hmq));
 val _ = Test.check "hmp.me and hmp.mc are stored as written: eqTrueI does not apply to them"
   (not (exists (can (fn th => th RS @{thm eqTrueI})) @{thms hmp.me hmp.mc}));
-val hmp_rows = length (Test.rows \<^context> "hmp");
+val hmp_notes = length (Test.notes \<^context> "hmp");
 \<close>
 
 declare hmp.me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_theory \<^context> hmp 0 hmp_rows
+val _ = hd_deleted_in_theory \<^context> hmp 0 hmp_notes
   "hmp.me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
-val hmp_rows = length (Test.rows \<^context> "hmp");
+val hmp_notes = length (Test.notes \<^context> "hmp");
 \<close>
 
 declare hmp.mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_theory \<^context> hmp 1 hmp_rows
+val _ = hd_deleted_in_theory \<^context> hmp 1 hmp_notes
   "hmp.mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
-val hmq_rows = length (Test.rows \<^context> "hmq");
+val hmq_notes = length (Test.notes \<^context> "hmq");
 \<close>
 
 declare (in hmq) me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_block \<^context> hmq 0 hmq_rows
+val _ = hd_deleted_in_block \<^context> hmq 0 hmq_notes
   "(in hmq) me[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
-val hmq_rows = length (Test.rows \<^context> "hmq");
+val hmq_notes = length (Test.notes \<^context> "hmq");
 \<close>
 
 declare (in hmq) mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]
 
 ML \<open>
-val _ = hd_deleted_in_block \<^context> hmq 1 hmq_rows
+val _ = hd_deleted_in_block \<^context> hmq 1 hmq_notes
   "(in hmq) mc[unfolded atomize_eq atomize_conj, THEN eqTrueI, simp del]";
 \<close>
 
@@ -1450,8 +1450,8 @@ val _ = Test.check "inside [iff del]: the rule of the package and its copy at pn
     null (Test.simp_rules \<^context> "3 \<in> {0..5} \<equiv> True"));
 \<close>
 
-text \<open>a deletion in the context of a concept finds the other own rows as a deletion in a
-  theory does: another row of the same rewrite rule is taken back, so that its copies go too,
+text \<open>a deletion in the context of a concept finds the other own notes as a deletion in a
+  theory does: another note of the same rewrite rule is taken back, so that its copies go too,
   and the theory can add it again; tag_stated itself was never a simp rule, so that no site
   holds a copy of it\<close>
 
@@ -1466,7 +1466,7 @@ lemma (in pointed) tag_eq [simp]: "tagd (pointed.carrier \<S>) (pointed.point \<
 ML \<open>
 val _ = Test.check "tag_eq: its copy at pn is a simp rule"
   (length (Test.simp_rules \<^context> "tagd {0..5} 3 \<equiv> True") = 1);
-val pointed_rows = length (Test.rows \<^context> "pointed");
+val pointed_notes = length (Test.notes \<^context> "pointed");
 \<close>
 
 declare (in pointed) tag_stated [simp del]
@@ -1476,8 +1476,8 @@ val _ = Test.check "tag_stated [simp del]: the rule of tag_eq is no simp rule"
   (null (Test.simp_rules \<^context> "tagd (pointed.carrier ?\<S>) (pointed.point ?\<S>)"));
 val _ = Test.check "tag_stated [simp del]: the copy of tag_eq at pn is none"
   (null (Test.simp_rules \<^context> "tagd {0..5} 3"));
-val _ = Test.check "tag_stated [simp del]: a row of tag_eq with the deletion, then that of tag_stated"
-  (case drop pointed_rows (Test.rows \<^context> "pointed") of
+val _ = Test.check "tag_stated [simp del]: a note of tag_eq with the deletion, then that of tag_stated"
+  (case drop pointed_notes (Test.notes \<^context> "pointed") of
     [{rule, sources = [src], ...}, {rule = rule', sources = [_], ...}] =>
       String.isSuffix "= True" (Test.shown \<^context> rule) andalso
         Concept_Import.is_deletion src andalso
@@ -1492,7 +1492,7 @@ val _ = Test.check "pointed.tag_eq [simp] in the theory after it: recorded, the 
   (length (Test.simp_rules \<^context> "tagd {0..5} 3 \<equiv> True") = 1);
 \<close>
 
-text \<open>the same inside one command: the deletion takes back the row that a fact before it in
+text \<open>the same inside one command: the deletion takes back the note that a fact before it in
   the same note records, as in a theory\<close>
 
 consts tage :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
@@ -1588,7 +1588,7 @@ concept_instance rj: r1
 ML \<open>
 val _ = Test.check "rj: the rule deleted after it came by both ways is no simp rule"
   (null (Test.simp_rules \<^context> "concept (r0.part rj"));
-val _ = Test.check "rj: its copy has the declaration of one row, so it came by one way"
+val _ = Test.check "rj: its copy has the declaration of one note, so it came by one way"
   (case
     Concept_Import.copies_at \<^theory> (the (Test.site \<^context> "rj"))
     |> filter (fn {copy, ...} =>
@@ -1617,23 +1617,23 @@ val _ = Test.check "ri: one rule of the later rule at part"
     ["\<lbrakk>concept (r0.part ri ?A); ?x \<in> ?A\<rbrakk> \<Longrightarrow> tagc ?A (Suc ?x)"]);
 \<close>
 
-text \<open>a view of the refinement declared afterwards: one row of its host for each rule of the
+text \<open>a view of the refinement declared afterwards: one note of its host for each rule of the
   group\<close>
 
 concept 'a r2 = carrier :: "'a set" + g :: "'a \<Rightarrow> 'a"
   + v1: "'a r1" where carrier = carrier  f = g
 
 ML \<open>
-fun part_rows ctxt text =
+fun part_notes ctxt text =
   filter (fn {rule, ...} =>
     let val shown = Test.shown ctxt rule
     in String.isSubstring "concept (r0.part (r2.v1" shown andalso String.isSubstring text shown end)
-    (Test.rows ctxt "r2");
-val _ = Test.check "r2.v1: one row of its host for each rule at part"
-  (length (part_rows \<^context> "\<or> False") = 1 andalso
-    length (part_rows \<^context> "tagc ?A (r2.g ?\<S> ?x) = True") = 2 andalso
+    (Test.notes ctxt "r2");
+val _ = Test.check "r2.v1: one note of its host for each rule at part"
+  (length (part_notes \<^context> "\<or> False") = 1 andalso
+    length (part_notes \<^context> "tagc ?A (r2.g ?\<S> ?x) = True") = 2 andalso
     length (filter (fn {rule, ...} => not (String.isSubstring "= True" (Test.shown \<^context> rule)))
-      (part_rows \<^context> "tagc ?A (r2.g")) = 1);
+      (part_notes \<^context> "tagc ?A (r2.g")) = 1);
 \<close>
 
 text \<open>use_concept on an instance that no site has: on the ancestor first, then on the
@@ -1659,12 +1659,12 @@ proof -
 qed
 
 text \<open>a call above an opened site, a group reached through two tables: the way is chosen
-  first, by the table of the ancestor, and its row is one that the site has declared, so
-  nothing is declared.  Were that row left out before the way is chosen, the row of the other
+  first, by the table of the ancestor, and its note is one that the site has declared, so
+  nothing is declared.  Were that note left out before the way is chosen, the note of the other
   table would open the group and be declared.  The concepts here have this one rule, since a
-  row that the site has not declared, or one with a deletion, would keep the way of the
+  note that the site has not declared, or one with a deletion, would keep the way of the
   ancestor whatever the order.  No older code fails this check: it is pinned by the mutation
-  that leaves the rows out before by_one_way\<close>
+  that leaves the notes out before by_one_way\<close>
 
 concept 'a s0 = carrier :: "'a set" + f :: "'a \<Rightarrow> 'a"
   + assumes z: "x \<in> carrier \<Longrightarrow> f x = f x"
@@ -1742,7 +1742,7 @@ local
   fun ends s name = String.isSuffix ("." ^ s) name;
   val at_p =
     filter (fn {rule, ...} => String.isSubstring "concept (m4.p (w4.v" (Test.shown \<^context> rule))
-      (Test.rows \<^context> "w4");
+      (Test.notes \<^context> "w4");
 in
 val _ = Test.check "w4: the rule at p came by the view"
   (case at_p of
@@ -1950,11 +1950,11 @@ qed
 
 text \<open>an instance with a parameter and no condition, opened: its site does not declare the
   copy of a simp rule whose premise has the parameter while its left side has not; a call in
-  a proof on an instance of its term gives that rule, and no row that the site has declared,
-  be it a rule of the concept or a row made at an instance in the concept; of_concept gives
+  a proof on an instance of its term gives that rule, and no note that the site has declared,
+  be it a rule of the concept or a note made at an instance in the concept; of_concept gives
   the copy that the call has declared, so that it can be deleted.  A rule with such a simp
-  declaration and, in a later row, its deletion beside a declaration that the site makes: the
-  later row is taken too, so the deletion holds\<close>
+  declaration and, in a later note, its deletion beside a declaration that the site makes: the
+  later note is taken too, so the deletion holds\<close>
 
 lemma (in monoid) l_three [simp]:
   "x \<in> monoid.carrier \<S> \<Longrightarrow>
@@ -1984,9 +1984,9 @@ proof -
       (length (Test.simp_rules \<^context> "\<in> Pow {1} \<Longrightarrow> {} \<union>") = 1);
     val _ = Test.check "and no rule of the concept that the site has declared"
       (null (Test.simp_rules \<^context> "{} \<in> Pow {1}"));
-    val _ = Test.check "and no row made at an instance in the concept that the site has declared"
+    val _ = Test.check "and no note made at an instance in the concept that the site has declared"
       (null (Test.simp_rules \<^context> "dbl (monoid.sub (pu {1})"));
-    val _ = Test.check "and the deletion in a later row of a rule whose simp copy the call has declared holds"
+    val _ = Test.check "and the deletion in a later note of a rule whose simp copy the call has declared holds"
       (null (Test.simp_rules \<^context> "{} \<union> ({} \<union> ({} \<union>"));
     val deleted =
       Context.proof_map
@@ -2007,13 +2007,13 @@ proof -
   ML_val \<open>
     val _ = Test.check "use_concept with a name above an opened site: a marked rule of the concept"
       (Test.fact \<^context> "K.twice" "{} \<union> ({} \<union> ?x) = ?x");
-    val _ = Test.check "use_concept with a name above an opened site: a marked row made at an instance in it"
+    val _ = Test.check "use_concept with a name above an opened site: a marked note made at an instance in it"
       (can (Proof_Context.get_thms \<^context>) "K.sub.monoid.twice");
   \<close>
   show ?thesis ..
 qed
 
-text \<open>the same through a view: the rows of wrap are all made at its view onto monoid\<close>
+text \<open>the same through a view: the notes of wrap are all made at its view onto monoid\<close>
 
 concept_instance wp: wrap
   where carrier = "Pow A"  op = "(\<union>)"  unit = "{}"
@@ -2026,9 +2026,9 @@ lemma True
 proof -
   use_concept "wrap (wp {1})" by concept_fact
   ML_val \<open>
-    val _ = Test.check "use_concept above an opened site, rows made at a view: none that the site has declared"
+    val _ = Test.check "use_concept above an opened site, notes made at a view: none that the site has declared"
       (null (Test.simp_rules \<^context> "{} \<in> Pow {1}"));
-    val _ = Test.check "use_concept above an opened site, rows made at a view: the rule that the site does not declare"
+    val _ = Test.check "use_concept above an opened site, notes made at a view: the rule that the site does not declare"
       (length (Test.simp_rules \<^context> "\<in> Pow {1} \<Longrightarrow> {} \<union>") = 1);
   \<close>
   show ?thesis ..
@@ -2040,7 +2040,7 @@ text \<open>(review of 2026-12-07, BD1) cqK b has the source zqK 0 at its major 
   of gqK.sqK (cqK b) with zqK 0 has the premise concept (cqK b), which a search proves only
   where the fact of the call has been taken apart, as the condition qc b is not known.  So a
   copy comes out rewritten only where the fact is taken apart once a search starts.  The source
-  has a parameter, so that the rows of sqK at cqK b are imported.  The rule that needs the
+  has a parameter, so that the notes of sqK at cqK b are imported.  The rule that needs the
   search is the first of sq1, in the middle of sq2, the last of sq3\<close>
 
 consts qc :: "bool \<Rightarrow> bool"
@@ -2644,7 +2644,7 @@ ML \<open>
 val _ = Test.check "monoid.sub: no copy of l_three, which matches on the host"
   (not (Test.has \<^context> "monoid.sub"
     "monoid.mult ?S (monoid.one ?S) (monoid.mult ?S (monoid.one ?S) (monoid.mult ?S (monoid.one ?S) ?x)) = ?x"));
-val _ = Test.check "zint: no copy of the row of l_three through monoid.sub"
+val _ = Test.check "zint: no copy of the note of l_three through monoid.sub"
   (not (Test.has \<^context> "zint"
     "concept (monoid.sub zint ?H); ?x \<in> ?H\<rbrakk> \<Longrightarrow> 0 + (0 + (0 + ?x)) = ?x"));
 \<close>

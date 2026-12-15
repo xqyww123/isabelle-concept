@@ -1,7 +1,7 @@
-(*test of the rules written in a theory that are rows of a concept (5.3 of
+(*test of the rules written in a theory that are notes of a concept (5.3 of
   CONCEPT_E_IMPORT_PLAN.md, "the rules written in a theory"; completion plan D9; concept E,
   2026-12-12)*)
-theory Theory_Rows_Test
+theory Theory_Notes_Test
   imports Concept.Concept
 begin
 
@@ -9,7 +9,7 @@ ML \<open>
 structure TTest =
 struct
 
-val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "theory_rows_test.out");
+val out_path = Path.append (Resources.master_directory \<^theory>) (Path.basic "theory_notes_test.out");
 val lines = Unsynchronized.ref ([]: string list);
 val failures = Unsynchronized.ref ([]: string list);
 
@@ -34,12 +34,12 @@ fun source_text src =
     (Long_Name.base_name (#1 (Token.name_of_src src)) ::
       map Token.content_of (Token.args_of_src src));
 
-(*the rows of a concept, written out*)
-fun rows ctxt concept =
+(*the notes of a concept, written out*)
+fun notes ctxt concept =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val rs = Concept_Import.rows_of thy (Sign.intern_const thy concept);
-    val _ = out ("  rows of " ^ concept ^ ": " ^ string_of_int (length rs));
+    val rs = Concept_Import.notes_of thy (Sign.intern_const thy concept);
+    val _ = out ("  notes of " ^ concept ^ ": " ^ string_of_int (length rs));
     val _ =
       rs |> List.app (fn {rule, sources, ...} =>
         out ("    " ^ shown ctxt rule ^ "   [" ^ commas (map source_text sources) ^ "]" ^
@@ -48,12 +48,12 @@ fun rows ctxt concept =
           | n => "   consumes " ^ string_of_int n)));
   in rs end;
 
-fun row_count ctxt concept =
+fun note_count ctxt concept =
   let val thy = Proof_Context.theory_of ctxt
-  in length (Concept_Import.rows_of thy (Sign.intern_const thy concept)) end;
+  in length (Concept_Import.notes_of thy (Sign.intern_const thy concept)) end;
 
-(*the last row of a concept*)
-fun last_row ctxt concept = List.last (rows ctxt concept);
+(*the last note of a concept*)
+fun last_note ctxt concept = List.last (notes ctxt concept);
 
 (*a site by its name without the theory*)
 fun site ctxt name =
@@ -99,7 +99,7 @@ fun by_simp ctxt text =
 
 fun finish () =
   (out ("failures: " ^ string_of_int (length (! failures)));
-   if null (! failures) then () else error ("theory_rows_test: " ^ commas (rev (! failures))));
+   if null (! failures) then () else error ("theory_notes_test: " ^ commas (rev (! failures))));
 
 end
 \<close>
@@ -115,19 +115,19 @@ concept_instance zg9: g9 where carrier = "UNIV :: int set"  flip = "neg9"  e = "
 ML_val \<open>
   val _ = TTest.check "before the rules: simp does not prove the rule on the writing of zg9"
     (not (TTest.by_simp \<^context> "neg9 (neg9 (y::int)) = y"));
-  val _ = TTest.check "before the rules: no rows of g9" (TTest.row_count \<^context> "g9" = 0);
+  val _ = TTest.check "before the rules: no notes of g9" (TTest.note_count \<^context> "g9" = 0);
 \<close>
 
 section \<open>The shape\<close>
 
-text \<open>a simp rule written in a theory, its concept premise first: a row, and the copy at zg9\<close>
+text \<open>a simp rule written in a theory, its concept premise first: a note, and the copy at zg9\<close>
 
 lemma flip_flip9 [simp]: "g9 G \<Longrightarrow> x \<in> g9.carrier G \<Longrightarrow> g9.flip G (g9.flip G x) = x"
   sorry
 
 ML_val \<open>
-  val rs = TTest.rows \<^context> "g9";
-  val _ = TTest.check "a simp rule of the shape is a row of g9"
+  val rs = TTest.notes \<^context> "g9";
+  val _ = TTest.check "a simp rule of the shape is a note of g9"
     (length rs = 1 andalso map TTest.source_text (#sources (hd rs)) = ["simp"]);
   val _ = TTest.check "zg9 has the copy" (TTest.has \<^context> "zg9" "neg9 (neg9");
   val _ = TTest.check "simp proves the rule on the writing of zg9"
@@ -141,9 +141,9 @@ lemma flip3_9 [simp]:
   sorry
 
 ML_val \<open>
-  val {rule, ...} = TTest.last_row \<^context> "g9";
-  val _ = TTest.check "the row has the concept premise in front"
-    (TTest.row_count \<^context> "g9" = 2 andalso
+  val {rule, ...} = TTest.last_note \<^context> "g9";
+  val _ = TTest.check "the note has the concept premise in front"
+    (TTest.note_count \<^context> "g9" = 2 andalso
       Concept_Reasoner.is_concept_premise \<^theory> (Thm.major_prem_of rule) andalso
       String.isSubstring "g9 ?G" (TTest.shown_term \<^context> (Thm.major_prem_of rule)));
   val _ = TTest.check "its copy at zg9 is a simp rule"
@@ -166,13 +166,13 @@ lemma flipE9'' [elim]:
   sorry
 
 ML_val \<open>
-  val rs = TTest.rows \<^context> "g9";
+  val rs = TTest.notes \<^context> "g9";
   val consumes = map (Rule_Cases.get_consumes o #rule) (drop 2 rs);
   val _ = TTest.out ("  consumes: " ^ commas (map string_of_int consumes));
   val _ = TTest.check "consumes: 1 becomes 2; 2 stays 2; none stays none" (consumes = [2, 2, 0]);
   val prems = Thm.prems_of (#rule (nth rs 2));
-  val _ = TTest.out ("  premises of the row of flipE9: " ^ commas (map (TTest.shown_term \<^context>) prems));
-  val _ = TTest.check "the row of flipE9: the concept premise, then the others in their order"
+  val _ = TTest.out ("  premises of the note of flipE9: " ^ commas (map (TTest.shown_term \<^context>) prems));
+  val _ = TTest.check "the note of flipE9: the concept premise, then the others in their order"
     (case prems of
       [p0, \<^Const_>\<open>Trueprop for \<^Const_>\<open>Set.member _ for _ _\<close>\<close>,
         \<^Const_>\<open>Pure.imp for _ _\<close>] => Concept_Reasoner.is_concept_premise \<^theory> p0
@@ -199,7 +199,7 @@ lemma outside9' [intro]: "g9 G \<Longrightarrow> g9.e G = y \<Longrightarrow> q9
   sorry
 
 ML_val \<open>
-  val _ = TTest.check "none of these is a row" (TTest.row_count \<^context> "g9" = 5);
+  val _ = TTest.check "none of these is a note" (TTest.note_count \<^context> "g9" = 5);
 \<close>
 
 text \<open>of two declarations only the one whose tool matches a part with the variable: dest
@@ -209,9 +209,9 @@ lemma both9 [simp, dest]: "g9 G \<Longrightarrow> q9 y \<Longrightarrow> g9.flip
   sorry
 
 ML_val \<open>
-  val {sources, ...} = TTest.last_row \<^context> "g9";
-  val _ = TTest.check "the row has simp, not dest"
-    (TTest.row_count \<^context> "g9" = 6 andalso map TTest.source_text sources = ["simp"]);
+  val {sources, ...} = TTest.last_note \<^context> "g9";
+  val _ = TTest.check "the note has simp, not dest"
+    (TTest.note_count \<^context> "g9" = 6 andalso map TTest.source_text sources = ["simp"]);
 \<close>
 
 text \<open>iff\<close>
@@ -220,9 +220,9 @@ lemma flip_eq9 [iff]: "g9 G \<Longrightarrow> (g9.flip G x = g9.flip G y) = (x =
   sorry
 
 ML_val \<open>
-  val {sources, ...} = TTest.last_row \<^context> "g9";
-  val _ = TTest.check "an iff rule is a row with iff"
-    (TTest.row_count \<^context> "g9" = 7 andalso map TTest.source_text sources = ["iff"]);
+  val {sources, ...} = TTest.last_note \<^context> "g9";
+  val _ = TTest.check "an iff rule is a note with iff"
+    (TTest.note_count \<^context> "g9" = 7 andalso map TTest.source_text sources = ["iff"]);
   val _ = TTest.check "simp proves it on the writing of zg9"
     (TTest.by_simp \<^context> "(neg9 a = neg9 b) = (a = b)");
 \<close>
@@ -237,7 +237,7 @@ concept_instance zg9': g9 where carrier = "UNIV :: nat set"  flip = "neg9'"  e =
 ML_val \<open>
   val _ = TTest.check "a later instance gets the copy"
     (TTest.by_simp \<^context> "neg9' (neg9' (y::nat)) = y");
-  val _ = TTest.check "declaring the instance makes no row" (TTest.row_count \<^context> "g9" = 7);
+  val _ = TTest.check "declaring the instance makes no note" (TTest.note_count \<^context> "g9" = 7);
 \<close>
 
 text \<open>an unnamed context: the rule in its global form, and the copy at the level as well\<close>
@@ -253,9 +253,9 @@ lemma ctx9 [simp]: "g9.flip G (g9.flip G (g9.flip G (g9.flip G x))) = x"
   sorry
 
 ML_val \<open>
-  val {rule, ...} = TTest.last_row \<^context> "g9";
-  val _ = TTest.check "a rule of an unnamed context is a row in its global form"
-    (TTest.row_count \<^context> "g9" = 8 andalso
+  val {rule, ...} = TTest.last_note \<^context> "g9";
+  val _ = TTest.check "a rule of an unnamed context is a note in its global form"
+    (TTest.note_count \<^context> "g9" = 8 andalso
       String.isPrefix "g9 ?G \<Longrightarrow>" (TTest.shown \<^context> rule));
   val _ = TTest.check "at the level: its copy at zg9 is a simp rule"
     (not (null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 (neg9 ?")));
@@ -268,7 +268,7 @@ ML_val \<open>
     (not (null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 (neg9 ?")));
 \<close>
 
-text \<open>a lemma of a locale and its interpretation make no row, though the rule has the shape\<close>
+text \<open>a lemma of a locale and its interpretation make no note, though the rule has the shape\<close>
 
 locale l9 = fixes G :: "int g9" assumes g: "g9 G"
 
@@ -278,31 +278,31 @@ lemma (in l9) loc9 [simp]: "g9 H \<Longrightarrow> g9.flip H (g9.flip H (g9.e H)
 interpretation l9 zg9 sorry
 
 ML_val \<open>
-  val _ = TTest.check "a locale's lemma and its interpretation: no row"
-    (TTest.row_count \<^context> "g9" = 8);
+  val _ = TTest.check "a locale's lemma and its interpretation: no note"
+    (TTest.note_count \<^context> "g9" = 8);
 \<close>
 
 
 section \<open>Deletions and declarations again\<close>
 
-text \<open>a declaration that the concept has already makes no row\<close>
+text \<open>a declaration that the concept has already makes no note\<close>
 
 declare flip3_9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "the same declaration again: no row" (TTest.row_count \<^context> "g9" = 8);
+  val _ = TTest.check "the same declaration again: no note" (TTest.note_count \<^context> "g9" = 8);
 \<close>
 
-text \<open>a deletion in the theory is a row of the rule that it takes back, and reaches the
+text \<open>a deletion in the theory is a note of the rule that it takes back, and reaches the
   copies; an instance declared after it has none\<close>
 
 declare flip_flip9 [simp del]
 
 ML_val \<open>
-  val {rule, sources, ...} = TTest.last_row \<^context> "g9";
-  val _ = TTest.check "the deletion is a row of the rule"
-    (TTest.row_count \<^context> "g9" = 9 andalso map TTest.source_text sources = ["simp del"] andalso
-      Thm.eq_thm_prop (rule, #rule (hd (TTest.rows \<^context> "g9"))));
+  val {rule, sources, ...} = TTest.last_note \<^context> "g9";
+  val _ = TTest.check "the deletion is a note of the rule"
+    (TTest.note_count \<^context> "g9" = 9 andalso map TTest.source_text sources = ["simp del"] andalso
+      Thm.eq_thm_prop (rule, #rule (hd (TTest.notes \<^context> "g9"))));
   val _ = TTest.check "the copies are no simp rules"
     (not (TTest.by_simp \<^context> "neg9 (neg9 (y::int)) = y") andalso
       not (TTest.by_simp \<^context> "neg9' (neg9' (y::nat)) = y"));
@@ -317,19 +317,19 @@ ML_val \<open>
       TTest.by_simp \<^context> "neg9b (neg9b (neg9b (y::int))) = neg9b y");
 \<close>
 
-text \<open>declared again after the deletion: a row again\<close>
+text \<open>declared again after the deletion: a note again\<close>
 
 declare flip_flip9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "declared again after the deletion: a row, and the copies come back"
-    (TTest.row_count \<^context> "g9" = 10 andalso
+  val _ = TTest.check "declared again after the deletion: a note, and the copies come back"
+    (TTest.note_count \<^context> "g9" = 10 andalso
       TTest.by_simp \<^context> "neg9 (neg9 (y::int)) = y" andalso
       TTest.by_simp \<^context> "neg9b (neg9b (y::int)) = y");
 \<close>
 
 text \<open>a deletion compares as its tool compares: the same statement with other names of
-  variables is another rule for simp, so its deletion takes back no row, and the general rule
+  variables is another rule for simp, so its deletion takes back no note, and the general rule
   and the copies stay\<close>
 
 lemma flip3_9_again: "x \<in> g9.carrier H \<Longrightarrow> g9 H \<Longrightarrow>
@@ -345,38 +345,38 @@ ML_val \<open>
 declare flip3_9_again [simp del]
 
 ML_val \<open>
-  val _ = TTest.check "the deletion of a restatement with other names: no row, the copies stay"
-    (TTest.row_count \<^context> "g9" = 10 andalso
+  val _ = TTest.check "the deletion of a restatement with other names: no note, the copies stay"
+    (TTest.note_count \<^context> "g9" = 10 andalso
       not (null (TTest.simp_rules \<^context> "g9.flip ?G (g9.flip ?G (g9.flip ?G ?x))")) andalso
       not (null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 ?x)) \<equiv> neg9 ?x")) andalso
       not (null (TTest.simp_rules \<^context> "neg9b (neg9b (neg9b ?x)) \<equiv> neg9b ?x")));
 \<close>
 
-text \<open>a deletion of the rule itself, its concept premise second, finds the row with it in front\<close>
+text \<open>a deletion of the rule itself, its concept premise second, finds the note with it in front\<close>
 
 declare flip3_9 [simp del]
 
 ML_val \<open>
   val _ = TTest.check "the deletion of flip3_9 reaches its copies, and the general rule goes"
-    (TTest.row_count \<^context> "g9" = 11 andalso
+    (TTest.note_count \<^context> "g9" = 11 andalso
       null (TTest.simp_rules \<^context> "g9.flip ?G (g9.flip ?G (g9.flip ?G ?x))") andalso
       null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 ?x)) \<equiv> neg9 ?x") andalso
       null (TTest.simp_rules \<^context> "neg9b (neg9b (neg9b ?x)) \<equiv> neg9b ?x"));
 \<close>
 
-text \<open>a rule of the block: declared again in the theory, no row; deleted in the theory, the
+text \<open>a rule of the block: declared again in the theory, no note; deleted in the theory, the
   copies go\<close>
 
 lemma (in g9) blk9 [simp]: "g9.flip \<S> (g9.flip \<S> (g9.e \<S>)) = g9.flip \<S> (g9.e \<S>)"
   sorry
 
-ML \<open>val blk_rows = TTest.row_count \<^context> "g9"\<close>
+ML \<open>val blk_notes = TTest.note_count \<^context> "g9"\<close>
 
 declare g9.blk9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "a rule of the block declared again in the theory: no row"
-    (TTest.row_count \<^context> "g9" = blk_rows);
+  val _ = TTest.check "a rule of the block declared again in the theory: no note"
+    (TTest.note_count \<^context> "g9" = blk_notes);
   val _ = TTest.check "before its deletion: simp proves the rule of the block at zg9"
     (TTest.by_simp \<^context> "neg9 (neg9 0) = neg9 0");
 \<close>
@@ -384,8 +384,8 @@ ML_val \<open>
 declare g9.blk9 [simp del]
 
 ML_val \<open>
-  val _ = TTest.check "a deletion in the theory of a rule of the block: a row, and the copy goes"
-    (TTest.row_count \<^context> "g9" = blk_rows + 1 andalso
+  val _ = TTest.check "a deletion in the theory of a rule of the block: a note, and the copy goes"
+    (TTest.note_count \<^context> "g9" = blk_notes + 1 andalso
       not (TTest.by_simp \<^context> "neg9 (neg9 0) = neg9 0"));
 \<close>
 
@@ -471,9 +471,9 @@ ML_val \<open>
       null (TTest.classical_rules ctxt "neg9 ?x = neg9 ?y"));
 \<close>
 
-text \<open>iff del after simp: the latest row of flip_flip9 is simp; iff del takes its copies,
-  simp again brings them back, at zg9 and at zg9e, which was declared after all its rows (the
-  copies are known by their premise x \<in> UNIV: their variable is named as the last row has it)\<close>
+text \<open>iff del after simp: the latest note of flip_flip9 is simp; iff del takes its copies,
+  simp again brings them back, at zg9 and at zg9e, which was declared after all its notes (the
+  copies are known by their premise x \<in> UNIV: their variable is named as the last note has it)\<close>
 
 ML_val \<open>
   val ctxt = \<^context>;
@@ -518,40 +518,40 @@ ML_val \<open>
     (null (TTest.simp_rules \<^context> "neg9 (neg9 (g9.e ?H))"));
 \<close>
 
-text \<open>added again in the theory: it is a row of g9 already, so it is recorded as it is, and the
-  copy comes back; a repetition is no row\<close>
+text \<open>added again in the theory: it is a note of g9 already, so it is recorded as it is, and the
+  copy comes back; a repetition is no note\<close>
 
-ML \<open>val g9_rows_before_two_blk9 = TTest.row_count \<^context> "g9"\<close>
+ML \<open>val g9_notes_before_two_blk9 = TTest.note_count \<^context> "g9"\<close>
 
 declare g9.two_blk9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "added again in the theory: one row more, and the copy is back"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_two_blk9 + 1 andalso
+  val _ = TTest.check "added again in the theory: one note more, and the copy is back"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_two_blk9 + 1 andalso
       not (null (TTest.simp_rules \<^context> "neg9 (neg9 (g9.e ?H))")));
 \<close>
 
 declare g9.two_blk9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "the same addition again: no row"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_two_blk9 + 1);
+  val _ = TTest.check "the same addition again: no note"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_two_blk9 + 1);
 \<close>
 
-text \<open>a lemma of the block with two concept premises and no declaration is no row: declared in
+text \<open>a lemma of the block with two concept premises and no declaration is no note: declared in
   the theory, it gives none, and no copy (3.7)\<close>
 
 lemma (in g9) two_plain9:
   "g9 H \<Longrightarrow> g9.flip \<S> (g9.flip \<S> (g9.flip \<S> (g9.e H))) = g9.flip \<S> (g9.e H)"
   sorry
 
-ML \<open>val g9_rows_before_two_plain9 = TTest.row_count \<^context> "g9"\<close>
+ML \<open>val g9_notes_before_two_plain9 = TTest.note_count \<^context> "g9"\<close>
 
 declare g9.two_plain9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "a lemma of the block with no declaration, declared in the theory: no row"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_two_plain9 andalso
+  val _ = TTest.check "a lemma of the block with no declaration, declared in the theory: no note"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_two_plain9 andalso
       null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 (g9.e ?H)))"));
 \<close>
 
@@ -570,8 +570,8 @@ lemma cong9 [cong "ueq9"]: "ueq9 x x' \<Longrightarrow> g9 G \<Longrightarrow> u
 
 ML_val \<open>
   val ctxt = \<^context>;
-  val {rule, sources, ...} = TTest.last_row ctxt "g9";
-  val _ = TTest.check "an extended cong rule of the shape is a row with cong, its concept premise first"
+  val {rule, sources, ...} = TTest.last_note ctxt "g9";
+  val _ = TTest.check "an extended cong rule of the shape is a note with cong, its concept premise first"
     (map TTest.source_text sources = ["cong ueq9"] andalso
       Concept_Reasoner.is_concept_premise \<^theory> (Thm.major_prem_of rule));
   val congs =
@@ -582,8 +582,8 @@ ML_val \<open>
     (exists (String.isSubstring "ueq9 (neg9 ?x) (neg9 ?x')") congs);
 \<close>
 
-text \<open>an assumption of a header marked simp: a deletion in the theory takes back the row of the
-  assumption and the row of the rule that the package adds for it, so the copy at an instance
+text \<open>an assumption of a header marked simp: a deletion in the theory takes back the note of the
+  assumption and the note of the rule that the package adds for it, so the copy at an instance
   under a condition, which only the former has, goes; simp again brings it back\<close>
 
 consts goodq9 :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
@@ -619,15 +619,15 @@ ML_val \<open>
 
 section \<open>The mark concept_export written in a theory\<close>
 
-text \<open>a lemma of the shape marked in a theory: a row with the mark, and a copy bound under the
+text \<open>a lemma of the shape marked in a theory: a note with the mark, and a copy bound under the
   name at every site, as for a mark in the block\<close>
 
 lemma ex9 [concept_export]: "g9 G \<Longrightarrow> g9.flip G (g9.e G) = g9.e G"
   sorry
 
 ML \<open>
-  val _ = TTest.check "a marked lemma of the shape in a theory is a row of g9 with the mark"
-    (case TTest.last_row \<^context> "g9" of
+  val _ = TTest.check "a marked lemma of the shape in a theory is a note of g9 with the mark"
+    (case TTest.last_note \<^context> "g9" of
       {export = SOME _, sources = [], rule, ...} =>
         String.isSubstring "g9.flip ?G (g9.e ?G)" (TTest.shown \<^context> rule)
     | _ => false);
@@ -718,7 +718,7 @@ ML_val \<open>
       (case try (Proof_Context.get_thms \<^context>) "zg9.ex9e" of SOME [_] => true | _ => false));
 \<close>
 
-text \<open>a rule of the block with an unmarked row, marked in a theory with the declaration again: the
+text \<open>a rule of the block with an unmarked note, marked in a theory with the declaration again: the
   declaration is given at the site, where the criterion did not give it before\<close>
 
 consts k9h :: 'a
@@ -739,23 +739,23 @@ ML_val \<open>
       (case try (Proof_Context.get_thms \<^context>) "zg9.ex9h" of SOME [_] => true | _ => false));
 \<close>
 
-text \<open>not of the shape, two concept premises: no row, no name\<close>
+text \<open>not of the shape, two concept premises: no note, no name\<close>
 
-ML \<open>val g9_rows_before_ex9c = TTest.row_count \<^context> "g9"\<close>
+ML \<open>val g9_notes_before_ex9c = TTest.note_count \<^context> "g9"\<close>
 
 lemma ex9c [concept_export]: "g9 G \<Longrightarrow> g9 H \<Longrightarrow> q9 (g9.e G) \<and> q9 (g9.e H)"
   sorry
 
 ML_val \<open>
-  val _ = TTest.check "a marked lemma with two concept premises: no row, no name"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_ex9c andalso
+  val _ = TTest.check "a marked lemma with two concept premises: no note, no name"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_ex9c andalso
       is_none (try (Proof_Context.get_thms \<^context>) "zg9.ex9c"));
 \<close>
 
 section \<open>Deletions and declarations again, written in a block\<close>
 
 text \<open>a rule of the theory with its concept premise second is stored as it is when declared in
-  a block, where it is no row of the block: its declarations there give the rows that they give
+  a block, where it is no note of the block: its declarations there give the notes that they give
   in the theory (3.3)\<close>
 
 lemma flip4_9 [simp]: "x \<in> g9.carrier G \<Longrightarrow> g9 G \<Longrightarrow>
@@ -763,7 +763,7 @@ lemma flip4_9 [simp]: "x \<in> g9.carrier G \<Longrightarrow> g9 G \<Longrightar
   sorry
 
 ML \<open>
-val g9_rows_before_del = TTest.row_count \<^context> "g9";
+val g9_notes_before_del = TTest.note_count \<^context> "g9";
 fun flip4_9_copy ctxt =
   not (null (TTest.simp_rules ctxt "neg9 (neg9 (neg9 (neg9 ?x))) \<equiv> neg9 ?x"));
 \<close>
@@ -776,35 +776,35 @@ ML_val \<open>
 declare (in g9) flip4_9 [simp del]
 
 ML_val \<open>
-  val _ = TTest.check "deleted in the block of g9: one deletion row, and the copy at zg9 goes"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 1 andalso
+  val _ = TTest.check "deleted in the block of g9: one deletion note, and the copy at zg9 goes"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_del + 1 andalso
       not (flip4_9_copy \<^context>));
 \<close>
 
 declare (in g9) flip4_9 [simp]
 
 ML_val \<open>
-  val _ = TTest.check "declared again in the block of g9: one row more, and the copy is back"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 2 andalso flip4_9_copy \<^context>);
+  val _ = TTest.check "declared again in the block of g9: one note more, and the copy is back"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_del + 2 andalso flip4_9_copy \<^context>);
 \<close>
 
 declare (in g9) flip4_9 [simp del, simp]
 
 ML_val \<open>
-  val _ = TTest.check "simp del, simp in the block: a deletion row and a row, the copy stays"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 4 andalso flip4_9_copy \<^context>);
+  val _ = TTest.check "simp del, simp in the block: a deletion note and a note, the copy stays"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_del + 4 andalso flip4_9_copy \<^context>);
 \<close>
 
-text \<open>an addition with no handler: no row, as in the theory; on a row the mark names, it goes to
-  the copies, as on the rows of the block (3.3)\<close>
+text \<open>an addition with no handler: no note, as in the theory; on a note the mark names, it goes to
+  the copies, as on the notes of the block (3.3)\<close>
 
 named_theorems n9
 
 declare (in g9) flip4_9 [n9]
 
 ML_val \<open>
-  val _ = TTest.check "an addition with no handler in the block, unmarked: no row"
-    (TTest.row_count \<^context> "g9" = g9_rows_before_del + 4);
+  val _ = TTest.check "an addition with no handler in the block, unmarked: no note"
+    (TTest.note_count \<^context> "g9" = g9_notes_before_del + 4);
 \<close>
 
 declare (in g9) flip4_9 [concept_export, n9]

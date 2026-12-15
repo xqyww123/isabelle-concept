@@ -1,5 +1,5 @@
 (*a theory that opens both ways of the group, the one through the block of w first, and has a
-  rule between them: its view passes the row of that rule*)
+  rule between them: its view passes the note of that rule*)
 theory Merge2_T
   imports Merge2_Base
 begin

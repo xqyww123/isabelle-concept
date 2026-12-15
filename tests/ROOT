@@ -13,8 +13,8 @@ session Concept_Import_Test in "Import" = Concept +
   options [quick_and_dirty, parallel_proofs = 0]
   theories
     Import_Test
-    Intro_Rows_Test
-    Theory_Rows_Test
+    Intro_Notes_Test
+    Theory_Notes_Test
     Own_Import_Test
     Exclusion_Test
     Merge_C

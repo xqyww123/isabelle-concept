@@ -25,11 +25,11 @@ fun shown th =
   |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
   if ok then () else Unsynchronized.change failures (cons label));
-val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w3");
+val notes = Concept_Import.notes_of thy (Sign.intern_const thy "w3");
 fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m3.part (w3.v" (shown rule) andalso
-      String.isSubstring text (shown rule)) rows;
+      String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) name;
 fun has name parts =
   Concept_Import.copies_at thy name
@@ -37,7 +37,7 @@ fun has name parts =
 
 in
 
-val _ = List.app (fn {rule, ...} => out ("  row of w3: " ^ shown rule)) rows;
+val _ = List.app (fn {rule, ...} => out ("  note of w3: " ^ shown rule)) notes;
 val _ = check "the rule comes by the view, the way of the theory that ended after the opening"
   (case at_part "\<or> ?x = ?x" of
     [{id = Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)), ...}] =>

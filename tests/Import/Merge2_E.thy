@@ -26,11 +26,11 @@ fun shown th =
   |> Pretty.string_of |> YXML.parse_body |> XML.content_of;
 fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
   if ok then () else Unsynchronized.change failures (cons label));
-val rows = Concept_Import.rows_of thy (Sign.intern_const thy "w");
+val notes = Concept_Import.notes_of thy (Sign.intern_const thy "w");
 fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
-      String.isSubstring text (shown rule)) rows;
+      String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) name;
 fun has name parts =
   Concept_Import.copies_at thy name
@@ -38,7 +38,7 @@ fun has name parts =
 
 in
 
-val _ = List.app (fn {rule, ...} => out ("  row of w: " ^ shown rule)) rows;
+val _ = List.app (fn {rule, ...} => out ("  note of w: " ^ shown rule)) notes;
 val _ = check "the rule of the second merge comes by the way of the first"
   (at_part "\<or> ?x = ?x \<or> ?x = ?x" |> exists (fn {id, ...} =>
     (case id of

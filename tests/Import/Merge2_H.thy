@@ -1,5 +1,5 @@
 (*A view that only the later theory of a merge has: under the record of its own theory it has
-  passed the rows of the way that the merge keeps.  A theory that lacks a site has passed
+  passed the notes of the way that the merge keeps.  A theory that lacks a site has passed
   nothing there, so the view is taken through them, and a site of its concept declared after
   the merge has the rule by the way that stays*)
 theory Merge2_H
@@ -42,8 +42,8 @@ fun names site parts =
 in
 
 val _ =
-  List.app (fn {rule, ...} => out ("  row of q0: " ^ shown rule))
-    (Concept_Import.rows_of thy (Sign.intern_const thy "q0"));
+  List.app (fn {rule, ...} => out ("  note of q0: " ^ shown rule))
+    (Concept_Import.notes_of thy (Sign.intern_const thy "q0"));
 val _ = check "a site of the concept of a view that only the later theory has: one name for a rule from before the merge, by the way that stays"
   (case names "qh" ["concept (m0.part (w.v (q0.q qh)) ?A)", "\<or> False"] of
     [name] => (out ("  name at qh: " ^ name); String.isSubstring ".w.v.m0.part." name)

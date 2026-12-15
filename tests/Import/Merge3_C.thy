@@ -64,8 +64,8 @@ end
 ML \<open>
 val thy = \<^theory>;
 val _ =
-  Concept_Import.rows_of thy (Sign.intern_const thy "w3") |> List.app (fn {rule, ...} =>
-    Merge3.out ("  row of w3: " ^ Merge3.shown \<^context> (Thm.prop_of rule)));
+  Concept_Import.notes_of thy (Sign.intern_const thy "w3") |> List.app (fn {rule, ...} =>
+    Merge3.out ("  note of w3: " ^ Merge3.shown \<^context> (Thm.prop_of rule)));
 val _ = Merge3.check "a site declared after the merge: the rule from before it"
   (length (Merge3.classical_rules \<^context> "concept (m3.part (w3.v wn) ?A); ?x \<in> ?A\<rbrakk> \<Longrightarrow> t3 ?A ?x") = 1);
 val _ = Merge3.check "a site declared after the merge: the rule after it"

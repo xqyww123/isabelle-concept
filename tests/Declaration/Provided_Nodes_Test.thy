@@ -189,7 +189,7 @@ ML_val \<open>
   val part = const "nqc.nqm";
   val _ = \<^assert> (Sign.declared_const thy part andalso has part (Thm.prop_of @{thm nqc.nq_rule}));
   val made =
-    Concept_Import.rows_of thy (const "nqd") |> filter (is_some o #origin)
+    Concept_Import.notes_of thy (const "nqd") |> filter (is_some o #origin)
     |> map (Thm.prop_of o #rule) |> filter (has \<^const_name>\<open>tag_nq\<close>);
   val _ = \<^assert> (not (null made));
   val _ = \<^assert> (forall (has (const "znq")) made andalso not (exists (has part) made));
