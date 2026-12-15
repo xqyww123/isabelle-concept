@@ -2926,6 +2926,29 @@ val _ = Test.check "xn: deleted before its relation is registered, the copy is g
   (not (exists (String.isSubstring "ueqy (opx ?x ?y) (opx ?x' ?y)") (extended_congs \<^context>)));
 \<close>
 
+text \<open>an equation with a premise of a registered relation, then one of a relation not registered
+  yet: written as [cong "ueqx"], the relation of its first premise; the other premise is read by
+  its shape.  The copy is held and deleted as the others (4.4)\<close>
+
+lemma (in xc) op_cong_mix [cong "ueqx"]:
+  "ueqx x x' \<Longrightarrow> ueqy y y' \<Longrightarrow> xc.op \<S> x y = xc.op \<S> x' y'"
+  sorry
+
+ML \<open>
+fun mixed s = String.isSubstring "ueqx ?x ?x'" s andalso String.isSubstring "ueqy ?y ?y'" s;
+val _ = Test.check "xn: the copy of an equation with premises of two relations, one not registered, is held"
+  (Test.has \<^context> "xn" "opx ?x ?y = opx ?x' ?y'");
+val _ = Test.check "xn: and the copy of the equation is registered as an extended cong rule"
+  (exists (fn s => mixed s andalso String.isSubstring "opx ?x' ?y'" s) (extended_congs \<^context>));
+\<close>
+
+declare (in xc) op_cong_mix [cong del "ueqx"]
+
+ML \<open>
+val _ = Test.check "xn: the copy of the equation is gone after the deletion"
+  (not (exists mixed (extended_congs \<^context>)));
+\<close>
+
 lemma ueqy_refl: "ueqy x x"
   and ueqy_trans [trans]: "ueqy x y \<Longrightarrow> ueqy y z \<Longrightarrow> ueqy x z"
   by (simp_all add: ueqy_def)
