@@ -201,6 +201,41 @@ val _ = check "a name that no structure here provides"
 end
 
 
+section \<open>A view whose where clause gives the field of a symbol\<close>
+
+text \<open>An entry is in its normal form (3.1): the equations of the views composed in it apply, so
+  the symbol of the view reads as what the where clause gives, and that prints as the symbol.\<close>
+
+concept 'a nb = stuff :: "'a set" + plus2 :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a nm = elems :: "'a set" + mul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<odot>\<close> 70)
+concept 'a nr = "'a nb" + add: "'a nm" where elems = stuff  mul = plus2
+concept 'a nrel = rel :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<lhd>\<close> 50)
+concept 'a nw = "'a nb" + r: "'a nrel" where rel = "\<lambda>x y. plus2 x y = y"
+
+context nr
+begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the symbol of a view whose field the where clause gives a field"
+  (reads ctxt "x \<odot> y" "plus2 x y");
+val _ = check "not the view's own field"
+  (not (reads ctxt "x \<odot> y" "nm.mul (nr.add \<S>) x y"));
+val _ = check "what the where clause gives prints as the symbol"
+  (Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt)
+    (Syntax.read_term ctxt "plus2 (x::'a) y")) = "x \<odot> y");
+\<close>
+end
+
+context nw
+begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the symbol of a view whose field the where clause gives a term"
+  (reads ctxt "x \<lhd> y" "plus2 x y = y");
+\<close>
+end
+
+
 section \<open>Assumptions of the header\<close>
 
 text \<open>An assumption of the header that says the structure, under views of major parents, brings

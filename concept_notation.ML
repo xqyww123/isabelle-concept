@@ -916,10 +916,19 @@ structure Own_Entries = Theory_Data
 fun own_entries thy name =
   these (Symtab.lookup (Own_Entries.get thy) name) |> maps (Superseding.counting o #2);
 
+(*the normal form of the term of an entry (3.1): rewritten by the equations of the views in it
+  that need no context, Concept_Type.node_leaf_conv, then beta-eta contracted*)
+fun normal_term thy t =
+  Envir.beta_eta_contract
+    (if Concept_Type.has_node_leaf_redex thy t then
+      Thm.term_of (Thm.rhs_of
+        (Concept_Type.node_leaf_conv (Proof_Context.init_global thy) (Thm.global_cterm_of thy t)))
+    else t);
+
 (*an entry as it is stored: its type variables other than the concept's are schematic*)
 fun normal_entry thy concept term =
   let val args = map #1 (#args (Concept_Type.the_info thy concept)) in
-    Envir.beta_eta_contract term
+    normal_term thy term
     |> Term.map_types (Term.map_atyps (fn T as TFree (a, S) =>
         if member (op =) args a then T else TVar ((a, 0), S) | T => T))
   end;
@@ -990,7 +999,7 @@ fun compose thy (Ts, name) u category (entries: entry list) =
     val S = Term.map_types inst (structure_of thy name);
   in
     entries |> map (fn {key, term, pattern, concept, id, ...} =>
-      {key = key, term = Envir.beta_eta_contract (Term.subst_free [(S, u)] (Term.map_types inst term)),
+      {key = key, term = normal_term thy (Term.subst_free [(S, u)] (Term.map_types inst term)),
        pattern = inst pattern, category = category, concept = concept, id = id})
   end;
 
