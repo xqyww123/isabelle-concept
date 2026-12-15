@@ -42,6 +42,7 @@ sig
   type declared = {name: string, binding: binding, theorem: thm}
   structure Declared: HOOKS where type arg = declared and type state = local_theory
   structure Link_Reading: HOOKS where type arg = unit and type state = Proof.context
+  structure Value_Reading: HOOKS where type arg = int list and type state = Proof.context
   structure Defined: HOOKS where type arg = string and type state = local_theory
 end;
 
@@ -200,6 +201,11 @@ structure Declared = Hooks(type arg = declared type state = local_theory);
   whose file is loaded after this one, where a reading that types leave open reads
   (CONCEPT_DESIGN_C_INSTANCE.md 4)*)
 structure Link_Reading = Hooks(type arg = unit type state = Proof.context);
+
+(*the context in which the values are read together with the rest of the declaration: zone D's,
+  in which each value is a statement of its own for the marks written in it
+  (CONCEPT_DESIGN_D_NOTATION.md 4.6); arg: the indices of the values in the batch*)
+structure Value_Reading = Hooks(type arg = int list type state = Proof.context);
 
 (*the constant of an instance defined, before its obligation is stated: zone D checks its name
   there (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
@@ -728,8 +734,12 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
          structure there.  They come after the member, whose leaves others does not give*)
     fun same_type (T, U) =
       Const (\<^const_name>\<open>Pure.eq\<close>, dummyT) $ Logic.mk_type T $ Logic.mk_type U;
+    (*the values are the last terms of base; the context does not reach the proof*)
+    val batch_ctxt =
+      Value_Reading.invoke (Context.Proof ctxt2)
+        ((length base - length clause_values) upto (length base - 1)) ctxt2;
     (*every reading with links but the last is in the context that zone D gives it*)
-    val link_ctxt = Link_Reading.invoke (Context.Proof ctxt2) () ctxt2;
+    val link_ctxt = Link_Reading.invoke (Context.Proof batch_ctxt) () batch_ctxt;
     fun reads links = can (Syntax.check_terms link_ctxt) (base @ links);
     fun keep alternatives kept =
       (case find_first (fn link => reads (kept @ link)) alternatives of
@@ -769,7 +779,7 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
           SOME _ => map (single o single o same_type) (Concept_Type.others_types thy p_D T)
         | NONE => []));
     (*the marks of the declaration, which hold for all of it (marks plan 3.5, 7.1)*)
-    val (checked, marks) = Syntax.check_terms_marks ctxt2 (base @ fold keep by_paths kept2);
+    val (checked, marks) = Syntax.check_terms_marks batch_ctxt (base @ fold keep by_paths kept2);
     val (args_D', checked1) = chop (length args_D) checked |>> map Logic.dest_type;
     val p_D' = (args_D', D);
     val (for_vars, checked2) = chop (length for_names) checked1;
