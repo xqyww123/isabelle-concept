@@ -411,8 +411,8 @@ val _ = check "R3: a symbol"
 val nested = error_of "lemma \"grp (F (grp H \<lbrakk>structure\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp";
 val _ =
   if nested =
-    SOME ("The mark \"grp H \<lbrakk>structure\<rbrakk>\" cannot be written inside \"grp (F (grp H \<lbrakk>structure\<rbrakk>))\"\n" ^
-      "Please write it before that mark, or annotate the term it is meant for with \"\<lbrakk>structure: grp H\<rbrakk>\"\n" ^
+    SOME ("\"grp H \<lbrakk>structure\<rbrakk>\" cannot be written inside \"grp (F (grp H \<lbrakk>structure\<rbrakk>))\"\n" ^
+      "Please write it before \"grp (F (grp H \<lbrakk>structure\<rbrakk>))\", or annotate the term it is meant for with \"\<lbrakk>structure: grp H\<rbrakk>\"\n" ^
       "At command \"lemma\"")
   then () else error ("Marks_Test: failed: a nested mark: " ^ the_default "(none)" nested);
 \<close>

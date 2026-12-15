@@ -3347,10 +3347,12 @@ fun check_statement_mark ctxt ps K K' =
 
 (*a mark t, saying the concept fact a, written in the structure term of another mark*)
 fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
-  error ("The mark " ^ quote (written_text ctxt t) ^ here ps ^ " cannot be written inside " ^
-    quote (line_of_term ctxt meaning) ^ Position.here pos ^
-    "\nPlease write it before that mark, or annotate the term it is meant for with " ^
-    quote ("\<lbrakk>structure: " ^ written_text ctxt a ^ "\<rbrakk>"));
+  let val outer = quote (line_of_term ctxt meaning) in
+    error (quote (written_text ctxt t) ^ here ps ^ " cannot be written inside " ^
+      outer ^ Position.here pos ^
+      "\nPlease write it before " ^ outer ^ ", or annotate the term it is meant for with " ^
+      quote ("\<lbrakk>structure: " ^ written_text ctxt a ^ "\<rbrakk>"))
+  end;
 
 
 (* the check *)
