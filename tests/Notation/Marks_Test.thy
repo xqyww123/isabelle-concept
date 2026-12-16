@@ -465,7 +465,27 @@ context grp
 begin
 definition gi :: "'a \<Rightarrow> 'a" where "gi x = inv x"
 definition gk :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" where "gk x y = inv x"
+(*the constants a bare name reads as by the structures here (Proof_Context.short_name_consts,
+  for the field names of a record): an unqualified name key only*)
+ML \<open>
+val _ = check "short_name_consts in the block"
+  (Proof_Context.short_name_consts \<^context> "gi" = ["Marks_Test.grp.gi"]);
+val _ = check "short_name_consts: a qualified name, a name that is no key"
+  (null (Proof_Context.short_name_consts \<^context> "grp.gi") andalso
+    null (Proof_Context.short_name_consts \<^context> "gx"));
+val _ = check "short_name_consts in the block, a bracket on a variable: one constant"
+  (Proof_Context.short_name_consts
+    (Proof_Context.read_bracket [("G", SOME "'a grp")] \<^context>) "gi" = ["Marks_Test.grp.gi"]);
+\<close>
 end
+
+ML \<open>
+val _ = check "short_name_consts without a structure"
+  (null (Proof_Context.short_name_consts \<^context> "gi"));
+val _ = check "short_name_consts by a bracket on a variable"
+  (Proof_Context.short_name_consts
+    (Proof_Context.read_bracket [("G", SOME "'a grp")] \<^context>) "gi" = ["Marks_Test.grp.gi"]);
+\<close>
 
 context fixes G :: "'a grp" (structure)
 begin
@@ -480,6 +500,17 @@ val _ = check "the mark's entry with its structure written"
   printer still prints the long "local.gi x", stock's choice: the short name is not unique among
   the constants (names_unique), and the hook is not asked*)
 val _ = check "the hook lets the name print" (Proof_Context.printable_const \<^context> "gi");
+val _ = check "short_name_consts: none where Isabelle's reading comes first"
+  (null (Proof_Context.short_name_consts \<^context> "gi"));
+\<close>
+context fixes gi :: nat
+begin
+ML \<open>
+val _ = check "short_name_consts: none where Isabelle's reading comes first, a variable fixed"
+  (null (Proof_Context.short_name_consts \<^context> "gi"));
+\<close>
+end
+ML \<open>
 val _ = prints \<^context> "local.gi x" (Syntax.read_term \<^context> "Marks_Test.gi (x::'a)");
 val _ = check "no alias warning where Isabelle's reading comes first"
   (is_none (Concept_Notation.alias_warning_text \<^context>
@@ -507,10 +538,37 @@ proof -
       (reads \<^context> "gi (x::'a)" "grp.gi H (x::'a)");
     val _ = check "the mark takes the name over: the hook refuses it"
       (not (Proof_Context.printable_const \<^context> "gi"));
+    val _ = check "short_name_consts where the mark takes the name over"
+      (Proof_Context.short_name_consts \<^context> "gi" = ["Marks_Test.grp.gi"]);
     val _ = prints \<^context> "Marks_Test.gi x" (Syntax.read_term \<^context> "Marks_Test.gi (x::'a)");
   \<close>
   show ?thesis ..
 qed
+
+text \<open>short_name_consts from a parse translation, as record syntax asks it: the structures of the
+  statement read so far count\<close>
+
+syntax "_snc" :: "id \<Rightarrow> 'a"  (\<open>SNC'(_')\<close>)
+parse_translation \<open>
+  [(\<^syntax_const>\<open>_snc\<close>, fn ctxt => fn [t] =>
+    (case Term_Position.strip_positions t of
+      Free (x, _) => Const (hd (Proof_Context.short_name_consts ctxt x), dummyT)
+    | _ => raise TERM ("_snc", [t])))]
+\<close>
+
+lemma fixes H :: "'a grp" (structure) shows "SNC(gi) H = grp.gi H"
+  by (rule refl)
+
+lemma assumes "grp H" (structure) shows "SNC(gi) H = grp.gi H"
+  by (rule refl)
+
+context fixes H :: "'a grp" (structure) and gi :: nat
+begin
+ML \<open>
+val _ = check "short_name_consts: a fixed variable of the name aside"
+  (Proof_Context.short_name_consts \<^context> "gi" = ["Marks_Test.grp.gi"]);
+\<close>
+end
 
 context fixes H :: "'a grp" (structure)
 begin

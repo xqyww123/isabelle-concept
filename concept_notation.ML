@@ -4166,15 +4166,18 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
 fun statement_sources (env: env) =
   map #source (filter (fn m => is_none (#scope m) andalso not (#own m)) (#marks env));
 
-(*Level 3 of what is parsed so far, outside a check (10.6): the command's brackets, then the given
-  marks of the statement in writing order, each read by reading's pass over the marks with those
-  before it, as a check reads them, in a context where they are no sources yet and nothing is
-  reported.  A mark of the statement is rebuilt as it was written: a structure as a term of its
+(*Level 3 of what is parsed so far, outside a check (10.6): the command's brackets, then the marks
+  of the statement parsed so far in writing order, each read by reading's pass over the marks with
+  those before it, as a check reads them, in a context where they are no sources yet and nothing
+  is reported.  A mark of the statement is rebuilt as it was written: a structure as a term of its
   own, the proposition after which a mark is written as the whole e of Trueprop e.  The brackets
   are read together, each mark of the statement alone; one whose reading fails is left out.
   Each source has the position of its stored mark and the type names where that took effect.*)
-fun parsed_sources ctxt statement : source list =
-  let val bracket = Proof_Context.bracket_of ctxt in
+fun parsed_sources ctxt : source list =
+  let
+    val bracket = Proof_Context.bracket_of ctxt;
+    val statement = #statement (Proof_Context.marks_of ctxt);
+  in
     if null bracket andalso null statement then []
     else
       let
@@ -4213,7 +4216,7 @@ fun type_providers ctxt =
       | NONE =>
           maps (source_providers ctxt {parameters = false})
             (merge_sources thy (one_type_per_structure thy
-              (parsed_sources ctxt (#statement (Proof_Context.marks_of ctxt))))));
+              (parsed_sources ctxt))));
   in in_level_order context statement end;
 
 (*the short names of types in the terms of a batch without marks, read by the structures of the
@@ -4878,14 +4881,11 @@ fun forms_of ctxt sources bound_names known (row: row) u =
 
 (* the sources where a term is printed (ruling 10) *)
 
-(*the command's brackets as reading takes them (parsed_sources); none where that reading fails,
-  as the command's own will*)
-fun bracket_sources ctxt = parsed_sources ctxt [];
-
 (*what a context carries: the marks of the current proof block; those of the statement being
-  checked, or else the command's brackets; the outer marks; the structures of the block*)
+  checked, or else the command's brackets and the marks of the statement parsed so far
+  (parsed_sources); the outer marks; the structures of the block*)
 fun sources ctxt : source list =
-  let val statement = (case Statement_Sources.get ctxt of SOME srcs => srcs | NONE => bracket_sources ctxt)
+  let val statement = (case Statement_Sources.get ctxt of SOME srcs => srcs | NONE => parsed_sources ctxt)
   in merge_sources (Proof_Context.theory_of ctxt) (in_level_order (context_sources ctxt) statement) end;
 
 (*The sources for printing t: each copy typed, at the type of its variable in the structure,
@@ -5671,15 +5671,37 @@ fun body_opened ({concept, theorem}: Concept_Import.body_opened) =
 
 (** aliases (6.1 consequence 3) **)
 
-(*The concept mechanism takes over the parsing of the bare name here (the wording of the alias
-  texts): reading takes the name as a trigger, and some source gives it a candidate that
-  Isabelle's own reading of the name does not come before (marks plan 4.1, level 6 included)*)
-fun takes_over ctxt key =
-  bare_trigger ctxt key andalso
+(*what the candidates of the sources here read the bare key as, each applied to its copies as
+  reading applies it: those that Isabelle's own reading of the name does not come before (marks
+  plan 4.1, level 6 included); variable: whether Isabelle reads the name as a variable*)
+fun taken_readings ctxt variable key =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val (own, of_sources) = List.partition (is_none o #concept) (bare_candidates ctxt (sources ctxt) key);
-  in exists (fn g => not (exists (fn h => precedes thy key h g) own)) of_sources end;
+    val (cands, copies) = candidates ctxt true (type_own ctxt variable key) (sources ctxt) key;
+    val (own, of_sources) = List.partition (is_none o #concept) cands;
+  in
+    of_sources
+    |> filter (fn g => not (exists (fn h => precedes thy key h g) own))
+    |> map (fn g => Term.betapplys (#term g, copies))
+  end;
+
+(*The concept mechanism takes over the parsing of the bare name here (the wording of the alias
+  texts): reading takes the name as a trigger, and some source gives it a candidate*)
+fun takes_over ctxt key =
+  bare_trigger ctxt key andalso not (null (taken_readings ctxt (reads_as_variable ctxt key) key));
+
+(*the constants that an unqualified name key reads as here where it stands for no variable, in
+  their order (2.4)*)
+fun short_name_consts (ctxt, x) cs =
+  if is_name_key (Proof_Context.theory_of ctxt) x andalso not (Long_Name.is_qualified x) then
+    let
+      val constant =
+        Name_Space.declared (Proof_Context.const_space ctxt) (Proof_Context.intern_const ctxt x);
+      val consts =
+        taken_readings ctxt (not constant) x
+        |> map_filter (fn t => (case head_of t of Const (c, _) => SOME c | _ => NONE));
+    in cs @ distinct (op =) consts end
+  else cs;
 
 (*a constant does not print by a short name whose parsing the concept mechanism takes over
   (6.4 "打印" step 4)*)
@@ -5752,6 +5774,7 @@ val setup =
     Proof_Context.Implicit_Structure_Type.add 0 (fn (ctxt, T) => fn b =>
       b orelse is_some (concept_of_written_type ctxt T)) #>
     Proof_Context.Printable_Const.add 0 printable_const #>
+    Proof_Context.Short_Name_Consts.add 0 short_name_consts #>
     Syntax_Phases.marks_term_check ~200 "concept_notation" check #>
     Syntax_Phases.term_check' ~1 "concept_placeholder" placeholder_check #>
     Syntax_Phases.term_uncheck 2 "concept_notation" uncheck)
