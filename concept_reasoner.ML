@@ -4048,12 +4048,12 @@ fun rule_name ctxt (name, prop) =
   if Thm_Name.is_empty name then quote (one_line ctxt prop)
   else Global_Theory.print_thm_name ctxt name;
 
-(*the message of the loops that the detection has stopped in the traversal of the fact root:
-  each with its round as it ran, and with the propositions from which the round repeats for
-  ever and what it makes of them.  premise: at the declaration of a concept, the premise that
-  the package has put in front of each statement; the statement and the round are shown
-  without it*)
-fun loop_message ctxt premise (root, found: found_loop list) =
+(*The lines of a message on the fact root, read in ctxt, with the first n of the loops that the
+  detection has stopped in its traversal: each with its round as it ran, and with the
+  propositions from which the round repeats for ever and what it makes of them.  premise: at
+  the declaration of a concept, the premise that the package has put in front of each statement;
+  the statement and the round are shown without it*)
+fun loop_lines premise n (ctxt, (root, found: found_loop list)) =
   let
     val line = one_line ctxt;
     val shown =
@@ -4085,7 +4085,20 @@ fun loop_message ctxt premise (root, found: found_loop list) =
           ": " ^ shown prop) round @
       ("  in general: " ^ quote (line domain) ^ " becomes " ^ quote (line image)) ::
       types (domain, image);
-    val k = length found;
+  in
+    ("  " ^ (if is_some premise then "statement" else "fact") ^ ": " ^ shown root) ::
+    maps block (take n found)
+  end;
+
+(*the message of the loops stopped in the traversals of these facts, each fact with the context
+  of its traversal and with its loops, one or more: all of them counted, the first three shown,
+  each under its fact; premise: as for loop_lines*)
+fun loop_message premise facts =
+  let
+    fun shown n ((fact as (_, (_, found))) :: rest) =
+          if n <= 0 then [] else loop_lines premise n fact @ shown (n - length found) rest
+      | shown _ [] = [];
+    val k = fold (fn (_, (_, found)) => fn n => length found + n) facts 0;
     val more = k - 3;
   in
     cat_lines
@@ -4095,27 +4108,36 @@ fun loop_message ctxt premise (root, found: found_loop list) =
        else
          "concept extraction stopped loops of rules after one round, at " ^ string_of_int k ^
          " places: repeated, each round below would make larger and larger facts without end") ::
-      ("  " ^ (if is_some premise then "statement" else "fact") ^ ": " ^ shown root) ::
-      maps block (take 3 found) @
+      shown 3 facts @
       (if more > 0 then
          ["  and " ^ string_of_int more ^ (if more = 1 then " more place" else " more places")]
        else []))
   end;
 
 (*the loops of each fact said where a command of the user is seen; premise: as for
-  loop_message*)
+  loop_lines*)
 fun warn_loops ctxt premise loops =
-  if Context_Position.is_visible ctxt then List.app (warning o loop_message ctxt premise) loops
+  if Context_Position.is_visible ctxt then
+    List.app (fn loop => warning (loop_message premise [(ctxt, loop)])) loops
   else ();
 
 (*said once each time facts are handed over, where a command of the user is seen: for the
   facts that come in together, for the one theorem of an attribute, for the one rule of a
-  registration; and for each row that completion walks or takes apart (13.4 of
-  CONCEPT_DESIGN_B_REASONING.md)*)
+  registration; for each completion that is taken apart; and for a late pass (warn_walks)*)
 fun warn_stopped ctxt stopped =
   if stopped andalso Context_Position.is_visible ctxt then
     warning (limit_line (Config.get ctxt extraction_limit))
   else ();
+
+(*What the walks of a late pass (32.5) have to say, said once for all of them, where a command
+  of the user is seen (13.4 of CONCEPT_DESIGN_B_REASONING.md): each walk with the context in
+  which its facts are read, the loops of each fact, and whether the limit has stopped it*)
+fun warn_walks ctxt walks =
+  let val loops = maps (fn (ctxt', (found, _)) => map (pair ctxt') found) walks in
+    if null loops orelse not (Context_Position.is_visible ctxt) then ()
+    else warning (loop_message NONE loops);
+    warn_stopped ctxt (exists (#2 o #2) walks)
+  end;
 
 (* a traversal *)
 
@@ -6157,7 +6179,7 @@ fun destruct_facts own_variables late (work as {masked_entries, ...}: destruct_w
   destruct_silently gives the entries put too*)
 fun destruct_silently work site ths ctxt =
   let val ({put, loops, ...}, ctxt') = destruct_facts [] NONE work site ths ctxt in
-    List.app (fn loop => trace ctxt (fn () => [loop_message ctxt NONE loop])) loops;
+    List.app (fn loop => trace ctxt (fn () => [loop_message NONE [(ctxt, loop)]])) loops;
     (put, ctxt')
   end;
 fun destruct_assms work site ths = #2 o destruct_silently work site ths;
@@ -6554,7 +6576,8 @@ fun stored_safety thy th =
   did not begin, with the names that they have gained; the pieces of the theory that it began.
   A name that is an entry reached here is the entry that the theory has for it, each entry
   keeping its place through the export; one that th itself puts, the stored own entries; another
-  name is an entry of the theory, and stays*)
+  name is an entry of the theory, and stays.  Last, the loops and the limit: said here, but for a
+  late pass, whose caller says them for all of its walks (warn_walks)*)
 fun destruction_entries stored_own late pos outer th =
   let
     val thy = Proof_Context.theory_of outer;
@@ -6570,7 +6593,9 @@ fun destruction_entries stored_own late pos outer th =
     val variables = Thm.fold_terms {hyps = true} Term.add_free_names fact [];
     val ({put, stopped, loops, ...}, ctxt') =
       destruct_facts variables late' plain Theory_Level [fact] ctxt;
-    val _ = (warn_loops ctxt NONE loops; warn_stopped ctxt stopped);
+    val walk = (ctxt, (loops, stopped));
+    val _ =
+      if is_none late then (warn_loops ctxt NONE loops; warn_stopped ctxt stopped) else ();
 
     val export = Proof_Context.export ctxt' outer;
     (*facts of the traversal, as the theory has them*)
@@ -6623,7 +6648,7 @@ fun destruction_entries stored_own late pos outer th =
          Piece_Ids.keys taken_in |> map_filter (fn id =>
            if exists (fn piece => eq_id (piece_id piece, id)) of_declarations then NONE
            else Option.map (pair id) (kept_body id))};
-  in {given = registrations, renaming = renaming, delta = delta} end;
+  in {given = registrations, renaming = renaming, delta = delta, walk = walk} end;
 
 (*what goes into the table of the theory with th beside the entries of th itself, which its
   declaration gives with its own marks*)
@@ -6786,7 +6811,8 @@ fun entry_reach reach ((key, prop), s: stored) =
   each entry with its new: each entry is one walked row.  What a pass stores carries the row's
   depth note (noted_row) and the source that its traversal gives.  known: the propositions, as
   the theory writes them, that a road does not follow; reach: made by reached_rules for every
-  rule of the walks, once.  The passes share one set of forward_memos: all walk one theory*)
+  rule of the walks, once.  The passes share one set of forward_memos: all walk one theory.  They
+  speak once for all of them*)
 fun late_rows thy known reach (walks: (((string * term) * stored) * term list) list) =
   let
     val outer = Proof_Context.init_global thy;
@@ -6795,18 +6821,19 @@ fun late_rows thy known reach (walks: (((string * term) * stored) * term list) l
       walks |> map_filter (fn (_, []) => NONE | (((_, prop), s: stored), new) =>
         let
           val th = Thm.transfer thy (first_rule s);
-          val {given, renaming = (ren, renT), delta} =
+          val {given, renaming = (ren, renT), delta, walk} =
             late_entries [prop] {new = new, known = known, reach = reach, memos = memos} (#pos s)
               outer th;
           val renames = (AList.lookup (op =) ren, AList.lookup (op =) renT);
         in
           SOME
-            (map (fn (source, r) =>
+            ((map (fn (source, r) =>
                 noted_row (Thm.prop_of th) renames (#depth s, #through_body s) source r)
               given,
-             delta)
+              delta), walk)
         end);
-  in (maps #1 passes, map #2 passes) end;
+    val _ = warn_walks outer (map #2 passes);
+  in (maps (#1 o #1) passes, map (#2 o #1) passes) end;
 
 (*the late passes of the entries for those of the rules that each reaches*)
 fun late_rows_reaching thy known rules entries =
@@ -7002,7 +7029,8 @@ fun completion_entries ctxt seen (made: (term * completion * Position.T) list) =
     val own = maps #2 own_by_made;
     val own_props = Termtab.make_set (map (#2 o #1) own);
     (*the own rows of a completion stored alone meet the recorded rules by a late pass (4.2 of
-      the plan of part c); those of one taken apart meet them in its traversal*)
+      the plan of part c), each entry once, as the table will have it: two declarations may give
+      one completion; those of one taken apart meet them in its traversal*)
     val alone = maps #2 (filter_out #1 own_by_made);
     val (late, late_deltas) =
       if null alone then ([], [])
@@ -7010,7 +7038,7 @@ fun completion_entries ctxt seen (made: (term * completion * Position.T) list) =
         late_rows_reaching thy
           (fn prop => known_in thy seen prop orelse Termtab.defined own_props prop)
           (recorded_rules thy)
-          (map (fn (place, (_, s)) => (place, s)) alone);
+          (table_entries (put_rows alone Symtab.empty));
     val given =
       fold (fn (made1 as (_, {fact, taken_apart, ...}, _)) =>
           taken_apart ? Termtab.map_default (entry_prop fact, (made1, [])) (apsnd (cons made1)))
@@ -7018,7 +7046,7 @@ fun completion_entries ctxt seen (made: (term * completion * Position.T) list) =
       |> Termtab.dest |> map (fn (_, ((_, {fact, ...}, pos), group)) =>
         let
           val th = Form.thm_of fact;
-          val {given = rs, renaming = (ren, renT), delta} =
+          val {given = rs, renaming = (ren, renT), delta, ...} =
             activation_entries (entries_of ctxt fact) pos ctxt th;
           val renames = (AList.lookup (op =) ren, AList.lookup (op =) renT);
         in
@@ -7423,10 +7451,11 @@ fun register_item_rules name thy =
         register_theory (fn thy' =>
           let
             val registered = maps (rows thy') items;
-            (*the rows meet the recorded forward-acting rules (26)*)
+            (*the rows meet the recorded forward-acting rules (26), each entry once: two items
+              may have one base fact*)
             val (late, deltas) =
               late_rows_reaching thy' (known_in thy' Termtab.empty) (recorded_rules thy')
-                (map (fn (place, (_, s)) => (place, s)) registered);
+                (table_entries (put_rows registered Symtab.empty));
           in (registered @ late, deltas) end) thy
       end);
 
@@ -7530,8 +7559,8 @@ fun register_arbitrary_structure_rule kind safety pos th {fact, concept_only, en
   comes in is taken in (take_in), and the walk puts what it stores into the layer
   (add_contextual).  A masked entry holds under its premise alone, and is not walked.  A road
   does not follow what the theory or the layer has.  What the parts of the products give enters
-  the lookup table, and the loops and the limit are told, as for a fact that comes in
-  (extract_concepts)*)
+  the lookup table, as for a fact that comes in (extract_concepts); the loops and the limit are
+  said once for all of them (warn_walks)*)
 fun complete_layer L ctxt =
   let
     val entries = table_entries (contextual_part ctxt);
@@ -7553,7 +7582,7 @@ fun complete_layer L ctxt =
             (SOME {new = [L], known = known, reach = reach, memos = forward_memos ()})
             {safe_intro = true, notation = false, masked_entries = false} In_Context walked ctxt;
       in
-        (warn_loops ctxt NONE loops; warn_stopped ctxt stopped; fold enter_lookup products ctxt')
+        (warn_walks ctxt [(ctxt, (loops, stopped))]; fold enter_lookup products ctxt')
       end
   end;
 
