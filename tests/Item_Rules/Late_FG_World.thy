@@ -1,6 +1,8 @@
 (*The world of test 7 of the plan of part c (38.2 step 0 of CONCEPT_DESIGN_B_REASONING.md): the
   forward rule hd with the equation derived (FG ?k) = FG (Suc ?k), which the completion and the
-  late pass take through each other.  The tests feed the equation as the declaration of a concept,
+  late pass take through each other; and hd_all, hd without its premise en, which is an entailment
+  that the user registers (30).  fgp is fg under a premise, so that it alone proves no goal about
+  FG (Suc k).  The tests feed the equation as the declaration of a concept,
   whose completions are stored alone, or of an instance, whose completions are taken apart (32.4)*)
 theory Late_FG_World
   imports Late_World
@@ -12,7 +14,9 @@ concept 'a has_derived = "'a group" + assumes dg: "group (derived \<S>)"
 
 axiomatization where
   hd: "group G \<Longrightarrow> en G \<Longrightarrow> has_derived G"
+  and hd_all: "group G \<Longrightarrow> has_derived G"
   and fg: "group (FG k)"
+  and fgp: "Pl k \<Longrightarrow> group (FG k)"
   and dfg: "derived (FG k) = FG (Suc k)"
 
 text \<open>For the limit (test 3, test 8b): Lf at a cg fact on G stores the item chn (FCS G 0) of

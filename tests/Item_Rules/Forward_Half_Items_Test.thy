@@ -388,6 +388,49 @@ ML_val \<open>
   val _ = finish ();
 \<close>
 
+section \<open>An entailment that makes a loop with a definition (13.6, 31.5)\<close>
+
+text \<open>hd_all has no premise but group G: it is an entailment that the user registers (30), and
+  the definition of has_derived gives group (derived G) back.  The round is stopped once, and
+  nothing of it is stored; the facts of further rounds are proved backwards.\<close>
+
+axiomatization where hd_all: "Items_Base.group G \<Longrightarrow> has_derived G"
+
+declare hd [concept_intro del]
+declare hd_all [concept_intro]
+
+lemma
+  fixes G :: "int group"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_half_entailment_loop.out";
+    val (ctxt, warnings) = IT.warned (IT.assumed ["Items_Base.group G"])
+      (Config.put Concept_Reasoner.extraction_trace true \<^context>);
+    val _ = List.app note warnings;
+    val _ = check "hd_all is no rule that the search reads: an entailment"
+      (not (exists (fn {rule, ...} =>
+          Concept_Reasoner.rule_prop rule aconv Concept_Reasoner.rule_prop @{thm hd_all})
+        (Concept_Reasoner.arbitrary_structure_rules ctxt)));
+    val _ = check "the loop is stopped after one round, at one place"
+      (exists (String.isSubstring "stopped a loop of rules after one round") warnings);
+    val _ = check "the round names the entailment and the concept definition"
+      (exists (fn msg => String.isSubstring "by hd_all: has_derived G" msg andalso
+        String.isSubstring
+          "by the definition of \"has_derived\": Items_Base.group (derived G)" msg) warnings);
+    val _ = check "the limit did not stop this loop"
+      (not (exists (String.isSubstring "at its limit") warnings));
+    val _ = check "nothing of the round is stored"
+      (not (IT.has ctxt "has_derived G") andalso
+        not (IT.has ctxt "Items_Base.group (derived G)"));
+    val _ = check "has_derived G and group (derived (derived G)) are proved"
+      (IT.proves ctxt "has_derived G" andalso
+        IT.proves ctxt "Items_Base.group (derived (derived G))");
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
 section \<open>A repeated batch refused at the limit (31.5)\<close>
 
 text \<open>The item leads to the same fixed group every time, so the repeated rule does
@@ -399,7 +442,7 @@ concept 'a has_fixed = "'a group" + assumes anchor_group: "Items_Base.group Anch
 axiomatization where
   hf: "Items_Base.group G \<Longrightarrow> enabled G \<Longrightarrow> has_fixed G"
 
-declare hd [concept_intro del]
+declare hd_all [concept_intro del]
 declare hf [concept_intro]
 
 lemma

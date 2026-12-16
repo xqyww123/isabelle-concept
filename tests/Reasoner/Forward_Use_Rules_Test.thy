@@ -72,6 +72,10 @@ fun kinds thy th =
 (*a theory in strict mode or in flex mode*)
 fun in_mode strict = Config.put_global Concept_Package.strict_mode strict;
 
+(*the report of a loop that the late pass of a declaration (32.5) prints at an entry that it
+  walks: left out of the outcome, and counted below*)
+val is_loop_report = String.isSubstring "of rules after one round";
+
 (*an outcome as one text: what the theory has of the rule, or the error; and the warnings*)
 fun shown (result, "") = result
   | shown (result, warnings) = result ^ "; warned: " ^ warnings;
@@ -79,7 +83,8 @@ fun shown (result, "") = result
 (*the declaration by the attribute text on th in thy*)
 fun outcome text th thy =
   (case said (declared text th) thy of
-    (Exn.Res thy', warnings) => shown (kinds thy' th, space_implode " | " warnings)
+    (Exn.Res thy', warnings) =>
+      shown (kinds thy' th, space_implode " | " (filter_out is_loop_report warnings))
   | (Exn.Exn (ERROR msg), warnings) => shown (msg, space_implode " | " warnings)
   | (Exn.Exn exn, _) => Exn.reraise exn);
 
@@ -138,6 +143,13 @@ ML \<open>
     FR.check_both "center_comm" "concept_extraction" (FR.thm "center_comm")
       (("forward-use rule", extraction_text "should not" term_not_in),
        (extraction_text "cannot" term_not_in, ""));
+  (*its late pass walks the one entry that reaches it, rng ?R ==> cgrp (rng.add ?R), and is
+    stopped after one round there*)
+  val _ =
+    FR.check_is "center_comm, concept_extraction: reports of loops"
+      (string_of_int (length (filter FR.is_loop_report
+        (#2 (FR.said (FR.declared "concept_extraction" (FR.thm "center_comm"))
+          (FR.in_mode false FR.base)))))) "1";
   val _ =
     FR.check_both "center_comm" "concept_intro" (FR.thm "center_comm")
       (("table", ""), ("table", ""));
@@ -182,7 +194,8 @@ section \<open>The record (3.3, 2.5)\<close>
 
 text \<open>Catches: a forward-use rule that the record keeps under the name of a rule of section
   31, among those rules, or outside the index of forward-acting rules; center_comm with both
-  attributes losing one of the two, in either order.\<close>
+  attributes losing one of the two, in either order; concept_intro del taking the forward-use
+  rule away with the rule of the table.\<close>
 
 ML \<open>
   val _ = FR.note "== the record";
@@ -213,6 +226,10 @@ ML \<open>
     FR.check_is "center_comm with both: the index agrees"
       (Bool.toString (Concept_Reasoner.index_agrees (both "concept_intro" "concept_extraction")))
       "true";
+  val _ =
+    FR.check_is "center_comm with both, then concept_intro del"
+      (FR.outcome "concept_intro del" center_comm (both "concept_intro" "concept_extraction"))
+      "forward-use rule";
 \<close>
 
 end

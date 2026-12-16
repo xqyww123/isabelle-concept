@@ -7,9 +7,9 @@ belongs here too: the attribute concept_intro with strengthening; the declaratio
 extraction rules by the attribute concept_extraction; assumption destruction with activation,
 for facts with and without premises; the activation list of a concept at its declaration; what
 a declaration in a theory stores, for a rule, an instance and an import, and the completion of
-what is stored at the equations of declarations; the lookup table of the facts of a context, by
-which conditions are closed; extract_concepts, which takes given
-facts into both tables, as a function and as an attribute (on a theorem of a theory the
+what is stored, at the equations of declarations and for the rules that act forwards; the
+lookup table of the facts of a context, by which conditions are closed; extract_concepts, which
+takes given facts into both tables, as a function and as an attribute (on a theorem of a theory the
 attribute fills the intro table of the theory alone), and the function on the facts that a
 context indexes, which takes them where the option auto_concept_extraction is on; the handler
 of simp for the premises that the simplifier assumes; and what the check of the rules that cover
@@ -869,7 +869,8 @@ fun rule_prop th = canonical (Thm.prop_of (Conv.fconv_rule Drule.beta_eta_conver
   or of the package, known by the proposition that the rule states; it puts the own entries of
   the rule.  Completion: the completion of an entry, known by the proposition of that entry; it
   puts the own entries of what the entry is completed to.  Given: what a declaration or a
-  completion gave when it was taken apart, and what the attribute extract_concepts put: every
+  completion gave when it was taken apart, the products of forward-use rules among it, also
+  those that a late pass makes (32.2), and what the attribute extract_concepts put: every
   entry reached, whether the theory had it then or not (destruction_entries); and what the
   declaration of a concept registers: the entries of its views and its item rules (3 and 14.4
   of the plan of item rules); no deletion takes that back (2.3 of the entry plan)*)
@@ -979,17 +980,22 @@ fun in_body thy (Instance c) = is_some (Concept_Package.ambient_of thy c)
   (33.4)*)
 type equations = {instance: bool, in_body: bool, rewrites: rewrite list};
 
-(*A declaration as a theory records it (32.2): equations; an introduction rule about an
-  arbitrary structure or an entailment that the user registers (Arbitrary_Rule), by its
-  proposition, which completes by the late pass (32.5); or a forward-use rule, a rule of
-  concept_extraction whose first premise is a concept fact (Forward_Use_Rule, 28), by its
-  proposition*)
-datatype declared = Equations of equations | Arbitrary_Rule of term | Forward_Use_Rule of term;
+(*A forward-acting rule, by its proposition: an introduction rule about an arbitrary structure or
+  an entailment that the user registers (Arbitrary_Rule); or a forward-use rule, a rule of
+  concept_extraction whose first premise is a concept fact (Forward_Use_Rule, 28).  Each
+  completes by the late pass (32.5)*)
+datatype forward_acting = Arbitrary_Rule of term | Forward_Use_Rule of term;
 
-(*the names of the records of such rules, apart from those of declarations of equations and
+(*a declaration as a theory records it (32.2)*)
+datatype declared = Equations of equations | Forward_Acting of forward_acting;
+
+fun forward_acting_prop (Arbitrary_Rule L) = L
+  | forward_acting_prop (Forward_Use_Rule L) = L;
+
+(*the names of the records of the two kinds, apart from those of declarations of equations and
   from each other*)
-fun rule_declaration_name L = "rule " ^ print_rule_prop L;
-fun forward_use_declaration_name L = "forward-use rule " ^ print_rule_prop L;
+fun rule_declaration_name (Arbitrary_Rule L) = "rule " ^ print_rule_prop L
+  | rule_declaration_name (Forward_Use_Rule L) = "forward-use rule " ^ print_rule_prop L;
 
 (*the constants at the heads of the left sides of the equations of a declaration*)
 fun declaration_heads ({rewrites, ...}: equations) = distinct (op =) (map left_head rewrites);
@@ -1187,10 +1193,10 @@ local
   entries; a deletion reads the sources (unregister_theory).  by_constant: for each constant,
   the entries whose structure terms have it, by their propositions with their keys, so that
   completion reads only the entries that an equation can meet.  declared: the declarations of
-  equations by their names (declaration_name), and the rules recorded (rule_declaration_name,
-  forward_use_declaration_name); by_head: the names of the former by the constants at the heads
-  of the left sides of their equations; forward_acting: the names of those of the latter that
-  are forward-acting rules, so that a traversal asks in one step whether there are any (31.4).
+  equations by their names (declaration_name), and the forward-acting rules by theirs
+  (rule_declaration_name); by_head: the names of the former by the constants at the heads of the
+  left sides of their equations; forward_acting: the names of the latter, so that a traversal
+  asks in one step whether there are any (31.4).
   pending: the declarations against which not every entry is completed: in a merge, those that
   one parent has and another has not, and those that a parent has pending; the step at the
   beginning of a theory completes against them, and every entry is completed against the
@@ -1403,6 +1409,16 @@ fun place_insert (key, prop) =
 fun fold_places f =
   Symtab.fold (fn (key, props) => Termtab.fold (fn (prop, ()) => f (key, prop)) props);
 
+(*the forward-acting rule leaves the record (32.8), and is pending no more*)
+fun forget_forward_acting rule =
+  let val name = rule_declaration_name rule in
+    Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending, joined,
+        work} =>
+      {entries = entries, by_constant = by_constant, declared = Symtab.delete_safe name declared,
+       by_head = by_head, forward_acting = Symtab.delete_safe name forward_acting,
+       pending = Symtab.delete_safe name pending, joined = joined, work = work})
+  end;
+
 (*The only one that takes entries away: for the deletion of the rule that states the
   proposition rule.  The candidates are the places of the entries that the rule put, those of
   the entries that the completions of these put, and so on (31.6 of
@@ -1462,14 +1478,13 @@ fun unregister_theory rule thy =
           | NONE => I);
       in
         SOME (put_back,
-          Static.put
+          thy
+          |> Static.put
            {entries = fold_places delete candidates entries,
-            by_constant = fold_places unindex candidates by_constant,
-            declared = Symtab.delete_safe (rule_declaration_name rule) declared,
-            by_head = by_head,
-            forward_acting = Symtab.delete_safe (rule_declaration_name rule) forward_acting,
-            pending = Symtab.delete_safe (rule_declaration_name rule) pending,
-            joined = joined, work = forget_names leaving work} thy)
+            by_constant = fold_places unindex candidates by_constant, declared = declared,
+            by_head = by_head, forward_acting = forward_acting, pending = pending,
+            joined = joined, work = forget_names leaving work}
+          |> forget_forward_acting (Arbitrary_Rule rule))
       end
   end;
 
@@ -1561,11 +1576,7 @@ fun index_agrees thy =
       (Symtab.keys by_head @ heads) andalso
     eq_set (op =)
       (Symtab.keys forward_acting,
-       map_filter
-         (fn (name, Arbitrary_Rule _) => SOME name
-           | (name, Forward_Use_Rule _) => SOME name
-           | _ => NONE)
-         (Symtab.dest declared))
+       map_filter (fn (name, Forward_Acting _) => SOME name | _ => NONE) (Symtab.dest declared))
   end;
 
 (*the declaration recorded with its equations.  In the theory it is completed against at once, so it
@@ -1594,30 +1605,25 @@ fun record_declaration declaration equations thy =
        forward_acting = forward_acting, pending = pending, joined = joined, work = work})
   end;
 
-(*a forward-acting rule recorded (32.2) as rule, under name; it is not pending*)
-fun record_forward_acting name rule =
-  Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending, joined,
-      work} =>
-    {entries = entries, by_constant = by_constant,
-     declared = Symtab.update (name, rule) declared, by_head = by_head,
-     forward_acting = Symtab.insert_set name forward_acting, pending = pending,
-     joined = joined, work = work});
+(*the forward-acting rule recorded (32.2), so that a traversal sees it (has_forward_acting_rules);
+  in the theory it is completed against at once (complete_rule), so it is not pending*)
+fun record_forward_acting rule =
+  let val name = rule_declaration_name rule in
+    Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending, joined,
+        work} =>
+      {entries = entries, by_constant = by_constant,
+       declared = Symtab.update (name, Forward_Acting rule) declared, by_head = by_head,
+       forward_acting = Symtab.insert_set name forward_acting, pending = pending,
+       joined = joined, work = work})
+  end;
 
-(*the rule L recorded: it is completed against at once*)
-fun record_arbitrary_rule L = record_forward_acting (rule_declaration_name L) (Arbitrary_Rule L);
-
-(*the forward-use rule L recorded (28), so that a traversal sees it (has_forward_acting_rules)*)
-fun record_forward_use_rule L =
-  record_forward_acting (forward_use_declaration_name L) (Forward_Use_Rule L);
-
-(*the recorded introduction rules about an arbitrary structure and entailments, by their
-  propositions*)
+(*the recorded forward-acting rules, of both kinds*)
 fun recorded_rules thy =
-  Symtab.fold (fn (_, Arbitrary_Rule L) => cons L | _ => I) (#declared (Static.get thy)) [];
+  Symtab.fold (fn (_, Forward_Acting rule) => cons rule | _ => I) (#declared (Static.get thy)) [];
 
 (*for tests: the recorded forward-use rules, by their propositions*)
 fun forward_use_rules thy =
-  Symtab.fold (fn (_, Forward_Use_Rule L) => cons L | _ => I) (#declared (Static.get thy)) [];
+  map_filter (fn Forward_Use_Rule L => SOME L | _ => NONE) (recorded_rules thy);
 
 (*whether the theory records a forward-acting rule: a traversal asks this once (31.4)*)
 fun has_forward_acting_rules thy = not (Symtab.is_empty (#forward_acting (Static.get thy)));
@@ -3481,7 +3487,7 @@ fun read_row thy select target rule =
     |> Envir.beta_eta_contract);
 
 
-(* what reaches a rule about an arbitrary structure (32.5) *)
+(* what reaches a forward-acting rule (32.5) *)
 
 (*The heads of the structure terms of the facts of a concept from which a rule is reached: any,
   or these constants*)
@@ -3521,8 +3527,8 @@ fun ancestor_steps thy C =
   each item of its list, keeping the term where the item is on ?S itself; from a name that rows
   are filed under to the concept of each row's conclusion, keeping the term where premise 1 and
   the conclusion are on one variable, but under the predicate concept, whose premise 1 is on the
-  term at the base type.  Rows filed under a relation's predicate give none: a relation fact is
-  no concept fact (dest_fact)*)
+  term at the base type.  Rows filed under a relation's predicate give none: a theory keeps no
+  relation facts, and what is reached only through one is not completed*)
 fun reach_steps thy =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -3545,22 +3551,29 @@ fun reach_steps thy =
     val concepts = distinct (op =) (listed @ map #2 steps);
   in steps @ maps (ancestor_steps thy) concepts end;
 
-(*For a rule (by its proposition) the heads, by concept, of the facts from which it is reached:
-  its seeds, the concepts it is filed under with the head that its premise 1 asks there, closed
-  backwards under the steps*)
-fun reach_of thy steps L =
+(*For a rule the heads, by concept, of the facts from which it is reached: its seeds, closed
+  backwards under the steps.  The seeds: the concepts that the rows of a rule about an arbitrary
+  structure are filed under, with the head that premise 1 asks there; the concept of the first
+  premise of a forward-use rule, with the head of that premise*)
+fun reach_of thy steps rule =
   let
     val ctxt = Proof_Context.init_global thy;
     val base = Concept_Type.base_name thy;
-    fun seed N =
+    fun heads_of f = (case Term.head_of f of Const (c, _) => Heads [c] | _ => Any_Head);
+    fun row_seed L N =
       activation_rules ctxt N
       |> filter (fn {source, ...} => source aconv L)
-      |> map (fn {rule, ...} =>
-          (case (N = base, dest_fact thy (Logic.nth_prem (1, Thm.prop_of rule))) of
-            (false, SOME (_, _, f)) =>
-              (case Term.head_of f of Const (c, _) => Heads [c] | _ => Any_Head)
+      |> map (fn {rule = row, ...} =>
+          (case (N = base, dest_fact thy (Logic.nth_prem (1, Thm.prop_of row))) of
+            (false, SOME (_, _, f)) => heads_of f
           | _ => Any_Head))
       |> (fn [] => NONE | hs => SOME (N, foldl1 join_heads hs));
+    val seeds =
+      (case rule of
+        Arbitrary_Rule L => map_filter (row_seed L) (activation_names thy)
+      | Forward_Use_Rule L =>
+          let val (C, _, f) = the (dest_fact thy (Logic.nth_prem (1, L)))
+          in [(C, heads_of f)] end);
     fun lookup tab C = the_default (Heads []) (Symtab.lookup tab C);
     fun round tab =
       fold (fn (C, D, keeps) => fn (tab, changed) =>
@@ -3570,19 +3583,20 @@ fun reach_of thy steps L =
           in if new = old then (tab, changed) else (Symtab.update (C, new) tab, true) end)
         steps (tab, false);
     fun fix tab = (case round tab of (tab', true) => fix tab' | (tab', false) => tab');
-  in fix (Symtab.make (map_filter seed (activation_names thy))) end;
+  in fix (Symtab.make seeds) end;
 
 (*the head of a structure term that reach follows: a constant, or none known*)
 fun head_name t = (case Term.head_of t of Const (c, _) => SOME c | _ => NONE);
 
-(*Which of the rules Ls a fact of C on a term with the head h reaches: where the heads at C, or
-  at an ancestor along its step, have h; NONE for a head not known.  Wider than what a traversal
-  reaches, never narrower: what is walked for nothing only costs time*)
+(*Which of these rules, by their propositions, a fact of C on a term with the head h reaches:
+  where the heads at C, or at an ancestor along its step, have h; NONE for a head not known.
+  Wider than what a traversal reaches, but for what it reaches only through a relation fact
+  (reach_steps): what is walked for nothing only costs time*)
 fun reached_rules _ [] = K []
-  | reached_rules thy Ls =
+  | reached_rules thy rules =
   let
     val steps = reach_steps thy;
-    val reaches = map (fn L => (L, reach_of thy steps L)) Ls;
+    val reaches = map (fn rule => (forward_acting_prop rule, reach_of thy steps rule)) rules;
     val at_concept = Unsynchronized.ref (Symtab.empty: (term * heads) list Symtab.table);
     fun heads_at C =
       (case Symtab.lookup (! at_concept) C of
@@ -4096,7 +4110,8 @@ fun warn_loops ctxt premise loops =
 
 (*said once each time facts are handed over, where a command of the user is seen: for the
   facts that come in together, for the one theorem of an attribute, for the one rule of a
-  registration*)
+  registration; and for each row that completion walks or takes apart (13.4 of
+  CONCEPT_DESIGN_B_REASONING.md)*)
 fun warn_stopped ctxt stopped =
   if stopped andalso Context_Position.is_visible ctxt then
     warning (limit_line (Config.get ctxt extraction_limit))
@@ -6793,9 +6808,9 @@ fun late_rows thy known reach (walks: (((string * term) * stored) * term list) l
         end);
   in (maps #1 passes, map #2 passes) end;
 
-(*the late passes of the entries for the rules Ls that each reaches*)
-fun late_rows_reaching thy known Ls entries =
-  let val reach = reached_rules thy Ls
+(*the late passes of the entries for those of the rules that each reaches*)
+fun late_rows_reaching thy known rules entries =
+  let val reach = reached_rules thy rules
   in late_rows thy known reach (map (fn entry => (entry, entry_reach reach entry)) entries) end;
 
 (*what a step of completion makes, before it is stored: its fact and mark; the declarations
@@ -7113,29 +7128,30 @@ fun completing thy (registered, deltas) more =
 fun register_theory (made: theory -> row list * work_delta list) =
   write_theory (fn thy => completing thy (made thy) (K []));
 
-(*The rule L about an arbitrary structure, or the entailment L, its rows stored, recorded (32.2);
-  the entries of the theory that reach it are walked for it, as if it had been there when they
-  were put (32.5).  A rule that the theory has completed already is not walked for again: its
-  rows were stored again, which can only strengthen them*)
-fun complete_arbitrary_rule L thy =
-  if completed_in thy (rule_declaration_name L) then thy
+(*The forward-acting rule, which the theory already fetches, recorded (32.2); the entries of the
+  theory that reach it are walked for it, as if it had been there when they were put (32.5).  A
+  rule that the theory has completed already is not walked for again: stored again, the rows of
+  a rule about an arbitrary structure can only be strengthened, and a forward-use rule is used
+  once under its least key (extractions_for)*)
+fun complete_rule rule thy =
+  if completed_in thy (rule_declaration_name rule) then thy
   else
     thy
-    |> record_arbitrary_rule L
+    |> record_forward_acting rule
     |> register_theory (fn thy' =>
-        late_rows_reaching thy' (known_in thy' Termtab.empty) [L] (theory_entries thy'));
+        late_rows_reaching thy' (known_in thy' Termtab.empty) [rule] (theory_entries thy'));
 
 (*The beginning of a theory with several parents (32.6 of CONCEPT_DESIGN_B_REASONING.md).  The merge
   has the entries of every parent and their declarations.  An entry is completed against a
   declaration unless some parent has completed against the declaration and has an entry there
   that covers the merged one: against a pending declaration, the entries that its equations can
   meet; against every declaration that they can meet, the entries that the merge joined from
-  two that are not one object.  A rule about an arbitrary structure is due at an entry that
-  reaches it where it is pending: at a joined place a parent that has recorded it has walked the
-  entry, and the products' notes join as the entries' do; the entry is walked once for the rules
-  due there, unless one parent has done them all (32.5, 32.6).  Where every parent has completed
-  against everything, nothing is done.  One writing; Theory.at_begin applies its functions until
-  none has anything to do; after this one nothing is pending*)
+  two that are not one object.  A forward-acting rule is due at an entry that reaches it where it
+  is pending: at a joined place a parent that has recorded it has walked the entry, and the
+  products' notes join as the entries' do; the entry is walked once for the rules due there,
+  unless one parent has done them all (32.5, 32.6).  Where every parent has completed against
+  everything, nothing is done.  One writing; Theory.at_begin applies its functions until none has
+  anything to do; after this one nothing is pending*)
 fun complete_merge thy =
   let
     val {pending, joined} = merge_state thy;
@@ -7161,16 +7177,18 @@ fun complete_merge thy =
             |> map (pair (place, s))
         | NONE => []));
     val pending_rules =
-      recorded_rules thy |> map (fn L => (rule_declaration_name L, L))
+      recorded_rules thy |> map (fn rule => (rule_declaration_name rule, rule))
       |> filter (fn (name, _) => Symtab.defined pending name);
     val reach = reached_rules thy (map #2 pending_rules);
     fun rules_due entry =
       let
         val reached = entry_reach reach entry;
-        val due = filter (fn (_, L) => member (op aconv) reached L) pending_rules;
+        val due =
+          pending_rules
+          |> filter (fn (_, rule) => member (op aconv) reached (forward_acting_prop rule));
       in
         if exists (fn p => forall (fn (name, _) => done_in name entry p) due) parents then []
-        else map #2 due
+        else map (forward_acting_prop o #2) due
       end;
     val walks =
       if null pending_rules then []
@@ -7405,7 +7423,7 @@ fun register_item_rules name thy =
         register_theory (fn thy' =>
           let
             val registered = maps (rows thy') items;
-            (*the rows meet the recorded rules about an arbitrary structure (26)*)
+            (*the rows meet the recorded forward-acting rules (26)*)
             val (late, deltas) =
               late_rows_reaching thy' (known_in thy' Termtab.empty) (recorded_rules thy')
                 (map (fn (place, (_, s)) => (place, s)) registered);
@@ -7473,7 +7491,7 @@ structure Taken_Out = Proof_Data
   for the form keeps them in their order; the texts quote th as the user wrote it.  An
   entailment that is not ignored goes into the data of Concept_Package first, so that what
   searches in this registration reads it (30).  The rule is recorded, and the entries of the
-  theory that reach it are walked for it (complete_arbitrary_rule)*)
+  theory that reach it are walked for it (complete_rule)*)
 fun register_arbitrary_structure_rule kind safety pos th {fact, concept_only, entailment, rows}
     thy =
   let
@@ -7502,7 +7520,7 @@ fun register_arbitrary_structure_rule kind safety pos th {fact, concept_only, en
         |> entailment ?
             Concept_Package.register_entailment prop (Concept_Package.save_hint th form_th)
         |> add_arbitrary_structure_rule entailment safety pos th fact rows
-        |> complete_arbitrary_rule prop
+        |> complete_rule (Arbitrary_Rule prop)
       end
   end;
 
@@ -7525,7 +7543,7 @@ fun complete_layer L ctxt =
     else
       let
         val thy = Proof_Context.theory_of ctxt;
-        val reach = reached_rules thy [L];
+        val reach = reached_rules thy [Arbitrary_Rule L];
         val walked =
           map_filter (fn (entry, th) => if null (entry_reach reach entry) then NONE else SOME th)
             unmasked;
@@ -7544,7 +7562,8 @@ fun complete_layer L ctxt =
   registration.  A concept's block and an instance context give each level the theorem of the
   theory; another block gives the level its own, which the theory has exported, with the
   assumptions of the block as premises (32.7).  In an evaluation, which leaves nothing (D 11.5),
-  and where the theory has recorded no rule about an arbitrary structure, it does nothing*)
+  and where the theory has recorded no rule about an arbitrary structure, it does nothing: for a
+  forward-use rule no layer is completed (32.7)*)
 fun level_registration th context =
   (case context of
     Context.Proof ctxt =>
@@ -7555,7 +7574,8 @@ fun level_registration th context =
         let
           val thy = Proof_Context.theory_of ctxt;
           fun recorded L =
-            if is_some (declaration_of thy (rule_declaration_name L)) then SOME L else NONE;
+            if is_some (declaration_of thy (rule_declaration_name (Arbitrary_Rule L))) then SOME L
+            else NONE;
           fun exported () =
             rule_prop (singleton (Proof_Context.export ctxt (Proof_Context.init_global thy)) th);
         in
@@ -7659,10 +7679,10 @@ val _ =
            Thm.declaration_attribute (register_rule {safe = safe} pos))))
     "declaring an introduction rule, used to prove that a structure is a concept";
 
-(*an extraction rule declared in the theory, recorded where it is a forward-use rule, whose
-  first premise is a concept fact (28), so that a traversal sees it; an introduction rule about
-  an arbitrary structure, or an entailment, is registered as concept_intro registers it.  pos:
-  where the attribute stands*)
+(*an extraction rule declared in the theory; where it is a forward-use rule, whose first premise
+  is a concept fact (28), it is recorded, and the entries of the theory that reach it are walked
+  for it (complete_rule); an introduction rule about an arbitrary structure, or an entailment,
+  is registered as concept_intro registers it.  pos: where the attribute stands*)
 fun extraction_in_theory pos th thy =
   let val ctxt = Proof_Context.init_global thy in
     (case as_arbitrary_structure_rule ctxt th of
@@ -7691,7 +7711,7 @@ fun extraction_in_theory pos th thy =
                Symtab.update (name, number + 1) declared)
             end)
           |> is_some (dest_fact thy (hd (Thm.prems_of rule))) ?
-              record_forward_use_rule (rule_prop th)
+              complete_rule (Forward_Use_Rule (rule_prop th))
         end)
   end;
 
@@ -7706,9 +7726,10 @@ fun register_extraction pos th context =
 (*The rules of the theory that state the proposition of th, whatever the names of its
   variables, leave it, as a rule leaves the simpset by "simp del": a merge with a theory that
   still has such a rule brings it back, and what the rule has stored stays (2.3 of the entry
-  plan).  So does such an introduction rule about an arbitrary structure or entailment,
-  whichever attribute declared it, which the theory has recorded (31.6), as concept_intro del
-  deletes it; a rule of the table declared by concept_intro stays*)
+  plan), also what completion made for a forward-use rule, which leaves the record too (32.8).
+  So does such an introduction rule about an arbitrary structure or entailment, whichever
+  attribute declared it, which the theory has recorded (31.6), as concept_intro del deletes it;
+  a rule of the table declared by concept_intro stays*)
 fun delete_extraction pos th =
   on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
     let
@@ -7717,12 +7738,13 @@ fun delete_extraction pos th =
         Item_Net.content (extraction_rules thy)
         |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
       val (in_record, thy') =
-        if is_some (declaration_of thy (rule_declaration_name prop))
+        if is_some (declaration_of thy (rule_declaration_name (Arbitrary_Rule prop)))
         then unregister_and_complete prop thy
         else (false, thy);
     in
       thy'
       |> Extractions.map (apfst (fold Item_Net.remove stated))
+      |> forget_forward_acting (Forward_Use_Rule prop)
       |> note_deletion "concept_extraction" pos (prop, th)
           {found = not (null stated) orelse in_record}
     end);
