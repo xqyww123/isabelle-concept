@@ -959,6 +959,8 @@ ML \<open>
   val _ =
     \<^assert> (case Syntax.read_term \<^context> "fp" of
       Const (c, _) => c = \<^const_name>\<open>pointed.rr.fp\<close> | _ => false);
+  (*at two types in one term: the entry is polymorphic*)
+  val _ = Syntax.read_prop \<^context> "fp (0::nat) = fp True";
 \<close>
 end
 
@@ -984,8 +986,8 @@ ML \<open>
 \<close>
 
 text \<open>a name of the concept's own components is refused, as for a definition of the block
-  (12.13).  The constant just declared hides the component's short names, so the component is
-  named by its full name\<close>
+  (12.13).  The check runs after the declaration, and the constant just declared takes over every
+  access of the component, its full name included, so the component is quoted by its full name\<close>
 
 context pointed begin
 local_setup \<open>fn lthy =>
@@ -1029,6 +1031,8 @@ local_setup \<open>declare_elsewhere (\<^binding>\<open>pnfx\<close>, \<^typ>\<o
 ML \<open>
   val _ =
     \<^assert> (Syntax.read_term \<^context> "pnfx" = Const (\<^const_name>\<open>pn.rr.pnfx\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>));
+  val _ =
+    \<^assert> (shown \<^context> (Const (\<^const_name>\<open>pn.rr.pnfx\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>)) = "pnfx");
 \<close>
 local_setup \<open>fn lthy =>
   let

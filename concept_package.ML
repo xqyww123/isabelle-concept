@@ -2125,24 +2125,29 @@ fun check_constant name b ctxt =
     else ()
   end;
 
+(*the name of a constant that a block declares, checked in the block of a concept*)
+fun check_name whose b = registered whose (fn name => tap (check_constant name b));
+
 (*the constant of the theory as in a theory target, but the levels of the block get no
   abbreviation for its short name, and the theory no mixfix: both are left to those that listen.
   The local name that the stock lifting binds lasts until the end of the command*)
 fun foundation whose (((b, U), mx), (b_def, rhs)) params =
-  registered whose (fn name => tap (check_constant name b))
+  check_name whose b
   #> Generic_Target.background_foundation (((b, U), NoSyn), (b_def, rhs)) params
   #-> (fn (lhs, def) => defined whose (b, mx) lhs #> pair (lhs, def));
 
 fun target_abbrev whose prmode (b, mx) global_rhs (_, term_params) =
-  registered whose (fn name => tap (check_constant name b))
+  check_name whose b
   #> Local_Theory.background_theory_result (Sign.add_abbrev (#1 prmode) (b, global_rhs))
   #-> (fn (lhs, _) =>
     defined whose (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params)));
 
 (*a constant that another package declares in the background theory of a block
-  (Local_Theory.Local_Const_Names), as the foundation treats its own once it exists*)
+  (Local_Theory.Local_Const_Names), checked and told as the foundation does with its own, but
+  after the declaration: a clashing component is then quoted by its full name (printed_const).
+  It is told as it is, applied to no parameter of the block, as a record's field is declared*)
 fun declared_elsewhere whose ((b, mx), c) =
-  registered whose (fn name => tap (check_constant name b)) #> defined whose (b, mx) c;
+  check_name whose b #> defined whose (b, mx) c;
 
 
 (* the target *)
