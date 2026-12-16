@@ -69,6 +69,9 @@ sig
     registers by their propositions (30 of CONCEPT_DESIGN_B_REASONING.md)*)
   val entailment_in_search: theory -> string -> string ->
     {distance: int, entailment: thm lazy} option
+  (*those of them that the user registered, from the first concept to the second, each with the
+    name of its registration*)
+  val registered_in_search: theory -> string -> string -> {thm: thm, name: Thm_Name.T} list
   val rows_in_search: theory -> string -> string list
   val register_entailment: term -> thm -> theory -> theory
   val delete_entailment: term -> theory -> theory
@@ -110,6 +113,7 @@ sig
   val item_rules: string
   val note_fact: string -> binding -> thm list -> theory -> theory
   structure Declared: HOOKS where type arg = string and type state = theory
+  val name_hint: thm -> Thm_Name.T
   val save_hint: thm -> thm -> thm
   val evaluate: Proof.context -> Attrib.fact list -> Attrib.fact list list
   val as_stored: Attrib.fact list -> (string * thm list) list -> Attrib.fact list
@@ -622,10 +626,10 @@ fun map_entailment f ({distance, entailment}: 'a entailment_of) : 'b entailment_
   {distance = distance, entailment = f entailment};
 
 (*an entailment C ?S ==> D ?S at every type of C that the user registers (30 of
-  CONCEPT_DESIGN_B_REASONING.md): the concepts of its premise and of its conclusion, and the
-  theorem*)
+  CONCEPT_DESIGN_B_REASONING.md): the concepts of its premise and of its conclusion, the
+  theorem, and its name hint at the registration (name_hint)*)
 type registered_entailment =
-  {premise: string, conclusion: string, entailment: Concept_Type.stored};
+  {premise: string, conclusion: string, entailment: Concept_Type.stored, name: Thm_Name.T};
 
 (*a concept and its ancestors in the table of entailments, each with the distance to it*)
 fun with_ancestors (entailments: Concept_Type.stored entailment_of Symtab.table Symtab.table)
@@ -796,7 +800,7 @@ fun path_entailment thy N C path =
     fun segment A B = if A = B then [] else [#entailment (the (entailment thy A B))];
     val (last, ths) =
       fold (fn prop => fn (A, ths) =>
-          let val {premise, conclusion, entailment = th} = the (Termtab.lookup registered prop)
+          let val {premise, conclusion, entailment = th, ...} = the (Termtab.lookup registered prop)
           in (conclusion, ths @ segment A premise @ [Concept_Type.stored_in thy th]) end)
         path (N, []);
   in foldl1 (op RS) (ths @ segment last C) end;
@@ -804,11 +808,11 @@ fun path_entailment thy N C path =
 (*The entailment of N to C as the search reads it (30 of CONCEPT_DESIGN_B_REASONING.md): the
   least of that of the definitions and those through the closure, from N to itself or by the
   definitions to an ancestor X, then by the pair (X, C), the distances added; at one distance
-  that of the definitions first, then the least X.  The theorem of a path is made where it is
-  used.  None from N to N*)
-fun entailment_in_search thy N C =
+  that of the definitions first, then the least X.  None from N to N.  path_in_search: the
+  distance and the path of one through the closure, none where that of the definitions is
+  taken*)
+fun path_in_search thy N C =
   let
-    val definitional = Option.map (map_entailment Lazy.value) (entailment thy N C);
     val through_closure =
       if N = C then []
       else
@@ -817,12 +821,23 @@ fun entailment_in_search thy N C =
   in
     (case sort (prod_ord int_ord string_ord o apply2 #1) through_closure of
       ((distance, _), path) :: _ =>
-        if (case definitional of SOME {distance = d, ...} => d <= distance | NONE => false)
-        then definitional
-        else
-          SOME {distance = distance, entailment = Lazy.lazy (fn () => path_entailment thy N C path)}
-    | [] => definitional)
+        if (case entailment thy N C of SOME {distance = d, ...} => d <= distance | NONE => false)
+        then NONE else SOME (distance, path)
+    | [] => NONE)
   end;
+
+(*the theorem of a path is made where it is used*)
+fun entailment_in_search thy N C =
+  (case path_in_search thy N C of
+    SOME (distance, path) =>
+      SOME {distance = distance, entailment = Lazy.lazy (fn () => path_entailment thy N C path)}
+  | NONE => Option.map (map_entailment Lazy.value) (entailment thy N C));
+
+(*the registered entailments along that path, in its order, each as it was registered*)
+fun registered_in_search thy N C =
+  these (Option.map #2 (path_in_search thy N C)) |> map (fn prop =>
+    let val {entailment = th, name, ...} = the (Termtab.lookup (#registered (Data.get thy)) prop)
+    in {thm = Concept_Type.stored_in thy th, name = name} end);
 
 (*the concepts other than N to which entailment_in_search gives an entailment of N, by the same
   enumeration: the ancestors of N, then the concepts of the pairs of closure_sources*)
@@ -844,14 +859,19 @@ fun map_registered f =
         else close entailments registered'}
     end);
 
+(*the name hint of a theorem; empty where it has none*)
+fun name_hint th =
+  if Thm.has_name_hint th then Thm.get_name_hint th else Thm_Name.empty;
+
 (*An entailment C ?S ==> D ?S at every type of C that the user registers (30 of
   CONCEPT_DESIGN_B_REASONING.md), by the proposition prop by which the caller knows it; the
-  search reads it at once, so a registration writes it before it searches*)
+  search reads it at once, so a registration writes it before it searches.  Its name is the
+  name hint of th*)
 fun register_entailment prop th thy =
   let val concept_of = #1 o the o dest_fact thy in
     thy |> map_registered (Termtab.update (prop,
       {premise = concept_of (Thm.prem_of th 1), conclusion = concept_of (Thm.concl_of th),
-       entailment = Concept_Type.store th}))
+       entailment = Concept_Type.store th, name = name_hint th}))
   end;
 
 fun delete_entailment prop = map_registered (Termtab.delete_safe prop);

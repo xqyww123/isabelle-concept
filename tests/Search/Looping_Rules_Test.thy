@@ -205,7 +205,7 @@ proof -
     (*the counting, on ways made by hand; a way is given from the goal of the call down*)
     fun entry user rule : Concept_Reasoner.entry =
       {concept = "m", rule = rule, user = user, safety = Concept_Reasoner.Unsafe,
-       pos = Position.none};
+       pos = Position.none, name = Thm_Name.empty};
     fun named way = [clean (Concept_Search.may_loop ctxt (rev way))];
     val [a, b, c, d] = map (entry true) @{thms gs_h gs_k gl_h lw_1};
     val s = entry false @{thm lw_2};

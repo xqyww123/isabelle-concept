@@ -7,7 +7,7 @@ the proof has, with the solver concept_fact of the simpset of the theory, and th
 concept_fact on it; the attribute
 [[concept_fact "P"]], whose entrance prove_proposition is that of the attribute of_concept too,
 and name_of, which prints that attribute for a proposition; the decision on the host premise of
-an instance.  Not yet: the trigger of Sledgehammer.
+an instance; whether the rules of a context cover a lemma.  Not yet: the trigger of Sledgehammer.
 *)
 
 signature CONCEPT_FACT =
@@ -27,6 +27,9 @@ sig
   val prove_proposition: Proof.context -> string * Position.T -> thm
   val name_of: Proof.context -> term -> string
   val host_premise: theory -> {host: term, conditions: term list} -> thm option
+  type rule = Concept_Search.rule
+  datatype covering = Not_Covered | No_Rule | By_Rules of rule list
+  val covering: Proof.context -> thm -> covering
 end;
 
 structure Concept_Fact: CONCEPT_FACT =
@@ -649,6 +652,63 @@ fun host_premise thy {host, conditions} =
     |> Option.map
         (Drule.implies_intr_list assumed #> singleton (Variable.export ctxt ctxt0) #>
           Drule.zero_var_indexes)
+  end;
+
+
+
+(** whether the rules of a context cover a lemma **)
+
+type rule = Concept_Search.rule;
+
+(*What proves the conclusion of a lemma from its premises.
+  Not_Covered: nothing without a condition left; also where the goal limit stops the search.
+  No_Rule: the proof takes no rule: the conclusion is at hand, or the definitions give it.
+  By_Rules: every rule that the proof takes, each once (Concept_Search.rules_taken): those that
+  the search applies, from the conclusion down; then those that the traversal of the first
+  premise has applied on the way to the facts at hand that the proof uses.  Other rules that
+  acted on that premise are not among them, nor is what the simplifier closes a condition
+  with*)
+datatype covering = Not_Covered | No_Rule | By_Rules of rule list;
+
+(*Whether the rules of ctxt0 cover the lemma th0, a theorem in rule form that is not registered
+  there.  Its variables are fixed, its premises assumed, and its conclusion is searched without
+  conditions, within the limits of ctxt0.  The premises are only given (give_premises): a lemma
+  that is used backwards has them proved as goals, by the search or by the simplifier, so none
+  is ever a fact at hand on which a rule acts forwards.  Where premises are only given, no
+  closing takes a hypothesis of a condition apart either, so a proof that needs that is not
+  found.
+  The first premise of a lemma that is written concept_extraction
+  (Concept_Reasoner.rule_attribute) is the fact that the lemma takes apart.  So where the search
+  above proves nothing, there is a second one for such a lemma, in which that premise comes in as
+  a condition of host_premise does and the rules act on it.  Nothing is printed but the traces
+  that the options ask for*)
+fun covering ctxt0 th0 =
+  let
+    val lemma = Conv.fconv_rule Drule.beta_eta_conversion (Thm.transfer' ctxt0 th0);
+    fun extraction () = Intro.rule_attribute ctxt0 lemma = SOME Intro.Concept_Extraction;
+    (*the rules of the proof; none where nothing is proved.  apart: whether the first premise is
+      taken apart.  The call runs without a table of the concept cache, since the premises change
+      the tables of the context (with_assumed_cache)*)
+    fun rules_taken {apart} =
+      Intro.without_cache_where true (fn ctxt => fn () =>
+        let
+          val ((_, [th]), ctxt1) = Variable.import true [lemma] ctxt;
+          val prems = map Thm.assume (Thm.cprems_of th);
+          val (first, others) = if apart then chop 1 prems else ([], prems);
+          val (way_to, ctxt2) =
+            ctxt1
+            |> Intro.take_premises_apart first
+            ||> Intro.give_premises others
+            ||> Concept_Search.with_premises prems;
+        in
+          Concept_Search.search_unconditional (bounded_simplifier ctxt2) ctxt2 (Thm.concl_of th)
+          |> Option.map (Concept_Search.rules_taken ctxt2 way_to)
+        end) (Context_Position.set_visible false ctxt0) ();
+  in
+    (case rules_taken {apart = false} of
+      NONE => if extraction () then rules_taken {apart = true} else NONE
+    | taken => taken)
+    |> (fn NONE => Not_Covered | SOME [] => No_Rule | SOME rules => By_Rules rules)
   end;
 
 end;

@@ -63,7 +63,8 @@ ML \<open>
   val ctxt = \<^context>;
   val prop = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
   fun by premises =
-    S.I.Solution {entry = NONE, rule = Lazy.value @{thm TrueI}, premises = premises};
+    S.I.Solution
+     {entry = NONE, rule = Lazy.value @{thm TrueI}, discharged = [], premises = premises};
   fun goal solutions = S.I.Goal {goal = \<^prop>\<open>True\<close>, solutions = solutions};
   fun c s = S.I.Remaining {cond = prop s, simp = NONE, closed = NONE};
   fun sub solutions = S.I.Concept {params = [], hyps = [], derivation = goal solutions};

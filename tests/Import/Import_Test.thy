@@ -134,16 +134,19 @@ fun provable ctxt text =
           context 1)) ()
   end;
 
-(*the table has the proposition as an entry without premises.  It relies on this: a copy at an
+(*the entries without premises that state the proposition.  It relies on this: a copy at an
   instance without conditions, as pp, has no premise, and what the completion stores with the
   values of the leaves of the instance has the premise of the rule on it.  A copy at an instance
   with conditions, as pc, has a premise too*)
-fun has_copy ctxt text =
+fun copies_of ctxt text =
   let val prop = Syntax.read_prop ctxt text in
     Concept_Reasoner.entries_without_premises ctxt
       (#3 (the (Concept_Reasoner.dest_fact (Proof_Context.theory_of ctxt) prop)))
-    |> exists (fn {rule, ...} => Thm.prop_of rule aconv prop)
+    |> filter (fn {rule, ...} => Thm.prop_of rule aconv prop)
   end;
+
+(*the table has the proposition as such an entry*)
+val has_copy = not o null oo copies_of;
 
 (*simp proves the proposition*)
 fun by_simp ctxt text =
@@ -1243,6 +1246,10 @@ proof -
     val _ = Test.check
       "use_concept: the copy of to_b0, which the concept has deleted, stays to the end of the block"
       (Test.has_copy \<^context> "b0 (wrapc {0::nat..5})");
+    val _ = Test.check "use_concept: the entry of a copy records no name"
+      (["b0 (wrapc (insert 5 {0::nat..5}))", "b0 (wrapc {0::nat..5})"]
+        |> maps (Test.copies_of \<^context>)
+        |> forall (Thm_Name.is_empty o #name));
   \<close>
   show ?thesis ..
 qed

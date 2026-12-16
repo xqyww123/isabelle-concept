@@ -1375,6 +1375,12 @@ sig
   val closing_run_for_tests: closing -> Proof.context -> term -> term * thm option option
   val tidy: Proof.context -> found -> {conditions: term list, proof: thm lazy}
   val prove: Proof.context -> found -> thm
+  (*a rule as it is registered, for what reports rules: the theorem of its entry, and the name
+    that was recorded at its registration, empty where it had none*)
+  type rule = {thm: thm, name: Thm_Name.T}
+  (*the second argument: the rules on the way to an entry that is a fact at hand, the latest
+    first (Concept_Reasoner.take_premises_apart)*)
+  val rules_taken: Proof.context -> (Concept_Reasoner.entry -> rule list) -> found -> rule list
 end;
 
 structure Concept_Search: CONCEPT_SEARCH =
@@ -2177,7 +2183,8 @@ type set_values = {solutions: valued list, stopped: cond -> cond};
   hand gives it along parent edges as the search reads them: an entry without premises of the
   table of the search at t' or at a term below the views at its head, matched on its own concept
   there.  Such a premise is a goal that a step without a condition closes at effective distance
-  0, so it is no goal.  The search tries this on almost every rule and mostly finds nothing:
+  0, so it is no goal; the matched rule keeps the entry of the fact and the steps from it
+  (discharged).  The search tries this on almost every rule and mostly finds nothing:
   match_rule runs where it says nothing of the facts that do not apply*)
 fun discharging ctxt =
   let
@@ -2195,23 +2202,25 @@ fun discharging ctxt =
                     Concept_Package.steps_in_search thy (X, w) t'
                     |> find_first (fn (D, _) => D = C')
                     |> Option.map (fn (_, path) =>
-                      Lazy.map
-                        (Conv.fconv_rule Drule.beta_eta_conversion o
-                          Concept_Package.by_steps thy path) rule))
+                      ((entry, path),
+                       Lazy.map
+                         (Conv.fconv_rule Drule.beta_eta_conversion o
+                           Concept_Package.by_steps thy path) rule)))
                 end))
           else NONE
       | NONE => NONE);
   in
-    fn matched as {premises, rule, concept_distance}: Intro.matched =>
+    fn matched as {premises, rule, concept_distance, ...}: Intro.matched =>
       (case map_filter (fn prem => Option.map (pair prem) (in_hand prem)) premises of
         [] => matched
       | given =>
           {premises = filter_out (AList.defined (op aconv) given) premises,
            rule =
             Lazy.map
-              (Intro.discharge_prems (Option.map Lazy.force o AList.lookup (op aconv) given))
+              (Intro.discharge_prems
+                (Option.map (Lazy.force o #2) o AList.lookup (op aconv) given))
               rule,
-           concept_distance = concept_distance})
+           concept_distance = concept_distance, discharged = map (#1 o #2) given})
   end;
 
 (*a step that closes its goal at once: no goal, and every condition holds as it is written*)
@@ -2521,9 +2530,11 @@ fun solution_of hyp_simp ({rule, premises}: (goal, rule, cond) Kernel.solution) 
   (case rule of
     Rule {entry, matched} =>
       Intro.Solution
-       {entry = SOME entry, rule = #rule matched, premises = map (premise_of hyp_simp) premises}
+       {entry = SOME entry, rule = #rule matched, discharged = #discharged matched,
+        premises = map (premise_of hyp_simp) premises}
   | Theorem th =>
-      Intro.Solution {entry = NONE, rule = th, premises = map (premise_of hyp_simp) premises})
+      Intro.Solution
+       {entry = NONE, rule = th, discharged = [], premises = map (premise_of hyp_simp) premises})
 and premise_of hyp_simp (Kernel.Subgoal (derivation as Kernel.Derivation {goal, solutions})) =
       let
         val {params, hyps} = #wrapper goal;
@@ -4137,5 +4148,44 @@ fun closing_run_for_tests closing ctxt c =
         Gave result => SOME result
       | Reached _ => NONE))
   end;
+
+
+(* the rules that a proof takes *)
+
+(*not the rule of a step above: what is reported*)
+type rule = {thm: thm, name: Thm_Name.T};
+
+(*The rules that prove takes for what a search without conditions has found, each once, in the
+  order of the proof from the conclusion down.  A goal is proved by its first solution, as tidy
+  walks the derivation: each solution of such a search has all its premises.  A step gives the
+  entailments that the user registered between the concept of its rule and that of its goal, the
+  last one first; its rule; then what each of its premises gives, first those that facts in hand
+  have given (discharging).  An entry counts where it is a rule (Concept_Reasoner.is_rule).
+  After all of these come the rules on the ways to the other entries (way_to), in the same order
+  of the proof.  The step from the form of a goal gives nothing, nor
+  does a condition: the simplifier has closed it*)
+fun rules_taken ctxt way_to ({derivation, ...}: found) : rule list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val concept_of = #1 o the o Intro.dest_fact thy;
+    (*each rule with whether a step of the search applies it*)
+    fun entailed C D = map (pair true) (rev (Concept_Package.registered_in_search thy C D));
+    fun applied (entry: Intro.entry) =
+      if Intro.is_rule ctxt entry then [(true, {thm = #rule entry, name = #name entry})]
+      else map (pair false) (way_to entry);
+    fun in_hand (entry, steps) =
+      maps (fn (C, D, []) => entailed C D | _ => []) (rev steps) @ applied entry;
+    fun goal (Intro.Goal {goal = prop, solutions}) =
+      let
+        val Intro.Solution {entry, discharged, premises, ...} = hd solutions;
+        val step =
+          (case entry of
+            SOME entry' => entailed (#concept entry') (concept_of prop) @ applied entry'
+          | NONE => []);
+      in step @ maps in_hand discharged @ maps premise premises end
+    and premise (Intro.Concept {derivation = d, ...}) = goal d
+      | premise (Intro.Remaining _) = [];
+    val (by_search, on_ways) = List.partition #1 (goal derivation);
+  in distinct (Thm.eq_thm_prop o apply2 #thm) (map #2 (by_search @ on_ways)) end;
 
 end;
