@@ -69,6 +69,8 @@ sig
   val unclosed_candidate_entry_seq: Proof.context -> term -> entry Seq.seq
   (*the introduction rules about an arbitrary structure, in the order of their theorems*)
   val arbitrary_structure_rules: Proof.context -> entry list
+  (*the entries of the theory alone at the keys that the instances of the pattern of a goal have*)
+  val theory_entries_for: theory -> term -> entry list
   val activation_rules: Proof.context -> string ->
     {rule: thm, source: term, key: string * int} list
   (*the term is a structure term; those that match it, its variables fixed, and perhaps others:
@@ -80,6 +82,8 @@ sig
     discharged: (entry * Concept_Package.step list) list}
   val context_facts: {stated: bool} -> Proof.context -> string -> (term * (unit -> thm)) list
   val match_rule: Proof.context -> {trace: bool} -> term -> entry -> matched option
+  (*the instance of a pattern (third) at which a term made of it (second) meets a term of a rule*)
+  val instance_meeting: Proof.context -> term * term -> term -> term option
   val fresh_index: int -> int
   val instantiate_matched: Proof.context -> typ TVars.table * term Vars.table -> matched ->
     matched
@@ -185,6 +189,8 @@ sig
   val give_premises: thm list -> Proof.context -> Proof.context
   (*not a fact at hand, nor an entry whose conclusion the definitions alone give*)
   val is_rule: Proof.context -> entry -> bool
+  (*Concept_Search.forward_rules*)
+  val rules_on_fact: Proof.context -> term -> {thm: thm, name: Thm_Name.T} list
 end;
 
 (*the form of a concept fact, sealed inside Concept_Reasoner*)
@@ -488,6 +494,10 @@ val form_equation = Form.equation;
 val schematic_key = "?";
 val arbitrary_structure_key = "?rules";
 fun activation_key name = "?act " ^ name;
+
+(*a key that no structure term has, among those under which the table has entries*)
+fun no_structure_key key =
+  key = arbitrary_structure_key orelse String.isPrefix (activation_key "") key;
 
 (*The key of such a row for the loop detection, the same in every run and theory (13.5): the
   name it is filed under and the proposition of its rule.  Printed once, at registration, and
@@ -1867,6 +1877,21 @@ fun goal_entry_seq keep ctxt goal =
 val candidate_entry_seq = goal_entry_seq (K true);
 val unclosed_candidate_entry_seq = goal_entry_seq (not o closed);
 
+(*Where the structure term has a variable at its head, its instances have every key: the keys in
+  the order of their names.  Each key in the order of its theorems*)
+fun theory_entries_for thy pattern =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    fun entries_at_key key = Seq.list_of (ordered_entries_at ctxt (K true) NONE key);
+    val t = goal_structure ctxt pattern;
+  in
+    if is_Var (Term.head_of t)
+    then
+      Symtab.keys (theory_part thy) |> filter_out no_structure_key |> sort_strings
+      |> maps entries_at_key
+    else entries_at_key (key_of t)
+  end;
+
 (*those without premises under the key of the structure term t, in no order*)
 fun entries_without_premises ctxt t =
   entries_at ctxt Logic.no_prems (SOME t) (key_of t);
@@ -1903,6 +1928,20 @@ fun activation_rules ctxt name =
   end;
 fun has_activation_rules thy name =
   not (Termtab.is_empty (entries_of (theory_part thy) (activation_key name)));
+
+(*the rule of such a row, with its name, as the search has it: its entry under
+  arbitrary_structure_key; an entailment has none there, and is its own row*)
+fun rule_of_row ctxt {rule, source, key = _: string * int} =
+  let
+    val rules = entries_of (theory_part (Proof_Context.theory_of ctxt)) arbitrary_structure_key;
+    fun of_source (_, entry as (s, _)) =
+      if AList.defined eq_source (source_rows entry) (Rule source) then SOME (handed_out ctxt s)
+      else NONE;
+  in
+    (case Termtab.get_first of_source rules of
+      SOME ({rule = th, name, ...}: entry) => {thm = th, name = name}
+    | NONE => {thm = rule, name = Concept_Package.name_hint rule})
+  end;
 
 (*the names under which rows that only activation reads are filed*)
 fun activation_names thy =
@@ -2077,6 +2116,38 @@ fun match_rule ctxt {trace} goal =
               | NONE => dropped "its structure does not match that of the goal")
             end)
       end
+  end;
+
+(*The most general instance of P at which u, a term made of P, is also an instance of s, a term
+  of a rule, whose variables are not those of P; none where there is no such instance.  P is a
+  pattern: its schematic term and type variables stand for anything, all else for itself.  Where
+  it has none, and where s or u is no higher-order pattern, P as it is: what then matches s
+  against u has the variables of P fixed, as match_rule has those of a goal*)
+fun instance_meeting ctxt =
+  let val quiet = Context.Proof (Loop.quiet ctxt) in
+    fn (s, u) => fn P =>
+      let val i = Term.maxidx_of_term P in
+        if i = ~1 then SOME P
+        else
+          let
+            val s' = Logic.incr_indexes ([], i + 1) s;
+            (*as Pure.term s' and Pure.term u: the types of the two are unified first*)
+            val env =
+              Pattern.unify quiet (apply2 Logic.mk_term (s', u))
+                (Envir.empty (Term.maxidx_term s' i));
+          in SOME (Envir.beta_eta_contract (Envir.norm_term env P)) end
+          handle Pattern.Unif => NONE | Pattern.Pattern => SOME P
+      end
+  end;
+
+(*whether the term s of a rule matches an instance of the pattern u*)
+fun meets ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val instance = instance_meeting ctxt;
+  in
+    fn (s, u) =>
+      (case instance (s, u) u of SOME u' => Pattern.matches thy (s, u') | NONE => false)
   end;
 
 (*a matched rule at values of variables that the match has left: its premises and its theorem
@@ -2485,14 +2556,25 @@ structure Extractions = Theory_Data
 
 val extraction_rules = #1 o Extractions.get;
 
-(*the rules whose premise a proposition in beta-eta normal form matches*)
-fun extractions_for thy prop =
-  Item_Net.retrieve_matching (extraction_rules thy) prop
-  |> filter (fn {rule, ...} => Pattern.matches thy (hd (Thm.prems_of rule), prop))
-  |> sort (prod_ord int_ord (prod_ord string_ord int_ord) o apply2 #key)
+val extraction_ord: extraction ord =
+  prod_ord int_ord (prod_ord string_ord int_ord) o apply2 #key;
+
+(*the rules that retrieve finds for a proposition in beta-eta normal form and whose premise fits
+  it*)
+fun extractions_by retrieve fits thy prop =
+  retrieve (extraction_rules thy) prop
+  |> filter (fn {rule, ...}: extraction => fits (hd (Thm.prems_of rule), prop))
+  |> sort extraction_ord
   |> distinct (op aconv o apply2 (canonical o Thm.prop_of o #rule))
   |> map (fn {rule, key, name, deepens} =>
       {rule = Thm.transfer thy rule, key = key, name = name, deepens = deepens}: extraction);
+
+(*those whose premise the proposition matches; those whose premise an instance of the
+  proposition, a pattern, matches*)
+fun extractions_for thy =
+  extractions_by Item_Net.retrieve_matching (Pattern.matches thy) thy;
+fun extractions_meeting ctxt =
+  extractions_by Item_Net.retrieve (meets ctxt) (Proof_Context.theory_of ctxt);
 
 (*A forward-use rule (28) is a rule here whose first premise is a concept fact; no other rule
   matches a concept fact (refuse_extraction), so extractions_for gives a concept fact these
@@ -3371,6 +3453,32 @@ fun item_rules_of thy C = filter #own (activation_items thy C) |> map (Thm.trans
 
 (*the names under which a fact of K fetches rows: K and its ancestors (31.4)*)
 fun fetch_names thy K = K :: Concept_Package.ancestor_names thy K;
+
+(*the term of a fact K t at the type of the concept A, under which it fetches rows, none where
+  there is none; the predicate concept is of every term*)
+fun fetched_at thy (K, t) A =
+  if A = K orelse A = Concept_Type.base_name thy then SOME t
+  else Concept_Type.under_views_to thy (#owner (Concept_Type.the_info thy A)) t;
+
+(*the structure term of premise 1 of a row, given by its proposition*)
+fun facing_term thy prop = #3 (the (dest_fact thy (Logic.nth_prem (1, prop))));
+
+(*What is matched where the row rule under the concept A is read at u, the term of the fact at
+  the type of A: what the first gives of the row's proposition, against the second.  Under the
+  predicate concept each is taken below the views of major parents*)
+fun facing_terms thy A u rule =
+  if A = Concept_Type.base_name thy then
+    Concept_Package.base_premise_term thy (facing_term thy (Thm.prop_of rule)) u
+    |> Option.map (pair (Concept_Type.below_major_views thy o facing_term thy))
+  else SOME (facing_term thy, u);
+
+(*the proposition of a rule at the instance at which the term of it that select gives is target;
+  none where that term does not match*)
+fun read_row thy select target rule =
+  Concept_Type.match_at thy select target rule
+  |> Option.map (fn (env, row) =>
+    Term_Subst.instantiate (Concept_Type.instantiation env) (Thm.prop_of row)
+    |> Envir.beta_eta_contract);
 
 
 (* what reaches a rule about an arbitrary structure (32.5) *)
@@ -4661,11 +4769,7 @@ fun traverse
     fun first_walk P =
       not (exists (Termtab.defined (! walked)) (covering P)) andalso
         (Unsynchronized.change walked (Termtab.insert_set P); true);
-    fun read_row select target rule =
-      Concept_Type.match_at thy select target rule
-      |> Option.map (fn (env, row) =>
-        Term_Subst.instantiate (Concept_Type.instantiation env) (Thm.prop_of row)
-        |> Envir.beta_eta_contract);
+    val read_row = read_row thy;
 
     val fact_of = the o dest_fact thy;
     (*the row of a rule under the name A as read, with the form of its conclusion D s (31.3: a
@@ -4674,7 +4778,7 @@ fun traverse
       read rule |> Option.map (fn row =>
         (A, rule, L, step_key,
          (row, the (Form.of_goal (! context) (Logic.strip_imp_concl row)))));
-    val facing_term = #3 o fact_of o curry Logic.nth_prem 1;
+    val facing_term = facing_term thy;
 
     (*the proposition of an item on the structure term u: its rule without the premise on the
       structure, its other premises kept; none where u does not fit*)
@@ -5107,10 +5211,6 @@ fun traverse
         (*the path below the fact, where its names count as asked: where rules are left out, the
           entry of the table has had them (28)*)
         val path' = once (fn () => path_add thy true (K, t) path);
-        (*the term of t at the type of the concept A; the predicate concept is of every term*)
-        fun at_type A =
-          if A = K orelse A = Concept_Type.base_name thy then SOME t
-          else Concept_Type.under_views_to thy (#owner (Concept_Type.the_info thy A)) t;
         (*the theorem of a kept piece at the place: the stand-in where the place has premises*)
         fun piece_thm () = if premised then Thm.trivial (Thm.cterm_of ctxt P) else thm ();
         (*a rule withheld here, where the place is the fact of the node (withheld_at)*)
@@ -5126,14 +5226,10 @@ fun traverse
             (Const (a, _), Const (b, _)) => a <> b
           | _ => false);
         fun reading A rule u =
-          let val s = facing_term (Thm.prop_of rule) in
-            if A = base_name then
-              Concept_Package.base_premise_term thy s u
-              |> Option.mapPartial (fn v =>
-                read_row (Concept_Type.below_major_views thy o facing_term) v rule)
-            else if heads_differ s u then NONE
-            else read_row facing_term u rule
-          end;
+          if A <> base_name andalso heads_differ (facing_term (Thm.prop_of rule)) u then NONE
+          else
+            facing_terms thy A u rule
+            |> Option.mapPartial (fn (select, v) => read_row select v rule);
         (*the step along the definitions from K t to A t, an ancestor A; none for K itself*)
         fun definitional_step A =
           if K = A then NONE
@@ -5156,7 +5252,7 @@ fun traverse
                 {key = key, label = By_Definition K, rule = rule, moves = [], prop = prem}
                 (base ()));
         fun candidates A =
-          (case at_type A of
+          (case fetched_at thy (K, t) A of
             NONE => []
           | SOME u =>
               rows_of A |> map_filter (read_rule A (fn rule => reading A rule u)));
@@ -6668,7 +6764,7 @@ fun known_in thy extra prop =
 (*Which of the rules of reach, made by reached_rules, an entry of the theory, ((key, prop),
   stored), reaches; none for a row of these rules themselves*)
 fun entry_reach reach ((key, prop), s: stored) =
-  if key = arbitrary_structure_key orelse String.isPrefix "?act " key then []
+  if no_structure_key key then []
   else reach (#concept s, head_name (the (prop_structure prop)));
 
 (*The late passes (32.5) of entries that did not meet the recorded rules new when they were put,
@@ -7316,18 +7412,22 @@ fun register_item_rules name thy =
           in (registered @ late, deltas) end) thy
       end);
 
+(*the facts that the declaration of a concept stores of its parents, fields and assumptions, each
+  by what it states, after the attributes of an assumption, with its name; the predicate concept
+  has no declaration, and none*)
+fun component_facts thy name =
+  these (Option.map #components (Concept_Package.get_concept thy name))
+  |> map_filter (fn {name = a, ...} =>
+    a |> Option.map (fn a' =>
+      (rule_prop (Global_Theory.get_thm_name thy (a', Position.none)), a')));
+
 (*Every concept intro rule that the system makes is a named fact (the owner, 2026-12-09).  An
   item rule that states what the stored fact of a header assumption states, after its
   attributes, has that name; the others are the fact C.item_rules, in the order of the list,
   where there are any.  Their entries, registered before, have no names*)
 fun name_item_rules name thy =
   let
-    val stated =
-      #components (Concept_Package.the_concept thy name) |> map_filter
-        (fn {kind = Concept_Package.Edge _, name = SOME a, ...} => SOME a
-          | {kind = Concept_Package.Plain, name = SOME a, ...} => SOME a
-          | _ => NONE)
-      |> map (fn a => rule_prop (Global_Theory.get_thm_name thy (a, Position.none)));
+    val stated = map #1 (component_facts thy name);
     val unnamed =
       item_rules_of thy name |> filter_out (fn rule => member (op aconv) stated (rule_prop rule));
   in
@@ -7866,6 +7966,98 @@ fun is_rule ctxt ({rule, user, ...}: entry) =
   in
     (user orelse known_in thy Termtab.empty (canonical (Thm.prop_of rule))) andalso
     not by_definition
+  end;
+
+
+
+(** the rules that act on a fact (Concept_Search.forward_rules) **)
+
+(*The items of the list of C, each with its name: that of the fact of the declaration of C that
+  states it, of a parent, a field, an assumption or C.item_rules; none where no fact of C does,
+  as where the rule of another concept gives the item (12.1 of CONCEPT_DESIGN_B_REASONING.md)*)
+fun named_items thy C =
+  let
+    val a = Long_Name.append C Concept_Package.item_rules;
+    val item_rules =
+      (case Facts.lookup (Context.Theory thy) (Global_Theory.facts_of thy) a of
+        SOME {thms, ...} =>
+          map (fn (name, th) => (rule_prop th, name)) (Thm_Name.make_list (a, thms))
+      | NONE => []);
+    val name_of = AList.lookup (op aconv) (component_facts thy C @ item_rules) o rule_prop;
+  in
+    activation_items thy C |> map (fn {rule, ...} =>
+      let val th = Thm.transfer thy rule
+      in {thm = th, name = the_default Thm_Name.empty (name_of th)} end)
+  end;
+
+(*The rules of the theory that a traversal would use on an instance of the pattern as a fact
+  (instance_meeting), each with its name.  First the extraction rules whose first premise it
+  fits, for a concept fact C t the forward-use rules under C and its ancestors (28), in the order
+  of their keys.  Then, for C t, the items of the list of C.  Then the introduction rules about
+  an arbitrary structure and the entailments whose rows it fetches (31.4), each once: for C t
+  under C and its ancestors, for a relation under its predicate.  A concept fact is read in its
+  form, as a traversal has it, the variables of the pattern fixed.  The rules are those of the
+  fact alone, not of what they make of it; one that the loop detection, the limit or an earlier
+  fact can keep from being used is among them*)
+fun rules_on_fact ctxt pattern =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val prop =
+      (case Form.of_goal ctxt pattern of
+        SOME form => Form.prop form
+      | NONE => Envir.beta_eta_contract pattern);
+    fun extracting used props =
+      maps (extractions_meeting ctxt) props |> filter (used o #rule) |> sort extraction_ord
+      |> map (fn {rule, name, ...} => {thm = rule, name = name});
+    (*two rules with one form have one entry*)
+    fun fetched used names =
+      names |> maps (fn A => filter (used A o #rule) (activation_rules ctxt A))
+      |> map (rule_of_row ctxt) |> distinct (Thm.eq_thm_prop o apply2 #thm);
+  in
+    (case dest_fact thy prop of
+      SOME (C, _, t) =>
+        let
+          val names = fetch_names thy C;
+          val instance = instance_meeting ctxt;
+          (*Whether the rule is used on an instance of the fact: the term of the rule that select
+            gives meets u, the term of the fact, and the path of the fact has not what the rule
+            concludes there, as it has all that the definitions give of the fact (fetch_at).  It
+            is asked at the most general instance: what the path has there it has at every one*)
+          fun used (select, u) rule =
+            (case
+              instance (select (Thm.prop_of rule), u) u
+              |> Option.mapPartial (fn u' =>
+                read_row thy select u' rule |> Option.map (pair u'))
+             of
+              SOME (u', row) =>
+                (case dest_fact thy (Logic.strip_imp_concl row) of
+                  SOME (D, _, s) =>
+                    not (path_has thy (path_add thy true (C, u') Termtab.empty) (D, s))
+                | NONE => true)
+            | NONE => false);
+          (*a structure whose type is open, as only the predicate concept can have one, takes the
+            type that the row asks*)
+          fun terms A rule =
+            if is_TVar (fastype_of t)
+            then SOME (Concept_Type.below_major_views thy o facing_term thy, t)
+            else
+              fetched_at thy (C, t) A
+              |> Option.mapPartial (fn u => facing_terms thy A u rule);
+        in
+          extracting (used (facing_term thy, t))
+            (map (fn A => HOLogic.mk_Trueprop (Concept_Package.holds A t)) names) @
+          named_items thy C @
+          fetched
+            (fn A => fn rule => (case terms A rule of SOME tu => used tu rule | NONE => false))
+            names
+        end
+    | NONE =>
+        extracting (K true) [prop] @
+        (case relation_predicate prop of
+          SOME R =>
+            fetched
+              (fn _ => fn rule => meets ctxt (Logic.nth_prem (1, Thm.prop_of rule), prop)) [R]
+        | NONE => []))
   end;
 
 end;

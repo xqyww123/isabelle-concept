@@ -72,6 +72,8 @@ sig
   (*those of them that the user registered, from the first concept to the second, each with the
     name of its registration*)
   val registered_in_search: theory -> string -> string -> {thm: thm, name: Thm_Name.T} list
+  (*those that the user registered by which the search gets this concept from another*)
+  val registered_to: theory -> string -> {thm: thm, name: Thm_Name.T} list
   val rows_in_search: theory -> string -> string list
   val register_entailment: term -> thm -> theory -> theory
   val delete_entailment: term -> theory -> theory
@@ -833,11 +835,23 @@ fun entailment_in_search thy N C =
       SOME {distance = distance, entailment = Lazy.lazy (fn () => path_entailment thy N C path)}
   | NONE => Option.map (map_entailment Lazy.value) (entailment thy N C));
 
-(*the registered entailments along that path, in its order, each as it was registered*)
+(*a registered entailment as it was registered*)
+fun as_registered thy ({entailment = th, name, ...}: registered_entailment) =
+  {thm = Concept_Type.stored_in thy th, name = name};
+
+(*the registered entailments along that path, in its order*)
 fun registered_in_search thy N C =
-  these (Option.map #2 (path_in_search thy N C)) |> map (fn prop =>
-    let val {entailment = th, name, ...} = the (Termtab.lookup (#registered (Data.get thy)) prop)
-    in {thm = Concept_Type.stored_in thy th, name = name} end);
+  these (Option.map #2 (path_in_search thy N C))
+  |> map (as_registered thy o the o Termtab.lookup (#registered (Data.get thy)));
+
+(*the registered entailments by which the search gets C, each where it is on the path from the
+  concept of its premise to C, in the order of their propositions*)
+fun registered_to thy C =
+  Termtab.fold_rev (fn (prop, r as {premise, ...}) =>
+      (case path_in_search thy premise C of
+        SOME (_, path) => member (op aconv) path prop ? cons (as_registered thy r)
+      | NONE => I))
+    (#registered (Data.get thy)) [];
 
 (*the concepts other than N to which entailment_in_search gives an entailment of N, by the same
   enumeration: the ancestors of N, then the concepts of the pairs of closure_sources*)

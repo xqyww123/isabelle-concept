@@ -1381,6 +1381,10 @@ sig
   (*the second argument: the rules on the way to an entry that is a fact at hand, the latest
     first (Concept_Reasoner.take_premises_apart)*)
   val rules_taken: Proof.context -> (Concept_Reasoner.entry -> rule list) -> found -> rule list
+  (*of a goal, and of a fact, without premises and parameters: the rules of the theory.  The term
+    is a pattern: its schematic term and type variables stand for anything*)
+  val backward_rules: Proof.context -> term -> rule list
+  val forward_rules: Proof.context -> term -> rule list
 end;
 
 structure Concept_Search: CONCEPT_SEARCH =
@@ -2233,6 +2237,13 @@ fun goals_of ({premises, ...}: ('g, 'r, 'c) Kernel.step) =
 (*a closing that would have to run, where only what a search has found is asked*)
 exception Unknown_Closing;
 
+(*The rules tried on a goal, in their order, each entry with what matching makes of it: at_key,
+  entries at the key of the goal; after them, read where they are asked for, the rules about an
+  arbitrary structure.  What else the search tries on it is the goal of its form (steps)*)
+fun rules_on ctxt matching at_key =
+  (Seq.map_filter matching at_key,
+   fn () => map_filter matching (Intro.arbitrary_structure_rules ctxt));
+
 (*The steps on a goal that has been told.  Tried through its form only: the one step from the
   goal of its form.  Else the rules on the goal as it is written, of the concept C on the
   structure t, and after them, where the form differs from the goal, the step from the goal of
@@ -2484,32 +2495,34 @@ fun steps {close, close_known, memo_empty, values, made, discharged, trace} ctxt
       SOME {only = true, ...} => through_form
     | _ =>
         let
-          val matching = match ctxt trace prop;
-          fun steps_of entries = maps rule_steps (map_filter matching entries);
-          val at_once = Option.map single o find_first closes_at_once;
-          (*the steps of the entries in their order, up to the first that closes the goal at
-            once: that one alone, as at_once gives of all of them, or all of them where none
-            does; the entries after its entry are not matched*)
-          fun until_at_once entries steps =
-            (case Seq.pull entries of
-              NONE => (NONE, rev steps)
-            | SOME (entry, entries') =>
-                let val steps' = steps_of [entry] in
-                  (case at_once steps' of
-                    SOME only => (SOME only, [])
-                  | NONE => until_at_once entries' (rev steps' @ steps))
-                end);
           (*under trace the key is read in full, so that each rule that does not apply says
             why (15.2)*)
+          val (at_key, about_any_structure) =
+            rules_on ctxt (match ctxt trace prop)
+              (if trace then Seq.of_list (Intro.entries_for ctxt prop)
+               else Intro.candidate_entry_seq ctxt prop);
+          val at_once = Option.map single o find_first closes_at_once;
+          (*the steps of the rules in their order, up to the first that closes the goal at
+            once: that one alone, as at_once gives of all of them, or all of them where none
+            does; the entries after its entry are not matched*)
+          fun until_at_once rules steps =
+            (case Seq.pull rules of
+              NONE => (NONE, rev steps)
+            | SOME (rule, rules') =>
+                let val steps' = rule_steps rule in
+                  (case at_once steps' of
+                    SOME only => (SOME only, [])
+                  | NONE => until_at_once rules' (rev steps' @ steps))
+                end);
           val (first, of_entries) =
             if trace then
-              let val steps = steps_of (Intro.entries_for ctxt prop) in (at_once steps, steps) end
-            else until_at_once (Intro.candidate_entry_seq ctxt prop) [];
+              let val steps = maps rule_steps (Seq.list_of at_key) in (at_once steps, steps) end
+            else until_at_once at_key [];
         in
           (case first of
             SOME only => only
           | NONE =>
-              let val all = of_entries @ steps_of (Intro.arbitrary_structure_rules ctxt) in
+              let val all = of_entries @ maps rule_steps (about_any_structure ()) in
                 (case at_once all of
                   SOME only => only
                 | NONE =>
@@ -4187,5 +4200,47 @@ fun rules_taken ctxt way_to ({derivation, ...}: found) : rule list =
       | premise (Intro.Remaining _) = [];
     val (by_search, on_ways) = List.partition #1 (goal derivation);
   in distinct (Thm.eq_thm_prop o apply2 #thm) (map #2 (by_search @ on_ways)) end;
+
+
+(* the rules that apply to a proposition *)
+
+(*The rules of the theory that the search would use on an instance of the pattern as a goal
+  (Concept_Reasoner.instance_meeting), each once: those that it tries on the goal (rules_on);
+  then the entailments that the user registered by which it gets the concept of the goal; then
+  the same for the form of the pattern, its variables fixed, where the two differ: a rule that
+  only the form of an instance meets is not there*)
+fun backward_rules ctxt pattern : rule list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    (*what ctxt holds beside the theory is at hand, and no rule*)
+    val of_theory = Proof_Context.init_global thy;
+    val instance_meeting = Intro.instance_meeting of_theory;
+    fun rules_for goal =
+      let
+        val (C, _, t) = the (Intro.dest_fact thy goal);
+        fun matching (entry as {rule, ...}: Intro.entry) =
+          let val (_, _, s) = the (Intro.dest_fact thy (Thm.concl_of rule)) in
+            instance_meeting (s, t) goal
+            |> Option.mapPartial (fn goal' => match of_theory false goal' entry)
+          end;
+        val (at_key, about_any_structure) =
+          rules_on of_theory matching (Seq.of_list (Intro.theory_entries_for thy goal));
+      in
+        map (fn ({rule, name, ...}, _) => {thm = rule, name = name})
+          (Seq.list_of at_key @ about_any_structure ()) @
+        Concept_Package.registered_to thy C
+      end;
+  in
+    (case Intro.form_of_goal ctxt pattern of
+      SOME form =>
+        (case distinct (op aconv) [Envir.beta_eta_contract pattern, Intro.form_prop form] of
+          [goal] => rules_for goal
+        | goals => maps rules_for goals |> distinct (Thm.eq_thm_prop o apply2 #thm))
+    | NONE => [])
+  end;
+
+(*the rules of the theory that assumption destruction would use on an instance of the pattern as
+  a fact*)
+val forward_rules: Proof.context -> term -> rule list = Intro.rules_on_fact;
 
 end;
