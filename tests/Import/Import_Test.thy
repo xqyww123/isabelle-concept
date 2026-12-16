@@ -3215,6 +3215,41 @@ val _ = Test.check "the two sites by that path: the named copy is that of the ne
   (Test.fact \<^context> "rq.rs.rp.rt" "?A \<union> ?A \<union> {}");
 \<close>
 
+section \<open>Equations that rewrite in a cycle\<close>
+
+text \<open>the loop detection of the simplifier: where an equation of an instance and a rule of
+  concept_import_simp rewrite in a cycle at one position, the copy has the least term of the
+  cycle; where a term comes back inside its own result, the copy is the rule as it is (6.5 of
+  CONCEPT_DESIGN_E_IMPORT.md)\<close>
+
+consts lqt :: "'a \<Rightarrow> bool"
+consts lqa :: "'a \<Rightarrow> nat"  lqb :: "'a \<Rightarrow> nat"  lqd :: "'a \<Rightarrow> nat"
+  lqk :: "nat \<Rightarrow> nat"
+
+concept 'a lq = carrier :: "'a set"
+
+lemma (in lq) lq_cyc [simp, concept_export]: "lqt (lqb \<S>) = True"
+  sorry
+lemma (in lq) lq_rec [simp, concept_export]: "lqt (lqd \<S>) = True"
+  sorry
+lemma lqba [concept_import_simp]: "lqb y = lqa y"
+  sorry
+
+concept_instance lqc: lq where carrier = "UNIV :: nat set"
+  rewrites "lqa lqc = lqb lqc"
+  sorry
+
+concept_instance lqr: lq where carrier = "UNIV :: nat set"
+  rewrites "lqd lqr = lqk (lqd lqr)"
+  sorry
+
+ML \<open>
+val _ = Test.check "a cycle of an equation of lqc and a rule of concept_import_simp: the least term"
+  (Test.fact \<^context> "lqc.lq_cyc" "lqt (lqa lqc) = True");
+val _ = Test.check "a term that comes back inside its own result: the rule as it is"
+  (Test.fact \<^context> "lqr.lq_rec" "lqt (lqd lqr) = True");
+\<close>
+
 ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"
   (null (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>"));
