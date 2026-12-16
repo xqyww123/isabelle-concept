@@ -1041,9 +1041,7 @@ concept_instance vqi: monoid
 lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> concept (vqf vqx)" by concept_fact
 lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> monoid vqfoo" by concept_fact
 lemma "monoid vqfoo \<Longrightarrow> concept (vqf vqx)" by concept_fact
-lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> concept (vqf vqx)"
-  apply (simp only: vqf_monoid)
-  by concept_fact
+lemma "monoid (group.monoid (vqf vqx)) \<Longrightarrow> concept (vqf vqx)" by (simp only: vqf_monoid)
 
 ML \<open>
   (*the entries for the goal whose premises are exactly these, after the form*)

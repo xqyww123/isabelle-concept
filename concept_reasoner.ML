@@ -8302,7 +8302,7 @@ val _ =
         (simp_handler_name,
           Simplifier.make_mksimps_handler
            {patterns = [HOLogic.mk_Trueprop (Free ("P", HOLogic.boolT))], priority = ~1,
-            kept_by_clear_simpset = false, handler = simp_handler});
+            kept_by_clear_simpset = true, handler = simp_handler});
     in
       thy
       |> Context.theory_map
