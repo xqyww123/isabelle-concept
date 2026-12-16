@@ -24,6 +24,16 @@ lemma (in m0) r_s [simp]: "x \<in> m0.carrier \<S> \<Longrightarrow> t2 (m0.carr
 concept 'a w = carrier :: "'a set"
   + v: "'a m0" where carrier = carrier
 
+text \<open>two instances by one name (7.4): gx here and in Merge2_A; m1 and m2 have m0 on their
+  lookup chains, and neither has the other\<close>
+
+concept_instance gx: m0
+  where carrier = "{11::nat}"
+  by -
+
+concept 'a m1 = "'a m0" + assumes m1_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
+concept 'a m2 = "'a m0" + assumes m2_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
+
 text \<open>a site that both sides change\<close>
 
 concept_instance mb: m0

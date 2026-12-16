@@ -1773,9 +1773,28 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
   let
     (*the copies of a call are all made from the theory as it is; the groups taken go from
       site to site in the order of the sites*)
-    val (results, taken) =
+    val (results0, taken) =
       (site_names thy |> map (the_site thy) |> filter #opened, Groups.get thy)
       |-> fold_map (process thy (valid_notes thy (Groups.get thy)));
+    (*a name that several sites would bind, as two instances by one name do, is bound by the
+      newest of them; the copies of the others have no name (7.4)*)
+    val results =
+      if length (filter (not o null o #bound) results0) < 2 then results0
+      else
+        #1 (fold (fn {steps, bound, site, notes, keys} => fn (kept, claimed) =>
+          let
+            val (dropped, free) =
+              List.partition (Symtab.defined claimed o Sign.full_name thy o #1) bound;
+            val {name, theorem, kind, prefix, opened, processed, passed, copies, made, named} =
+              site;
+            val site' =
+              {name = name, theorem = theorem, kind = kind, prefix = prefix, opened = opened,
+               processed = processed, passed = passed, copies = copies, made = made,
+               named = fold (Symtab.delete_safe o Sign.full_name thy o #1) dropped named};
+          in
+            ({steps = steps, bound = free, site = site', notes = notes, keys = keys} :: kept,
+             fold (Symtab.insert_set o Sign.full_name thy o #1) free claimed)
+          end) (rev results0) ([], Symtab.empty));
     val calls = map (fn {site, steps, ...} => (site_text thy site, steps)) results;
     val made =
       results |> maps (fn {site = {kind, ...}: site, notes, ...} =>

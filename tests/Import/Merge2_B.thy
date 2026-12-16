@@ -17,6 +17,12 @@ concept_instance wj: w
 concept 'a q0 = carrier :: "'a set"
   + q: "'a w" where carrier = carrier
 
+text \<open>an instance by the name of one in Merge2_A\<close>
+
+concept_instance gy: m0
+  where carrier = "{15::nat}"
+  by -
+
 text \<open>an instance in the concept of another theory\<close>
 
 concept_instance (in m0) part_b: m0

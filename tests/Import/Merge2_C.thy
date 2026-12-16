@@ -121,6 +121,12 @@ val _ = if null (! failures) then () else error ("merge2_test: " ^ commas (rev (
 end
 \<close>
 
+text \<open>an instance of m2 by the name of the instance of m1 in Merge2_A\<close>
+
+concept_instance gz: m2
+  where carrier = "{16::nat}"
+  by -
+
 text \<open>an instance declared under a path of the theory, with a lemma of its own by the name of a
   rule that its concept has marked: Merge2_E reads that name\<close>
 

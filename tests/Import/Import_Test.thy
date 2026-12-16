@@ -982,6 +982,17 @@ val _ = Test.check "an unknown instance in the context of an instance in a conce
     (Test.error_of \<^theory> "context pk.ksub begin import_concept nosuch end"));
 \<close>
 
+text \<open>pk.ksub.ksub and pk.ksub|ksub are two sites with one prefix: the newer binds a name that
+  both would bind (7.4)\<close>
+
+lemma (in pk) pk_two [concept_export]: "pk.one \<S> \<in> pk.carrier \<S> \<or> False \<or> False"
+  sorry
+
+ML \<open>
+val _ = Test.check "two sites with one prefix: one name"
+  (length (Proof_Context.get_thms \<^context> "pk.ksub.ksub.pk.pk_two") = 1);
+\<close>
+
 text \<open>the block first while the table of pk2 is empty: every open site records its groups at
   once, so the command in the context of zpk2 takes nothing, and the rule that comes later
   reaches zpk2 by the block; at an instance with a parameter, not opened, the command in its

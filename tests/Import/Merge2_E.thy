@@ -89,4 +89,44 @@ context alg.ab begin
 ML \<open>\<^assert> (meant \<^context> "r_b" = "Merge2_C.alg.ab.r_b")\<close>
 end
 
+text \<open>two instances by one name (7.4): a name that both would bind is the newer one's, and the
+  other keeps its copy without a name; in the same command, a name that one alone binds is its
+  own; the name that went to the newer one does not make the other's segment of the concept
+  optional\<close>
+
+lemma (in m1) bar [concept_export]:
+  "x \<in> m0.carrier \<S> \<Longrightarrow> x \<in> m0.carrier \<S> \<or> False"
+  sorry
+
+lemma (in m0) foo [simp, concept_export]: "m0.carrier \<S> \<union> {} = m0.carrier \<S>"
+  sorry
+
+lemmas q [concept_export] = m0.foo m1.bar
+
+lemma (in m1) foo [concept_export]: "{} \<union> m0.carrier \<S> = m0.carrier \<S>"
+  sorry
+
+ML \<open>
+local
+  fun statement name =
+    Syntax.string_of_term \<^context> (Thm.prop_of (Proof_Context.get_thm \<^context> name))
+    |> YXML.parse_body |> XML.content_of;
+  fun about name part = String.isSubstring part (statement name);
+  fun held site part =
+    Concept_Import.copies_at \<^theory> site |> exists (fn {copy, ...} =>
+      String.isSubstring part
+        (XML.content_of (YXML.parse_body
+          (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
+in
+  val _ = \<^assert> (about "Merge2_C.gx.m0.r_b" "{12}");
+  val _ = \<^assert> (about "Merge2_C.gy.m0.r_b" "{13}" orelse about "Merge2_C.gy.m0.r_b" "{15}");
+  val _ = \<^assert> (about "Merge2_D.gy.m0.r_d" "{13}" orelse about "Merge2_D.gy.m0.r_d" "{15}");
+  val _ = \<^assert> (about "Merge2_E.gz.m1.bar" "{14}");
+  val _ = \<^assert> (about "Merge2_E.gz.m0.foo" "{16}");
+  val _ = \<^assert> (held "Merge2_A.gz" "{14} \<union> {} = {14}");
+  val _ = \<^assert> (about "Merge2_E.gz.m1.q" "{14}" andalso about "Merge2_E.gz.m0.q" "{16}");
+  val _ = \<^assert> (about "Merge2_E.gz.m1.foo" "{14}" andalso about "gz.foo" "{16}");
+end
+\<close>
+
 end
