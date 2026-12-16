@@ -12,16 +12,21 @@ ML \<open>
   val warn_file = Path.append (Resources.master_directory \<^theory>) (Path.basic "local_context_warn_test.out");
   val _ = File.write warn_file "";
   fun section s = File.append warn_file ("== " ^ s ^ "\n");
-  (*every warning goes to the file too, until the count below.  The hook is not put back after
-    it: another theory of the session may have replaced it since*)
+  (*every warning that names this file goes to the file too, until the count below; the hook
+    sees the warnings of the whole session, and those of theories that run beside this one name
+    theirs.  The hook is not put back after it: another theory of the session may have replaced
+    it since*)
   val counting = Synchronized.var "Local_Context_Warn_Test.counting" true;
   val _ =
     let val pass = ! Private_Output.warning_fn in
       Private_Output.warning_fn := (fn ss =>
-        (if Synchronized.value counting then
-          File.append warn_file (Protocol_Message.clean_output (implode ss) ^ "\n")
-         else ();
-         pass ss))
+        let val text = Protocol_Message.clean_output (implode ss) in
+          if Synchronized.value counting andalso
+            String.isSubstring "Local_Context_Warn_Test.thy" text
+          then File.append warn_file (text ^ "\n")
+          else ();
+          pass ss
+        end)
     end;
   (*the commands of a text on a theory: the messages of the command that fails, if one does*)
   fun isar thy text =
