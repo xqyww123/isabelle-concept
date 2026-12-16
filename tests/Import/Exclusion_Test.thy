@@ -294,6 +294,56 @@ ML_val \<open>
       exists (String.isSubstring "tag_m ") made_at_g);
 \<close>
 
+text \<open>an instance whose type has a type variable with a sort gives the node of an instance whose
+  sort is smaller, as the default instance of a type class gives that of the class below it:
+  agq takes its node mq from adm, which is on monoid_add, while agq is on group_add.  The notes
+  of mq are not imported at agq; the copies at adm, on a schematic type variable of sort
+  monoid_add, apply to the terms of group_add.  agl maps the leaves one by one: every note is
+  imported there\<close>
+
+consts tag_mq :: "'a \<Rightarrow> bool"
+consts tag_gq :: "'a \<Rightarrow> bool"
+
+concept 'a mq = opq :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + uq :: 'a
+concept 'a gq = "'a mq" + ivq :: "'a \<Rightarrow> 'a"
+
+lemma (in mq) mq_rule [simp, concept_export]: "tag_mq (mq.opq \<S> x y) = True"
+  sorry
+lemma (in gq) gq_rule [simp, concept_export]: "tag_gq (gq.ivq \<S> x) = True"
+  sorry
+
+concept_instance adm: "'a::monoid_add mq" where opq = "(+)"  uq = "0" by -
+concept_instance agq: "'a::group_add gq" where mq = adm  ivq = "uminus" by -
+
+ML_val \<open>
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  val m = XTest.named thy "adm" and q = XTest.named thy "agq";
+  val _ = XTest.check "adm on monoid_add: the note of mq is imported"
+    (XTest.has_rule m "mq_rule");
+  val _ = XTest.check "agq on group_add, mq = adm: the note of gq is imported, that of mq is not"
+    (XTest.has_rule q "gq_rule" andalso not (XTest.has_rule q "mq_rule"));
+  val copy = Proof_Context.get_thm ctxt ("adm." ^ the (find_first (String.isSuffix "mq_rule") m));
+  val sorts = Term.add_tvars (Thm.prop_of copy) [] |> map (fn (_, S) => commas S);
+  val _ = XTest.out ("  sorts of the copy at adm: " ^ commas sorts);
+  val _ = XTest.check "the copy at adm is on a schematic type variable of sort monoid_add"
+    (sorts = [\<^class>\<open>monoid_add\<close>]);
+  fun by_simp t =
+    can (Goal.prove ctxt ["a", "b"] [] t) (fn {context, ...} => asm_full_simp_tac context 1);
+  val _ = XTest.check "simp proves tag_mq (a + b) on group_add by the copy at adm"
+    (by_simp \<^prop>\<open>tag_mq ((a :: 'b::group_add) + b)\<close>);
+  val _ = XTest.check "simp proves tag_gq (- a) on group_add by the copy at agq"
+    (by_simp \<^prop>\<open>tag_gq (- (a :: 'b::group_add))\<close>);
+\<close>
+
+concept_instance agl: "'a::group_add gq" where opq = "(+)"  uq = "0"  ivq = "uminus" by -
+
+ML_val \<open>
+  val l = XTest.named \<^theory> "agl";
+  val _ = XTest.check "agl on group_add with the leaves mapped: every note is imported"
+    (XTest.has_rule l "gq_rule" andalso XTest.has_rule l "mq_rule");
+\<close>
+
 ML_val \<open>XTest.finish ()\<close>
 
 end
