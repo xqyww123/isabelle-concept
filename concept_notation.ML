@@ -2466,12 +2466,11 @@ fun ancestors thy name =
   | NONE => []);
 
 
-(*the term that a key is bound to, for a refusal: a constant by its name, by its full name where a
-  later declaration hides it*)
+(*the term that a key is bound to, for a refusal: a constant as Concept_Package.printed_const
+  prints it*)
 fun bound_text ctxt t =
   (case head_of t of
-    Const (d, _) =>
-      let val s = Proof_Context.extern_const ctxt d in if Long_Name.is_hidden s then d else s end
+    Const (d, _) => Concept_Package.printed_const ctxt d
   | u => Syntax.string_of_term ctxt u);
 
 (*A binding that a command writes for the concept c: refused where it would give a key a second
