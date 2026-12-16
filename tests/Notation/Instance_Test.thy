@@ -880,6 +880,33 @@ val _ = same "on an implicit structure"
   "group (P::'a group) \<Longrightarrow> group (group.sub P K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
 val _ = same "the head of a structure term, no proposition" "carrier\<^bsub>sub\<^bsub>G\<^esub> K\<^esub> = {}"
   "carrier\<^bsub>group.sub G K\<^esub> = {}";
+(*a message about something inside e quotes e as written*)
+val _ = check "R3 inside the structure term"
+  (message (fn () => Syntax.read_prop ctxt
+      "sub\<^bsub>G\<^esub> (F carrier) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group H \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") =
+    SOME (cat_lines
+     ["The name \"carrier\" cannot be resolved inside \"sub\<^bsub>G\<^esub> (F carrier)\"",
+      "Please write its structure: \"carrier\<^bsub>H\<^esub>\"; or if \"carrier\" is meant as a variable, please fix it first"]));
+(*a type written around e: an ordinary occurrence, read by that type*)
+val _ = check "a type written around it"
+  (case message (fn () => Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: 'a group) \<Longrightarrow> True") of
+    SOME msg =>
+      String.isPrefix "Type unification failed: Clash of types \"_ group\" and \"bool\"" msg andalso
+      String.isSubstring "Operand:   sub\<^bsub>G\<^esub> K :: 'a group" msg
+  | NONE => false);
+val _ = check "a type written around it, a mark after it"
+  (message (fn () =>
+      Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") =
+    SOME "The marked term \"sub\<^bsub>G\<^esub> K::'a group\" must be a concept fact");
+val _ = same "a type written inside C e" "group (sub\<^bsub>G\<^esub> K :: 'a group)" "group (group.sub G K)";
+val _ = check "a candidate from the mark, with its source"
+  (message (fn () => Syntax.read_prop ctxt "sub\<^bsub>G\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv x = y") =
+    SOME (cat_lines
+     ["Ambiguous name \"inv\"",
+      "Candidates:",
+      "  group.inv (group.sub G K)  : 'a \<Rightarrow> 'a                    (from \"Instance_Test.group (sub\<^bsub>G\<^esub> K)\")",
+      "  Hilbert_Choice.inv         : (?'a \<Rightarrow> ?'b) \<Rightarrow> ?'b \<Rightarrow> ?'a    (without a structure)",
+      "Please annotate \"inv\" with its type"]));
 \<close>
 end
 
@@ -910,15 +937,23 @@ val _ = same "the long name of an instance" "group.sub G K" "group (group.sub G 
 val _ = same "under binders and premises" "\<And>K. group.sub G K \<Longrightarrow> group.sub G (f K)"
   "\<And>K. group (group.sub G K) \<Longrightarrow> group (group.sub G (f K))";
 val _ = same "a type written on it" "(group.sub G K :: 'a group)" "group (group.sub G K)";
+val _ = same "a type written on it, a mark after it"
+  "(group.sub G K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"
+  "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
+val _ = same "a type written on its head" "(group.sub G :: 'a set \<Rightarrow> 'a group) K"
+  "group (group.sub G K)";
 val _ = same "the long name of a view" "group.monoid G" "monoid (group.monoid G)";
 val _ = same "a mark after it" "group.sub G K \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
   "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y";
 val _ = same "an annotation around it" "group.sub G K \<lbrakk>structure: group G\<rbrakk>" "group (group.sub G K)";
 val _ = same "the concept of the declaration, not of the type" "dcm" "cmon dcm";
-fun fails name s =
-  check name (case Exn.result (Syntax.read_prop ctxt) s of Exn.Exn _ => true | Exn.Res _ => false);
-val _ = fails "not applied to all its arguments: no concept fact" "group.sub G";
-val _ = fails "below a connective: no proposition" "group.sub G K \<and> True";
+val _ = check "not applied to all its arguments: no concept fact"
+  (message (fn () => Syntax.read_prop ctxt "group.sub G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") =
+    SOME "The marked term \"group.sub G\" must be a concept fact");
+val _ = check "below a connective: no proposition"
+  (case message (fn () => Syntax.read_prop ctxt "group.sub G K \<and> True") of
+    SOME msg => String.isPrefix "Type unification failed" msg
+  | NONE => false);
 \<close>
 lemma "group.sub G K \<Longrightarrow> True" by simp
 end

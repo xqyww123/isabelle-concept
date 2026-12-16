@@ -10,14 +10,15 @@ ML_file "../thread_messages.ML"
 ML \<open>
 fun check name b = if b then () else error ("Header_Test: failed: " ^ name);
 fun reads ctxt s e = Syntax.read_term ctxt s aconv Syntax.read_term ctxt e;
-(*the commands of a text run on a theory: the error, and the warnings given meanwhile*)
-fun run thy text =
+(*the commands of a text run on a theory, starting at pos: the error, and the warnings given
+  meanwhile*)
+fun run_at pos thy text =
   let
     val (result, warnings) =
       Thread_Messages.warnings (fn () =>
         Exn.result (fn () =>
           fold Toplevel.command_exception
-            (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.none text)
+            (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) pos text)
             (Toplevel.make_state (SOME (Context.Theory thy)))) ());
   in
     ((case result of
@@ -25,11 +26,15 @@ fun run thy text =
       | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn))),
      warnings)
   end;
+val run = run_at Position.none;
 (*the text run on the theory fails with a message for which p holds; a failed check shows it*)
-fun refused thy name p text =
-  (case #1 (run thy text) of
+fun refused_at pos thy name p text =
+  (case #1 (run_at pos thy text) of
     SOME msg => check (name ^ ", got:\n" ^ msg) (p msg)
   | NONE => check (name ^ ", got no error") false);
+val refused = refused_at Position.none;
+(*a start with line numbers*)
+val line_one = Position.put_id "0" Position.start;
 val d15 = filter (String.isPrefix "The mixfix syntax");
 (*the proposition that a fact of a header says: its rule without the premise C ?\<S>*)
 fun stated th = #2 (Logic.dest_implies (Thm.prop_of th));
@@ -464,37 +469,89 @@ val _ = check "5.10: the symbol that it brings, with a composite name"
 \<close>
 
 text \<open>a structure that cannot be read yet, as the assumption that brings its symbol comes later:
-  the error of the structure, as without a structure written\<close>
+  the error of an assumption of class 4 checked alone (H1.2), whether the concept fact is written
+  as C K, with a long name, or with a trigger at its head, explicit or implicit\<close>
 
 axiomatization hmF :: "'a \<Rightarrow> 'a ht_magma"
 
+concept_instance (in ht_magma) hpx: ht_cg
+  where cg_e = "X"  op5 = "ht_magma.mul \<S>"
+  for X :: "'a set"
+  by -
+
 ML \<open>
-val _ = refused \<^theory> "5.10: a symbol in the structure that only a later assumption brings"
-  (String.isPrefix "Notation \"\<diamond>\" cannot be resolved")
-  ("concept 'a ht_wl = \"'a ht_magma\" + a5 :: 'a + N :: \"'a set\" " ^
-   "+ assumes q: \"hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>\" and p: \"ht_cg (hqt N)\"");
+(*H1.2: the assumption quoted, and the structure to write*)
+fun named quoted written =
+  cat_lines
+   ["Notation \"\<diamond>\" (line 1) cannot be resolved inside \"" ^ quoted ^ "\" (line 1)",
+    "Please write its structure: \"\<diamond>\<^bsub>" ^ written ^ "\<^esub>\"",
+    "At command \"concept\" (line 1)"];
+val _ =
+  [("hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>", "hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>"),
+   ("hpx {a5 \<diamond> a5}", "hpx {a5 \<diamond> a5}"),
+   ("ht_magma.hpw (hmF (a5 \<diamond> a5))", "ht_cg (ht_magma.hpw (hmF (a5 \<diamond> a5)))")]
+  |> List.app (fn (q, quoted) =>
+    refused_at line_one \<^theory>
+      ("5.10: a symbol in the structure of " ^ q ^ " that only a later assumption brings")
+      (fn msg => msg = named quoted "ht_cg (hqt N)")
+      ("concept 'a ht_wl = \"'a ht_magma\" + a5 :: 'a + N :: \"'a set\" " ^
+       "+ assumes q: \"" ^ q ^ "\" and p: \"ht_cg (hqt N)\""));
 \<close>
 
 text \<open>the assumption that a message quotes has its position, also where it is a structure term\<close>
 
 ML \<open>
 val _ = ["ht_cg (hqt {a5 \<diamond> a5})", "ht_magma.hpw (hmF (a5 \<diamond> a5))"] |> List.app (fn c =>
-  let
-    val text = "concept 'a ht_wp = \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a\n" ^
-      "  + assumes c: \"" ^ c ^ "\" and q: \"ht_cg (hqt N)\"";
-    val msg =
-      (case Exn.result (fn () =>
-          fold Toplevel.command_exception
-            (Outer_Syntax.parse_text \<^theory> (K {skip_theory = false, theory = \<^theory>})
-              (Position.put_id "0" Position.start) text)
-            (Toplevel.make_state (SOME (Context.Theory \<^theory>)))) () of
-        Exn.Res _ => "no error"
-      | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
-  in
-    check ("the position of the assumption, got:\n" ^ msg)
-      (String.isPrefix "Notation \"\<diamond>\" (line 2) cannot be resolved inside \"ht_cg (" msg andalso
-        String.isSubstring (if String.isPrefix "ht_cg" c then c ^ "\" (line 2)" else c ^ ")\" (line 2)") msg)
-  end);
+  refused_at line_one \<^theory> "the position of the assumption"
+    (fn msg =>
+      String.isPrefix "Notation \"\<diamond>\" (line 2) cannot be resolved inside \"ht_cg (" msg andalso
+      String.isSubstring (if String.isPrefix "ht_cg" c then c ^ "\" (line 2)" else c ^ ")\" (line 2)") msg)
+    ("concept 'a ht_wp = \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a\n" ^
+     "  + assumes c: \"" ^ c ^ "\" and q: \"ht_cg (hqt N)\""));
+\<close>
+
+text \<open>the later assumption that H1.2 names is the first that provides the symbol, however it is
+  written; where it has a trigger at its head, as C e with e as written; none whose for closes
+  it\<close>
+
+ML \<open>
+fun hy asms =
+  "concept 'a ht_hy = \"'a ht_magma\" + M :: \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a " ^
+  "+ assumes " ^ asms;
+val general =
+  cat_lines
+   ["Notation \"\<diamond>\" (line 1) cannot be resolved: no structure here provides it",
+    "Please write \"\<diamond>\<^bsub>the structure\<^esub>\" to say which structure is meant",
+    "At command \"concept\" (line 1)"];
+fun refused_with text asms =
+  refused_at line_one \<^theory> ("H1.2: " ^ asms) (fn msg => msg = text) (hy asms);
+val in_set = "ht_cg (hqt {a5 \<diamond> a5})";
+val q_set = "q: \"" ^ in_set ^ "\"";
+val by_M = "ht_cg hpw\<^bsub>M\<^esub>";
+val p_M = "\"hpw\<^bsub>M\<^esub>\"";
+val _ = refused_with (named "hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>" by_M)
+  ("q: \"hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>\" and p: " ^ p_M);
+val _ = refused_with (named "ht_cg (ht_magma.hpw (hmF (a5 \<diamond> a5)))" by_M)
+  ("q: \"ht_magma.hpw (hmF (a5 \<diamond> a5))\" and p: " ^ p_M);
+val _ = refused_with (named in_set by_M) (q_set ^ " and p: " ^ p_M);
+val _ = refused_with (named in_set "ht_cg hpw") (q_set ^ " and p: \"hpw\"");
+val _ = refused_with (named in_set "ht_cg (hpx N)") (q_set ^ " and p: \"hpx N\"");
+val _ = refused_with (named in_set by_M) (q_set ^ " and p1: " ^ p_M ^ " and p2: \"ht_cg (hqt N)\"");
+val _ = refused_with (named in_set "ht_cg (hqt N)") (q_set ^ " and p1: \"ht_cg (hqt N)\" and p2: " ^ p_M);
+val _ = refused_with general (q_set ^ " and p: \"hpw\<^bsub>K\<^esub>\" for K :: \"'a ht_magma\"");
+\<close>
+
+text \<open>the structure that it names, written, reads\<close>
+
+concept 'a ht_hf = "'a ht_magma" + M :: "'a ht_magma" + a5 :: 'a
+  + assumes q: "ht_cg (hqt {a5 \<diamond>\<^bsub>ht_cg hpw\<^bsub>M\<^esub>\<^esub> a5})" and p: "hpw\<^bsub>M\<^esub>"
+
+ML \<open>
+val _ = check "H1.2: the structure named, written"
+  (stated @{thm ht_hf.q} aconv
+    schematic \<^context>
+      ("Header_Test.ht_cg (hqt {ht_cg.op5 (ht_magma.hpw (ht_hf.M \<S>)) (ht_hf.a5 \<S>) " ^
+       "(ht_hf.a5 \<S>)})"));
 \<close>
 
 text \<open>two marks in an assumption, on a field and on a variable that its closure binds: in the order
@@ -557,6 +614,41 @@ val _ = check "6.11's filter, the structure written"
        "(ht_cg.op5 (hqt (ht_fm.N \<S>)) (ht_fm.a5 \<S>) (ht_fm.b5 \<S>)) (ht_fm.N \<S>)"));
 \<close>
 
+text \<open>the same with a structure written that cannot be read yet: it counts as far as it is known
+  without its copies, so its type still says the concept\<close>
+
+concept 'a ht_fn = "'a ht_magma" + N :: "'a set" + a5 :: 'a + b5 :: 'a
+  + assumes c: "hcomm\<^bsub>hmF (a5 \<diamond> b5)\<^esub> a5 N" and q: "ht_cg (hqt N)"
+
+ML \<open>
+val _ = check "6.11's filter, a structure that cannot be read yet"
+  (stated @{thm ht_fn.c} aconv
+    schematic \<^context>
+      ("ht_magma.hcomm (hmF (ht_cg.op5 (hqt (ht_fn.N \<S>)) (ht_fn.a5 \<S>) (ht_fn.b5 \<S>))) " ^
+       "(ht_fn.a5 \<S>) (ht_fn.N \<S>)"));
+\<close>
+
+text \<open>H1.2 names no later assumption with a trigger at its head whose head reads as no concept
+  fact (here the definition hcomm, by type), or whose candidates give more than one concept\<close>
+
+ML \<open>
+val _ = refused_at line_one \<^theory> "H1.2: a later head that reads as no concept fact"
+  (fn msg => msg = general) (hy (q_set ^ " and p: \"hcomm a5 N\""));
+\<close>
+
+concept 'a ht_o2 = oe2 :: "'a set"
+concept_instance (in ht_o2) hcomm: hs1
+  where cg_e = "B"  op5 = "\<lambda>_ _. b"  hs1f = "b"
+  for b :: 'a and B :: "'a set"
+  by -
+
+ML \<open>
+val _ = refused_at line_one \<^theory> "H1.2: a later head whose candidates give two concepts"
+  (fn msg => msg = general)
+  ("concept 'a ht_hz = \"'a ht_magma\" + o1: \"'a ht_o\" + o2: \"'a ht_o2\" + N :: \"'a set\" " ^
+   "+ a5 :: 'a + assumes " ^ q_set ^ " and p: \"hcomm\<^bsub>undefined\<^esub> a5 N\"");
+\<close>
+
 
 section \<open>1b. Abbreviations in a whole assumption (O4)\<close>
 
@@ -598,6 +690,21 @@ ML \<open>
 val _ = check "class 4 through an abbreviation at the head"
   (stated @{thm ht_ab5.c} aconv
     schematic \<^context> "ht_cg.op5 (hqt (ht_ab5.N \<S>)) (ht_ab5.a5 \<S>) (ht_ab5.a5 \<S>) = ht_ab5.a5 \<S>");
+\<close>
+
+text \<open>H1.2 for such an assumption: a later one is named as written where it is written as C K,
+  else by its expanded C K; the one checked is quoted as written\<close>
+
+ML \<open>
+val _ = refused_at line_one \<^theory> "H1.2: a later assumption through an abbreviation"
+  (fn msg => msg = named in_set "ht_cg (hqt N)")
+  (hy (q_set ^ " and p1: \"hcg (hqt N)\" and p2: " ^ p_M));
+val _ = refused_at line_one \<^theory> "H1.2: the assumption checked, through an abbreviation"
+  (fn msg => msg = named "hcg (hqt {a5 \<diamond> a5})" "ht_cg (hqt N)")
+  (hy "q: \"hcg (hqt {a5 \<diamond> a5})\" and p: \"ht_cg (hqt N)\"");
+val _ = refused_at line_one \<^theory> "H1.2: a later assumption written as C K, with a type in K"
+  (fn msg => msg = named in_set "ht_cg (hqt (N::'a set))")
+  (hy (q_set ^ " and p: \"ht_cg (hqt (N :: 'a set))\""));
 \<close>
 
 text \<open>cost 26 (design 6): a name of the concept that reads as an abbreviation shows the class of

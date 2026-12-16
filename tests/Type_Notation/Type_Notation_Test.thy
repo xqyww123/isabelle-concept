@@ -750,20 +750,49 @@ ML \<open>
   val _ = check (run_in \<^theory>
       "inductive two :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" for G where (structure \"H :: nat monoid\" and \"G :: q monoid\") \"two G H\" | \"two G H\"")
     "no error";
-  (*a mark written in a clause counts as a later one, whatever is fixed and whichever clause it is in*)
+  (*a mark written in a clause counts as a later one, whatever is fixed and whichever clause it is
+    in; one on the bracket's structure is that structure in its clause*)
+  fun clauses fixing (c1, c2) = run_in \<^theory>
+    ("inductive tc :: \"nat list monoid \<Rightarrow> bool\" " ^ fixing ^
+      " where (structure \"H :: q monoid\") \"" ^ c1 ^ "\" | \"" ^ c2 ^ "\"");
+  val with_K = "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H";
+  val with_K_H = "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H";
   val _ =
-    [("", ("tc H", "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H")),
-     ("for H", ("tc H", "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H")),
-     ("for H", ("monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H", "tc H"))]
-    |> List.app (fn (fixing, (c1, c2)) =>
-      let
-        val msg = run_in \<^theory>
-          ("typedecl q inductive tc :: \"q monoid \<Rightarrow> bool\" " ^ fixing ^
-            " where (structure \"H :: q monoid\") \"" ^ c1 ^ "\" | \"" ^ c2 ^ "\"");
-      in
-        if String.isSubstring "only the structure \"K\", written after \"H\", provides it" msg then ()
-        else error ("Unexpected text: " ^ msg)
-      end);
+    [with_K, with_K_H] |> List.app (fn c => ["", "for H"] |> List.app (fn fixing =>
+      [("tc H", c), (c, "tc H")] |> List.app (fn cs =>
+        check_late (clauses fixing cs)
+          "The type name \"q\" (line 1) in the type of the structure \"H\" cannot be read yet: only the structure \"K\", written after \"H\", provides it"
+          "\"K\" before \"H\"")));
+  val _ = [("tc H", "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H"), ("monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H", "tc H")]
+    |> List.app (fn cs => \<^assert> (String.isSubstring "no structure here provides it" (clauses "" cs)));
+  (*no later provider of a structure is a mark on that structure: one on a parameter of an
+    instance; one of the bracket or of a clause on the structure of an annotation in a mark of the
+    bracket, in either clause order*)
+  val stock_q =
+    cat_lines
+     ["Undefined type name: \"q\" (line 1)",
+      "It is a type name of concepts \"comm_group\" and \"monoid\", but no structure here provides it",
+      "Please write the intended type directly instead of the name"];
+  val in_bracket =
+    "inductive tb :: \"nat monoid \<Rightarrow> bool\" where (structure \"F (x \<lbrakk>structure: monoid (K :: q monoid)\<rbrakk>) :: nat monoid\"";
+  val K_mark = "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tb (F x)";
+  val _ =
+    ["concept_instance mi2: monoid where (structure \"G :: q monoid\") carrier = \"UNIV :: nat set\" mult = \"(+)\" one = \"0 :: nat\" for G :: \"nat monoid\" (structure)",
+     "inductive tb :: \"nat monoid \<Rightarrow> bool\" for K where (structure \"F (x \<lbrakk>structure: monoid (K :: q monoid)\<rbrakk>) :: nat monoid\" and \"K :: nat monoid\") \"tb (F x)\"",
+     in_bracket ^ ") \"" ^ K_mark ^ "\"",
+     in_bracket ^ ") \"tb (F x)\" | \"" ^ K_mark ^ "\"",
+     in_bracket ^ ") \"" ^ K_mark ^ "\" | \"tb (F x)\""]
+    |> List.app (fn text => check (run_in \<^theory> text) stock_q);
+  (*a variable that a branch of obtains closes is not a free variable of that name in another*)
+  val _ = check_late (run_in \<^theory>
+      "lemma obtains G where \"monoid (G :: q monoid) \<lbrakk>structure\<rbrakk>\" | \"monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk>\"")
+    "The type name \"q\" (line 1) in the type of the structure \"G\" cannot be read yet: only the structure \"G\", written after \"G\", provides it"
+    "\"G\" before \"G\"";
+  (*a type that the command declares after its bracket took effect is that type, not the short
+    name that the bracket provides (10.4)*)
+  val _ = check (run_in \<^theory>
+      "datatype (structure \"G\" :: \"nat monoid\") q = Leaf | Node q term \"Node Leaf\"")
+    "no error";
   (*so does a later mark on the long name of an instance (5.10)*)
   val long_later = error_text read "monoid (H :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> lm \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
   val _ =
@@ -970,6 +999,83 @@ ML \<open>
   val _ = \<^assert> (not_provided "pm (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x");
   val _ = \<^assert> (not_provided "group (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x");
 \<close>
+
+text \<open>in the head of a statement, a type sees a mark written before it as the check reads that
+  mark: one after a proposition with a trigger at its head (5.10), its structure term with keys,
+  read with the marks before it; not one that cannot be read there, nor one written after it; an
+  inference parameter in a mark's type is not known there\<close>
+
+concept_instance (in group) one_sub: monoid
+  where carrier = "{monoid.one (group.monoid \<S>)}"
+    mult = "\<lambda>_ _. monoid.one (group.monoid \<S>)"  one = "monoid.one (group.monoid \<S>)"
+  by simp
+
+lemma fixes G :: "nat group" assumes "one_sub\<^bsub>G\<^esub>" (structure) fixes x :: q
+  shows "x = (x :: nat list)"
+  by (rule refl)
+
+ML \<open>
+  (*the head of a statement after assumptions on G :: nat group, without a proof*)
+  fun head_reads asms head =
+    check (run_in \<^theory> ("lemma fixes G :: \"nat group\" assumes " ^ asms ^ " " ^ head)) "no error";
+  val as_fact = "\"one_sub\<^bsub>G\<^esub>\" (structure)";
+  (*monoid's ov is 'a list, group's is 'a set*)
+  val x_ov = "fixes x :: ov shows \"x = (x :: nat list)\"";
+  val _ = head_reads as_fact x_ov;
+  val _ = head_reads "\"one_sub\<^bsub>G\<^esub> \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\"" x_ov;
+  val _ = head_reads as_fact "obtains x :: q where \"x = (x :: nat list)\"";
+  val _ = head_reads as_fact "fixes x constrains x :: q shows \"x = (x :: nat list)\"";
+  val _ = head_reads as_fact "structure \"M\" :: \"q monoid\" shows \"(M :: nat list monoid) = M\"";
+  val _ = head_reads "\"monoid (one_sub\<^bsub>G\<^esub>)\" (structure)" x_ov;
+  (*not the type of the theory*)
+  val _ = check (run_in \<^theory>
+      ("typedecl ov lemma fixes G :: \"nat group\" assumes " ^ as_fact ^ " " ^ x_ov))
+    "no error";
+  (*one mark read with an earlier one, which gives its trigger a structure; each with its
+    position*)
+  val _ = check (run_at (Position.put_id "0" Position.start) \<^theory>
+      "lemma fixes G :: \"nat group\" (structure) assumes \"one_sub\" (structure) fixes x :: ov shows True")
+    (cat_lines
+     ["Ambiguous type name \"ov\" (line 1)",
+      "Candidates:",
+      "  nat set     (from \"Type_Notation_Test.group G\" (line 1))",
+      "  nat list    (from \"Type_Notation_Test.monoid (group.one_sub G)\" (line 1))",
+      "Please write one of the above candidate types",
+      "Failed to parse type"]);
+  (*the type of the structure not known there; also where only an inference parameter is open*)
+  val _ = check (run_at (Position.put_id "0" Position.start) \<^theory>
+      "lemma assumes \"one_sub\<^bsub>G :: _ group\<^esub>\" (structure) fixes x :: q shows True")
+    (cat_lines
+     ["The type abbreviation \"q\" (line 1) depends on the type of the structure \"one_sub\<^bsub>G::_ group\<^esub>\" (line 1), which is not known yet",
+      "Please declare the type of \"one_sub\<^bsub>G::_ group\<^esub>\" before this place, or write the unfolded type instead of the abbreviation",
+      "Failed to parse type"]);
+  val _ = check (run_at (Position.put_id "0" Position.start) \<^theory>
+      "lemma fixes H :: \"nat monoid\" (structure) assumes \"monoid (G :: (q \<times> _) monoid)\" (structure) fixes x :: q shows True")
+    (cat_lines
+     ["The type abbreviation \"q\" (line 1) depends on the type of the structure \"G::(nat list \<times> _) monoid\" (line 1), which is not known yet",
+      "Please declare the type of \"G::(nat list \<times> _) monoid\" before this place, or write the unfolded type instead of the abbreviation",
+      "Failed to parse type"]);
+  (*a mark that cannot be read there does not count; the check refuses it*)
+  val _ = \<^assert> (String.isSubstring "must be a concept fact" (run_in \<^theory>
+    ("lemma fixes G :: \"nat monoid\" (structure) assumes \"(y :: nat) = y\" (structure) " ^ x_ov)));
+  (*a mark written after the type: not seen*)
+  val _ = \<^assert> (String.isSubstring "no structure here provides it" (run_in \<^theory>
+    ("lemma fixes G :: \"nat group\" and x :: q assumes " ^ as_fact ^ " shows True")));
+\<close>
+
+text \<open>a mark after a proposition with a type written on it is read as the check reads it: the
+  concept of a long name from its head, not from the written type\<close>
+
+context cm begin
+type_synonym cq = "'a set"
+end
+
+concept_instance icm: cm
+  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0 :: nat"
+  by (simp_all add: add.commute)
+
+lemma assumes "(icm :: nat monoid)" (structure) fixes x :: cq shows "x = (x :: nat set)"
+  by (rule refl)
 
 text \<open>a refinement that adds a sort to the type parameter (unsigned cost 34): sharing the inference
   parameters of two marks on one structure can make a type variable that is no parameter, where a
