@@ -39,6 +39,8 @@ consts
   zd :: "int grp"
   rr :: "'a rng \<Rightarrow> bool"
   mkr :: "'a mon \<Rightarrow> 'a rng"
+  gz :: "nat \<Rightarrow> 'a grp"
+  gk :: "nat \<Rightarrow> nat"
 
 text \<open>The lemmas, none of them declared: each test declares those that it names in a theory of
   its own.\<close>
@@ -64,6 +66,7 @@ lemma pw_center: "grp (center G) \<Longrightarrow> pw (center G)" sorry
 lemma sub_tw: "subgroup (center G) G \<Longrightarrow> grp (tw (center G))" sorry
 lemma grp_tw: "grp (center G) \<Longrightarrow> grp (tw (center G))" sorry
 lemma cgrp_tw: "cgrp (center G) \<Longrightarrow> grp (tw (center G))" sorry
+lemma tw_eq: "pw (gz m :: 'a grp) \<Longrightarrow> gk n = m \<Longrightarrow> grp (tw (gz (gk n) :: 'a grp))" sorry
 
 lemma sub_grp2: "subgroup K L \<Longrightarrow> grp K" sorry
 lemma prod_fst2: "grp (gprod K L) \<Longrightarrow> grp K" sorry
@@ -302,8 +305,12 @@ text \<open>F30: sub_grp, acting forwards on the premise of sub_center, would gi
   by the simplifier.  In sub_tw the rule tw_grp leaves the condition pw (center G), whose closing
   assumes the premise again: there sub_grp must not act on it either.  In grp_tw and cgrp_tw the
   premise is what closes that condition, as a rewrite rule of the simplifier and as a concept
-  fact for its solver.  tw_zg has no premise: there sub_grp does act on the hypothesis of the
-  condition of tw_hyp, as in every closing.\<close>
+  fact for its solver.  In tw_eq the rule of the premise gk n = m, an equation on nat, makes the
+  condition pw (gz (gk n)) the other premise: the simplifier of the closing makes that rule
+  from the subgoal, where the premise is no premise of its simpset (were it one, the arithmetic
+  of HOL would prove it True from that copy, and it would make no rule).  tw_zg has no premise:
+  there sub_grp does act on the hypothesis of the condition of tw_hyp, as in every
+  closing.\<close>
 
 ML \<open>
   val _ = CV.note "== premises only given";
@@ -320,6 +327,8 @@ ML \<open>
     val _ = check "a premise that closes a condition" through_condition "grp_tw" "by tw_grp";
     val _ = check "a premise that gives what a condition needs" through_condition "cgrp_tw"
       "by tw_grp";
+    val _ = check "an equation among the premises that a closing needs" [intro "tw_grp"]
+      "tw_eq" "by tw_grp";
     val _ = check "a hypothesis of a condition, no premise given"
       [extraction "sub_grp", intro "tw_hyp", simp "pw_grp"] "tw_zg" "by tw_hyp";
   end

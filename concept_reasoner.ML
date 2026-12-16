@@ -7989,13 +7989,18 @@ fun take_premises_apart prems ctxt =
 (*The premises of a lemma, each assumed as it stands (A |- A), as they are only given to a
   search and to the simplifier that closes its conditions: they are held (hold_premises), so
   nothing is taken apart and no rule acts on them forwards.  A closing assumes them again, as
-  hypotheses of its subgoal, and makes its rewrite rules of them.  Its simpset is that of this
-  context (Concept_Search.call_simpset), so it is without the handler of simp, which would take
-  them apart.  It is then without it for the hypotheses of the conditions of rules too; so where
-  there are no premises the context stays as it is*)
+  hypotheses of its subgoal, and makes its rewrite rules of them.  Its simpset is the
+  contextual simpset of this context (Concept_Search.call_simpset), kept after the handler of
+  simp, which would take them apart, is deleted and before they are held, so without either;
+  were they premises of that simpset, HOL's arithmetic would prove an equation among them True
+  from its copy there, and it would make no rule.  It is then without the handler for the
+  hypotheses of the conditions of rules too; so where there are no premises the context stays
+  as it is*)
 fun give_premises [] = I
   | give_premises prems =
-      hold_premises prems #> Simplifier.del_mksimps_handler simp_handler_name;
+      Simplifier.del_mksimps_handler simp_handler_name
+      #> Concept_Type.keep_contextual_simpset
+      #> hold_premises prems;
 
 (*Whether a step that applies the entry applies a rule: one that a user registered, or one of the
   table of the theory.  A fact of a context, or what was taken out of one, is at hand; and the
