@@ -153,15 +153,19 @@ ML_val \<open>
     (not (null (TTest.simp_rules \<^context> "neg9 (neg9 (neg9 ?x)) \<equiv> neg9 ?x")));
 \<close>
 
-text \<open>what a rule consumes: a premise put in front adds one where the moved premise was not
-  counted; where it was counted, or nothing is counted, the number stays\<close>
+text \<open>what a rule consumes: the attribute consumes counts the premises that are not concept
+  premises and stores the number of premises before the next such premise.  A premise put in
+  front adds one where the moved premise was not counted; where it was counted, or nothing is
+  counted, the number stays.  flipE9 stores 2, its concept premise counted; flipE9' stores 1,
+  its concept premise after the second premise that is not one\<close>
 
 lemma flipE9 [consumes 1, elim]:
   "x \<in> g9.carrier G \<Longrightarrow> g9 G \<Longrightarrow> (g9.flip G x = g9.e G \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
 
-lemma flipE9' [consumes 2, elim]:
-  "g9.flip G x \<in> g9.carrier G \<Longrightarrow> g9 G \<Longrightarrow> (x = g9.e G \<Longrightarrow> P) \<Longrightarrow> P"
+lemma flipE9' [consumes 1, elim]:
+  "g9.flip G x \<in> g9.carrier G \<Longrightarrow> x \<in> g9.carrier G \<Longrightarrow> g9 G \<Longrightarrow>
+    (x = g9.e G \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
 
 lemma flipE9'' [elim]:
@@ -172,7 +176,8 @@ ML_val \<open>
   val rs = TTest.notes \<^context> "g9";
   val consumes = map (Rule_Cases.get_consumes o #rule) (drop 2 rs);
   val _ = TTest.out ("  consumes: " ^ commas (map string_of_int consumes));
-  val _ = TTest.check "consumes: 1 becomes 2; 2 stays 2; none stays none" (consumes = [2, 2, 0]);
+  val _ = TTest.check ("consumes: 2 stays 2 where the concept premise was counted; " ^
+    "1 becomes 2 where it was not; none stays none") (consumes = [2, 2, 0]);
   val prems = Thm.prems_of (#rule (nth rs 2));
   val _ = TTest.out ("  premises of the note of flipE9: " ^ commas (map (TTest.shown_term \<^context>) prems));
   val _ = TTest.check "the note of flipE9: the concept premise, then the others in their order"

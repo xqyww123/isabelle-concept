@@ -1115,11 +1115,11 @@ lemma (in b0) mem_iff [iff]: "(x \<in> b0.carrier \<S> \<and> True) \<longleftri
   sorry
 lemma (in b0) carrE [elim]: "x \<in> b0.carrier \<S> \<Longrightarrow> (x \<in> b0.carrier \<S> \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
-text \<open>the count as the rule stores it, from the front with the concept premise (the
-  convention of the block plan, "the count of consumes on a rule"; until the attribute of
-  concept B counts by position, the block stores what is written)\<close>
+text \<open>the count of consumes: the attribute counts the premises that are not concept premises,
+  here True and the membership; the global form stores 3, the concept premise in front
+  included, and the copy, whose concept premise is gone, 2\<close>
 
-lemma (in b0) carrE2 [consumes 3, elim]:
+lemma (in b0) carrE2 [consumes 2, elim]:
   "True \<Longrightarrow> x \<in> b0.carrier \<S> \<Longrightarrow> (x \<in> b0.carrier \<S> \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
 lemma (in b0) carrD [dest]: "x \<in> b0.carrier \<S> \<Longrightarrow> tagc (b0.carrier \<S>) x"
@@ -2593,10 +2593,14 @@ lemma (in xc_m) e [simp]: "xc_m (T::'b xc_m) \<Longrightarrow> xc_P T (xc_m.one 
 lemma (in xc_m) d: "xc_m.one \<S> \<in> xc_m.carrier \<S>"
   sorry
 
-lemma xc_g [consumes 1]: "x \<in> xc_m.carrier S \<Longrightarrow> xc_m S \<Longrightarrow> x = x"
+text \<open>the attribute consumes counts the premises that are not concept premises: xc_g stores 1,
+  its concept premise after the one counted; xc_h stores 2, its concept premise among them\<close>
+
+lemma xc_g [consumes 1]:
+  "x \<in> xc_m.carrier S \<Longrightarrow> y \<in> xc_m.carrier S \<Longrightarrow> xc_m S \<Longrightarrow> x = x"
   sorry
 
-lemma xc_h [consumes 2]: "xc_m S \<Longrightarrow> x \<in> xc_m.carrier S \<Longrightarrow> x = x"
+lemma xc_h [consumes 1]: "xc_m S \<Longrightarrow> x \<in> xc_m.carrier S \<Longrightarrow> x = x"
   sorry
 
 concept_instance xc_zi: xc_m
@@ -2709,10 +2713,10 @@ text \<open>elim rules that consume two premises of their own, the second on the
 
 consts gq :: "'a \<Rightarrow> bool"
 
-lemma (in gm) gyE [consumes 3, elim]:
+lemma (in gm) gyE [consumes 2, elim]:
   "gq c \<Longrightarrow> gfy (gm.carrier \<S>) = a1 \<Longrightarrow> (a1 = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
-lemma (in gc) gzE [consumes 3, elim]:
+lemma (in gc) gzE [consumes 2, elim]:
   "gq c \<Longrightarrow> gfz (gm.carrier \<S>) = a1 \<Longrightarrow> (a1 = gm.one \<S> \<Longrightarrow> P) \<Longrightarrow> P"
   sorry
 
