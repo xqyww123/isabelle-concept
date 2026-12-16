@@ -83,6 +83,7 @@ sig
   val note_call_simpset: simpset -> Proof.context -> Proof.context
   val replaced_simpset: Proof.context -> simpset option
   val contextual_simpset: Proof.context -> simpset
+  val keep_contextual_simpset: Proof.context -> Proof.context
   val trace: bool Config.T
   val selector_rewrite: Proof.context -> cterm -> thm option
   val selector_conv: Proof.context -> conv
@@ -1742,8 +1743,10 @@ val call_simpset = Call_Simpset.get;
 
 fun note_call_simpset ss = Call_Simpset.map (fn NONE => SOME ss | noted => noted);
 
-(*the simpset that the selector Simpset replaced on a context, where it is put on one that has
-  not had it: the contextual simpset of a search that a run of the selector Simpset starts*)
+(*the simpset that a context had where its contextual simpset was first kept
+  (keep_contextual_simpset): where the selector Simpset is put on it, the simpset that this
+  replaces; where the solver concept_fact assumes the premises of its subgoal, the simpset that
+  simp has handed it*)
 structure Replaced_Simpset = Proof_Data
 (
   type T = simpset option;
@@ -1752,10 +1755,14 @@ structure Replaced_Simpset = Proof_Data
 
 val replaced_simpset = Replaced_Simpset.get;
 
-(*the contextual simpset: the simpset of the context or, inside a run of the selector Simpset,
-  the one that the first such run around has replaced.  A search closes its conditions in it,
-  and the lookup table simplifies a fact in it*)
+(*the contextual simpset: the one kept first around the context (Replaced_Simpset), else the
+  simpset of the context.  A search closes its conditions in it, and the lookup table simplifies
+  a fact in it*)
 fun contextual_simpset ctxt = the_default (Simplifier.simpset_of ctxt) (replaced_simpset ctxt);
+
+(*the contextual simpset of ctxt stays the one that it is now, whatever simpset ctxt gets later*)
+fun keep_contextual_simpset ctxt =
+  Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept) ctxt;
 
 (*where a left side of a simpset comes from: a rewrite rule, with or without premises; the
   selector simproc of the constant at its head; another procedure, with its name; a congruence
@@ -1878,7 +1885,7 @@ fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
 fun put_as_selector_simpset ss ctxt =
   ctxt
   |> note_call_simpset (Simplifier.simpset_of ctxt)
-  |> Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept)
+  |> keep_contextual_simpset
   |> Simplifier.put_simpset ss
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
   |> Config.put making_form_config true;
