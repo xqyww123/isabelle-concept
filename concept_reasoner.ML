@@ -2,7 +2,9 @@
 
 The intro table of concept_fact: its entries and their keys, the form of a concept fact, the
 rules that apply to a goal, and the derivations that the search gives; beside its contextual
-part, the concept facts of a context, from which a goal is instantiated.  What fills the table
+part, the concept facts of a context, from which a goal is instantiated, and the sources of what
+the context was given, by which a deletion on a level of a block takes back what the rule put
+there.  What fills the table
 belongs here too: the attribute concept_intro with strengthening; the declaration of
 extraction rules by the attribute concept_extraction; assumption destruction with activation,
 for facts with and without premises; the activation list of a concept at its declaration; what
@@ -131,7 +133,8 @@ sig
   val check_extraction: Proof.context -> thm -> extraction_verdict
   datatype rule_attribute = Concept_Intro | Concept_Extraction
   val rule_attribute: Proof.context -> thm -> rule_attribute option
-  (*the application of a registration to a level of a local theory, which does nothing*)
+  (*whether an application is to a level of a local theory, where a registration does nothing
+    but on a layer of a block (level_registration, level_deletion)*)
   val on_level: Context.generic -> bool
   (*a registration that takes effect in the theory alone, at the attribute of position pos*)
   val on_theory: {kind: string, deleted: bool} -> Position.T -> (theory -> theory) ->
@@ -162,6 +165,8 @@ sig
   val forward_use_rules: theory -> term list  (*for tests*)
   structure Key_Entries: CONCEPT_KEY_ENTRIES  (*for tests*)
   val context_index_agrees: Proof.context -> bool  (*for tests*)
+  val contextual_contents: Proof.context ->
+    {entries: term list, facts: (bool * (term * term)) list}  (*for tests*)
   val stored_work: theory ->
     {pieces:
       {kind: int, key: term, names: term list, size: int, held: (int * (string * int)) list} list,
@@ -1284,6 +1289,19 @@ structure Context_Facts = Proof_Data
   fun init _ = {facts = Term2tab.empty, by_concept = Symtab.empty, next = 0};
 );
 
+(*The sources kept beside the contextual part: by place, the rows of what a context was given,
+  each source with what it alone put there, as the part of the theory keeps them
+  (join_with_sources).  add_contextual writes one at each call that has a source, outside proof
+  bodies and without a mask, whether it writes the entry or the theory covers it; the rule at
+  the put reads them (only_by_rules), a capped fact keeps them in its snapshot (again), and a
+  deletion on a level drops some, there and in the snapshots (unregister_contextual,
+  forget_entries)*)
+structure Contextual_Sources = Proof_Data
+(
+  type T = (stored * sources) Key_Entries.T Symtab.table;
+  fun init _ = Symtab.empty;
+);
+
 (*the entry of a registration, with its depth and whether it has passed through an instance in
   a concept*)
 fun entry_of (depth, through_body) ({fact, user, safety, mask, pos, name, ...}: registration)
@@ -1409,6 +1427,15 @@ fun theory_entry thy (key, prop) =
 
 (*whether the theory has an entry at this key of this proposition*)
 fun in_theory thy (key, prop) = Termtab.defined (entries_of (theory_part thy) key) prop;
+
+(*the sources of the entry that a table of rows, of the theory or kept beside a contextual
+  part, has at this key of this proposition; none where it has no entry*)
+fun sources_at tab (key, prop) =
+  (case Termtab.lookup (entries_of tab key) prop of
+    SOME e => map #1 (source_rows e)
+  | NONE => []);
+
+fun theory_sources thy = sources_at (theory_part thy);
 
 (*the entries of a table, each with its key and its proposition*)
 fun table_entries tab =
@@ -1644,6 +1671,34 @@ fun forward_use_rules thy =
 (*whether the theory records a forward-acting rule: a traversal asks this once (31.4)*)
 fun has_forward_acting_rules thy = not (Symtab.is_empty (#forward_acting (Static.get thy)));
 
+(*the recorded introduction rules about an arbitrary structure and entailments that the user
+  registers (Arbitrary_Rule), the two kinds that complete levels, by their propositions*)
+fun recorded_arbitrary_rules thy =
+  map_filter (fn Arbitrary_Rule L => SOME L | _ => NONE) (recorded_rules thy);
+
+(*Whether an entry of the proposition prop with the sources srcs is there only by the rules of
+  the two kinds whose propositions are rules, the one test of the rule at the put (4.0 of
+  block_deletion_plan.md; 25 and 32.7 of CONCEPT_DESIGN_B_REASONING.md): it has a source, and
+  none outlives these rules.  Such a source is Rule p with p among rules, or Completion q where
+  the entry of q in the theory is again there only so: a completion of their entries goes with
+  them (31.6), as far as unregister_theory reaches.  A q that the theory does not have stays, as
+  there; one met again on the way ends a cycle.  q is looked up as known_in does, once every
+  other source is such a rule*)
+fun only_by_rules thy rules prop srcs =
+  let
+    fun of_rules (Rule p) = member (op aconv) rules p
+      | of_rules (Completion _) = true
+      | of_rules Given = false;
+    fun only visited srcs' =
+      not (null srcs') andalso forall of_rules srcs' andalso
+      forall (fn Completion q => completed visited q | _ => true) srcs'
+    and completed visited q =
+      Termtab.defined visited q orelse
+      (case prop_structure q of
+        SOME t => only (Termtab.insert_set q visited) (theory_sources thy (key_of t, q))
+      | NONE => false);
+  in not (null rules) andalso only (Termtab.make_set [prop]) srcs end;
+
 (*whether every entry of the theory is completed against the declaration of this name*)
 fun completed_in thy name =
   let val {declared, pending, ...} = Static.get thy
@@ -1725,33 +1780,63 @@ fun add_context_fact {stated} mask fact written ctxt =
       end
   end;
 
-(*whether the proposition is new to the table.  Nothing is written where the static part has
-  the entry with a mark at least as strong: the contextual part stays small.  Where an entry
-  serves the call, a masked registration only gives it its mark.  The concept facts of the
-  context get the fact either way*)
-fun add_contextual (r: registration) ctxt0 =
+(*Whether the proposition is new to the table, and whether the entry is added: neither the
+  static part covers it nor an entry of the context serves the call; new implies added.
+  Nothing is written where the static part has the entry with a mark at least as strong: the
+  contextual part stays small.  But outside a proof, where arbitrary gives the propositions of
+  the rules of the two kinds, the static part covers a put only through a source that stays and
+  whose own row has a mark at least as strong as the put's: of the sources of such rows, not
+  all go with those rules, following completions (only_by_rules).  A deletion of such a rule
+  would else leave the context without the entry, or with a weaker mark (4.0 of
+  block_deletion_plan.md; 32.7 of CONCEPT_DESIGN_B_REASONING.md).  So on a level of a block and
+  in the context of a statement; none at the level of a theory, whose context is dropped.  Such
+  an entry is then written, not new.  Where an entry serves the call, a masked registration
+  only gives it its mark.  The concept facts of the context get the fact either way; so does
+  the row of the source of the call beside the contextual part (Contextual_Sources), where the
+  call has a source, outside a proof*)
+fun add_contextual arbitrary source (r: registration) ctxt0 =
   let
-    val ctxt = add_context_fact {stated = false} (#mask r) (#fact r) NONE ctxt0;
-    val thy = Proof_Context.theory_of ctxt;
     val (key, prop) = place r;
-    val static = theory_entry thy (key, prop);
+    val e = entry_of own_note r;
+    (*a masked call runs where a premise of the simplifier is in force (destruct_facts)*)
+    val in_proof = is_some (#mask r) orelse Variable.is_body ctxt0;
+    val ctxt =
+      ctxt0
+      |> add_context_fact {stated = false} (#mask r) (#fact r) NONE
+      |> (case source of
+          SOME src =>
+            if in_proof then I
+            else
+              Contextual_Sources.map
+                (insert_by no_theory_entries join_with_sources (key, prop) (e, One src))
+        | NONE => I);
+    val thy = Proof_Context.theory_of ctxt;
+    val static = Termtab.lookup (entries_of (theory_part thy) key) prop;
     val tab = Contextual.get ctxt;
+    fun by_rules srcs =
+      not in_proof andalso has_forward_acting_rules thy andalso
+      (case arbitrary of
+        SOME rules => only_by_rules thy (rules ()) prop srcs
+      | NONE => false);
+    fun as_strong (s: stored) = stronger (#safety s, #safety r) = #safety s;
     val covered =
       (case static of
-        SOME e => stronger (#safety e, #safety r) = #safety e
+        SOME (s, srcs) =>
+          as_strong s andalso
+          not (by_rules (map #1 (filter (as_strong o #2) (source_rows (s, srcs)))))
       | NONE => false);
     val served =
       (case Termtab.lookup (entries_of tab key) prop of
         SOME s => is_some (serving ctxt (#mask r) (#rules s))
       | NONE => false);
   in
-    if covered then (false, ctxt)
+    if covered then ({new = false, added = false}, ctxt)
     else
-      (is_none static andalso not served,
+      ({new = is_none static andalso not served, added = not served},
        Contextual.put
         (if served andalso is_some (#mask r)
          then Symtab.map_entry key (Key_Entries.map_entry prop (with_mark (#safety r))) tab
-         else insert (key, prop) (entry_of own_note r) tab) ctxt)
+         else insert (key, prop) e tab) ctxt)
   end;
 
 (*whether the table has an entry at this place that serves a call with the mask: where
@@ -1767,10 +1852,11 @@ fun in_table ctxt mask (key, prop) =
 val contextual_part = Contextual.get;
 val put_contextual_part = Contextual.put;
 
-(*The rows of the contextual part new that are not those of old: what work on old wrote.  An
-  unchanged row among them, where its object was copied, changes nothing: merge_entries and
-  merge_context_rows add no theorem again*)
-fun changed_rows (old: table) (new: table) =
+(*The rows of new, a contextual part or the sources kept beside one, that are not those of
+  old: what work on old wrote.  An unchanged row among them, where its object was copied,
+  changes nothing: merge_entries and merge_context_rows add no theorem again, and
+  join_with_sources joins what one source has put twice*)
+fun changed_rows old new =
   Symtab.fold (fn (key, es) => Termtab.fold (fn (prop, e) =>
     (case Termtab.lookup (entries_of old key) prop of
       SOME e' => if pointer_eq (e, e') then I else cons ((key, prop), e)
@@ -1778,6 +1864,10 @@ fun changed_rows (old: table) (new: table) =
 
 (*rows that work done elsewhere wrote, merged into a contextual part*)
 val merge_rows = fold (fn (place, e) => insert_by no_contextual_entries merge_entries place e);
+
+(*such rows of sources, joined into the sources kept beside a contextual part*)
+val join_source_rows =
+  fold (fn (place, e) => insert_by no_theory_entries join_with_sources place e);
 
 (*the concept facts of a context as a whole, and what work wrote into them*)
 val context_facts_part = Context_Facts.get;
@@ -1819,6 +1909,84 @@ fun merge_context_rows ({facts = changed, arrivals}: context_rows)
           if there row then (tab, n) else (Symtab.cons_list (C, (n, row)) tab, n + 1))
         arrivals (by_concept, next);
   in {facts = fold merged changed facts, by_concept = by_concept', next = next'} end;
+
+(*the sources kept beside the contextual part as a whole: a snapshot of the contextual part
+  keeps them beside it (Capped)*)
+val contextual_sources = Contextual_Sources.get;
+val put_contextual_sources = Contextual_Sources.put;
+val map_contextual_sources = Contextual_Sources.map;
+
+(*The rows of the rules whose propositions are rules leave the sources kept beside a contextual
+  part, or beside a snapshot of one (forget_entries).  A place left with rows has what they
+  put, joined as write_theory joins them; a place left without a row leaves.  It gives the
+  places left without a row, each with the concept of its entry, the places left with rows,
+  each with their join, and the table*)
+fun drop_rule_rows rules tab =
+  let
+    fun deleted (Rule p, _) = member (op aconv) rules p
+      | deleted _ = false;
+    (*each place with a row of the rules: the concept of its entry, and the rows that stay*)
+    val losing =
+      Symtab.fold (fn (key, es) => Termtab.fold (fn (prop, e as (s: stored, _)) =>
+        let val rows = source_rows e in
+          if exists deleted rows then cons ((key, prop), (#concept s, filter_out deleted rows))
+          else I
+        end) (Key_Entries.table es)) tab [];
+    val (left, staying) = List.partition (null o #2 o #2) losing;
+    val kept =
+      staying |> map (fn (place, (_, rows)) =>
+        (place, foldl1 join_with_sources (map (fn (source, e) => (e, One source)) rows)));
+    fun leave ((key, prop), _) = Symtab.map_entry key (Key_Entries.delete_safe prop);
+  in
+    (map (fn (place, (C, _)) => (place, C)) left, kept,
+     tab |> fold leave left
+     |> fold (fn ((key, prop), e) => Symtab.map_entry key (Key_Entries.update (prop, e))) kept)
+  end;
+
+(*a contextual part, of a level or of a snapshot, after drop_rule_rows on its sources: the
+  places left without a row leave it, and an entry left with rows is what their join puts*)
+fun drop_rule_entries (left, kept) entries =
+  entries
+  |> fold (fn ((key, prop), _) => Symtab.map_entry key (Key_Entries.delete_safe prop)) left
+  |> fold (fn ((key, prop), (s, _)) => Symtab.map_entry key (Key_Entries.map_entry prop (K s)))
+    kept;
+
+(*At a deletion on a level (level_deletion), as unregister_theory at one in the theory: the rows
+  of the rules whose propositions are rules leave the sources kept beside the contextual part,
+  and the contextual part follows them (drop_rule_rows).  A place left without a row leaves the
+  contextual part, and its entry leaves the concept facts of the context, also where the theory
+  covers it (32.7 of CONCEPT_DESIGN_B_REASONING.md).  It gives none where the level has no row of
+  the rules, else the places left without a row*)
+fun unregister_contextual rules ctxt =
+  let val (left, kept, sources) = drop_rule_rows rules (Contextual_Sources.get ctxt) in
+    if null left andalso null kept then NONE
+    else
+      let
+        (*the row of the entry F of the concept C that add_contextual filed, (F, F) as derived*)
+        fun forget_fact ((_, F), C) ({facts, by_concept, next}: context_facts)
+            : context_facts =
+          (case Term2tab.lookup facts (F, F) of
+            SOME {stated, derived = SOME _} =>
+              {facts =
+                if is_some stated
+                then Term2tab.update ((F, F), {stated = stated, derived = NONE}) facts
+                else Term2tab.delete (F, F) facts,
+               by_concept =
+                 Symtab.map_entry C
+                   (filter_out (fn (_, (stated', (F', W))) =>
+                     not stated' andalso F' aconv F andalso W aconv F))
+                   by_concept,
+               next = next}
+          | _ => {facts = facts, by_concept = by_concept, next = next});
+      in
+        SOME
+         (map #1 left,
+          ctxt
+          |> Contextual_Sources.put sources
+          |> Contextual.map (drop_rule_entries (left, kept))
+          |> Context_Facts.map (fold forget_fact left))
+      end
+  end;
 
 (*those of the contextual entries es that select accepts; an entry that premises of the
   simplifier gave has the first of their theorems that holds now, and is left out where none
@@ -2019,6 +2187,15 @@ fun masked_theorem_counts ctxt =
 (*for tests: the index within each key of the contextual part is exact*)
 fun context_index_agrees ctxt =
   Symtab.forall (Key_Entries.index_agrees eq_stored o #2) (contextual_part ctxt);
+
+(*for tests: the propositions of the entries of the contextual part, and the keys of the rows of
+  the concept facts of the context, each with whether it is the row of a stated fact*)
+fun contextual_contents ctxt =
+  {entries = map (#2 o #1) (table_entries (contextual_part ctxt)),
+   facts =
+    Term2tab.fold (fn (key, {stated, derived}: rows) =>
+        (is_some stated ? cons (true, key)) #> (is_some derived ? cons (false, key)))
+      (#facts (context_facts_part ctxt)) []};
 
 
 
@@ -2440,7 +2617,9 @@ val extraction_strict = Concept_Package.strict_mode;
   a class comes where the locale is interpreted (Locale.add_facts).  In a proof, and on an
   assumption of a statement, a registration that takes effect in proofs puts its entry into the
   context; one that takes effect only in the theory is refused where the user writes it
-  (on_theory)*)
+  (on_theory).  On a layer of a block, an introduction rule about an arbitrary structure or an
+  entailment completes the level, and its deletion takes back what it put there
+  (level_registration, level_deletion)*)
 fun on_level (Context.Proof ctxt) =
       not (Variable.is_body ctxt) andalso not (Proof_Context.is_stmt ctxt)
   | on_level (Context.Theory _) = false;
@@ -2830,15 +3009,17 @@ fun strengthen {keep} ctxt (fact, safety): strengthened list =
 val strengthened = strengthen {keep = false};
 
 (*a fact goes into the table of a context, with a mask or none: it is strengthened, and each
-  entry is put unless the table has what serves; each registration with whether it is new*)
-fun put_strengthened_where select keep mask fact ctxt =
+  entry is put unless the table has what serves; each registration with whether it is new and
+  whether it is added.  arbitrary, source: as add_contextual takes them; source none for no
+  row*)
+fun put_strengthened_where select keep arbitrary source mask fact ctxt =
   fold_map (fn {fact = fact', safety, base} => fn ctxt' =>
       let
         val registration: registration =
           {fact = fact', user = false, safety = safety, mask = mask, pos = Position.none,
            name = Thm_Name.empty, base = base};
-        val (new, ctxt'') = add_contextual registration ctxt';
-      in ((registration, new), ctxt'') end)
+        val (result, ctxt'') = add_contextual arbitrary source registration ctxt';
+      in ((registration, result), ctxt'') end)
     (filter (select o #fact) (strengthen keep ctxt (fact, put_safety fact))) ctxt;
 
 val put_strengthened = put_strengthened_where (K true);
@@ -2879,7 +3060,7 @@ and put_premise th0 =
          Concept_Fact fact =>
            let val mask = SOME (mask_of th0) in
              ctxt |> add_context_fact {stated = true} mask fact (SOME th)
-             |> put_strengthened {keep = false} mask fact |> #2
+             |> put_strengthened {keep = false} NONE NONE mask fact |> #2
            end
        | _ => ctxt))
     end))
@@ -3772,14 +3953,16 @@ fun context_step thy ctxt (step: kept_step) : stopped_step =
 (*The propositions that have gone through the first stage in a context (4A.4), by their keys:
   that of a concept fact, any other proposition in beta-eta normal form with canonical
   variables.  A fact that came in and below which the limit has left work is capped at that
-  limit, and keeps what its context had before it was taken apart.  A key has one note usable
-  everywhere, written by a call without a mask, or one note for each premise of the simplifier
-  that took the proposition apart*)
+  limit, and keeps what its context had before it was taken apart: its contextual part, the
+  sources kept beside it, which the rule at the put reads (4.0 and 4.2 of
+  block_deletion_plan.md), and its work.  A key has one note usable everywhere, written by a
+  call without a mask, or one note for each premise of the simplifier that took the proposition
+  apart*)
 datatype status =
   Not_Capped
 | Capped of
-   {limit: int, entries: table, seen: status masked Termtab.table, stopped: stopped list,
-    taken_in: Piece_Ids.set};
+   {limit: int, entries: table, sources: (stored * sources) Key_Entries.T Symtab.table,
+    seen: status masked Termtab.table, stopped: stopped list, taken_in: Piece_Ids.set};
 
 (*stopped: in the order in which the pieces were recorded.  taken_in: the pieces of the theory
   that have come into the context, each once: taken in where a node met an entry under which the
@@ -4250,6 +4433,9 @@ fun traverse
   let
     val thy = Proof_Context.theory_of ctxt0;
     val kept = if stored then theory_work thy else no_work;
+    (*whether the theory records a forward-acting rule: there are rules to fetch (31.4), and an
+      entry may be there only by the rules of the two kinds (only_by_rules)*)
+    val forward = not declaring andalso has_forward_acting_rules thy;
     fun on_own_term t =
       (case Term.head_of t of
         Free (x, _) => member (op =) own_variables x
@@ -4264,16 +4450,18 @@ fun traverse
 
     val context = Unsynchronized.ref ctxt0;
     val count = Unsynchronized.ref 0;
-    (*The items of the lists of new entries that are not passed over before the activation
-      (will_form), which count only once they are formed (activate): to_form, the sum of what
-      waits, by the propositions of the entries.  So to_form is never below what the activations
-      will form and count, and above it only by the items that the gate passes over at the
-      activation.
+    (*The items of the lists of the entries to activate (activates) that are not passed over
+      before the activation (will_form), which count only once they are formed (activate):
+      to_form, the sum of what waits, by the propositions of the entries.  So to_form is never
+      below what the activations will form and count, and above it only by the items that the
+      gate passes over at the activation.
       An entry is taken in where its fact appears (count_fact) and where the further work that
       gives it as a supplement begins (further_work).  It is let go at the end of its activation
       (activate), and where an activation result puts it first (store): its whole list is then
-      never activated, and as a supplement it is taken in afresh.  At the end of the activations
-      of a round nothing waits any more*)
+      not activated, and as a supplement it is taken in afresh; where it is there only by the
+      rules of the two kinds (activates), a fact of the first stage that reaches it later takes
+      it in afresh too (visit_entries).  At the end of the activations of a round nothing waits
+      any more*)
     val to_form = Unsynchronized.ref 0;
     val to_form_by_entry = Unsynchronized.ref (Termtab.empty: int Termtab.table);
     fun will_form_at prop n =
@@ -4441,9 +4629,9 @@ fun traverse
     val skips = Unsynchronized.ref ([]: (int * int) list);
     val meetings = Unsynchronized.ref ([]: (term * term list) list);
 
-    (*within a round: the new entries of the first stage to activate, what waits for the end
-      of the round, the supplementary activations of the coming round; over the rounds: the
-      pieces that a meeting has scheduled*)
+    (*within a round: the entries of the first stage to activate (activates), what waits for
+      the end of the round, the supplementary activations of the coming round; over the rounds:
+      the pieces that a meeting has scheduled*)
     val entered =
       Unsynchronized.ref ([]: {fact: Form.fact, node: node, chain: term list} list);
     val scheduled = Unsynchronized.ref ([]: scheduled list);
@@ -4504,9 +4692,37 @@ fun traverse
        way = way, inherited = inherited, table = table, derived = derived, stated = stated,
        root = root, at_place = at_place};
 
-    fun estimate_entry (fact, new) =
+    (*The rule at the put (4.0 of block_deletion_plan.md; 25 of CONCEPT_DESIGN_B_REASONING.md):
+      an entry of the first stage that is not new is activated all the same where it is there
+      only by the rules of the two kinds (only_by_rules), whose activations stored the items of
+      its list under those rules, which a deletion takes back with them.  Read on what was there
+      before the put: the sources of the static part, and those that the traversal has put, at
+      the level of a theory in put_sources, elsewhere beside the contextual part.  Not in a
+      proof, under a mask, nor where the theory records no forward-acting rule.  arbitrary: the
+      propositions of those rules, read once; add_contextual gets them outside the level of a
+      theory (arbitrary_in_context)*)
+    val arbitrary = once (fn () => recorded_arbitrary_rules thy);
+    val arbitrary_in_context = if record_met then NONE else SOME arbitrary;
+    val put_sources = Unsynchronized.ref (Termtab.empty: source list Termtab.table);
+    val may_trigger =
+      forward andalso is_none mask andalso (record_met orelse not (Variable.is_body ctxt0));
+    fun state () = (! context, ! put_sources);
+    fun only_by_rules_in (ctxt, sources) fact =
+      may_trigger andalso
+      let val place as (_, prop) = fact_place fact in
+        only_by_rules thy (arbitrary ()) prop
+          (theory_sources thy place @
+            (if record_met then Termtab.lookup_list sources prop
+             else sources_at (contextual_sources ctxt) place))
+      end;
+    (*whether an entry of the first stage that the step into the table found new or not, in the
+      state before the step, is activated*)
+    fun activates earlier (fact, new) = new orelse only_by_rules_in earlier fact;
+
+    fun estimate_entry (fact, activated) =
       let val prop = entry_prop fact in
-        if not new orelse on_own_variable fact orelse Termtab.defined (! to_form_by_entry) prop
+        if not activated orelse on_own_variable fact orelse
+          Termtab.defined (! to_form_by_entry) prop
         then ()
         else will_form_at prop (will_form (Form.conclusion fact) (items_on fact))
       end;
@@ -4516,16 +4732,20 @@ fun traverse
       activation forms them (activate); an item that the activation passes over counts nothing
       (the owner, 2026-12-05).  Until they are formed, the items of the lists of its entries that
       will be activated wait (to_form), less those passed over before the activation: the entries
-      that the step into the table finds new, a list that waits already not taken in again*)
+      that the step into the table finds new or there only by the rules of the two kinds
+      (activates), a list that waits already not taken in again*)
     fun count_fact (nd: node) =
       (case #leaf nd of
         Concept_Fact fact =>
           if has_appeared nd orelse is_some (status_of (! context) mask fact) then ()
           else
-            (appear nd;
-             ignore (Unsynchronized.inc count);
-             #1 (put_strengthened {keep = declaring} mask fact (! context))
-             |> List.app (estimate_entry o apfst #fact))
+            let val earlier = state () in
+              appear nd;
+              ignore (Unsynchronized.inc count);
+              #1 (put_strengthened {keep = declaring} NONE NONE mask fact (! context))
+              |> List.app (fn ({fact = fact', ...}: registration, {new, ...}) =>
+                  estimate_entry (fact', activates earlier (fact', new)))
+            end
       | _ => ());
 
     fun skip ({id, ...}: node) first = Unsynchronized.change skips (cons (id, first));
@@ -4637,17 +4857,29 @@ fun traverse
       theory every entry is recorded, also one that is not new: the table of the theory keeps
       it as given by this fact too, and for an activation list a fact that went in as a base
       fact and is then stated is recorded again, as an item.  Nothing is activated below an
-      entry that is not new, here as in a proof*)
+      entry that is not new, here as in a proof, but for an entry of the first stage there only
+      by the rules of the two kinds (visit_entries).  At the level of a theory, whose context is
+      dropped, the sources go out with put alone, and put_sources has them for the trigger;
+      elsewhere the context keeps the source of each entry beside its contextual part, and put
+      has the entries added (add_contextual), also where the static part has them but does not
+      cover them, so that again merges them (4.2 of block_deletion_plan.md)*)
     fun put_entries (nd: node) source select fact =
       let
         val (results, ctxt) =
-          put_strengthened_where select {keep = declaring} mask fact (! context)
+          put_strengthened_where select {keep = declaring} arbitrary_in_context
+            (if record_met then NONE else SOME source) mask fact (! context)
       in
         context := ctxt;
-        results |> List.app (fn (registration, new) =>
-          if new orelse record_met
+        results |> List.app (fn (registration, {added, ...}) =>
+          if added orelse record_met
           then Unsynchronized.change put (cons (source, registration, #way nd)) else ());
-        map (fn (registration: registration, new) => (#fact registration, new)) results
+        if record_met andalso may_trigger then
+          Unsynchronized.change put_sources
+            (fold (fn ({fact = fact', ...}: registration, _) =>
+                Termtab.map_default (entry_prop fact', []) (Library.insert eq_source source))
+              results)
+        else ();
+        map (fn ({fact = fact', ...}: registration, {new, ...}) => (fact', new)) results
       end;
 
     fun set_entry_props ({id, ...}: node) props =
@@ -4740,9 +4972,6 @@ fun traverse
 
     (* the forward half (31 of CONCEPT_DESIGN_B_REASONING.md) *)
 
-    (*whether there are rules to fetch (31.4): the theory records a forward-acting rule; their
-      rows by name, each name looked up once*)
-    val forward = not declaring andalso has_forward_acting_rules thy;
     (*A late pass (32.5): the rules it is for, and what reaches them.  A road looks at an item,
       or at the D s of a row, whose concept reaches one of them on some term: wider than the
       heads say, which only costs time*)
@@ -4754,6 +4983,7 @@ fun traverse
     val known = (case late of SOME {known, ...} => known | NONE => K false);
     val {rows_by_name, fetching, base_steps, extra_by_row} =
       (case late of SOME {memos, ...} => memos | NONE => forward_memos ());
+    (*the rows of the forward-acting rules by name, each name looked up once*)
     fun rows_of name =
       (case Symtab.lookup (! rows_by_name) name of
         SOME rows => rows
@@ -5528,31 +5758,39 @@ fun traverse
     (*The entries of a fact put, recorded and entered, and its instance term taken apart.  At a
       place (at_place, 31.2) the fact itself is not put, the estimates of the entries are entered
       here, where no count_fact has entered them, and no safe intro rule is added.  A fact whose
-      entry is not new is not activated.  At one that came in, or a part of it (stated), the
-      forward-use rules are then fetched alone: a fact whose entry the table has is skipped, but
-      for the root (28).  Another that they could act on stays out of the set (withheld_at).  So
-      either, handed over again, gives the next round*)
+      entry is not new is not activated, unless it is there only by the rules of the two kinds
+      (activates), each entry that strengthening adds judged by its own sources; such an entry is
+      met all the same, and its estimate entered again where store has let it go.  At one that
+      came in, or a part of it (stated), whose entry is not activated, the forward-use rules are
+      then fetched alone: a fact whose entry the table has is skipped, but for the root (28).
+      Another that they could act on stays out of the set (withheld_at).  So either, handed over
+      again, gives the next round*)
     fun visit_entries (nd: node) fact =
       let
         val instance =
           not (null (instance_destructions thy (Form.inner (Form.conclusion fact))));
+        val earlier = state ();
         val results =
           put_entries nd Given
             (fn fact' => not (#at_place nd) orelse not (entry_prop fact' aconv entry_prop fact))
             fact;
-        val _ = if #at_place nd then List.app estimate_entry results else ();
+        val activated = map (fn result => (#1 result, activates earlier result)) results;
+        val _ = if #at_place nd then List.app estimate_entry activated else ();
         val _ = set_entries nd (map #1 results);
         val chain = entries_at nd @ #chain nd;
-        val _ = results |> List.app (fn (fact', new) =>
-          if not new then meet nd (entry_prop fact')
-          else if on_own_variable fact' then ()
-          else Unsynchronized.change entered (cons {fact = fact', node = nd, chain = chain}));
+        val _ = results ~~ activated |> List.app (fn ((fact', new), (_, activating)) =>
+          (if new then () else meet nd (entry_prop fact');
+           if not activating orelse on_own_variable fact' then ()
+           else
+             (if new then () else estimate_entry (fact', true);
+              Unsynchronized.change entered (cons {fact = fact', node = nd, chain = chain}))));
         val form = Form.conclusion fact;
-        (*the entry of the fact: the first of results, the fact or the companion that replaces it
-          (strengthen).  At a place results may be empty; a place never goes into the set*)
-        val entry_is_new = (case results of (_, new) :: _ => new | [] => true);
+        (*whether the entry of the fact is activated: the first of results, the fact or the
+          companion that replaces it (strengthen).  At a place results may be empty; a place
+          never goes into the set*)
+        val entry_activated = (case activated of (_, a) :: _ => a | [] => true);
         val _ =
-          if forward andalso not entry_is_new andalso may_use (Form.concept form) andalso
+          if forward andalso not entry_activated andalso may_use (Form.concept form) andalso
             not (on_own_form form)
           then
             if #stated nd then
@@ -6060,26 +6298,29 @@ fun destruct_fact own_variables late ({safe_intro, masked_entries, ...}: destruc
     fun first ctxt' =
       let
         val entries = contextual_part ctxt';
+        val sources = contextual_sources ctxt';
         val {seen, stopped, taken_in} = Destruction.get ctxt';
         val {context = ctxt'', put, products, capped, loops} = traversal safe_intro ctxt';
         val status =
           if capped then
             Capped
-             {limit = limit, entries = entries, seen = seen, stopped = stopped,
-              taken_in = taken_in}
+             {limit = limit, entries = entries, sources = sources, seen = seen,
+              stopped = stopped, taken_in = taken_in}
           else Not_Capped;
       in
         ({put = put, products = products, stopped = capped, loops = told loops},
          ctxt'' |> is_none late ? set_status status)
       end;
 
-    (*the six points of the merge, 4A.5; the pieces of the theory that the context has taken in
-      are those taken in before and those that the private run took in*)
-    fun again {entries, seen, stopped, taken_in} n ctxt' =
+    (*the six points of the merge, 4A.5; the private run starts from the snapshot, the rows of
+      sources included; the pieces of the theory that the context has taken in are those taken
+      in before and those that the private run took in*)
+    fun again {entries, sources, seen, stopped, taken_in} n ctxt' =
       let
         val {context = private, put, products, capped, loops} =
           traversal safe_intro
             (ctxt' |> Context_Position.set_visible false |> put_contextual_part entries
+              |> put_contextual_sources sources
               |> Destruction.put {seen = seen, stopped = stopped, taken_in = taken_in});
         val {stopped = stopped', taken_in = taken_in', ...} = Destruction.get private;
         val taken_in_now = #taken_in (Destruction.get ctxt');
@@ -6111,10 +6352,19 @@ fun destruct_fact own_variables late ({safe_intro, masked_entries, ...}: destruc
       in
         ({put = put, products = products, stopped = capped, loops = told loops},
          ctxt'
-         (*the concept facts that the traversal filed, among them those whose entries the static
-           part covers, which put leaves out*)
+         (*the concept facts that the traversal filed, which it had from ctxt' and added to;
+           the rows of sources that it wrote on those of the snapshot, joined into those of
+           now: among them those of entries that the static part covers or that the context
+           served, which put leaves out.  The entries that it added are merged, those that the
+           static part does not cover by the rule at the put among them (add_contextual), and
+           write no row*)
          |> put_context_facts_part (context_facts_part private)
-         |> fold (#2 oo add_contextual) (map #2 put)
+         |> map_contextual_sources
+              (join_source_rows (changed_rows sources (contextual_sources private)))
+         |> fold (#2 oo add_contextual
+              (SOME (once (fn () => recorded_arbitrary_rules (Proof_Context.theory_of ctxt'))))
+              NONE)
+            (map #2 put)
          (*the introduction rules of the traversal, which meets again those that are there*)
          |> safe_intro ? Classical.put_claset (Classical.claset_of private)
          |> map_stopped merge
@@ -6122,8 +6372,8 @@ fun destruct_fact own_variables late ({safe_intro, masked_entries, ...}: destruc
          |> set_status
             (if capped then
               Capped
-               {limit = n, entries = entries, seen = seen, stopped = stopped,
-                taken_in = taken_in}
+               {limit = n, entries = entries, sources = sources, seen = seen,
+                stopped = stopped, taken_in = taken_in}
              else Not_Capped))
       end;
     (*a late pass walks a row of the table, whatever the set says of it (32.5)*)
@@ -6136,14 +6386,16 @@ fun destruct_fact own_variables late ({safe_intro, masked_entries, ...}: destruc
   in
     (case (status, site) of
       (NONE, _) => first ctxt
-    | (SOME (Capped {limit = n, entries, seen, stopped, taken_in}), In_Context) =>
+    | (SOME (Capped {limit = n, entries, sources, seen, stopped, taken_in}), In_Context) =>
         if limit > n then
           (trace ctxt (fn () =>
             ["concept extraction takes a fact apart again: the limit stopped work below it at " ^
               string_of_int n ^ ", and the limit is now " ^ string_of_int limit,
              "  fact: " ^ show (Thm.prop_of th)]);
-           again {entries = entries, seen = seen, stopped = stopped, taken_in = taken_in} limit
-             ctxt)
+           again
+             {entries = entries, sources = sources, seen = seen, stopped = stopped,
+              taken_in = taken_in}
+             limit ctxt)
         else
           (trace ctxt (fn () =>
             ["concept extraction did not take a fact apart again: the limit stopped work \
@@ -7603,32 +7855,88 @@ fun complete_layer L ctxt =
       end
   end;
 
+(*The rule th applied to the level ctxt, where the level is a layer of a block (D 11.4): the
+  propositions by which the theory may know it, and the one of them that the theory records as a
+  rule about an arbitrary structure, where it records one.  A concept's block and an instance
+  context give each level the theorem of the theory; another block gives the level its own, which
+  the theory has exported, with the assumptions of the block as premises (32.7): th's own
+  proposition, then, where the theory does not record that, the exported one.  None in an
+  evaluation, which leaves nothing (D 11.5), and where the bottom target is a locale or a class*)
+fun layer_rule ctxt th =
+  if Context_Position.application_of ctxt = Context_Position.Evaluation orelse
+    is_some (Named_Target.bottom_locale_of ctxt)
+  then NONE
+  else
+    let
+      val thy = Proof_Context.theory_of ctxt;
+      fun recorded L = is_some (declaration_of thy (rule_declaration_name (Arbitrary_Rule L)));
+      val L = rule_prop th;
+    in
+      if recorded L then SOME ([L], SOME L)
+      else
+        let
+          val L' =
+            rule_prop (singleton (Proof_Context.export ctxt (Proof_Context.init_global thy)) th);
+        in SOME ([L, L'], if recorded L' then SOME L' else NONE) end
+    end;
+
 (*The application of the registration of th to a level that does not speak: where the level is a
-  layer of a block (D 11.4), it is completed for the rule that the theory has recorded from this
-  registration.  A concept's block and an instance context give each level the theorem of the
-  theory; another block gives the level its own, which the theory has exported, with the
-  assumptions of the block as premises (32.7).  In an evaluation, which leaves nothing (D 11.5),
-  and where the theory has recorded no rule about an arbitrary structure, it does nothing: for a
-  forward-use rule no layer is completed (32.7)*)
+  layer of a block, it is completed for the rule that the theory has recorded from this
+  registration (layer_rule).  Where the theory has recorded no rule about an arbitrary structure,
+  it does nothing: for a forward-use rule no layer is completed (32.7)*)
 fun level_registration th context =
   (case context of
     Context.Proof ctxt =>
-      if Context_Position.application_of ctxt = Context_Position.Evaluation orelse
-        is_some (Named_Target.bottom_locale_of ctxt)
-      then context
-      else
-        let
-          val thy = Proof_Context.theory_of ctxt;
-          fun recorded L =
-            if is_some (declaration_of thy (rule_declaration_name (Arbitrary_Rule L))) then SOME L
-            else NONE;
-          fun exported () =
-            rule_prop (singleton (Proof_Context.export ctxt (Proof_Context.init_global thy)) th);
-        in
-          (case (case recorded (rule_prop th) of NONE => recorded (exported ()) | some => some) of
-            SOME L => Context.Proof (complete_layer L ctxt)
+      (case layer_rule ctxt th of
+        SOME (_, SOME L) => Context.Proof (complete_layer L ctxt)
+      | _ => context)
+  | Context.Theory _ => context);
+
+(*At a deletion on a level, after unregister_contextual where the level had rows of the rules
+  whose propositions are rules (a snapshot has no row that the level has not): those rows leave
+  the snapshots of the facts capped there too, and each snapshot's contextual part follows its
+  own rows, as the level's does (drop_rule_rows, drop_rule_entries).  Where the theory has no
+  entry there either, the propositions of the places that left the level's contextual part
+  (places) leave the names of the stopped pieces of the context and of the snapshots, as the
+  theory forgets them (forget_names), and a piece left without a name is not kept.  So a fact
+  taken in again does not see them*)
+fun forget_entries rules places ctxt =
+  let
+    val names = map #2 (filter_out (in_theory (Proof_Context.theory_of ctxt)) places);
+    fun forget_piece ({key, step, size, recorder, names = names'}: stopped) : stopped =
+      {key = key, step = step, size = size, recorder = recorder,
+       names = fold Termset.remove names names'};
+    val forget_stopped = filter_out (Termset.is_empty o #names) o map forget_piece;
+    fun forget_status (Capped {limit, entries, sources, seen, stopped, taken_in}) =
+          let val (left, kept, sources') = drop_rule_rows rules sources in
+            Capped
+             {limit = limit, entries = drop_rule_entries (left, kept) entries, sources = sources',
+              seen = forget_seen seen, stopped = forget_stopped stopped, taken_in = taken_in}
+          end
+      | forget_status Not_Capped = Not_Capped
+    and forget_seen seen = Termtab.map (K (map_masked forget_status)) seen;
+  in
+    ctxt |> Destruction.map (fn {seen, stopped, taken_in} =>
+      {seen = forget_seen seen, stopped = forget_stopped stopped, taken_in = taken_in})
+  end;
+
+(*The application of the deletion of th to a level that does not speak, after the one to the
+  theory: where the level is a layer of a block and the theory records the rule by neither of
+  the propositions of layer_rule, their rows go (unregister_contextual, 32.7), from the
+  snapshots of capped facts too, whose contextual parts follow their rows, and what left the
+  contextual part leaves the names of the stopped work (forget_entries).  In a block with
+  assumptions a rule declared before the block is deleted by its exported proposition, which
+  the theory has not: the theory keeps the rule, and so does the level.  A rule that the theory
+  never records, as a rule of the table, has no row on a level, and nothing goes*)
+fun level_deletion th context =
+  (case context of
+    Context.Proof ctxt =>
+      (case layer_rule ctxt th of
+        SOME (props, NONE) =>
+          (case unregister_contextual props ctxt of
+            SOME (left, ctxt') => Context.Proof (forget_entries props left ctxt')
           | NONE => context)
-        end
+      | _ => context)
   | Context.Theory _ => context);
 
 (*What concept_intro makes of th in its context (check_rule).  In a theory, where check_rule
@@ -7653,10 +7961,12 @@ fun check_rule_in context th =
 (*pos: where the attribute stands.  In a proof, and on an assumption of a statement, the
   attribute runs before the function on the indexed facts: it takes the table of the concept
   cache out (take_table_out), takes the rule in itself, and then puts the entries of the rule
-  with the marks of the declaration.  Put first, they would hide the rule from what takes it
-  apart.  What it takes out waits in Taken_Out.  On a level of a local theory it does nothing
-  but warn where speaks holds.  An introduction rule about an arbitrary structure goes into
-  the table, in the theory alone*)
+  with the marks of the declaration, under Given as what taking it in put: so the rows that a
+  deletion on a level keeps have those marks (unregister_contextual), also where the theory has
+  the entries only by the rules of the two kinds (add_contextual).  Put first, they would
+  hide the rule from what takes it apart.  What it takes out waits in Taken_Out.  On a level
+  of a local theory it does nothing but warn where speaks holds.  An introduction rule about an
+  arbitrary structure goes into the table, in the theory alone*)
 fun register_rule {safe} pos th context =
   let
     val arbitrary = "concept_intro rule about an arbitrary structure";
@@ -7690,13 +8000,20 @@ fun register_rule {safe} pos th context =
                       (warn_loops ctxt NONE loops; warn_stopped ctxt stopped;
                        Taken_Out.map (fn ths => ths @ products)));
                 in
-                  Context.Proof (fold (#2 oo add_contextual) (own_entries ctxt' marks fact) ctxt')
+                  Context.Proof
+                    (fold (#2 oo add_contextual
+                        (SOME (once (fn () =>
+                          recorded_arbitrary_rules (Proof_Context.theory_of ctxt'))))
+                        (SOME Given))
+                      (own_entries ctxt' marks fact) ctxt')
                 end)
           end)
   end;
 
-(*The deletion, in the theory alone (on_theory): the entries of a context would need a set of
-  deleted propositions that every lookup reads.  The rule is known by the proposition that th
+(*The deletion, in the theory (on_theory); on a layer of a block it takes back what an
+  introduction rule about an arbitrary structure or an entailment put there, by the sources kept
+  beside the contextual part (level_deletion).  A proof, which keeps no sources, would need a set
+  of deleted propositions that every lookup reads.  The rule is known by the proposition that th
   states, as the declaration of it is, by the user or by the package; th counts as declared
   where an entry of the theory has that rule among its sources.  Then the candidates leave the
   part of the theory (unregister_theory), and what the sources that stay put there is
@@ -7708,12 +8025,15 @@ fun register_rule {safe} pos th context =
   completion gives when it is taken apart, it says so at the deletion.  An introduction rule
   about an arbitrary structure leaves the table so too, and an entailment that the user
   registered leaves Concept_Package as well (unregister_and_complete)*)
-fun delete_rule pos th =
-  on_theory {kind = "concept_intro", deleted = true} pos (fn thy =>
-    let
-      val prop = rule_prop th;
-      val (in_table, thy') = unregister_and_complete prop thy;
-    in thy' |> note_deletion "concept_intro" pos (prop, th) {found = in_table} end);
+fun delete_rule pos th context =
+  if on_level context andalso not (speaks context) then level_deletion th context
+  else
+    on_theory {kind = "concept_intro", deleted = true} pos (fn thy =>
+      let
+        val prop = rule_prop th;
+        val (in_table, thy') = unregister_and_complete prop thy;
+      in thy' |> note_deletion "concept_intro" pos (prop, th) {found = in_table} end)
+      context;
 
 (*"add" and "del" as the attribute iff of HOL has them*)
 val _ =
@@ -7774,26 +8094,30 @@ fun register_extraction pos th context =
   still has such a rule brings it back, and what the rule has stored stays (2.3 of the entry
   plan), also what completion made for a forward-use rule, which leaves the record too (32.8).
   So does such an introduction rule about an arbitrary structure or entailment, whichever
-  attribute declared it, which the theory has recorded (31.6), as concept_intro del deletes it;
-  a rule of the table declared by concept_intro stays*)
-fun delete_extraction pos th =
-  on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
-    let
-      val prop = rule_prop th;
-      val stated =
-        Item_Net.content (extraction_rules thy)
-        |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
-      val (in_record, thy') =
-        if is_some (declaration_of thy (rule_declaration_name (Arbitrary_Rule prop)))
-        then unregister_and_complete prop thy
-        else (false, thy);
-    in
-      thy'
-      |> Extractions.map (apfst (fold Item_Net.remove stated))
-      |> forget_forward_acting (Forward_Use_Rule prop)
-      |> note_deletion "concept_extraction" pos (prop, th)
-          {found = not (null stated) orelse in_record}
-    end);
+  attribute declared it, which the theory has recorded (31.6), as concept_intro del deletes it,
+  also on a layer of a block (level_deletion); a rule of the table declared by concept_intro
+  stays*)
+fun delete_extraction pos th context =
+  if on_level context andalso not (speaks context) then level_deletion th context
+  else
+    on_theory {kind = "concept_extraction", deleted = true} pos (fn thy =>
+      let
+        val prop = rule_prop th;
+        val stated =
+          Item_Net.content (extraction_rules thy)
+          |> filter (fn {rule, ...} => canonical (Thm.prop_of rule) aconv prop);
+        val (in_record, thy') =
+          if is_some (declaration_of thy (rule_declaration_name (Arbitrary_Rule prop)))
+          then unregister_and_complete prop thy
+          else (false, thy);
+      in
+        thy'
+        |> Extractions.map (apfst (fold Item_Net.remove stated))
+        |> forget_forward_acting (Forward_Use_Rule prop)
+        |> note_deletion "concept_extraction" pos (prop, th)
+            {found = not (null stated) orelse in_record}
+      end)
+      context;
 
 val _ =
   setup_attribute \<^binding>\<open>concept_extraction\<close>

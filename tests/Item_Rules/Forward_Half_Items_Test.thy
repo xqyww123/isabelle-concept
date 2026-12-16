@@ -1216,4 +1216,43 @@ qed
 
 declare Rr [concept_intro del] and Qr [concept_intro del]
 
+section \<open>The work below an item stays at a deletion inside a block (31.6, 32.7)\<close>
+
+text \<open>As in the theory above, on a level: at its fact domain Zv fdu stores the item on Zv moved
+  onto ci, whose companion cg2 ci strengthening puts in its place; the supplementary activation
+  of cg2 ci gives what is below it.  fdu deleted in the block: the item goes, what is below it,
+  given, stays (block_deletion_plan.md 6)\<close>
+
+axiomatization Zv :: "int ring" where zvm: "ring.monoid Zv = Zsm" and at_Zv: "domain Zv"
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms zvm}))\<close>
+
+ML \<open>
+  val {check = check_block, finish = finish_block, ...} =
+    IT.checker \<^theory> "forward_half_block.out";
+  val block_item = "ufield Zv \<Longrightarrow> cg2 ci";
+  val block_below = "ufield Zv \<Longrightarrow> Items_Base.group ExtraG";
+\<close>
+
+declare fdu [concept_intro]
+
+context notes [[auto_concept_extraction]] notes zv_fact = at_Zv
+begin
+ML_val \<open>
+  val _ = check_block "on the level the item is stored" (IT.has_rule \<^context> "cg2 ci" block_item);
+  val _ = check_block "on the level the work below the item is there"
+    (IT.has_rule \<^context> "Items_Base.group ExtraG" block_below);
+\<close>
+declare fdu [concept_intro del]
+ML_val \<open>
+  val _ = check_block "fdu deleted in the block: the item goes"
+    (not (IT.has_rule \<^context> "cg2 ci" block_item));
+  val _ = check_block "fdu deleted in the block: the work below the item stays"
+    (IT.has_rule \<^context> "Items_Base.group ExtraG" block_below);
+\<close>
+end
+
+ML_val \<open>finish_block ()\<close>
+
 end

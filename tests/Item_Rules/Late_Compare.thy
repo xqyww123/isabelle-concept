@@ -5,6 +5,7 @@ theory Late_Compare
     Late_Items_First Late_Items_Last Late_FG_Alone_First Late_FG_Alone_Last Late_FG_Apart_First
     Late_FG_Apart_Last Late_Put_Back_Intro Late_Put_Back_Extraction Late_Item_Path_First
     Late_Item_Path_Last Late_Ancestor_First Late_Ancestor_Last Late_Base_First Late_Base_Last
+    Late_Delete_Given_First Late_Delete_Given_Last
 begin
 
 ML \<open>S1.start \<^theory>\<close>
@@ -74,6 +75,15 @@ ML \<open>Late.check_named \<^context> "Put back" ["Late_Put_Back_Intro", "Late_
 ML \<open>Late.check_named \<^context> "Item path" ["Late_Item_Path_First", "Late_Item_Path_Last"]\<close>
 ML \<open>Late.check_named \<^context> "Ancestor" ["Late_Ancestor_First", "Late_Ancestor_Last"]\<close>
 ML \<open>Late.check_named \<^context> "Base" ["Late_Base_First", "Late_Base_Last"]\<close>
+ML \<open>
+  (*G2 of block_deletion_plan.md (3), closed by the rule at the put (4.0): comm_monoid (un zm),
+    there only by Ecg, is activated where it is given, so the two orders have the same table
+    before the deletion of Ecg and after it*)
+  val _ = Late.check_named \<^context> "G2 in the theory, before the deletion"
+    ["Late_Given_First", "Late_Given_Last"];
+  val _ = Late.check_named \<^context> "G2 in the theory, after the deletion"
+    ["Late_Delete_Given_First", "Late_Delete_Given_Last"];
+\<close>
 
 ML \<open>S1.finish \<^theory>\<close>
 

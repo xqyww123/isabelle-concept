@@ -388,6 +388,10 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Late_Alone_Last
     Late_Delete_First
     Late_Delete_Last
+    Late_Given_First
+    Late_Given_Last
+    Late_Delete_Given_First
+    Late_Delete_Given_Last
     Late_Merge_A
     Late_Merge_B
     Late_Merge
@@ -412,6 +416,9 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Late_Sweep
     Late_Merge_Skip
     Late_Blocks
+    Late_Put_World
+    Late_Block_Put
+    Late_Trigger
     Late_Block_Warn
     Late_Compare
 
