@@ -723,7 +723,7 @@ ML \<open>
       val rule =
         Global_Theory.get_thm (Proof_Context.theory_of ctxt) "Command_Test.pointed.local_cased";
     in
-      if cases_of th = (["one"], 1) then ()
+      if cases_of th = (["one"], 2) then ()
       else error (what ^ ": " ^ \<^make_string> (cases_of th));
       \<^assert> (Thm.eq_thm_prop (Thm.transfer' ctxt th, rule))
     end;
@@ -795,11 +795,12 @@ ML \<open>
   val _ = \<^assert> (Thm.eq_thm_prop (thm "noted_other", @{thm cased}));
   val _ = \<^assert> (Thm.nprems_of (thm "noted_ancestor") = 1);
   val _ = \<^assert> (same "noted_cased" "local_cased" andalso same "noted_tagged" "local_cased");
-  (*the cases kept, consumes as the attribute counted it: one more where the assumption of the
-    block became a premise again*)
+  (*the cases kept, consumes as the attribute counted it: on the global form of a rule of the block,
+    consumes 1 counts its own premise and the assumption of the block in front of it (design B
+    10); one more where the assumption of the block became a premise again*)
+  val _ = cases "noted_other" (["one"], 1);
   val _ =
-    List.app (fn name => cases name (["one"], 1))
-      ["noted_other", "local_cased", "noted_cased", "noted_tagged"];
+    List.app (fn name => cases name (["one"], 2)) ["local_cased", "noted_cased", "noted_tagged"];
   val _ =
     \<^assert> (forall (fn name => Thm.nprems_of (thm name) = 1)
       ["unused", "unforked", "left", "right"]);
