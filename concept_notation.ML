@@ -89,22 +89,33 @@ struct
 
 (** the trigger **)
 
-(*Pure.concept_notation $ Abs (key name, _, body) $ arguments: the body is Bound 0 where no
-  structure is written, Bound 0 $ v where Isabelle reads the bare name as the free variable v
-  (2.2), the marker concept_original for the \<emptyset> index, else the written structure, under
-  this abstraction*)
+(*Pure.concept_notation $ Abs (binder, _, body) $ arguments, the binder giving the key name: the
+  body is Bound 0 where no structure is written, Bound 0 $ v where Isabelle reads the bare name as
+  the free variable v (2.2), the marker concept_original for the \<emptyset> index, else the
+  written structure, under this abstraction*)
 
 val trigger_head = \<^const_name>\<open>Pure.concept_notation\<close>;
 
-fun trigger key body = Const (trigger_head, dummyT) $ Abs (key, dummyT, body);
+(*a symbol has the name of a syntax constant, which no identifier has*)
+val is_symbol_key = String.isPrefix "_";
+
+(*the payload of the key with the body; its binder gives the key by a name that is no variable
+  name (2.2): a symbol's key name as it is, "_name_" before a name key; no symbol key name starts
+  with "_name_" (key_name)*)
+val name_binder_prefix = "_name_";
+fun payload key T body =
+  Abs (if is_symbol_key key then key else name_binder_prefix ^ key, T, body);
+fun payload_key x = the_default x (try (unprefix name_binder_prefix) x);
+
+fun trigger key body = Const (trigger_head, dummyT) $ payload key dummyT body;
 
 (*as a parse translation returns it: marked, so that decode_term reports no entity for it*)
 fun parsed_trigger key body pos =
   Syntax.const "_constrain" $
-    (Const (Lexicon.mark_const trigger_head, dummyT) $ Abs (key, dummyT, body)) $ pos;
+    (Const (Lexicon.mark_const trigger_head, dummyT) $ payload key dummyT body) $ pos;
 
-fun dest_trigger (Const (c, _) $ Abs (key, _, body)) =
-      if c = trigger_head then SOME (key, body) else NONE
+fun dest_trigger (Const (c, _) $ Abs (x, _, body)) =
+      if c = trigger_head then SOME (payload_key x, body) else NONE
   | dest_trigger _ = NONE;
 
 (*a trigger applied to arguments: the constraint around the trigger, its key and body, the
@@ -233,6 +244,7 @@ fun slot_name Term_Slot = "X"
   | slot_name Binder_Slot = "B"
   | slot_name (Delimiter d) = delimiter_name d;
 
+(*no key name starts with "_name_" (payload)*)
 fun key_name (key: key) =
   (case key of
     [Term_Slot, Delimiter d, Term_Slot] => "_infix_" ^ delimiter_name d
@@ -858,7 +870,7 @@ fun name_index_tr ctxt [x, r] =
         if is_name_key (Proof_Context.theory_of ctxt) a then
           (case pos of
             SOME pos => parsed_trigger a r pos
-          | NONE => Const (Lexicon.mark_const trigger_head, dummyT) $ Abs (a, dummyT, r))
+          | NONE => Const (Lexicon.mark_const trigger_head, dummyT) $ payload a dummyT r)
         else
           error ("The name " ^ quote a ^ here ^ " cannot be written with a structure " ^
             quote (Syntax.string_of_term ctxt (Term_Position.strip_positions r)) ^
@@ -869,9 +881,6 @@ fun name_index_tr ctxt [x, r] =
 
 
 (** the entries of a concept **)
-
-(*a symbol has the name of a syntax constant, which no identifier has*)
-val is_symbol_key = String.isPrefix "_";
 
 fun the_key thy key_name = #key (#template (the (registration thy key_name)));
 
@@ -4647,7 +4656,7 @@ fun bare_name_possible ctxt bound_names key =
 
 (*the trigger of key at type T, in the given form*)
 fun trigger_of key T (form: term form) =
-  Const (trigger_head, (T --> T) --> T) $ Abs (key, T, body_of_form T form);
+  Const (trigger_head, (T --> T) --> T) $ payload key T (body_of_form T form);
 
 (*Another library glues the first delimiter of the key (the name, for a name) to what an index
   starts with, as Jinja's \<sqsubseteq>\<^bsub>: printed, k\<^bsub>r\<^esub> or k\<^sub>\<emptyset> would be read by that delimiter.  Asked of
@@ -5009,10 +5018,10 @@ fun uncheck ctxt ts =
                       val (cps, rest) = chop copies (map as_trigger args);
                       val U = funpow copies range_type T;
                       (*the structure with its copies as inferred*)
-                      val body =
-                        body_of_form U (form |> map_form (fn (_, {term, copies = vs}) =>
-                          Term.subst_free (map #1 vs ~~ take (length vs) cps) term));
-                    in Term.list_comb (Const (trigger_head, (U --> U) --> U) $ Abs (key, U, body), rest) end
+                      val form' =
+                        form |> map_form (fn (_, {term, copies = vs}) =>
+                          Term.subst_free (map #1 vs ~~ take (length vs) cps) term);
+                    in Term.list_comb (trigger_of key U form', rest) end
                 | NONE => Term.list_comb (Var (xi, T), map as_trigger args))
             | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, as_trigger b), map as_trigger args)
             | (h, args) => Term.list_comb (h, map as_trigger args));
@@ -5034,9 +5043,10 @@ fun uncheck ctxt ts =
 
 (* the print translation (P1.4): the inverse of the parse translations *)
 
-fun notation_tr' ctxt (Abs (key, _, body) :: args) =
+fun notation_tr' ctxt (Abs (x, _, body) :: args) =
       let
         val thy = Proof_Context.theory_of ctxt;
+        val key = payload_key x;
         val form = form_of_body body;
       in
         if is_symbol_key key then

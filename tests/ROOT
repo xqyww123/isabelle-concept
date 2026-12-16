@@ -465,9 +465,12 @@ session Concept_Locale_Hiding_Test in "Locale_Hiding" = HOL +
 session Concept_Notation_Test in "Notation" = Concept +
   description "
     Zone D: the notation of concepts (ai-artifacts/CONCEPT_DESIGN_D_NOTATION.md), and the step
-    that inserts the views of major parents (view_step.ML, SPEC_v4).  Some tests also write the
+    that inserts the views of major parents (view_step.ML, SPEC_v4); the proof method rewrite
+    with patterns that write notation of concepts (Rewrite_Test).  Some tests also write the
     messages they check to a file NAME.out next to their theory.
   "
+  sessions
+    "HOL-Library"
   theories
     View_Step_Test
     Template_Test
@@ -504,3 +507,4 @@ session Concept_Notation_Test in "Notation" = Concept +
     Marks_Test
     Composite_Test
     Header_Test
+    Rewrite_Test

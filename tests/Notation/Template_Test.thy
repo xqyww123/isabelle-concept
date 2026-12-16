@@ -33,8 +33,8 @@ fun parse ctxt (src: Input.source) =
 (*the trigger at the head of a term: its key, its body, its arguments*)
 fun dest t =
   (case strip_comb t of
-    (Const (c, _), Abs (key, _, body) :: args) =>
-      if c = Concept_Notation.trigger_head then SOME (key, body, args) else NONE
+    (h, a :: args) =>
+      Option.map (fn (key, body) => (key, body, args)) (Concept_Notation.dest_trigger (h $ a))
   | _ => NONE);
 
 (*the message of the error that f raises: a failed parse wraps its errors in Exn.EXCEPTIONS*)

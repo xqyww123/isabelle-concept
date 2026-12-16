@@ -750,6 +750,19 @@ ML \<open>
   val _ = check (run_in \<^theory>
       "inductive two :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" for G where (structure \"H :: nat monoid\" and \"G :: q monoid\") \"two G H\" | \"two G H\"")
     "no error";
+  (*the same with the types written apart from the structures: the type of a mark sees the marks
+    before it in the bracket; a later one, as in the head of a statement, it does not see (10.6)*)
+  val _ =
+    ["", "for G H"] |> List.app (fn fixing =>
+      check (run_in \<^theory>
+          ("inductive ro :: \"nat list monoid \<Rightarrow> nat monoid \<Rightarrow> bool\" " ^ fixing ^
+            " where (structure \"H\" :: \"nat monoid\" and \"G\" :: \"q monoid\") \"ro G H\""))
+        "no error");
+  val _ = check (run_in \<^theory>
+      "term (structure \"H\" :: \"nat monoid\" and \"G\" :: \"q monoid\") \"mult\<^bsub>G\<^esub>\"")
+    "no error";
+  val _ = \<^assert> (String.isSubstring "but no structure here provides it"
+    (run_in \<^theory> "term (structure \"G\" :: \"q monoid\" and \"H\" :: \"nat monoid\") \"mult\<^bsub>G\<^esub>\""));
   (*a mark written in a clause counts as a later one, whatever is fixed and whichever clause it is
     in; one on the bracket's structure is that structure in its clause*)
   fun clauses fixing (c1, c2) = run_in \<^theory>
