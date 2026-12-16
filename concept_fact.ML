@@ -93,10 +93,16 @@ fun with_assumed_cache subgoal f ctxt x =
   simpset, where the handler concept decides what the package does with it, while the
   simplifier has no premise yet; then all become premises of the simplifier, in their order,
   which a search reads as premises in force.  The rewrite rules made of the premises are
-  dropped: a closing makes them again from its subgoal*)
+  dropped.  They are premises of the simplifier in the context of the search only, not of the
+  simpset in which the call closes its conditions (the contextual simpset, kept here first:
+  Concept_Type.keep_contextual_simpset); its simplifier assumes them from the subgoal of a
+  condition and makes their rules.  Were they premises of that simpset too, HOL's arithmetic
+  would prove an equation among them True from its copy there, and no rule would be made of
+  it*)
 val assumed_by_simp =
   assuming (fn prems =>
-    fold (fn prem => #2 o Simplifier.mksimps_context prem) prems
+    Concept_Type.keep_contextual_simpset
+    #> fold (fn prem => #2 o Simplifier.mksimps_context prem) prems
     #> Simplifier.add_prems (rev prems));
 
 (*how a call closes the conditions of its search, in the context of the search, and how it
@@ -269,8 +275,8 @@ fun stopped_collecting ctxt outputs =
     " may not be the weakest and may thus be unprovable " ^ increase n
   end;
 
-(*the rule of a search with conditions on a subgoal, and what the user is told of the limit,
-  where the position is visible: with the rules that may loop*)
+(*the rule of a search on a subgoal, and what the user is told of the limit, where the position
+  is visible: with the rules that may loop*)
 fun told {warn_goal_limit} ctxt (result, way) =
   let
     fun warn text =
@@ -447,8 +453,9 @@ fun normal_state ctxt st =
   subgoals, under the parameters and premises of the subgoal.  Without instantiate the search on
   the goal as it stands is all, as HOL's safe solver proves by matching.  instantiate is given
   only for a conclusion that is a concept fact (fact_tac).  What the search on the goal as it
-  stands has to say of finding no plan is said only where no instantiation proves the subgoal
-  either, when the call has failed*)
+  stands has to say of finding no plan, or of giving up at the counter of goals, is said only
+  where no instantiation proves the subgoal either, when the call has failed; what it says of
+  collecting alternative solutions, in front of the result that it gives*)
 fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
     ({closing, assume}: how) ctxt i raw_st =
   let val st = normal_state ctxt raw_st in
@@ -458,27 +465,29 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
         val subgoal = Thm.term_of (Thm.cprem_of st i);
         val maxidx = Thm.maxidx_of st;
         val sc as {context = ctxt', concl, ...} = subgoal_context assume ctxt subgoal;
-        val (as_it_stands, report) =
-          if conditions then
-            let
-              val (result, way, report) =
-                proved_in {max_distance = max_distance, maxidx = maxidx} closing sc;
-            in (told {warn_goal_limit = warn_goal_limit} ctxt (result, way), report) end
+        (*the search on the goal as it stands, as proved_in gives it*)
+        val (result, way, report) =
+          if conditions then proved_in {max_distance = max_distance, maxidx = maxidx} closing sc
           else
-            (unconditional_proof (told_stopped {warn_goal_limit = warn_goal_limit} ctxt)
-                (closing ctxt') ctxt' concl
-              |> Option.map (lift_to_subgoal maxidx sc), K ());
+            (case Concept_Search.unconditional_with_way (closing ctxt') ctxt' concl of
+              (Intro.Found {value, cut_short}, way) =>
+                (Intro.Found
+                  {value = lift_to_subgoal maxidx sc (prove ctxt' value), cut_short = cut_short},
+                 way, K ())
+            | (Intro.Failed failure, way) => (Intro.Failed failure, way, K ()));
+        fun told' () = told {warn_goal_limit = warn_goal_limit} ctxt (result, way);
         fun instantiated () = if instantiate then instantiations ctxt i st sc else Seq.empty;
+        fun composed rule =
+          Seq.make (fn () => (ignore (told' ()); Seq.pull (compose ctxt true subgoal rule i st)));
       in
-        (case as_it_stands of
-          SOME rule =>
-            if Thm.nprems_of rule = Logic.count_prems subgoal
-            then compose ctxt true subgoal rule i st
-            else Seq.append (instantiated ()) (compose ctxt true subgoal rule i st)
-        | NONE =>
+        (case result of
+          Intro.Found {value = rule, ...} =>
+            if Thm.nprems_of rule = Logic.count_prems subgoal then composed rule
+            else Seq.append (instantiated ()) (composed rule)
+        | Intro.Failed _ =>
             Seq.make (fn () =>
               (case Seq.pull (instantiated ()) of
-                NONE => (report (); NONE)
+                NONE => (ignore (told' ()); report (); NONE)
               | some => some)))
       end
   end;

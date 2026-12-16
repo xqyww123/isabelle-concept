@@ -21,7 +21,8 @@ text \<open>A condition is closed with everything that holds where it stands
 
 
 text \<open>The tests of the search use procedures of their own in the place of the solver
-  concept_fact, which that file puts into the simpset of the theory; it is switched off here.\<close>
+  concept_fact, which that file puts into the simpset of the theory; it is switched off here,
+  and on in the cases of simp.\<close>
 
 declare [[concept_fact_solver_in_simp = false]]
 
@@ -190,6 +191,17 @@ declare vw_grp [concept_intro] and ppg_grp [concept_intro]
 declare uu_grp [concept_intro] and svg_grp [concept_intro]
 declare twin3_grp [concept_intro] and twin4_grp [concept_intro] and eE [concept_intro]
 declare tg_grp [concept_intro] and pg_grp [concept_intro] and qg_grp [concept_intro]
+
+text \<open>On grp of Search_Test, for simp with the solver concept_fact: tq_grp leaves the condition
+  cR G, which cR_grp, a simp rule of the context of that case only, rewrites to True where
+  grp G is proved.\<close>
+
+axiomatization tq :: "'a grp \<Rightarrow> 'a grp"
+    and cR :: "'a grp \<Rightarrow> bool"
+  where tq_grp: "cR G \<Longrightarrow> grp (tq G)"
+    and cR_grp: "grp G \<Longrightarrow> cR G"
+
+declare tq_grp [concept_intro]
 
 ML \<open>
 structure HT =
@@ -394,6 +406,28 @@ fun t7_diagnostic ctxt =
       out ("  asm_full_simp_tac, its premises not among them: " ^ asm_full ctxt)
     end);
 
+(*tac on the goal s with the solver concept_fact switched on: whether its first state has no
+  subgoal; then the same with the solver switched off.  tac: asm_full_simp_tac, as the method
+  simp, or simp_tac, as simp (no_asm), which hands the solver the conclusion as written*)
+val simps = Unsynchronized.ref ([]: (string * (string * string)) list);
+fun simp_case label tac ctxt s =
+  guarded label (fn () =>
+    let
+      fun closed solver =
+        let
+          val ctxt' = Config.put Concept_Fact.solver_in_simp solver ctxt;
+          val st0 = Goal.init (Thm.cterm_of ctxt' (S.goal ctxt' s));
+        in
+          (case Timeout.apply (Time.fromSeconds 300) (Seq.pull o tac ctxt' 1) st0 of
+            SOME (st, _) => if Thm.no_prems st then "closed" else "open"
+          | NONE => "no result")
+        end;
+      val (on, off) = (closed true, closed false);
+    in
+      out (label ^ ": " ^ on ^ "; without the solver concept_fact: " ^ off);
+      Unsynchronized.change simps (cons (label, (on, off)))
+    end);
+
 fun run_all ctxt =
   let
     val on = with_closing closing_on;
@@ -531,6 +565,42 @@ fun run_all ctxt =
     (*T7 with the equation after the fact: cP y is rewritten to cP x by the later premise y = x
       only where the premises are simplified by one another (asm_full_simp_tac): no subgoal*)
     method_case "T7, the equation after the fact" ctxt "cP y \<Longrightarrow> y = x \<Longrightarrow> kc (cw x)";
+    (*The goals of T7 by simp, which the solver concept_fact closes; without it each stays
+      open.  simp rewrites with the equation before its solvers run, so the solver gets the
+      condition of cw_kc as a premise of its subgoal: closed.  With (no_asm) the solver gets
+      kc (cw x) as written, and the closing at the step of cw_kc needs the rule of the
+      equation to bring cP y and cP x together; its simplifier assumes the premises from the
+      subgoal in the simpset that simp handed over and makes that rule, as the closing of the
+      method does: closed.  (Where the premises of the solver were also premises of that
+      simpset, x = y and the equation after the fact stayed open, as in the diagnostic above;
+      y = x was closed: there the simplifier rewrites cP y, the premise before the equation in
+      that subgoal, with its rule before fast_arith_nat proves the equation True)*)
+    simp_case "T7, x = y, by simp" Simplifier.asm_full_simp_tac ctxt
+      "x = y \<Longrightarrow> cP y \<Longrightarrow> kc (cw x)";
+    simp_case "T7, x = y, by simp (no_asm)" Simplifier.simp_tac ctxt
+      "x = y \<Longrightarrow> cP y \<Longrightarrow> kc (cw x)";
+    simp_case "T7, y = x, by simp" Simplifier.asm_full_simp_tac ctxt
+      "y = x \<Longrightarrow> cP y \<Longrightarrow> kc (cw x)";
+    simp_case "T7, y = x, by simp (no_asm)" Simplifier.simp_tac ctxt
+      "y = x \<Longrightarrow> cP y \<Longrightarrow> kc (cw x)";
+    simp_case "T7, the equation after the fact, by simp" Simplifier.asm_full_simp_tac ctxt
+      "cP y \<Longrightarrow> y = x \<Longrightarrow> kc (cw x)";
+    simp_case "T7, the equation after the fact, by simp (no_asm)" Simplifier.simp_tac ctxt
+      "cP y \<Longrightarrow> y = x \<Longrightarrow> kc (cw x)";
+    (*The condition Q17 (f17 (u + 0)) of e17 has f17 u, which the goal lacks, so simp leaves
+      the equation f17 u = z, on nat, to the closing, whose simplifier makes its rule there:
+      the condition becomes Q17 z, a premise: closed.  (Where the equation was also a premise of
+      the simpset of the closing, fast_arith_nat proved it True from that copy, it made no rule,
+      and the condition stayed open)*)
+    simp_case "an equation of a term that only the condition has, by simp"
+      Simplifier.asm_full_simp_tac ctxt "Q17 z \<Longrightarrow> f17 u = z \<Longrightarrow> kc (g17 u v)";
+    (*The closing of cR K at the step of tq_grp needs a concept fact from a premise: cR_grp
+      rewrites cR K to True where grp K holds, which the solver concept_fact proves inside the
+      closing along the parent edge from cgrp K, by what it reads of that premise there: the
+      entries that the handler puts for it, whose mask holds once the simplifier of the
+      closing has assumed it, and the premise in force: closed*)
+    simp_case "a concept fact from a premise in a closing, by simp" Simplifier.asm_full_simp_tac
+      (Simplifier.add_simp @{thm cR_grp} ctxt) "cgrp K \<Longrightarrow> grp (tq K)";
     (*The memo of closings, under the former scheme.  The condition of e15 under the hypothesis
       a = b of r15, and the condition a = b \<Longrightarrow> Q17 (f17 (a + 0)) of c15 under no hypothesis,
       have one subgoal; the former scheme takes a = b as a premise of the simplifier in the
@@ -650,6 +720,14 @@ fun check () =
     found_with "S3, a wrapper that is no copy" [];
     found_with "W4, a wrapper of the shape of one in force, its parameter in the goal" [];
     found_with "T7, the equation after the fact" [];
+    List.app (fn label =>
+        expect (label ^ ", closed by the solver concept_fact")
+          (AList.lookup (op =) (! simps) label = SOME ("closed", "open")))
+      ["T7, x = y, by simp", "T7, x = y, by simp (no_asm)", "T7, y = x, by simp",
+       "T7, y = x, by simp (no_asm)", "T7, the equation after the fact, by simp",
+       "T7, the equation after the fact, by simp (no_asm)",
+       "an equation of a term that only the condition has, by simp",
+       "a concept fact from a premise in a closing, by simp"];
     found_with "the memo, one subgoal under different numbers of hypotheses in force"
       ["a = b \<Longrightarrow> Q17 (f17 (a + 0))"];
     expect "a host premise under its conditions"

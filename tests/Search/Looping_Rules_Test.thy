@@ -2,7 +2,8 @@
 
 Where the counter of goals of a call stops a search, the user is told which rules may loop: the
 rules that stand more than once on the way to the goal where the search stopped
-(Concept_Search.may_loop).
+(Concept_Search.may_loop).  On a goal with a schematic variable, the tactic says that it gave up
+only where no instantiation from facts proves the goal either.
 *)
 
 theory Looping_Rules_Test
@@ -95,17 +96,21 @@ proof -
     fun limited n = Config.put Concept_Search.goal_limit n ctxt;
     val clean = Looping.without_positions o Protocol_Message.clean_output;
 
-    (*what the tactic warns of on a goal, within a limit on the goals*)
-    fun tactic n goal =
+    (*the first state of the tactic on a goal, within a limit on the goals, and what it warns
+      of*)
+    fun tactic_with {instantiate, conditions} n goal =
       let
         val ctxt' = limited n;
         val st = Goal.init (Thm.cterm_of ctxt' (S.goal ctxt' goal));
         val options =
-          {instantiate = true, conditions = true, max_distance = NONE, warn_goal_limit = true};
-      in
-        #2 (S.warned (fn () => Seq.pull (Concept_Fact.concept_fact_tac options ctxt' 1 st)))
-        |> map Looping.without_positions
-      end;
+          {instantiate = instantiate, conditions = conditions, max_distance = NONE,
+           warn_goal_limit = true};
+        val (result, warnings) =
+          S.warned (fn () => Seq.pull (Concept_Fact.concept_fact_tac options ctxt' 1 st));
+      in (Option.map #1 result, map Looping.without_positions warnings) end;
+
+    (*what the tactic warns of on a goal, within a limit on the goals*)
+    fun tactic n goal = #2 (tactic_with {instantiate = true, conditions = true} n goal);
 
     (*what the attribute gives on a proposition, with what it warns of*)
     fun attribute n goal =
@@ -121,13 +126,12 @@ proof -
       in result :: map Looping.without_positions warnings end;
 
     (*two rules that loop, nothing found: both are named, the one applied more often first*)
-    val _ =
-      Looping.expect "the tactic on m (gs X), 40 goals"
-        ["Tactic concept_fact gave up after searching 40 goals (please increase it by \"declare [[concept_fact_goal_limit = 80]]\")",
-        "The following rules may loop:",
-        "  \"m (gs (gh ?X)) \<Longrightarrow> m (gs ?X)\"<here>",
-        "  \"m (gs (gk ?X)) \<Longrightarrow> m (gs ?X)\"<here>"]
-        (tactic 40 "m (gs X)");
+    val gave_up_on_gs =
+      ["Tactic concept_fact gave up after searching 40 goals (please increase it by \"declare [[concept_fact_goal_limit = 80]]\")",
+      "The following rules may loop:",
+      "  \"m (gs (gh ?X)) \<Longrightarrow> m (gs ?X)\"<here>",
+      "  \"m (gs (gk ?X)) \<Longrightarrow> m (gs ?X)\"<here>"];
+    val _ = Looping.expect "the tactic on m (gs X), 40 goals" gave_up_on_gs (tactic 40 "m (gs X)");
     val _ =
       Looping.expect "the attribute on m (gs X), 40 goals"
         ["error: concept_fact could not prove \"m (gs X)\": it gave up after searching 40 goals (please increase it by \"declare [[concept_fact_goal_limit = 80]]\")",
@@ -238,6 +242,45 @@ proof -
         "The following rule may loop:",
         "  \"grp ?\<S> \<Longrightarrow> mon ?\<S>\"<here>"]
         [clean (Concept_Search.may_loop ctxt [view_rule, view_rule])];
+
+    (*m (gs ?Y): the search on the goal as it stands, ?Y fixed, gives up as that on m (gs X),
+      and the tactic says so only where no instantiation proves the goal either.  The premise
+      m (gs X) of the subgoal proves it; without instantiation the tactic gives up there too,
+      so the premise does not end that search.  Each with conditions and without: the search
+      on the goal as it stands is then one with conditions or one without*)
+    fun outcome_at n how goal =
+      let val (st, warnings) = tactic_with how n goal in
+        (case st of
+          SOME st' => if Thm.no_prems st' then "proved" else "open"
+        | NONE => "failed") :: warnings
+      end;
+    val outcome = outcome_at 40;
+    val with_premise = "m (gs X) \<Longrightarrow> m (gs (?Y :: 'a m))";
+    val _ =
+      [(true, "the tactic"), (false, "the tactic without conditions")]
+      |> List.app (fn (conditions, label) =>
+        (Looping.expect
+          (label ^ " on m (gs ?Y) with the premise m (gs X), no instantiation, 40 goals")
+          ("failed" :: gave_up_on_gs)
+          (outcome {instantiate = false, conditions = conditions} with_premise);
+         Looping.expect (label ^ " on m (gs ?Y) with the premise m (gs X), 40 goals")
+          ["proved"] (outcome {instantiate = true, conditions = conditions} with_premise);
+         Looping.expect (label ^ " on m (gs ?Y), 40 goals") ("failed" :: gave_up_on_gs)
+          (outcome {instantiate = true, conditions = conditions} "m (gs (?Y :: 'a m))")));
+    (*m (lf ?Y): the search on the goal as it stands, ?Y fixed, finds a solution and cuts the
+      collecting short, as that on m (lf X).  The tactic says so in front of that solution, so
+      not where the premise m (lf X) proves the goal by instantiation, which comes first*)
+    val lf_premise = "m (lf X) \<Longrightarrow> m (lf (?Y :: 'a m))";
+    val _ =
+      Looping.expect "the tactic on m (lf ?Y) with the premise m (lf X), no instantiation, 6 goals"
+        ["open",
+        "Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        "The following rule may loop:",
+        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
+        (outcome_at 6 {instantiate = false, conditions = true} lf_premise);
+    val _ =
+      Looping.expect "the tactic on m (lf ?Y) with the premise m (lf X), 6 goals"
+        ["proved"] (outcome_at 6 {instantiate = true, conditions = true} lf_premise);
   \<close>
   show ?thesis ..
 qed
