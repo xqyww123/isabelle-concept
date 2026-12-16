@@ -159,6 +159,7 @@ sig
   val target: block -> Named_Target.other_target
   val check_concept: theory -> xstring * Position.T -> string
   val check_constant: string -> binding -> Proof.context -> unit
+  val printed_const: Proof.context -> string -> string
   val strict_mode: bool Config.T
   val check_fact_name: string -> binding -> Proof.context -> unit
   val check_instance_name: binding -> Proof.context -> unit
@@ -1948,7 +1949,7 @@ fun concept_block thy name : block =
 fun qualifiers thy name = lookup_chain thy (concept_block thy name);
 
 (*f with the concept, for the block of a concept*)
-fun registered ({whose, ...}: block) f =
+fun registered whose f =
   (case whose of Concept_Block {concept, ...} => f concept | Instance_Context _ => I);
 
 (*the assumption of a block in lthy, where it has one*)
@@ -2054,7 +2055,7 @@ fun notes (block as {whose, ...}: block) kind facts lthy =
       |> map List.last;
   in
     (results,
-      lthy3 |> registered block (fn concept => fn lthy' =>
+      lthy3 |> registered whose (fn concept => fn lthy' =>
         Noted.invoke (Context.Proof lthy')
           {concept = concept, kind = kind,
            facts = as_stored (Global_Facts.dest global_facts) stored} lthy'))
@@ -2088,17 +2089,24 @@ fun declaration block (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl
 
 type defined = {whose: whose, binding: binding, mixfix: mixfix, lhs: term};
 
-(*a constant that a block has defined or abbreviated: whose block it is, the binding and the
+(*a constant that a block has defined or abbreviated, or that another package has declared in
+  the background theory of a block (declared_elsewhere): whose block it is, the binding and the
   mixfix as written, the constant applied to its parameters.  For those that give it a short
   name in the block and a dot access; without them the constant has its long name only*)
 structure Defined = Hooks(type arg = defined type state = local_theory);
 
 (*a concealed constant is internal to the package that defined it*)
-fun defined ({whose, ...}: block) (b, mx) lhs lthy =
+fun defined whose (b, mx) lhs lthy =
   if Name_Space.is_concealed (Proof_Context.const_space lthy) (#1 (dest_Const (head_of lhs)))
   then lthy
   else
     Defined.invoke (Context.Proof lthy) {whose = whose, binding = b, mixfix = mx, lhs = lhs} lthy;
+
+(*a constant as extern_const prints it, or by its full name where that is hidden: a later
+  constant of the same base name under a qualifier that need not be written, as a record names
+  its fields, takes over its accesses*)
+fun printed_const ctxt c =
+  let val s = Proof_Context.extern_const ctxt c in if Long_Name.is_hidden s then c else s end;
 
 (*a constant under the name of the concept, of the block or an instance declared in the
   concept, with the name of one that the type layer made for it: a field, a view (of its major
@@ -2113,23 +2121,28 @@ fun check_constant name b ctxt =
       Concept_Type.is_composite_name thy c
     then
       error ("The constant name " ^ quote x ^ " is already bound to the constant " ^
-        Proof_Context.extern_const ctxt c)
+        printed_const ctxt c)
     else ()
   end;
 
 (*the constant of the theory as in a theory target, but the levels of the block get no
   abbreviation for its short name, and the theory no mixfix: both are left to those that listen.
   The local name that the stock lifting binds lasts until the end of the command*)
-fun foundation block (((b, U), mx), (b_def, rhs)) params =
-  registered block (fn name => tap (check_constant name b))
+fun foundation whose (((b, U), mx), (b_def, rhs)) params =
+  registered whose (fn name => tap (check_constant name b))
   #> Generic_Target.background_foundation (((b, U), NoSyn), (b_def, rhs)) params
-  #-> (fn (lhs, def) => defined block (b, mx) lhs #> pair (lhs, def));
+  #-> (fn (lhs, def) => defined whose (b, mx) lhs #> pair (lhs, def));
 
-fun target_abbrev block prmode (b, mx) global_rhs (_, term_params) =
-  registered block (fn name => tap (check_constant name b))
+fun target_abbrev whose prmode (b, mx) global_rhs (_, term_params) =
+  registered whose (fn name => tap (check_constant name b))
   #> Local_Theory.background_theory_result (Sign.add_abbrev (#1 prmode) (b, global_rhs))
   #-> (fn (lhs, _) =>
-    defined block (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params)));
+    defined whose (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params)));
+
+(*a constant that another package declares in the background theory of a block
+  (Local_Theory.Local_Const_Names), as the foundation treats its own once it exists*)
+fun declared_elsewhere whose ((b, mx), c) =
+  registered whose (fn name => tap (check_constant name b)) #> defined whose (b, mx) c;
 
 
 (* the target *)
@@ -2140,13 +2153,25 @@ fun target_abbrev block prmode (b, mx) global_rhs (_, term_params) =
 val auto_extraction =
   Attrib.setup_config_bool \<^binding>\<open>auto_concept_extraction\<close> (K false);
 
-structure Place = Proof_Data
+(*whose block a context lies in, where it lies in one: the target puts it (target, below)*)
+structure Whose = Proof_Data
 (
-  type T = place;
-  fun init _ = Outside;
+  type T = whose option;
+  fun init _ = NONE;
 );
 
-val place_of = Place.get;
+fun place_of ctxt =
+  (case Whose.get ctxt of
+    SOME (Concept_Block {concept, ...}) => In_Concept concept
+  | SOME (Instance_Context {instance, ...}) => In_Instance instance
+  | NONE => Outside);
+
+(*a constant that another package declares in the background theory of a block gets its short
+  name and mixfix there as one that the block defines; none outside a block*)
+val _ =
+  Theory.setup (Context.theory_map (Local_Theory.Local_Const_Names.add 0 (fn lthy =>
+    fn NONE => Option.map declared_elsewhere (Whose.get lthy)
+     | some => some)));
 
 (*the concept in whose block a context lies*)
 fun block_of ctxt = (case place_of ctxt of In_Concept name => SOME name | _ => NONE);
@@ -2199,10 +2224,7 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
         assumed
         |> Proof_Context.put_default_fact_qualifiers (lookup_chain thy block)
         |> Config.put Local_Theory.global_form_enabled true
-        |> Place.put
-            (case whose of
-              Concept_Block {concept, ...} => In_Concept concept
-            | Instance_Context {instance, ...} => In_Instance instance)
+        |> Whose.put (SOME whose)
       end;
     fun pretty lthy =
       let
@@ -2223,9 +2245,9 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
     {naming = block_naming path,
      setup = setup,
      operations =
-      {define = Generic_Target.define (foundation block),
+      {define = Generic_Target.define (foundation whose),
        notes = notes block,
-       abbrev = Generic_Target.abbrev (target_abbrev block),
+       abbrev = Generic_Target.abbrev (target_abbrev whose),
        declaration = declaration block,
        theory_registration = not_possible (#global_interpretation errors),
        locale_dependency = not_possible (#sublocale errors),

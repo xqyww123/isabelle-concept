@@ -902,4 +902,151 @@ ML \<open>
         pointed.type_definition_boxed});
 \<close>
 
+
+section \<open>A constant that another package declares in the background theory of a block\<close>
+
+text \<open>Such a package (localized_record's record, for the selectors of its fields) asks the hook
+  Local_Theory.Local_Const_Names.  In the block of a concept and in the context of an instance
+  the answer gives the constant the short name and the mixfix that a definition of the block
+  gets; outside a block and in a stock locale there is none (design A 7.7).  The stand-in
+  declares the constant under a qualifier that need not be written, as record names its fields,
+  in the naming of the block, and hands it to the answer\<close>
+
+ML \<open>
+fun answer lthy = Local_Theory.Local_Const_Names.invoke (Context.Proof lthy) lthy NONE;
+fun declare_elsewhere (b, T, mx) lthy =
+  let
+    val (c, lthy') =
+      lthy |> Local_Theory.background_theory_result
+        (Sign.declare_const_global ((Binding.qualify false "rr" b, T), NoSyn));
+  in (case answer lthy' of SOME register => register ((b, mx), c) lthy' | NONE => lthy') end;
+fun shown ctxt t = XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt t));
+fun read_error ctxt s =
+  (Syntax.read_term ctxt s; "no error") handle ERROR msg => Protocol_Message.clean_output msg;
+val _ = \<^assert> (is_none (answer \<^context>));
+\<close>
+
+locale lc = fixes lz :: nat
+context lc begin
+ML \<open>val _ = \<^assert> (is_none (answer \<^context>))\<close>
+end
+
+context pointed begin
+ML \<open>val _ = \<^assert> (is_some (answer \<^context>))\<close>
+local_setup \<open>declare_elsewhere (\<^binding>\<open>fx\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>, NoSyn)\<close>
+local_setup \<open>declare_elsewhere
+  (\<^binding>\<open>fy\<close>, \<^typ>\<open>nat \<Rightarrow> nat \<Rightarrow> nat\<close>,
+    Infixl (Input.string "\<circledcirc>", 65, Position.no_range))\<close>
+ML \<open>
+  val fx = Const (\<^const_name>\<open>pointed.rr.fx\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>);
+  val fy = Const (\<^const_name>\<open>pointed.rr.fy\<close>, \<^typ>\<open>nat \<Rightarrow> nat \<Rightarrow> nat\<close>);
+  val _ = \<^assert> (Syntax.read_term \<^context> "fx" = fx);
+  val _ = \<^assert> (shown \<^context> fx = "fx");
+  val _ = \<^assert> (Syntax.read_term \<^context> "a \<circledcirc> b" aconv fy $ Free ("a", \<^typ>\<open>nat\<close>) $ Free ("b", \<^typ>\<open>nat\<close>));
+\<close>
+end
+
+text \<open>the block opened again reads them; outside it the short name is a free variable and the
+  symbol is not read\<close>
+
+context pointed begin
+ML \<open>
+  val _ = \<^assert> (Syntax.read_term \<^context> "fx" = fx);
+  val _ = \<^assert> (shown \<^context> fx = "fx");
+\<close>
+local_setup \<open>declare_elsewhere (\<^binding>\<open>fp\<close>, \<^typ>\<open>'z \<Rightarrow> nat\<close>, NoSyn)\<close>
+ML \<open>
+  val _ =
+    \<^assert> (case Syntax.read_term \<^context> "fp" of
+      Const (c, _) => c = \<^const_name>\<open>pointed.rr.fp\<close> | _ => false);
+\<close>
+end
+
+text \<open>a descendant's block reads them, and so does a statement under a mark of the concept\<close>
+
+concept 'a pointed_d = "'a pointed" + pd :: 'a
+context pointed_d begin
+ML \<open>
+  val _ = \<^assert> (Syntax.read_term \<^context> "fx" = fx);
+  val _ = \<^assert> (shown \<^context> fx = "fx");
+\<close>
+end
+ML \<open>
+  val _ =
+    \<^assert> (Term.exists_subterm (fn t => t = fx)
+      (Syntax.read_prop \<^context>
+        "pointed (G :: nat pointed) \<lbrakk>structure\<rbrakk> \<Longrightarrow> fx 1 = 1"));
+\<close>
+ML \<open>
+  val _ = \<^assert> (case Syntax.read_term \<^context> "fx" of Free ("fx", _) => true | _ => false);
+  val _ =
+    \<^assert> (String.isSubstring "cannot be resolved" (read_error \<^context> "a \<circledcirc> (b::nat)"));
+\<close>
+
+text \<open>a name of the concept's own components is refused, as for a definition of the block
+  (12.13).  The constant just declared hides the component's short names, so the component is
+  named by its full name\<close>
+
+context pointed begin
+local_setup \<open>fn lthy =>
+  let
+    val refused =
+      (declare_elsewhere (\<^binding>\<open>pt\<close>, \<^typ>\<open>nat\<close>, NoSyn) lthy; "no error")
+      handle ERROR msg => Protocol_Message.clean_output msg;
+    val _ =
+      if refused =
+        "The constant name \"pt\" is already bound to the constant Command_Test.pointed.pt"
+      then () else error ("Unexpected text:\n" ^ refused);
+  in lthy end\<close>
+end
+
+text \<open>a name that the concept has declared in this theory is refused by zone D's check, as for a
+  definition of the block\<close>
+
+context pointed begin
+local_setup \<open>fn lthy =>
+  let
+    val refused =
+      (declare_elsewhere (\<^binding>\<open>dbl\<close>, \<^typ>\<open>nat\<close>, NoSyn) lthy; "no error")
+      handle ERROR msg => Protocol_Message.clean_output msg;
+    val _ =
+      if refused =
+        "The name \"dbl\" is already bound to \"Command_Test.pointed.dbl\" in concept \"pointed\"\n\
+        \Please use a different name"
+      then () else error ("Unexpected text:\n" ^ refused);
+  in lthy end\<close>
+end
+
+text \<open>in the context of an instance: the short name is the instance's, not the concept's\<close>
+
+concept_instance pn: pointed
+  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"  pt = "0"
+  by (auto simp: add.assoc)
+
+context pn begin
+ML \<open>val _ = \<^assert> (is_some (answer \<^context>))\<close>
+local_setup \<open>declare_elsewhere (\<^binding>\<open>pnfx\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>, NoSyn)\<close>
+ML \<open>
+  val _ =
+    \<^assert> (Syntax.read_term \<^context> "pnfx" = Const (\<^const_name>\<open>pn.rr.pnfx\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>));
+\<close>
+local_setup \<open>fn lthy =>
+  let
+    val refused =
+      (declare_elsewhere (\<^binding>\<open>pt\<close>, \<^typ>\<open>nat\<close>, NoSyn) lthy; "no error")
+      handle ERROR msg => Protocol_Message.clean_output msg;
+    val _ =
+      if refused =
+        "The name \"pt\" is already bound to \"pointed.pt\" in concept \"pointed\"\n\
+        \The instance context \"pn\" cannot bind it to another term\n\
+        \Please use a different name"
+      then () else error ("Unexpected text:\n" ^ refused);
+  in lthy end\<close>
+end
+context pointed begin
+ML \<open>
+  val _ = \<^assert> (case Syntax.read_term \<^context> "pnfx" of Free ("pnfx", _) => true | _ => false);
+\<close>
+end
+
 end
