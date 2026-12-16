@@ -2466,6 +2466,14 @@ fun ancestors thy name =
   | NONE => []);
 
 
+(*the term that a key is bound to, for a refusal: a constant by its name, by its full name where a
+  later declaration hides it*)
+fun bound_text ctxt t =
+  (case head_of t of
+    Const (d, _) =>
+      let val s = Proof_Context.extern_const ctxt d in if Long_Name.is_hidden s then d else s end
+  | u => Syntax.string_of_term ctxt u);
+
 (*A binding that a command writes for the concept c: refused where it would give a key a second
   meaning on c's type, and for a name that c has declared in this theory.  Not refused: c binds
   again a symbol that it bound, or a name that it bound in another theory (the newer one
@@ -2475,14 +2483,10 @@ fun check_binding thy {concept = c, key, term} =
     val ctxt = Proof_Context.init_global thy;
     val symbol = is_symbol_key key;
     val name_of = Long_Name.base_name;
-    fun bound_to t =
-      (case head_of t of
-        Const (d, _) => Proof_Context.extern_const ctxt d
-      | t' => Syntax.string_of_term ctxt t');
     fun refuse (t, d) middle =
       error (cat_lines
         ([(if symbol then "The notation " ^ quote (written_key thy key) else "The name " ^ quote key) ^
-          " is already bound to " ^ quote (bound_to t) ^ " in concept " ^ quote (name_of d)] @
+          " is already bound to " ^ quote (bound_text ctxt t) ^ " in concept " ^ quote (name_of d)] @
          middle @
          [if symbol then "Please use a different symbol" else "Please use a different name"]));
     val term = normal_entry thy c term;
@@ -5483,7 +5487,7 @@ fun check_instance_binding thy {instance, instance_term = K, key, term} =
         error (cat_lines
           [(if symbol then "The notation " ^ quote (written_key thy key) else "The name " ^ quote key) ^
             " is already bound to " ^
-            quote (case head_of t of Const (d, _) => Proof_Context.extern_const ctxt d | u => Syntax.string_of_term ctxt u) ^
+            quote (bound_text ctxt t) ^
             " in concept " ^ quote (Long_Name.base_name (#concept e)),
            "The instance context " ^ quote (instance_text instance) ^
             " cannot bind it to another term",

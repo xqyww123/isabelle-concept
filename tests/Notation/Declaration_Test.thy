@@ -316,6 +316,16 @@ val _ = check ("a name declared twice in one theory, got " ^ the_default "(none)
   (twice = SOME (cat_lines
     ["The name \"center\" is already bound to \"group.center\" in concept \"group\"",
      "Please use a different name"]));
+(*a qualifier that is not mandatory, as a datatype's: the earlier constant is hidden by the new one*)
+val hidden = refusal \<^theory>
+  ("context group begin local_setup \<open>fn lthy => snd (Local_Theory.define " ^
+   "((Binding.qualify false \"q\" (Binding.name \"center\"), NoSyn), " ^
+   "(Binding.empty_atts, Syntax.read_term lthy \"{} :: 'a set\")) lthy)\<close> end")
+  |> Option.map (cat_lines o filter_out (fn l => l = "") o split_lines);
+val _ = check ("a name declared twice, the earlier one hidden, got " ^ the_default "(none)" hidden)
+  (hidden = SOME (cat_lines
+    ["The name \"center\" is already bound to \"Declaration_Test.group.center\" in concept \"group\"",
+     "Please use a different name"]));
 \<close>
 
 end
