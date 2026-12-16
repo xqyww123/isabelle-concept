@@ -698,15 +698,31 @@ fun append_masked eq (alts, alts') =
   added again, so that an entry does not grow with the merges*)
 val merge_entries = join_entries_by (append_masked Thm.eq_thm);
 
-(*xq and ys, each in the order ord, merged into one in that order, as far as it is asked for*)
-fun merge_ordered _ xq [] = xq
-  | merge_ordered ord xq (ys as y :: ys') =
-      Seq.make (fn () =>
-        (case Seq.pull xq of
-          NONE => SOME (y, merge_ordered ord Seq.empty ys')
-        | SOME (x, xq') =>
-            if ord (y, x) = LESS then SOME (y, merge_ordered ord (Seq.cons x xq') ys')
-            else SOME (x, merge_ordered ord xq' ys)));
+(*xq and yq, each in the order ord, merged into one in that order, as far as it is asked for;
+  of two equal elements that of xq first.  merge takes what pulling them gave, so that the
+  sequence whose element waits is not pulled again*)
+fun merge_ordered ord xq yq =
+  let
+    fun merge NONE y = y
+      | merge x NONE = x
+      | merge (x as SOME (a, xq')) (y as SOME (b, yq')) =
+          if ord (b, a) = LESS then SOME (b, Seq.make (fn () => merge x (Seq.pull yq')))
+          else SOME (a, Seq.make (fn () => merge (Seq.pull xq') y));
+  in Seq.make (fn () => merge (Seq.pull xq) (Seq.pull yq)) end;
+
+(*the elements of a list one by one, each taken as it is asked for (Seq.of_list makes the
+  whole sequence at once)*)
+fun list_seq [] = Seq.empty
+  | list_seq (x :: xs) = Seq.make (fn () => SOME (x, list_seq xs));
+
+(*the sequences, each in the order ord, merged into one in that order: by halves, so that an
+  element passes through as many merges as the logarithm of their number; of equal elements
+  that of the earlier sequence first*)
+fun merge_all_ordered _ [] = Seq.empty
+  | merge_all_ordered _ [xq] = xq
+  | merge_all_ordered ord xqs =
+      let val (front, back) = chop (length xqs div 2) xqs
+      in merge_ordered ord (merge_all_ordered ord front) (merge_all_ordered ord back) end;
 
 structure Key_Entries :> CONCEPT_KEY_ENTRIES =
 struct
@@ -808,8 +824,8 @@ fun ordered read (Key_Entries {groups, net, ord, ...}) =
         NONE => Termtab.fold (cons o #2) groups []
       | SOME t => matching_groups groups net t);
   in
-    fold (fn {in_order, ...} => fn xq => merge_ordered (key_ord ord) xq (Lazy.force in_order))
-      gs Seq.empty
+    merge_all_ordered (key_ord ord)
+      (map (fn {in_order, ...} => list_seq (Lazy.force in_order)) gs)
   end;
 
 (*The net has the structure term of each group once, and nothing else; a group has the
@@ -1866,7 +1882,8 @@ fun ordered_entries_at ctxt keep read key : entry Seq.seq =
     |> Seq.map_filter (fn (prop, (s, _)) =>
         if Termtab.defined contextual prop then NONE else SOME s)
     |> (fn xq =>
-        merge_ordered rule_ord xq (sort rule_ord (Termtab.fold (cons o #2) contextual [])))
+        merge_ordered rule_ord xq
+          (list_seq (sort rule_ord (Termtab.fold (cons o #2) contextual []))))
     |> Seq.filter keep |> Seq.map (handed_out ctxt)
   end;
 

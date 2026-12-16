@@ -280,6 +280,34 @@ val _ =
       (one_object (fn () => (K.join keep (a, make [p_e1]), a))) ""
   end;
 
+(*ordered merges the orders of the groups that it reads: what it gives is the entries that it
+  reads, sorted in the order of the key.  The order of the values puts entries of different
+  groups between each other and leaves ties, which the propositions break*)
+val _ =
+  let
+    fun ord (p, p') = int_ord (size_of_term p mod 3, size_of_term p' mod 3);
+    fun key_ord ((p, _), (p', _)) =
+      (case ord (p, p') of EQUAL => Term_Ord.fast_term_ord (p, p') | r => r);
+    val p_ee = map (fn i => read_prop ctxt ("comm_group (units (ee " ^ string_of_int i ^ "))"))
+      (1 upto 12);
+    val p_kk = map (fn i => read_prop ctxt ("comm_group (units (group.monoid (kk " ^
+      string_of_int i ^ ")))")) (1 upto 5);
+    (*a second entry in the group of units (ee 3), in another class of the order of values*)
+    val p_pe3 = read_prop ctxt "Pc ?n \<Longrightarrow> comm_group (units (ee 3))";
+    val many =
+      fold (fn p => K.update (p, p)) (p_view :: p_var :: p_pe3 :: p_ee @ p_kk) (K.init ord);
+    fun props read es = map #1 (Seq.list_of (K.ordered read es));
+    fun sorted ps = map #1 (sort key_ord (map (fn p => (p, p)) ps));
+    val t3 = read ctxt "units (ee 3)";
+  in
+    expect "ordered, the whole key of 19 groups"
+      (props NONE many = sorted (p_view :: p_var :: p_pe3 :: p_ee @ p_kk)) "";
+    expect "ordered, the candidates of units (ee 3): two groups, one of two entries"
+      (props (SOME t3) many = sorted [p_var, nth p_ee 2, p_pe3]) "";
+    expect "ordered, one group" (props NONE (make [p_e1]) = [p_e1]) "";
+    expect "ordered, no group" (null (props NONE (K.init ord))) ""
+  end;
+
 end
 \<close>
 
