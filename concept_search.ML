@@ -2894,10 +2894,9 @@ fun marks_at (levels: level list) t : mark list =
 
 (*The simpset of a call, made once by the outermost search, at simp depth 0: the closing simpset
   of the contextual simpset (Concept_Type.contextual_simpset: the simpset kept first around the
-  context, else that of the context).  Its solvers are
-  those of the simpset that the simp call came in with: a subgoaler changes them for its own
-  work, and a closing is to be as the user's simplification of its subgoal (4.13 of the cache
-  plan)*)
+  context, else that of the context).  Its solvers are those of the simpset that the simp call
+  came in with: a subgoaler changes them for its own work, and a closing is to be as the user's
+  simplification of its subgoal (4.13 of the cache plan)*)
 fun call_simpset ctxt =
   let
     val ss = Concept_Type.contextual_simpset ctxt;
@@ -2939,9 +2938,9 @@ fun local_prem_thms ctxt =
   subgoal, and a search started in its run reads those that the simplifier assumes from it; so
   the premises put by with_premises are dropped here.  The simpset of the call keeps the
   premises of its contextual simpset: those that the simplifier around the outermost search has
-  assumed, not those that the solver concept_fact assumes in the context of that search.  The
-  simplifier of a closing assumes them a second time from the subgoal, and local_prem_thms reads
-  them once*)
+  assumed, not those that the solver concept_fact or Concept_Reasoner.give_premises puts into
+  the context of that search.  The simplifier of a closing assumes them a second time from the
+  subgoal, and local_prem_thms reads them once*)
 fun solver_context_of simpset in_force ctxt =
   ctxt
   |> Concept_Type.put_closing_simpset simpset

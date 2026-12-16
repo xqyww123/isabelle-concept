@@ -1746,7 +1746,8 @@ fun note_call_simpset ss = Call_Simpset.map (fn NONE => SOME ss | noted => noted
 (*the simpset that a context had where its contextual simpset was first kept
   (keep_contextual_simpset): where the selector Simpset is put on it, the simpset that this
   replaces; where the solver concept_fact assumes the premises of its subgoal, the simpset that
-  simp has handed it*)
+  simp has handed it; where Concept_Reasoner.give_premises holds the premises of a lemma, the
+  simpset without the handler of simp*)
 structure Replaced_Simpset = Proof_Data
 (
   type T = simpset option;
