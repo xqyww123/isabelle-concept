@@ -908,6 +908,14 @@ ML \<open>
     else error ("Unexpected text:\n" ^ error_of s);
   val _ = type_error "e: group where g: \"True\"";
   val _ = type_error "e: monoid where g: \"group.sub zg\"";
+  (*a constant of an instance without all its arguments: as in an if clause*)
+  val _ = type_error "e: group where g: \"group.sub zg\"";
+  (*an attribute that no one has declared, on an equation of rewrites: refused at the declaration*)
+  val _ =
+    if String.isPrefix "Undefined attribute"
+      (error_of "zw2: \"int group\" where monoid = zr  inv = \"uminus\"\n  rewrites [no_such_attribute]: \"dbl (group.monoid zw2) x = dbl zr x + 0\"")
+    then ()
+    else error "Unexpected text";
 
   (*two clauses that give one type argument two types, where it is not written: the type
     layer reports the field, as it does where the type is written*)
