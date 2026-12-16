@@ -1261,4 +1261,169 @@ val _ = check "no (structure)"
   (refusal [(\<^binding>\<open>G\<close>, SOME "'a grp", NoSyn), (\<^binding>\<open>x\<close>, NONE, NoSyn)] = "(none)");
 \<close>
 
+
+section \<open>A structure term of a mark has one type where it is written and in the candidates (5.5)\<close>
+
+consts fg :: "'a grp"
+consts pw :: "nat \<Rightarrow> 'a grp"
+consts fs :: "'a smon"
+consts fh :: "'a grp"
+consts fz :: "'a grp" (\<open>\<ff>\<close>)
+
+ML \<open>
+val ctxt = \<^context>;
+fun msg s = message (fn () => Syntax.read_prop ctxt s);
+fun type_variables s = length (Term.add_tfrees (Syntax.read_prop ctxt s) []);
+val _ = check "a constant of a type not fixed by its arguments, at both places"
+  (reads_prop ctxt "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (fg :: 'a grp) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+val _ = check "two occurrences, operands not typed: one type variable"
+  (length (Term.add_tfrees (Syntax.read_prop ctxt "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = y \<otimes> x") []) = 1);
+val _ = check "a mark by the parent's concept"
+  (reads_prop ctxt "mon fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "mon (grp.mon (fg :: 'a grp)) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+val _ = check "a compound structure term"
+  (reads_prop ctxt "grp (pw n) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (pw n :: 'a grp) \<Longrightarrow> mon.mult (grp.mon (pw n :: 'a grp)) (x::'a) y = z");
+(*the structure term in the candidates of a placeholder is its constrained text, an argument of
+  the placeholder: stage -1 decides by its type, as on an undeclared variable*)
+val _ = check "the placeholder path"
+  (reads_prop ctxt "smon fs \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = z"
+    "smon (fs :: 'a smon) \<Longrightarrow> smon.smult (fs :: 'a smon) (x::'a) y = z");
+val _ = check "the operands of type nat: ambiguous"
+  (msg "smon fs \<lbrakk>structure\<rbrakk> \<Longrightarrow> (m::nat) * n = k" = cat_lines
+    ["Ambiguous notation \"*\"",
+     "Candidates:",
+     "  smon.smult fs  : nat \<Rightarrow> nat \<Rightarrow> nat    (from \"smon fs\", if fs :: nat smon)",
+     "  times          : nat \<Rightarrow> nat \<Rightarrow> nat    (without a structure)",
+     "Please write one of the above terms"]);
+val _ = check "the operands open: B7"
+  (msg "smon fs \<lbrakk>structure\<rbrakk> \<Longrightarrow> x * y = z" = cat_lines
+    ["Ambiguous notation \"*\"",
+     "Candidates:",
+     "  smon.smult fs  : ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a           (from \"smon fs\")",
+     "  times          : ?'a::times \<Rightarrow> ?'a \<Rightarrow> ?'a    (without a structure)",
+     "Please annotate an operand with its type"]);
+val _ = check "two occurrences: the first decides the type of the structure, the second is times"
+  (reads_prop ctxt "smon fs \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = z \<Longrightarrow> (m::nat) * n = k"
+    "smon (fs :: 'a smon) \<Longrightarrow> smon.smult (fs :: 'a smon) (x::'a) y = z \<Longrightarrow> (m::nat) * n = k");
+val _ = check "a constant and an undeclared variable: ambiguous"
+  (msg "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult fg           : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp fg\", if fg :: 'a grp)",
+     "  mon.mult (grp.mon H)  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp H\", if H :: 'a grp)",
+     "Please write one of the above terms"]);
+val _ = check "the same, the constant typed: its reading"
+  (reads_prop ctxt "grp (fg :: 'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (fg :: 'a grp) \<Longrightarrow> grp H \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+(*neither source is left out for the other: both have open types*)
+val _ = check "two constants: ambiguous"
+  (msg "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp fh \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult fg  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp fg\", if fg :: 'a grp)",
+     "  mon.mult fh  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp fh\", if fh :: 'a grp)",
+     "Please write one of the above terms"]);
+val _ = check "the same, the first constant typed: its reading"
+  (reads_prop ctxt "grp (fg :: 'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp fh \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (fg :: 'a grp) \<Longrightarrow> grp fh \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+val _ = check "the type that the first occurrence gives the structure decides the second"
+  (reads_prop ctxt
+    "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon (M::nat mon) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z \<Longrightarrow> (n::nat) \<otimes> m = k"
+    "grp (fg :: 'a grp) \<Longrightarrow> mon (M::nat mon) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z \<Longrightarrow> mon.mult M (n::nat) m = k");
+val _ = check "the same with one occurrence"
+  (reads_prop ctxt
+    "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon (M::nat mon) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (fg :: 'a grp) \<Longrightarrow> mon (M::nat mon) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+(*marks on one structure term share their inference parameters (10.6)*)
+val _ = check "two marks on a constant, the parent's concept first: one type variable"
+  (type_variables "mon fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = 1);
+val _ = check "the same, the parent's concept second"
+  (type_variables "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = 1);
+val _ = check "two marks on a constant, the refinement second: one type variable"
+  (type_variables "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> cgrp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<odot> y = z" = 1);
+val _ = check "the same, the refinement first"
+  (type_variables "cgrp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<odot> y = z" = 1);
+val _ = check "the structure written at the occurrence"
+  (reads_prop ctxt "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes>\<^bsub>fg\<^esub> y = z"
+    "grp (fg :: 'a grp) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+(*the separate inference fails, as the type of fg is that of msub's argument only through a view*)
+val _ = check "a structure typed only through a view"
+  (reads_prop ctxt "mon (msub fg UNIV) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "mon (msub (grp.mon (fg :: 'a grp)) UNIV) \<Longrightarrow> mon.mult (msub (grp.mon (fg :: 'a grp)) UNIV) (x::'a) y = z");
+(*read from an ML string, a constant written by its notation has no position constraint, so only
+  zone D's constraints tie its two places*)
+val _ = check "a constant written by its notation"
+  (reads_prop ctxt "grp \<ff> \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (fz :: 'a grp) \<Longrightarrow> mon.mult (grp.mon (fz :: 'a grp)) (x::'a) y = z");
+(*a message of the check folds an operation on a linked structure term: the structure's own term
+  stays in the sources for printing*)
+val got = msg "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = (z::nat)";
+val _ = check ("a message of the check prints an operation on a linked constant in notation, got: " ^ got)
+  (String.isSubstring "x \<otimes> y" got);
+val got = msg "grp (pw m) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = (z::nat)";
+val _ = check ("the same on a linked compound structure term, got: " ^ got)
+  (String.isSubstring "x \<otimes> y" got);
+(*the stock coercion pass at -100 renames the parameters of the batch, the structure's text with
+  them*)
+val coerce = Config.put Subtyping.coercion_enabled true ctxt;
+val _ = check "with coercions: the placeholder path"
+  (reads_prop coerce "smon fs \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = z"
+    "smon (fs :: 'a smon) \<Longrightarrow> smon.smult (fs :: 'a smon) (x::'a) y = z");
+val _ = check "with coercions: the type that the first occurrence gives the structure"
+  (reads_prop coerce
+    "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon (M::nat mon) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z \<Longrightarrow> (n::nat) \<otimes> m = k"
+    "grp (fg :: 'a grp) \<Longrightarrow> mon (M::nat mon) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z \<Longrightarrow> mon.mult M (n::nat) m = k");
+\<close>
+
+text \<open>A mark of the context on the same structure term shares its type (10.6).\<close>
+
+lemma assumes "grp (fg :: 'a grp)" (structure) shows True
+proof -
+  ML_val \<open>
+    val _ = check "a mark on a constant in the context and one in the statement: one type"
+      (reads_prop \<^context> "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+        "grp (fg :: 'a grp) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>Two refinements whose sorts neither contains the other on one structure term: the type that
+  their marks share is one inference parameter of the meet of the sorts (10.6).\<close>
+
+concept 'a mo1 = "('a::order) mon" + assumes mo1_triv: "True"
+concept 'a mz1 = "('a::zero) mon" + assumes mz1_triv: "True"
+
+ML \<open>
+val ctxt = \<^context>;
+val meet =
+  "mo1 (grp.mon (fg :: ('a::{order,zero}) grp)) \<Longrightarrow> mz1 (grp.mon (fg :: 'a grp)) \<Longrightarrow> " ^
+  "mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z";
+val _ = check "two refinements of incomparable sorts on a constant: the meet"
+  (reads_prop ctxt
+    "mo1 fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mz1 fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a::{order,zero}) \<otimes> y = z" meet);
+val _ = check "the same, the operands not typed"
+  (reads_prop ctxt "mo1 fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mz1 fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = z" meet);
+\<close>
+
+
+section \<open>An (is \<dots>) pattern is read with the marks of its statement (4.8)\<close>
+
+ML \<open>
+val thy = \<^theory>;
+val _ = check "a pattern after a statement whose head has the mark"
+  (run thy "lemma fixes G :: \"'a grp\" (structure) shows \"x \<otimes> y = x \<otimes> y\" (is \"?a \<otimes> ?b = _\") by (rule refl)" = NONE);
+val _ = check "a pattern after a proposition with the mark in it"
+  (run thy "notepad begin fix G :: \"'a grp\" have \"grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = x \<otimes> y\" (is \"_ \<Longrightarrow> ?a \<otimes> _ = _\") by (rule refl) end" = NONE);
+val _ = check "a pattern of a long statement"
+  (run thy "lemma assumes \"grp G\" (structure) and \"x \<otimes> y = z\" (is \"?a \<otimes> _ = _\") shows True by simp" = NONE);
+val _ = check "a pattern with nothing but = is not affected, and binds the term read with the mark"
+  (run thy "lemma fixes G :: \"'a grp\" (structure) shows \"x \<otimes> y = x \<otimes> y\" (is \"?l = _\") proof - show \"?l = mon.mult (grp.mon G) x y\" by (rule refl) qed" = NONE);
+val _ = check "the statement's own mark comes after the proof block's: both provide the key"
+  (run thy "notepad begin fix G H :: \"'a grp\" assume \"grp G\" (structure) have \"grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = x \<otimes> y\" (is \"_ \<Longrightarrow> ?a \<otimes> _ = _\") by (rule refl) end" = NONE);
+val _ = check "a pattern before the mark in a long statement: the mark governs the whole statement"
+  (run thy "lemma assumes \"x \<otimes> y = z\" (is \"?a \<otimes> _ = _\") and \"grp G\" (structure) shows True by simp" = NONE);
+\<close>
+
 end

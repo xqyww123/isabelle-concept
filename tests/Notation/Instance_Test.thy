@@ -531,6 +531,12 @@ val pset_sq = Syntax.read_term ctxt "Instance_Test.pset.sq (X::nat set)";
 val _ = check "sq\<^bsub>pset\<^esub>: the instance's entry"
   (Syntax.read_term ctxt "sq\<^bsub>pset\<^esub> (X::nat set)" aconv pset_sq);
 val _ = prints ctxt "sq\<^bsub>pset\<^esub> X" pset_sq;
+(*the instance term is found in the structure as read, also where its type is open (5.5); the
+  premise's pset keeps a type of its own, as if written by hand, until the node kind links the
+  instance's entry (section 13)*)
+val _ = check "a mark on the instance: the instance's entry"
+  (Syntax.read_prop ctxt "monoid pset \<lbrakk>structure\<rbrakk> \<Longrightarrow> sq (X::nat set) = Y" aconv
+    Syntax.read_prop ctxt "monoid pset \<Longrightarrow> Instance_Test.pset.sq (X::nat set) = Y");
 \<close>
 
 text \<open>Two notations for one symbol in one instance context: the later supersedes, as in a concept

@@ -84,6 +84,10 @@ text \<open>The marker of the \<open>\<emptyset>\<close> index in a trigger: \<o
 
 consts concept_original :: 'a
 
+text \<open>Only in printing, the marker in a trigger of an original constant that prints by its name.\<close>
+
+consts concept_by_name :: "'a \<Rightarrow> 'a"
+
 print_translation \<open>
   [(\<^const_syntax>\<open>hidden_view\<close>, fn _ => fn ts => (case ts of [_, t] => t | _ => raise Match))]
 \<close>

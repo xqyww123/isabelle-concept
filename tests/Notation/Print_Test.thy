@@ -257,4 +257,210 @@ val _ = check "with the name of a concept"
   (listed (Target_Context.context_begin_named_cmd [] ("monoid", Position.none) \<^theory>) false = monoid_list);
 \<close>
 
+
+section \<open>Original constants (design D 8.4)\<close>
+
+text \<open>An operation that prints without a structure and reads back as what its type has of its
+  own stays its original constant, which zone D's print translation of the constant prints in
+  the notation; so a print translation of a library that looks for the constant still applies
+  (HOL's \<open>\<forall>x\<le>y. P\<close>).  Where no form reads back, the constant prints by its name, and so
+  where folding is off.  A constant that is the original constant of two keys becomes a trigger,
+  as before.\<close>
+
+consts
+  apg :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  apn :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+  tw :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+
+notation apg (infix \<open>\<lessapprox>\<close> 50) and apn (infix \<open>\<lessapprox>\<close> 50)
+notation tw (infix \<open>\<lhd>\<close> 50) and tw (infix \<open>\<rhd>\<close> 50)
+
+concept 'a ordp = ple :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<le>\<close> 50)
+  + plt :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open><\<close> 50)
+  + padd :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>+\<close> 65)
+  + papx :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<lessapprox>\<close> 50)
+  + plhd :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<lhd>\<close> 50)
+  + prhd :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<rhd>\<close> 50)
+  + assumes ordp_triv: "True"
+
+consts mkp :: "(nat \<Rightarrow> nat \<Rightarrow> nat) \<Rightarrow> nat ordp"
+
+ML \<open>
+val ctxt = \<^context>;
+fun message f =
+  (case Exn.result f () of
+    Exn.Res _ => NONE
+  | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+val nat = \<^typ>\<open>nat\<close>;
+val [m, n] = map (fn x => Free (x, nat)) ["m", "n"];
+val P = Free ("P", nat --> HOLogic.boolT);
+fun rel c T = Const (c, T --> T --> HOLogic.boolT);
+val le = rel \<^const_name>\<open>less_eq\<close> nat;
+val less = rel \<^const_name>\<open>less\<close> nat;
+val plus = Const (\<^const_name>\<open>plus\<close>, nat --> nat --> nat);
+(*\<forall>x\<le>n. P x and \<exists>x<n. P x as HOL reads them*)
+val all_le =
+  HOLogic.all_const nat $ Abs ("x", nat, HOLogic.mk_imp (le $ Bound 0 $ n, P $ Bound 0));
+val ex_less =
+  HOLogic.exists_const nat $ Abs ("x", nat, HOLogic.mk_conj (less $ Bound 0 $ n, P $ Bound 0));
+
+(*outside a block: the type's own stays its constant, and HOL's bounded forms print*)
+val _ = check "the type's own stays its constant"
+  (eq_list (op aconv) (Syntax.uncheck_terms ctxt [le $ m $ n], [le $ m $ n]));
+val _ = prints ctxt "m \<le> n" (le $ m $ n);
+val _ = prints ctxt "\<forall>x\<le>n. P x" all_le;
+val _ = prints ctxt "\<exists>x<n. P x" ex_less;
+(*the operation and its section as before*)
+val _ = prints ctxt "m + n" (plus $ m $ n);
+val _ = check "the section of the type's own" (print ctxt plus = "(+)");
+val _ = check "the section of the type's own reads back"
+  (Syntax.read_term ctxt "(+) :: nat \<Rightarrow> nat \<Rightarrow> nat" aconv plus);
+val _ = prints ctxt "(+) m" (plus $ m);
+(*folding off: by its name*)
+val _ = check "folding off: by its name"
+  (print (Config.put Concept_Notation.folding false ctxt) (le $ m $ n) = "less_eq m n");
+
+(*two original constants of \<lessapprox>: at nat the more specific apn reads back, so no form reads
+  back as apg, which prints by its name (8.4 step 4); at bool only apg fits*)
+val _ = prints ctxt "apg m n" (rel \<^const_name>\<open>apg\<close> nat $ m $ n);
+val _ = prints ctxt "m \<lessapprox> n" (rel \<^const_name>\<open>apn\<close> nat $ m $ n);
+val _ = prints ctxt "p \<lessapprox> q"
+  (rel \<^const_name>\<open>apg\<close> HOLogic.boolT $ Free ("p", HOLogic.boolT) $ Free ("q", HOLogic.boolT));
+
+(*the original constant of two keys: a trigger, printed in one of them*)
+val tw_mn = rel \<^const_name>\<open>tw\<close> nat $ m $ n;
+val _ = check "the original constant of two keys becomes a trigger"
+  (Term.exists_Const (fn (c, _) => c = Concept_Notation.trigger_head)
+    (singleton (Syntax.uncheck_terms ctxt) tw_mn));
+val printed_tw = print ctxt tw_mn;
+val _ = check ("the original constant of two keys prints in one of them: " ^ printed_tw)
+  (member (op =) ["m \<lhd> n", "m \<rhd> n"] printed_tw);
+val _ = prints ctxt printed_tw tw_mn;
+
+(*text as parsed, whose constants have no type: no form was chosen, and an original constant
+  prints by its name*)
+fun parsed s = Type.strip_constraints (Syntax.parse_term ctxt s);
+val printed_parsed = print ctxt (parsed "less_eq a b \<and> x \<le> y");
+val _ = check ("parsed text: " ^ printed_parsed) (printed_parsed = "less_eq a b \<and> x \<le> y");
+val unparsed =
+  Protocol_Message.clean_output (Print_Mode.setmp []
+    (Pretty.string_of o Syntax.unparse_term ctxt) (parsed "less_eq a b"));
+val _ = check ("unparsed: " ^ unparsed) (unparsed = "less_eq a b");
+\<close>
+
+context ordp
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val a = \<^typ>\<open>'a\<close>;
+val ple =
+  Const (\<^const_name>\<open>ordp.ple\<close>, \<^typ>\<open>'a ordp \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool\<close>) $
+    Free ("\<S>", \<^typ>\<open>'a ordp\<close>);
+val y = Free ("y", a);
+val Q = Free ("Q", a --> HOLogic.boolT);
+(*the block takes \<le> and < at 'a: at nat they are the type's own, and the bounded forms print*)
+val _ = prints ctxt "\<forall>x\<le>n. P x" all_le;
+val _ = prints ctxt "\<exists>x<n. P x" ex_less;
+(*the block's own \<le> folds as before; HOL's bounded form would read back as less_eq*)
+val _ = prints ctxt "\<forall>x. x \<le> y \<longrightarrow> Q x"
+  (HOLogic.all_const a $ Abs ("x", a, HOLogic.mk_imp (ple $ Bound 0 $ y, Q $ Bound 0)));
+(*the type's own in a candidate line and in the list of notations: by its name*)
+val no_fit = message (fn () => Syntax.read_term ctxt "(u::'b) \<le> v");
+val _ = check ("a candidate line of the type's own: " ^ the_default "(none)" no_fit)
+  (exists (fn l => String.isPrefix "  less_eq " l andalso String.isSuffix "(without a structure)" l)
+    (split_lines (the_default "" no_fit)));
+val _ = keep_list "ordp" (listed ctxt false);
+val _ = check ("the list in ordp's block: " ^ listed ctxt false)
+  (member (op =) (split_lines (listed ctxt false)) "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less_eq");
+(*a message while a placeholder is in the term: the original constant beside it prints by its
+  name, as m + n would read as the block's*)
+val beside = message (fn () => Syntax.read_term ctxt "True (u + v = w \<and> plus (m::nat) n = m)");
+val _ = check ("an original constant beside a placeholder: " ^ the_default "(none)" beside)
+  (String.isSubstring "plus m n" (the_default "" beside));
+\<close>
+
+end
+
+context fixes R :: "nat ordp" (structure)
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+(*the structure takes \<le> and < at nat: the type's own prints with \<emptyset>, without a bounded form*)
+val _ = prints ctxt "\<forall>x. x \<le>\<^sub>\<emptyset> n \<longrightarrow> P x" all_le;
+val _ = prints ctxt "\<exists>x. x <\<^sub>\<emptyset> n \<and> P x" ex_less;
+(*an original constant in a written structure prints by its name: (+) would read as R's*)
+val _ = prints ctxt "m \<le>\<^bsub>mkp plus\<^esub> n"
+  (Const (\<^const_name>\<open>ordp.ple\<close>, \<^typ>\<open>nat ordp \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool\<close>) $
+    (Const (\<^const_name>\<open>mkp\<close>, \<^typ>\<open>(nat \<Rightarrow> nat \<Rightarrow> nat) \<Rightarrow> nat ordp\<close>) $ plus) $ m $ n);
+\<close>
+
+end
+
+
+section \<open>Original constants at concept types (8.4, 8.5)\<close>
+
+text \<open>A view stands next to an operation only where the operation's type mentions a concept type;
+  there an original constant takes the trigger path, so the views on its operands and directly
+  above it stay where reading would not insert them.\<close>
+
+concept 'a vmon = vcarrier :: "'a set" + assumes vmon_triv: "True"
+concept 'a vgrp = "'a vmon" + vinv :: "'a \<Rightarrow> 'a" + assumes vgrp_triv: "True"
+
+consts
+  sg :: "'a vmon \<Rightarrow> 'a vmon \<Rightarrow> bool"
+  sgg :: "'a vgrp \<Rightarrow> 'a vgrp \<Rightarrow> bool"
+  sgn :: "nat vmon \<Rightarrow> nat vmon \<Rightarrow> bool"
+  jn :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  jm :: "'a vgrp \<Rightarrow> 'a vgrp \<Rightarrow> 'a vmon"
+  vunits :: "'a vmon \<Rightarrow> 'a set"
+
+notation sg (infix \<open>\<unlhd>\<close> 50) and sgg (infix \<open>\<unlhd>\<close> 50) and sgn (infix \<open>\<unlhd>\<close> 50)
+notation jn (infixl \<open>\<oplus>\<close> 65) and jm (infixl \<open>\<oplus>\<close> 65)
+
+concept 'a vreg = vle :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<unlhd>\<close> 50)
+  + vj :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<oplus>\<close> 65)
+  + assumes vreg_triv: "True"
+
+context
+  fixes G H :: "'b vgrp" and S T :: "'b vgrp set" and G' H' :: "nat vgrp"
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+fun vmon A = Type (\<^type_name>\<open>vmon\<close>, [A]);
+fun vgrp A = Type (\<^type_name>\<open>vgrp\<close>, [A]);
+val b = TFree ("'b", \<^sort>\<open>type\<close>);
+val nat = \<^typ>\<open>nat\<close>;
+fun view A t = Const (\<^const_name>\<open>vgrp.vmon\<close>, vgrp A --> vmon A) $ t;
+fun rel c A = Const (c, vmon A --> vmon A --> HOLogic.boolT);
+fun units A t = Const (\<^const_name>\<open>vunits\<close>, vmon A --> HOLogic.mk_setT A) $ t;
+val [G, H] = map (fn x => Free (x, vgrp b)) ["G", "H"];
+val [S, T] = map (fn x => Free (x, HOLogic.mk_setT (vgrp b))) ["S", "T"];
+val [G', H'] = map (fn x => Free (x, vgrp nat)) ["G'", "H'"];
+fun jn A = Const (\<^const_name>\<open>jn\<close>, A --> A --> A);
+val n = Free ("n", nat);
+val P = Free ("P", nat --> HOLogic.boolT);
+val all_le =
+  HOLogic.all_const nat $ Abs ("x", nat,
+    HOLogic.mk_imp (Const (\<^const_name>\<open>less_eq\<close>, nat --> nat --> HOLogic.boolT) $ Bound 0 $ n, P $ Bound 0));
+val cases =
+  [("1 views on the operands", rel \<^const_name>\<open>sg\<close> b $ view b G $ view b H),
+   ("2 the view directly above", units b (view b (jn (vgrp b) $ G $ H))),
+   ("3 a concept type inside the type",
+     units b (view b (Const (\<^const_name>\<open>the_elem\<close>, HOLogic.mk_setT (vgrp b) --> vgrp b) $
+       (jn (HOLogic.mk_setT (vgrp b)) $ S $ T)))),
+   ("4 the bounded form beside a hidden view",
+     HOLogic.mk_conj (all_le, HOLogic.mk_eq (units b (view b G), Const (\<^const_name>\<open>bot\<close>, HOLogic.mk_setT b)))),
+   ("5 step 4 at a concept type", rel \<^const_name>\<open>sg\<close> nat $ view nat G' $ view nat H')];
+val _ = prints ctxt "vgrp.vmon G \<unlhd> vgrp.vmon H" (#2 (nth cases 0));
+val _ = prints ctxt "vunits (vgrp.vmon (G \<oplus> H))" (#2 (nth cases 1));
+val _ = prints ctxt "vunits (vgrp.vmon (the_elem (S \<oplus> T)))" (#2 (nth cases 2));
+val _ = prints ctxt "(\<forall>x\<le>n. P x) \<and> vunits G = {}" (#2 (nth cases 3));
+val _ = prints ctxt "sg G' H'" (#2 (nth cases 4));
+\<close>
+
+end
+
 end

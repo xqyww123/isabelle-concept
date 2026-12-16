@@ -15,6 +15,7 @@ sig
   val show_concepts: bool Config.T
   val enabled: bool Config.T
   val owner: Proof.context -> typ -> string option
+  val raw_mentions: theory -> typ -> bool
   val copy_written_types: Proof.context -> term list -> term list
   val copy_binder_type: Proof.context -> typ -> term -> term
   val insert_views: Proof.context -> term list -> term list
@@ -76,10 +77,11 @@ fun expand ctxt T = Proof_Context.cert_typ ctxt T handle ERROR _ => T;
 
 fun owner ctxt T = owner_of (Proof_Context.theory_of ctxt) (expand ctxt T);
 
+(*T, without type abbreviations, mentions a concept type*)
+fun raw_mentions thy = Term.exists_subtype (is_some o owner_of thy);
+
 (*T mentions a concept type*)
-fun mentions ctxt T =
-  let val thy = Proof_Context.theory_of ctxt
-  in Term.exists_subtype (is_some o owner_of thy) (expand ctxt T) end;
+fun mentions ctxt T = raw_mentions (Proof_Context.theory_of ctxt) (expand ctxt T);
 
 fun nth_domain ctxt i T =
   (case expand ctxt T of
@@ -654,13 +656,12 @@ fun insertion_pass run ts =
 fun needs_step ctxt ts =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun raw_mentions T = Term.exists_subtype (is_some o owner_of thy) T;
     fun carried T = T <> dummyT andalso not (Type_Infer.is_paramT T) andalso mentions ctxt T;
     val const_type = Type_Infer_Context.const_type ctxt;
     fun const_hit c =
       c <> "_type_constraint_" andalso
-        (case const_type c of SOME T => raw_mentions T | NONE => false);
-    fun var_hit t = (case declared ctxt t of SOME T => raw_mentions T | NONE => false);
+        (case const_type c of SOME T => raw_mentions thy T | NONE => false);
+    fun var_hit t = (case declared ctxt t of SOME T => raw_mentions thy T | NONE => false);
     fun walk (Const ("_type_constraint_", Type ("fun", [T, _]))) =
           not (is_pos_type T) andalso mentions ctxt T
       | walk (Const (\<^const_name>\<open>Pure.type\<close>, Type (\<^type_name>\<open>itself\<close>, [T]))) = carried T

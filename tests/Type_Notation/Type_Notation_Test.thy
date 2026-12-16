@@ -1090,18 +1090,37 @@ concept_instance icm: cm
 lemma assumes "(icm :: nat monoid)" (structure) fixes x :: cq shows "x = (x :: nat set)"
   by (rule refl)
 
-text \<open>a refinement that adds a sort to the type parameter (unsigned cost 34): sharing the inference
-  parameters of two marks on one structure can make a type variable that is no parameter, where a
-  part of the type is not known under a type constructor\<close>
+text \<open>refinements that add sorts to the type parameter: two marks on one structure share inference
+  parameters, which carry the sorts' meet, also where a part of the type is not known under a type
+  constructor (5.5, 10.6)\<close>
 
 concept 'a mo = "('a::order) monoid" + assumes mo_triv: "True"
+concept 'a mz = "('a::zero) monoid" + assumes mz_triv: "True"
 
 ML \<open>
   val read_mo = Syntax.read_prop \<^context>;
-  val _ = \<^assert> (not_known_yet (error_text read_mo
-    "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: (nat \<Rightarrow> _) monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x"));
+  (*x :: (nat \<Rightarrow> 'a::order) list*)
+  val _ = \<^assert>
+    (case free_type "x" (read_mo
+        "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (G :: (nat \<Rightarrow> _) monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") of
+      Type (l, [Type ("fun", [N, TFree (_, S)])]) => l = list andalso N = \<^typ>\<open>nat\<close> andalso S = \<^sort>\<open>order\<close>
+    | _ => false);
   val _ = \<^assert> (shares_parameter monoid (free_G_x (read_mo
     "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x")));
+  (*x :: 'a::{zero,order} list*)
+  val _ = \<^assert>
+    (case free_type "x" (read_mo
+        "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> mz G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: q) = x") of
+      Type (l, [TFree (_, S)]) =>
+        l = list andalso Sign.subsort \<^theory> (S, \<^sort>\<open>{zero, order}\<close>) andalso
+          Sign.subsort \<^theory> (\<^sort>\<open>{zero, order}\<close>, S)
+    | _ => false);
+  (*cost 33: a short name read before the marks share their parameters, in a later mark's
+    structure term or on a binder that a mark in its body needs*)
+  val _ = \<^assert> (not_known_yet (error_text read_mo
+    "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> mz G \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid (H :: q monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> H = H"));
+  val _ = \<^assert> (not_known_yet (error_text read_mo
+    "mo G \<lbrakk>structure\<rbrakk> \<Longrightarrow> mz G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<And>K :: q monoid. monoid K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True)"));
 \<close>
 
 text \<open>a key of two owners in the structure of a mark under a binder typed by a short name: read
