@@ -3250,6 +3250,26 @@ val _ = Test.check "a term that comes back inside its own result: the rule as it
   (Test.fact \<^context> "lqr.lq_rec" "lqt (lqd lqr) = True");
 \<close>
 
+text \<open>making a copy in a cycle prints no warning of the loop (6.4 of CONCEPT_DESIGN_E_IMPORT.md):
+  a rule without a declaration, which no site holds, so that copy_at makes its copy now\<close>
+
+lemma (in lq) lq_cyc_k: "lqk (lqb \<S>) = 0"
+  sorry
+
+ML_file "../thread_messages.ML"
+
+ML \<open>
+val (lq_copy, lq_warnings) =
+  Thread_Messages.warnings (fn () =>
+    Concept_Import.copy_at \<^context> {first = false} Position.none 1 @{thm lq.lq_cyc_k} @{thm lqc});
+val _ = List.app (fn s => Test.out ("  warning: " ^ s)) lq_warnings;
+val _ = Test.check "a copy made in a cycle: the least term, and no warning"
+  (null lq_warnings andalso
+    (case lq_copy of
+      SOME th => String.isSubstring "lqk (lqa lqc) = 0" (Test.shown \<^context> th)
+    | NONE => false));
+\<close>
+
 ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"
   (null (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>"));

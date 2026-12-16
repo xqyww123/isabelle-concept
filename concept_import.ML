@@ -952,13 +952,15 @@ fun make_copy more ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ..
         |> Drule.zero_var_indexes
         |> Conjunction.elim
         ||> (Thm.term_of o Drule.dest_term);
-      (*the variables of the place stay fixed*)
+      (*the variables of the place stay fixed; the pass is silent, a loop warning included
+        (6.4)*)
       fun rewrite ss th =
         let
           val {context = ctxt', freeze, thaw_thm, ...} =
             Concept_Type.fix_schematics ctxt [Thm.prop_of th];
           val frozen = freeze th;
-        in thaw_thm (the_default frozen (Concept_Type.selector_simplify ctxt' ss frozen)) end;
+          val silent = Context_Position.set_visible false ctxt';
+        in thaw_thm (the_default frozen (Concept_Type.selector_simplify silent ss frozen)) end;
       val subscripted = subscript_premises ctxt thaw filled;
       fun is_cong th = not (null (cong_left ctxt th));
       (*a rule with a subscript premise: the first form that is an extended cong rule, of the
