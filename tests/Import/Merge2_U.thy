@@ -32,7 +32,7 @@ fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
       String.isSubstring text (shown rule)) notes;
-fun ends s name = String.isSuffix ("." ^ s) name;
+fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
 fun has name parts =
   Concept_Import.copies_at thy name
   |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);

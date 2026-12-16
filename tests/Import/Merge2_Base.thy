@@ -40,4 +40,28 @@ concept_instance mb: m0
   where carrier = "{1::nat}"
   by -
 
+text \<open>an instance in a concept that later theories declare again (2.5): rd here, in Merge2_A
+  and in Merge2_B; zr imports it in its context here and in Merge2_A\<close>
+
+consts t5 :: "'a set \<Rightarrow> bool"
+
+concept 'a m5 = carrier :: "'a set"
+  + assumes m5_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
+
+concept_instance (in m5) rd: m5
+  where carrier = A
+  for A :: "'a set"
+  sorry
+
+import_concept (in m5) rd
+
+concept_instance zr: m5
+  where carrier = "{21::nat}"
+  by -
+
+context zr begin import_concept rd end
+
+lemma (in m5) r5 [concept_export]: "m5.carrier \<S> \<union> {} = m5.carrier \<S>"
+  sorry
+
 end

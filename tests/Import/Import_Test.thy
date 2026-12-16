@@ -30,9 +30,12 @@ fun shown ctxt th = shown_term ctxt (Thm.prop_of th);
 fun check label ok = (out ((if ok then "ok    " else "WRONG ") ^ label);
   if ok then () else Unsynchronized.change failures (cons label));
 
-(*a site by its name without the theory*)
+(*a site by its name without the theory and the constants that its path names, the oldest
+  first*)
 fun site ctxt name =
-  find_first (fn full => Long_Name.implode (tl (Long_Name.explode full)) = name orelse full = name)
+  find_first (fn full =>
+      let val base = hd (space_explode " " full)
+      in Long_Name.implode (tl (Long_Name.explode base)) = name orelse base = name end)
     (Concept_Import.site_names (Proof_Context.theory_of ctxt));
 
 fun copies ctxt name =
@@ -1848,7 +1851,7 @@ lemma (in m4) r4 [concept_export]: "x \<in> m4.carrier \<S> \<Longrightarrow> x 
 
 ML \<open>
 local
-  fun ends s name = String.isSuffix ("." ^ s) name;
+  fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
   val at_p =
     filter (fn {rule, ...} => String.isSubstring "concept (m4.p (w4.v" (Test.shown \<^context> rule))
       (Test.notes \<^context> "w4");
@@ -3160,6 +3163,43 @@ ML \<open>
 val _ = Test.check "xn: once the relation is registered, the copy rewrites under it"
   (can (Goal.prove \<^context> ["a1", "b"] []
     \<^prop>\<open>ueqy (opx (opx a1 a1) b) (opx a1 b)\<close>) (fn {context, ...} => simp_tac context 1));
+\<close>
+
+text \<open>a path that names an instance of a concept further on the lookup chain, until a concept
+  that has its own type declares its own by that name (2.5): import_concept then opens that one
+  too, and the site of the other stays open\<close>
+
+concept 'a rp = carrier :: "'a set"
+  + assumes rp_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
+concept 'a rq = "'a rp" + pt :: 'a
+
+concept_instance (in rp) rs: rp
+  where carrier = A
+  for A :: "'a set"
+  sorry
+
+import_concept (in rq) rs
+
+concept_instance (in rq) rs: rp
+  where carrier = "A \<union> A"
+  for A :: "'a set"
+  sorry
+
+ML \<open>val rq_sites = length (Concept_Import.site_names \<^theory>)\<close>
+
+import_concept (in rq) rs
+
+lemma (in rp) rt [concept_export]: "rp.carrier \<S> \<union> {} = rp.carrier \<S>"
+  sorry
+
+ML \<open>
+val _ = Test.check "a nearer concept declares the instance by the name of the path: a second site"
+  (length (Concept_Import.site_names \<^theory>) = rq_sites + 1 andalso
+    length (Concept_Import.site_names \<^theory> |> filter (fn name =>
+      hd (space_explode " " name) = "Import_Test.rq.rs" andalso
+        Concept_Import.is_open \<^theory> name)) = 2);
+val _ = Test.check "the two sites by that path: the named copy is that of the newer"
+  (Test.fact \<^context> "rq.rs.rp.rt" "?A \<union> ?A \<union> {}");
 \<close>
 
 ML \<open>

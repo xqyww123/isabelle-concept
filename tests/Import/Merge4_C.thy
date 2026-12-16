@@ -34,7 +34,9 @@ fun on_kp4 tag cs = filter (fn c => String.isSubstring tag c andalso String.isSu
 
 val zm4 = Sign.intern_const thy "zm4";
 val at_zm4 = copies zm4;
-val at_context = copies (zm4 ^ "|kp4");
+val at_context =
+  copies (the (find_first (fn name => hd (space_explode " " name) = zm4 ^ "|kp4")
+    (Concept_Import.site_names thy)));
 
 in
 

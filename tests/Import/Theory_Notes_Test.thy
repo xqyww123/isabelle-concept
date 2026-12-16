@@ -55,9 +55,12 @@ fun note_count ctxt concept =
 (*the last note of a concept*)
 fun last_note ctxt concept = List.last (notes ctxt concept);
 
-(*a site by its name without the theory*)
+(*a site by its name without the theory and the constants that its path names, the oldest
+  first*)
 fun site ctxt name =
-  find_first (fn full => Long_Name.implode (tl (Long_Name.explode full)) = name orelse full = name)
+  find_first (fn full =>
+      let val base = hd (space_explode " " full)
+      in Long_Name.implode (tl (Long_Name.explode base)) = name orelse base = name end)
     (Concept_Import.site_names (Proof_Context.theory_of ctxt));
 
 fun copies ctxt name =

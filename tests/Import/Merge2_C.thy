@@ -55,7 +55,7 @@ fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
       String.isSubstring text (shown rule)) notes;
-fun ends s name = String.isSuffix ("." ^ s) name;
+fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
 (*the copies of a site that have every part*)
 fun copies name parts =
   Concept_Import.copies_at thy name
@@ -126,6 +126,32 @@ text \<open>an instance of m2 by the name of the instance of m1 in Merge2_A\<clo
 concept_instance gz: m2
   where carrier = "{16::nat}"
   by -
+
+text \<open>both theories that declare rd again: the sites of all three stay open, each with the rules
+  of the other theory; import_concept opens nothing more (2.5)\<close>
+
+ML \<open>
+fun open_sites base =
+  Concept_Import.site_names \<^theory> |> filter (fn name =>
+    hd (space_explode " " name) = base andalso Concept_Import.is_open \<^theory> name);
+fun held_at site part =
+  Concept_Import.copies_at \<^theory> site |> exists (fn {copy, ...} =>
+    String.isSubstring part
+      (XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
+\<close>
+
+ML \<open>val m5_sites = Concept_Import.site_names \<^theory>\<close>
+
+import_concept (in m5) rd
+
+ML \<open>
+local val sites = open_sites "Merge2_Base.m5.rd" in
+  val _ = \<^assert> (length sites = 3 andalso Concept_Import.site_names \<^theory> = m5_sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A)) = True") sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A) = True") sites);
+end
+\<close>
+
 
 text \<open>an instance declared under a path of the theory, with a lemma of its own by the name of a
   rule that its concept has marked: Merge2_E reads that name\<close>

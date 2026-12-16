@@ -44,4 +44,16 @@ context mp begin
 import_concept part
 end
 
+text \<open>rd declared again here too, apart from Merge2_A (2.5)\<close>
+
+concept_instance (in m5) rd: m5
+  where carrier = "A \<inter> A"
+  for A :: "'a set"
+  sorry
+
+import_concept (in m5) rd
+
+lemma (in m5) r5b [concept_export]: "t5 (- m5.carrier \<S>) = True"
+  sorry
+
 end

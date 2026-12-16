@@ -1215,16 +1215,17 @@ fun import_notes thy
           Facts.intern global_facts (Long_Name.implode (written :: more)) =
             Long_Name.implode segments
       | _ => true);
-    fun same_rule (((SOME h, _), _), ((SOME h', _), _)) = h = h'
+    fun same_rule ((SOME h, _), (SOME h', _)) = h = h'
       | same_rule _ = false;
     (*the facts: the marked notes of a concept by the name of their fact, in the order of the
-      notes, each with the copies that get the name, one for a rule that is marked twice*)
+      notes, each with the copies that get the name; for a rule that is noted twice, the copy of
+      the later note takes the place of the first*)
     val facts =
       fold (fn {concept = A, export, original, copy, ...} =>
         (case (export, copy) of
           (SOME b, SOME {copy, ...}) =>
             AList.map_default (op =) ((A, written_name b), (b, []))
-              (apsnd (insert same_rule ((hint original, original), copy)))
+              (apsnd (AList.update same_rule ((hint original, original), copy)))
         | _ => I)) judged []
       |> rev |> map (fn ((A, _), (b, rules)) =>
           let
@@ -2014,7 +2015,7 @@ fun global_site thy path =
   that concept, the nearest first, under the prefixes recorded for each concept, as the short
   name of a fact is; the last names an instance.  lead: an instance in C already known, on S,
   from which the path goes.  It gives concept t ==> D t, the variables of S kept apart from the
-  others*)
+  others, with the constants that the segments name*)
 fun path_theorem ctxt lead path (C, S) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2048,17 +2049,17 @@ fun path_theorem ctxt lead path (C, S) =
         Concept_Package.recorded_prefixes thy A' |> get_first (fn q =>
           let val c = Long_Name.append q x in
             (case instance_at (A', u') c of
-              SOME (D, th) => SOME (D, th, true)
-            | NONE => Option.map (fn (E, th) => (E, th, false)) (view_at (A', u') c))
+              SOME (D, th) => SOME (D, th, c, true)
+            | NONE => Option.map (fn (E, th) => (E, th, c, false)) (view_at (A', u') c))
           end));
     fun walk [] _ = unknown_instance path
       | walk [seg] at =
           (case segment seg at of
-            SOME (_, th, true) => th
+            SOME (_, th, c, true) => (th, [c])
           | _ => unknown_instance path)
       | walk (seg :: segs) at =
           (case segment seg at of
-            SOME (D, th, _) => walk segs (D, structure_of thy (Thm.concl_of th))
+            SOME (D, th, c, _) => walk segs (D, structure_of thy (Thm.concl_of th)) ||> cons c
           | NONE => unknown_instance path);
     val start =
       (case lead of
@@ -2069,10 +2070,14 @@ fun path_theorem ctxt lead path (C, S) =
           | NONE => raise Fail ("path_theorem: no instance " ^ x ^ " in " ^ C)));
   in walk path start end;
 
+(*The name of a site by a path: base, by the path as written, with the constants that the
+  segments name, so that a path that comes to name another instance names another site (2.5)*)
+fun path_site_name base consts = space_implode " " (base :: consts);
+
 (*The site of an instance in a concept by a path from the structure of the block of C, see
-  path_theorem.  It gives the name of the site, C with the path; its prefix, with lead; its
-  theorem concept t ==> D t; and the premise of C on the structure of the block, in the
-  variables of the theorem*)
+  path_theorem.  It gives the constants that the segments name; the prefix of the site, with
+  lead; its theorem concept t ==> D t; and the premise of C on the structure of the block, in
+  the variables of the theorem*)
 fun body_site ctxt C lead path =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2080,14 +2085,15 @@ fun body_site ctxt C lead path =
       Var (("S", 0),
         Concept_Type.value_type thy
           (map (fn (a, sort) => TVar ((a, 0), sort)) (#args (Concept_Type.the_info thy C)), C));
+    val (th, consts) = path_theorem ctxt lead path (C, S);
     val (theorem, ambient) =
-      Conjunction.intr (path_theorem ctxt lead path (C, S))
+      Conjunction.intr th
         (Drule.mk_term (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds C S))))
       |> Drule.zero_var_indexes
       |> Conjunction.elim
       ||> (Thm.term_of o Drule.dest_term);
   in
-    (Long_Name.append C (written path),
+    (consts,
       map (rpair true)
         (Long_Name.base_name C :: map Long_Name.base_name (the_list lead) @ map #1 path),
       theorem, ambient)
@@ -2100,19 +2106,22 @@ fun body_site ctxt C lead path =
 fun context_site ctxt x path =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val name = x ^ "|" ^ written path;
+    val name = path_site_name (x ^ "|" ^ written path);
   in
     (case Concept_Instance.host_concept thy x of
       SOME C =>
         let
-          val (_, prefix, theorem, _) = body_site ctxt C (SOME x) path;
-        in new_site name (In_Context x) prefix theorem true end
+          val (consts, prefix, theorem, _) = body_site ctxt C (SOME x) path;
+        in new_site (name consts) (In_Context x) prefix theorem true end
     | NONE =>
         let
           val {theorem = th, prefix, ...} = the_site thy x;
           val fact = the (dest_fact thy (Thm.concl_of (Thm.transfer thy th)));
-          val theorem = Drule.zero_var_indexes (path_theorem ctxt NONE path fact);
-        in new_site name (In_Context x) (prefix @ map (rpair true o #1) path) theorem true end)
+          val (theorem, consts) = path_theorem ctxt NONE path fact;
+        in
+          new_site (name consts) (In_Context x) (prefix @ map (rpair true o #1) path)
+            (Drule.zero_var_indexes theorem) true
+        end)
   end;
 
 (*import_concept opened, in the block of the concept, the site of an instance in it.  theorem:
@@ -2137,7 +2146,10 @@ fun import_cmd path lthy =
             let val {name, theorem, kind, prefix, ...} = the_site thy (global_site thy path)
             in open_site (new_site name kind prefix (Thm.transfer thy theorem) true) end
         | SOME (C, _) =>
-            let val (name, prefix, theorem, ambient) = body_site lthy C NONE path in
+            let
+              val (consts, prefix, theorem, ambient) = body_site lthy C NONE path;
+              val name = path_site_name (Long_Name.append C (written path)) consts;
+            in
               if opened name then lthy
               else
                 open_site (new_site name (Body (C, ambient)) prefix theorem true)

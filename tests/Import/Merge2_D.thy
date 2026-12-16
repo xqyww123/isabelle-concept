@@ -34,7 +34,7 @@ fun at_part text =
   filter (fn {rule, ...} =>
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
       String.isSubstring text (shown rule)) notes;
-fun ends s name = String.isSuffix ("." ^ s) name;
+fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
 fun has name parts =
   Concept_Import.copies_at thy name
   |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
@@ -68,6 +68,31 @@ val _ = check "a site declared after the merge has one name for a rule from befo
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge2d_test: " ^ commas (rev (! failures)));
 
+end
+\<close>
+
+text \<open>both theories that declare rd again: the sites of all three stay open, each with the rules
+  of the other theory; import_concept opens nothing more (2.5)\<close>
+
+ML \<open>
+fun open_sites base =
+  Concept_Import.site_names \<^theory> |> filter (fn name =>
+    hd (space_explode " " name) = base andalso Concept_Import.is_open \<^theory> name);
+fun held_at site part =
+  Concept_Import.copies_at \<^theory> site |> exists (fn {copy, ...} =>
+    String.isSubstring part
+      (XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
+\<close>
+
+ML \<open>val m5_sites = Concept_Import.site_names \<^theory>\<close>
+
+import_concept (in m5) rd
+
+ML \<open>
+local val sites = open_sites "Merge2_Base.m5.rd" in
+  val _ = \<^assert> (length sites = 3 andalso Concept_Import.site_names \<^theory> = m5_sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A)) = True") sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A) = True") sites);
 end
 \<close>
 
