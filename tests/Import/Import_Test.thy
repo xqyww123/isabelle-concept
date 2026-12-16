@@ -2577,8 +2577,8 @@ section \<open>copy_at: the copy for xOF at any concept premise\<close>
 text \<open>Concept_Import.copy_at, which xOF reaches through Concept.Copy_Rule (5.3, how xOF fills
   in two steps): the copy that a site holds only for the first concept premise; free variables
   of the rule, in its proposition and its hypotheses, kept apart from those of the fact, also
-  one named as a bound focus names it (Subgoal.FOCUS); the consumes of the copy by the place of
-  the filled premise; the refusal in the words of xOF\<close>
+  those named as a bound focus names them (Subgoal.FOCUS), one or more; the consumes of the
+  copy by the place of the filled premise; the refusal in the words of xOF\<close>
 
 consts xc_P :: "'b \<Rightarrow> 'a \<Rightarrow> bool"
 
@@ -2630,7 +2630,8 @@ local
   val d = @{thm xc_m.d};
   val zp = @{thm xc_zp};
   fun eq x = Thm.cterm_of ctxt (HOLogic.mk_Trueprop (HOLogic.mk_eq (Free (x, \<^typ>\<open>nat\<close>), Free (x, \<^typ>\<open>nat\<close>))));
-  fun with_hyp x = Thm.implies_elim (Thm.implies_intr (eq x) d) (Thm.assume (eq x));
+  val with_hyps =
+    fold (fn x => fn th => Thm.implies_elim (Thm.implies_intr (eq x) th) (Thm.assume (eq x)));
   fun hyps_shown th = commas (map (Test.shown_term ctxt) (Thm.hyps_of th));
 in
   val e1 = the (copy 1 @{thm xc_m.e} @{thm xc_zi});
@@ -2647,19 +2648,27 @@ in
   val _ = Test.out ("  free n in the proposition: " ^ Test.shown ctxt c_prop);
   val _ = Test.check "copy_at: a free n of the rule apart from ?n of the fact"
     (member (op =) (frees c_prop) "n" andalso member (op =) (vars c_prop) "n");
-  val bound = Name.bound 0;
+  val bounds = map Name.bound [0, 1];
+  val c_bounds = the (copy 3 (fold (Thm.implies_intr o eq) bounds d) zp);
+  val _ = Test.out ("  two bound names in the proposition: " ^ Test.shown ctxt c_bounds);
+  val _ = Test.check
+    "copy_at: two frees of the rule named as a bound focus names them apart from ?n of the fact"
+    (subset (op =) (bounds, frees c_bounds) andalso member (op =) (vars c_bounds) "n");
   val _ =
-    [("n", "a free n in a hypothesis of the rule"),
-     (bound, "a free named as a bound focus names it, in a hypothesis of the rule")]
-    |> List.app (fn (x, label) =>
-      let val c = (case try (copy 1 (with_hyp x)) zp of SOME (SOME th) => SOME th | _ => NONE) in
-        Test.out ("  free " ^ x ^ " in a hypothesis: " ^
+    [(["n"], "a free n in a hypothesis of the rule"),
+     ([hd bounds], "a free named as a bound focus names it, in a hypothesis of the rule"),
+     (bounds, "two frees named as a bound focus names them, in hypotheses of the rule")]
+    |> List.app (fn (xs, label) =>
+      let
+        val c = (case try (copy 1 (with_hyps xs d)) zp of SOME (SOME th) => SOME th | _ => NONE)
+      in
+        Test.out ("  free " ^ commas xs ^ " in hypotheses: " ^
           (case c of SOME th => Test.shown ctxt th ^ "   hyps: " ^ hyps_shown th | NONE => "none"));
         Test.check ("copy_at: " ^ label ^ ", apart from ?n of the fact")
           (case c of
             SOME th =>
-              not (member (op =) (frees th) x) andalso member (op =) (vars th) "n" andalso
-              length (Thm.hyps_of th) = 1
+              null (inter (op =) xs (frees th)) andalso member (op =) (vars th) "n" andalso
+              length (Thm.hyps_of th) = length xs
           | NONE => false)
       end);
 
