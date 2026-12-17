@@ -1116,11 +1116,19 @@ fun structure_fact thy prop =
       then SOME (d, u) else NONE
   | NONE => NONE);
 
+(*structure_fact of a proposition with its outer !! opened into schematic variables, as the
+  rule of a component has it (Concept_Package, local_form)*)
+fun opened_structure_fact thy prop =
+  structure_fact thy
+    (Term.subst_bounds
+      (rev (map (fn (x, T) => Var ((x, 0), T)) (Term.strip_all_vars prop)),
+       Term.strip_all_body prop));
+
 (*The assumptions of the header of a concept that say another structure (6.3.2 class 4), in
   their order: each whose stated proposition is a concept fact D u as a whole, with D and u over
-  \<S>.  A component's rule is C ?S ==> the proposition, its outer !! opened into schematic
-  variables (Concept_Package, local_form): one under ==>, an equation or a conjunction of the
-  meta-logic is no concept fact (dest_fact); one under !! leaves a schematic variable in u*)
+  \<S>.  A component's rule is C ?S ==> the proposition, its outer !! opened: one under ==>, an
+  equation or a conjunction of the meta-logic is no concept fact (dest_fact); one under !!
+  leaves a schematic variable in u*)
 fun other_structure_facts thy name =
   (case Concept_Package.get_concept thy name of
     NONE => []
@@ -1130,8 +1138,25 @@ fun other_structure_facts thy name =
             val (premise, prop) = Logic.dest_implies (Thm.prop_of rule);
             val (_, _, v) = the (Concept_Package.dest_fact thy premise);
             val env = Pattern.match thy (v, structure_of thy name) (Vartab.empty, Vartab.empty);
-          in structure_fact thy (Envir.subst_term env prop) end
+          in opened_structure_fact thy (Envir.subst_term env prop) end
         | _ => NONE));
+
+(*the class of a proposition of a header in the table of its concept
+  (CONCEPT_DESIGN_D_NOTATION.md 6): class 2 by its parent edge, class 4 by its concept and its
+  structure term over \<S>*)
+datatype assumption_class = Class2 of string * string list | Class4 of string * term;
+
+fun same_class (Class2 e1, Class2 e2) = e1 = e2
+  | same_class (Class4 (C1, K1), Class4 (C2, K2)) = C1 = C2 andalso K1 aconv K2
+  | same_class _ = false;
+
+(*the class of a proposition over the structure S of the header of a concept as the stored
+  concept has it: class 2 by the parent edge that define reads from it, else class 4 as
+  other_structure_facts reads its rule*)
+fun stored_class thy S prop =
+  (case Concept_Package.dest_edge thy S prop of
+    SOME edge => SOME (Class2 edge)
+  | NONE => Option.map Class4 (opened_structure_fact thy prop));
 
 (*What the table of a concept is built from, given as arguments, so that a header being read
   builds it before the concept is stored.  own: its own entries (6.3.2 class 6); above and
@@ -1254,10 +1279,12 @@ datatype header_statement =
 
 (*The header of the concept being read, which is not stored yet (CONCEPT_DESIGN_D_NOTATION.md 6):
   the concept, the part of its table that the statement being read sees, the printing table's
-  rows with that table, and what the statement is.  Set only by put_header.*)
+  rows with that table, what the statement is, and the class that each proposition of the
+  header was read as, in its order, once all are read (header_reading), else none.  Set only by
+  put_header.*)
 type reading_header =
  {concept: string, table: entry list, rows: row list Symtab.table lazy,
-  statement: header_statement};
+  statement: header_statement, classes: assumption_class option list};
 
 structure Reading_Header = Proof_Data
 (
@@ -4753,14 +4780,15 @@ fun printing_table thy = printing_tables thy "";
 
 (*the only setter of the header record: the rows are derived from the table, so they cannot
   disagree with it.  The concept is among the concepts of the rows as it will be once declared*)
-fun put_header concept statement tbl ctxt =
+fun put_header concept statement tbl classes ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     val concepts = Symtab.keys (Symtab.default (concept, []) (Own_Entries.get thy));
     val rows = Lazy.lazy (fn () => compute_printing_table (concepts, table_with thy (concept, tbl)) thy);
   in
     Reading_Header.put
-      (SOME {concept = concept, table = tbl, rows = rows, statement = statement}) ctxt
+      (SOME {concept = concept, table = tbl, rows = rows, statement = statement,
+        classes = classes}) ctxt
   end;
 
 
@@ -5439,6 +5467,11 @@ fun header_table thy name {edges, views, pending} =
          others = others, imports = []}
   end;
 
+(*the table of the assumptions of the header of X (6): the edges of class 2 and the views with a
+  qualifier; then given the sources of class 4 that a proposition sees*)
+fun assumption_table thy X edges =
+  header_table thy X {edges = edges, views = qualified_views thy X, pending = []};
+
 (*the context of the where clauses of a view of a header
   (concept_D_header_steps_interface_2026-12-13.md (ii)): the concept is the structure there,
   with the part of its table that the where clauses see; the views before this one, which the
@@ -5454,7 +5487,7 @@ fun where_reading {concept, assumptions, views} ctxt =
       header_table thy concept
         {edges = edges, views = earlier,
          pending = map (fn (q, u, _) => {key = q, term = u}) earlier} [];
-  in put_header concept Where_Right_Side tbl ctxt end;
+  in put_header concept Where_Right_Side tbl [] ctxt end;
 
 (*6.11 "在 concept 的 header 里": the concepts of the candidates of the trigger at the head of a
   statement that read as concept facts here.  The trigger is read on its own, its arguments left
@@ -5534,7 +5567,8 @@ fun first_pos ctxt e =
   each candidate in writing order, checked alone with the table that the earlier ones of class 4
   add to; one that a variable of its for is free in is none, as its for closes it; one with a
   trigger at its head only by 6.11.  A checked one is of class 4 as the stored concept will say
-  (structure_fact), its structure term over \<S> a source.*)
+  (structure_fact), its structure term over \<S> a source.  The class that each proposition is
+  read as goes into the header record, for header_checked.*)
 fun header_reading {concept = X} (ctxt, assumptions) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -5544,9 +5578,7 @@ fun header_reading {concept = X} (ctxt, assumptions) =
     val props =
       assumptions |> maps (maps (fn (b, ts) => map (fn t => (b, t, header_class ctxt X t)) ts));
     val class2s = props |> map (fn (_, t, Class2_Candidate) => class2_edge ctxt X t | _ => NONE);
-    val table_with_others =
-      header_table thy X
-        {edges = map_filter (Option.map #2) class2s, views = qualified_views thy X, pending = []};
+    val table_with_others = assumption_table thy X (map_filter (Option.map #2) class2s);
     val _ =
       let val base = table_with_others [] in
         props |> List.app (fn (b, _, Trigger_Head e) => refuse_concept_name ctxt base b e | _ => ())
@@ -5562,14 +5594,14 @@ fun header_reading {concept = X} (ctxt, assumptions) =
             [Concept_Type.extra_type_variables_message (Long_Name.base_name X) extra,
              "The assumption " ^ Concept_Package.quoted_name b ^ " may need " ^
               Undetermined_Types.annotations ctxt' (Undetermined_Types.to_annotate determined K)]));
-    fun header_ctxt statement others = put_header X statement (table_with_others others) ctxt;
-    (*a candidate of class 4 checked alone in ctxt': checked, where it is of class 4, and then
-      its source added; else as it is*)
-    fun alone ctxt' b t others =
+    fun header_ctxt statement others = put_header X statement (table_with_others others) [] ctxt;
+    (*a candidate of class 4 checked alone in ctxt': checked, with its class, where it is of
+      class 4; else as it is*)
+    fun alone ctxt' b t =
       let val t' = Syntax.check_prop ctxt' t in
         (case structure_fact thy t' of
-          SOME (C, K) => (check_type_variables ctxt' b K; (t', others @ [(C, export K)]))
-        | NONE => (t, others))
+          SOME (C, K) => (check_type_variables ctxt' b K; (t', SOME (Class4 (C, export K))))
+        | NONE => (t, NONE))
       end;
     (*the concept fact of a candidate of class 4 as far as it is known in ctxt': its C K
       (header_class); C e for a trigger e at its head whose candidates give one C (5.10); none
@@ -5587,31 +5619,75 @@ fun header_reading {concept = X} (ctxt, assumptions) =
        {fact = e, pos = first_pos ctxt e,
         later = Lazy.lazy (fn () =>
           map_filter (later_fact (header_ctxt Header_Assumption others)) later)};
-    (*a proposition in writing order: as checked by class 2 or alone, or as it is.  rest: the
-      propositions from this one on*)
+    (*a proposition in writing order: as checked by class 2 or alone, with its class, or as it
+      is.  others: the sources of class 4 before it; rest: the propositions from this one on*)
     fun read ((b, t, class), c2) (others, rest) =
       let
         val later = tl rest;
-        val (t', others') =
+        val (t', read_as) =
           (case c2 of
-            SOME (t', _) => (t', others)
+            SOME (t', edge) => (t', SOME (Class2 edge))
           | NONE =>
-              if free_for t then (t, others)
+              if free_for t then (t, NONE)
               else
                 (case class of
                   Class4_Candidate (e, _) =>
-                    alone (header_ctxt (alone_check e others later) others) b t others
+                    alone (header_ctxt (alone_check e others later) others) b t
                 | Trigger_Head e =>
                     let val ctxt' = header_ctxt (alone_check e others later) others in
-                      if reads_as_fact ctxt' e then alone ctxt' b t others else (t, others)
+                      if reads_as_fact ctxt' e then alone ctxt' b t else (t, NONE)
                     end
-                | _ => (t, others)));
-      in (t', (others', later)) end;
-    val (checked, (others, _)) = fold_map read (props ~~ class2s) ([], props);
+                | _ => (t, NONE)));
+        val others' = (case read_as of SOME (Class4 fact) => others @ [fact] | _ => others);
+      in ((t', read_as), (others', later)) end;
+    val ((checked, classes), (others, _)) =
+      fold_map read (props ~~ class2s) ([], props) |>> split_list;
     val assumptions' =
       (burrow o burrow) (K checked) (map (map #2) assumptions)
       |> map2 (map2 (fn (b, _) => pair b)) assumptions;
-  in (put_header X Header_Assumption (table_with_others others) ctxt, assumptions') end;
+  in (put_header X Header_Assumption (table_with_others others) classes ctxt, assumptions') end;
+
+(*12.3: the header of X refused at the first proposition whose class as read (header_reading)
+  is not that of the stored concept (stored_class), with the concept fact that the proposition
+  is, printed in the header's context with the table at that proposition, no
+  abbreviation folded: in its variables, but for a field with a symbol, which prints by its
+  symbol*)
+fun header_checked {context = ctxt, concept = X, S, assumptions} () =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val {classes, ...} = the (Reading_Header.get ctxt);
+    val props = maps (fn (b, ts) => map (pair b) ts) assumptions;
+    fun agrees ((_, prop), read_as) = eq_option same_class (stored_class thy S prop, read_as);
+  in
+    (case chop_prefix agrees (props ~~ classes) of
+      (_, []) => ()
+    | (earlier, ((b, prop), _) :: _) =>
+        let
+          val tbl =
+            assumption_table thy X (map_filter (fn SOME (Class2 e) => SOME e | _ => NONE) classes)
+              (map_filter (fn (_, SOME (Class4 fact)) => SOME fact | _ => NONE) earlier);
+          (*the own entries of symbols: a field with a symbol keeps its term, which the symbol
+            reads as here; a name here reads as the variable*)
+          val symbol_terms =
+            tbl |> map_filter (fn {key, term, category = Own, ...} =>
+                if is_symbol_key key then SOME term else NONE
+              | _ => NONE);
+          val {substitution, ...} = Concept_Type.header_context thy X;
+          val in_variables =
+            Term.subst_free (substitution |> map_filter (fn (x, u) =>
+              if member (op aconv) symbol_terms u then NONE else SOME (u, Free (x, fastype_of u))));
+          val fact =
+            HOLogic.dest_Trueprop (Term.strip_all_body (in_variables prop));
+          val print_ctxt =
+            put_header X Header_Assumption tbl classes ctxt
+            |> Config.put Proof_Context.show_abbrevs false;
+        in
+          error (cat_lines
+            ["The assumption " ^ Concept_Package.quoted_name b ^
+              " is read as a concept fact that its text does not show",
+             "Please write it as " ^ quote (line_of_term print_ctxt fact)])
+        end)
+  end;
 
 (*a symbol that a declaration in a block of the concept writes: its template, the checks of
   6.16, the entry; the registration when its template is not the one in force (D15)*)
@@ -5911,6 +5987,7 @@ val setup =
     Concept_Instance.Value_Reading.add 0 separate_terms #>
     Concept_Type.Where_Reading.add 0 where_reading #>
     Concept_Package.Header_Reading.add 0 header_reading #>
+    Concept_Package.Header_Checked.add 0 header_checked #>
     Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>
     Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
       refuse_structure_in_for ctxt keyword vars) #>

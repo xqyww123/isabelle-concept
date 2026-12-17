@@ -707,13 +707,13 @@ val _ = refused_at line_one \<^theory> "H1.2: a later assumption written as C K,
   (hy (q_set ^ " and p: \"ht_cg (hqt (N :: 'a set))\""));
 \<close>
 
-text \<open>cost 26 (design 6): a name of the concept that reads as an abbreviation shows the class of
-  its assumption only once read.  The header classifies the assumption as written, the
-  declaration as checked.  The whole assumption is such a name: no source in the header, so a name
-  that only the assumption brings is closed, and a symbol that only it brings has no candidate.
-  The structure term is such a name, which reads as the structure under views of major parents:
-  class 4 in the header, which brings symbols only, class 2 in the declaration; so its symbol is
-  read, a name that only it brings is closed.  The tables differ; both left out of H1.7.\<close>
+text \<open>cost 26 (design 6, 12.3): an assumption whose class shows only once it is read.  The
+  header classifies it by its written shape, the stored concept by the checked proposition; where
+  the two differ, the header is refused at the first such assumption, with the concept fact that
+  it is, printed in the header's context, a major parent's view hidden.  (1) the whole assumption
+  is a name that reads as an abbreviation: no class in the header, class 2 stored; (2) the
+  structure term is such a name, which reads as the structure under the view of a major parent:
+  class 4 in the header, class 2 stored\<close>
 
 context ht_magma
 begin
@@ -725,24 +725,45 @@ begin
 abbreviation hmon where "hmon \<equiv> ht_monoid.ht_magma \<S>"
 end
 
-concept 'a ht_c26a = "'a ht_magma" + assumes a: "hab" and n: "x \<in> elems \<Longrightarrow> dvd2 x x"
+ML \<open>
+(*12.3's text for the assumption a, with the concept fact to write; pos: what a position of line
+  1 adds*)
+fun not_shown pos a fact =
+  cat_lines
+   ["The assumption \"" ^ a ^ "\"" ^ pos ^ " is read as a concept fact that its text does not show",
+    "Please write it as \"" ^ fact ^ "\"",
+    "At command \"concept\"" ^ pos];
+val _ =
+  refused_at line_one \<^theory> "cost 26 (1): the assumption is a name"
+    (fn msg => msg = not_shown " (line 1)" "a" "ht_drel \<S>")
+    "concept 'a ht_c26a = \"'a ht_magma\" + assumes a: \"hab\" and n: \"x \<in> elems \<Longrightarrow> dvd2 x x\"";
+val _ =
+  refused \<^theory> "cost 26 (2): the structure is a name"
+    (fn msg => msg = not_shown "" "cm" "ht_drel \<S>")
+    ("concept 'a ht_c26c = \"'a ht_monoid\"\n" ^
+     "  + assumes cm: \"ht_drel hmon\" and n: \"x \<in> elems \<Longrightarrow> dvd2 x x\"" ^
+     " and s: \"x \<in> elems \<Longrightarrow> x \<lhd> x\"");
+\<close>
+
+text \<open>written as the text says: accepted, and the name that the assumption brings is read\<close>
+
+concept 'a ht_c26a = "'a ht_magma" + assumes a: "ht_drel \<S>" and n: "x \<in> elems \<Longrightarrow> dvd2 x x"
 concept 'a ht_c26c = "'a ht_monoid"
-  + assumes cm: "ht_drel hmon" and n: "x \<in> elems \<Longrightarrow> dvd2 x x" and s: "x \<in> elems \<Longrightarrow> x \<lhd> x"
+  + assumes cm: "ht_drel \<S>" and n: "x \<in> elems \<Longrightarrow> dvd2 x x" and s: "x \<in> elems \<Longrightarrow> x \<lhd> x"
 
 ML \<open>
-fun var_names th = map (#1 o #1) (Term.add_vars (Thm.prop_of th) []);
-val thy = \<^theory>;
-val _ = check "cost 26: the assumption is a name"
-  (member (op =) (var_names @{thm ht_c26a.n}) "dvd2" andalso
-    has_key thy \<^const_name>\<open>ht_c26a\<close> "dvd2");
-val _ = check "cost 26: the structure is a name"
-  (member (op =) (var_names @{thm ht_c26c.n}) "dvd2" andalso
-    has_key thy \<^const_name>\<open>ht_c26c\<close> "dvd2");
-val _ = check "cost 26: the structure is a name, its symbol"
-  (stated @{thm ht_c26c.s} aconv
-    schematic \<^context>
-      "x \<in> ht_magma.elems (ht_monoid.ht_magma \<S>) \<Longrightarrow> ht_drel.dvd2 (ht_monoid.ht_magma \<S>) x x");
+val ctxt = \<^context>;
+val on_view =
+  schematic ctxt
+    "x \<in> ht_magma.elems (ht_monoid.ht_magma \<S>) \<Longrightarrow> ht_drel.dvd2 (ht_monoid.ht_magma \<S>) x x";
+val _ = check "cost 26 (1) written as the text says" (stated @{thm ht_c26a.n} aconv on_S);
+val _ = check "cost 26 (2) written as the text says" (stated @{thm ht_c26c.n} aconv on_view);
+val _ = check "cost 26 (2) written as the text says, its symbol" (stated @{thm ht_c26c.s} aconv on_view);
 \<close>
+
+text \<open>(1) with an argument: the assumption c that uses its symbol is checked first, and refused;
+  with the symbol's structure written, the text, its term printed without abbreviations
+  (\<open>\<inter>\<close> as \<open>inf\<close>, measured)\<close>
 
 context ht_magma
 begin
@@ -750,12 +771,106 @@ abbreviation hcq where "hcq M \<equiv> ht_cg (hqt (M \<inter> elems))"
 end
 
 ML \<open>
+fun c26q asms = "concept 'a ht_c26q = \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a\n  + assumes " ^ asms;
 val _ =
-  refused \<^theory> "cost 26: the assumption is a name with an argument"
+  refused \<^theory> "cost 26 (1): the assumption is a name with an argument"
     (String.isPrefix "Notation \"\<diamond>\" cannot be resolved")
-    ("concept 'a ht_c26q = \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a\n" ^
-     "  + assumes q: \"hcq N\" and c: \"a5 \<diamond> a5 = a5\"");
+    (c26q "q: \"hcq N\" and c: \"a5 \<diamond> a5 = a5\"");
+val _ =
+  refused \<^theory> "cost 26 (1): the assumption is a name with an argument, the symbol's structure written"
+    (fn msg => msg = not_shown "" "q" "ht_cg (hqt (inf N elems))")
+    (c26q "q: \"hcq N\" and c: \"a5 \<diamond>\<^bsub>hqt N\<^esub> a5 = a5\"");
 \<close>
+
+concept 'a ht_c26q = "'a ht_magma" + N :: "'a set" + a5 :: 'a
+  + assumes q: "ht_cg (hqt (inf N elems))" and c: "a5 \<diamond> a5 = a5"
+
+ML \<open>
+val _ = check "cost 26 (1) with an argument, written as the text says: its symbol"
+  (stated @{thm ht_c26q.c} aconv
+    schematic \<^context>
+      ("ht_cg.op5 (hqt (ht_c26q.N \<S> \<inter> ht_magma.elems (ht_c26q.ht_magma \<S>))) " ^
+       "(ht_c26q.a5 \<S>) (ht_c26q.a5 \<S>) = ht_c26q.a5 \<S>"));
+\<close>
+
+text \<open>the other shapes: (3), the third shape of design 6, the whole assumption a symbol that only
+  a class 4 assumption written after it brings, which reads as an instance (5.10); (4), a case of
+  (1), the whole assumption a name key that no structure here provides and that Isabelle reads
+  as an abbreviation of the theory; (5) a vacuous \<open>\<And>\<close> before C K, which design 6 does not
+  list.  Each has no class in the header and class 4 stored, so the same comparison refuses it.
+  Each written as the text says is accepted, and H1.7 below holds for it\<close>
+
+context ht_magma
+begin
+notation hpw (\<open>\<clubsuit>\<close>)
+end
+
+context ht_rel
+begin
+definition hk4 :: bool where "hk4 = True"
+end
+
+abbreviation (input) hk4 :: "'a set \<Rightarrow> bool" where "hk4 M \<equiv> ht_cg (hqt M)"
+
+ML \<open>
+val c263 = "concept 'a ht_c263 = a5 :: 'a + assumes ";
+val c264 = "concept 'a ht_c264 = \"'a ht_magma\" + N :: \"'a set\" + assumes ";
+val c265 = "concept 'a ht_c265 = \"'a ht_magma\" + N :: \"'a set\" + assumes ";
+val _ =
+  refused \<^theory> "cost 26 (3): a symbol that a later assumption brings, an instance"
+    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hmF a5\<^esub>")
+    (c263 ^ "a: \"\<clubsuit>\" and p: \"ht_magma (hmF a5)\"");
+val _ =
+  refused \<^theory> "cost 26 (4): a name key that Isabelle reads as an abbreviation"
+    (fn msg => msg = not_shown "" "q" "ht_cg (hqt N)")
+    (c264 ^ "q: \"hk4 N\"");
+val _ =
+  refused \<^theory> "cost 26 (5): a vacuous \<And>"
+    (fn msg => msg = not_shown "" "q" "ht_cg (hqt N)")
+    (c265 ^ "q: \"\<And>x :: 'a. ht_cg (hqt N)\"");
+\<close>
+
+concept 'a ht_c263 = a5 :: 'a
+  + assumes a: "ht_cg \<clubsuit>\<^bsub>hmF a5\<^esub>" and p: "ht_magma (hmF a5)"
+concept 'a ht_c264 = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg (hqt N)"
+concept 'a ht_c265 = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg (hqt N)"
+
+ML \<open>
+val _ = check "cost 26 (3) written as the text says"
+  (stated @{thm ht_c263.a} aconv
+    schematic \<^context> "Header_Test.ht_cg (ht_magma.hpw (hmF (ht_c263.a5 \<S>)))");
+\<close>
+
+text \<open>the text is printed with the table that the refused proposition is read with: in (3) with a
+  later structure term that has no own field, the symbol with its structure.  A redex at the
+  head is refused, the text giving its normal form; a redex in K is accepted.  In (1) with an
+  argument, an own field with a symbol prints by its symbol\<close>
+
+concept 'a ht_pt = pt :: 'a
+
+ML \<open>
+val _ =
+  refused \<^theory> "cost 26 (3): a later structure term without an own field"
+    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hmF (ht_pt.pt \<S>)\<^esub>")
+    "concept 'a ht_c26y = \"'a ht_pt\" + assumes a: \"\<clubsuit>\" and p: \"ht_magma (hmF pt)\"";
+val _ =
+  refused \<^theory> "cost 26: a redex at the head"
+    (fn msg => msg = not_shown "" "d" "ht_drel \<S>")
+    "concept 'a ht_c26l = \"'a ht_magma\" + assumes d: \"(\<lambda>s. ht_drel s) \<S>\"";
+val _ =
+  refused \<^theory> "cost 26 (1): an own field with a symbol in K"
+    (fn msg => msg = not_shown "" "q" "ht_cg (hqt (inf (N \<boxplus> N) elems))")
+    ("concept 'a ht_c26s = \"'a ht_magma\" + N :: \"'a set\"\n" ^
+     "  + op7 :: \"'a set \<Rightarrow> 'a set \<Rightarrow> 'a set\" (infixl \"\<boxplus>\" 70)\n" ^
+     "  + assumes q: \"hcq (op7 N N)\"");
+\<close>
+
+concept 'a ht_c26y = "'a ht_pt"
+  + assumes a: "ht_cg \<clubsuit>\<^bsub>hmF (ht_pt.pt \<S>)\<^esub>" and p: "ht_magma (hmF pt)"
+concept 'a ht_c26g = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg ((\<lambda>y. hqt y) N)"
+concept 'a ht_c26s = "'a ht_magma" + N :: "'a set"
+  + op7 :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<boxplus>\<close> 70)
+  + assumes q: "ht_cg (hqt (inf (N \<boxplus> N) elems))"
 
 
 section \<open>7. A qualifier, bare and with a structure\<close>
@@ -944,20 +1059,16 @@ text \<open>last, for every concept that a command above declares, those of the 
   the entries but their identities\<close>
 
 ML \<open>
-(*the declarations of cost 26 (section 1b)*)
-val left_out = [\<^const_name>\<open>ht_c26a\<close>, \<^const_name>\<open>ht_c26c\<close>];
 fun same_entry (e1: Concept_Notation.entry, e2: Concept_Notation.entry) =
   #key e1 = #key e2 andalso #term e1 aconv #term e2 andalso #pattern e1 = #pattern e2 andalso
   #category e1 = #category e2 andalso #concept e1 = #concept e2;
 val _ = check "H1.7: declarations seen" (not (null (! declared_tables)));
 val _ =
   ! declared_tables |> List.app (fn (name, stored) =>
-    if member (op =) left_out name then ()
-    else
-      check ("H1.7: the table of the header of " ^ quote name)
-        (case AList.lookup (op =) (! header_tables) name of
-          SOME read => eq_list same_entry (read, stored)
-        | NONE => false));
+    check ("H1.7: the table of the header of " ^ quote name)
+      (case AList.lookup (op =) (! header_tables) name of
+        SOME read => eq_list same_entry (read, stored)
+      | NONE => false));
 \<close>
 
 end
