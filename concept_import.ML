@@ -656,23 +656,26 @@ val _ =
 (* concept_import_simp *)
 
 (*a rule added to the selector Simpset, or deleted from it, the fixed rules and the equations of
-  the instances included (6.6), in the theory (Concept_Reasoner.on_theory) and on a level of a
-  block, that level's selector Simpset too (33.6 of the reasoning design).  pos: where the
-  attribute stands*)
+  the instances included (6.6), in the theory (Concept_Reasoner.on_theory), where the intro
+  table follows an addition (Concept_Reasoner.add_selector_rule), and on a level of a block, that
+  level's selector Simpset alone (33.6 of the reasoning design).  pos: where the attribute
+  stands*)
 val _ =
   Concept_Reasoner.setup_attribute \<^binding>\<open>concept_import_simp\<close>
     (fn pos =>
       let
-        fun change deleted f =
+        fun change deleted in_simpset in_theory =
           Thm.declaration_attribute (fn th => fn context =>
-            let val change_ss = Concept_Type.map_selector_simpset (f th) in
-              if Concept_Reasoner.on_level context andalso not (Concept_Reasoner.speaks context)
-              then change_ss context
-              else
-                Concept_Reasoner.on_theory {kind = "concept_import_simp", deleted = deleted} pos
-                  (Context.theory_map change_ss) context
-            end)
-      in Attrib.add_del (change false Simplifier.add_simp) (change true Simplifier.del_simp) end)
+            if Concept_Reasoner.on_level context andalso not (Concept_Reasoner.speaks context)
+            then Concept_Type.map_selector_simpset (in_simpset th) context
+            else
+              Concept_Reasoner.on_theory {kind = "concept_import_simp", deleted = deleted} pos
+                (in_theory th) context)
+      in
+        Attrib.add_del
+          (change false Simplifier.add_simp (Concept_Reasoner.add_selector_rule pos))
+          (change true Simplifier.del_simp Concept_Reasoner.delete_selector_rule)
+      end)
     "declaring a rule that rewrites a statement once the values of an instance are put into it";
 
 

@@ -235,7 +235,11 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31); and the
     forward-use rules in a traversal: where they act, their products, the count and the limit,
     the root, and the items passed over; and on the entries of a theory: completion, merge and
-    deletion (Forward_Use_Items_Test; CONCEPT_DESIGN_B_REASONING.md 28, 32).
+    deletion (Forward_Use_Items_Test; CONCEPT_DESIGN_B_REASONING.md 28, 32).  And the rules that
+    concept_import_simp adds to the selector Simpset and deletes from it
+    (Selector_Rule_World and the theories after it; CONCEPT_DESIGN_B_REASONING.md 33.6): the
+    orders, the goals told where a premise alone is rewritten, the shapes of rule, the rule about
+    concept that a rule under a view proves, deletion and the merge.
     Each check is an assertion, which fails the build; the theories also write what they check to
     NAME.out next to them.  The proofs are checked in place, so that the checks in them run in
     order.
@@ -424,6 +428,12 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Gap_Relation
     Late_Block_Warn
     Late_Compare
+    Selector_Rule_World
+    Selector_Rule_Orders
+    Selector_Rule_Shapes
+    Selector_Rule_Views
+    Selector_Rule_Delete
+    Selector_Rule_Merge
 
 session Concept_Item_Values_Test in "Item_Values" = Concept +
   description "

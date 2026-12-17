@@ -31,8 +31,8 @@ local
   and cj_pr = world_thm "cj_pr";
   val lk = world_thm "Lk" and cm_zmk = world_thm "cm_zmk" and h_ki = world_thm "h_ki";
   val uz = Global_Theory.get_thms world "uz" and vz = Global_Theory.get_thms world "vz";
-  val intro = Put.declared "concept_intro";
-  val deleted = Put.declared "concept_intro del";
+  val intro = S1.declared "concept_intro";
+  val deleted = S1.declared "concept_intro del";
   val extracted = Put.extracted;
   fun fed name ths = S1.feed (Concept_Reasoner.Concept_Definition name) ths;
   fun fed_apart name ths = S1.feed (Concept_Reasoner.Instance name) ths;
@@ -109,7 +109,7 @@ val _ =
 
 (*comm_monoid (un zmp) arrives as the product of fu at monoid (pr (un zmp) znp), after Ecg
   stored it at cg zgp in an earlier hand-over*)
-val with_fu = Put.declared "concept_extraction" fu;
+val with_fu = S1.declared "concept_extraction" fu;
 val _ =
   pair "Product"
     ([with_fu, intro ecg, extracted cg_zgp, extracted pr_zmp],

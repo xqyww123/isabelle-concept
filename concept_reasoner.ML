@@ -9,13 +9,13 @@ belongs here too: the attribute concept_intro with strengthening; the declaratio
 extraction rules by the attribute concept_extraction; assumption destruction with activation,
 for facts with and without premises; the activation list of a concept at its declaration; what
 a declaration in a theory stores, for a rule, an instance and an import, and the completion of
-what is stored, at the equations of declarations and for the rules that act forwards; the
-lookup table of the facts of a context, by which conditions are closed; extract_concepts, which
-takes given facts into both tables, as a function and as an attribute (on a theorem of a theory the
-attribute fills the intro table of the theory alone), and the function on the facts that a
-context indexes, which takes them where the option auto_concept_extraction is on; the handler
-of simp for the premises that the simplifier assumes; and what the check of the rules that cover
-a lemma (concept_fact.ML) asks of the table.
+what is stored, at the equations of declarations, for the rules that act forwards and for those
+added to the selector Simpset; the lookup table of the facts of a context, by which conditions
+are closed; extract_concepts, which takes given facts into both tables, as a function and as an
+attribute (on a theorem of a theory the attribute fills the intro table of the theory alone),
+and the function on the facts that a context indexes, which takes them where the option
+auto_concept_extraction is on; the handler of simp for the premises that the simplifier assumes;
+and what the check of the rules that cover a lemma (concept_fact.ML) asks of the table.
 *)
 
 (*** The intro table ***)
@@ -154,6 +154,10 @@ sig
   val add_instance_equations:
     {declaration: declaration, conditioned: bool, rewrites: thm list, pos: Position.T} ->
       Context.generic -> Context.generic
+  (*a rule of the user put into the selector Simpset of a theory, declared at the position, and
+    taken out of it*)
+  val add_selector_rule: Position.T -> thm -> theory -> theory
+  val delete_selector_rule: thm -> theory -> theory
   val rule_prop: thm -> term
   val has_work: theory -> term -> bool  (*for tests*)
   val premises_given: theory -> thm -> bool  (*for tests*)
@@ -592,6 +596,9 @@ type stored =
 fun first_rule ({rules, ...}: stored) =
   (case rules of Unmasked th => th | Masked alts => #1 (hd alts));
 
+(*the declarations that have made an entry of this depth*)
+fun walked_by (depth: depth option) = (case depth of SOME {walked, ...} => walked | NONE => []);
+
 (*whether a step of completion that gave values took the equations of an instance (32.3)*)
 fun closed (s: stored) =
   (case #depth s of SOME {record = SOME {closed, ...}, ...} => closed | _ => false);
@@ -978,9 +985,9 @@ fun left_side equation =
     #1 (Logic.dest_equals eq handle TERM _ => HOLogic.dest_eq (HOLogic.dest_Trueprop eq))
   end;
 
-(*the constant at the head of the left side; no constant has the empty name*)
-fun left_head ({equation, ...}: rewrite) =
-  (case Term.head_of (left_side equation) of Const (c, _) => c | _ => "");
+(*the constant at the head of a left side; no constant has the empty name*)
+fun head_constant l = (case Term.head_of l of Const (c, _) => c | _ => "");
+fun left_head ({equation, ...}: rewrite) = head_constant (left_side equation);
 
 (*What declares equations (32.3 of CONCEPT_DESIGN_B_REASONING.md): the definition of a concept, for
   its node equations and its mapped-leaf equations, by the name of the concept; an instance,
@@ -1009,8 +1016,11 @@ type equations = {instance: bool, in_body: bool, rewrites: rewrite list};
   completes by the late pass (32.5)*)
 datatype forward_acting = Arbitrary_Rule of term | Forward_Use_Rule of term;
 
-(*a declaration as a theory records it (32.2)*)
-datatype declared = Equations of equations | Forward_Acting of forward_acting;
+(*a declaration as a theory records it (32.2).  Selector_Rule: a rule that the user has added to
+  the selector Simpset (33.6), by the left sides of the rewrite rules that the simplifier makes
+  of it*)
+datatype declared =
+  Equations of equations | Forward_Acting of forward_acting | Selector_Rule of term list;
 
 fun forward_acting_prop (Arbitrary_Rule L) = L
   | forward_acting_prop (Forward_Use_Rule L) = L;
@@ -1019,6 +1029,9 @@ fun forward_acting_prop (Arbitrary_Rule L) = L
   from each other*)
 fun rule_declaration_name (Arbitrary_Rule L) = "rule " ^ print_rule_prop L
   | rule_declaration_name (Forward_Use_Rule L) = "forward-use rule " ^ print_rule_prop L;
+
+(*that of a rule added to the selector Simpset, by its proposition, apart from all of these*)
+fun selector_rule_name L = "selector rule " ^ print_rule_prop L;
 
 (*the constants at the heads of the left sides of the equations of a declaration*)
 fun declaration_heads ({rewrites, ...}: equations) = distinct (op =) (map left_head rewrites);
@@ -1216,10 +1229,13 @@ local
   entries; a deletion reads the sources (unregister_theory).  by_constant: for each constant,
   the entries whose structure terms have it, by their propositions with their keys, so that
   completion reads only the entries that an equation can meet.  declared: the declarations of
-  equations by their names (declaration_name), and the forward-acting rules by theirs
-  (rule_declaration_name); by_head: the names of the former by the constants at the heads of the
-  left sides of their equations; forward_acting: the names of the latter, so that a traversal
-  asks in one step whether there are any (31.4).
+  equations by their names (declaration_name), the forward-acting rules by theirs
+  (rule_declaration_name), and the rules added to the selector Simpset by theirs
+  (selector_rule_name); by_head: the names of the first by the constants at the heads of the
+  left sides of their equations, for what a registration is completed against: an added rule is
+  not there, for an entry registered after it is formed with it already; forward_acting: the
+  names of the forward-acting rules, so that a traversal asks in one step whether there are any
+  (31.4).
   pending: the declarations against which not every entry is completed: in a merge, those that
   one parent has and another has not, and those that a parent has pending; the step at the
   beginning of a theory completes against them, and every entry is completed against the
@@ -1454,15 +1470,15 @@ fun place_insert (key, prop) =
 fun fold_places f =
   Symtab.fold (fn (key, props) => Termtab.fold (fn (prop, ()) => f (key, prop)) props);
 
-(*the forward-acting rule leaves the record (32.8), and is pending no more*)
-fun forget_forward_acting rule =
-  let val name = rule_declaration_name rule in
-    Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending, joined,
-        work} =>
-      {entries = entries, by_constant = by_constant, declared = Symtab.delete_safe name declared,
-       by_head = by_head, forward_acting = Symtab.delete_safe name forward_acting,
-       pending = Symtab.delete_safe name pending, joined = joined, work = work})
-  end;
+(*the declaration of this name, that of a forward-acting rule or of a rule added to the selector
+  Simpset, leaves the record (32.8, 33.6), and is pending no more; neither is in by_head*)
+fun forget_declaration name =
+  Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending, joined,
+      work} =>
+    {entries = entries, by_constant = by_constant, declared = Symtab.delete_safe name declared,
+     by_head = by_head, forward_acting = Symtab.delete_safe name forward_acting,
+     pending = Symtab.delete_safe name pending, joined = joined, work = work});
+val forget_forward_acting = forget_declaration o rule_declaration_name;
 
 (*The only one that takes entries away: for the deletion of the rule that states the
   proposition rule.  The candidates are the places of the entries that the rule put, those of
@@ -1570,7 +1586,8 @@ fun theory_propositions thy = map (#2 o #1) (theory_entries thy);
 (*the declaration of this name that the theory has recorded*)
 fun declaration_of thy name = Symtab.lookup (#declared (Static.get thy)) name;
 
-(*the equations of the declaration of this name; none for a rule*)
+(*the equations of the declaration of this name; none for a forward-acting rule and for one added
+  to the selector Simpset*)
 fun equations_of thy name =
   (case declaration_of thy name of SOME (Equations e) => SOME e | _ => NONE);
 
@@ -1661,6 +1678,20 @@ fun record_forward_acting rule =
        forward_acting = Symtab.insert_set name forward_acting, pending = pending,
        joined = joined, work = work})
   end;
+
+(*a rule added to the selector Simpset, given with its name and its left sides, recorded; in the
+  theory it is completed against at once (add_selector_rule), so it is not pending*)
+fun record_selector_rule (name, lefts) =
+  Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending, joined,
+      work} =>
+    {entries = entries, by_constant = by_constant,
+     declared = Symtab.update (name, Selector_Rule lefts) declared, by_head = by_head,
+     forward_acting = forward_acting, pending = pending, joined = joined, work = work});
+
+(*the recorded rules of the selector Simpset, each with its name and its left sides*)
+fun recorded_selector_rules thy =
+  Symtab.fold (fn (name, Selector_Rule lefts) => cons (name, lefts) | _ => I)
+    (#declared (Static.get thy)) [];
 
 (*the recorded forward-acting rules, of both kinds*)
 fun recorded_rules thy =
@@ -7083,22 +7114,30 @@ fun canonical_variables prop =
 fun places_in names xs =
   map_filter (fn x => (case find_index (fn y => y = x) names of ~1 => NONE | i => SOME i)) xs;
 
+(*a record with its positions moved from the variables of prop onto those of prop', which calls
+  them as rename and renameT say*)
+fun moved_record prop (rename, renameT) prop' ({closed, brought = (is, js)}: depth_record) =
+  let
+    val (names, tnames) = canonical_variables prop;
+    val (names', tnames') = canonical_variables prop';
+  in
+    {closed = closed,
+     brought =
+      (places_in names' (map_filter (rename o nth names) is),
+       places_in tnames' (map_filter (renameT o nth tnames) js))}: depth_record
+  end;
+
 (*The row of a registration r under a source, with the depth note of what r was made from: its
   depth, none for an entry in its own right, and whether it has passed through an instance in a
   concept; the positions of the record moved from the variables of prop onto those of r's
-  proposition, which r calls as rename and renameT say (32.4, 32.5)*)
-fun noted_row prop (rename, renameT) ((depth, through_body): depth option * bool) source r =
+  proposition, which r calls as renames says (32.4, 32.5)*)
+fun noted_row prop renames ((depth, through_body): depth option * bool) source r =
   let
-    val (names, tnames) = canonical_variables prop;
-    val (row_names, row_tnames) = canonical_variables (Thm.prop_of (Form.thm_of (#fact r)));
-    fun placed names' row_names' ren is = places_in row_names' (map_filter (ren o nth names') is);
     val depth' =
       depth |> Option.map (fn {walked, record} =>
         {walked = walked,
          record =
-           record |> Option.map (fn {closed, brought = (is, js)} =>
-             {closed = closed,
-              brought = (placed names row_names rename is, placed tnames row_tnames renameT js)})});
+           Option.map (moved_record prop renames (Thm.prop_of (Form.thm_of (#fact r)))) record});
   in row_at (place r) source (depth', through_body) r end;
 
 (*whether the theory, or extra, has an entry of the proposition, as the theory writes it*)
@@ -7153,6 +7192,17 @@ fun late_rows_reaching thy known rules entries =
 type completion =
  {fact: Form.fact, safety: safety, walked: string list, record: depth_record option,
   through_body: bool, taken_apart: bool};
+
+(*The form of a theorem, made with the selector Simpset as it is now, where that is to be stored
+  beside the theorem: none where the conclusion stays as it is, and none where it comes to be
+  about a bare structure variable, for which the table has no key*)
+fun reformed ctxt th =
+  let val fact = the (Form.of_thm ctxt th) in
+    if canonical (Thm.concl_of (Form.thm_of fact)) aconv
+        canonical (Envir.beta_eta_contract (Thm.concl_of th)) orelse
+      is_some (schematic_head (Form.conclusion fact))
+    then NONE else SOME fact
+  end;
 
 (*The completions of an entry against the equations of one declaration, given with its name;
   the entry given as its theorem th0, with its mark, its depth and whether it has passed
@@ -7260,35 +7310,31 @@ fun completions ctxt (name, {instance, in_body, rewrites}: equations)
               TVars.fold (fn ((y', _), U) => fn z => if y' = y then #1 (dest_TVar U) else z)
                 renameT y;
             val (bs, bTs) = brought_in env valued;
-            val instantiated' = Drule.zero_var_indexes instantiated;
-            val fact = the (Form.of_thm ctxt instantiated');
-            val rule = Form.thm_of fact;
             val gives = not (null (#1 valued) andalso null (#2 valued));
-            val brought =
-              let val (names', tnames') = canonical_variables (Thm.prop_of rule)
-              in (places_in names' (map renamed bs), places_in tnames' (map renamedT bTs)) end;
           in
-            if canonical (Thm.concl_of rule) aconv
-                canonical (Envir.beta_eta_contract (Thm.concl_of instantiated')) orelse
-              is_some (schematic_head (Form.conclusion fact))
-            then NONE
-            else
-              SOME
-               {fact = fact,
-                safety =
-                  if conditioned andalso safety <> Unsafe then stored_safety thy rule
-                  else safety,
-                walked = name :: (case depth of SOME d => #walked d | NONE => []),
-                record =
-                  if gives then
-                    SOME
-                     {closed =
-                        (case record of SOME r => #closed r | NONE => false) orelse instance,
-                      brought = brought}
-                  else
-                    Option.map (fn {closed, ...} => {closed = closed, brought = brought}) record,
-                through_body = through_body orelse in_body,
-                taken_apart = exists (fn (_, _, j) => #taken_apart (nth rewrites j)) set}
+            reformed ctxt (Drule.zero_var_indexes instantiated) |> Option.map (fn fact =>
+              let
+                val rule = Form.thm_of fact;
+                val (names', tnames') = canonical_variables (Thm.prop_of rule);
+                val brought =
+                  (places_in names' (map renamed bs), places_in tnames' (map renamedT bTs));
+              in
+                {fact = fact,
+                 safety =
+                   if conditioned andalso safety <> Unsafe then stored_safety thy rule
+                   else safety,
+                 walked = name :: walked_by depth,
+                 record =
+                   if gives then
+                     SOME
+                      {closed =
+                         (case record of SOME r => #closed r | NONE => false) orelse instance,
+                       brought = brought}
+                   else
+                     Option.map (fn {closed, ...} => {closed = closed, brought = brought}) record,
+                 through_body = through_body orelse in_body,
+                 taken_apart = exists (fn (_, _, j) => #taken_apart (nth rewrites j)) set}
+              end)
           end
       end;
   in
@@ -7301,14 +7347,52 @@ fun completions ctxt (name, {instance, in_body, rewrites}: equations)
   one.  Each with the proposition of the entry and its position*)
 fun entry_completions ctxt declarations ((_, prop), s: stored) =
   let
-    val walked = (case #depth s of SOME d => #walked d | NONE => []);
     fun takes (name, {in_body, ...}: equations) =
-      not (member (op =) walked name) andalso not (#through_body s andalso in_body);
+      not (member (op =) (walked_by (#depth s)) name) andalso
+      not (#through_body s andalso in_body);
   in
     declarations s |> filter takes |> maps (fn declaration =>
       completions ctxt declaration (first_rule s, #safety s, #depth s, #through_body s)
       |> map (fn completion => (prop, completion, #pos s)))
   end;
+
+(*whether one of the left sides ls matches in t, whose variables are given no values; a bound
+  variable around the place is a fixed variable there, as the simplifier has it*)
+fun matches_within thy ls t =
+  occurrences ls t |> exists (fn ((binders, u), js) =>
+    let
+      val bounds = map_index (fn (i, (_, T)) => Free (Name.bound i, T)) (rev binders);
+      val u' = Term.subst_bounds (bounds, u);
+    in exists (fn j => Pattern.matches thy (nth ls j, u')) js end);
+
+(*The completion of a stored entry for rules that the user has added to the selector Simpset, given
+  by the left sides of their rewrite rules (33.6).  An added rule changes how entries are formed,
+  so where one of the left sides matches in the structure term of the entry as it stands, the
+  entry is formed again: once, whichever of them match, and with no value given to its
+  variables.  Its record and its mark stay, for nothing goes in front; the premises of a rule
+  are those of the user (32.4), so a conditional rule rewrites where the premises of the entry
+  give its own*)
+fun selector_completion ctxt lefts ((_, prop), s: stored) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val th = Thm.transfer thy (first_rule s);
+    val (_, _, t) = the (dest_fact thy (Thm.concl_of th));
+  in
+    if not (matches_within thy lefts t) then NONE
+    else
+      reformed ctxt th |> Option.map (fn fact =>
+        (prop,
+         {fact = fact, safety = #safety s, walked = walked_by (#depth s),
+          record =
+            Option.mapPartial #record (#depth s)
+            |> Option.map
+              (moved_record (Thm.prop_of th) (SOME, SOME) (Thm.prop_of (Form.thm_of fact))),
+          through_body = #through_body s, taken_apart = false}: completion,
+         #pos s))
+  end;
+
+(*the entries of the theory that rules of the selector Simpset with these left sides can meet*)
+fun entries_with_left_sides thy lefts = entries_with thy (map head_constant lefts);
 
 (*The rows that completions put, each given with the proposition of the entry completed and
   the position of that entry, as a rule of the system is stored: the own entries of each,
@@ -7482,9 +7566,11 @@ fun complete_rule rule thy =
   two that are not one object.  A forward-acting rule is due at an entry that reaches it where it
   is pending: at a joined place a parent that has recorded it has walked the entry, and the
   products' notes join as the entries' do; the entry is walked once for the rules due there,
-  unless one parent has done them all (32.5, 32.6).  Where every parent has completed against
-  everything, nothing is done.  One writing; Theory.at_begin applies its functions until none has
-  anything to do; after this one nothing is pending*)
+  unless one parent has done them all (32.5, 32.6).  So is a rule added to the selector Simpset
+  (33.6), at the entries that it rewrites; one that a parent has deleted comes back from another
+  as an addition, for the record of the first has it no more.  Where every parent has completed
+  against everything, nothing is done.  One writing; Theory.at_begin applies its functions until
+  none has anything to do; after this one nothing is pending*)
 fun complete_merge thy =
   let
     val {pending, joined} = merge_state thy;
@@ -7512,6 +7598,8 @@ fun complete_merge thy =
     val pending_rules =
       recorded_rules thy |> map (fn rule => (rule_declaration_name rule, rule))
       |> filter (fn (name, _) => Symtab.defined pending name);
+    val pending_selector_rules =
+      recorded_selector_rules thy |> filter (fn (name, _) => Symtab.defined pending name);
     val reach = reached_rules thy (map #2 pending_rules);
     fun rules_due entry =
       let
@@ -7532,7 +7620,12 @@ fun complete_merge thy =
         completing thy' (late_rows thy' (known_in thy' Termtab.empty) reach walks)
           (fn ctxt =>
             maps (fn (entry, declaration) => entry_completions ctxt (K [declaration]) entry)
-              (at_pending @ at_joined)))
+              (at_pending @ at_joined) @
+            map_filter (fn entry =>
+                selector_completion ctxt
+                  (pending_selector_rules |> filter (fn (name, _) => due name entry) |> maps #2)
+                  entry)
+              (entries_with_left_sides thy' (maps #2 pending_selector_rules))))
     |> merge_done
   end;
 
@@ -7546,10 +7639,17 @@ val _ =
   user registered (30), then the part of the theory (unregister_theory), with its record where it
   is an introduction rule about an arbitrary structure or such an entailment; what the sources
   that stay put there is registered again, and so completed again as every registration is,
-  without the entailment: both deletions so (31.6).  Whether the rule was there*)
+  without the entailment: both deletions so (31.6).  It may have been there before a rule was
+  added to the selector Simpset, whose completion of it has left with it: it is completed for
+  these rules too.  Whether the rule was there*)
 fun unregister_and_complete prop thy =
   (case unregister_theory prop (Concept_Package.delete_entailment prop thy) of
-    SOME (put_back, thy') => (true, register_theory (K (put_back, [])) thy')
+    SOME (put_back, thy') =>
+      (true,
+       thy' |> write_theory (fn thy'' =>
+        completing thy'' (put_back, []) (fn ctxt =>
+          map_filter (selector_completion ctxt (maps #2 (recorded_selector_rules thy'')))
+            (table_entries (put_rows put_back Symtab.empty)))))
   | NONE => (false, thy));
 
 
@@ -7631,6 +7731,15 @@ fun rewrite_concept_rule thy e =
       in if exists useless concept_prems then NONE else SOME rule end
   end;
 
+(*the rules about concept that equations of the selector Simpset prove (rewrite_concept_rule),
+  registered in the theory: unsafe, without names, at pos, in the form that the equations give*)
+fun add_rewrite_concept_rules pos through_body equations thy =
+  (case map_filter (rewrite_concept_rule thy) equations of
+    [] => thy
+  | rules =>
+      add_system_entries pos
+        (map (fn rule => {rule = rule, safety = Unsafe, through_body = through_body}) rules) thy);
+
 (*The way of an instance declaration to put its rewrites into a selector Simpset and all of its
   equations to completion; those that the type layer gives are not put in, as the selector
   simproc applies them already.  declaration: what declares them, which gives all of its
@@ -7643,26 +7752,55 @@ fun rewrite_concept_rule thy e =
   application to the theory has recorded the declaration and completed the entries, which every
   context reads, and the contextual part is not completed.  A Concept_Definition, as tests feed
   one, has its equations completed as those of a concept are: not taken apart, and with none of
-  the type layer.  Last, on a theory, the rule about concept that each rewrite proves
-  (rewrite_concept_rule) is registered, unsafe, at pos, in the form that the rewrites give*)
+  the type layer.  Last, on a theory, the rule about concept that each rewrite proves is
+  registered (add_rewrite_concept_rules)*)
 fun add_instance_equations {declaration, conditioned, rewrites, pos} =
   let
     val taken_apart = (case declaration of Instance _ => true | Concept_Definition _ => false);
     fun rewrite e =
       {equation = e, conditions = if conditioned then 1 else 0, taken_apart = taken_apart};
-    fun register [] thy = thy
-      | register rules thy =
-          add_system_entries pos
-            (map (fn rule =>
-              {rule = rule, safety = Unsafe, through_body = in_body thy declaration}) rules) thy;
   in
     Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
     #> Context.mapping (fn thy =>
       thy
       |> complete_against declaration
         (map rewrite rewrites @ type_layer_equations thy declaration)
-      |> register (map_filter (rewrite_concept_rule thy) rewrites)) I
+      |> add_rewrite_concept_rules pos (in_body thy declaration) rewrites) I
   end;
+
+(*A rule that the user adds to the selector Simpset (33.6 of CONCEPT_DESIGN_B_REASONING.md, 6.6 of
+  CONCEPT_DESIGN_E_IMPORT.md): the rule put in and recorded, and the entries that it rewrites as
+  they stand completed (selector_completion); what that stores is stored as every completion is,
+  alone.  An entry registered from now on is formed with the rule.  A rule that the selector
+  Simpset has already is followed too: so a fixed rule or an equation of an instance that a
+  merge has brought back, which the merge does not follow.  Last the rule about concept that it
+  proves, as for a rewrite of an instance: each equation of the selector Simpset under views of
+  major parents needs it (5.1).  pos: where the attribute stands*)
+fun add_selector_rule pos th thy =
+  let
+    val thy' =
+      Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp th)) thy;
+    val rewrite_rules = Concept_Type.selector_rewrite_rules (Proof_Context.init_global thy') th;
+    val lefts = map #1 rewrite_rules;
+  in
+    thy'
+    |> record_selector_rule (selector_rule_name (rule_prop th), lefts)
+    |> write_theory (fn thy'' =>
+        let val ctxt = Proof_Context.init_global thy'' in
+          pass_entries ctxt Termtab.empty
+            (map_filter (selector_completion ctxt lefts) (entries_with_left_sides thy'' lefts))
+        end)
+    (*a rewrite rule of another relation than == proves none*)
+    |> add_rewrite_concept_rules pos false
+        (filter (can Logic.dest_equals o Thm.concl_of) (map #2 rewrite_rules))
+  end;
+
+(*The rule taken out of the selector Simpset, and out of the record where the user has added it.
+  Nothing is formed again: every entry stays, those that the rule has completed and the rule
+  about concept among them (33.6); a merge with a theory that still has the rule brings it back*)
+fun delete_selector_rule th =
+  Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.del_simp th)) #>
+  forget_declaration (selector_rule_name (rule_prop th));
 
 (*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
   from concept t to the declared concept is taken apart.  pos: where the instance is declared*)

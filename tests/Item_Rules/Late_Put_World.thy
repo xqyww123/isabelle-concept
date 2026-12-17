@@ -114,18 +114,8 @@ struct
 
 structure R = Concept_Reasoner;
 
-(*the theory that the attribute text, as "concept_intro del", gives on th*)
-fun declared text th thy =
-  let
-    val ctxt = Proof_Context.init_global thy;
-    val toks =
-      Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
-    val src =
-      Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
-  in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] (Thm.transfer thy th) thy) end;
-
 (*th handed over to the theory*)
-val extracted = declared "extract_concepts";
+val extracted = S1.declared "extract_concepts";
 
 (*a theory below world of this name, made by the steps in their order*)
 fun made world name steps =

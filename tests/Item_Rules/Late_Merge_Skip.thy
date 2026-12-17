@@ -14,19 +14,15 @@ local
   fun ancestor name =
     the (find_first (fn a => Context.theory_base_name a = name) (Theory.ancestors_of \<^theory>));
   val world = ancestor "Late_FG_World";
-  fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
-  val low = child "Late_Skip_Low" [world] (Config.put_global Concept_Reasoner.extraction_limit 0);
+  val low = S1.child "Late_Skip_Low" [world] (Config.put_global Concept_Reasoner.extraction_limit 0);
   fun pieces thy = length (#pieces (Concept_Reasoner.stored_work thy));
   fun merged name other = Theory.begin_theory (name, Position.none) [other, low];
   fun with_lf thy =
-    Thm.theory_attributes
-      [Attrib.attribute_global thy (Attrib.check_src (Proof_Context.init_global thy)
-        (Token.make_src ("concept_intro", Position.none) []))]
-      (Global_Theory.get_thm thy "Late_FG_World.Lf") thy |> #2;
+    S1.declared "concept_intro" (Global_Theory.get_thm thy "Late_FG_World.Lf") thy;
   val not_done = ancestor "Late_Road_A";
-  val done = child "Late_Skip_Done_Lf" [not_done] with_lf;
+  val done = S1.child "Late_Skip_Done_Lf" [not_done] with_lf;
   val low_lf =
-    child "Late_Skip_Low_Lf" [world] (Config.put_global Concept_Reasoner.extraction_limit 0 #> with_lf);
+    S1.child "Late_Skip_Low_Lf" [world] (Config.put_global Concept_Reasoner.extraction_limit 0 #> with_lf);
   val skip = merged "Late_Skip_Done" done;
   val control = Theory.begin_theory ("Late_Skip_Control", Position.none) [not_done, low_lf];
 in

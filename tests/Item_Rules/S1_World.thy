@@ -97,6 +97,19 @@ fun feed declaration ths =
     (R.add_instance_equations
       {declaration = declaration, conditioned = false, rewrites = ths, pos = Position.none});
 
+(*the theory that the attribute text, as "concept_intro del", gives on th*)
+fun declared text th thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val toks =
+      Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
+    val src =
+      Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
+  in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] (Thm.transfer thy th) thy) end;
+
+(*a theory with these parents, made here and ended*)
+fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
+
 (*a check of a goal by concept_fact*)
 fun expect ctxt label s expect_proved =
   verdict (Proof_Context.theory_of ctxt) label (proves ctxt s) expect_proved;

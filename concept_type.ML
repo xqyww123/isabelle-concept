@@ -95,6 +95,7 @@ sig
   val meta_true_conv: Proof.context -> conv
   val has_meta_true_redex: term -> bool
   val selector_simplify: Proof.context -> thm -> thm option
+  val selector_rewrite_rules: Proof.context -> thm -> (term * thm) list
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   datatype rewrite_origin =
     Comes_From_Clause of string * Position.T | Comes_From_Instance of string |
@@ -2060,6 +2061,12 @@ fun selector_simplify ctxt th =
       (put_selector_simpset ctxt'
         |> Simplifier.set_mksimps_context (fn prem => fn ctxt'' =>
             ([], Simplifier.add_prems [prem] ctxt''))) th) ctxt;
+
+(*the rewrite rules that the simplifier makes of a theorem for the selector Simpset, each with its
+  left side: a theorem P that is no equation gives the rule P == True*)
+fun selector_rewrite_rules ctxt th =
+  Simplifier.mk_rrules (put_selector_simpset ctxt) (Thm.transfer' ctxt th)
+  |> map (fn {elhs, thm, ...} => (Thm.term_of elhs, Thm.transfer' ctxt thm));
 
 end;
 

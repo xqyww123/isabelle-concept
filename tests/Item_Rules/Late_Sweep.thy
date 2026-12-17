@@ -16,20 +16,11 @@ ML \<open>
 local
   fun ancestor name =
     the (find_first (fn a => Context.theory_base_name a = name) (Theory.ancestors_of \<^theory>));
-  (*the theory that the attribute text gives on th, as Arbitrary_Structure_Rules_Test applies one*)
-  fun declared text th thy =
-    let
-      val ctxt = Proof_Context.init_global thy;
-      val toks =
-        Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
-      val src =
-        Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
-    in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] th thy) end;
   fun at base n =
     Theory.begin_theory ("Late_Sweep_" ^ string_of_int n, Position.none) [base]
     |> Context_Position.set_visible_global false
     |> Config.put_global Concept_Reasoner.extraction_limit n
-    |> (fn thy => declared "concept_intro" (Global_Theory.get_thm thy "Late_FG_World.Lf") thy);
+    |> (fn thy => S1.declared "concept_intro" (Global_Theory.get_thm thy "Late_FG_World.Lf") thy);
   val a = ancestor "Late_Road_A";
   val b = ancestor "Late_Road_B";
   val zk = Const (\<^const_name>\<open>zk\<close>, \<^typ>\<open>int group\<close>);
