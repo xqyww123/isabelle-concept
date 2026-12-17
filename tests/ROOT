@@ -67,8 +67,8 @@ session Concept_Type_Notation_Test in "Type_Notation" = Concept +
 session Concept_Search_Test in "Search" = Concept +
   description "
     Zone A: the search of concept_fact (concept_search.ML): its kernel against a model, the
-    closing of conditions, searches inside searches, the bounds on goals and depth, values of
-    the variables that a rule leaves, and the cache of whole searches
+    closing of conditions and its premise states, searches inside searches, the bounds on goals
+    and depth, values of the variables that a rule leaves, and the cache of whole searches
     (ai-artifacts/CONCEPT_FACT_SEARCH_NO_EXTENSION_PLAN.md, CONCEPT_FACT_CONDITION_PLAN.md,
     WITH_CONCEPT_CACHE_PLAN.md 8.1), the index within a key of the intro table
     (concept_A_within_key_index_design_2026-12-12), and what a tool asks of a lemma: the
@@ -91,6 +91,7 @@ session Concept_Search_Test in "Search" = Concept +
     Search_Nested_Test
     Facts_Test
     Hypotheses_Test
+    Premise_States_Test
     Closing_Level_Test
     Goal_Bound_Test
     Search_Values_Test

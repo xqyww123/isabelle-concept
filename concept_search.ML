@@ -1359,6 +1359,9 @@ sig
   val count_goals_for_tests: int Unsynchronized.ref -> Proof.context -> Proof.context
   val count_closings_for_tests: {held: int Unsynchronized.ref, opened: int Unsynchronized.ref} ->
     Proof.context -> Proof.context
+  val count_premise_states_for_tests:
+    {made: int Unsynchronized.ref, found: int Unsynchronized.ref, noted: int Unsynchronized.ref} ->
+    Proof.context -> Proof.context
   val distinct_states: thm Seq.seq -> thm Seq.seq
   type found = {derivation: Concept_Reasoner.derivation, closed: thm list}
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
@@ -2012,37 +2015,10 @@ fun with_final_solver final ctxt =
     |> Simplifier.set_subgoaler (Simplifier.asm_simp_tac o without)
   end;
 
-(*The ready-made solver of a call, the results of one sequence: the solver that looks up facts,
-  on the subgoal as it stands; then asm_full_simp_tac on the subgoal in the simpset of the
-  context of the solver (call_simpset), HOL's unsafe solver holding the facts in hand
-  (with_facts_in_hand).  In that simplification alone, the simplifier tries at its end the solver that
-  looks up facts, on what it leaves of the subgoal, and after its states those of the other
-  unsafe solvers (with_final_solver); the looper follows where none gives a state.  It does not
-  try it on the subgoal as it stood: where the simplification changes nothing, Conv.gconv_rule
-  keeps the state, and the solver that looks up facts would give again the states that it has
-  given; there the other solvers act at once, and the looper where none of them gives a state.
-  On the conditions of the rules that the simplifier tries it takes no part: the simplifier
-  rewrites as it rewrites without it.  It is made where the simplification starts; the simpset
-  of the call, in which a solver of the user's runs, has no such solver*)
-val simplifier_solver =
-  Simplifier.mk_solver "the simplifier" (fn ctxt =>
-    Simplifier.solver ctxt lookup_solver APPEND'
-      SUBGOAL (fn (written, i) =>
-        let
-          val at_end =
-            Simplifier.mk_solver "concept_fact lookup" (fn ctxt' =>
-              SUBGOAL (fn (goal, j) =>
-                if goal aconv written then no_tac
-                else Simplifier.solver ctxt' lookup_solver j));
-        in Simplifier.asm_full_simp_tac (with_final_solver at_end ctxt) i end));
-
-(*the ready-made closings: none; the lookup alone; the simplifier, with a bound on its steps or
-  without*)
+(*the ready-made closings: none; the lookup alone; the simplifier (simplifier, below)*)
 val no_closing: closing = {solver = Simplifier.mk_solver "nothing" (K (K no_tac)), bound = NONE};
 
 val lookup_only: closing = {solver = lookup_solver, bound = NONE};
-
-fun simplifier bound : closing = {solver = simplifier_solver, bound = bound};
 
 
 
@@ -2940,7 +2916,8 @@ fun local_prem_thms ctxt =
   premises of its contextual simpset: those that the simplifier around the outermost search has
   assumed, not those that the solver concept_fact or Concept_Reasoner.give_premises puts into
   the context of that search.  The simplifier of a closing assumes them a second time from the
-  subgoal, and local_prem_thms reads them once*)
+  subgoal, and local_prem_thms reads them once.  for_closing puts on the context of a premise
+  state what this puts for a closing*)
 fun solver_context_of simpset in_force ctxt =
   ctxt
   |> Concept_Type.put_closing_simpset simpset
@@ -3033,7 +3010,8 @@ fun solutions solver on_give_up ctxt ({fix, thaw_thm, ...}: Concept_Type.fixing)
   within that bound; without one it opens no counter, and they count on the counters open in
   ctxt, as the steps of the simplifier there do.  The goals that the searches inside it tell
   count on a counter of its own too, within goals, and on those around it: where one of those
-  has reached its bound, STOP.  What f raises goes through*)
+  has reached its bound, STOP.  What f raises goes through.  for_closing puts on the context of a
+  premise state what this puts for a closing*)
 fun within_bounds ({bound, ...}: closing) goals f ctxt =
   let
     val within_steps =
@@ -3218,15 +3196,18 @@ fun key_terms
   maps (fn {prop, hyps, how = _, prems, fresh = _}: Intro.handled => prop :: hyps @ prems) handled;
 
 
+(*where a run of the solver stands in a situation of a search: the distance, the steps and the
+  entries under way of the situation.  What a search started inside the run reads*)
+type at = int * int * (int * int) list;
+
 (*What a run of the solver gave on a subgoal.  Closed: a theorem, by the solver of that name;
   it holds wherever the subgoal stands.  Open: none; bound, the bound of the closing that it
   reached.  Where no search started inside the run (at NONE), that holds wherever the subgoal
   stands in the search: only a search inside reads the situation.  Else it holds only where a
-  new run would read what it read: at, the distance, the steps and the entries under way of its
-  situation*)
+  new run would read what it read, at its at*)
 datatype memo =
     Closed of thm * string
-  | Open of {at: (int * int * (int * int) list) option, bound: bound option};
+  | Open of {at: at option, bound: bound option};
 
 (** the search **)
 
@@ -3239,6 +3220,299 @@ structure Keys =
   told that number (Solver_Context), and H ==> c under no hypothesis is the same term as c
   under H*)
 structure Subgoals = Table(type key = int * term val ord = prod_ord int_ord Term_Ord.fast_term_ord);
+
+
+(** the ready-made solver simplifier, with the premise states of a search **)
+
+(*What a premise state gives a closing on a subgoal L ==> c, decided where it is made, from the
+  equation (L ==> PROP ?X) == R of L simplified as asm_full_simp_tac simplifies them
+  (Simplifier.asm_full_simp_premises) and the context that comes with it: where R has no ?X,
+  the equation alone, which takes the subgoal to R; where a context comes, R is L' ==> PROP ?X,
+  and the equation goes with the context in which c is then rewritten; else nothing to use.  No
+  context comes where a rule or procedure on an implication has left ?X elsewhere than as the
+  conclusion of R, or where the premises of R are not those under which ?X was last
+  rewritten*)
+datatype premise_rewriting =
+  Equation of thm | With_Context of thm * Proof.context | Nothing_To_Use;
+
+(*What the ready-made solver simplifier keeps, in one search, of the premises L of a subgoal
+  L ==> c under its parameters, for each number of hypotheses in force and L, as the memo keeps
+  closings: what it gives a closing; the simplifier steps and the goals that the making counted,
+  and the way of what its goals counted last, without the way of the closing that made it,
+  where they counted one; where the making started a search, where it stood, the only place in
+  which a state that gives something holds.  Of a state that gives nothing to use nothing is
+  used, in any situation*)
+type premise_state =
+ {rewriting: premise_rewriting, steps: int, goals: int, way: Intro.entry list option,
+  at: at option};
+
+(*the premise states of the search in whose situation the solver of a closing runs (inside)*)
+structure Premise_States = Proof_Data
+(
+  type T = premise_state list Subgoals.table Unsynchronized.ref option;
+  fun init _ = NONE;
+);
+
+(*for tests, where one is put: counters of the makings of premise states begun, a making that
+  a bound stops included, of the states found, and of those found that noted a search*)
+structure Premise_States_Counter = Proof_Data
+(
+  type T =
+    {made: int Unsynchronized.ref, found: int Unsynchronized.ref,
+      noted: int Unsynchronized.ref} option;
+  fun init _ = NONE;
+);
+
+fun count_premise_states_for_tests counters = Premise_States_Counter.put (SOME counters);
+
+(*The context of a premise state made ready for a closing on a subgoal, from being the context
+  of the closing: what the context of a closing carries for that closing alone put on it, as
+  inside, solve, solver_context_of, the fixing and within_bounds put it there: the searches
+  around, the notes of the searches started, the counters of steps and goals, what the solver
+  is told, the premises of with_premises; and the subgoal declared, and the number of fixed
+  type variables raised to the larger of the two.  A datum that one of those puts later must be
+  put here too.
+  Not put: the final solver and the subgoaler of the closing (with_final_solver); the state
+  keeps those of the closing that made it.  That is harmless: the final solver takes no part in
+  the rewriting, as the subgoaler drops it, and the unsafe solvers that act in its place read
+  the facts in hand from the context they run in.  The meters of the making stay open in the
+  state's context and count every later rewriting there; that is harmless too: they have no
+  bound and are not read after the making.
+  Its fixed variables and its counter of bound names stay its own: the state serves a closing
+  where they fit it (fits_closing)*)
+fun for_closing from subgoal ctxt =
+  ctxt
+  |> Around.put (Around.get from)
+  |> Concept_Type.searches_noted_as from
+  |> Simp_Steps.inherit from
+  |> Goal_Count.inherit from
+  |> Solver_Context.put (Solver_Context.get from)
+  |> Premises.put (Premises.get from)
+  |> Concept_Type.fixed_types_as from
+  |> Variable.declare_term subgoal;
+
+(*the name that the next bound variable of ctxt gets; ctxt itself is not changed.  Bound names
+  keep the order of their numbers under string_ord (Name.bound, name.ML)*)
+fun next_bound_name ctxt = #1 (Term.dest_Free (#1 (Variable.next_bound ("", dummyT) ctxt)));
+
+(*Whether the context of a premise state fits the closing on a subgoal, from being the context
+  of the closing: every free variable of the subgoal that from fixes is fixed there, with the
+  same declared type, every type variable of the subgoal has the same sort there, and the
+  counter of bound names there is not below that of from.  Then the variables that the fixing
+  of the closing has made are fixed there, and no name made there is one of them
+  (Concept_Type.fix_schematics_except).  A parameter has no declared type in either context:
+  where it occurs in L, the key fixes its type; elsewhere only its name matters*)
+fun fits_closing from subgoal ctxt =
+  forall (fn (x, _) =>
+      not (Variable.is_fixed from x) orelse
+        Variable.is_fixed ctxt x andalso
+          Variable.default_type ctxt x = Variable.default_type from x)
+    (Term.add_frees subgoal []) andalso
+  forall (fn (a, _) => Variable.def_sort ctxt (a, ~1) = Variable.def_sort from (a, ~1))
+    (Term.add_tfrees subgoal []) andalso
+  is_greater_equal (string_ord (next_bound_name ctxt, next_bound_name from));
+
+(*ctxt with the book b in front of the books of the searches around (Around)*)
+fun with_book b =
+  Around.map (Option.map (fn {levels, closing, simpset, call_prems, options, counted, books} =>
+    {levels = levels, closing = closing, simpset = simpset, call_prems = call_prems,
+     options = options, counted = counted, books = b :: books}));
+
+(*The premise state of the search for the subgoal body, L ==> c, of a closing in context ctxt,
+  its parameters fixed there; the search's table, the level of the situation, the way counted
+  last by the call.  The first state of the table for the number of hypotheses in force and L
+  that is usable is used, as a hit of the cache of searches is (cached): it holds in the
+  situation, its goals and steps fit the room of the counters, and its context fits the closing
+  (fits_closing); its goals and steps are charged, its way is written into counted, and it notes
+  a search where its making started one.  A state that gives nothing to use is usable anywhere,
+  and nothing of it is used (no charge, no search noted, no way written): the closing then costs
+  what the call without premise states costs.  Where none is usable, one is made, which counts
+  its steps and goals on the counters of the closing as it goes and so reaches a bound where the
+  call without premise states reaches it, and is kept where the counters have not reached their
+  bounds.  Whether its goals counted a way, a book of its own tells, as the book of a search
+  tells the cache*)
+fun premise_state_of table ({dist, steps = level_steps, under_way, way = level_way, ...}: level)
+    counted ctxt body =
+  let
+    val at = (dist, level_steps, map #2 under_way);
+    val prems = Drule.strip_imp_prems body;
+    val key =
+      (hypotheses_in_force ctxt, Logic.list_implies (map Thm.term_of prems, Term.dummy_prop));
+    fun usable ({rewriting = Nothing_To_Use, ...}: premise_state) = true
+      | usable {rewriting, steps, goals, at = at', ...} =
+          (case at' of SOME a => a = at | NONE => true) andalso
+          room_for Goal_Count.room goals ctxt andalso room_for Simp_Steps.room steps ctxt andalso
+          (case rewriting of
+            With_Context (_, ctxt') => fits_closing ctxt (Thm.term_of body) ctxt'
+          | _ => true);
+    fun count which =
+      Premise_States_Counter.get ctxt |> Option.app (ignore o Unsynchronized.inc o which);
+    fun use (state as {rewriting = Nothing_To_Use, ...}: premise_state) = (count #found; state)
+      | use (state as {steps, goals, way, at = at', ...}) =
+          (count #found;
+           if is_some at' then (count #noted; Concept_Type.note_search ctxt) else ();
+           Goal_Count.charge goals ctxt;
+           Simp_Steps.charge steps ctxt;
+           Option.app (fn w => counted := w @ level_way) way;
+           state);
+    fun make () =
+      let
+        val _ = count #made;
+        val book = Unsynchronized.ref no_book;
+        val (ctxt1, read_steps) = Simp_Steps.meter (with_book book ctxt);
+        val (ctxt2, read_goals) = Goal_Count.meter ctxt1;
+        val ((equation, context), started) =
+          Concept_Type.searches_started
+            (fn ctxt' => Simplifier.asm_full_simp_premises ctxt' prems) ctxt2;
+        val x = Thm.term_of (Drule.strip_imp_concl (Thm.lhs_of equation));
+        val rewriting =
+          if not (Logic.occs (x, Thm.term_of (Thm.rhs_of equation)))
+          then Equation equation
+          else
+            (case context of
+              SOME state_ctxt => With_Context (equation, state_ctxt)
+            | NONE => Nothing_To_Use);
+        val state: premise_state =
+          {rewriting = rewriting, steps = read_steps (), goals = read_goals (),
+           way =
+            if #counted (! book)
+            then SOME (take (length (! counted) - length level_way) (! counted))
+            else NONE,
+           at = if started then SOME at else NONE};
+      in
+        if has_room ctxt then Unsynchronized.change table (Subgoals.cons_list (key, state))
+        else ();
+        state
+      end;
+  in
+    (case find_first usable (Subgoals.lookup_list (! table) key) of
+      SOME state => use state
+    | NONE => make ())
+  end;
+
+(*(A ==> B) == (A ==> B') from B == B', without the hypothesis A (disch, raw_simplifier.ML)*)
+fun disch A eq =
+  Thm.implies_elim
+    (Thm.instantiate
+      (TVars.empty,
+        Vars.make3 ((("A", 0), propT), A) ((("B", 0), propT), Thm.lhs_of eq)
+          ((("C", 0), propT), Thm.rhs_of eq))
+      Drule.imp_cong)
+    (Thm.implies_intr A eq);
+
+(*The subgoal body L ==> c of a closing in context ctxt rewritten by what a premise state gives
+  (premise_rewriting): by the equation alone, to R; or to L' ==> c', c rewritten to c' by the
+  simplifier in the state's context made ready for the closing (for_closing), with the prover of
+  asm_full_simp_tac.  None where the state gives nothing to use.  ?X is the conclusion of the
+  equation's left side (Raw_Simplifier.rewrite_premises)*)
+fun body_eq_by_state ctxt rewriting body =
+  let
+    val c = Drule.strip_imp_concl body;
+    fun at_c eq =
+      let val x = Term.dest_Var (Thm.term_of (Drule.strip_imp_concl (Thm.lhs_of eq)))
+      in Thm.instantiate (TVars.empty, Vars.make1 (x, c)) eq end;
+  in
+    (case rewriting of
+      Equation eq => SOME (at_c eq)
+    | With_Context (eq, state_ctxt) =>
+        let
+          val eq_c = at_c eq;
+          val ctxt' = for_closing ctxt (Thm.term_of body) state_ctxt;
+          val rewritten =
+            Raw_Simplifier.rewrite_cterm (true, true, true)
+              (Simplifier.simp_tac_prover ctxt') ctxt' c;
+          val prems' = Drule.strip_imp_prems (Thm.rhs_of eq_c);
+        in SOME (Thm.transitive eq_c (fold_rev disch prems' rewritten)) end
+    | Nothing_To_Use => NONE)
+  end;
+
+(*Subgoal i of st, of a closing in context ctxt, rewritten under its parameters, fixed as the
+  simplifier fixes them, by the premise state of the search (premise_state_of,
+  body_eq_by_state).  The rewriting differs from that of asm_full_simp_tac in two ways: the
+  rules and procedures on an implication see L' ==> PROP ?X while the premises are rewritten,
+  and those on the binders of the subgoal's parameters are not tried (HOL's subst_all,
+  defined_all, triv_forall_equality).  None where the state gives nothing to use: then the call
+  without premise states runs, and the closing that made the state pays its steps and goals
+  twice*)
+fun subgoal_by_state table level counted ctxt i st =
+  let
+    exception No_State;
+    fun body_conv ctxt' body =
+      (case
+        body_eq_by_state ctxt' (#rewriting (premise_state_of table level counted ctxt' body)) body
+       of
+        SOME eq => eq
+      | NONE => raise No_State);
+  in SOME (Conv.gconv_rule (Conv.params_conv ~1 body_conv ctxt) i st) handle No_State => NONE end;
+
+(*what asm_full_simp_tac does on subgoal i after its rewriting (generic_simp_tac): the unsafe
+  solvers of the context, the last one first; else the looper, and asm_full_simp_tac on each
+  subgoal that it makes*)
+fun simp_end_tac ctxt0 i =
+  let val ctxt = Concept.simp_entry ctxt0 in
+    FIRST' (map (Simplifier.solver ctxt) (rev (#1 (Simplifier.solvers ctxt)))) i ORELSE
+    TRY ((Simplifier.loop_tac ctxt THEN_ALL_NEW Simplifier.asm_full_simp_tac ctxt) i)
+  end;
+
+(*The end of a closing on subgoal i rewritten by a premise state: where its conclusion is True,
+  TrueI closes it; where it is another Trueprop and a premise is False, FalseE on that premise;
+  else as asm_full_simp_tac ends (simp_end_tac).  Without premise states HOL's rules and
+  procedures on an implication (implies_True_equals, False_implies_equals,
+  eliminate_false_implies) collapse the first two to True, on which the solvers instantiate
+  nothing; here they are closed so whatever the simpset of the closing, also one without
+  them*)
+fun premise_state_end_tac ctxt =
+  SUBGOAL (fn (goal, i) =>
+    let val concl = Logic.strip_assums_concl goal in
+      if concl aconv \<^prop>\<open>True\<close> then resolve_tac ctxt @{thms TrueI} i
+      else if HOLogic.is_Trueprop concl andalso
+        member (op aconv) (Logic.strip_assums_hyp goal) \<^prop>\<open>False\<close>
+      then (resolve_tac ctxt @{thms FalseE} THEN' eq_assume_tac) i
+      else simp_end_tac ctxt i
+    end);
+
+(*The ready-made solver of a call, the results of one sequence: the solver that looks up facts,
+  on the subgoal as it stands; then the simplifier on the subgoal, in the simpset of the context
+  of the solver (call_simpset), HOL's unsafe solver holding the facts in hand
+  (with_facts_in_hand).  In that simplification alone, the simplifier tries at its end the
+  solver that looks up facts, on what it leaves of the subgoal, and after its states those of
+  the other unsafe solvers (with_final_solver); the looper follows where none gives a state.  It
+  does not try it on the subgoal as it stood: where the simplification changes nothing,
+  Conv.gconv_rule keeps the state, and the solver that looks up facts would give again the
+  states that it has given; there the other solvers act at once, and the looper where none of
+  them gives a state.  On the conditions of the rules that the simplifier tries it takes no
+  part: the simplifier rewrites as it rewrites without it.  It is made where the simplification
+  starts; the simpset of the call, in which a solver of the user's runs, has no such solver.
+  The simplifier on the subgoal: in a situation of a search, on a subgoal with premises, the
+  rewriting by the premise state of the search (subgoal_by_state, which says how it differs from
+  that of asm_full_simp_tac) and its end (premise_state_end_tac); else, and where that rewriting
+  gives none, asm_full_simp_tac*)
+val simplifier_solver =
+  Simplifier.mk_solver "the simplifier" (fn ctxt =>
+    Simplifier.solver ctxt lookup_solver APPEND'
+      SUBGOAL (fn (written, i) =>
+        let
+          val at_end =
+            Simplifier.mk_solver "concept_fact lookup" (fn ctxt' =>
+              SUBGOAL (fn (goal, j) =>
+                if goal aconv written then no_tac
+                else Simplifier.solver ctxt' lookup_solver j));
+          val ctxt' = with_final_solver at_end ctxt;
+          fun simp_tac st = Simplifier.asm_full_simp_tac ctxt' i st;
+        in
+          (case (Premise_States.get ctxt, Around.get ctxt) of
+            (SOME table, SOME {levels = level :: _, counted, ...}) =>
+              if null (Logic.strip_assums_hyp written) then simp_tac
+              else
+                (fn st =>
+                  (case subgoal_by_state table level counted ctxt' i st of
+                    SOME st' => premise_state_end_tac ctxt' i st'
+                  | NONE => simp_tac st))
+          | _ => simp_tac)
+        end));
+
+(*the ready-made closing simplifier, with a bound on its steps or without*)
+fun simplifier bound : closing = {solver = simplifier_solver, bound = bound};
 
 (*The key term of a goal: whether it must be solved without conditions; whether it is tried
   through its form only; its own proposition under the hypotheses in force at it.  The steps of
@@ -3359,10 +3633,11 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       val prem_thms = local_prem_thms ctxt0;
       val local_prems = map Thm.prop_of prem_thms;
       (*The context of this search, also for the theorems that are made of it later: without
-        what the searches around tell, which holds only while they stand where they stood.  The
-        premises put by with_premises stay: they are in force for the searches that the
-        selector Simpset starts in a situation of this one (solver_context_of drops them)*)
-      val ctxt = Around.put NONE ctxt0;
+        what the searches around tell, which holds only while they stand where they stood, nor
+        their premise states.  The premises put by with_premises stay: they are in force for the
+        searches that the selector Simpset starts in a situation of this one (solver_context_of
+        drops them)*)
+      val ctxt = Around.put NONE ctxt0 |> Premise_States.put NONE;
       val thy = Proof_Context.theory_of ctxt;
       (*whether this search traces: only the outermost search with conditions, the one of a
         concept_fact method, attribute or instance proof, not one of simp or of a closing; the
@@ -3377,8 +3652,11 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       fun unless_stopped x =
         if is_some around andalso out_of_goals () then raise Kernel.STOP else x;
 
+      (*the premise states of this search (premise_state_of)*)
+      val premise_states = Unsynchronized.ref (Subgoals.empty: premise_state list Subgoals.table);
       (*the context for what the selector Simpset and a closing do in a situation of this
-        search, for the goal or the step of this way*)
+        search, for the goal or the step of this way.  for_closing puts on the context of a
+        premise state what this puts for a closing*)
       fun inside way ({dist, steps, under_way, ...}: goal Kernel.situation) =
         let
           val level: level =
@@ -3386,10 +3664,12 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
              under_way = map (fn (goal, key) => (form_prop_of goal, key)) under_way,
              way = way};
         in
-          ctxt |> Around.put
+          ctxt
+          |> Around.put
             (SOME
               {levels = level :: levels, closing = closing, simpset = simpset,
                call_prems = call_prems, options = options, counted = counted, books = books})
+          |> Premise_States.put (SOME premise_states)
         end;
 
       (*the marks of this search, and those of the searches around*)
@@ -3428,7 +3708,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         | outer =>
             Unsynchronized.change closing_marks (cons (outer, #register situation (K true))));
       (*the run of the solver of the call on a subgoal with in_force hypotheses in force, in a
-        situation of this search: what it gave, and whether a search started inside it*)
+        situation of this search: what it gave, and whether a search started inside it.
+        for_closing puts on the context of a premise state the notes that this puts*)
       fun solve situation way in_force subgoal =
         Concept_Type.searches_started
           (fn ctxt' =>
@@ -3470,7 +3751,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (*of a subgoal with the number of its hypotheses in force, by this search: what its
         latest run gave.  Subgoals that differ in the names of bound variables are one*)
       val simplified = Unsynchronized.ref (Subgoals.empty: memo Subgoals.table);
-      fun at_of ({dist, steps, under_way, ...}: goal Kernel.situation) =
+      fun at_of ({dist, steps, under_way, ...}: goal Kernel.situation) : at =
         (dist, steps, map #2 under_way);
       (*the memo of a subgoal with the number of its hypotheses in force, where it holds in a
         situation of this search (memo)*)

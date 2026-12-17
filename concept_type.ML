@@ -67,6 +67,7 @@ sig
   val fix_schematics_except: (indexname * sort) list * (indexname * typ) list ->
     Proof.context -> term list -> fixing
   val fix_schematics: Proof.context -> term list -> fixing
+  val fixed_types_as: Proof.context -> Proof.context -> Proof.context
   val fixing: Proof.context -> term list ->
     (Proof.context -> (thm -> thm) -> (term -> term) -> thm) -> thm
   val FOCUS_PREMS: (Subgoal.focus -> tactic) -> Proof.context -> int -> tactic
@@ -118,6 +119,7 @@ sig
   val noting_searches: (Proof.context -> Proof.context) -> Proof.context ->
     Proof.context * bool
   val outside_searches: Proof.context -> Proof.context
+  val searches_noted_as: Proof.context -> Proof.context -> Proof.context
   val unless_prover_called: (Proof.context -> 'a) -> Proof.context -> 'a Exn.result option
   val selector_has_procedure: Proof.context -> bool
   val selector_has_extended_rule: Proof.context -> bool
@@ -1499,7 +1501,9 @@ fun fix_types Ss ctxt =
   differ, these names still stand in one order to each other and to every other name, so what
   reads the order of terms does the same in both.  That needs each counter above every such
   name in the terms met there, as it is in a context made from the one that made them, and
-  both counters below 1000, where the names get longer (4.14 of the plan of the cache)*)
+  both counters below 1000, where the names get longer (4.14 of the plan of the cache).
+  Concept_Search.for_closing and fits_closing keep what this fixes for the context of a premise
+  state*)
 fun fix_schematics_except (keptT, kept) ctxt ts : fixing =
   let
     val tvars = subtract (op =) keptT (TVars.list_set (TVars.build (fold TVars.add_tvars ts)));
@@ -1528,6 +1532,11 @@ fun fix_schematics_except (keptT, kept) ctxt ts : fixing =
   end;
 
 val fix_schematics = fix_schematics_except ([], []);
+
+(*ctxt, where it has fixed fewer type variables than from, with the number of from: a type
+  variable fixed there later is named above those of from*)
+fun fixed_types_as from ctxt =
+  Fixed_Types.map (Integer.max (Fixed_Types.get from)) ctxt;
 
 (*f in a context that fixes the schematic variables of the terms; it gets this fixing for
   theorems and for terms.  Its theorem comes back with these variables schematic again, so
@@ -1686,6 +1695,9 @@ fun noting_searches f ctxt =
 (*the context of the outermost search of a call: no searches_started around it hears of the
   searches inside it, which are not inside a search of a call that started earlier*)
 val outside_searches = Searches_Started.put [];
+
+(*ctxt, where a search notes itself as it would in from*)
+fun searches_noted_as from = Searches_Started.put (Searches_Started.get from);
 
 (*Whether the simplifier has called its prover under f: none where it has, whatever f then did;
   else what f gives or raises.  The prover is the subgoaler of the selector Simpset, which closes

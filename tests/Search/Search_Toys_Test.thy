@@ -6641,7 +6641,7 @@ ML \<open>
          concl = "tc (v7_k T)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 4; steps 6; closings 3 held, 0 open; searches 2"]);
+        ["proved; goals 4; steps 1; closings 3 held, 0 open; searches 2"]);
 
   (*concept_fact, (D) fails, laws hold.  The toy's own expectation: fails x3; closings 2 held each
     (lazy: done, single: may_leave).  Measured: at the match failed, 6 goals, closings 2 held, 0
@@ -7192,7 +7192,7 @@ ML \<open>
          concl = "tc (mm_g mm_t)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 3; steps 3; closings 1 held, 1 open; searches 2"]);
+        ["proved; goals 3; steps 2; closings 1 held, 1 open; searches 2"]);
 
   (*example M's control: c holds.  The toy's own expectation: fails x3 (N gives up, Q stays open).
     Measured: at the match failed, 4 goals, closings 1 held, 2 open; tried at the Done failed, 4
@@ -7222,7 +7222,7 @@ ML \<open>
          concl = "tc (v16_g v16_t)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 4; steps 3; closings 1 held, 0 open; searches 2"]);
+        ["proved; goals 4; steps 2; closings 1 held, 0 open; searches 2"]);
 
   (*JR 5: ringI poses (P1), whose form is under way around; c open.  The toy's own expectation:
     proved x3.  Measured: at the match proved, 2 goals, closings 1 held, 1 open; tried at the Done
@@ -7236,7 +7236,7 @@ ML \<open>
          concl = "tc (jr5_d jr5_t)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 4; steps 4; closings 1 held, 1 open; searches 2"]);
+        ["proved; goals 4; steps 2; closings 1 held, 1 open; searches 2"]);
 
   (*F finding 6: crI' (c open) before crI; ringI poses (P2), whose form is under way around.  The
     toy's own expectation: fails x3 (the mark counts through crI's branch waiting in (R); N gives
@@ -7381,7 +7381,7 @@ ML \<open>
          method = "simp", config = [("concept_fact_condition_solver_goal_limit", 120)]}
         cache)
       (SOME
-        ["proved; goals 92; steps 2; closings 1 held, 1 open; searches 2"]);
+        ["proved; goals 92; steps 1; closings 1 held, 1 open; searches 2"]);
 
   (*toy check 4: F's finding 2 example outside a closing.  The toy's own expectation: proved at all
     four; goals: done_only well above cell.  Measured: at the match proved, 89 goals, closings 0
