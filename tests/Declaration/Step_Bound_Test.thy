@@ -279,7 +279,7 @@ ML \<open>
     Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_simps rules)) ctxt;
   val cond = added @{thms guarded_cond};
   fun simplified ctxt s =
-    Concept_Type.selector_simplify ctxt Simplifier.empty_ss
+    Concept_Type.selector_simplify ctxt
       (Skip_Proof.make_thm \<^theory> (Syntax.read_prop ctxt s))
     |> Option.map (Protocol_Message.clean_output o Syntax.string_of_term ctxt o Thm.prop_of);
   val _ = List.app (fn (ctxt, s, expected) =>
@@ -298,24 +298,12 @@ ML \<open>
     (*what is assumed makes no rules: the equation does not make the term grow*)
     (ctxt, "g (" ^ B.endless ^ ")", SOME "g (\<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x)"),
     (*a rule of the selector Simpset that makes the term ever larger: the steps do not suffice*)
-    (added @{thms grow_step}, "R (grow 0)", NONE)];
-  (*rules merged into the selector Simpset for one call (concept_import_simp of zone E): they
-    rewrite the premises and the conclusion; the selector Simpset itself stays without them*)
-  val more =
-    Simplifier.simpset_of (Simplifier.add_simps @{thms Pow_iff}
-      (Simplifier.put_simpset Concept_Type.selector_simpset_init ctxt));
-  fun simplified_with ss s =
-    Concept_Type.selector_simplify ctxt ss
-      (Skip_Proof.make_thm \<^theory> (Syntax.read_prop ctxt s))
-    |> Option.map (Protocol_Message.clean_output o Syntax.string_of_term ctxt o Thm.prop_of);
-  val _ =
-    @{assert}
-      (simplified_with more "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A" =
-        SOME "x \<subseteq> A \<Longrightarrow> f x \<subseteq> A");
-  val _ =
-    @{assert}
-      (simplified_with Simplifier.empty_ss "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A" =
-        SOME "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A");
+    (added @{thms grow_step}, "R (grow 0)", NONE),
+    (*rules added to the selector Simpset (concept_import_simp of zone E): they rewrite the
+      premises and the conclusion*)
+    (added @{thms Pow_iff}, "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A",
+      SOME "x \<subseteq> A \<Longrightarrow> f x \<subseteq> A"),
+    (ctxt, "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A", SOME "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A")];
 \<close>
 
 
@@ -385,7 +373,7 @@ ML \<open>
     ("no such subgoal", [],
       fn () => ignore (Seq.pull (Concept_Type.selector_simp_tac (on ctxt) [] 3 two))),
     ("a theorem", [stopped "B \<Longrightarrow> R (grow 0)"],
-      fn () => ignore (Concept_Type.selector_simplify (on growing) Simplifier.empty_ss
+      fn () => ignore (Concept_Type.selector_simplify (on growing)
         (Skip_Proof.make_thm thy (Syntax.read_prop ctxt "B \<Longrightarrow> R (grow 0)")))),
     (*the comparison is the unit, not the conversions of the two values within it*)
     ("two values of a field", [stopped "{x. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x} = UNIV"],

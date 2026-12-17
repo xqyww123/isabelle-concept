@@ -36,7 +36,7 @@ text \<open>The first member stands apart from every other: it is declared as an
 
 concept_instance z: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -50,11 +50,12 @@ lemma "monoid z.monoid" by (rule z.monoid)
 text \<open>A member continues the member that provides the nearest node of its major chain: the
   fields of that node are not written, and the type argument of the concept comes from that
   member.  What is said of the part is said of that member, which the second stage proves by
-  the fact of that member; the user gets the two axioms of a group.\<close>
+  the fact of that member; the user gets the axiom of a group on the inverse, the other, that
+  the inverse is in UNIV, having become True.\<close>
 
 concept_instance z: group
   where inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test3.z.group"\<close>)
   by auto
 
@@ -100,8 +101,8 @@ text \<open>A clause on the major parent that gives the constant of the node say
 
 concept_instance z: "int pointed"
   where monoid = z.monoid  pt = "0"
-  apply (tactic \<open>left (1, 0) \<^context>\<close>)
-  by auto
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
 
 ML \<open>
   val thy = \<^theory>;
@@ -118,7 +119,7 @@ concept_family zq
 
 concept_instance zq: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 alias zqm = zq.monoid
@@ -181,8 +182,8 @@ text \<open>A refinement of a refinement defines no constant either, and is said
   of that parent.\<close>
 
 concept_instance z: acg
-  apply (tactic \<open>left (1, 0) \<^context>\<close>)
-  by auto
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
 
 lemma "acg z.group" by (rule z.acg)
 
@@ -464,17 +465,17 @@ concept_instance t: monoid
   by (auto simp: algebra_simps)
 
 text \<open>The statement on the member that is continued is proved in the second stage by the
-  rule of that member, whose condition the simplifier closes.  The two axioms are left, and
-  after them the equation of rewrites that is kept.  The other equation is redundant: the context
-  that judges it has the implication from the instance to that member.  The equation that
-  is kept is stored on that member.\<close>
+  rule of that member, whose condition the simplifier closes.  The axiom on the inverse is left
+  (the other, on UNIV, has become True), and after it the equation of rewrites that is kept.
+  The other equation is redundant: the context that judges it has the implication from the
+  instance to that member.  The equation that is kept is stored on that member.\<close>
 
 concept_instance t: group
   where inv = "uminus"
   rewrites d: "dbl (group.monoid t.group) x = 2 * x"
     and "monoid.one (group.monoid t.group) = monoid.one t.monoid"
-  apply (tactic \<open>left (3, 0) \<^context>\<close>)
-  apply (tactic \<open>under 3 \<^context>\<close>)
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>under 2 \<^context>\<close>)
   by (auto simp: dbl_def)
 
 lemma "dbl t.monoid y = 2 * y" by (rule t.group.d)
@@ -811,16 +812,17 @@ ML \<open>
 section \<open>The names of the major chain on the left of where\<close>
 
 text \<open>A farther ancestor: its name alone, or the path through the names between, gives the
-  same part, here the monoid part from zint.  The user proves the two axioms of a group.\<close>
+  same part, here the monoid part from zint.  The user proves the axiom of a group on the
+  inverse; the other, on UNIV, has become True.\<close>
 
 concept_instance mk1: "int marked"
   where monoid = zint  inv = "uminus"  mark = "0"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: zint)
 
 concept_instance mk2: "int marked"
   where group.monoid = zint  inv = "uminus"  mark = "0"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: zint)
 
 lemma "marked.monoid mk1 = zint" by simp
@@ -832,12 +834,12 @@ text \<open>A name reached through a refinement: on cmark, whose major parent co
 
 concept_instance zh1: "int group"
   where monoid = zint  inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 concept_instance zh2: "int group"
   where monoid = zint  inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 concept_instance cmk1: "int cmark"
@@ -932,7 +934,7 @@ concept_instance nb: "int marked"
 
 concept_instance nc: "int marked"
   where group.monoid = zint  monoid = zint  inv = "uminus"  mark = "0"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: zint)
 
 ML \<open>
@@ -964,16 +966,16 @@ concept_family nr
 
 concept_instance nr: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 concept_instance nr: nmon
-  apply (tactic \<open>left (1, 0) \<^context>\<close>)
-  by simp
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
 
 concept_instance nr: rmon
-  apply (tactic \<open>left (1, 0) \<^context>\<close>)
-  by simp
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
 
 ML \<open>
   val thy = \<^theory>;
@@ -1075,8 +1077,8 @@ ML \<open>
   val _ =
     check (warned on_leaves "monoid.mult e x y = x + y") (redundant "monoid.mult e x y = x + y");
   val _ = check (warned on_ints "dbl zr x = 2 * x") (redundant "dbl zr x = 2 * x");
-  (*left out: the seven axioms of a group and no obligation on the equation*)
-  val _ = check (leaves 7 "group.monoid zh2 = zint") "no error";
+  (*left out: the axioms of a group but the three on UNIV, and no obligation on the equation*)
+  val _ = check (leaves 4 "group.monoid zh2 = zint") "no error";
   val _ =
     check
       (warned (complaint thy)
@@ -1294,8 +1296,8 @@ ML \<open>
     term is the same; a left side that another equation of rewrites rewrites; a view of the
     instance that the source does not reach; the instance itself; parts of other terms*)
   val _ = check (warned on_ints "group.monoid e = zint") "";
-  (*the obligation on the equation, after the seven axioms of a group*)
-  val _ = check (leaves 8 "group.monoid e = zint") "no error";
+  (*the obligation on the equation, after the axioms of a group but the three on UNIV*)
+  val _ = check (leaves 5 "group.monoid e = zint") "no error";
   val _ = check (warned on_ints "0 < (n::int) \<Longrightarrow> group.monoid e = zint") "";
   val _ = check (warned on_ints "c \<Longrightarrow> group.monoid e = zint") "";
   val _ = check (warned on_param "group.monoid (e L) = group.monoid L") "";

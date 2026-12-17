@@ -742,7 +742,7 @@ ML \<open>\<^assert> (Concept_Search.has_applicable_rule \<^context> [] \<^prop>
 
 concept_instance cc2: monoid = "capq n"
   for n
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 text \<open>comm_group zg has no rule that can be used on it (a rule of a refinement such as
@@ -881,11 +881,14 @@ ML \<open>
 
 section \<open>The item rules of a concept at an instance\<close>
 
-text \<open>C.item_rules has no copy at an instance, where an exported lemma of C has one.\<close>
+text \<open>C.item_rules has no copy at an instance, where an exported lemma of C has one.  The lemma
+  is an implication so that its copy at ctw, where a and b are the same, is not trivial: a trivial
+  copy gets no name.\<close>
 
 concept 'a ctwin = a :: "'a group" + b :: "'a group" + assumes ab: "cgrp a \<and> cgrp b"
 
-lemma (in ctwin) ctwin_same [concept_export]: "ctwin.a \<S> = ctwin.a \<S>" by (rule refl)
+lemma (in ctwin) ctwin_same [concept_export]: "ctwin.a \<S> = ctwin.b \<S> \<longrightarrow> ctwin.a \<S> = ctwin.b \<S>"
+  by simp
 
 concept_instance ctw: ctwin where a = zcg  b = zcg
   using zcg by simp

@@ -35,7 +35,7 @@ text \<open>A leaf of the major chain changed: no node of it agrees, the view mu
 
 concept_instance r2: ring
   where mult = "\<lambda>x y. y + x"  others = int_r
-  apply (tactic \<open>left (8, 0) \<^context>\<close>)
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -50,7 +50,7 @@ text \<open>The opposite ring: the additive group, a view, is taken from int_rm;
 
 concept_instance rop: ringm
   where mult = "\<lambda>x y. y * x"  others = int_rm
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -185,7 +185,7 @@ text \<open>The view given whole by a clause: its source is that term, once.\<cl
 
 concept_instance r3: ring
   where mult = "\<lambda>x y. y + x"  mul = "ring.mul int_r"  others = int_r
-  apply (tactic \<open>left (8, 0) \<^context>\<close>)
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -224,7 +224,7 @@ text \<open>A leaf of the view changed.\<close>
 
 concept_instance r4: ring
   where mul.mult = "\<lambda>x y. y * x"  others = int_r
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>r4\<close> [\<^const_name>\<open>ring.mul\<close>]))\<close>
@@ -266,7 +266,7 @@ concept_instance int_u: uring
 
 concept_instance u2: uring
   where mult = "\<lambda>x y. y + x"  others = int_u
-  apply (tactic \<open>left (13, 0) \<^context>\<close>)
+  apply (tactic \<open>left (8, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>u2\<close> [\<^const_name>\<open>uring.mul\<close>]))\<close>
@@ -286,7 +286,7 @@ text \<open>carrier written, and given again through ord.\<close>
 
 concept_instance ogc1: ordered_group
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"  ord = ioc
-  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  apply (tactic \<open>left (4, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -390,7 +390,7 @@ concept_instance rmc6: ringm where others = imc  add = iac
   done
 
 concept_instance rmc7: ringm where others = imc0  add = iac
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 lemma "monoid.carrier (ringm.monoid rmc7) = UNIV" by simp

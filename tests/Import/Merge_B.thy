@@ -5,14 +5,14 @@ begin
 
 concept_instance mi: mag
   where carrier = "UNIV :: int set"  op = "max"
-  by auto
+  by -
 
 concept 'a two = carrier :: "'a set" + plus :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
   + p: "'a mag" where carrier = carrier  op = plus
 
 concept_instance ti: two
   where carrier = "UNIV :: nat set"  plus = "min"
-  by auto
+  by -
 
 lemma (in mgh) mb [intro]: "mtag_b (mg.mm (mgh.GA \<S>))"
   sorry

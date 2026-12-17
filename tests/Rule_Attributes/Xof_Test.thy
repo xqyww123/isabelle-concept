@@ -202,8 +202,8 @@ lemmas two_second = two[xOF _ mz]
 lemmas sub_rule = monoid.sub[xOF]
 
 ML \<open>
-val _ = Test.check "a fact of a descendant, the copy rewritten"
-  (Test.fact \<^context> "by_descendant" "?x \<in> UNIV \<Longrightarrow> ?x + 0 = ?x");
+val _ = Test.check "a fact of a descendant, the copy rewritten, the premise that became True dropped"
+  (Test.fact \<^context> "by_descendant" "?x + 0 = ?x");
 val _ = Test.check "the same theorem as of_concept" (Test.same \<^context> ("by_descendant", "by_of_concept"));
 val _ = Test.check "another fact meets its premise as written; the result rewritten"
   (Test.fact \<^context> "other_first" "3 + 0 = 3");

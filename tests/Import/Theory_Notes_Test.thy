@@ -185,8 +185,10 @@ ML_val \<open>
       [p0, \<^Const_>\<open>Trueprop for \<^Const_>\<open>Set.member _ for _ _\<close>\<close>,
         \<^Const_>\<open>Pure.imp for _ _\<close>] => Concept_Reasoner.is_concept_premise \<^theory> p0
     | _ => false);
-  val _ = TTest.check "zg9 has the elimination rule"
-    (not (null (TTest.classical_rules \<^context> "neg9 ?x = 0")));
+  val _ = TTest.check
+    "zg9: the copy of flipE9 has lost its major premise, which is True there: no elimination rule, held"
+    (null (TTest.classical_rules \<^context> "neg9 ?x = 0") andalso
+      TTest.has \<^context> "zg9" "(neg9 ?x = 0 \<Longrightarrow> ?P) \<Longrightarrow> ?P");
 \<close>
 
 text \<open>not of the shape: two concept premises; none; the premise on a term that is no variable;
@@ -385,8 +387,8 @@ declare g9.blk9 [simp]
 ML_val \<open>
   val _ = TTest.check "a rule of the block declared again in the theory: no note"
     (TTest.note_count \<^context> "g9" = blk_notes);
-  val _ = TTest.check "before its deletion: simp proves the rule of the block at zg9"
-    (TTest.by_simp \<^context> "neg9 (neg9 0) = neg9 0");
+  val _ = TTest.check "before its deletion: the copy of the rule of the block at zg9 is a simp rule"
+    (not (null (TTest.simp_rules \<^context> "neg9 (neg9 0) \<equiv> neg9 0")));
 \<close>
 
 declare g9.blk9 [simp del]
@@ -394,7 +396,7 @@ declare g9.blk9 [simp del]
 ML_val \<open>
   val _ = TTest.check "a deletion in the theory of a rule of the block: a note, and the copy goes"
     (TTest.note_count \<^context> "g9" = blk_notes + 1 andalso
-      not (TTest.by_simp \<^context> "neg9 (neg9 0) = neg9 0"));
+      null (TTest.simp_rules \<^context> "neg9 (neg9 0) \<equiv> neg9 0"));
 \<close>
 
 text \<open>an assumption of a header deleted in the theory: the rule that the package adds for it,
@@ -422,14 +424,18 @@ ML_val \<open>
 section \<open>Deletions by other attributes, and declarations again\<close>
 
 text \<open>an elimination rule deleted by rule del: its copy goes, and an instance declared after it
-  has none; declared again, the copies come back\<close>
+  has none; declared again, the copies come back.  Its major premise stays at zg9, unlike that
+  of flipE9\<close>
+
+lemma flipE9q [elim]: "q9 (g9.flip G x) \<Longrightarrow> g9 G \<Longrightarrow> (g9.flip G x = g9.e G \<Longrightarrow> P) \<Longrightarrow> P"
+  sorry
 
 ML_val \<open>
-  val _ = TTest.check "before: the copy of flipE9 at zg9 is a classical rule"
+  val _ = TTest.check "before: the copy of flipE9q at zg9 is a classical rule"
     (not (null (TTest.classical_rules \<^context> "neg9 ?x = 0")));
 \<close>
 
-declare flipE9 [rule del]
+declare flipE9q [rule del]
 
 consts neg9e :: "int \<Rightarrow> int"
 concept_instance zg9e: g9 where carrier = "UNIV :: int set"  flip = "neg9e"  e = "2" by -
@@ -442,7 +448,7 @@ ML_val \<open>
     (null (TTest.classical_rules ctxt "neg9e ?x = 2"));
 \<close>
 
-declare flipE9 [elim]
+declare flipE9q [elim]
 
 ML_val \<open>
   val ctxt = \<^context>;
@@ -454,7 +460,7 @@ ML_val \<open>
 text \<open>rule del and elim in one command: the rule stays an elimination rule, and so do its
   copies\<close>
 
-declare flipE9 [rule del, elim]
+declare flipE9q [rule del, elim]
 
 ML_val \<open>
   val _ = TTest.check "rule del, elim in one command: the copy at zg9 stays"
@@ -481,13 +487,21 @@ ML_val \<open>
 
 text \<open>iff del after simp: the latest note of flip_flip9 is simp; iff del takes its copies,
   simp again brings them back, at zg9 and at zg9e, which was declared after all its notes (the
-  copies are known by their premise x \<in> UNIV: their variable is named as the last note has it)\<close>
+  copies are known by their beginning, without the name of their variable, which is named as
+  the last note has it)\<close>
+
+ML \<open>
+(*the simp rules that begin with a variable under f twice, as the copies of flip_flip9*)
+fun flip_flip ctxt f =
+  let val front = f ^ " (" ^ f ^ " ?"
+  in filter (String.isPrefix front) (TTest.simp_rules ctxt front) end;
+\<close>
 
 ML_val \<open>
   val ctxt = \<^context>;
   val _ = TTest.check "before: the copies of flip_flip9 at zg9 and zg9e are simp rules"
-    (not (null (TTest.simp_rules ctxt "UNIV \<Longrightarrow> neg9 (neg9 ?")) andalso
-      not (null (TTest.simp_rules ctxt "UNIV \<Longrightarrow> neg9e (neg9e ?")));
+    (not (null (flip_flip ctxt "neg9")) andalso
+      not (null (flip_flip ctxt "neg9e")));
 \<close>
 
 declare flip_flip9 [iff del]
@@ -495,8 +509,8 @@ declare flip_flip9 [iff del]
 ML_val \<open>
   val ctxt = \<^context>;
   val _ = TTest.check "iff del after simp: the copies of flip_flip9 go"
-    (null (TTest.simp_rules ctxt "UNIV \<Longrightarrow> neg9 (neg9 ?") andalso
-      null (TTest.simp_rules ctxt "UNIV \<Longrightarrow> neg9e (neg9e ?"));
+    (null (flip_flip ctxt "neg9") andalso
+      null (flip_flip ctxt "neg9e"));
 \<close>
 
 declare flip_flip9 [simp]
@@ -504,8 +518,8 @@ declare flip_flip9 [simp]
 ML_val \<open>
   val ctxt = \<^context>;
   val _ = TTest.check "simp again after iff del: the copies of flip_flip9 come back"
-    (not (null (TTest.simp_rules ctxt "UNIV \<Longrightarrow> neg9 (neg9 ?")) andalso
-      not (null (TTest.simp_rules ctxt "UNIV \<Longrightarrow> neg9e (neg9e ?")));
+    (not (null (flip_flip ctxt "neg9")) andalso
+      not (null (flip_flip ctxt "neg9e")));
 \<close>
 
 text \<open>a deletion in the theory of a rule of the block that does not have the shape of a rule

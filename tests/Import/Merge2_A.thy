@@ -66,7 +66,7 @@ local
     | NONE => false);
 in
   val _ = \<^assert> (length (open_sites "Merge2_Base.zr|rd") = 2);
-  val _ = \<^assert> (held_at old "t5 ?A = True" andalso held_at new "t5 (?A \<union> ?A) = True");
+  val _ = \<^assert> (held_at old "t5 ?A" andalso held_at new "t5 (?A \<union> ?A)");
   val _ = \<^assert> (about ["Merge2_A.m5.rd.m5.r5x"] "?A \<union> ?A");
   val _ = \<^assert> (about ["zj.rd.r5", "zj.rd.m5.r5", "zj.m5.rd.m5.r5"] "?A \<union> ?A \<union> {}");
 end

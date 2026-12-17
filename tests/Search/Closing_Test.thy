@@ -1186,4 +1186,105 @@ proof -
   show ?thesis ..
 qed
 
+
+section \<open>A condition pruned by meta_true_conv\<close>
+
+text \<open>A condition and a hypothesis of a wrapper are given to the user as the selector Simpset
+  makes them, pruned by Concept_Type.meta_true_conv: a premise True is dropped, an implication
+  whose conclusion is True or with a premise False is True, a \<And> whose variable does not
+  occur is dropped; also where the selector Simpset changes nothing (zpf, zpg, zpi).  The carrier of zu
+  is UNIV, so x \<in> mon.carrier (grp.mon zu) becomes True through UNIV_I.  A condition that becomes
+  True holds: no closing runs on it, it is not in the result, and the theorem has no premise for
+  it.  True \<Longrightarrow> P is given as P.  A hypothesis that becomes True stays in its wrapper.\<close>
+
+axiomatization zu :: "'a grp" and zpa :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and zpb :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a grp" and zpc :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and zpd :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a grp" and zpe :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a grp"
+    and zpf :: "'a grp \<Rightarrow> 'a grp" and zpg :: "'a grp \<Rightarrow> bool \<Rightarrow> 'a grp"
+    and zph :: "'a grp \<Rightarrow> 'a \<Rightarrow> 'a grp" and zpi :: "'a grp \<Rightarrow> bool \<Rightarrow> 'a grp"
+  where zu_carrier: "mon.carrier (grp.mon zu) = UNIV"
+    and zpa_at: "(\<And>x. x \<in> H \<Longrightarrow> x \<in> mon.carrier (grp.mon zu)) \<Longrightarrow> grp (zpa G H)"
+    and zpb_at: "(a \<in> mon.carrier (grp.mon zu) \<Longrightarrow> dr 5) \<Longrightarrow> grp (zpb G a)"
+    and zpc_at:
+      "(\<And>x. (x \<in> H \<Longrightarrow> x \<in> mon.carrier (grp.mon zu)) \<Longrightarrow> cgrp (zpd G x)) \<Longrightarrow> cgrp (zpc G H)"
+    and zpd_at: "wP x \<Longrightarrow> cgrp (zpd G x)"
+    and zpe_at: "(a \<notin> mon.carrier (grp.mon zu) \<Longrightarrow> dr 7) \<Longrightarrow> grp (zpe G a)"
+    and zpf_at: "(\<And>y :: 'a. dr 6) \<Longrightarrow> grp (zpf (G :: 'a grp))"
+    and zpg_at: "(b \<Longrightarrow> dr 8) \<Longrightarrow> (dr 9 \<Longrightarrow> b) \<Longrightarrow> grp (zpg G b)"
+    and zph_at: "(a \<notin> mon.carrier (grp.mon zu) \<Longrightarrow> dr 8 \<Longrightarrow> dr 7) \<Longrightarrow> grp (zph G a)"
+    and zpi_at: "(b \<Longrightarrow> dr 8 \<Longrightarrow> dr 7) \<Longrightarrow> grp (zpi G b)"
+
+declare zpa_at [concept_intro] and zpb_at [concept_intro] and zpc_at [concept_intro]
+  and zpd_at [concept_intro] and zpe_at [concept_intro] and zpf_at [concept_intro]
+  and zpg_at [concept_intro] and zph_at [concept_intro] and zpi_at [concept_intro]
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm zu_carrier}))\<close>
+
+lemma
+  fixes G :: "'a grp" and H :: "'a set" and a :: 'a
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    (*\<And>x. x \<in> H \<Longrightarrow> x \<in> mon.carrier (grp.mon zu) becomes \<And>x. x \<in> H \<Longrightarrow> True, which is True*)
+    val holds =
+      "found: grp (zpa G H) by zpa_at [cond \<And>x. x \<in> H \<Longrightarrow> x \<in> mon.carrier (grp.mon zu) = " ^
+        "True]; conditions []";
+    val no_premise = "[]; proved: grp (zpa G H)";
+    (*a \<in> mon.carrier (grp.mon zu) \<Longrightarrow> dr 5 becomes True \<Longrightarrow> dr 5, which is dr 5*)
+    val as_conclusion =
+      "found: grp (zpb G a) by zpb_at [cond a \<in> mon.carrier (grp.mon zu) \<Longrightarrow> dr 5 = dr 5]; " ^
+        "conditions [dr 5]";
+    (*the hypothesis x \<in> H \<Longrightarrow> x \<in> mon.carrier (grp.mon zu) of the wrapper becomes True*)
+    val in_wrapper =
+      "[\<And>x. True \<Longrightarrow> wP x]; proved: (\<And>x. True \<Longrightarrow> wP x) \<Longrightarrow> cgrp (zpc G H)";
+    val _ = S.expect
+     [("none: a condition that becomes True holds", holds, C.search C.none ctxt "grp (zpa G H)"),
+      ("none: no premise for a condition that becomes True", no_premise,
+        C.left C.none ctxt "grp (zpa G H)"),
+      (*lookup only closes \<And>x. x \<in> H \<Longrightarrow> True by TrueI as well; what is new is that no closing
+        runs*)
+      ("lookup only: no closing runs on a condition that becomes True", "",
+        C.trace C.lookup ctxt "grp (zpa G H)"),
+      (*the same with the simplifier, which closes \<And>x. x \<in> H \<Longrightarrow> True where it is not pruned*)
+      ("the simplifier: a condition that becomes True", holds,
+        C.search C.simp ctxt "grp (zpa G H)"),
+      ("the simplifier: no premise for a condition that becomes True", no_premise,
+        C.left C.simp ctxt "grp (zpa G H)"),
+      ("none: True \<Longrightarrow> P is given as P", as_conclusion, C.search C.none ctxt "grp (zpb G a)"),
+      ("lookup only: True \<Longrightarrow> P is given as P", as_conclusion,
+        C.search C.lookup ctxt "grp (zpb G a)"),
+      ("none: the premise P for True \<Longrightarrow> P", "[dr 5]; proved: dr 5 \<Longrightarrow> grp (zpb G a)",
+        C.left C.none ctxt "grp (zpb G a)"),
+      (*a \<notin> mon.carrier (grp.mon zu) becomes False*)
+      ("none: a condition with a premise that becomes False holds", "[]; proved: grp (zpe G a)",
+        C.left C.none ctxt "grp (zpe G a)"),
+      ("none: so where the premise False is not the last", "[]; proved: grp (zph G a)",
+        C.left C.none ctxt "grp (zph G a)"),
+      (*\<And>y. dr 6, which the selector Simpset leaves as it is, is dr 6*)
+      ("none: a \<And> whose variable does not occur is dropped",
+        "found: grp (zpf G) by zpf_at [cond \<And>y. dr 6 = dr 6]; conditions [dr 6]",
+        C.search C.none ctxt "grp (zpf G)"),
+      (*True and False come from the goal, where the selector Simpset changes nothing*)
+      ("none: True as a premise and as a conclusion",
+        "found: grp (zpg G True) by zpg_at [cond True \<Longrightarrow> dr 8 = dr 8, " ^
+          "cond dr 9 \<Longrightarrow> True = True]; conditions [dr 8]",
+        C.search C.none ctxt "grp (zpg G True)"),
+      ("none: False as a premise and as a conclusion",
+        "found: grp (zpg G False) by zpg_at [cond False \<Longrightarrow> dr 8 = True, " ^
+          "cond dr 9 \<Longrightarrow> False]; conditions [dr 9 \<Longrightarrow> False]",
+        C.search C.none ctxt "grp (zpg G False)"),
+      ("none: False as a premise that is not the last",
+        "found: grp (zpi G False) by zpi_at [cond \<lbrakk>False; dr 8\<rbrakk> \<Longrightarrow> dr 7 = True]; " ^
+          "conditions []",
+        C.search C.none ctxt "grp (zpi G False)"),
+      ("none: a hypothesis that becomes True stays in its wrapper", in_wrapper,
+        C.left C.none ctxt "cgrp (zpc G H)"),
+      ("lookup only: a hypothesis that becomes True stays in its wrapper", in_wrapper,
+        C.left C.lookup ctxt "cgrp (zpc G H)")];
+  \<close>
+  show ?thesis ..
+qed
+
 end

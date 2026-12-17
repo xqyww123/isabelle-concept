@@ -37,7 +37,7 @@ text \<open>in the context of an instance lqz, a name x reads the copy of the in
   is not under the qualifier is not taken: Elsewhere.lqz.bar, which stands for a fact of an
   instance lqz of another theory\<close>
 concept 'a lq0 = carrier :: "'a set" + assumes lq0_carrier: "carrier = carrier"
-lemma (in lq0) foo [concept_export]: "carrier \<union> {} = carrier" by simp
+lemma (in lq0) foo [concept_export]: "finite carrier \<longrightarrow> finite carrier" by simp
 concept 'a lq1 = "'a lq0"
 concept 'a lqr = carrier :: "'a set" + add: "'a lq1" where carrier = carrier
 concept_instance lqz: "nat lqr" where carrier = "UNIV" by -

@@ -15,7 +15,7 @@ concept_instance (in m0) part: m0
   for A :: "'a set"
   sorry
 
-lemma (in m0) r_a [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x \<in> m0.carrier \<S> \<or> False"
+lemma (in m0) r_a [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x \<in> m0.carrier \<S> \<or> x \<noteq> x"
   sorry
 
 lemma (in m0) r_s [simp]: "x \<in> m0.carrier \<S> \<Longrightarrow> t2 (m0.carrier \<S>) x = True"

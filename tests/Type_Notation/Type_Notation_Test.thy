@@ -286,7 +286,7 @@ text \<open>the context of an instance that fixes a type variable: a type that d
 
 concept_instance lm: monoid
   where carrier = "UNIV :: 'a list set"  mult = "(@)"  one = "[]"
-  by auto
+  by -
 
 context lm begin
 type_synonym t2 = "nat list"
@@ -628,13 +628,13 @@ text \<open>a value of an instance sees the structures on the parameters and in 
 concept_instance lq: monoid
   where carrier = "UNIV :: nat set"  mult = "\<lambda>x y. hd ([x] :: q)"  one = "0 :: nat"
   for G :: "nat monoid" (structure)
-  by auto
+  by -
 
 concept_instance lq2: monoid
   where carrier = "UNIV :: nat set"  mult = "\<lambda>x y. hd ([x] :: q)"  one = "0 :: nat"
   if k: "monoid K \<lbrakk>structure\<rbrakk>"
   for K
-  by auto
+  by -
 
 ML \<open>
   val _ = \<^assert> (domain_type (Sign.the_const_type \<^theory> \<^const_name>\<open>lq2\<close>) = \<^typ>\<open>nat monoid\<close>);

@@ -92,8 +92,9 @@ sig
   val node_leaf_conv: Proof.context -> conv
   val selector_full_conv: Proof.context -> conv
   val selector_simp_tac: Proof.context -> thm list -> int -> tactic
-  val selector_simpset_init: simpset
-  val selector_simplify: Proof.context -> simpset -> thm -> thm option
+  val meta_true_conv: Proof.context -> conv
+  val has_meta_true_redex: term -> bool
+  val selector_simplify: Proof.context -> thm -> thm option
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   datatype rewrite_origin =
     Comes_From_Clause of string * Position.T | Comes_From_Instance of string |
@@ -1863,7 +1864,10 @@ fun with_heads own ss =
   theory would prove conditions and facts of their own, as linear arithmetic does.  The
   selector simprocs are added to it.  Under these congruence rules the simplifier assumes one
   side while it rewrites the other, and what it assumes becomes rewrite rules there, as in
-  simp.  Its subgoaler is HOL's, asm_simp_tac, with each call noted (unless_prover_called)*)
+  simp.  Its subgoaler is HOL's, asm_simp_tac, with each call noted (unless_prover_called).
+  Its rules are a fixed set of HOL's that take away UNIV, which values give, and the True and
+  False this leaves (6.6 of CONCEPT_DESIGN_E_IMPORT.md).  The selector Simpset starts as this;
+  concept_import_simp adds rules to it and deletes rules from it, the fixed ones included*)
 val selector_simpset_init =
   let
     val ctxt = Context.the_local_context ();
@@ -1874,7 +1878,19 @@ val selector_simpset_init =
     |> Simplifier.set_safe_solver Simpdata.safe_solver
     |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
     |> Simplifier.set_subgoaler (fn ctxt' => (note_prover ctxt'; Simplifier.asm_simp_tac ctxt'))
-    |> fold Simplifier.add_eqcong congs |> Simplifier.simpset_of
+    |> fold Simplifier.add_eqcong congs
+    |> Simplifier.add_simps
+      @{thms UNIV_I subset_UNIV not_top_less ball_UNIV bex_UNIV UNIV_not_empty empty_not_UNIV
+        simp_thms(6)[where x = UNIV]
+        Int_UNIV_left Int_UNIV_right Un_UNIV_left Un_UNIV_right insert_UNIV
+        UNIV_Times_UNIV Pow_UNIV vimage_UNIV
+        UNIV_Plus_UNIV lists_UNIV converse_UNIV Union_UNIV atMost_UNIV_triv
+        refl_on_top sym_on_top trans_on_top total_on_top
+        simp_thms(7,8,11-17,19,21-24,29-32) if_True if_False
+        simp_thms(35)[where P = True] simp_thms(35)[where P = False]
+        simp_thms(36)[where P = True] simp_thms(36)[where P = False]
+        ball_triv[where P = True] bex_triv[where P = False]}
+    |> Simplifier.simpset_of
   end;
 
 structure Selector_Simpset = Generic_Data
@@ -1892,22 +1908,18 @@ structure Selector_Simpset = Generic_Data
 
 fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
 
-(*the context having ss in place of the selector Simpset as simpset, with the premises that a
-  surrounding simplification has assumed (put_simpset alone drops them).  The simpset that it
-  replaces is that of the simp call where none is noted (4.13 of the cache plan)*)
-fun put_as_selector_simpset ss ctxt =
+(*the context having the selector Simpset as simpset, with the premises that a surrounding
+  simplification has assumed (put_simpset alone drops them).  The simpset that it replaces is
+  that of the simp call where none is noted (4.13 of the cache plan)*)
+fun put_selector_simpset ctxt =
   ctxt
   |> note_call_simpset (Simplifier.simpset_of ctxt)
   |> keep_contextual_simpset
-  |> Simplifier.put_simpset ss
+  |> Simplifier.put_simpset (selector_simpset_of ctxt)
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
   |> Config.put making_form_config true;
 
-fun put_selector_simpset ctxt = put_as_selector_simpset (selector_simpset_of ctxt) ctxt;
-
 in
-
-val selector_simpset_init = selector_simpset_init;
 
 (*change the selector Simpset: f gets a context having it as simpset.  own: f adds the selector
   simproc of this constant, under the name of the constant*)
@@ -1933,19 +1945,77 @@ fun selector_has_procedure ctxt =
 fun selector_has_extended_rule ctxt =
   (case selector_heads ctxt of SOME {extended, ...} => extended | NONE => true);
 
+(*whether a rule of meta_true_conv applies in t, a test that costs little: an implication has
+  the premise True, or the conclusion True, or the premise False and a Trueprop at the end of the
+  chain; or a \<And> binds a variable that does not occur*)
+val has_meta_true_redex =
+  Term.exists_subterm
+    (fn \<^Const_>\<open>Pure.imp for A B\<close> =>
+          A aconv \<^prop>\<open>True\<close> orelse B aconv \<^prop>\<open>True\<close> orelse
+          A aconv \<^prop>\<open>False\<close> andalso HOLogic.is_Trueprop (Logic.strip_imp_concl B)
+      | \<^Const_>\<open>Pure.all _ for \<open>Abs (_, _, b)\<close>\<close> => not (Term.is_dependent b)
+      | _ => false);
+
+(*ct with a premise True dropped, an implication whose conclusion is True, or whose premise is
+  False and whose chain of premises ends in a Trueprop, made True, and a \<And> over a variable
+  that does not occur dropped, everywhere in ct, premises included: rules of HOL.thy and Pure,
+  bottom up, as conversions, so no simplifier step is counted.  ct \<equiv> ct at once where none
+  applies (has_meta_true_redex)*)
+local
+  (*False \<Longrightarrow> P1 \<Longrightarrow> \<dots> \<Longrightarrow> C, C a Trueprop: True, the premise False swapped to the last place
+    first, as HOL's simproc eliminate_false_implies does*)
+  fun false_premise ct =
+    (case Thm.term_of ct of
+      \<^Const_>\<open>Pure.imp for _ \<open>\<^Const_>\<open>Pure.imp for _ _\<close>\<close>\<close> =>
+        (Conv.rewr_conv @{thm implies_False_swap} then_conv Conv.arg_conv false_premise then_conv
+          Conv.rewr_conv @{thm implies_True_equals}) ct
+    | _ => Conv.rewr_conv @{thm False_implies_equals} ct);
+  val rules = @{thms True_implies_equals implies_True_equals triv_forall_equality};
+in
+  fun meta_true_conv ctxt ct =
+    if has_meta_true_redex (Thm.term_of ct) then
+      Conv.bottom_conv (K (Conv.try_conv (Conv.rewrs_conv rules else_conv false_premise))) ctxt ct
+    else Conv.all_conv ct;
+end;
+
+(*whether the constant d at type U is among consts, at an instance of U*)
+fun within thy consts (d, U) =
+  consts |> exists (fn (d', T) => d = d' andalso Sign.typ_instance thy (T, U));
+
+(*Whether some entry of the selector Simpset other than the selector simprocs (a rewrite rule,
+  another procedure, a congruence rule) has a left side all of whose constants are among
+  consts, each at an instance of its type in that left side: only such an entry can rewrite a
+  term made of these constants.  True where some left side has no constant at its head.  The
+  left sides of the other entries are kept apart when the heads are made, by the constant at
+  their head, which such a left side has among consts: only those of the constants of consts
+  are gone through, and never the selector simprocs, one for every selector and view*)
+fun other_rule_within ctxt consts =
+  (case selector_heads ctxt of
+    NONE => true
+  | SOME {others, ...} =>
+      let val thy = Proof_Context.theory_of ctxt in
+        distinct (op =) (map #1 consts) |> exists (fn c =>
+          Symtab.lookup_list others c |> exists (forall (within thy consts)))
+      end);
+
 (*whether the entries that rewrite a term may change t, modulo beta and eta,
   read off the ordinary rewrite rules, simprocs, congprocs and congruence rules of the
   selector Simpset (with_heads): false where each of their left sides has a
-  constant at its head and no constant of t is among those heads at an
-  instance of one of its types there.  The extended congruence rules and the
-  rules of relations are not read: a term that only they rewrite counts as not
-  rewritable*)
+  constant at its head, no constant of t is the head of a selector simproc at an
+  instance of its type there, and no other left side has all its constants in t
+  (other_rule_within).  The extended congruence rules and the rules of relations
+  are not read: a term that only they rewrite counts as not rewritable*)
 fun may_rewrite ctxt t =
   (case selector_heads ctxt of
     SOME {heads, ...} =>
-      let val thy = Proof_Context.theory_of ctxt in
-        t |> Term.exists_Const (fn (c, T) =>
-          exists (fn (U, _, _) => Sign.typ_instance thy (T, U)) (Symtab.lookup_list heads c))
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val consts = Term.add_consts t [];
+      in
+        consts |> exists (fn (c, T) =>
+          Symtab.lookup_list heads c |> exists (fn (U, origin, _) =>
+            origin = Selector_Simproc andalso Sign.typ_instance thy (T, U))) orelse
+        other_rule_within ctxt consts
       end
   | NONE => true);
 
@@ -1977,15 +2047,14 @@ fun selector_simp_tac ctxt rules i st =
   | SOME NONE => Seq.empty
   | NONE => Seq.single st);
 
-(*a theorem simplified by the selector Simpset with more merged into it for this call (more:
-  selector_simpset_init with rules added, or Simplifier.empty_ss for none), as in
-  asm_lr_simplify: each premise is rewritten, then assumed for what follows it.  What is assumed
-  makes no rewrite rule: it only enters the premises, where it solves the conditions of the
-  equations; the mksimps handlers still take it apart.  None where the steps do not suffice*)
-fun selector_simplify ctxt more th =
+(*a theorem simplified by the selector Simpset, as in asm_lr_simplify: each premise is
+  rewritten, then assumed for what follows it.  What is assumed makes no rewrite rule: it only
+  enters the premises, where it solves the conditions of the equations; the mksimps handlers
+  still take it apart.  None where the steps do not suffice*)
+fun selector_simplify ctxt th =
   bounded (fn () => Thm.prop_of th) (fn ctxt' =>
     Simplifier.asm_lr_simplify
-      (put_as_selector_simpset (Simplifier.merge_ss (selector_simpset_of ctxt', more)) ctxt'
+      (put_selector_simpset ctxt'
         |> Simplifier.set_mksimps_context (fn prem => fn ctxt'' =>
             ([], Simplifier.add_prems [prem] ctxt''))) th) ctxt;
 
@@ -3320,12 +3389,17 @@ fun has_simproc ctxt c = not (null (kind_arities (Proof_Context.theory_of ctxt) 
 (*the entries of the selector Simpset (with_heads) whose left side may match t, a term with a
   constant at its head, or that head applied to the first arguments of t: the simplifier rewrites
   the function part of an application.  Read off the constant at the head with its type, and the
-  left side with Term.could_unify on t cut to as many arguments*)
+  left side with Term.could_unify on t cut to as many arguments, every constant of the left side
+  being in the cut term, at an instance of its type there*)
 fun entries_at thy heads t =
   (case Term.strip_comb t of
     (h as Const (c, T), args) =>
       Symtab.lookup_list heads c |> filter (fn (U, _, (lhs, k)) =>
-        Sign.typ_instance thy (T, U) andalso Term.could_unify (lhs, list_comb (h, take k args)))
+        Sign.typ_instance thy (T, U) andalso
+        let val u = list_comb (h, take k args) in
+          Term.could_unify (lhs, u) andalso
+          forall (within thy (Term.add_consts u [])) (Term.add_consts lhs [])
+        end)
   | _ => []);
 
 (*f folded over the terms with a constant at their head that a rewrite of t, a beta-normal term,
@@ -3381,26 +3455,6 @@ fun may_depend_on_context ctxt t =
           | NONE => false)) orelse
         fold_constant_heads cons (Envir.beta_norm t) [] |> exists (fn u =>
           exists (dependent o #2) (entries_at thy heads u))
-      end);
-
-(*Whether some entry of the selector Simpset other than the selector simprocs (a rewrite rule,
-  another procedure, a congruence rule) has a left side all of whose constants are among
-  consts, each at an instance of its type in that left side: only such an entry can rewrite a
-  term made of these constants.  True where some left side has no constant at its head.  The
-  left sides of the other entries are kept apart when the heads are made, by the constant at
-  their head, which such a left side has among consts: only those of the constants of consts
-  are gone through, and never the selector simprocs, one for every selector and view*)
-fun other_rule_within ctxt consts =
-  (case selector_heads ctxt of
-    NONE => true
-  | SOME {others, ...} =>
-      let
-        val thy = Proof_Context.theory_of ctxt;
-        fun within (d, U) =
-          consts |> exists (fn (d', T) => d = d' andalso Sign.typ_instance thy (T, U));
-      in
-        distinct (op =) (map #1 consts) |> exists (fn c =>
-          Symtab.lookup_list others c |> exists (forall within))
       end);
 
 (*Whether the skeleton of a structure term is a variable: the term is neither an instance

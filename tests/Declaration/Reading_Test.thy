@@ -89,12 +89,13 @@ struct
 end
 \<close>
 
-text \<open>a constant of the term heads a left side of the selector Simpset: a selector, a view, the
-  predicate concept at the type of the major parent of a concept with a type of its own (the
-  left side is concept (C.P ?S)), the implication (its congruence rule assumes the left side
-  while the right side is rewritten).  Other terms the
-  selector Simpset leaves as they are; among them an equation of integers, though equality heads
-  a left side at other types\<close>
+text \<open>a constant of the term heads the left side of a selector simproc: a selector, a view; or
+  every constant of another left side of the selector Simpset is in the term: the predicate
+  concept on the view of the major parent of a concept with a type of its own (the left side is
+  concept (C.P ?S), so concept alone does not count), the implication (its congruence rule
+  assumes the left side while the right side is rewritten), a membership in UNIV (a fixed rule).
+  Other terms the selector Simpset leaves as they are; among them an equation of integers, though
+  equality heads a left side at other types, and a membership in a set A\<close>
 ML \<open>
   val ctxt = \<^context>;
   val _ = M.check ctxt
@@ -102,9 +103,11 @@ ML \<open>
     ("monoid.mult (G :: int monoid)", true),
     ("ordered_group.ord (G :: int ordered_group)", true),
     ("group.monoid (G :: int group)", true),
-    ("concept (G :: int group)", true),
-    ("concept (G :: int monoid)", true),
+    ("concept (group.monoid (G :: int group))", true),
+    ("concept (G :: int group)", false),
+    ("concept (G :: int monoid)", false),
     ("(x::int) = y \<longrightarrow> y = x", true),
+    ("(x::int) \<in> UNIV", true),
     (*the constant that counts is below the head of the term, and under an abstraction*)
     ("w (monoid.mult int.monoid 1 2)", true),
     ("\<lambda>x::int. monoid.mult int.monoid x x", true),
@@ -112,10 +115,12 @@ ML \<open>
     ("concept (G :: int order)", false),
     ("int.og", false),
     ("(x::int) + y = z", false),
+    ("(x::int) \<in> A", false),
     ("\<lambda>x::int. x", false),
     ("w 3", false)];
   val _ = @{assert} (forall (M.changed ctxt o Syntax.read_term ctxt)
     ["monoid.mult int.monoid", "(x::int) = y \<longrightarrow> y = x", "w (monoid.mult int.monoid 1 2)",
+     "concept (group.monoid (G :: int group))", "(x::int) \<in> UNIV",
      "\<lambda>x::int. monoid.mult int.monoid x x"]);
 \<close>
 

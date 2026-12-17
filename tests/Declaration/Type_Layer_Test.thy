@@ -570,18 +570,32 @@ ML \<open>
   val le = cterm "order.le (ordered_group.ord (G :: 'a ordered_group))";
   val _ = \<^assert> (Thm.is_reflexive (Simplifier.rewrite ctxt le));
   val _ = \<^assert> (Thm.is_reflexive (the (Concept_Type.selector_rewrite ctxt le)));
-  (*the selector Simpset has the simprocs and the rule of the major parent's view, and no rule
-    of the theory's simpset*)
+  (*the selector Simpset has the simprocs, the rule of the major parent's view and its fixed
+    rules (here True \<and> P), and no other rule of the theory's simpset (here x + 0)*)
   val carrier = cterm "order.carrier (ordered_group.ord (G :: 'a ordered_group))";
   val _ =
     \<^assert> (Thm.term_of (Thm.rhs_of (the (Concept_Type.selector_rewrite ctxt carrier))) aconv
       Syntax.read_term ctxt
         "monoid.carrier (group.monoid (ordered_group.group (G :: 'a ordered_group)))");
-  val kept = cterm "concept (group.monoid (G :: 'a group)) \<and> True";
+  val kept = cterm "concept (group.monoid (G :: 'a group)) \<and> True \<and> x + 0 = (x :: nat)";
   val _ =
     \<^assert> (Thm.term_of (Thm.rhs_of (the (Concept_Type.selector_rewrite ctxt kept))) aconv
-      Syntax.read_term ctxt "concept (G :: 'a group) \<and> True");
+      Syntax.read_term ctxt "concept (G :: 'a group) \<and> x + 0 = (x :: nat)");
   val _ = \<^assert> (Concept_Type.may_rewrite ctxt (Thm.term_of carrier));
+  (*meta_true_conv: True premises and True conclusions, a premise False anywhere in a chain that
+    ends in a Trueprop, a \<And> over a variable that does not occur, inside premises too; nothing
+    else*)
+  fun meta_true s =
+    Thm.term_of (Thm.rhs_of (Concept_Type.meta_true_conv ctxt
+      (Thm.cterm_of ctxt (Syntax.read_prop ctxt s))));
+  val _ =
+    \<^assert> (map meta_true
+      ["True \<Longrightarrow> P", "P \<Longrightarrow> True", "False \<Longrightarrow> P \<Longrightarrow> Q", "P \<Longrightarrow> False \<Longrightarrow> Q",
+       "\<And>x::'a. P", "(True \<Longrightarrow> P) \<Longrightarrow> Q", "(\<And>x::'a. P x) \<Longrightarrow> True \<and> Q",
+       "\<And>x::'a. False \<Longrightarrow> P x \<Longrightarrow> Q \<Longrightarrow> R", "False \<Longrightarrow> (\<And>x::'a. P x)"] =
+      map (Syntax.read_prop ctxt)
+        ["P", "True", "True", "True", "P", "P \<Longrightarrow> Q", "(\<And>x::'a. P x) \<Longrightarrow> True \<and> Q", "True",
+         "False \<Longrightarrow> (\<And>x::'a. P x)"]);
   val _ = \<^assert> (not (Concept_Type.may_rewrite ctxt (Syntax.read_term ctxt "x + (1 :: nat)")));
 \<close>
 

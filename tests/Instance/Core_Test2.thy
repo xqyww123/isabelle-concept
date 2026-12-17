@@ -42,7 +42,7 @@ text \<open>A term of the type of the major parent, with a clause for the field 
 
 concept_instance zg4: group = zint
   where inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 ML \<open>
@@ -57,7 +57,7 @@ text \<open>The same written as the clause others.\<close>
 
 concept_instance zg5: group
   where others = zint  inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 lemma "group.monoid zg5 = zint" by simp
@@ -101,7 +101,7 @@ concept_instance cond: "int group"
   where monoid = zint  inv = "uminus"
   if c: "b \<or> \<not> b"
   for b :: bool
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 lemma "concept (cond p) \<Longrightarrow> group.monoid (cond p) = zint" by simp
@@ -341,7 +341,7 @@ text \<open>After the axioms, each equation under the fact of the instance.  The
 concept_instance zr: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
   rewrites d: "dbl zr x = 2 * x" and "dbl zr 0 = 0"
-  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  apply (tactic \<open>left (5, 0) \<^context>\<close>)
   apply (tactic \<open>under 2 \<^context>\<close>)
   by (auto simp: algebra_simps dbl_def)
 
@@ -374,7 +374,7 @@ text \<open>An equation whose two sides are the same once the part is said of it
 concept_instance zg7: "int group"
   where monoid = zr  inv = "uminus"
   rewrites r: "dbl (group.monoid zg7) x = dbl zr x"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 ML \<open>
@@ -401,7 +401,7 @@ text \<open>The left side of a stored equation has the part said of its source: 
 concept_instance zg8: "int group"
   where monoid = zint  inv = "uminus"
   rewrites k: "dbl (group.monoid zg8) x = 2 * x"
-  apply (tactic \<open>left (3, 0) \<^context>\<close>)
+  apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: dbl_def)
 
 lemma "dbl zint y = 2 * y" by (rule zg8.k)
@@ -563,14 +563,22 @@ definition tw :: "'a monoid \<Rightarrow> 'a \<Rightarrow> 'a"
   where "tw M x = monoid.mult M x x"
 
 context group begin
-ML \<open>val _ = \<^assert> (not (Concept_Type.may_rewrite \<^context> \<^term>\<open>tw\<close>))\<close>
+ML \<open>
+  (*what the selector Simpset makes of a term on tw*)
+  fun tw_form ctxt =
+    Thm.term_of (Thm.rhs_of
+      (Concept_Type.selector_conv ctxt \<^cterm>\<open>tw (group.monoid \<S>) x\<close>));
+  val _ = \<^assert> (tw_form \<^context> aconv \<^term>\<open>tw (group.monoid \<S>) x\<close>);
+\<close>
 concept_instance same2: "'a group"
   where monoid = "\<S>"  inv = "group.inv \<S>"
   rewrites t: "tw (group.monoid (group.same2 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
     group.monoid[OF group_axiom] tw_def)
 lemma "group (group.same2 \<S>)" by safe
-ML \<open>val _ = \<^assert> (Concept_Type.may_rewrite \<^context> \<^term>\<open>tw\<close>)\<close>
+ML \<open>
+  val _ = \<^assert> (tw_form \<^context> aconv \<^term>\<open>monoid.mult (group.monoid \<S>) x x\<close>);
+\<close>
 end
 
 text \<open>The stored equation has the one premise concept of the instance, though the part on
@@ -684,8 +692,8 @@ text \<open>A part given by a structure of a concept further down the major chai
 
 concept_instance zp: pointed
   where monoid = zg  pt = "0"
-  apply (tactic \<open>left (1, 0) \<^context>\<close>)
-  by simp
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
 
 ML \<open>
   val _ = \<^assert> (const_type \<^theory> \<^const_name>\<open>zp\<close> = \<^typ>\<open>int pointed\<close>);

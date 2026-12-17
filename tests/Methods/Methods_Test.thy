@@ -68,7 +68,7 @@ inductive qw :: "'a \<Rightarrow> bool" where
 
 end
 
-concept_instance zm: "nat mon" where car = "UNIV" op = "(+)" e = "0" by auto
+concept_instance zm: "nat mon" where car = "UNIV" op = "(+)" e = "0" by -
 
 lemma memD: "mon S \<Longrightarrow> x \<in> mon.car S \<Longrightarrow> mon.op S x x \<in> mon.car S"
   by (rule mon.closed)

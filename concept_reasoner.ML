@@ -136,6 +136,8 @@ sig
   (*whether an application is to a level of a local theory, where a registration does nothing
     but on a layer of a block (level_registration, level_deletion)*)
   val on_level: Context.generic -> bool
+  (*whether the application is the one of a registration that says it takes no effect there*)
+  val speaks: Context.generic -> bool
   (*a registration that takes effect in the theory alone, at the attribute of position pos*)
   val on_theory: {kind: string, deleted: bool} -> Position.T -> (theory -> theory) ->
     Context.generic -> Context.generic
@@ -2371,9 +2373,9 @@ type equation = thm lazy;
   matched has them; neither rule nor premises has them.  The two are read by
   Concept_Search.rules_taken and by tests alone.  A parameter of a premise: the name that its
   binder has in the rule, and the free variable that stands for it in the hypotheses and below.
-  A hypothesis of a premise: as the rule has it, with the equation to its form for the user where
-  that is another proposition, like a condition.  A condition that a closing has closed: closed,
-  the theorem H1 ==> ... ==> Hn ==> the condition as it is given to the user, the Hi being
+  A hypothesis of a premise: as the rule has it, with the equation to what is given to the user
+  where that is another proposition, like a condition.  A condition that a closing has closed:
+  closed, the theorem H1 ==> ... ==> Hn ==> the condition as it is given to the user, the Hi being
   hypotheses in force where it stands*)
 datatype derivation =
   Goal of {goal: term, solutions: solution list}
@@ -2410,7 +2412,7 @@ fun fold_derivation_terms {lazy} f =
 fun derivation_terms derivation = build_rev (fold_derivation_terms {lazy = true} cons derivation);
 
 (*a condition, and a hypothesis of a premise, as it is given to the user: what the selector Simpset
-  made of it, where that is another proposition*)
+  made of it, pruned (Concept_Search.selector_equation), where that is another proposition*)
 fun shown (A, simp: equation option) =
   (case simp of
     SOME eq => #2 (Logic.dest_equals (Thm.prop_of (Lazy.force eq)))

@@ -27,6 +27,10 @@ ML \<open>
   (*no constant at the head, and a constant that heads no left side*)
   val _ = \<^assert> (not (at_head "(f :: 'a monoid \<Rightarrow> 'a monoid) M"));
   val _ = \<^assert> (not (at_head "Suc 0"));
+  (*\<forall>x. True and \<forall>x. False: could_unify passes any abstraction; a left side counts only where
+    all its constants are in the term*)
+  val _ = \<^assert> (at_head "\<forall>x::nat. True");
+  val _ = \<^assert> (not (at_head "\<forall>x::nat. P x"));
 
   (*views, node equations and leaves do not depend on the context; an instance with a source
     does, whose equation has premises; one without a source does not*)
@@ -108,7 +112,8 @@ ML \<open>
   val _ = \<^assert> (not (within "ordered_group.ord (G :: 'a ordered_group)"));
   val _ = \<^assert> (within "gcore (M :: 'a monoid)");
   val _ = \<^assert> (within "gother (M :: 'a monoid)");
-  (*may_rewrite answers as before: every head counts*)
+  (*may_rewrite: the head of a selector simproc counts alone; another entry only where all the
+    constants of its left side are in the term*)
   val _ = \<^assert> (Concept_Type.may_rewrite ctxt (read "gother (M :: 'a monoid)"));
   val _ = \<^assert> (Concept_Type.may_rewrite ctxt (read "monoid.carrier (M :: 'a monoid)"));
   val _ = \<^assert> (not (Concept_Type.may_rewrite ctxt (read "Suc 0")));

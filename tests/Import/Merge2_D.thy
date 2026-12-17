@@ -62,7 +62,7 @@ val _ = check "a site declared after the merge has it"
   (has "Merge2_D.wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
 (*the note that the view has made by the other way is not valid: its record is found*)
 val _ = check "a site declared after the merge has one name for a rule from before it, by the way that stays"
-  (case names "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> False"] of
+  (case names "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x \<noteq> ?x"] of
     [name] => (out ("  name at wn3: " ^ name); String.isSubstring ".w.v.part." name)
   | found => (out ("  names at wn3: " ^ commas found); false));
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
@@ -91,8 +91,8 @@ import_concept (in m5) rd
 ML \<open>
 local val sites = open_sites "Merge2_Base.m5.rd" in
   val _ = \<^assert> (length sites = 3 andalso Concept_Import.site_names \<^theory> = m5_sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A)) = True") sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A) = True") sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A))") sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A)") sites);
 end
 \<close>
 

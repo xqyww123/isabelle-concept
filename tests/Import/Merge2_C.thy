@@ -11,7 +11,7 @@ lemma (in m0) r_b [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x
 text \<open>a rule of the concept by a name that an earlier theory has used and marked: the name
   now means this rule, and a site declared afterwards binds its copy alone by the name\<close>
 
-lemma (in m0) r_a [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x \<in> m0.carrier \<S> \<or> x \<noteq> x \<or> True"
+lemma (in m0) r_a [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x \<in> m0.carrier \<S> \<or> id x \<noteq> x"
   sorry
 
 concept_instance mh: m0
@@ -88,7 +88,7 @@ val _ =
        out ("  copy: " ^ shown copy ^ "   [" ^ commas (map (#1 o Token.name_of_src) sources) ^ "]"))
        (Concept_Import.copies_at thy name)));
 val _ = check "the rule from before the merge came by both ways, one on each side"
-  (length (at_part "\<or> False") = 2);
+  (length (at_part "\<or> ?x \<noteq> ?x") = 2);
 (*the checks see which way stays; the form in which a group is recorded (mk_group) shows in
   none of them*)
 val _ = check "the rule after the merge comes by one way, that of the theory that comes first"
@@ -99,7 +99,7 @@ val _ = check "the rule after the merge comes by one way, that of the theory tha
 val _ =
   check "of two marked rules of one name, the copy of the one that the name means has the name"
     (case try (Proof_Context.get_thms ctxt) "mh.r_a" of
-      SOME [th] => (out ("  mh.r_a: " ^ shown th); String.isSubstring "\<or> True" (shown th))
+      SOME [th] => (out ("  mh.r_a: " ^ shown th); String.isSubstring "\<or> id ?x \<noteq> ?x" (shown th))
     | SOME ths => (out ("  mh.r_a: " ^ string_of_int (length ths) ^ " theorems"); false)
     | NONE => (out "  mh.r_a: no such fact"; false));
 val _ = check "a global instance of the other side has the rule after the merge"
@@ -112,7 +112,7 @@ val _ = check "a site declared after the merge has the rule of the other side"
 val _ = check "a site of the concept of that view, declared after the merge: one name for a rule from before it"
   (one_name "qn" ["concept (m0.part (w.v (q0.q qn)) ?A)", "\<or> id ?x = ?x"] ".w.v.m0.part.");
 val _ = check "a site that both sides changed: the declaration of a copy held on both, once"
-  (case copies "Merge2_Base.mb" ["t2 {1} ?x = True"] of
+  (case copies "Merge2_Base.mb" ["t2 {1} ?x"] of
     [{sources, ...}] => length sources = 1
   | _ => false);
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
@@ -147,8 +147,8 @@ import_concept (in m5) rd
 ML \<open>
 local val sites = open_sites "Merge2_Base.m5.rd" in
   val _ = \<^assert> (length sites = 3 andalso Concept_Import.site_names \<^theory> = m5_sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A)) = True") sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A) = True") sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A))") sites);
+  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A)") sites);
 end
 \<close>
 

@@ -136,24 +136,28 @@ proof -
         C.trace C.lookup
           (C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G"])
           "cgrp (wjw2 G)"),
-      (*both runs reach the bound of one simplifier step (on \<and> True): the trace says the
-        first, under the premise as written*)
+      (*both runs reach the bound of one simplifier step (on the intersection of a set with
+        itself, which the premise has as written and in its form): the trace says the first,
+        under the premise as written.  The selector Simpset leaves the intersection*)
       ("the trace where both runs reach a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
-          "step\n  simplifying: (\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True) \<Longrightarrow> " ^
+          "step\n  simplifying: (\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> " ^
+          "wgmark (okcore G \<inter> okcore G)) \<Longrightarrow> " ^
           "(\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace (Concept_Search.simplifier (SOME 1))
-          (C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> True"]) "cgrp (wjw2 G)"),
-      (*only the second run reaches the bound: the form of the premise has an equation of a
-        term with itself, which the simplifier takes a step on*)
+          (C.assuming ctxt ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> wgmark (okcore G \<inter> okcore G)"])
+          "cgrp (wjw2 G)"),
+      (*only the second run reaches the bound: the form of the premise has the intersection of a
+        set with itself, which the simplifier takes a step on, and the premise as written has
+        none*)
       ("the trace where only the second run reaches a bound",
         "the simplification of a condition stopped: it reached its bound of 1 simplifier " ^
-          "step\n  simplifying: (\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> wgmark i \<and> " ^
-          shown_in_trace ^ " = " ^ shown_in_trace ^ ") \<Longrightarrow> (\<And>i. i \<in> " ^ shown_in_trace ^
+          "step\n  simplifying: (\<And>i. i \<in> " ^ shown_in_trace ^ " \<Longrightarrow> wgmark i \<and> wgmark (" ^
+          shown_in_trace ^ " \<inter> " ^ shown_in_trace ^ ")) \<Longrightarrow> (\<And>i. i \<in> " ^ shown_in_trace ^
           " \<Longrightarrow> i \<in> big G \<or> i \<in> wsmall G)",
         C.trace (Concept_Search.simplifier (SOME 1))
           (C.assuming ctxt
-            ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> okcore G = mon.carrier (grp.mon G)"])
+            ["\<And>i. i \<in> okcore G \<Longrightarrow> wgmark i \<and> wgmark (okcore G \<inter> mon.carrier (grp.mon G))"])
           "cgrp (wjw2 G)"),
       (*where a condition is read: as shown it gives the simplifier nothing; as the rule writes
         it, wq2_eq takes a step and reaches the bound, which the trace says*)

@@ -45,7 +45,7 @@ val _ =
   List.app (fn {rule, ...} => out ("  note of q0: " ^ shown rule))
     (Concept_Import.notes_of thy (Sign.intern_const thy "q0"));
 val _ = check "a site of the concept of a view that only the later theory has: one name for a rule from before the merge, by the way that stays"
-  (case names "qh" ["concept (m0.part (w.v (q0.q qh)) ?A)", "\<or> False"] of
+  (case names "qh" ["concept (m0.part (w.v (q0.q qh)) ?A)", "\<or> ?x \<noteq> ?x"] of
     [name] => (out ("  name at qh: " ^ name); String.isSubstring ".w.v.m0.part." name)
   | found => (out ("  names at qh: " ^ commas found); false));
 val _ = out ("failures: " ^ string_of_int (length (! failures)));

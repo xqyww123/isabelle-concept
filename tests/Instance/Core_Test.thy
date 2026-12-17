@@ -37,6 +37,10 @@ ML \<open>
   fun without c st =
     if exists (Term.exists_Const (fn (c', _) => c' = c)) (Thm.prems_of st)
     then error ("A subgoal mentions " ^ c) else all_tac st;
+  (*no subgoal has the premise True*)
+  fun no_true_premise st =
+    if exists (exists (fn p => p aconv \<^prop>\<open>True\<close>) o Logic.strip_assums_hyp) (Thm.prems_of st)
+    then error "A subgoal has the premise True" else all_tac st;
   fun const_type thy c = Logic.unvarifyT_global (Sign.the_const_type thy c);
 
   (*a text as a test compares it: each position mark as the plans write it; with the places
@@ -99,12 +103,14 @@ ML \<open>
 section \<open>A global instance without parameters\<close>
 
 text \<open>The type argument of the concept is not written: the where clauses determine it.  The
-  user gets the five axioms of a monoid and nothing on the predicate concept.\<close>
+  user gets the axioms of a monoid but the two that say an element is in UNIV, which become True,
+  and nothing on the predicate concept.  The premises that an element is in UNIV are gone too.\<close>
 
 concept_instance zint: monoid
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
-  apply (tactic \<open>left (5, 0) \<^context>\<close>)
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test.zint"\<close>)
+  apply (tactic \<open>no_true_premise\<close>)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -120,15 +126,26 @@ lemma "concept zint \<Longrightarrow> monoid zint" by (rule zint.of_concept)
 lemma "monoid.mult zint = (+)" by simp
 lemma "monoid.carrier zint = UNIV" by simp
 
+text \<open>An axiom whose premise becomes False, as x \<notin> UNIV does, is not left to the user.\<close>
+
+concept 'a outm = "'a monoid" + osh :: "'a \<Rightarrow> 'a"
+  + assumes osh_out: "x \<notin> carrier \<Longrightarrow> osh x = x"
+
+concept_instance zo: outm
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  osh = "\<lambda>x. x + 1"
+  apply (tactic \<open>left (3, 0) \<^context>\<close>)
+  apply (tactic \<open>no_true_premise\<close>)
+  by (auto simp: algebra_simps)
+
 
 section \<open>An instance of a concept with a major parent, from scratch\<close>
 
-text \<open>The part of the major parent is taken apart too: the five axioms of a monoid and the two
-  of a group, read on the given values.\<close>
+text \<open>The part of the major parent is taken apart too: the axioms of a monoid and of a group,
+  read on the given values, but the three that say an element is in UNIV.\<close>
 
 concept_instance zg: group
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
-  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  apply (tactic \<open>left (4, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test.zg"\<close>)
   by (auto simp: algebra_simps)
 
@@ -312,11 +329,11 @@ section \<open>A part taken from an instance\<close>
 
 text \<open>The part of the major parent is rewritten to its source.  What is said of the source,
   here monoid zint, has a rule, the fact of zint: it is left to the second stage, which proves
-  it.  The user gets the axioms of the group alone.\<close>
+  it.  The user gets the axioms of the group alone, the one on UNIV gone.\<close>
 
 concept_instance zg2: "int group"
   where monoid = zint  inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 lemma "group zg2" by (rule zg2)
@@ -328,7 +345,7 @@ text \<open>The type argument of the concept is not written: the clause on the m
 
 concept_instance zg6: group
   where monoid = zint  inv = "uminus"
-  apply (tactic \<open>left (2, 0) \<^context>\<close>)
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 ML \<open>

@@ -1673,7 +1673,9 @@ fun read_rewrites ctxt own judging rewrites =
   propositions, then for each equation of rewrites that is kept, dt ==> the equation; the
   conjunction is taken apart, and stage one is run on the first of them and stage two on all.
   Equal subgoals are left once, before stage two so that it runs once on each, and after it,
-  as the conditions that it leaves can repeat a subgoal.
+  as the conditions that it leaves can repeat a subgoal.  Before the last, each subgoal drops its
+  premises True and its bound variables that occur nowhere, and is closed when it has become
+  True (a premise False makes it so); subgoals that differ only so are then left once too.
   finished: what the finished proof gives,
   of the theorems of the leading propositions and those of the equations*)
 fun state_obligation {leading, dt, equations, stage} finished ctxt =
@@ -1685,7 +1687,11 @@ fun state_obligation {leading, dt, equations, stage} finished ctxt =
       (Method.Basic (fn ctxt' => fn _ =>
         CONTEXT_TACTIC
           (Goal.conjunction_tac 1 THEN stage_one ctxt' stage THEN distinct_subgoals_tac THEN
-            stage_two ctxt' THEN distinct_subgoals_tac)));
+            stage_two ctxt' THEN
+            ALLGOALS (fn i =>
+              CONVERSION (Concept_Type.meta_true_conv ctxt') i THEN
+              TRY (resolve_tac ctxt' [@{thm TrueI}] i)) THEN
+            distinct_subgoals_tac)));
 
 (*the assumptions of an obligation, as assume makes them in a proof: they are found by their
   propositions too.  They are the command's own, so they are taken apart whatever

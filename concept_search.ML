@@ -1557,7 +1557,7 @@ datatype bound = Steps | Goals;
   reached that bound*)
 datatype how = Solved of string | Bound of bound;
 
-(*A condition as a rule leaves it, with what the selector Simpset and the closing make of it.
+(*A condition as a rule leaves it, with what selector_equation and the closing make of it.
   simp: cond == what is given to the user, in beta-eta normal form like cond, where the two
   differ; closed: H1 ==> ... ==> Hn ==> what is given to the user, the Hi the hypotheses of
   around, where a closing has closed it; how: the subgoals that one run of the solver took, that
@@ -1578,19 +1578,25 @@ fun is_true prop = prop aconv \<^prop>\<open>True\<close>;
 val shown = Intro.shown_condition o intro_cond;
 fun holds (c: cond) = is_some (#closed c) orelse is_true (shown c);
 
-(*cond == what the selector Simpset makes of it, in beta-eta normal form, where the two differ.
-  The premises of a condition are rewritten too: a goal written otherwise than its form and the
-  goal of its form leave the same condition then, also where the structure term stands in a
-  premise of the condition (4.11 of the search plan)*)
+(*cond == what the selector Simpset makes of it, pruned by Concept_Type.meta_true_conv, in
+  beta-eta normal form, where the two differ: what is given to the user.  So a condition that
+  becomes True holds, and True ==> P is P.  Nothing is made where neither may change cond.  The
+  premises of a condition are rewritten too: a goal written otherwise than its form and the goal
+  of its form leave the same condition then, also where the structure term stands in a premise
+  of the condition (4.11 of the search plan)*)
 fun selector_equation ctxt cond =
-  if Concept_Type.may_rewrite ctxt cond then
-    let
-      val eq =
-        Concept_Type.fixing ctxt [cond] (fn ctxt' => fn _ => fn fix =>
-          (Concept_Type.selector_full_conv ctxt' then_conv Drule.beta_eta_conversion)
-            (Thm.cterm_of ctxt' (fix cond)));
-    in if Thm.is_reflexive eq then NONE else SOME eq end
-  else NONE;
+  let val rewrite = Concept_Type.may_rewrite ctxt cond in
+    if rewrite orelse Concept_Type.has_meta_true_redex cond then
+      let
+        val selector = if rewrite then Concept_Type.selector_full_conv else K Conv.all_conv;
+        val eq =
+          Concept_Type.fixing ctxt [cond] (fn ctxt' => fn _ => fn fix =>
+            (selector ctxt' then_conv Concept_Type.meta_true_conv ctxt' then_conv
+              Drule.beta_eta_conversion)
+              (Thm.cterm_of ctxt' (fix cond)));
+      in if Thm.is_reflexive eq then NONE else SOME eq end
+    else NONE
+  end;
 
 (*a theorem of ct from one of the beta-eta normal form of ct*)
 fun of_normal_form ct th = Thm.equal_elim (Thm.symmetric (Drule.beta_eta_conversion ct)) th;
@@ -2512,7 +2518,7 @@ fun steps {close, close_known, memo_empty, values, made, discharged, trace} ctxt
 
 (** derivations **)
 
-(*hyp_simp: the equation of a hypothesis of a wrapper to what the selector Simpset makes of it,
+(*hyp_simp: the equation of a hypothesis of a wrapper to what selector_equation makes of it,
   where that differs.  A hypothesis gets it where a condition below its wrapper, at any depth,
   stays open: only then is the hypothesis shown to the user*)
 fun solution_of hyp_simp ({rule, premises}: (goal, rule, cond) Kernel.solution) =
@@ -3863,10 +3869,10 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
           (Option.map (at_params (Thm.cterm_of ctxt) around) th,
             Option.map (pair [subgoal]) how)
         end;
-      (*A condition as a rule leaves it, with the equation to what the selector Simpset makes
-        of it, where that differs: closed in a situation of this search under the hypotheses in
+      (*A condition as a rule leaves it, with the equation to what selector_equation makes of
+        it, where that differs: closed in a situation of this search under the hypotheses in
         force around it, where that can be done.  What the closing takes is the condition as
-        the selector Simpset leaves it; True needs no closing.  Where that stays open and the
+        selector_equation leaves it; True needs no closing.  Where that stays open and the
         rule writes the condition otherwise, the closing takes it as the rule writes it too: a
         premise in force is as its author wrote it, and one that states the condition in the
         rule's words closes it.  The condition is then kept as written, closed.  Else what
@@ -3890,8 +3896,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         end;
       val closed = closed_with close_subgoal;
 
-      (*a condition as it is given to the user, made in a situation of this search: as the
-        selector Simpset leaves it, closed under the same hypotheses where that can be done;
+      (*a condition as it is given to the user, made in a situation of this search: as
+        selector_equation leaves it, closed under the same hypotheses where that can be done;
         where it stays open, the latest attempt that reached a bound says so*)
       fun read situation (c as {cond, how, around, ...}: cond) : cond =
         if holds c then c
@@ -4021,9 +4027,10 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (*where the conditions of the result are closed: at the top goal, nothing under way*)
       val start_situation =
         {dist = start_dist, steps = start_steps, under_way = [], register = K (K true)};
-      (*The equation of a hypothesis in force, of a wrapper or a premise in force, to what the
-        selector Simpset makes of it, made once in this search for each, in start_situation.
-        Where a counter of goals stops it, the hypothesis stays as written in this search*)
+      (*The equation of a hypothesis in force, of a wrapper or a premise in force, to what
+        selector_equation makes of it, made once in this search for each, in start_situation:
+        one that becomes True stays where it is, as True.  Where a counter of goals stops it, the
+        hypothesis stays as written in this search*)
       val hyp_simps = Unsynchronized.ref (Termtab.empty: Intro.equation option Termtab.table);
       fun hyp_simp h =
         (case Termtab.lookup (! hyp_simps) h of
@@ -4099,9 +4106,9 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
               goal_of start_way unconditional {params = [], hyps = local_prems} no_wrapper prop,
             dist = start_dist, steps = start_steps}
           handle GIVE_UP marks => raise GIVE_UP (union (op =) (outer_marks ()) marks);
-      (*the premises in force in their forms: of each the theorem of its form, from the premise by
-        its equation, or the premise where its form is itself; none where no form differs.  Made
-        once, where a second run on a literal is first wanted*)
+      (*the premises in force as shown: of each the theorem of what hyp_simp makes of it, from
+        the premise by its equation, or the premise where that is itself; none where every premise
+        is shown as written.  Made once, where a second run on a literal is first wanted*)
       val prems_in_form =
         Lazy.lazy (fn () =>
           let val eqs = map (hyp_simp o Thm.prop_of) prem_thms in
@@ -4113,8 +4120,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (*A literal of the result is closed here, with nothing under way, where no run has had it as
         it is shown: its proposition for the user under the premises in force as written.  Where
         that stays open, the result shows something otherwise than its rules write it
-        (otherwise), and a premise has a form that differs, it is run once more under the
-        premises in their forms, as the literal is (as a condition is tried once more as the rule
+        (otherwise), and a premise is shown otherwise than written, it is run once more under the
+        premises as shown, as the literal is (as a condition is tried once more as the rule
         writes it, 4.11 of the search plan); that theorem is brought back under the premises.
         Else what became of it: the first run's where it reached a bound, else the second's*)
       fun close_literal otherwise lit =
@@ -4138,7 +4145,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
                 close_subgoal start_situation start_way (length prems + wrapped lit, subgoal);
             in (th, Option.map (pair [subgoal]) how) end
             handle Kernel.STOP => (NONE, NONE);
-          (*the theorem of a run under the premises in their forms, under the premises in force*)
+          (*the theorem of a run under the premises as shown, under the premises in force*)
           fun from_forms forms th =
             Drule.implies_elim_list th forms
             |> Drule.implies_intr_list (map Thm.cprop_of prem_thms);
