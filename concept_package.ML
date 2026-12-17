@@ -135,6 +135,10 @@ sig
   structure Header_Reading: HOOKS
     where type arg = {concept: string}
     and type state = Proof.context * (binding * term list) list list
+  structure Header_Checked: HOOKS
+    where type arg =
+      {context: Proof.context, concept: string, S: term, assumptions: (binding * term list) list}
+    and type state = unit
   type read_assumption =
    {name: binding, undeclared: string list list, unused_for: string list list,
     added: Token.src list}
@@ -417,6 +421,15 @@ structure Header_Reading =
   Hooks(type arg = {concept: string}
     type state = Proof.context * (binding * term list) list list);
 
+(*the assumptions as define gets them, with the context that Header_Reading gave: each by its
+  name with its propositions, checked, closed and over the structure S, in the order of the
+  header.  Zone D compares them with its reading of the header (CONCEPT_DESIGN_D_NOTATION.md 6,
+  12.3)*)
+structure Header_Checked =
+  Hooks(type arg =
+      {context: Proof.context, concept: string, S: term, assumptions: (binding * term list) list}
+    type state = unit);
+
 (*the variables of a for fixed as in a proof body (Variable.focus_params): a variable of the for
   hides a name of the header, as \<And> does*)
 fun fix_for vars ctxt =
@@ -448,7 +461,7 @@ fun parse_clause parse ctxt
   clause are checked together, then each is closed over the variables of the for.  The
   arguments of the attributes are read in the context that Header_Reading gives (define).  With
   each assumption, per proposition, the variables that the command closed by itself and those
-  of the for that do not occur in it (read_assumption)*)
+  of the for that do not occur in it (read_assumption).  Header_Checked is told the result*)
 fun read_assumptions thy name
     (clauses:
       ((Attrib.binding * (string * string list) list) list *
@@ -545,10 +558,12 @@ fun read_assumptions thy name
             ((a, map export props), {undeclared = undeclared, unused_for = unused_for}))
           assumes (propss ~~ (unflat closed undeclared ~~ unflat closed unused_for))
       end;
-  in
-    ({context = checking_ctxt, S = S, substitution = substitution},
-      maps read_clause (clauses ~~ (parsed_clauses ~~ assumptions)))
-  end;
+    val read = maps read_clause (clauses ~~ (parsed_clauses ~~ assumptions));
+    val _ =
+      Header_Checked.invoke (Context.Proof checking_ctxt)
+        {context = checking_ctxt, concept = name, S = S,
+         assumptions = map (fn (((b, _), props), _) => (b, props)) read} ();
+  in ({context = checking_ctxt, S = S, substitution = substitution}, read) end;
 
 
 (** concepts **)

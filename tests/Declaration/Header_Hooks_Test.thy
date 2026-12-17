@@ -1,8 +1,8 @@
 (*the hooks of the header steps (ai-artifacts/concept_D_header_steps_interface_2026-12-13.md):
-  what the declaration hands to Header_Symbols, Where_Reading and Header_Reading, and in which
-  order.  The hooks here record their arguments, and the state of Header_Reading, to
-  Header_Hooks_Test.out and return their state unchanged; a last Header_Reading hands back
-  another proposition, which the declaration checks*)
+  what the declaration hands to Header_Symbols, Where_Reading, Header_Reading and Header_Checked,
+  and in which order.  The hooks here record their arguments, and the state of Header_Reading,
+  to Header_Hooks_Test.out and return their state unchanged; a last Header_Reading hands back
+  another proposition, which the declaration checks and Header_Checked is given*)
 theory Header_Hooks_Test
   imports Concept.Concept
 begin
@@ -60,6 +60,14 @@ fun header_reading {concept} (ctxt, assumptions) =
             (map (fn (a, props) => Binding.name_of a ^ ": " ^ show_props ctxt props) asms))));
     (ctxt, assumptions));
 
+(*set on the context that a Header_Reading hook hands back*)
+structure Mark = Proof_Data(type T = bool fun init _ = false);
+
+(*each assumption by its name, with its propositions as checked*)
+fun header_checked {context = ctxt, concept, S, assumptions} () =
+  say (("Header_Checked " ^ concept ^ " over " ^ Term.term_name S) ::
+    map (fn (a, props) => "  " ^ Binding.name_of a ^ ": " ^ show_props ctxt props) assumptions);
+
 end
 \<close>
 
@@ -67,7 +75,8 @@ setup \<open>
   Context.theory_map
    (Concept_Package.Header_Symbols.add 0 HH.header_symbols #>
     Concept_Type.Where_Reading.add 0 HH.where_reading #>
-    Concept_Package.Header_Reading.add 0 HH.header_reading)
+    Concept_Package.Header_Reading.add 0 HH.header_reading #>
+    Concept_Package.Header_Checked.add 0 HH.header_checked)
 \<close>
 
 
@@ -111,10 +120,12 @@ ML \<open>
       ["Header_Symbols Header_Hooks_Test.hh_rel",
        "  qualifiers: none",
        "Header_Reading Header_Hooks_Test.hh_rel",
+       "Header_Checked Header_Hooks_Test.hh_rel over \<S>",
        "Header_Symbols Header_Hooks_Test.hh_magma",
        "  qualifiers: none",
        "Header_Reading Header_Hooks_Test.hh_magma",
        "  clause 1",
+       "Header_Checked Header_Hooks_Test.hh_magma over \<S>",
        "Header_Symbols Header_Hooks_Test.hh_loop",
        "  qualifiers: below, side, above",
        "Where_Reading Header_Hooks_Test.hh_loop",
@@ -127,15 +138,21 @@ ML \<open>
        "  clause 2",
        "Header_Reading Header_Hooks_Test.hh_loop",
        "  clause 1",
-       "  clause 2"]);
+       "  clause 2",
+       "Header_Checked Header_Hooks_Test.hh_loop over \<S>"]);
   (*the mixfix of a field*)
   val _ =
     \<^assert> (exists (fn s =>
       String.isPrefix "  mul :: " s andalso String.isSuffix " (infixl \<open>\<odot>\<close> 70)" s) heard);
   (*Header_Reading has each assumption by its name, in the order of the header*)
   val _ =
-    \<^assert> (List.last heard |> (fn s =>
-      String.isPrefix "  clause 2: left: " s andalso String.isSubstring "; right: " s));
+    \<^assert> (exists (fn s =>
+      String.isPrefix "  clause 2: left: " s andalso String.isSubstring "; right: " s) heard);
+  (*so has Header_Checked, each closed over the variables of its for*)
+  val _ =
+    \<^assert> (map (#1 o the o first_field ":") (List.drop (heard, length heard - 3)) =
+      ["  unit_in", "  left", "  right"]);
+  val _ = \<^assert> (String.isSubstring "\<And>x." (List.last heard));
 \<close>
 
 
@@ -145,7 +162,8 @@ setup \<open>fn thy =>
   Context.theory_map
    (Concept_Package.Header_Symbols.remove' (0, thy) #>
     Concept_Type.Where_Reading.remove' (0, thy) #>
-    Concept_Package.Header_Reading.remove' (0, thy)) thy
+    Concept_Package.Header_Reading.remove' (0, thy) #>
+    Concept_Package.Header_Checked.remove' (0, thy)) thy
 \<close>
 
 concept 'a hh_after = "'a hh_rel" + assumes refl: "le x x"
@@ -157,16 +175,27 @@ ML \<open>
 
 section \<open>What Header_Reading hands back is checked\<close>
 
-text \<open>a hook that hands back another proposition for the assumption one: the fact of one says
-  that proposition, that of two what is written\<close>
+text \<open>a hook that hands back another proposition for the assumption one, in a marked context:
+  the fact of one says that proposition, that of two what is written.  Header_Checked is given
+  the same, two over the structure, in the marked context\<close>
 
 setup \<open>
   Context.theory_map
    (Concept_Package.Header_Reading.add 1 (fn _ => fn (ctxt, assumptions) =>
-      (ctxt,
+      (HH.Mark.put true ctxt,
         (map o map) (fn (a, props) =>
             if Binding.name_of a = "one" then (a, [\<^prop>\<open>True\<close>]) else (a, props))
-          assumptions)))
+          assumptions)) #>
+    Concept_Package.Header_Checked.add 1 (fn {context, S, assumptions, ...} => fn () =>
+      HH.lines :=
+        (if HH.Mark.get context then "marked" else "not marked") ::
+        map (fn (a, props) =>
+          Binding.name_of a ^
+            (if props = [\<^prop>\<open>True\<close>] then " True"
+             else if forall (fn prop => Term.add_frees prop [] = [Term.dest_Free S]) props
+             then " over S"
+             else " other"))
+          assumptions))
 \<close>
 
 concept 'a hh_handed = w :: 'a + assumes one: "w = w" and two: "w = w"
@@ -175,6 +204,7 @@ ML \<open>
   fun said th = Logic.strip_imp_concl (Thm.prop_of th);
   val _ = \<^assert> (said @{thm hh_handed.one} aconv \<^prop>\<open>True\<close>);
   val _ = \<^assert> (not (said @{thm hh_handed.two} aconv \<^prop>\<open>True\<close>));
+  val _ = \<^assert> (! HH.lines = ["marked", "one True", "two over S"]);
 \<close>
 
 end
