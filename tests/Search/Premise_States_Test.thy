@@ -28,6 +28,8 @@ axiomatization
   and pz_fc2 :: "nat \<Rightarrow> 'a pz" and pz_fv :: "nat \<Rightarrow> 'a pz"
   and pz_fs :: "nat \<Rightarrow> 'a pz" and pz_k :: "nat \<Rightarrow> 'a pz"
   and pz_nc :: "nat \<Rightarrow> 'a pz" and pz_f :: "nat \<Rightarrow> 'a pz"
+  and pz_sv :: "nat \<Rightarrow> 'a pz" and pz_sq :: "nat \<Rightarrow> 'a pz"
+  and pz_sb :: "nat \<Rightarrow> 'a pz" and pz_sr :: "nat \<Rightarrow> 'a pz"
   and pz_w1m :: "nat \<Rightarrow> 'a pz" and pz_w2c :: "nat \<Rightarrow> 'a pz"
   and pz_wa :: "nat \<Rightarrow> 'a pz" and pz_wb :: "nat \<Rightarrow> 'a pz"
   and pz_wc :: "nat \<Rightarrow> 'a pz" and pz_wd :: "nat \<Rightarrow> 'a pz"
@@ -145,6 +147,22 @@ where
   and pz_e_r: "pz (pz_e n)"
   \<comment> \<open>a condition of two conjuncts\<close>
   and pz_cj_r: "pA (n + 0) \<and> pB (n + 0) \<Longrightarrow> pz (pz_cj n)"
+  \<comment> \<open>records of stopped makings: conditions under five premises of a step each, that of
+    pz_sv_r closed for the value of a after a condition that takes a step in the same closing;
+    pz_sr_r needs pz (pz_sb n) first\<close>
+  and pz_sv_r:
+    "pS (a + 0) \<Longrightarrow>
+      (pC (1 + 0) \<Longrightarrow> pC (2 + 0) \<Longrightarrow> pC (3 + 0) \<Longrightarrow> pC (4 + 0) \<Longrightarrow> pC (5 + 0) \<Longrightarrow> pA (a + 0)) \<Longrightarrow>
+      pz (pz_sv n)"
+  and pz_sq_r:
+    "pz (pz_sv n) \<Longrightarrow>
+      (pC (1 + 0) \<Longrightarrow> pC (2 + 0) \<Longrightarrow> pC (3 + 0) \<Longrightarrow> pC (4 + 0) \<Longrightarrow> pC (5 + 0) \<Longrightarrow> pB (n + 0)) \<Longrightarrow>
+      (pC (1 + 0) \<Longrightarrow> pC (2 + 0) \<Longrightarrow> pC (3 + 0) \<Longrightarrow> pC (4 + 0) \<Longrightarrow> pC (5 + 0) \<Longrightarrow> pD (n + 0)) \<Longrightarrow>
+      pz (pz_sq n)"
+  and pz_sb_r:
+    "(pC (1 + 0) \<Longrightarrow> pC (2 + 0) \<Longrightarrow> pC (3 + 0) \<Longrightarrow> pC (4 + 0) \<Longrightarrow> pC (5 + 0) \<Longrightarrow> pB (n + 0)) \<Longrightarrow>
+      pz (pz_sb n)"
+  and pz_sr_r: "pz (pz_sb n) \<Longrightarrow> pz (pz_sv n) \<Longrightarrow> pz (pz_sr n)"
 
 declare pz_top_r [concept_intro] and pz_top0_r [concept_intro] and pz_sp_r [concept_intro]
   and pz_nest_r [concept_intro] and pz_two_r [concept_intro] and pz_g_r [concept_intro]
@@ -163,6 +181,8 @@ declare pz_top_r [concept_intro] and pz_top0_r [concept_intro] and pz_sp_r [conc
   and pz_pr_r [concept_intro] and pz_w7_r [concept_intro] and pz_f7_r [concept_intro]
   and pz_cv_r [concept_intro] and pz_eqc_r [concept_intro] and pz_vs_r [concept_intro]
   and pz_gd_r [concept_intro] and pz_e_r [concept_intro] and pz_cj_r [concept_intro]
+  and pz_sv_r [concept_intro] and pz_sq_r [concept_intro] and pz_sb_r [concept_intro]
+  and pz_sr_r [concept_intro]
 
 ML \<open>
 local
@@ -174,19 +194,20 @@ local
      File.write out_path (cat_lines (rev (! lines)) ^ "\n"));
   fun expect label ok = if ok then () else error ("Failed: " ^ label);
 
-  (*a search for the goal under the hypotheses, in force at its entrance, with the closing
-    simplifier within bound steps; with within, inside a counter of within simplifier steps,
-    the closing without a bound of its own.  Whether it finds a derivation whose conditions are
-    all closed (closed), one that leaves conditions (left) or none (failed), or the counter of
-    within steps reached its bound (bound); the makings of premise states begun, the states
-    found, and those found that noted a search; the goals told; the way that the call wrote
-    last where a counter of goals stopped it, as the rules on it*)
-  fun search {bound, within} ctxt0 hyps goal =
+  (*a search for the goal under the hypotheses, in force at its entrance, with the closing;
+    with within, inside a counter of within simplifier steps, the closing simplifier without a
+    bound of its own.  Whether it finds a derivation whose conditions are all closed (closed),
+    one that leaves conditions (left) or none (failed), or the counter of within steps reached
+    its bound (bound); the makings of premise states begun, the states found, those found or met
+    that noted a search, and the records of stopped makings met; the goals told; the way that
+    the call wrote last where a counter of goals stopped it, as the rules on it*)
+  fun search_closing closing within ctxt0 hyps goal =
     let
       val (ths, ctxt1) =
         Assumption.add_assumes (map (Thm.cterm_of ctxt0 o S.goal ctxt0) hyps) ctxt0;
       val counters =
-        {made = Unsynchronized.ref 0, found = Unsynchronized.ref 0, noted = Unsynchronized.ref 0};
+        {made = Unsynchronized.ref 0, found = Unsynchronized.ref 0, noted = Unsynchronized.ref 0,
+          met = Unsynchronized.ref 0};
       val goals = Unsynchronized.ref 0;
       val ctxt2 =
         Concept_Search.with_premises ths ctxt1
@@ -206,29 +227,73 @@ local
         in (outcome, map (fn {rule, ...}: Concept_Reasoner.entry => Thm.prop_of rule) way) end;
       val (outcome, way) =
         (case within of
-          NONE => run (Concept_Search.simplifier (SOME bound)) ctxt2
+          NONE => run closing ctxt2
         | SOME n =>
             the_default ("bound", [])
               (Simp_Steps.limited n (run (Concept_Search.simplifier NONE)) ctxt2));
     in
       {outcome = outcome, made = ! (#made counters), found = ! (#found counters),
-       noted = ! (#noted counters), goals = ! goals, way = way}
+       noted = ! (#noted counters), met = ! (#met counters), goals = ! goals, way = way}
     end;
-  fun run_with settings label ctxt hyps goal {outcome, made, found, noted} =
+  (*the same with the closing simplifier within bound steps*)
+  fun search {bound, within} = search_closing (Concept_Search.simplifier (SOME bound)) within;
+  fun check label r {outcome, made, found, noted, met} =
     let
-      val r = search settings ctxt hyps goal;
       val text =
         label ^ ": " ^ #outcome r ^ "; states made " ^ string_of_int (#made r) ^ ", found " ^
         string_of_int (#found r) ^ ", noting a search " ^ string_of_int (#noted r) ^
+        (if #met r = 0 then "" else ", records met " ^ string_of_int (#met r)) ^
         "; goals " ^ string_of_int (#goals r);
     in
       out text;
       expect text
         (#outcome r = outcome andalso #made r = made andalso #found r = found andalso
-          #noted r = noted);
+          #noted r = noted andalso #met r = met);
       r
     end;
+  fun run_with settings label ctxt hyps goal {outcome, made, found, noted} =
+    check label (search settings ctxt hyps goal)
+      {outcome = outcome, made = made, found = found, noted = noted, met = 0};
   val run_case = run_with {bound = 400, within = NONE};
+  (*the closing simplifier within bound steps, its solver watched: of each application, the
+    conclusion of its subgoal, and the steps and goals that the counters of the closing have
+    counted where it last gave a state or ended*)
+  fun watched_closing bound log : Concept_Search.closing =
+    let
+      val {solver, ...} = Concept_Search.simplifier (SOME bound);
+      val watched =
+        Simplifier.mk_solver (Simplifier.solver_name solver) (fn ctxt => fn i => fn st =>
+          let
+            val concl = Logic.strip_assums_concl (Thm.term_of (Thm.cprem_of st i));
+            val slot = Unsynchronized.ref (concl, 0, 0);
+            val _ = Unsynchronized.change log (cons slot);
+            fun read () =
+              slot :=
+                (concl, the_default 0 (Simp_Steps.count ctxt),
+                  the_default 0 (Concept_Type.Goal_Count.count ctxt));
+            fun go results =
+              Seq.make (fn () =>
+                let val result = Exn.result Seq.pull results in
+                  read ();
+                  (case Exn.release result of
+                    SOME (st', results') => SOME (st', go results')
+                  | NONE => NONE)
+                end);
+          in go (Simplifier.solver ctxt solver i st) end);
+    in {solver = watched, bound = SOME bound} end;
+  (*a search with that closing, its counts checked with the records met, and its closings in
+    their order, each as c steps/goals*)
+  fun run_watched bound label ctxt hyps goal counts closings =
+    let
+      val log = Unsynchronized.ref [];
+      val r = check label (search_closing (watched_closing bound log) NONE ctxt hyps goal) counts;
+      val shown =
+        map (fn slot =>
+            let val (c, steps, goals) = ! slot
+            in S.show ctxt c ^ " " ^ string_of_int steps ^ "/" ^ string_of_int goals end)
+          (rev (! log));
+      val text = label ^ ", the closings: " ^ commas shown;
+    in out text; expect (text ^ "\n  expected: " ^ commas closings) (shown = closings); r end;
   (*ctxt with the propositions facts assumed, into the lookup table, and simps assumed and simp
     rules; nothing is in force at the entrance*)
   fun with_facts facts simps ctxt =
@@ -313,13 +378,72 @@ val _ = run_case "the same premises, in force or the condition's own"
   (Simplifier.add_simps @{thms pC_ab} ctxt) ["pA n"] "pz (pz_c4 n)"
   {outcome = "closed", made = 2, found = 0, noted = 0};
 
-(*C5: each hypothesis pC (i + 0) takes a step: the making of the state of the first condition
-  goes beyond the bound of 3 steps and leaves nothing, and the second condition begins a making
-  again, which goes beyond the bound too.  Without premise states: left*)
+(*records of stopped makings (premise_rewriting, Stopped), the closing within 3 steps.  Each
+  closing is shown with the steps and goals that the counters of the closing have at its end.
+  The call without records has the same outcome, goals told and closings, and makes again where
+  a record is met.
+  C5: each hypothesis pC (i + 0) takes a step: the making of the state of the first condition
+  counts steps alone, starts no search and goes beyond the bound; it is recorded with the room
+  3.  The second condition, with the room 3, meets the record and is charged 4 steps, as its
+  making would be.  Without premise states: left.  Without records: 2 makings*)
+val pcs = map (fn i => "pC (" ^ string_of_int i ^ " + 0)") (1 upto 5);
 val _ =
-  run_with {bound = 3, within = NONE} "a making beyond the bound of the closing" ctxt
-    (map (fn i => "pC (" ^ string_of_int i ^ " + 0)") (1 upto 5)) "pz (pz_top0 n)"
-    {outcome = "left", made = 2, found = 0, noted = 0};
+  run_watched 3 "a making beyond the bound of the closing" ctxt pcs "pz (pz_top0 n)"
+    {outcome = "left", made = 1, found = 0, noted = 0, met = 1}
+    ["pA (n + 0) 4/0", "pB (n + 0) 4/0"];
+(*a record of steps alone, not met with more room: pz (pz_sq n) needs pz (pz_sv n), whose two
+  conditions are run together for the value of a under the hypothesis pS 3.  The first takes a
+  step; the making for the premises of the second, which are those of the two conditions of
+  pz_sq_r, is stopped with the room 2 and recorded.  pB (n + 0), with the room 3, does not meet
+  that record: its making runs, is stopped too, and is recorded too.  pA (:000 + 0), a fixed,
+  closed alone, and pD (n + 0), each with the room 3, meet the record of pB (n + 0).  Of the 4
+  makings, two are for pS 3 alone.  Without records: 6 makings*)
+val _ =
+  run_watched 3 "a record of steps alone, not met with more room" ctxt0 ["pS 3"] "pz (pz_sq n)"
+    {outcome = "left", made = 4, found = 0, noted = 0, met = 2}
+    ["pS (?a + 0) 1/0", "pA (3 + 0) 4/0", "pS (:000 + 0) 1/0", "pB (n + 0) 4/0",
+     "pA (:000 + 0) 4/0", "pD (n + 0) 4/0"];
+(*a record of steps alone, not met with less room: pz (pz_sr n) needs pz (pz_sb n) first, whose
+  condition pB (n + 0), with the room 3, is stopped and recorded.  Then the two conditions of
+  pz_sv_r are run together for the value of a: after the step of the first, pA (3 + 0), on the
+  same premises with the room 2, does not meet that record; its making runs.  pA (:000 + 0),
+  with the room 3, meets the record of pB (n + 0).  Without records: 5 makings*)
+val _ =
+  run_watched 3 "a record of steps alone, not met with less room" ctxt0 ["pS 3"] "pz (pz_sr n)"
+    {outcome = "left", made = 4, found = 0, noted = 0, met = 1}
+    ["pB (n + 0) 4/0", "pS (?a + 0) 1/0", "pA (3 + 0) 4/0", "pS (:000 + 0) 1/0",
+     "pA (:000 + 0) 4/0"];
+(*a record of a making that started a search: the hypothesis pK n is rewritten by pK_eq, whose
+  condition a search of one goal proves, before the steps of the pC (i + 0) go beyond the
+  bound.  The record of the first closing of pA (n + 0) holds only where the step of pz_top0_r
+  is tried; where the open conditions are read, pA (n + 0) makes again, and pB (n + 0) meets
+  that record: the room on the steps is 3, as recorded, and with concept_fact_goal_limit 4 the
+  room on the goals is 1, the goal that the making counted.  It is charged that goal and 4
+  steps, and notes a search.  With the limit 3 the room on the goals is 0: pB (n + 0) makes
+  again, and the counter of goals refuses the goal of its search.  Without records: 3 makings,
+  and 3*)
+val kctxt = Simplifier.add_simps @{thms pK_eq} ctxt;
+val _ =
+  run_watched 3 "a record with a search, met with the room on the goals that it counted"
+    (Config.put Concept_Search.goal_limit 4 kctxt) ("pK n" :: pcs) "pz (pz_top0 n)"
+    {outcome = "left", made = 2, found = 0, noted = 1, met = 1}
+    ["pA (n + 0) 4/1", "pA (n + 0) 4/1", "pB (n + 0) 4/1"];
+val _ =
+  run_watched 3 "a record with a search, not met with less room on the goals"
+    (Config.put Concept_Search.goal_limit 3 kctxt) ("pK n" :: pcs) "pz (pz_top0 n)"
+    {outcome = "left", made = 3, found = 0, noted = 0, met = 0}
+    ["pA (n + 0) 4/1", "pA (n + 0) 4/1", "pB (n + 0) 0/1"];
+(*a record of a making that the counter of goals stopped: with
+  concept_fact_condition_solver_goal_limit 0 a closing has no room for a goal, and after the step
+  of pC (1 + 0) the search for the condition of pK_eq is refused its goal.  As above, pB (n + 0)
+  meets the record of pA (n + 0) where the open conditions are read: the room on the goals is 0,
+  as recorded, and that on the steps 3, at least what the making counted; it notes a search.
+  Without records: 3 makings*)
+val _ =
+  run_watched 3 "a record of a making stopped on the goals"
+    (Config.put Concept_Search.condition_solver_goal_limit 0 kctxt) ["pC (1 + 0)", "pK n"]
+    "pz (pz_top0 n)" {outcome = "left", made = 2, found = 0, noted = 1, met = 1}
+    ["pA (n + 0) 2/1", "pA (n + 0) 2/1", "pB (n + 0) 2/1"];
 
 (*the room of the counters: inside a counter of simplifier steps, the closing without a bound
   of its own.  With 6 steps, after the first condition the room is below the steps of the

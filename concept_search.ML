@@ -1360,8 +1360,8 @@ sig
   val count_closings_for_tests: {held: int Unsynchronized.ref, opened: int Unsynchronized.ref} ->
     Proof.context -> Proof.context
   val count_premise_states_for_tests:
-    {made: int Unsynchronized.ref, found: int Unsynchronized.ref, noted: int Unsynchronized.ref} ->
-    Proof.context -> Proof.context
+    {made: int Unsynchronized.ref, found: int Unsynchronized.ref, noted: int Unsynchronized.ref,
+      met: int Unsynchronized.ref} -> Proof.context -> Proof.context
   val distinct_states: thm Seq.seq -> thm Seq.seq
   type found = {derivation: Concept_Reasoner.derivation, closed: thm list}
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
@@ -3231,17 +3231,20 @@ structure Subgoals = Table(type key = int * term val ord = prod_ord int_ord Term
   and the equation goes with the context in which c is then rewritten; else nothing to use.  No
   context comes where a rule or procedure on an implication has left ?X elsewhere than as the
   conclusion of R, or where the premises of R are not those under which ?X was last
-  rewritten*)
+  rewritten.  Stopped: the record of a making that a bound stopped, with the bound and the room
+  that the making had on it.  It is met, in place of a making, where the room on the bound is
+  the room recorded, the room of the other kind at least what the making counted of it, and,
+  where the making started a search, the situation the making's; elsewhere the making runs*)
 datatype premise_rewriting =
-  Equation of thm | With_Context of thm * Proof.context | Nothing_To_Use;
+  Equation of thm | With_Context of thm * Proof.context | Nothing_To_Use | Stopped of bound * int;
 
 (*What the ready-made solver simplifier keeps, in one search, of the premises L of a subgoal
   L ==> c under its parameters, for each number of hypotheses in force and L, as the memo keeps
   closings: what it gives a closing; the simplifier steps and the goals that the making counted,
-  and the way of what its goals counted last, without the way of the closing that made it,
-  where they counted one; where the making started a search, where it stood, the only place in
-  which a state that gives something holds.  Of a state that gives nothing to use nothing is
-  used, in any situation*)
+  where a bound stopped it the refused one included, and the way of what its goals counted
+  last, without the way of the closing that made it, where they counted one; where the making
+  started a search, where it stood, the only place in which a state that gives something holds.
+  Of a state that gives nothing to use nothing is used, in any situation*)
 type premise_state =
  {rewriting: premise_rewriting, steps: int, goals: int, way: Intro.entry list option,
   at: at option};
@@ -3254,12 +3257,13 @@ structure Premise_States = Proof_Data
 );
 
 (*for tests, where one is put: counters of the makings of premise states begun, a making that
-  a bound stops included, of the states found, and of those found that noted a search*)
+  a bound stops included, of the states found, of those found or met that noted a search, and
+  of the records of stopped makings met*)
 structure Premise_States_Counter = Proof_Data
 (
   type T =
     {made: int Unsynchronized.ref, found: int Unsynchronized.ref,
-      noted: int Unsynchronized.ref} option;
+      noted: int Unsynchronized.ref, met: int Unsynchronized.ref} option;
   fun init _ = NONE;
 );
 
@@ -3326,11 +3330,15 @@ fun with_book b =
   (fits_closing); its goals and steps are charged, its way is written into counted, and it notes
   a search where its making started one.  A state that gives nothing to use is usable anywhere,
   and nothing of it is used (no charge, no search noted, no way written): the closing then costs
-  what the call without premise states costs.  Where none is usable, one is made, which counts
-  its steps and goals on the counters of the closing as it goes and so reaches a bound where the
-  call without premise states reaches it, and is kept where the counters have not reached their
-  bounds.  Whether its goals counted a way, a book of its own tells, as the book of a search
-  tells the cache*)
+  what the call without premise states costs.  Where none is usable, a record of a stopped
+  making that is met (premise_rewriting) stands for the making: it notes a search where that
+  started one, its way is written, its goals and steps are charged, and the counter of its bound
+  refuses, as the making would end.  Else one is made, which counts its steps and goals on the
+  counters of the closing as it goes and so reaches a bound where the call without premise states
+  reaches it, and is kept where the counters have not reached their bounds.  Where the exception
+  of a counter that has reached its bound ends it, and no counter of the other kind has reached
+  its bound, it is recorded.  Whether its goals counted a way, a book of its own tells, as the
+  book of a search tells the cache*)
 fun premise_state_of table ({dist, steps = level_steps, under_way, way = level_way, ...}: level)
     counted ctxt body =
   let
@@ -3338,13 +3346,29 @@ fun premise_state_of table ({dist, steps = level_steps, under_way, way = level_w
     val prems = Drule.strip_imp_prems body;
     val key =
       (hypotheses_in_force ctxt, Logic.list_implies (map Thm.term_of prems, Term.dummy_prop));
+    fun holds ({at = at', ...}: premise_state) = (case at' of SOME a => a = at | NONE => true);
     fun usable ({rewriting = Nothing_To_Use, ...}: premise_state) = true
-      | usable {rewriting, steps, goals, at = at', ...} =
-          (case at' of SOME a => a = at | NONE => true) andalso
+      | usable {rewriting = Stopped _, ...} = false
+      | usable (state as {rewriting, steps, goals, ...}) =
+          holds state andalso
           room_for Goal_Count.room goals ctxt andalso room_for Simp_Steps.room steps ctxt andalso
           (case rewriting of
             With_Context (_, ctxt') => fits_closing ctxt (Thm.term_of body) ctxt'
           | _ => true);
+    fun room_on Steps = Simp_Steps.room
+      | room_on Goals = Goal_Count.room;
+    fun other Steps = Goals
+      | other Goals = Steps;
+    fun counted_on Steps ({steps, ...}: premise_state) = steps
+      | counted_on Goals {goals, ...} = goals;
+    fun charge Steps n = Simp_Steps.charge n ctxt
+      | charge Goals n = Goal_Count.charge n ctxt;
+    (*a record of a stopped making met here, with its bound*)
+    fun met (state as {rewriting = Stopped (bound, room), ...}: premise_state) =
+          if room_on bound ctxt = SOME room andalso holds state andalso
+            room_for (room_on (other bound)) (counted_on (other bound) state) ctxt
+          then SOME (state, bound) else NONE
+      | met _ = NONE;
     fun count which =
       Premise_States_Counter.get ctxt |> Option.app (ignore o Unsynchronized.inc o which);
     fun use (state as {rewriting = Nothing_To_Use, ...}: premise_state) = (count #found; state)
@@ -3355,39 +3379,74 @@ fun premise_state_of table ({dist, steps = level_steps, under_way, way = level_w
            Simp_Steps.charge steps ctxt;
            Option.app (fn w => counted := w @ level_way) way;
            state);
+    (*the count of the bound exceeds its room: the counters take the room and one more, and
+      refuse*)
+    fun meet (state as {way, at = at', ...}: premise_state, bound) =
+      (count #met;
+       if is_some at' then (count #noted; Concept_Type.note_search ctxt) else ();
+       Option.app (fn w => counted := w @ level_way) way;
+       charge (other bound) (counted_on (other bound) state);
+       charge bound (counted_on bound state);
+       raise Fail "premise_state_of: a record met within the room");
     fun make () =
       let
         val _ = count #made;
+        val rooms = (Simp_Steps.room ctxt, Goal_Count.room ctxt);
+        fun room_before Steps = #1 rooms
+          | room_before Goals = #2 rooms;
         val book = Unsynchronized.ref no_book;
         val (ctxt1, read_steps) = Simp_Steps.meter (with_book book ctxt);
         val (ctxt2, read_goals) = Goal_Count.meter ctxt1;
-        val ((equation, context), started) =
+        val (result, started) =
           Concept_Type.searches_started
-            (fn ctxt' => Simplifier.asm_full_simp_premises ctxt' prems) ctxt2;
-        val x = Thm.term_of (Drule.strip_imp_concl (Thm.lhs_of equation));
-        val rewriting =
-          if not (Logic.occs (x, Thm.term_of (Thm.rhs_of equation)))
-          then Equation equation
-          else
-            (case context of
-              SOME state_ctxt => With_Context (equation, state_ctxt)
-            | NONE => Nothing_To_Use);
-        val state: premise_state =
+            (Exn.result (fn ctxt' => Simplifier.asm_full_simp_premises ctxt' prems)) ctxt2;
+        fun state_of rewriting : premise_state =
           {rewriting = rewriting, steps = read_steps (), goals = read_goals (),
            way =
             if #counted (! book)
             then SOME (take (length (! counted) - length level_way) (! counted))
             else NONE,
            at = if started then SOME at else NONE};
+        (*the bound whose counter's exception exn is*)
+        fun bound_of Simp_Steps.EXCEEDED = SOME Steps
+          | bound_of Goal_Count.EXCEEDED = SOME Goals
+          | bound_of _ = NONE;
+        (*where a counter of ctxt has reached the bound whose exception ended the making, and none
+          of the other kind has reached its bound, the making is recorded*)
+        fun record bound =
+          if not (room_for (room_on bound) 0 ctxt) andalso room_for (room_on (other bound)) 0 ctxt
+          then
+            Unsynchronized.change table
+              (Subgoals.cons_list (key, state_of (Stopped (bound, the (room_before bound)))))
+          else ();
       in
-        if has_room ctxt then Unsynchronized.change table (Subgoals.cons_list (key, state))
-        else ();
-        state
+        (case result of
+          Exn.Res (equation, context) =>
+            let
+              val x = Thm.term_of (Drule.strip_imp_concl (Thm.lhs_of equation));
+              val rewriting =
+                if not (Logic.occs (x, Thm.term_of (Thm.rhs_of equation)))
+                then Equation equation
+                else
+                  (case context of
+                    SOME state_ctxt => With_Context (equation, state_ctxt)
+                  | NONE => Nothing_To_Use);
+              val state = state_of rewriting;
+            in
+              if has_room ctxt then Unsynchronized.change table (Subgoals.cons_list (key, state))
+              else ();
+              state
+            end
+        | Exn.Exn exn => (Option.app record (bound_of exn); Exn.reraise exn))
       end;
+    val states = Subgoals.lookup_list (! table) key;
   in
-    (case find_first usable (Subgoals.lookup_list (! table) key) of
+    (case find_first usable states of
       SOME state => use state
-    | NONE => make ())
+    | NONE =>
+        (case get_first met states of
+          SOME record => meet record
+        | NONE => make ()))
   end;
 
 (*(A ==> B) == (A ==> B') from B == B', without the hypothesis A (disch, raw_simplifier.ML)*)
@@ -3423,7 +3482,7 @@ fun body_eq_by_state ctxt rewriting body =
               (Simplifier.simp_tac_prover ctxt') ctxt' c;
           val prems' = Drule.strip_imp_prems (Thm.rhs_of eq_c);
         in SOME (Thm.transitive eq_c (fold_rev disch prems' rewritten)) end
-    | Nothing_To_Use => NONE)
+    | _ => NONE)
   end;
 
 (*Subgoal i of st, of a closing in context ctxt, rewritten under its parameters, fixed as the
