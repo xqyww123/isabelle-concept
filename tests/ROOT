@@ -518,3 +518,12 @@ session Concept_Notation_Test in "Notation" = Concept +
     Composite_Test
     Header_Test
     Rewrite_Test
+
+session Concept_Methods_Test in "Methods" = Concept +
+  description "
+    Design B 10: proof methods and the concept premises of a rule
+    (ai-artifacts/CONCEPT_A_B10_METHODS_PLAN.md).  Each check is an assertion, which fails the
+    build; the checks are also written to methods_test.out next to the theory.
+  "
+  theories
+    Methods_Test
