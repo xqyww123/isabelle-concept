@@ -1583,18 +1583,19 @@ fun holds (c: cond) = is_some (#closed c) orelse is_true (shown c);
   becomes True holds, and True ==> P is P.  Nothing is made where neither may change cond.  The
   premises of a condition are rewritten too: a goal written otherwise than its form and the goal
   of its form leave the same condition then, also where the structure term stands in a premise
-  of the condition (4.11 of the search plan)*)
+  of the condition (4.11 of the search plan).  The selector Simpset runs with the schematic
+  variables of cond fixed; the pruning alone, a conversion, needs no fixing*)
 fun selector_equation ctxt cond =
-  let val rewrite = Concept_Type.may_rewrite ctxt cond in
-    if rewrite orelse Concept_Type.has_meta_true_redex cond then
-      let
-        val selector = if rewrite then Concept_Type.selector_full_conv else K Conv.all_conv;
-        val eq =
-          Concept_Type.fixing ctxt [cond] (fn ctxt' => fn _ => fn fix =>
-            (selector ctxt' then_conv Concept_Type.meta_true_conv ctxt' then_conv
-              Drule.beta_eta_conversion)
-              (Thm.cterm_of ctxt' (fix cond)));
-      in if Thm.is_reflexive eq then NONE else SOME eq end
+  let
+    fun pruning ctxt' = Concept_Type.meta_true_conv ctxt' then_conv Drule.beta_eta_conversion;
+    fun changed eq = if Thm.is_reflexive eq then NONE else SOME eq;
+  in
+    if Concept_Type.may_rewrite ctxt cond then
+      changed (Concept_Type.fixing ctxt [cond] (fn ctxt' => fn _ => fn fix =>
+        (Concept_Type.selector_full_conv ctxt' then_conv pruning ctxt')
+          (Thm.cterm_of ctxt' (fix cond))))
+    else if Concept_Type.has_meta_true_redex cond then
+      changed (pruning ctxt (Thm.cterm_of ctxt cond))
     else NONE
   end;
 
