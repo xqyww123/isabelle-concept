@@ -2,7 +2,7 @@
 	path = worktrees/Isabelle2026-concept
 	url = https://github.com/xqyww123/isabelle-patched.git
 	branch = Isabelle2026/concept
-	base = Isabelle2026/search_visibility
+	base = Isabelle2026/search_visibility Isabelle2026/conditional_pat_completeness
 	ignore = all
 [submodule "worktrees/Isabelle2026-concept-stock"]
 	path = worktrees/Isabelle2026-concept-stock
