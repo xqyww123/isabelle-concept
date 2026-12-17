@@ -94,19 +94,33 @@ sig
   val selector_simp_tac: Proof.context -> thm list -> int -> tactic
   val meta_true_conv: Proof.context -> conv
   val has_meta_true_redex: term -> bool
+  val meta_true_term: theory -> term -> term
   val selector_simplify: Proof.context -> thm -> thm option
   val selector_rewrite_rules: Proof.context -> thm -> (term * thm) list
+  val selector_simpset_of: Proof.context -> simpset
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
+  val rewrite_by_rule: Proof.context -> term -> term option
+  val is_UNIV: term -> bool
+  val read_values: Proof.context -> term -> term
+  type value_read =
+   {value: term, const: term, part: term, declared: string, from_instance: bool,
+    conditions: bool}
+  val values_headed_by: theory -> string -> value_read list
+  val value_by_rewrites: Proof.context -> term -> term option
   datatype rewrite_origin =
     Comes_From_Clause of string * Position.T | Comes_From_Instance of string |
     Comes_From_Concept of string
   val rewrite_at_head: Proof.context -> term -> (thm * rewrite_origin) option
   val may_rewrite: Proof.context -> term -> bool
+  val selector_form: Proof.context -> term -> term
+  val skeleton: theory -> term -> (term * term) list -> term * (term * term) list
   val fold_constant_heads: (term -> 'a -> 'a) -> term -> 'a -> 'a
   val may_rewrite_at_head: Proof.context -> term -> bool
   val may_depend_on_context: Proof.context -> term -> bool
   val other_rule_within: Proof.context -> (string * typ) list -> bool
   val skeleton_is_variable: theory -> term -> bool
+  val fold_goal_subterms: Proof.context -> (term -> bool) -> (term -> 'a -> 'a) ->
+    term list -> 'a -> 'a
   type closing_simpset
   val closing_simpset: Proof.context -> simpset -> closing_simpset
   val selector_simp_step_limit: int Config.T
@@ -1797,6 +1811,17 @@ fun rewrites_all_args cong =
   let val (lhs, rhs) = Logic.dest_equals (Thm.concl_of cong)
   in not (ListPair.exists (op aconv) (#2 (strip_comb lhs), #2 (strip_comb rhs))) end;
 
+(*c part = value from the two sides of an equation c part x1 ... xn = r, the xs distinct variables
+  that part does not have; none for an equation of another shape*)
+fun value_of_equation (lhs, rhs) =
+  (case Term.strip_comb lhs of
+    (c as Const _, part :: xs) =>
+      if forall is_Var xs andalso not (has_duplicates (op aconv) xs) andalso
+        not (exists (fn x => Logic.occs (x, part)) xs)
+      then SOME (c $ part, Envir.beta_eta_contract (fold_rev lambda xs rhs))
+      else NONE
+  | _ => NONE);
+
 (*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
   the entries to run it, each within a bound.  A procedure that the selector Simpset calls
   gets a context with the counters of the entry*)
@@ -1809,7 +1834,12 @@ local
   simproc, its constants with their types, by the constant at its head; procedure: whether some
   left side is that of a procedure other than a selector simproc; extended: whether the simpset
   has an extended cong rule, a relation simp or a condition solver (Simplifier.dest_extended,
-  which dest_ss does not show).
+  which dest_ss does not show); rules: the two sides of its rewrite rules, of those without
+  premises and those whose only premise is concept _, by the constant at the head of the left
+  side.  Permutative rules, whose two sides differ only in which variable stands where, are not
+  among them: the simplifier applies them by the order of terms, and the estimates of
+  concept_match.ML do not follow them; values: what value_of_equation makes of these, by the
+  constant at the head of the value.
   None when some left side has no constant at its head.  own: the constants whose selector
   simprocs the package has added (map_selector_simpset_own): a simproc named as the constant
   at the head of its left side is the selector simproc of that constant only then*)
@@ -1842,6 +1872,14 @@ fun with_heads own ss =
             (case Term.strip_comb t of
               (Const (c, T), args) => SOME (c, (T, origin, (t, length args)))
             | _ => NONE));
+        fun is_concept \<^Const_>\<open>Trueprop for \<open>Const (c, _) $ _\<close>\<close> = c = concept_const
+          | is_concept _ = false;
+        val one_variable = Term.map_aterms (fn Var (_, T) => Var (("", 0), T) | a => a);
+        val permutative = op aconv o apply2 (one_variable o Envir.eta_contract);
+        val equations =
+          map #2 simps
+          |> filter (fn th => Thm.nprems_of th <= 1 andalso forall is_concept (Thm.prems_of th))
+          |> map (Logic.dest_equals o Thm.concl_of) |> filter_out permutative;
       in
         if forall is_some consts then
           SOME
@@ -1849,6 +1887,12 @@ fun with_heads own ss =
             others =
               Symtab.make_list (lhss |> map_filter (fn (_, Selector_Simproc) => NONE
                 | (t, _) => SOME (dest_Const_name (Term.head_of t), Term.add_consts t []))),
+            rules =
+              Symtab.make_list
+                (map (fn eq => (dest_Const_name (Term.head_of (#1 eq)), eq)) equations),
+            values =
+              Symtab.make_list (map_filter value_of_equation equations |> map_filter (fn eq =>
+                (case Term.head_of (#2 eq) of Const (c, _) => SOME (c, eq) | _ => NONE))),
             procedure = exists (fn (_, Procedure _) => true | _ => false) lhss,
             extended =
               let
@@ -1902,7 +1946,9 @@ structure Selector_Simpset = Generic_Data
   type T =
     simpset * Symtab.set *
     {heads: (typ * left_side_origin * (term * int)) list Symtab.table,
-     others: (string * typ) list list Symtab.table, procedure: bool, extended: bool}
+     others: (string * typ) list list Symtab.table,
+     rules: (term * term) list Symtab.table, values: (term * term) list Symtab.table,
+     procedure: bool, extended: bool}
       option lazy;
   val empty = with_heads Symtab.empty selector_simpset_init;
   fun merge (data as (ss1, own1, _), (ss2, own2, _)) =
@@ -1925,6 +1971,10 @@ fun put_selector_simpset ctxt =
 
 in
 
+(*the same value (pointer_eq) for as long as no declaration changes it, also in the theory that
+  merges two theories with the same value: what it has rewritten then stands*)
+val selector_simpset_of = selector_simpset_of;
+
 (*change the selector Simpset: f gets a context having it as simpset.  own: f adds the selector
   simproc of this constant, under the name of the constant*)
 local
@@ -1937,7 +1987,26 @@ in
 end;
 
 (*what the package asks of the left sides of the selector Simpset of a context (with_heads)*)
-fun selector_heads ctxt = Lazy.force (#3 (Selector_Simpset.get (Context.Proof ctxt)));
+fun selector_heads_of context = Lazy.force (#3 (Selector_Simpset.get context));
+val selector_heads = selector_heads_of o Context.Proof;
+
+(*a term rewritten at its head by a rule of the selector Simpset, the first that matches of the
+  rules of with_heads, the premise concept _ taken to hold: on terms, without the simplifier*)
+fun rewrite_by_rule ctxt =
+  (case selector_heads ctxt of
+    NONE => K NONE
+  | SOME {rules, ...} =>
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val arity = length o #2 o Term.strip_comb;
+        fun rewrite t (eq as (lhs, _)) =
+          if arity lhs = arity t then Option.map #1 (Pattern.match_rew thy t eq) else NONE;
+      in
+        fn t =>
+          (case Term.head_of t of
+            Const (c, _) => get_first (rewrite t) (Symtab.lookup_list rules c)
+          | _ => NONE)
+      end);
 
 (*whether some left side of the selector Simpset is that of a procedure other than the selector
   simprocs; true where some left side has no constant at its head*)
@@ -1949,16 +2018,25 @@ fun selector_has_procedure ctxt =
 fun selector_has_extended_rule ctxt =
   (case selector_heads ctxt of SOME {extended, ...} => extended | NONE => true);
 
-(*whether a rule of meta_true_conv applies in t, a test that costs little: an implication has
-  the premise True, or the conclusion True, or the premise False and a Trueprop at the end of the
-  chain; or a \<And> binds a variable that does not occur*)
-val has_meta_true_redex =
-  Term.exists_subterm
-    (fn \<^Const_>\<open>Pure.imp for A B\<close> =>
-          A aconv \<^prop>\<open>True\<close> orelse B aconv \<^prop>\<open>True\<close> orelse
-          A aconv \<^prop>\<open>False\<close> andalso HOLogic.is_Trueprop (Logic.strip_imp_concl B)
-      | \<^Const_>\<open>Pure.all _ for \<open>Abs (_, _, b)\<close>\<close> => not (Term.is_dependent b)
-      | _ => false);
+(*the step of meta_true_conv at the head of a term: an implication has the premise True, or the
+  conclusion True, or the premise False and a Trueprop at the end of the chain; or a \<And> binds a
+  variable that does not occur*)
+fun meta_true_step \<^Const_>\<open>Pure.imp for A B\<close> =
+      if A aconv \<^prop>\<open>True\<close> then SOME B
+      else if B aconv \<^prop>\<open>True\<close> orelse
+        A aconv \<^prop>\<open>False\<close> andalso HOLogic.is_Trueprop (Logic.strip_imp_concl B)
+      then SOME \<^prop>\<open>True\<close>
+      else NONE
+  | meta_true_step \<^Const_>\<open>Pure.all _ for \<open>Abs (_, _, b)\<close>\<close> =
+      if Term.is_dependent b then NONE else SOME (Term.incr_boundvars ~1 b)
+  | meta_true_step _ = NONE;
+
+(*whether meta_true_conv changes t, a test that costs little*)
+val has_meta_true_redex = Term.exists_subterm (is_some o meta_true_step);
+
+(*what meta_true_conv makes of t, on terms*)
+fun meta_true_term thy t =
+  if has_meta_true_redex t then Pattern.rewrite_term thy [] [meta_true_step] t else t;
 
 (*ct with a premise True dropped, an implication whose conclusion is True, or whose premise is
   False and whose chain of premises ends in a Trueprop, made True, and a \<And> over a variable
@@ -2336,6 +2414,19 @@ fun select ctxt ct =
         not (begins_with_pattern ctxt n (Thm.term_of (Thm.rhs_of th)))
       then SOME th else NONE)
   end;
+
+(*t with every field of a structure in it read by select, the values read in turn, until nothing is
+  left to read: on terms, without the simplifier and without a search*)
+fun read_values ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun value (t as Const (c, _) $ _) =
+          (case get_kind thy c of
+            SOME (Leaf_Sel _) =>
+              select ctxt (Thm.cterm_of ctxt t) |> Option.map (Thm.term_of o Thm.rhs_of)
+          | _ => NONE)
+      | value _ = NONE;
+  in Pattern.rewrite_term thy [] [value] end;
 
 (*a value of a field as it is compared with another: rewritten by the selector Simpset, with
   nothing assumed, then once more with the values that begin with a pattern, so that values
@@ -2950,6 +3041,131 @@ fun instance_leaf_equations thy name =
       in map (Drule.export_without_context o under) (leaf_values thy concept x) end);
 
 
+(** the values of the fields of instances and concepts, by the constants at their heads **)
+
+(*const on the structure term part is value, all parameters and type variables schematic: the value
+  of a field, read to the end (read_values), or the right side of an equation of rewrites.
+  declared: the instance whose constant is at the head of part below its views, or the concept
+  with the views of whose header part is made, on a variable structure; from_instance: which of
+  the two; conditions: whether the concept fact of part has a condition: for an instance one of
+  its own, for a concept that the variable is a structure of it*)
+type value_read =
+ {value: term, const: term, part: term, declared: string, from_instance: bool,
+  conditions: bool};
+
+(*those of the fields: by the constant at the head of the value, then by the declaration*)
+structure Value_Reads = Theory_Data
+(
+  type T = value_read list Symtab.table Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.join (K (Symtab.merge (K true)));
+);
+
+fun is_UNIV \<^Const_>\<open>top \<open>\<^Type>\<open>set _\<close>\<close>\<close> = true
+  | is_UNIV _ = false;
+
+(*every field of a structure t of the node of p and of the nodes below it, by its selector on
+  the part that has it; a field that two parts share, on each*)
+fun fields_of thy p t =
+  children thy p |> maps
+    (fn (_, (Field_Child k, _)) => [read_leaf thy p k t]
+      | (_, (View_Child {views, parent, ...}, _)) =>
+          fields_of thy parent (view_at thy p views t));
+
+(*The values of these fields, selectors on parts of what is declared.  Left out: a field
+  that has no value, or one that begins with a pattern; a value that is an abstraction, a
+  parameter or UNIV, or the same field of a parameter, as the product of a subgroup is that of
+  its group*)
+fun add_values {declared, from_instance, conditions} fields thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    fun same_field c (Const (c', _) $ w) =
+          c = c' andalso is_none (dest_head thy (#2 (strip_views thy w)))
+      | same_field _ _ = false;
+    fun value_read (t as (const as Const (c, _)) $ part) =
+      let val v = Envir.beta_eta_contract (read_values ctxt t) in
+        (case Term.head_of v of
+          Const (c', _) =>
+            if v aconv t orelse is_UNIV v orelse same_field c v then NONE
+            else
+              SOME (c',
+               {value = Logic.varify_global v, const = Logic.varify_types_global const,
+                part = Logic.varify_global part, declared = declared,
+                from_instance = from_instance, conditions = conditions})
+        | _ => NONE)
+      end;
+    val reads = Symtab.make_list (map_filter value_read fields);
+  in
+    thy |> Value_Reads.map (reads |> Symtab.fold (fn (c, rs) =>
+      Symtab.map_default (c, Symtab.empty) (Symtab.update (declared, rs))))
+  end;
+
+(*of an instance: the fields of all its parts*)
+fun add_instance_values ({name, const, concept, params, premises, ...}: instance_entry) thy =
+  add_values {declared = name, from_instance = true, conditions = not (null premises)}
+    (fields_of thy concept (list_comb (const, params))) thy;
+
+(*of a concept: the fields of its own views with a qualifier, on a variable.  Those of an inherited
+  view are the same on the part of the ancestor*)
+fun add_concept_values name thy =
+  let
+    val {args, scheme, ...} = the_entry thy name;
+    val p = (map TFree args, name);
+    val fields =
+      children thy p |> maps
+        (fn (_, (View_Child {views, parent, ...}, (_, d))) =>
+            if d = name then fields_of thy parent (view_at thy p views (Free ("S", scheme)))
+            else []
+          | _ => []);
+  in add_values {declared = name, from_instance = false, conditions = true} fields thy end;
+
+(*the instance at the head of a structure term below all its views*)
+fun instance_below_views thy w =
+  (case dest_head thy (#2 (strip_views thy w)) of
+    SOME (Instance_Head inst, _, _) => SOME inst
+  | _ => NONE);
+
+(*The values with the constant c at their head: those of the fields, and the right sides of the
+  equations of rewrites, read off the selector Simpset of the theory, whose part is an instance
+  under views.  In the order of the names of the declarations; of one declaration the fields
+  first, in the order of fields_of*)
+fun values_headed_by thy c =
+  let
+    fun by_rewrites (const $ part, value) =
+      (case instance_below_views thy part of
+        SOME {name, premises, ...} =>
+          if is_UNIV value then NONE
+          else
+            SOME {value = value, const = const, part = part, declared = name, from_instance = true,
+              conditions = not (null premises)}
+      | NONE => NONE);
+    val fields =
+      maps #2 (these (Option.map Symtab.dest (Symtab.lookup (Value_Reads.get thy) c)));
+    val rewrites =
+      (case selector_heads_of (Context.Theory thy) of
+        SOME {values, ...} =>
+          Symtab.lookup_list values c
+          |> sort (Term_Ord.fast_term_ord o apply2 #1) |> map_filter by_rewrites
+      | NONE => []);
+  in sort_by #declared (fields @ rewrites) end;
+
+(*the right side of an equation of rewrites for t, a constant applied to a structure term as the
+  selector Simpset writes it: of an equation on an instance under views, not of a rule on every
+  structure*)
+fun value_by_rewrites ctxt t =
+  (case (Term.head_of t, selector_heads ctxt) of
+    (Const (c, _), SOME {rules, ...}) =>
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        fun on_instance (lhs, _) =
+          is_some (instance_below_views thy (#2 (Term.dest_comb lhs)));
+      in
+        Symtab.lookup_list rules c |> map_filter value_of_equation |> filter on_instance
+        |> get_first (Option.map #1 o Pattern.match_rew thy t)
+      end
+  | _ => NONE);
+
+
 (** the simprocs **)
 
 (*a named leaf on a structure is its value there; so is a leaf that is a function, on a
@@ -3467,6 +3683,15 @@ fun may_depend_on_context ctxt t =
           exists (dependent o #2) (entries_at thy heads u))
       end);
 
+(*a structure term as the selector Simpset writes it, as the search rewrites the one of a goal*)
+fun selector_form ctxt u =
+  if may_rewrite ctxt u then
+    let val {context, fix, thaw, ...} = fix_schematics ctxt [u] in
+      selector_conv context (Thm.cterm_of context (fix u))
+      |> Thm.rhs_of |> Thm.term_of |> thaw |> Envir.beta_eta_contract
+    end
+  else u;
+
 (*Whether the skeleton of a structure term is a variable: the term is neither an instance
   applied to all its parameters nor a view applied to one structure.  It is asked through
   dest_head, by which skeleton and the selector simprocs take a structure term apart: so a
@@ -3476,8 +3701,24 @@ fun skeleton_is_variable thy t = is_none (dest_head thy t);
 
 fun is_instance ctxt = is_some o get_instance_entry (Proof_Context.theory_of ctxt);
 
-(*the applications in t on which a selector simproc may give an equation, and the instances;
-  bound variables and the variables that the context does not fix are made schematic*)
+(*f folded over the subterms, but abstractions, of the terms of a goal that pred holds of.  Their
+  bound variables and the variables that the context does not fix are made schematic, above the
+  indexes of all the terms and the same in each of them: Sledgehammer puts such variables in for
+  the parameters of a subgoal, and a text with one would be read as about another variable*)
+fun fold_goal_subterms ctxt pred f ts =
+  let
+    val i = fold Term.maxidx_term ts ~1 + 1;
+    fun schematic Ts =
+      Term.map_aterms
+        (fn a as Free (x, T) => if Variable.is_fixed ctxt x then a else Var ((x, i), T) | a => a)
+      #> curry subst_bounds (map_index (fn (k, (x, T)) => Var ((x, i + k + 1), T)) Ts);
+    fun at Ts u = pred u ? f (schematic Ts u);
+    fun walk Ts (u as t $ a) = at Ts u #> walk Ts t #> walk Ts a
+      | walk Ts (Abs (x, T, b)) = walk ((x, T) :: Ts) b
+      | walk Ts u = at Ts u;
+  in fold (walk []) ts end;
+
+(*the applications in t on which a selector simproc may give an equation, and the instances*)
 fun redexes ctxt t =
   let
     fun interesting (u as _ $ _) =
@@ -3486,15 +3727,7 @@ fun redexes ctxt t =
           | _ => false)
       | interesting (Const (c, _)) = is_instance ctxt c
       | interesting _ = false;
-    fun schematic Ts =
-      Term.map_aterms
-        (fn a as Free (x, T) => if Variable.is_fixed ctxt x then a else Var ((x, 0), T) | a => a)
-      #> curry subst_bounds (map_index (fn (k, (x, T)) => Var ((x, k + 1), T)) Ts);
-    fun add Ts u = interesting u ? insert (op aconv) (schematic Ts u);
-    fun walk Ts (u as f $ a) = add Ts u #> walk Ts f #> walk Ts a
-      | walk Ts (Abs (x, T, b)) = walk ((x, T) :: Ts) b
-      | walk Ts u = add Ts u;
-  in walk [] t [] end;
+  in fold_goal_subterms ctxt interesting (insert (op aconv)) [t] [] end;
 
 (*for the constants that became relevant: a constant with a simproc applied to an instance or a
   view, the arguments of these schematic; and such an instance alone*)
@@ -4250,7 +4483,7 @@ fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse
 
     val (_, thy2) =
       fold define_view (map_index I views ~~ (entriess ~~ anons)) ([], thy1);
-    val thy3 = add_equality name thy2;
+    val thy3 = thy2 |> add_equality name |> add_concept_values name;
   in (the_info thy3 name, thy3) end;
 
 val declare = declare_with_assumptions (K []);
@@ -4959,6 +5192,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           (*a global instance without parameters is computable*)
           |> null params ? Code.declare_default_eqns_global [(code_eq, true)]
           |> put_instance instance
+          |> add_instance_values instance
           |> (case family of SOME f => provide f | NONE => I))
       end;
   in

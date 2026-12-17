@@ -42,6 +42,7 @@ sig
   (*import_concept opened, in the block of the concept, the site of an instance in it*)
   type body_opened = {concept: string, theorem: thm}
   structure Body_Opened: HOOKS where type arg = body_opened and type state = local_theory
+  val concept_premise: theory -> thm -> int
   val copy_at: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> thm option
 end;
 

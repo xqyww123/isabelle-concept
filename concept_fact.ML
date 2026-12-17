@@ -4,10 +4,11 @@ The upper file of concept_fact: the entrance for goals that must leave no condit
 solver concept_condition of the selector Simpset on it; the tactic concept_fact, which may
 instantiate the schematic variables of the conclusion of its subgoal from the concept facts that
 the proof has, with the solver concept_fact of the simpset of the theory, and the proof method
-concept_fact on it; the attribute
-[[concept_fact "P"]], whose entrance prove_proposition is that of the attribute of_concept too,
-and name_of, which prints that attribute for a proposition; the decision on the host premise of
-an instance; whether the rules of a context cover a lemma.  Not yet: the trigger of Sledgehammer.
+concept_fact on it; the attribute [[concept_fact "P"]], and name_of, which prints it for a
+proposition; the decision on the host premise of an instance; whether the rules of a context
+cover a lemma.  This attribute and of_concept have the same entrance, prove_proposition.  It
+reads the text of the proposition and proves that by prove_prop.  Not yet: the trigger of
+Sledgehammer.
 *)
 
 signature CONCEPT_FACT =
@@ -24,6 +25,7 @@ sig
     {instantiate: bool, conditions: bool, max_distance: int option, warn_goal_limit: bool} ->
     Proof.context -> int -> tactic
   val concept_fact_solver: {instantiate: bool} -> Simplifier.solver
+  val prove_prop: Proof.context -> term * Position.T -> thm
   val prove_proposition: Proof.context -> string * Position.T -> thm
   val name_of: Proof.context -> term -> string
   val host_premise: theory -> {host: term, conditions: term list} -> thm option
@@ -592,14 +594,13 @@ fun name_of ctxt prop =
     SOME text => "[[concept_fact " ^ Symbol_Pos.quote_string_qq text ^ "]]"
   | NONE => "[[]]");
 
-(*conditions ==> P for the proposition P of the text.  P is proved in its HHF normal form, as
-  the proof method proves a subgoal, and comes back as it was written.  P may have premises:
-  they are premises of the subgoal of every condition.  The schematic variables of P stay.  A
-  condition that is left is in HHF normal form, under the parameters and premises of the normal
-  form of P.  The theorem is proved in the context as it is, so it may have hypotheses*)
-fun prove_proposition ctxt (text, pos) =
+(*conditions ==> P for the proposition P, which is written at pos.  P is proved in its HHF normal
+  form, as the proof method proves a subgoal, and comes back as it was written.  P may have
+  premises: they are premises of the subgoal of every condition.  The schematic variables of P
+  stay.  A condition that is left is in HHF normal form, under the parameters and premises of the
+  normal form of P.  The theorem is proved in the context as it is, so it may have hypotheses*)
+fun prove_prop ctxt (prop, pos) =
   let
-    val prop = read_prop ctxt text;
     fun fail reason =
       error ("concept_fact could not prove " ^ quote (Syntax.string_of_term ctxt prop) ^
         Position.here pos ^ reason);
@@ -628,6 +629,9 @@ fun prove_proposition ctxt (text, pos) =
           (if null (Logic.strip_assums_hyp subgoal) then ": it is not a concept fact"
            else ": its conclusion is not a concept fact"))
   end;
+
+(*the same for the proposition of a text: what the attribute gives*)
+fun prove_proposition ctxt (text, pos) = prove_prop ctxt (read_prop ctxt text, pos);
 
 val _ =
   Theory.setup

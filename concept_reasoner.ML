@@ -7760,7 +7760,8 @@ fun add_instance_equations {declaration, conditioned, rewrites, pos} =
     fun rewrite e =
       {equation = e, conditions = if conditioned then 1 else 0, taken_apart = taken_apart};
   in
-    Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
+    (*without rewrites the selector Simpset stays the same value*)
+    not (null rewrites) ? Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
     #> Context.mapping (fn thy =>
       thy
       |> complete_against declaration
