@@ -56,6 +56,18 @@ fun notes ctxt concept =
     Concept_Import.notes_of thy (Sign.intern_const thy concept)
   end;
 
+(*the note of a rule that the package adds for an assumption of a header, or one made of it*)
+fun is_header ctxt ({rule, origin, ...}: Concept_Import.note) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val original = (case origin of SOME (th, _) => th | NONE => rule);
+  in
+    (case Concept_Package.dest_fact thy (Thm.major_prem_of original) of
+      SOME (C, _, _) =>
+        member Thm.eq_thm_prop (Concept_Package.header_rules thy C) original
+    | NONE => false)
+  end;
+
 (*the simp rules of the context with this text in them, their variables without indexes*)
 fun simp_rules ctxt part =
   let
@@ -65,6 +77,9 @@ fun simp_rules ctxt part =
       |> filter (String.isSubstring part);
     val _ = out ("  simp rules with " ^ part ^ ": " ^ commas found);
   in found end;
+
+(*no fact has this name*)
+fun unnamed ctxt name = not (can (Proof_Context.get_thms ctxt) name);
 
 (*the site holds a copy with exactly this text, and each rewrite rule that the simplifier makes
   of it is a simp rule of the context: simp_rules does not tell it from a rule of the library
@@ -100,14 +115,16 @@ fun dump ctxt concepts =
            | others => "   also held: " ^ commas (map (shown ctxt) others))))));
     concepts |> List.app (fn c =>
       (out ("notes of " ^ c ^ ":");
-       notes ctxt c |> List.app (fn {rule, sources, through_body, export, ...} =>
+       notes ctxt c |> List.app (fn {rule, sources, through_body, binding, marked, ...} =>
          out ("  " ^ shown ctxt rule ^ "   [" ^
            commas (map (fn src =>
              #1 (Token.name_of_src src) ^
                (if Concept_Import.is_deletion src then " del" else "")) sources) ^ "]" ^
            (if through_body then "   through an instance in a concept" else "") ^
            (case Rule_Cases.get_consumes rule of 0 => "" | n => "   consumes " ^ string_of_int n) ^
-           (case export of SOME b => "   export " ^ Binding.print b | NONE => "") ^
+           (case binding of
+             SOME b => (if marked then "   marked " else "   name ") ^ Binding.print b
+           | NONE => "") ^
            "   hint " ^ Thm_Name.print (Thm.get_name_hint rule)))))
   end;
 
@@ -147,6 +164,10 @@ fun classical_rules ctxt part =
       |> filter (String.isSubstring part);
     val _ = out ("  classical rules with " ^ part ^ ": " ^ commas found);
   in found end;
+
+fun classical_thms ctxt part =
+  Classical.dest_decls ctxt (K true) |> map #1 |> filter (fn th =>
+    String.isSubstring part (shown_term ctxt (Term_Subst.zero_var_indexes (Thm.prop_of th))));
 
 (*concept_fact proves the proposition*)
 fun provable ctxt text =
@@ -416,8 +437,8 @@ val _ = Test.check "monoid: the note of one_in at sub, under the premise of mono
     through_body andalso
     String.isSubstring "monoid ?S; concept (monoid.sub ?S ?H)\<rbrakk> \<Longrightarrow> monoid.one ?S \<in> ?H"
       (Test.shown \<^context> rule)) (Test.notes \<^context> "monoid"));
-val _ = Test.check "zint: one_in at sub"
-  (Test.has \<^context> "zint" "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H");
+val _ = Test.check "zint: one_in at sub is not declared, as its match shows no structure"
+  (not (Test.has \<^context> "zint" "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H"));
 val _ = Test.check "monoid.sub: the note made there is not imported there"
   (not (Test.has \<^context> "monoid.sub" "monoid.sub (monoid.sub"));
 \<close>
@@ -442,8 +463,6 @@ val _ = Test.check "natle: the addition came in that call"
   (Test.holds \<^context> "natle" "concept (order.dual (preorder.a natle)) \<Longrightarrow> (?y \<le> ?x \<and> ?x \<le> ?y) = (?x = ?y)");
 val _ = Test.check "natle: le_refl at the dual of the view"
   (Test.holds \<^context> "natle" "concept (order.dual (preorder.a natle)) \<Longrightarrow> ?x \<le> ?x");
-val _ = Test.check "shifted: one_in at sub, the parameters apart"
-  (Test.has \<^context> "shifted" "concept (monoid.sub (shifted ?n) ?H) \<Longrightarrow> ?n \<in> ?H");
 \<close>
 
 
@@ -482,6 +501,10 @@ declare (in monoid) one_in [concept_export]
 ML \<open>
 val _ = Test.check "zint.one_in: none, the copy being trivial"
   (not (can (Proof_Context.get_thms \<^context>) "zint.one_in"));
+val _ = Test.check "zint: one_in at sub, marked"
+  (Test.has \<^context> "zint" "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H");
+val _ = Test.check "shifted: one_in at sub, the parameters apart"
+  (Test.has \<^context> "shifted" "concept (monoid.sub (shifted ?n) ?H) \<Longrightarrow> ?n \<in> ?H");
 val _ = Test.check "monoid.sub.one_in is the fact of the instance"
   (Test.fact \<^context> "monoid.sub.one_in" "concept (monoid.sub ?\<S> ?H) \<Longrightarrow> monoid.one ?\<S> \<in> ?H");
 val _ = Test.check "monoid.sub.monoid.one_in is the copy"
@@ -590,7 +613,7 @@ import_concept pc
 
 ML \<open>
 val _ = Test.check "pointed: two notes for its header"
-  (length (filter #header (Test.notes \<^context> "pointed")) = 2);
+  (length (filter (Test.is_header \<^context>) (Test.notes \<^context> "pointed")) = 2);
 val _ = Test.check "pn: the rule for inside" (Test.has \<^context> "pn" "3 \<in> {0..5}");
 val _ = Test.check "pc: opened" (Test.is_open \<^context> "pc");
 val _ = Test.check "pc: no copy under the premise without the instance on the left"
@@ -636,8 +659,9 @@ val _ = Test.check "twin.vq: the rule for ok under the premise of twin"
 val _ = Test.check "twin.vq: it is a simp rule"
   (length (Test.simp_rules \<^context> "good (twin.carrier ?\<S>) (twin.q ?\<S>)") = 1);
 val _ = Test.check "twin: the note made at the view is a note for a header"
-  (exists (fn {rule, header, ...} =>
-    header andalso String.isSubstring "good (twin.carrier" (Test.shown \<^context> rule))
+  (exists (fn note as {rule, ...} =>
+    Test.is_header \<^context> note andalso
+    String.isSubstring "good (twin.carrier" (Test.shown \<^context> rule))
     (Test.notes \<^context> "twin"));
 val _ = Test.check "t5: the rule for ok through the view" (Test.has \<^context> "t5" "good {0..5} 2");
 val _ = Test.check "t5: simp proves it" (Test.by_simp \<^context> "good {0..5} (2::nat)");
@@ -706,7 +730,8 @@ declare (in marked) ok [simp del, rule del]
 ML \<open>
 val _ = Test.check "ok [simp del, rule del]: the note of the package taken back has simp del alone"
   (case drop marked_notes (Test.notes \<^context> "marked") of
-    [{header = true, sources = [src], ...}, {header = false, sources = [_, _], ...}] =>
+    [note1 as {sources = [src], ...}, note2 as {sources = [_, _], ...}] =>
+      Test.is_header \<^context> note1 andalso not (Test.is_header \<^context> note2) andalso
       Concept_Import.is_deletion src andalso
         Long_Name.base_name (#1 (Token.name_of_src src)) = "simp"
   | _ => false);
@@ -790,29 +815,48 @@ fun instance_case ctxt label th check =
   (Test.out ("  " ^ label ^ ": " ^ Test.shown ctxt th ^ "   hyps: " ^
      commas (map (Test.shown_term ctxt) (Thm.hyps_of th)));
    Test.check label (check th))
+(*the short name means the copy that the instance has by a name, where it has one, and
+  [of_concept _] gives the same for it as for the rule*)
+fun same_by_short_name ctxt label (th, th') =
+  Test.check (label ^ ": the same by the short name")
+    (op aconv (apply2 (Thm.prop_of o Drule.zero_var_indexes) (th, th')))
 \<close>
 
 context zint begin
 ML \<open>
 val _ = instance_case \<^context> "of_concept _ at zint, a site without a condition: its copy"
-  @{thm monoid.r_one'[of_concept _]}
+  @{thm Import_Test.monoid.r_one'[of_concept _]}
   (fn th => Test.shown \<^context> th = "?x + 0 = ?x" andalso null (Thm.hyps_of th));
+val _ = same_by_short_name \<^context> "zint"
+  (@{thm Import_Test.monoid.r_one'[of_concept _]}, @{thm monoid.r_one'[of_concept _]});
+val _ = Test.check "of_concept _ on a named copy: the copy without its mark"
+  (Concept_Import.is_imported @{thm monoid.r_one'} andalso
+    not (Concept_Import.is_imported @{thm monoid.r_one'[of_concept _]}));
+val _ = Test.check "of_concept _ on a rule without a concept premise: the rule"
+  (Thm.eq_thm_prop (@{thm refl[of_concept _]}, @{thm refl}));
+val _ = Test.check "of_concept with a proposition on such a rule: the approved text"
+  (Test.fails \<^context> ("monoid.r_one'", "of_concept", ["monoid zint"])
+    "has no concept premise at all");
 \<close>
 end
 
 context shifted begin
 ML \<open>
 val _ = instance_case \<^context> "of_concept _ at shifted, opened, with a parameter: the original with ?n"
-  @{thm monoid.r_one'[of_concept _]}
+  @{thm Import_Test.monoid.r_one'[of_concept _]}
   (fn th => String.isSubstring "?n" (Test.shown \<^context> th) andalso null (Thm.hyps_of th));
+val _ = same_by_short_name \<^context> "shifted"
+  (@{thm Import_Test.monoid.r_one'[of_concept _]}, @{thm monoid.r_one'[of_concept _]});
 \<close>
 end
 
 context cnd begin
 ML \<open>
 val _ = instance_case \<^context> "of_concept _ at cnd, with a condition: made now, without the premise"
-  @{thm monoid.r_one'[of_concept _]}
+  @{thm Import_Test.monoid.r_one'[of_concept _]}
   (fn th => Test.shown \<^context> th = "?x + 0 = ?x" andalso length (Thm.hyps_of th) = 1);
+val _ = same_by_short_name \<^context> "cnd"
+  (@{thm Import_Test.monoid.r_one'[of_concept _]}, @{thm monoid.r_one'[of_concept _]});
 \<close>
 end
 
@@ -820,9 +864,11 @@ context monoid.sub begin
 ML \<open>
 val _ = instance_case \<^context>
   "of_concept _ at monoid.sub, an instance in a concept: made now on the fixed term"
-  @{thm monoid.r_one'[of_concept _]}
+  @{thm Import_Test.monoid.r_one'[of_concept _]}
   (fn th => Test.shown \<^context> th = "?x \<in> H \<Longrightarrow> monoid.mult \<S> ?x (monoid.one \<S>) = ?x" andalso
     length (Thm.hyps_of th) = 1);
+val _ = same_by_short_name \<^context> "monoid.sub"
+  (@{thm Import_Test.monoid.r_one'[of_concept _]}, @{thm monoid.r_one'[of_concept _]});
 val _ = instance_case \<^context>
   "of_concept _ on a destruction lemma: the local form, by the assumption concept t"
   @{thm monoid.sub.closed[of_concept _]}
@@ -1418,8 +1464,9 @@ fun hd_count ctxt k (rule, copy) =
 fun hd_new_notes ctxt c n =
   let
     val notes = drop n (Test.notes ctxt c);
-    val _ = notes |> List.app (fn {rule, header, ...}: Concept_Import.note =>
-      Test.out ("  new note of " ^ c ^ (if header then " (header): " else ": ") ^ Test.shown ctxt rule));
+    val _ = notes |> List.app (fn note as {rule, ...} =>
+      Test.out ("  new note of " ^ c ^
+        (if Test.is_header ctxt note then " (header): " else ": ") ^ Test.shown ctxt rule));
   in notes end;
 (*the deletion written as decl in a theory: the rule i of the concept c and its copy are gone, and
   one note is recorded, the header note with the deletion*)
@@ -1429,7 +1476,8 @@ fun hd_deleted_in_theory ctxt (c, rules) i n decl =
       (hd_count ctxt 0 (nth rules i));
     Test.check (decl ^ ": one new note, the header note with the deletion")
       (case notes of
-        [{header = true, sources = [src], ...}: Concept_Import.note] => Concept_Import.is_deletion src
+        [note as {sources = [src], ...}] =>
+          Test.is_header ctxt note andalso Concept_Import.is_deletion src
       | _ => false)
   end;
 (*the same in a block, where the note of the fact itself follows the header note*)
@@ -1439,8 +1487,9 @@ fun hd_deleted_in_block ctxt (c, rules) i n decl =
       (hd_count ctxt 0 (nth rules i));
     Test.check (decl ^ ": the header note with the deletion, then the note of the fact")
       (case notes of
-        [{header = true, sources = [src], ...}: Concept_Import.note,
-         {header = false, sources = [_], ...}: Concept_Import.note] => Concept_Import.is_deletion src
+        [note1 as {sources = [src], ...}, note2 as {sources = [_], ...}] =>
+          Test.is_header ctxt note1 andalso not (Test.is_header ctxt note2) andalso
+          Concept_Import.is_deletion src
       | _ => false)
   end;
 val _ = Test.check "hdp, hdq: the rules of the package for eq, neg, both, rel and their copies are simp"
@@ -1710,7 +1759,10 @@ concept 'a r1 = "'a r0"
 
 lemma (in r0) in_r [concept_export]: "x \<in> r0.carrier \<S> \<Longrightarrow> x \<in> r0.carrier \<S> \<or> False"
   sorry
-lemma (in r0) early [simp]: "tagc (r0.carrier \<S>) (r0.f \<S> x) = True"
+
+consts tagr :: "'a r0 \<Rightarrow> 'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in r0) early [simp]: "tagr \<S> (r0.carrier \<S>) (r0.f \<S> x) = True"
   sorry
 
 import_concept (in r1) part
@@ -1732,7 +1784,8 @@ val _ = Test.check "rj: its copy has the declaration of one note, so it came by 
   (case
     Concept_Import.copies_at \<^theory> (the (Test.site \<^context> "rj"))
     |> filter (fn {copy, ...} =>
-        Test.shown \<^context> copy = "concept (r0.part rj ?A) \<Longrightarrow> tagc ?A (Suc ?x)")
+        Test.shown \<^context> copy =
+          "concept (r0.part rj ?A) \<Longrightarrow> tagr (r0.part rj ?A) ?A (Suc ?x)")
    of
     [{sources, ...}] => length sources = 1
   | _ => false);
@@ -1742,7 +1795,7 @@ concept_instance ri: r1
   where carrier = "{2::nat}"  f = Suc
   sorry
 
-lemma (in r0) rs [intro]: "x \<in> r0.carrier \<S> \<Longrightarrow> tagc (r0.carrier \<S>) (r0.f \<S> x)"
+lemma (in r0) rs [intro]: "x \<in> r0.carrier \<S> \<Longrightarrow> tagr \<S> (r0.carrier \<S>) (r0.f \<S> x)"
   sorry
 
 ML \<open>
@@ -1754,7 +1807,7 @@ val _ = Test.check "ri: its name by the way through the table of the ancestor"
     not (can (Proof_Context.get_thms \<^context>) "ri.r1.part.r0.in_r"));
 val _ = Test.check "ri: one rule of the later rule at part"
   (Test.classical_rules \<^context> "concept (r0.part ri" =
-    ["\<lbrakk>concept (r0.part ri ?A); ?x \<in> ?A\<rbrakk> \<Longrightarrow> tagc ?A (Suc ?x)"]);
+    ["\<lbrakk>concept (r0.part ri ?A); ?x \<in> ?A\<rbrakk> \<Longrightarrow> tagr (r0.part ri ?A) ?A (Suc ?x)"]);
 \<close>
 
 text \<open>a view of the refinement declared afterwards: one note of its host for each rule of the
@@ -1774,8 +1827,12 @@ fun ending ctxt text =
   filter (fn {rule, ...} => String.isSuffix text (Test.shown ctxt rule)) (part_notes ctxt "");
 val _ = Test.check "r2.v1: one note of its host for each rule at part"
   (length (ending \<^context> "?x \<in> ?A\<rbrakk> \<Longrightarrow> ?x \<in> ?A") = 1 andalso
-    length (ending \<^context> "?A)\<rbrakk> \<Longrightarrow> tagc ?A (r2.g ?\<S> ?x)") = 2 andalso
-    length (ending \<^context> "?x \<in> ?A\<rbrakk> \<Longrightarrow> tagc ?A (r2.g ?\<S> ?x)") = 1);
+    (case
+      List.partition (String.isSubstring "?x \<in> ?A" o Test.shown \<^context> o #rule)
+        (ending \<^context> " ?A (r2.g ?\<S> ?x)")
+     of
+      ([_], [_, _]) => true
+    | _ => false));
 \<close>
 
 text \<open>use_concept on an instance that no site has: on the ancestor first, then on the
@@ -1823,7 +1880,9 @@ concept 'a s1 = "'a s0"
 import_concept (in s1) part
 import_concept (in s0) part
 
-lemma (in s0) ss [intro]: "x \<in> s0.carrier \<S> \<Longrightarrow> tagc (s0.carrier \<S>) (s0.f \<S> x)"
+consts tagq :: "'a s0 \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in s0) ss [intro]: "x \<in> s0.carrier \<S> \<Longrightarrow> tagq \<S> (s0.f \<S> x)"
   sorry
 
 concept_instance sk: s1
@@ -2419,7 +2478,7 @@ val _ =
      Context.theory_map
       (Concept_Import.add_handler "xl_all_boom"
         {needed = K (K true), declare = fn _ => fn _ => error "boom", gathered = true,
-         part = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
+         part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
          at_own = Concept_Import.Nothing, at_view_or_global_instance = true,
          deletion_where_added = false}))
 \<close>
@@ -2535,6 +2594,7 @@ val _ =
         {needed = Concept_Import.needed_by_part (fn _ => fn th => [Thm.concl_of th]),
          declare = Concept_Import.apply_attribute, gathered = false,
          part = fn _ => fn th => [Thm.concl_of th],
+         rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
          known_by = fn _ => fn th => [Thm.full_prop_of th],
          at_own = Concept_Import.Itself, at_view_or_global_instance = true,
          deletion_where_added = false}))
@@ -3384,9 +3444,9 @@ val _ = Test.check "tui: a dest whose only premise is pruned: no dest, held"
   (not (is_classical \<^context> "tagv UNIV ?x ?x") andalso
     Test.holds \<^context> "tui" "tagv UNIV ?x ?x");
 val tuE1_copy = "(tagw UNIV ?x \<Longrightarrow> ?P) \<Longrightarrow> ?P";
-val _ = Test.check "tui: an elim whose first premise is pruned: no elim, held"
+val _ = Test.check "tui: an elim whose first premise is pruned: no elim, held, named"
   (not (is_classical \<^context> tuE1_copy) andalso Test.holds \<^context> "tui" tuE1_copy andalso
-    not (can (Proof_Context.get_thms \<^context>) "tui.tuE1"));
+    Test.fact \<^context> "tui.tuE1" tuE1_copy);
 
 val _ = Test.check "tui: True out of the inside of a premise, and a premise that only this makes True pruned"
   (is_classical \<^context> "(\<And>y. tagu y) \<Longrightarrow> tagw UNIV ?x");
@@ -3481,11 +3541,16 @@ val _ = Test.check "tuh.v: no note of the host from a copy that is t = t or has 
   (null (made_at \<^context> "tuh" "tuh.v" "tuT") andalso
     null (made_at \<^context> "tuh" "tuh.v" "tuF") andalso
     not (null (made_at \<^context> "tuh" "tuh.v" "tuE")));
+(*the rules of the notes of tuh, which have the copies at its view: as no match binds the variable
+  of the premise of tuh, the site declares and holds none but the marked*)
+fun tuh_rules text =
+  Test.notes \<^context> "tuh" |> map #rule |> filter (fn th => Test.shown \<^context> th = text);
+val _ = Test.check "tuh.v: no declaration of a copy that leaves the structure open"
+  (not (is_classical \<^context> "\<lbrakk>tuh ?\<S>; tagw UNIV ?x; tagu ?x \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P"));
 val _ = Test.check "tuh.v: the copies with the premise of tuh in front consume one more"
   (map Rule_Cases.get_consumes
-      (site_copies \<^context> "tuh.v"
-        "\<lbrakk>tuh ?\<S>; tagw UNIV ?x; tagu ?x \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P") = [2] andalso
-    (case site_copies \<^context> "tuh.v" "\<lbrakk>tuh ?\<S>; tagu ?x; tagu ?y\<rbrakk> \<Longrightarrow> tagv UNIV ?x ?y" of
+      (tuh_rules "\<lbrakk>tuh ?\<S>; tagw UNIV ?x; tagu ?x \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P") = [2] andalso
+    (case tuh_rules "\<lbrakk>tuh ?\<S>; tagu ?x; tagu ?y\<rbrakk> \<Longrightarrow> tagv UNIV ?x ?y" of
       [copy] =>
         let val (cases, consumes) = Rule_Cases.get copy
         in map (#1 o #1) cases = ["b"] andalso consumes = 2 end
@@ -3516,6 +3581,12 @@ val _ = Test.check "tuhi: the marked dests, held at tuh.v, are held and named th
     Test.holds \<^context> "tuhi" tuD_copy andalso Test.holds \<^context> "tuhi" tuDm_copy andalso
     named_below \<^context> "tuhi" "tuD" = [[tuD_copy]] andalso
     named_below \<^context> "tuhi" "tuDm" = [[tuDm_copy]]);
+(*the copies at tui and at tuhi print the same*)
+val _ = Test.check "tuhi: the rules that tuh.v leaves undeclared are declared, and named"
+  (length (filter (fn t => t = "\<lbrakk>tagu ?x; tagu ?y\<rbrakk> \<Longrightarrow> tagv UNIV ?x ?y")
+      (Test.classical_rules \<^context> "tagv UNIV ?x ?y")) = 2 andalso
+    length (filter (fn t => t = tuE_copy) (Test.classical_rules \<^context> "tagw UNIV ?x")) = 2 andalso
+    named_below \<^context> "tuhi" "tuP" = [["tagv UNIV ?x ?y"]]);
 \<close>
 
 text \<open>a view on a concept whose header has an assumption that becomes True: the copy of its
@@ -3525,7 +3596,7 @@ concept 'a pth = carrier :: "'a set" + pt :: 'a + vp: "'a pointed" where carrier
 
 ML \<open>
 val _ = Test.check "pth.vp: no note of the host from a header note whose copy is True \<equiv> True"
-  (not (exists (fn {header, origin, ...} => header andalso is_some origin)
+  (not (exists (fn note as {origin, ...} => is_some origin andalso Test.is_header \<^context> note)
     (Test.notes \<^context> "pth")));
 \<close>
 
@@ -3538,7 +3609,7 @@ import_concept (in tu) whole
 ML \<open>
 val _ = Test.check "tu.whole: the note of the host from the marked tuDm carries no dest"
   (case made_at \<^context> "tu" "tu.whole" "tuDm" of
-    [{sources, export, ...}] => null sources andalso is_some export
+    [{sources, marked, ...}] => null sources andalso marked
   | _ => false);
 val _ = Test.check "tu.whole: the note of the host from tuE consumes the premises up to tagw UNIV x"
   (case made_at \<^context> "tu" "tu.whole" "tuE" of
@@ -3555,6 +3626,429 @@ val _ = Test.check "tu.whole: no note of the host from a copy that is t = t or h
   (null (made_at \<^context> "tu" "tu.whole" "tuT") andalso
     null (made_at \<^context> "tu" "tu.whole" "tuF") andalso
     not (null (made_at \<^context> "tu" "tu.whole" "tuE")));
+\<close>
+
+section \<open>Which copies get declarations and names\<close>
+
+text \<open>A copy whose concept premises have a variable is declared only where a match of the tool
+  binds all their variables and shows a structure.  A copy that is made to be judged has the name
+  of its fact where it is changed and its structure is so shown\<close>
+
+consts ngp :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+consts ngr :: "'a \<Rightarrow> bool"
+consts ngs :: "'a \<Rightarrow> bool"
+consts ngu :: "'a \<Rightarrow> 'a"
+
+named_theorems ng_tool
+
+setup \<open>
+  Context.theory_map
+    (Concept_Import.add_handler "ng_tool"
+      {needed = Concept_Import.needed_by_part (fn _ => fn th => [Thm.concl_of th]),
+       declare = Concept_Import.apply_attribute, gathered = false,
+       part = fn _ => fn th => [Thm.concl_of th],
+       rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
+       known_by = fn _ => fn th => [Thm.full_prop_of th],
+       at_own = Concept_Import.Nothing, at_view_or_global_instance = true,
+       deletion_where_added = false})
+\<close>
+
+concept 'a ngm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+  + assumes ng_ax [simp]: "ngp carrier one" and ng_bx: "ngp carrier (mult one one)"
+
+lemma (in ngm) ng_one [intro, ng_tool]: "ngm.one \<S> \<in> ngm.carrier \<S>"
+  sorry
+lemma (in ngm) ng_closed [intro]:
+  "x \<in> ngm.carrier \<S> \<Longrightarrow> y \<in> ngm.carrier \<S> \<Longrightarrow> ngm.mult \<S> x y \<in> ngm.carrier \<S>"
+  sorry
+lemma (in ngm) ng_ne [intro]: "ngm.carrier \<S> \<noteq> {}"
+  sorry
+lemma (in ngm) ng_unit [intro]: "x \<in> ngm.carrier \<S> \<Longrightarrow> ngs x"
+  sorry
+lemma (in ngm) ng_dest [dest]: "ngm.mult \<S> x y \<in> ngm.carrier \<S> \<Longrightarrow> ngr y"
+  sorry
+lemma (in ngm) ng_iff [iff]: "ngm.mult \<S> x x \<in> ngm.carrier \<S> \<longleftrightarrow> ngr x"
+  sorry
+lemma (in ngm) ng_plain: "ngm.mult \<S> (ngm.one \<S>) (ngm.one \<S>) = ngm.one \<S>"
+  sorry
+lemma (in ngm) ng_two [simp]:
+  "ngu (ngu x) = ngu x" "ngm.mult \<S> (ngm.one \<S>) x = ngu x"
+  sorry
+lemma (in ngm) ng_forced [intro, concept_export]: "ngm.mult \<S> (ngm.one \<S>) x \<in> ngm.carrier \<S>"
+  sorry
+
+concept_instance (in ngm) nsub: ngm
+  where carrier = H  mult = "ngm.mult \<S>"  one = "ngm.one \<S>"
+  if h: "H \<subseteq> ngm.carrier \<S>"
+  for H :: "'a set"
+  sorry
+
+import_concept (in ngm) nsub
+
+concept_instance nzi: ngm
+  where carrier = "{0::int..9}"  mult = "(+)"  one = "0"
+  sorry
+
+ML \<open>
+val _ = Test.check "ngm.nsub: the unit, whose match shows the ambient structure, is an intro rule"
+  (length (Test.classical_rules \<^context>
+    "concept (ngm.nsub ?S ?H) \<Longrightarrow> ngm.one ?S \<in> ?H") = 1);
+val _ = Test.check "ngm.nsub: so is closure"
+  (length (Test.classical_rules \<^context> "\<Longrightarrow> ngm.mult ?S ?x ?y \<in> ?H") = 1);
+val _ = Test.check "ngm.nsub: a rule that leaves the ambient structure open is none"
+  (null (Test.classical_rules \<^context> "\<Longrightarrow> ?H \<noteq> {}"));
+val _ = Test.check "ngm.nsub: the dest rule is declared"
+  (length (Test.classical_rules \<^context> "ngm.mult ?S ?x ?y \<in> ?H\<rbrakk> \<Longrightarrow> ngr ?y") = 1);
+val _ = Test.check "ngm.nsub: the simp half of iff"
+  (length (Test.simp_rules \<^context> "ngm.mult ?S ?x ?x \<in> ?H") = 1);
+val _ = Test.check "nzi at nsub: no rule whose match shows no structure"
+  (null (Test.classical_rules \<^context> "concept (ngm.nsub nzi ?H) \<Longrightarrow> 0 \<in> ?H") andalso
+    null (Test.classical_rules \<^context> "\<Longrightarrow> ?x + ?y \<in> ?H") andalso
+    null (Test.classical_rules \<^context> "?x + ?y \<in> ?H\<rbrakk>") andalso
+    null (Test.simp_rules \<^context> "?x + ?x \<in> ?H"));
+val _ = Test.check "nzi at nsub: but one that is marked concept_export"
+  (length (Test.classical_rules \<^context> "concept (ngm.nsub nzi ?H) \<Longrightarrow> 0 + ?x \<in> ?H") = 1);
+val _ = Test.check "nzi: the rules at the instance itself are declared"
+  (length (Test.classical_rules \<^context> "?x + ?y \<in> {0..9}") >= 1 andalso
+    length (Test.simp_rules \<^context> "0 + ?x \<equiv> ngu ?x") = 1);
+val ng_tool_rules = Named_Theorems.get \<^context> \<^named_theorems>\<open>ng_tool\<close>;
+val _ = Test.out ("  ng_tool: " ^ commas (map (Test.shown \<^context>) ng_tool_rules));
+val _ = Test.check "a handler as of another package: the same is asked"
+  (exists (String.isSubstring "\<Longrightarrow> ngm.one ?S \<in> ?H" o Test.shown \<^context>) ng_tool_rules andalso
+    not (exists (String.isSubstring "0 \<in> ?H" o Test.shown \<^context>) ng_tool_rules));
+\<close>
+
+text \<open>a copy at an instance in a concept that only leaves the ambient structure open is a note of
+  the concept all the same: at a global instance the premise has no variable left\<close>
+
+consts ngv :: "'a set \<Rightarrow> bool"
+
+concept_instance (in ngm) nall: ngm
+  where carrier = UNIV  mult = "ngm.mult \<S>"  one = "ngm.one \<S>"
+  if h: "ngv (ngm.carrier \<S>)"
+  sorry
+
+import_concept (in ngm) nall
+
+lemma (in ngm) ng_all [intro, simp]: "ngv (ngm.carrier \<S>)"
+  sorry
+
+ML \<open>
+val _ = Test.check "ngm.nall: not declared"
+  (null (Test.classical_rules \<^context> "concept (ngm.nall ?S) \<Longrightarrow> ngv UNIV") andalso
+    null (Test.simp_rules \<^context> "concept (ngm.nall ?S) \<Longrightarrow> ngv UNIV"));
+val _ = Test.check "nzi at nall: declared"
+  (length (Test.classical_rules \<^context> "concept (ngm.nall nzi) \<Longrightarrow> ngv UNIV") = 1 andalso
+    length (Test.simp_rules \<^context> "concept (ngm.nall nzi) \<Longrightarrow> ngv UNIV") = 1);
+\<close>
+
+text \<open>the same at a view\<close>
+
+consts ngx :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+concept 'a ngw = carrier :: "'a set" + v: "'a ngm" where carrier = UNIV
+
+lemma (in ngm) ng_view [intro]: "ngx (ngm.carrier \<S>) x"
+  sorry
+
+ML \<open>
+val _ = Test.check "ngw.v: not declared"
+  (null (Test.classical_rules \<^context> "\<Longrightarrow> ngx UNIV ?x" |> filter (String.isSubstring "ngw ")));
+\<close>
+
+concept_instance nwi: ngw
+  where carrier = "{0::nat..3}"  v.mult = "(+)"  v.one = "0"
+  sorry
+
+ML \<open>
+val _ = Test.check "nwi: declared and named"
+  (member (op =) (Test.classical_rules \<^context> "ngx UNIV") "ngx UNIV ?x" andalso
+    Test.fact \<^context> "nwi.v.ng_view" "ngx UNIV ?x" andalso
+    Test.unnamed \<^context> "ngw.v.ng_view");
+val _ = Test.check "nwi.ng_unit: through the view as at nzi, named and no intro rule"
+  (Test.fact \<^context> "nwi.v.ng_unit" "ngs ?x" andalso
+    not (member (op =) (Test.classical_rules \<^context> "ngs ?x") "ngs ?x"));
+\<close>
+
+text \<open>where the site declares none, use_concept at a structure does\<close>
+
+lemma
+  fixes H :: "int set"
+  assumes h [extract_concepts]: "ngm (ngm.nsub nzi H)"
+  shows True
+proof -
+  use_concept K: "ngm (ngm.nsub nzi H)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept: the unit at a subset of the integers is an intro rule"
+      (length (Test.classical_rules \<^context> "0 \<in> H") = 1);
+    val _ = Test.check
+      "use_concept with a name: the fact has its name, a lemma without a declaration none"
+      (Test.fact \<^context> "K.ng_one" "0 \<in> H" andalso Test.unnamed \<^context> "K.ng_plain");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a second call by the same name, at another structure: its copies have the names\<close>
+
+lemma
+  fixes H J :: "int set"
+  assumes h [extract_concepts]: "ngm (ngm.nsub nzi H)"
+    and j [extract_concepts]: "ngm (ngm.nsub nzi J)"
+  shows True
+proof -
+  use_concept K: "ngm (ngm.nsub nzi H)" by concept_fact
+  use_concept K: "ngm (ngm.nsub nzi J)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept: a second call by the same name binds its own copies"
+      (Test.fact \<^context> "K" "nzi J" andalso Test.fact \<^context> "K.ng_one" "0 \<in> J");
+    val _ = Test.check "use_concept with a name: the copies have the mark of an import"
+      (Concept_Import.is_imported (Proof_Context.get_thm \<^context> "K.ng_one"));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>names\<close>
+
+ML \<open>
+val _ = Test.check "ngm.nsub: the facts whose rules are declared are named"
+  (Test.fact \<^context> "ngm.nsub.ng_one" "ngm.one ?S \<in> ?H" andalso
+    Test.fact \<^context> "ngm.nsub.ng_closed" "ngm.mult ?S ?x ?y \<in> ?H");
+val _ = Test.check "ngm.nsub.ng_ne: no name, as no tool is shown its structure"
+  (Test.unnamed \<^context> "ngm.nsub.ng_ne");
+val _ = Test.check "nzi.nsub: no names either"
+  (Test.unnamed \<^context> "nzi.nsub.ng_one" andalso Test.unnamed \<^context> "nzi.nsub.ng_closed");
+val _ = Test.check "nzi.ng_unit: named, and no intro rule, as its conclusion is that of the rule"
+  (Test.fact \<^context> "nzi.ng_unit" "?x \<in> {0..9} \<Longrightarrow> ngs ?x" andalso
+    null (Test.classical_rules \<^context> "?x \<in> {0..9} \<Longrightarrow> ngs ?x"));
+val _ = Test.check "nzi.ngm.ng_unit: with the segment of the concept"
+  (Test.fact \<^context> "nzi.ngm.ng_unit" "ngs ?x");
+val _ = Test.check "nzi.ng_plain: no copy is made for a name" (Test.unnamed \<^context> "nzi.ng_plain");
+val _ = Test.check "nzi.ng_ax: the assumption of the header, not the rule of the package for it"
+  (Test.fact \<^context> "nzi.ng_ax" "ngp {0..9} 0" andalso
+    Test.fact \<^context> "nzi.ngm.ng_ax" "ngp {0..9} 0" andalso
+    not (Test.fact \<^context> "nzi.ng_ax" "True"));
+val _ = Test.check "nzi.ng_bx: an assumption without a declaration has no name"
+  (Test.unnamed \<^context> "nzi.ng_bx");
+val _ = Test.check "nzi.ng_two: both theorems in order, though the first is not changed"
+  (case try (Proof_Context.get_thms \<^context>) "nzi.ng_two" of
+    SOME ths =>
+      map (Test.shown \<^context>) ths = ["ngu (ngu ?x) = ngu ?x", "0 + ?x = ngu ?x"]
+  | NONE => false);
+\<close>
+
+declare (in ngm) ng_two [concept_export]
+
+concept_instance nzj: ngm
+  where carrier = "{0::int..8}"  mult = "(-)"  one = "0"
+  sorry
+
+ML \<open>
+val _ = Test.check "marked later: the name stays as it is, and a later instance has the same"
+  (map (length o Proof_Context.get_thms \<^context>) ["nzi.ng_two", "nzj.ng_two"] = [2, 2] andalso
+    map (Test.shown \<^context>) (Proof_Context.get_thms \<^context> "nzj.ng_two") =
+      ["ngu (ngu ?x) = ngu ?x", "0 - ?x = ngu ?x"]);
+\<close>
+
+text \<open>declared later: the name that the theorem has names its copies, but not those of a rule made
+  of it by of_concept, which states something else\<close>
+
+declare (in ngm) ng_plain [simp]
+
+lemma (in ngm) ng_at [simp]: "ngv (ngm.carrier \<S> - {ngm.one \<S>})"
+  sorry
+
+declare (in ngm)
+  ng_at[of_concept "ngv (ngm.carrier \<S>) \<Longrightarrow> ngm (ngm.nall \<S>)", simp]
+
+text \<open>one theorem of a fact declared alone gives the fact no name, so that a later mark finds it
+  free\<close>
+
+lemma (in ngm) ng_sep:
+  "ngr (ngm.mult \<S> x x)" "ngr (ngm.mult \<S> (ngm.mult \<S> x x) x)"
+  sorry
+
+declare (in ngm) ng_sep(2) [simp]
+
+ML \<open>
+val _ = Test.check "nzi.ng_sep: no name, as one theorem of two is declared"
+  (Test.unnamed \<^context> "nzi.ng_sep");
+\<close>
+
+declare (in ngm) ng_sep [concept_export]
+
+concept_instance nzk: ngm
+  where carrier = "{0::int..7}"  mult = "(*)"  one = "1"
+  sorry
+
+ML \<open>
+val _ = Test.check "nzi.ng_plain, declared later, is named at the open site and at a later one"
+  (Test.fact \<^context> "nzi.ng_plain" "0 + 0 = 0" andalso
+    Test.fact \<^context> "nzk.ng_plain" "1 * 1 = 1");
+val _ = Test.check "nzk.ng_at is the copy of ng_at, not that of the rule made of it"
+  (Test.fact \<^context> "nzk.ng_at" "ngv ({0..7} - {1})");
+val _ = Test.check
+  "ng_sep marked later: both theorems in order, at the open site and at a later one"
+  (map (Test.shown \<^context>) (Proof_Context.get_thms \<^context> "nzi.ng_sep") =
+      ["ngr (?x + ?x)", "ngr (?x + ?x + ?x)"] andalso
+    map (Test.shown \<^context>) (Proof_Context.get_thms \<^context> "nzk.ng_sep") =
+      ["ngr (?x * ?x)", "ngr (?x * ?x * ?x)"]);
+\<close>
+
+text \<open>a declaration on the copy of a view: its name stays below the view\<close>
+
+concept 'a ngd = "'a ngm" + plus :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + zero :: 'a
+  + add: "'a ngm" where carrier = carrier  mult = plus  one = zero
+
+declare (in ngd) add.ng_one [simp]
+
+concept_instance nzd: ngd
+  where carrier = "{0::int..6}"  mult = "(*)"  one = "1"  plus = "(+)"  zero = "0"
+  sorry
+
+ML \<open>
+val _ = Test.check "nzd.ng_one is the copy of ngm's, that of the view is nzd.add.ng_one"
+  (Test.fact \<^context> "nzd.ng_one" "1 \<in> {0..6}" andalso
+    Test.fact \<^context> "nzd.add.ng_one" "0 \<in> {0..6}");
+val _ = Test.check "the copies of a view, and those at an instance through it, have the mark"
+  (forall (Concept_Import.is_imported o Proof_Context.get_thm \<^context>)
+    ["ngd.add.ng_one", "nzd.add.ng_one"]);
+\<close>
+
+text \<open>a condition: with a parameter the premise has a variable, and a match shows no structure;
+  without a parameter it asks the same at every match, and its rules are declared and named\<close>
+
+concept_instance npc: ngm
+  where carrier = "{0::nat..n}"  mult = "max"  one = "0"
+  if c: "n < 100"
+  for n :: nat
+  sorry
+
+import_concept npc
+
+concept_instance ncn: ngm
+  where carrier = "{0::nat..6}"  mult = "min"  one = "0"
+  if c: "(2::nat) < 3"
+  sorry
+
+ML \<open>
+val _ = Test.check "npc: neither declared nor named"
+  (null (Test.classical_rules \<^context> "concept (npc ?n) \<Longrightarrow> 0 \<in> {0..?n}") andalso
+    Test.unnamed \<^context> "npc.ng_one");
+val _ = Test.check "ncn: declared and named"
+  (length (Test.classical_rules \<^context> "concept ncn \<Longrightarrow> 0 \<in> {0..6}") = 1 andalso
+    Test.fact \<^context> "ncn.ng_one" "concept ncn \<Longrightarrow> 0 \<in> {0..6}");
+\<close>
+
+lemma True
+proof -
+  use_concept "ngm (npc 5)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "npc: use_concept at a number declares them"
+      (length (Test.classical_rules \<^context> "0 \<in> {0..5}") = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a variable of the premise that only the relation of the rule has is bound by a match\<close>
+
+concept 'a nqm = qc :: "'a set" + qm :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + qr :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes qr_refl [cong "nqm.qr \<S>"]: "qr x x"
+    and qr_trans [trans]: "qr x y \<Longrightarrow> qr y z \<Longrightarrow> qr x z"
+
+definition nrel :: "'a nqm \<Rightarrow> 'a set \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool"
+  where "nrel G N x y \<longleftrightarrow> x = y"
+
+lemma nrel_refl: "nrel G N x x" and nrel_trans [trans]: "nrel G N x y \<Longrightarrow> nrel G N y z \<Longrightarrow> nrel G N x z"
+  by (simp_all add: nrel_def)
+
+declare nrel_refl [cong "nrel G N"]
+
+lemma (in nqm) qm_cong [cong "nqm.qr \<S>"]:
+  "nqm.qr \<S> x x' \<Longrightarrow> nqm.qr \<S> y y' \<Longrightarrow> nqm.qr \<S> (nqm.qm \<S> x y) (nqm.qm \<S> x' y')"
+  sorry
+
+lemma (in nqm) qm_idem [simp]: "nqm.qr \<S> (nqm.qm \<S> x x) x"
+  sorry
+
+concept_instance (in nqm) quot: nqm
+  where qc = "nqm.qc \<S>"  qm = "nqm.qm \<S>"  qr = "nrel \<S> N"
+  if h: "N \<subseteq> nqm.qc \<S>"
+  for N :: "'a set"
+  sorry
+
+import_concept (in nqm) quot
+
+ML \<open>
+val _ = Test.check "nqm.quot: the cong rule of the relation with the parameter"
+  (exists (String.isSubstring "nrel ?S ?N (nqm.qm ?S ?x ?y) (nqm.qm ?S ?x' ?y')")
+    (extended_congs \<^context>));
+val _ = Test.check "nqm.quot: the simp rule of that relation"
+  (length (Test.simp_rules \<^context> "nrel ?S ?N (nqm.qm ?S ?x ?x) ?x") = 1);
+\<close>
+
+text \<open>two concept premises: the copy of a rule that says the same at an instance is not changed,
+  though one premise is gone\<close>
+
+consts nga :: "'a \<Rightarrow> 'b \<Rightarrow> bool"
+
+lemma (in ngm) ng_both [simp]: "ngm H \<Longrightarrow> nga (ngu x) (ngm.one H)"
+  sorry
+
+lemma (in ngm) ng_both' [simp]: "ngm H \<Longrightarrow> nga (ngm.one \<S>) (ngm.one H)"
+  sorry
+
+ML \<open>
+val _ = Test.check "nzi.ng_both: not changed, so no name" (Test.unnamed \<^context> "nzi.ng_both");
+val _ = Test.check "nzi.ng_both': changed" (Test.fact \<^context> "nzi.ng_both'" "nga 0 (ngm.one ?H)");
+\<close>
+
+context nzi begin
+ML \<open>
+val _ = same_by_short_name \<^context> "nzi, a rule about two structures"
+  (@{thm Import_Test.ngm.ng_both'[of_concept _]}, @{thm ng_both'[of_concept _]});
+\<close>
+end
+
+text \<open>the mark that a search reads: on what an import names or declares, and not on what
+  of_concept and xOF give, also where that is the copy that a site holds\<close>
+
+ML \<open>
+val _ = Test.check "a named copy has the mark"
+  (Concept_Import.is_imported @{thm nzi.ng_unit} andalso
+    forall Concept_Import.is_imported @{thms nzi.ng_two});
+val _ = Test.check "a declared copy has it in the claset and in a collection"
+  (let
+    val text = "concept (ngm.nsub ?S ?H) \<Longrightarrow> ngm.one ?S \<in> ?H";
+    val rules =
+      Test.classical_thms \<^context> text @
+        filter (String.isSubstring text o Test.shown \<^context>) ng_tool_rules;
+  in length rules >= 2 andalso forall Concept_Import.is_imported rules end);
+val _ = Test.check "the rule itself has none" (not (Concept_Import.is_imported @{thm ngm.ng_unit}));
+val _ = Test.check "nor has the copy of the site as of_concept and xOF give it"
+  (Thm.eq_thm_prop (@{thm nzi.ng_unit}, @{thm ngm.ng_unit[of_concept "ngm nzi"]}) andalso
+    not (exists Concept_Import.is_imported
+      [@{thm ngm.ng_unit[of_concept "ngm nzi"]}, @{thm ngm.ng_unit[xOF nzi.of_concept]}]));
+\<close>
+
+text \<open>the name of the copy that a fact means\<close>
+
+ML \<open>
+val name_of = Concept_Import.name_of_copy \<^theory> 1;
+val _ = Test.check "name_of_copy: a copy that only has a name"
+  (name_of @{thm ngm.ng_unit} \<^prop>\<open>ngm nzi\<close> = SOME ("Import_Test.nzi.ngm.ng_unit", 0));
+val _ = Test.check "name_of_copy: one of a fact with two theorems"
+  (name_of @{thm ngm.ng_sep(2)} \<^prop>\<open>ngm nzk\<close> = SOME ("Import_Test.nzk.ngm.ng_sep", 2));
+val _ = Test.check "name_of_copy: a declared one, under a condition"
+  (name_of @{thm ngm.ng_one} (Thm.prop_of @{thm ncn.of_concept}) =
+    SOME ("Import_Test.ncn.ngm.ng_one", 0));
+val _ = Test.check "name_of_copy: one that came through a view with a qualifier"
+  (is_some (name_of @{thm order.le_refl} \<^prop>\<open>order (preorder.a natle)\<close>));
+val _ = Test.check "name_of_copy: none under the premise of an instance in a concept"
+  (is_none (name_of @{thm monoid.twice} \<^prop>\<open>monoid (monoid.sub zint (H :: int set))\<close>));
+val _ = Test.check "name_of_copy: none for an unchanged copy"
+  (is_none (name_of @{thm ngm.ng_both} \<^prop>\<open>ngm nzi\<close>));
+val _ = Test.check "name_of_copy: none where no tool is shown the structure"
+  (is_none (name_of @{thm ngm.ng_ne} (Thm.prop_of @{thm ngm.nsub.of_concept})));
 \<close>
 
 section \<open>concept_import_simp in a block\<close>

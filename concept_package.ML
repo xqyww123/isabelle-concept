@@ -103,7 +103,6 @@ sig
   val fill_concept_premise: Proof.context -> int -> thm -> thm -> thm option
   val refuse_fill: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> unit
   val no_concept_premise: Proof.context -> thm -> 'a
-  val left_shows_instance: thm -> bool
   val atomize: Proof.context -> binding -> term -> term * thm
   val holds: string -> term -> term
   val conjuncts: int -> thm -> thm list
@@ -1559,34 +1558,6 @@ fun about_structure rule =
       let val S' = #2 (dest_comb (HOLogic.dest_Trueprop holds))
       in Term.exists_subterm (fn t => t aconv S') (Thm.concl_of rule) end
   | _ => false);
-
-(*Whether a copy of such a rule as the simplifier has it, ... ==> A == True, still shows on its
-  left-hand side of which instance it is: every variable of its premises, of terms and of
-  types, is in a subterm of the left-hand side whose type is that of a concept.  A copy without
-  premises always does, and so does one whose premises have no variable: they name their
-  structure themselves.  Where it does not, the simplifier would find the premises for no
-  structure that the left-hand side names*)
-fun left_shows_instance th =
-  (case Thm.prems_of th of
-    [] => true
-  | prems =>
-      let
-        val thy = Thm.theory_of_thm th;
-        val concl = Thm.concl_of th;
-        val lhs = (case try Logic.dest_equals concl of SOME (lhs, _) => lhs | NONE => concl);
-        (*the outermost subterms of the type of a concept, under the binders of types Ts*)
-        fun structures Ts t =
-          if is_some (Concept_Type.owner_of_type thy (fastype_of1 (Ts, t))) then cons t
-          else
-            (case t of
-              Abs (_, T, body) => structures (T :: Ts) body
-            | f $ x => structures Ts f #> structures Ts x
-            | _ => I);
-        val shown = structures [] lhs [];
-      in
-        subset (op =) (fold Term.add_vars prems [], fold Term.add_vars shown []) andalso
-        subset (op =) (fold Term.add_tvars prems [], fold Term.add_tvars shown [])
-      end);
 
 (*the predicate of the declared concept b over the structure S, with its
   definition, its rules and its construction rule.  The context in which the

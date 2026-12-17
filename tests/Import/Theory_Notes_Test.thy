@@ -606,19 +606,16 @@ ML_val \<open>
 
 text \<open>an assumption of a header marked simp: a deletion in the theory takes back the note of the
   assumption and the note of the rule that the package adds for it, so the copy at an instance
-  under a condition, which only the former has, goes; simp again brings it back\<close>
+  under a condition goes; simp again brings it back\<close>
 
 consts goodq9 :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
 
 concept 'a pq9 = carrier :: "'a set" + point :: 'a
   + assumes okq9 [simp]: "goodq9 carrier point"
 
-concept_instance pqc9: pq9 where carrier = "{0..n}"  point = "0"
-  if c: "n < 100"
-  for n :: nat
+concept_instance pqc9: pq9 where carrier = "{0..5::nat}"  point = "0"
+  if c: "(2::nat) < 3"
   sorry
-
-import_concept pqc9
 
 ML_val \<open>
   val _ = TTest.check "before: the copy of okq9 at pqc9 is a simp rule"
@@ -650,7 +647,7 @@ lemma ex9 [concept_export]: "g9 G \<Longrightarrow> g9.flip G (g9.e G) = g9.e G"
 ML \<open>
   val _ = TTest.check "a marked lemma of the shape in a theory is a note of g9 with the mark"
     (case TTest.last_note \<^context> "g9" of
-      {export = SOME _, sources = [], rule, ...} =>
+      {marked = true, sources = [], rule, ...} =>
         String.isSubstring "g9.flip ?G (g9.e ?G)" (TTest.shown \<^context> rule)
     | _ => false);
   val _ = TTest.check "zg9 has the copy under the name"

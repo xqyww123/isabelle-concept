@@ -902,8 +902,8 @@ ML \<open>
   (*the import copies the notes of ctwin: the exported lemma is one, no item rule is*)
   val notes = Concept_Import.notes_of \<^theory> \<^const_name>\<open>ctwin\<close>;
   val items = map Concept_Reasoner.rule_prop (Proof_Context.get_thms ctxt "ctwin.item_rules");
-  val _ = \<^assert> (exists (fn {export, ...}: Concept_Import.note =>
-    Option.map Binding.name_of export = SOME "ctwin_same") notes);
+  val _ = \<^assert> (exists (fn {binding, marked, ...}: Concept_Import.note =>
+    marked andalso Option.map Binding.name_of binding = SOME "ctwin_same") notes);
   val _ = \<^assert> (not (exists (fn {rule, ...}: Concept_Import.note =>
     member (op aconv) items (Concept_Reasoner.rule_prop rule)) notes));
 \<close>

@@ -117,6 +117,7 @@ local
       String.isSubstring part
         (XML.content_of (YXML.parse_body
           (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
+  fun named rule fact = is_some (Concept_Import.name_of_copy \<^theory> 1 rule fact);
 in
   val _ = \<^assert> (about "Merge2_C.gx.m0.r_b" "{12}");
   val _ = \<^assert> (about "Merge2_C.gy.m0.r_b" "{13}" orelse about "Merge2_C.gy.m0.r_b" "{15}");
@@ -126,7 +127,26 @@ in
   val _ = \<^assert> (held "Merge2_A.gz" "{14} \<union> {} = {14}");
   val _ = \<^assert> (about "Merge2_E.gz.m1.q" "{14}" andalso about "Merge2_E.gz.m0.q" "{16}");
   val _ = \<^assert> (about "Merge2_E.gz.m1.foo" "{14}" andalso about "gz.foo" "{16}");
+  (*the older gz has lost the name of m0.foo alone*)
+  val _ = \<^assert>
+    (named @{thm m0.foo} \<^prop>\<open>m0 Merge2_C.gz\<close> andalso
+      not (named @{thm m0.foo} \<^prop>\<open>m0 Merge2_A.gz\<close>) andalso
+      named @{thm m1.foo} \<^prop>\<open>m1 Merge2_A.gz\<close>);
+  (*a rule that is not marked, named before the merges*)
+  val _ = \<^assert>
+    (about "Merge2_A.gz.m0.r_s" "{14}" andalso
+      named @{thm m0.r_s} \<^prop>\<open>m0 Merge2_A.gz\<close> andalso
+      named @{thm m0.r_s} \<^prop>\<open>m0 Merge2_C.gz\<close>);
 end
+\<close>
+
+text \<open>a later declaration of a rule whose copies an earlier theory has named: the names stay\<close>
+
+declare (in m0) r_b [intro]
+
+ML \<open>
+val _ = \<^assert>
+  (#1 (Thm.get_name_hint (Proof_Context.get_thm \<^context> "gx.m0.r_b")) = "Merge2_C.gx.m0.r_b");
 \<close>
 
 end
