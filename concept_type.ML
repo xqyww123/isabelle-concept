@@ -156,6 +156,9 @@ sig
     items: item list, no_type_reuse: bool} -> theory -> info * theory
   (*per view with a qualifier, in header order: its qualifier, its where clauses as stored*)
   val where_clauses: theory -> string -> (string * (string list * term) list) list
+  (*the qualifiers, in header order, of the views with a qualifier that hold an anonymous leaf
+    first*)
+  val views_with_anonymous_leaves: theory -> string -> string list
   type component =
    {name: string, const: string, concept: string, term: term, parent: parent option,
     where_: (string list * term) list}
@@ -4288,6 +4291,15 @@ fun value_clauses thy p nodes value =
         else Option.map (pair (leaf_path thy p j)) (value j));
   in map (apfst #1) nodes @ leaf_clauses end;
 
+(*leaf i of the concept p_C (leaves_C its leaves), at leaf j of the parent of its view v with a
+  qualifier: an anonymous leaf that v holds first, a leaf of the parent that no where clause of v
+  gives*)
+fun not_given thy p_C leaves_C v j i =
+  is_none (#name (nth leaves_C i)) andalso
+    (case find_holder thy p_C i of
+      SOME (_, views, _, r) => views = [v] andalso r = j
+    | NONE => false);
+
 (*The where clauses of the views with a qualifier of concept name, in header order, each view by
   its qualifier; a clause by its path and its value over \<S> of header_context, a leaf of the
   concept written as read_leaf reads it.  First one for each node that a clause gives as a whole
@@ -4321,19 +4333,25 @@ fun where_clauses thy name =
                 if exists (member (op =) seen) js then []
                 else ((path, js), node_term N path node) :: take_given (js @ seen) rest
               end;
-        (*leaf i of the concept, at leaf j of the parent: an anonymous leaf that the view holds
-          first*)
-        fun not_given j i =
-          is_none (#name (nth leaves_C i)) andalso
-            (case find_holder thy p_C i of
-              SOME (_, views, _, r) => views = [v] andalso r = j
-            | NONE => false);
         fun value j =
           (case nth slots j of
-            Leaf i => if not_given j i then NONE else SOME (read_leaf thy p_C i S)
+            Leaf i =>
+              if not_given thy p_C leaves_C v j i then NONE else SOME (read_leaf thy p_C i S)
           | Given (_, t) => SOME t);
       in (qualifier, value_clauses thy p (take_given [] nodes) value) end;
   in map clauses views end;
+
+(*the qualifiers of the concept's own views with a qualifier that hold a leaf of their parent that
+  no where clause gives, in header order*)
+fun views_with_anonymous_leaves thy name =
+  let
+    val {args, views, ...} = the_entry thy name;
+    val p_C = (map TFree args, name);
+    val leaves_C = flat_leaves thy p_C;
+    fun anonymous ({name = v, slots, ...}: view_entry) =
+      exists (fn (j, Leaf i) => not_given thy p_C leaves_C v j i | _ => false)
+        (map_index I slots);
+  in views |> filter anonymous |> map #qualifier end;
 
 (*How the where clauses of an instance are printed.  Where_Named: it is declared by named
   clauses, which the type layer does not keep as written.  Where_Whole t: a clause gives the
