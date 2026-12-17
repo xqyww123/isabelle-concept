@@ -420,6 +420,8 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Late_Put_World
     Late_Block_Put
     Late_Trigger
+    Gap_Second_Stop
+    Gap_Relation
     Late_Block_Warn
     Late_Compare
 

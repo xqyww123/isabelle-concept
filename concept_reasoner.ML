@@ -5236,15 +5236,27 @@ fun traverse
             (case recorded premise of
               SOME {form = u, ...} => apply_over thy over (u ())
             | NONE => s) aconv canonical (Form.structure_term form);
+        (*The node of an item, with its theorem th and its result: on the chain of the
+          activation and on the path before the item (31.4), before_item, the value of item_path
+          then.  A stored item is put there*)
+        fun item_node before_item th result =
+          make
+           {parent = NONE, chain = chain, path = if forward then before_item () else path,
+            way = #way nd, inherited = #inherited nd, table = #table nd, derived = false,
+            stated = false, root = false, at_place = false}
+           (th, Concept_Fact result);
         (*An item that is not stored still reaches its entries, the own one and what
-          strengthening adds: the activation meets them (4A.5), so that the work named under
-          them goes on.  Only where the key of its structure term, or of that term below the
-          views of major parents, is the key of an entry that a piece is named under, of the
-          context or of the theory: the usual case does nothing.  There an item passed over is
-          formed for it, which neither counts nor puts anything; the key of its structure term is
-          what the activation has recorded for it, or the item on the structure of the fact*)
+          strengthening adds: the activation meets them (4A.5) at the item's node, as a stored
+          item does, so that the work named under them goes on, and what the limit stops in it
+          is named under the chain of the activation too.  Only where the key of its structure
+          term, or of that term below the views of major parents, is the key of an entry that a
+          piece is named under, of the context or of the theory: the usual case does nothing.
+          There an item passed over is formed for it, which neither counts nor puts anything;
+          the key of its structure term is what the activation has recorded for it, or the item
+          on the structure of the fact*)
         val named_at = named_at (once name_keys);
-        fun meet_unstored result = List.app (meet nd) (entries_of (! context) result);
+        fun meet_unstored before_item th result =
+          List.app (meet (item_node before_item th result)) (entries_of (! context) result);
         (*the rule of an item on the fact*)
         fun item_on_fact ctxt ({rule, ...}: item) =
           elim_first ctxt (Thm.transfer thy rule) (thm ()) |> Drule.zero_var_indexes;
@@ -5266,10 +5278,10 @@ fun traverse
         (*where th, the theorem of an item, is not the item on the fact (what the activation
           reaches under the fact's premises), the activation meets that too: meeting does not
           follow how the item is stored (4A.5)*)
-        fun meet_on_fact ctxt item th =
+        fun meet_on_fact before_item ctxt item th =
           let val on_fact = item_on_fact ctxt item in
             if Thm.eq_thm_prop (th, on_fact) then ()
-            else meet_unstored (the (Form.of_thm ctxt on_fact))
+            else meet_unstored before_item on_fact (the (Form.of_thm ctxt on_fact))
           end;
         fun item_steps (i, {rule, parts, ...}: item) item_form () =
           let
@@ -5317,8 +5329,14 @@ fun traverse
                 | NONE => on_fact ());
             in
               (if named_at s then
-                let val ctxt = ! context; val th = item_thm ctxt item
-                in meet_unstored (the (Form.of_thm ctxt th)); meet_on_fact ctxt item th end
+                let
+                  val ctxt = ! context;
+                  val th = item_thm ctxt item;
+                  val before_item = ! item_path;
+                in
+                  meet_unstored before_item th (the (Form.of_thm ctxt th));
+                  meet_on_fact before_item ctxt item th
+                end
                else ());
               if forward then
                 let
@@ -5380,8 +5398,14 @@ fun traverse
                      Form.thm_of o result)
                  else ());
               if named_at structure_term then
-                let val ctxt = ! context
-                in meet_unstored (result ()); meet_on_fact ctxt item (item_thm ctxt item) end
+                let
+                  val ctxt = ! context;
+                  val th = item_thm ctxt item;
+                  val before_item = ! item_path;
+                in
+                  meet_unstored before_item th (result ());
+                  meet_on_fact before_item ctxt item th
+                end
               else ()
             end
           else
@@ -5401,10 +5425,10 @@ fun traverse
                      put_proof i
                        (K (not (Thm.no_prems (Form.thm_of result))), K (Form.thm_of result))
                    else ());
-              val named = named_at (fn () => Form.structure_term form);
-              val _ = if named then meet_on_fact ctxt item th else ();
-              val item_premised = not (Thm.no_prems (Form.thm_of result));
               val before_item = ! item_path;   (*the fetch puts the item itself on item_path*)
+              val named = named_at (fn () => Form.structure_term form);
+              val _ = if named then meet_on_fact before_item ctxt item th else ();
+              val item_premised = not (Thm.no_prems (Form.thm_of result));
               val _ =
                 if forward andalso
                   followed form
@@ -5414,7 +5438,7 @@ fun traverse
             in
               if not declaring andalso (case mark of SOME m => reached form s m | NONE => false)
               then
-                (if named then meet_unstored result else ();
+                (if named then meet_unstored before_item th result else ();
                  (*an item rule reaches it: it is not stored, but a goal may instantiate its
                    schematic variables from it (6 of the plan of item rules); filed by its form
                    alone, as a stored item is*)
@@ -5424,17 +5448,11 @@ fun traverse
                  | _ => ())
               else if is_none source then
                 (*on a road nothing is stored; the item meets its entries all the same*)
-                (if named then meet_unstored result else ())
+                (if named then meet_unstored before_item th result else ())
               else if is_some (schematic_head form) orelse given_by_premise ctxt result then ()
               else
                 let
-                  val rn =
-                    make
-                     {parent = NONE, chain = chain,
-                      path = if forward then before_item () else path, way = #way nd,
-                      inherited = #inherited nd, table = #table nd, derived = false,
-                      stated = false, root = false, at_place = false}
-                     (th, Concept_Fact result);
+                  val rn = item_node before_item th result;
                   val _ = appear rn;
                 in store (the source) rn result s end
             end;
@@ -5728,21 +5746,37 @@ fun traverse
                 {key = step_key, label = By_Rule (hint, L), rule = rule, moves = [], prop = Ds}
                 steps
               |> not (P aconv Ds) ? Loop.restart P);
+            val named =
+              once (fn () => named_at (once name_keys) (fn () => Form.structure_term form));
+            (*the place of D s, a child of nd: it has the entries of D s, which it meets where
+              work may be named under them (4A.5); it gives them*)
+            fun place_entries () =
+              let
+                val fact = Form.formed ctxt (thm ());
+                val place = place_node nd chain path fact;
+                val own = entries_of ctxt fact;
+              in
+                set_entry_props place own;
+                if named () then List.app (meet place) own else ();
+                own
+              end;
+            (*On the relation route (walked = NONE, never a road), where no fact on s was walked,
+              the entries of the stand-in D s ==> D s head the chain of the activation: what the
+              limit stops below it is named under them, and the place, which has them, links it
+              to the root (refused_below).  Elsewhere a D s without premises meets its entry at
+              its first walk, as an item does: what the limit stopped there goes on, where asked
+              leaves out the forward-use rules that the entry has had (28, 31.4)*)
+            val chain' =
+              (case walked of
+                NONE => place_entries () @ chain
+              | SOME _ =>
+                  (if fetch andalso is_some product' andalso named ()
+                   then ignore (place_entries ()) else ();
+                   chain));
             val activation =
               {at = {form = form, premised = is_none product', thm = thm}, node = nd,
-               chain = chain, path = path, source = if road then NONE else SOME (Rule L),
+               chain = chain', path = path, source = if road then NONE else SOME (Rule L),
                fetch = fetch, forward_use = asked form (is_none product'), steps = steps'};
-            val _ =
-              if fetch andalso is_some product' andalso
-                named_at (once name_keys) (fn () => Form.structure_term form)
-              then
-                (*what the limit has stopped at the entry of D s goes on, as from an item (4A.5)*)
-                let
-                  val fact = Form.formed ctxt (thm ());
-                  val place = place_node nd chain path fact;
-                  val own = entries_of ctxt fact;
-                in set_entry_props place own; List.app (meet place) own end
-              else ();
           in
             if road then activate items activation
             else within_estimate (will_form form items) (fn () => activate items activation);
