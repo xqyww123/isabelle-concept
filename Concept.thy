@@ -28,6 +28,7 @@ ML_file \<open>concept_search.ML\<close>
 ML_file \<open>concept_fact.ML\<close>
 ML_file \<open>concept_instance.ML\<close>
 ML_file \<open>concept_import.ML\<close>
+ML_file \<open>concept_match.ML\<close>
 ML_file \<open>concept_type_notation_table.ML\<close>
 ML_file \<open>concept_type_notation.ML\<close>
 

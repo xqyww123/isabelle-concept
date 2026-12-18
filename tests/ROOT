@@ -537,3 +537,16 @@ session Concept_Methods_Test in "Methods" = Concept +
   "
   theories
     Methods_Test
+
+session Concept_Match_Test in "Match" = Concept +
+  description "
+    Zone A: the values of the fields of instances and concepts by the constants at their heads, and
+    the selector Simpset as one value (concept_type.ML); the structures that a goal speaks of, and
+    the rules of concepts there, with the estimates compared with the copies that of_concept makes
+    (concept_match.ML; ai-artifacts/CONCEPT_A_GOAL_MATCHING_PLAN.md).  Every proof of the test
+    world is sorry.  Each check is an assertion, which fails the build; no NAME.out is written.
+  "
+  options [quick_and_dirty, parallel_proofs = 0]
+  theories
+    Values_Test
+    Match_Test
