@@ -75,4 +75,40 @@ val _ = check "D15, two rows"
            "  \"\<star>\"    infixl \<open>\<star>\<close> 70" ^ here ^ "   ignored: infix \<open>\<star>\<close> 50 in the notation of \"mult\""]]));
 \<close>
 
+text \<open>The term of the block's notation is read as any term of the block, a bare name included
+  (design D 2.9, section 14 item 81): a component whose base name Isabelle also reads as a
+  theory-level constant, declared after the concept.\<close>
+
+concept 'a bmagma = bmul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes trivial: "True"
+
+consts bmul :: "nat \<Rightarrow> nat \<Rightarrow> nat"
+
+ML \<open>
+(*the type is left open: 12.2's paragraph for a name; the line of the block's structure has no
+  position*)
+val _ = check "a bare name that Isabelle also reads as a constant"
+  (#1 (run \<^theory> "context bmagma begin notation bmul (infixl \"\<odot>\" 70) end") =
+    SOME (cat_lines
+      ["Ambiguous name \"bmul\"",
+       "Candidates:",
+       "  bmagma.bmul \<S>             : 'a \<Rightarrow> 'a \<Rightarrow> 'a       (from \"bmagma \<S>\")",
+       "  Block_Notation_Test.bmul  : nat \<Rightarrow> nat \<Rightarrow> nat    (without a structure)",
+       "Please annotate \"bmul\" with its type",
+       "At command \"notation\""]));
+\<close>
+
+context bmagma
+begin
+notation "bmul\<^bsub>\<S>\<^esub>" (infixl "\<odot>" 70)
+ML \<open>
+val _ = check "the structure written: the symbol reads as the block's"
+  (reads \<^context> "x \<odot> y" "bmagma.bmul \<S> x y");
+\<close>
+notation "bmul :: 'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl "\<otimes>" 70)
+ML \<open>
+val _ = check "the type annotated: the symbol reads as the block's"
+  (reads \<^context> "x \<otimes> y" "bmagma.bmul \<S> x y");
+\<close>
+end
+
 end
