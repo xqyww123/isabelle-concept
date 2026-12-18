@@ -388,48 +388,103 @@ ML_val \<open>
   val _ = finish ();
 \<close>
 
-section \<open>An entailment that makes a loop with a definition (13.6, 31.5)\<close>
+section \<open>An entailment that makes a loop with a definition (13.1, 13.6, 15.3, 30, 31.5)\<close>
 
 text \<open>hd_all has no premise but group G: it is an entailment that the user registers (30), and
-  the definition of has_derived gives group (derived G) back.  The round is stopped once, and
-  nothing of it is stored; the facts of further rounds are proved backwards.\<close>
+  the definition of has_derived gives group (derived G) back.  group G, handed over by
+  extract_concepts, which warns as a command does: hd_all gives has_derived G, whose item
+  group (derived G) the fast step passes over; at it hd_all would begin the round again, and the
+  detection withholds it before the limit is reached.  So group G is stored and nothing of the
+  round, and the one warning, with the trace on, is the report.  The same at the theory on a
+  constant; on a variable of the fact nothing is activated (31.4).  The search proves the facts
+  of the rounds backward: has_derived G and group (derived (derived G)); has_derived (derived G),
+  which needs the round once; has_derived (derived (derived (derived G))), two rounds further.\<close>
 
 axiomatization where hd_all: "Items_Base.group G \<Longrightarrow> has_derived G"
 
 declare hd [concept_intro del]
 declare hd_all [concept_intro]
 
+axiomatization G0 :: "int group" where g0: "Items_Base.group G0"
+
+ML \<open>
+  val {check = check_stop, note = note_stop, finish = finish_stop} =
+    IT.checker \<^theory> "forward_half_entailment_stop.out";
+  (*the warning of the loop on group g*)
+  fun loop_report g =
+    cat_lines
+     ["concept extraction stopped a loop of rules after one round: repeated, the round below \
+      \would make larger and larger facts without end",
+      "  fact: Items_Base.group " ^ g,
+      "  the round:",
+      "    Items_Base.group " ^ g,
+      "    by hd_all: has_derived " ^ g,
+      "    by the definition of \"has_derived\": Items_Base.group (derived " ^ g ^ ")",
+      "  in general: \"Items_Base.group ?G\" becomes \"Items_Base.group (derived ?G)\""];
+  (*those of the facts of the first rounds on g that the table has*)
+  fun stored_rounds ctxt g =
+    filter (IT.has ctxt)
+      ["Items_Base.group " ^ g, "has_derived " ^ g, "Items_Base.group (derived " ^ g ^ ")",
+       "has_derived (derived " ^ g ^ ")", "Items_Base.group (derived (derived " ^ g ^ "))"];
+  (*a proposition with something of the round*)
+  val of_round = Term.exists_Const (fn (c, _) =>
+    member (op =) [\<^const_name>\<open>derived\<close>, \<^const_name>\<open>has_derived\<close>] c);
+  (*facts of the first two rounds, and two rounds further*)
+  fun round_goals g =
+    ["has_derived " ^ g, "Items_Base.group (derived (derived " ^ g ^ "))",
+     "has_derived (derived " ^ g ^ ")", "has_derived (derived (derived (derived " ^ g ^ ")))"];
+\<close>
+
 lemma
   fixes G :: "int group"
   shows True
 proof -
   ML_val \<open>
-    val {check, note, finish} = IT.checker \<^theory> "forward_half_entailment_loop.out";
-    val (ctxt, warnings) = IT.warned (IT.assumed ["Items_Base.group G"])
-      (Config.put Concept_Reasoner.extraction_trace true \<^context>);
-    val _ = List.app note warnings;
-    val _ = check "hd_all is no rule that the search reads: an entailment"
+    val ctxt0 = \<^context>;
+    val _ = check_stop "hd_all is no rule that the search reads: an entailment"
       (not (exists (fn {rule, ...} =>
           Concept_Reasoner.rule_prop rule aconv Concept_Reasoner.rule_prop @{thm hd_all})
-        (Concept_Reasoner.arbitrary_structure_rules ctxt)));
-    val _ = check "the loop is stopped after one round, at one place"
-      (exists (String.isSubstring "stopped a loop of rules after one round") warnings);
-    val _ = check "the round names the entailment and the concept definition"
-      (exists (fn msg => String.isSubstring "by hd_all: has_derived G" msg andalso
-        String.isSubstring
-          "by the definition of \"has_derived\": Items_Base.group (derived G)" msg) warnings);
-    val _ = check "the limit did not stop this loop"
-      (not (exists (String.isSubstring "at its limit") warnings));
-    val _ = check "nothing of the round is stored"
-      (not (IT.has ctxt "has_derived G") andalso
-        not (IT.has ctxt "Items_Base.group (derived G)"));
-    val _ = check "has_derived G and group (derived (derived G)) are proved"
-      (IT.proves ctxt "has_derived G" andalso
-        IT.proves ctxt "Items_Base.group (derived (derived G))");
-    val _ = finish ();
+        (Concept_Reasoner.arbitrary_structure_rules ctxt0)));
+    val ([th], assumed) = Assumption.add_assumes [\<^cprop>\<open>Items_Base.group G\<close>] ctxt0;
+    val (ctxt, warnings) =
+      IT.warned (Concept_Reasoner.extract_concepts [th])
+        (Config.put Concept_Reasoner.extraction_trace true assumed);
+    val _ = List.app note_stop warnings;
+    val stored = stored_rounds ctxt "G";
+    val _ = note_stop ("in a proof, stored: " ^ commas stored);
+    val _ = check_stop "in a proof: the report of the loop, no limit line, no line of the trace"
+      (warnings = [loop_report "G"]);
+    val _ = check_stop "in a proof: group G is stored, nothing of the round"
+      (stored = ["Items_Base.group G"] andalso
+        not (exists of_round (#entries (Concept_Reasoner.contextual_contents ctxt))));
+    val _ = check_stop "in a proof: the facts of the rounds are proved from group G"
+      (forall (IT.proves ctxt) (round_goals "G") andalso
+        not (exists (IT.proves ctxt0) (round_goals "G")));
   \<close>
   show True ..
 qed
+
+ML_val \<open>
+  val base = \<^theory>;
+  fun extract thy =
+    #2 (Thm.theory_attributes
+      (map (Attrib.attribute_global thy) @{attributes [extract_concepts]}) @{thm g0} thy);
+  val (thy, warnings) = IT.warned extract base;
+  val ctxt = Proof_Context.init_global thy;
+  val _ = List.app note_stop warnings;
+  val stored = stored_rounds ctxt "G0";
+  val _ = note_stop ("at the theory, stored: " ^ commas stored);
+  val _ = check_stop "at the theory: the report of the loop, and no limit line"
+    (warnings = [loop_report "G0"]);
+  val _ = check_stop "at the theory: group G0 is stored, nothing of the round"
+    (stored = ["Items_Base.group G0"] andalso
+      not (exists of_round
+        (subtract (op aconv) (Concept_Reasoner.theory_propositions base)
+          (Concept_Reasoner.theory_propositions thy))));
+  val _ = check_stop "at the theory: the facts of the rounds are proved"
+    (forall (IT.proves ctxt) (round_goals "G0"));
+  val _ = finish_stop ();
+\<close>
 
 section \<open>A repeated batch refused at the limit (31.5)\<close>
 
