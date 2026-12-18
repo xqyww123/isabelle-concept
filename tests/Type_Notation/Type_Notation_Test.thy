@@ -28,6 +28,10 @@ ML \<open>
       Exn.Res _ => "no error"
     | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
   fun read_error ctxt = error_text (Syntax.read_typ ctxt);
+  (*T prints as the expected text, which reads back as T (8.1)*)
+  fun prints ctxt T expected =
+    let val s = Protocol_Message.clean_output (Syntax.string_of_typ ctxt T)
+    in check s expected; \<^assert> (Syntax.read_typ ctxt s = T) end;
   fun declared ctxt name =
     can (Proof_Context.read_type_name {proper = true, strict = false} ctxt) name;
   (*the warnings that f gives on x in this thread; they still go where they went
@@ -76,6 +80,11 @@ ML \<open>
   val _ = \<^assert> (declared ctxt "monoid.u" andalso declared ctxt "monoid.pair");
   val _ = \<^assert> (not (declared ctxt "monoid.q") andalso not (declared ctxt "monoid.r"));
   val _ = \<^assert> (not (declared ctxt "u") andalso not (declared ctxt "q"));
+  (*the type that the block declares the stock way prints by its short name; the meanings of
+    type abbreviations print expanded (10.7)*)
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.u\<close>, [])) "u";
+  val _ = prints ctxt \<^typ>\<open>'a list\<close> "'a list";
+  val _ = prints ctxt \<^typ>\<open>nat \<times> nat\<close> "nat \<times> nat";
 \<close>
 
 text \<open>types in terms\<close>
@@ -596,6 +605,22 @@ ML \<open>
   (*printing asks the same: a type may print by a name that no structure provides*)
   val _ = \<^assert> (Concept_Type_Notation.printable \<^context> (K [G_before_u]) "u");
   val _ = \<^assert> (not (Concept_Type_Notation.printable \<^context> (K [G]) "u"));
+  (*and so does the short name by which a type prints (10.7): monoid.u by "u" where a
+    structure provides it, also one whose type is not known yet, since the meaning does not need
+    that type; never the type of the theory; nothing without a structure*)
+  fun short_name_by ps c = Concept_Type_Notation.short_name \<^context> (K ps) c;
+  val monoid_u = \<^type_name>\<open>monoid.u\<close>;
+  val _ = \<^assert> (short_name_by [G] monoid_u = SOME "u");
+  val _ = \<^assert> (short_name_by [G_before_u] monoid_u = NONE);
+  val _ = \<^assert> (short_name_by [M] monoid_u = SOME "u");
+  val _ = \<^assert> (short_name_by [G] \<^type_name>\<open>u\<close> = NONE);
+  val _ = \<^assert> (short_name_by [G_before_u] \<^type_name>\<open>u\<close> = NONE);
+  val _ = \<^assert> (short_name_by [] monoid_u = NONE);
+  (*an abbreviation of the theory gets its own short name; a type with hidden parameters does
+    not, whether the type of the structure is known or not*)
+  val _ = \<^assert> (short_name_by [G] \<^type_abbrev>\<open>monoid.pair\<close> = SOME "pair");
+  val _ = \<^assert> (short_name_by [G] \<^type_name>\<open>monoid.ht\<close> = NONE);
+  val _ = \<^assert> (short_name_by [M] \<^type_name>\<open>monoid.ht\<close> = NONE);
 \<close>
 
 
@@ -1011,11 +1036,45 @@ ML \<open>
 \<close>
 
 text \<open>the messages of a check print types by the marks of the batch: the type of the theory
-  by a name that reads back as it\<close>
+  by a name that reads back as it, the type of the block by its short name (10.7: the
+  clash of types quotes it)\<close>
 
 ML \<open>
-  val _ = \<^assert> (String.isSubstring "Type_Notation_Test.u"
-    (error_text read "monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: u) = (y :: Type_Notation_Test.u)"));
+  val clash =
+    error_text read "monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x :: u) = (y :: Type_Notation_Test.u)";
+  val _ = \<^assert> (String.isSubstring "Type_Notation_Test.u" clash);
+  val _ = \<^assert> (String.isSubstring "\"u\"" clash);
+\<close>
+
+text \<open>so do the typing reports of its atoms, which hovers show\<close>
+
+ML \<open>
+  (*the texts of the typing reports that the commands of text give in this thread, run at a
+    position with an id, with PIDE's reports on; they still go where they went*)
+  fun typing_reports text =
+    let
+      val seen = Synchronized.var "seen" ([]: string list);
+      val me = Isabelle_Thread.self ();
+      val old = ! Private_Output.report_fn;
+      fun also ss =
+        (if Isabelle_Thread.is_self me then Synchronized.change seen (fn rs => rs @ ss) else ();
+         old ss);
+      val result =
+        Unsynchronized.setmp Private_Output.report_fn also
+          (Print_Mode.with_modes [Print_Mode.PIDE]
+            (run_at (Position.put_id "0" Position.start) \<^theory>)) text;
+      fun typings (XML.Elem ((name, _), body)) =
+            if name = Markup.typingN then cons (XML.content_of body) else fold typings body
+        | typings (XML.Text _) = I;
+    in
+      check result "no error";
+      fold (fn s => fold typings (the_default [] (try YXML.parse_body s))) (Synchronized.value seen) []
+    end;
+  val hovers =
+    typing_reports
+      ("lemma \"monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+        "(x :: u) = x \<and> (y :: Type_Notation_Test.u) = y\" by simp");
+  val _ = \<^assert> (member (op =) hovers "u" andalso member (op =) hovers "Type_Notation_Test.u");
 \<close>
 
 text \<open>a mark of the statement on a declared structure: the short names after it read by the

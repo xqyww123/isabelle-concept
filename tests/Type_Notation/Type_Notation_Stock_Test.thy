@@ -32,6 +32,22 @@ context monoid begin
 ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "q" = \<^typ>\<open>'a list\<close>)\<close>
 end
 
+text \<open>outside every block and mark no type has a short name: the types print as without the
+  table, also those whose names are short names (10.7)\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ =
+    [\<^type_name>\<open>td\<close>, \<^type_name>\<open>dt\<close>, \<^type_name>\<open>tf\<close>, \<^type_name>\<open>q\<close>,
+     \<^type_name>\<open>monoid.u\<close>, \<^type_name>\<open>Type_Notation_Test.u\<close>, \<^type_name>\<open>nat\<close>]
+    |> List.app (fn c =>
+      \<^assert> (is_none (Proof_Context.Short_Type_Name.invoke (Context.Proof ctxt) (ctxt, c) NONE)));
+  val _ = prints ctxt (Type (\<^type_name>\<open>td\<close>, [])) "td";
+  val _ = prints ctxt (Type (\<^type_name>\<open>dt\<close>, [])) "dt";
+  val _ = prints ctxt (Type (\<^type_name>\<open>q\<close>, [])) "q";
+  val _ = prints ctxt (Type (\<^type_name>\<open>Type_Notation_Test.u\<close>, [])) "u";
+\<close>
+
 text \<open>a locale\<close>
 
 locale l = fixes x :: 'a
@@ -47,6 +63,9 @@ ML \<open>
   val _ = \<^assert> (Syntax.read_typ \<^context> "ld" = Type (\<^type_name>\<open>l.ld\<close>, []));
   (*a name that a concept has declared*)
   val _ = \<^assert> (Syntax.read_typ \<^context> "q" = Type (\<^type_name>\<open>q\<close>, []));
+  (*the types of the locale print by their stock aliases*)
+  val _ = prints \<^context> (Type (\<^type_name>\<open>l.lu\<close>, [])) "lu";
+  val _ = prints \<^context> (Type (\<^type_name>\<open>l.ld\<close>, [])) "ld";
 \<close>
 
 end

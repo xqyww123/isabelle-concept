@@ -328,4 +328,159 @@ ML \<open>
 \<close>
 end
 
+
+section \<open>Types that blocks declare the stock way, printed by their short names (10.7)\<close>
+
+text \<open>A type prints by its short name where the structures here read that name back as the type
+  with the same arguments, by the stock name otherwise; either reads back (prints).\<close>
+
+ML \<open>
+  val tr = Type (\<^type_name>\<open>monoid.tr\<close>, []);
+  val group_tr = Type (\<^type_name>\<open>group.tr\<close>, []);
+  val block_u = Type (\<^type_name>\<open>monoid.u\<close>, []);
+  val theory_u = Type (\<^type_name>\<open>Type_Notation_Test.u\<close>, []);
+\<close>
+
+context monoid begin
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = prints ctxt tr "tr";
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.tl\<close>, [\<^typ>\<open>bool\<close>])) "bool tl";
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.t2\<close>, [])) "t2";
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.w\<close>, [])) "w";
+  val _ = prints ctxt block_u "u";
+  (*the type of the theory: by the next name that reads back, as before*)
+  val _ = prints ctxt theory_u "Type_Notation_Test.u";
+  (*inside other types*)
+  val _ = prints ctxt (Type (\<^type_name>\<open>list\<close>, [tr])) "tr list";
+  val _ = prints ctxt (tr --> tr) "tr \<Rightarrow> tr";
+  (*bool, not nat: the alias sk = nat above prints nat as monoid.sk, as Isabelle prints an alias*)
+  val _ = prints ctxt
+    (Type (\<^type_name>\<open>list\<close>, [tr]) --> Type (\<^type_name>\<open>monoid.tl\<close>, [\<^typ>\<open>bool\<close>]) -->
+      Type (\<^type_name>\<open>monoid.t2\<close>, []))
+    "tr list \<Rightarrow> bool tl \<Rightarrow> t2";
+  (*the meaning of an abbreviation prints expanded; a type with hidden parameters, long*)
+  val _ = prints ctxt \<^typ>\<open>'a list\<close> "'a list";
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.ht\<close>, [\<^typ>\<open>'a\<close>])) "'a monoid.ht";
+  (*in terms: a type constraint, TYPE*)
+  val _ = check (Protocol_Message.clean_output
+    (Syntax.string_of_term (Config.put show_types true ctxt) (Free ("x", tr)))) "x::tr";
+  val _ = check (Protocol_Message.clean_output (Syntax.string_of_term ctxt (Logic.mk_type tr)))
+    "TYPE(tr)";
+  (*names_long: the full name; show_concepts: a name that Isabelle reads (8.6)*)
+  val _ = prints (Config.put Name_Space.names_long true ctxt) tr \<^type_name>\<open>monoid.tr\<close>;
+  val _ = prints (Config.put Concept_View_Step.show_concepts true ctxt) tr "monoid.tr";
+  (*where only the name of a type constructor is read: the long name*)
+  val _ = check (Proof_Context.extern_type ctxt \<^type_name>\<open>monoid.tr\<close>) "monoid.tr";
+  val _ = \<^assert> (String.isSubstring "monoid"
+    (XML.content_of
+      (Document_Output.output_document ctxt {markdown = false} (Input.string "@{type monoid.tr}"))));
+  (*the printed short name has the markup of the type: the entity markups of a printed text,
+    each with its full name and the text that it covers*)
+  fun entities prt =
+    let
+      fun tree (XML.Elem ((name, props), body)) =
+            (name = Markup.entityN ? cons (Properties.get props Markup.nameN, XML.content_of body))
+            #> fold tree body
+        | tree (XML.Text _) = I;
+    in fold tree (YXML.parse_body (Pretty.string_of_ops (Pretty.markup_output_ops NONE) prt)) [] end;
+  val _ = \<^assert>
+    (member (op =) (entities (Syntax.pretty_typ ctxt tr)) (SOME \<^type_name>\<open>monoid.tr\<close>, "tr"));
+\<close>
+end
+
+lemma (in monoid) "(x :: tr) = x"
+  ML_val \<open>prints \<^context> tr "tr"\<close>
+  by simp
+
+text \<open>the context of an instance; blocks that obtain the name; a block that declares it again,
+  and its descendant; two structures that read it as different types\<close>
+
+context lm begin
+ML \<open>
+  val _ = prints \<^context> tr "tr";
+  val _ = prints \<^context> block_u "u";
+  val _ = prints \<^context> theory_u "Type_Notation_Test.u";
+\<close>
+end
+
+context natm begin
+ML \<open>val _ = prints \<^context> tr "tr"\<close>
+end
+
+context pm begin
+ML \<open>val _ = prints \<^context> tr "tr"\<close>
+end
+
+context group begin
+ML \<open>
+  val _ = prints \<^context> group_tr "tr";
+  val _ = prints \<^context> tr "monoid.tr";
+\<close>
+end
+
+context comm_group begin
+ML \<open>
+  val _ = prints \<^context> group_tr "tr";
+  val _ = prints \<^context> tr "monoid.tr";
+\<close>
+end
+
+context group.gm begin
+ML \<open>
+  val _ = prints \<^context> tr "monoid.tr";
+  val _ = prints \<^context> group_tr "group.tr";
+\<close>
+end
+
+text \<open>outside the blocks: without a mark the stock names; marks in effect provide the short
+  names, also two that read one by the same type, but not two that read it differently\<close>
+
+ML \<open>
+  val _ = prints \<^context> tr "monoid.tr";
+  val _ = prints \<^context> block_u "monoid.u";
+\<close>
+
+context fixes G :: "nat monoid" (structure)
+begin
+ML \<open>
+  val _ = prints \<^context> tr "tr";
+  val _ = prints \<^context> block_u "u";
+  val _ = prints \<^context> theory_u "Type_Notation_Test.u";
+\<close>
+end
+
+context fixes G :: "nat monoid" (structure) and H :: "int monoid" (structure)
+begin
+ML \<open>val _ = prints \<^context> tr "tr"\<close>
+end
+
+context fixes G :: "nat monoid" (structure) and K :: "nat group" (structure)
+begin
+ML \<open>
+  val _ = prints \<^context> tr "monoid.tr";
+  val _ = prints \<^context> group_tr "group.tr";
+\<close>
+end
+
+text \<open>a short name that is a keyword of the grammar in force: the type prints long, since the
+  name would not be read back (HOL's ASCII notation of comp)\<close>
+
+context monoid begin
+typedecl o
+ML \<open>
+  val _ = \<^assert> (Syntax.is_keyword (Proof_Context.syntax_of \<^context>) "o");
+  val _ = prints \<^context> (Type (\<^type_name>\<open>monoid.o\<close>, [])) "monoid.o";
+\<close>
+end
+
+text \<open>a short name whose entry names an abbreviation of the theory that expands to the type: it
+  prints by the short name, since meanings are compared, not names\<close>
+
+concept 'a trh = trv :: 'a
+begin
+type_synonym tr = "monoid.tr"
+ML \<open>val _ = prints \<^context> tr "tr"\<close>
+end
+
 end

@@ -3168,8 +3168,10 @@ fun context_type_providers ctxt =
   end;
 
 (*level 3 of the statement being checked, its brackets and its marks for the whole statement, for
-  the messages of the check (P1.7)*)
-structure Statement_Sources = Proof_Data (type T = source list option fun init _ = NONE);
+  the messages and reports of the check (P1.7): as its reading has them; where it reads no marks,
+  as parsed_sources reads them, once and only when asked (8.5)*)
+datatype statement_sources = Read of source list | Parsed of source list lazy;
+structure Statement_Sources = Proof_Data (type T = statement_sources option fun init _ = NONE);
 
 (* places in a batch (ruling 5.3) *)
 
@@ -4467,7 +4469,8 @@ fun parsed_sources ctxt : source list =
     if null bracket andalso null statement then []
     else
       let
-        val ctxt' = ctxt |> Statement_Sources.put (SOME []) |> Context_Position.set_visible false;
+        val ctxt' =
+          ctxt |> Statement_Sources.put (SOME (Read [])) |> Context_Position.set_visible false;
         fun statement_term ({term, pos, proposition, ...}: Proof_Context.mark) =
           let val mark = Proof_Context.structure_mark pos term
           in if proposition then Const (\<^const_name>\<open>Trueprop\<close>, dummyT) $ mark else mark end;
@@ -4490,19 +4493,22 @@ fun parsed_sources ctxt : source list =
   end;
 
 (*the structures here that provide short names of types, in the order of the levels (4.7).  Level
-  3: during a check, the statement's as its reading has them; else the brackets and the marks of
-  the statement parsed so far, as parsed_sources reads them, with no inference parameter known*)
+  3: after a check has read marks, the statement's as its reading has them; otherwise, also within
+  a check that reads none, the brackets and the marks of the statement parsed so far, as
+  parsed_sources reads them, with no inference parameter known*)
 fun type_providers ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     val context = context_type_providers ctxt;
+    fun parsed sources =
+      maps (source_providers ctxt {parameters = false})
+        (merge_sources thy (one_type_per_structure thy sources));
     val statement =
       (case Statement_Sources.get ctxt of
-        SOME sources => maps (source_providers ctxt {parameters = true}) (merge_sources thy sources)
-      | NONE =>
-          maps (source_providers ctxt {parameters = false})
-            (merge_sources thy (one_type_per_structure thy
-              (parsed_sources ctxt))));
+        SOME (Read sources) =>
+          maps (source_providers ctxt {parameters = true}) (merge_sources thy sources)
+      | SOME (Parsed sources) => parsed (Lazy.force sources)
+      | NONE => parsed (parsed_sources ctxt));
   in in_level_order context statement end;
 
 (*the short names of types in the terms of a batch without marks, read by the structures of the
@@ -4623,33 +4629,40 @@ fun drop_vacated (Const ("_type_constraint_", _) $ t0) ((c as Const ("_type_cons
   around it (SPEC_v4 3.4): composite names and propositions expanded; A0, the types written on
   binders copied; zone D's reading, the marks first; A4, the views inserted, by the concepts of
   the variables in the batch as zone D left it.  It is registered through
-  Syntax_Phases.marks_term_check, which runs it once per check.*)
+  Syntax_Phases.marks_term_check, which runs it once per check.  Level 3 holds for the rest of
+  the check (Statement_Sources).*)
 fun check written ctxt =
-  written
-  |> not (exists has_mark written) ? read_type_names ctxt
-  |> expand_written ctxt
-  |> Concept_View_Step.around ctxt (fn ts0 =>
-      if exists (fn t => has_trigger t orelse has_mark t) ts0 then
-        let
-          val next = Unsynchronized.ref (next_index ts0);
-          val table = Unsynchronized.ref (Placeholders.get ctxt);
-          val separate = Separate_Statements.get ctxt;
-          val (own, others) = List.partition (separate o #1) (map_index I ts0);
-          val its = others @ own;
-          val (ts, env) = read_marks ctxt next table (context_env ctxt) its;
-          fun read (i, _) t =
-            (i, read_text ctxt env NONE next table (term_place i t) t
-              |> separate i ? drop_marks ctxt);
-          val read_its = sort (int_ord o apply2 #1) (map2 read its ts);
-          (*level 3, for the messages of this check (P1.7): the marks that govern every term, those
-            of the bracket read first*)
-          val statement = statement_sources env;
-          val ts1 = map2 drop_vacated ts0 (map #2 read_its);
-          val ctxt' = ctxt
-            |> Placeholders.put (! table)
-            |> Statement_Sources.put (SOME statement);
-        in SOME (ts1, ctxt') end
-      else NONE);
+  let
+    val ctxt1 =
+      if is_some (Statement_Sources.get ctxt) then ctxt
+      else Statement_Sources.put (SOME (Parsed (Lazy.lazy (fn () => parsed_sources ctxt)))) ctxt;
+  in
+    written
+    |> not (exists has_mark written) ? read_type_names ctxt1
+    |> expand_written ctxt
+    |> Concept_View_Step.around ctxt1 (fn ts0 =>
+        if exists (fn t => has_trigger t orelse has_mark t) ts0 then
+          let
+            val next = Unsynchronized.ref (next_index ts0);
+            val table = Unsynchronized.ref (Placeholders.get ctxt);
+            val separate = Separate_Statements.get ctxt;
+            val (own, others) = List.partition (separate o #1) (map_index I ts0);
+            val its = others @ own;
+            val (ts, env) = read_marks ctxt next table (context_env ctxt) its;
+            fun read (i, _) t =
+              (i, read_text ctxt env NONE next table (term_place i t) t
+                |> separate i ? drop_marks ctxt);
+            val read_its = sort (int_ord o apply2 #1) (map2 read its ts);
+            (*level 3, for the messages of this check (P1.7): the marks that govern every term,
+              those of the bracket read first*)
+            val statement = statement_sources env;
+            val ts1 = map2 drop_vacated ts0 (map #2 read_its);
+            val ctxt' = ctxt
+              |> Placeholders.put (! table)
+              |> Statement_Sources.put (SOME (Read statement));
+          in SOME (ts1, ctxt') end
+        else NONE)
+  end;
 
 
 
@@ -5196,7 +5209,12 @@ fun forms_of ctxt sources bound_names known (row: row) u =
   checked, or else the command's brackets and the marks of the statement parsed so far
   (parsed_sources); the outer marks; the structures of the block*)
 fun sources ctxt : source list =
-  let val statement = (case Statement_Sources.get ctxt of SOME srcs => srcs | NONE => parsed_sources ctxt)
+  let
+    val statement =
+      (case Statement_Sources.get ctxt of
+        SOME (Read srcs) => srcs
+      | SOME (Parsed srcs) => Lazy.force srcs
+      | NONE => parsed_sources ctxt);
   in merge_sources (Proof_Context.theory_of ctxt) (in_level_order (context_sources ctxt) statement) end;
 
 (*The sources for printing t: each copy typed, at the type of its variable in the structure,
@@ -6143,6 +6161,10 @@ val setup =
       Concept_Type_Notation.read ctxt (type_providers ctxt)) #>
     Proof_Context.Printable_Type.add 0 (fn (ctxt, x) => fn ok =>
       ok andalso Concept_Type_Notation.printable ctxt (fn () => type_providers ctxt) x) #>
+    (*under show_concepts a type prints by a name that Isabelle reads (8.6)*)
+    Proof_Context.Short_Type_Name.add 0 (fn (ctxt, c) => fn x =>
+      if is_some x orelse Config.get ctxt Concept_View_Step.show_concepts then x
+      else Concept_Type_Notation.short_name ctxt (fn () => type_providers ctxt) c) #>
     Proof_Context.Implicit_Structure_Type.add 0 (fn (ctxt, T) => fn b =>
       b orelse is_some (concept_of_written_type ctxt T)) #>
     Syntax.New_Mixfix.add 0 (fn (ctxt, decls) => fn () => check_obsolete_usage ctxt decls) #>

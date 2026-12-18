@@ -1,10 +1,10 @@
 (*  Title:      concept_type_notation.ML
 
 The short names of types in the blocks of concepts: how a declaration of a type becomes an entry
-of the notation table of the type world, and how a short name is read.  A short name is parsed
-as a stand-in of a type constructor; it is read by the structures that provide it where it
-stands: those of the block that the context lies in, which come from here, and those of the
-marks in effect.
+of the notation table of the type world, how a short name is read, and when a type prints by
+one.  A short name is parsed as a stand-in of a type constructor; it is read by the structures
+that provide it where it stands: those of the block that the context lies in, which come from
+here, and those of the marks in effect.
 *)
 
 signature CONCEPT_TYPE_NOTATION =
@@ -38,6 +38,7 @@ sig
     unit
   val type_alias_kind: local_theory -> (unit -> provider list) -> alias_kind
   val printable: Proof.context -> (unit -> provider list) -> string -> bool
+  val short_name: Proof.context -> (unit -> provider list) -> string -> string option
 end;
 
 structure Concept_Type_Notation: CONCEPT_TYPE_NOTATION =
@@ -83,7 +84,8 @@ fun register concept (b, params, mx, rhs) lthy =
         quote (Long_Name.base_name concept) ^ "\nPlease remove the mixfix annotation");
     val global = global_type params rhs;
     (*a declaration that gives the theory a type registers that type, by the name declared; a
-      type abbreviation gives it none (Typedecl.abbrev; Typedecl.Local_Type_Names)*)
+      type abbreviation that Typedecl.abbrev offers to this package gives it none
+      (Typedecl.Local_Type_Names)*)
     val abbreviation =
       (case rhs of Type (name, _) => name <> Local_Theory.full_name lthy b | _ => true);
   in
@@ -360,18 +362,23 @@ fun late_name_check ctxt providers later written_at T =
   not those parameters themselves*)
 fun parameters thy concept T = Table.parameters_at thy concept T |> filter_out (op =);
 
-(*A type without the stand-ins of short names: each is read by the structures that provide its
-  name, which must all read it as the same type; one that no structure provides is a type name
-  of the context.  A structure whose type is not known yet reads only the meanings that do not
-  depend on it*)
-fun read ctxt (providers: provider list) (reports, T) =
+(*how the structures that provide a key read it: by the entries of their providers, each with the
+  index of its provider; or not, by the first entry, in the order of the providers, whose meaning
+  needs the type of a structure that is not known yet, with its provider*)
+datatype provided =
+  Entries of ((int * provider) * Table.entry) list |
+  Unknown_Type of provider * Table.entry;
+
+(*How the structures that provide a key here read it, without errors: reading raises its errors
+  from it, printing judges by it.  The type of the structure is found only for an entry whose
+  right-hand side as declared, not expanded, has a type parameter of the concept: on any other
+  Table.at changes nothing.  A structure whose type is no instance of its concept's provides no
+  name whose meaning needs its type, as on the term side*)
+fun provided_entries ctxt providers key =
   let
     val thy = Proof_Context.theory_of ctxt;
-    (*the type of the structure is found only for an entry whose right-hand side as declared,
-      not expanded, has a type parameter of the concept: on any other Table.at changes
-      nothing.  A structure whose type is no instance of its concept's provides no name whose
-      meaning needs its type, as on the term side.*)
-    fun entries name key (i, p as {concept, structure_type, ...}: provider) =
+    exception UNKNOWN_TYPE of provider * Table.entry;
+    fun entries (i, p as {concept, structure_type, ...}: provider) =
       let
         fun at (e: Table.entry) =
           if not (depends_on_structure e) then e
@@ -379,22 +386,34 @@ fun read ctxt (providers: provider list) (reports, T) =
             (case Lazy.force structure_type of
               SOME U => Table.at (parameters thy concept U) e
             | NONE =>
-                if depends_on_structure (Table.expanded thy e) then unknown_type ctxt name p e
+                if depends_on_structure (Table.expanded thy e) then raise UNKNOWN_TYPE (p, e)
                 else e);
       in map (pair (i, p) o at) (Table.lookup thy concept key) end
       handle Type.TYPE_MATCH => [];
+  in
+    Entries
+      (map_index I providers
+        |> filter (provides thy (type_name ctxt key) key o #2)
+        |> maps entries)
+    handle UNKNOWN_TYPE (p, e) => Unknown_Type (p, e)
+  end;
+
+(*A type without the stand-ins of short names: each is read by the structures that provide its
+  name, which must all read it as the same type; one that no structure provides is a type name
+  of the context.  A structure whose type is not known yet reads only the meanings that do not
+  depend on it*)
+fun read ctxt (providers: provider list) (reports, T) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
     fun typ (Type (a, Ts)) reports =
           let val (Ts', reports') = fold_map typ Ts reports in
             (case Term_Position.dest_stand_in a of
               NONE => (Type (a, Ts'), reports')
             | SOME (name as (key, pos)) =>
-                (case
-                  map_index I providers
-                  |> filter (provides thy (type_name ctxt key) key o #2)
-                  |> maps (entries name key)
-                 of
-                  [] => swap (not_provided ctxt name (reports', Type (a, Ts')))
-                | all as (_, e) :: _ =>
+                (case provided_entries ctxt providers key of
+                  Unknown_Type (p, e) => unknown_type ctxt name p e
+                | Entries [] => swap (not_provided ctxt name (reports', Type (a, Ts')))
+                | Entries (all as (_, e) :: _) =>
                     let
                       val _ = all |> List.app (fn (_, e') =>
                         if length (#params e') = length Ts' then ()
@@ -494,6 +513,31 @@ fun type_alias_kind lthy providers : alias_kind =
 fun printable ctxt providers x =
   not (Table.is_key (Proof_Context.theory_of ctxt) x) orelse
   null (provides_name ctxt (providers ()) x);
+
+(*The short name by which the type constructor c prints in a type where the structures are those
+  that providers give: its base name x, where x is a key and no keyword here, and the structures
+  that provide x read it by one meaning, without the type of a structure that is not known yet,
+  and that meaning is c applied to the parameters of the entries (10.7).  The structures are
+  found only for a key*)
+fun short_name ctxt providers c =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val x = Long_Name.base_name c;
+    (*the meaning of an entry is c applied to its parameters, also where the entry names an
+      abbreviation of the theory that expands to it, which Table.type_constructor would miss; not
+      where c has another number of arguments, as a type with hidden parameters has*)
+    fun means_c (e as {params, ...}: Table.entry) =
+      try (Sign.certify_typ thy) (Type (c, map_index (Table.param o #1) params)) =
+        SOME (#rhs (Table.expanded thy e));
+  in
+    if not (Table.is_key thy x) orelse Syntax.is_keyword (Proof_Context.syntax_of ctxt) x then NONE
+    else
+      (case provided_entries ctxt (providers ()) x of
+        Entries (all as (_, e) :: _) =>
+          if forall (fn (_, e') => Table.same_meaning thy (e, e')) all andalso means_c e
+          then SOME x else NONE
+      | _ => NONE)
+  end;
 
 (*A name that some concept has declared is parsed as a stand-in.  A type that is read on its own
   loses its stand-ins as it is parsed; one that reaches the check of types otherwise loses them in
