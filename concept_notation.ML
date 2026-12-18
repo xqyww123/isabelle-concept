@@ -2091,6 +2091,10 @@ fun span t = Term.maxidx_of_term t + 2;
 (*the first of the indices that t takes, from the counter next of the batch*)
 fun fresh_for next t = let val i = ! next in next := i + span t; i end;
 
+(*an index above every index of the batch, of variables and of inference parameters*)
+fun next_index ts =
+  Int.max (fold (Integer.max o Term.maxidx_of_term) ts ~1, Type_Infer.param_maxidx_of ts) + 1;
+
 
 (* placeholders *)
 
@@ -2726,12 +2730,32 @@ fun check_binding thy {concept = c, key, term} =
 
 
 
+(*u applied to its arguments: the position constraint stays around it; an abstraction is applied
+  at once.  A TYPE argument types its binder first, as Envir.expand_atom.*)
+fun place_applied wrap u args =
+  let
+    fun type_argument a =
+      (case strip_position a of
+        Const ("_type_constraint_", Type ("fun", [Type ("itself", [T]), _])) $
+            Const (\<^const_name>\<open>Pure.type\<close>, _) =>
+          if Term.exists_subtype (fn U => U = dummyT) T then NONE else SOME T
+      | _ => NONE);
+    (*the parameters of the leading binders that TYPE arguments give types*)
+    fun typed (Abs (_, Type ("itself", [p as TVar (xi, _)]), b)) (a :: args') =
+          (case type_argument a of
+            SOME T => if Type_Infer.is_paramT p then (xi, T) :: typed b args' else typed b args'
+          | NONE => typed b args')
+      | typed (Abs (_, _, b)) (_ :: args') = typed b args'
+      | typed _ _ = [];
+  in
+    (case u of
+      Abs _ => wrap (Term.betapplys (Term.subst_TVars (typed u args) u, args))
+    | _ => Term.list_comb (wrap u, args))
+  end;
+
 (*what an occurrence is read as, applied to its arguments: the position constraint stays around
   it; an entry that is an abstraction over operands is applied at once*)
-fun place wrap t args =
-  (case Envir.eta_contract t of
-    t' as Abs _ => wrap (Term.betapplys (t', args))
-  | t' => Term.list_comb (wrap t', args));
+fun place wrap t = place_applied wrap (Envir.eta_contract t);
 
 (* structure terms as propositions (6.11) *)
 
@@ -3047,41 +3071,87 @@ fun exact_mark ctxt t =
   | NONE => NONE);
 
 val has_mark = Term.exists_Const (fn (c, _) => is_some (mark_kind c));
+val has_trigger = Term.exists_Const (fn (c, _) => c = trigger_head);
 
 
 (* what is expanded as written *)
 
-(*The abbreviated constants c in pre-terms of which expands c holds, replaced by what they
-  abbreviate, as declared: so expanded again.  The types are left to inference; the name's
-  position constraints stay, around the result or the application.*)
-fun expand_abbreviations expands ctxt ts =
+(*Each head h of pre-terms that expansion gives a term u for, replaced by u, applied to the
+  arguments of h, and expanded again.  expansion is told whether h is in a written structure:
+  the structure argument of a mark, the payload of a trigger.  The position constraints of h
+  stay, around the result or the application.*)
+fun expand_heads expansion =
   let
-    fun rhs c =
-      Term.map_types (K dummyT) (#2 (Consts.the_abbreviation (Proof_Context.consts_of ctxt) c));
     (*u with the position constraints of the head h around it*)
     fun rewrap (c $ h) u = if is_position c then c $ rewrap h u else u
       | rewrap _ u = u;
     (*the head with its position constraints, and the arguments*)
     fun dest_app (t as c $ u) args = if is_position c then (t, args) else dest_app c (u :: args)
       | dest_app t args = (t, args);
-    fun expand t =
-      (case dest_app t [] of
-        (h, args) =>
-          let val args' = map expand args in
-            (case strip_position h of
-              Const (c, _) =>
-                if expands c then expand (place (rewrap h) (rhs c) args')
-                else Term.list_comb (h, args')
-            | Abs (x, T, b) => Term.list_comb (rewrap h (Abs (x, T, expand b)), args')
-            | u as _ $ _ => Term.list_comb (rewrap h (expand u), args')
-            | _ => Term.list_comb (h, args'))
-          end);
-  in if exists (Term.exists_Const (expands o #1)) ts then map expand ts else ts end;
+    (*the argument of the constant c that is a written structure*)
+    fun written c =
+      if c = trigger_head then SOME 0
+      else Option.map (fn kind => mark_arity kind - 1) (mark_kind c);
+    fun expand inside t =
+      let
+        val (h, args) = dest_app t [];
+        val head = strip_position h;
+        val i = (case head of Const (c, _) => written c | _ => NONE);
+        val args' = map_index (fn (j, a) => expand (inside orelse i = SOME j) a) args;
+      in
+        (case expansion inside head of
+          SOME u => expand inside (place_applied (rewrap h) u args')
+        | NONE =>
+            (case head of
+              Abs (x, T, b) => Term.list_comb (rewrap h (Abs (x, T, expand inside b)), args')
+            | u as _ $ _ => Term.list_comb (rewrap h (expand inside u), args')
+            | _ => Term.list_comb (h, args')))
+      end;
+  in map (expand false) end;
+
+(*The abbreviated constants c in pre-terms of which expands c holds, replaced by what they
+  abbreviate, as declared and eta-contracted: so expanded again.  The types are left to
+  inference.*)
+fun expand_abbreviations expands ctxt ts =
+  let
+    fun rhs (Const (c, _)) =
+          if expands c then
+            SOME (Envir.eta_contract (Term.map_types (K dummyT)
+              (#2 (Consts.the_abbreviation (Proof_Context.consts_of ctxt) c))))
+          else NONE
+      | rhs _ = NONE;
+  in if exists (Term.exists_Const (expands o #1)) ts then expand_heads (K rhs) ts else ts end;
 
 (*The composite names expanded into their chains of views, the first action of stage -200
   (7.3): structure terms are compared as written.  A chain has views only.*)
 fun expand_composite_names ctxt =
   expand_abbreviations (Concept_Type.is_composite_name (Proof_Context.theory_of ctxt)) ctxt;
+
+(*Each variable that ctxt binds to a term, in a written structure, replaced by the term, as if
+  it were written there; not in a pattern, where the variable has no type from its binding
+  (Proof_Context.def_type).  The term's schematic type variables become new inference
+  parameters at each occurrence, as Isabelle types each occurrence of the variable.  Applied,
+  it is beta-reduced, not eta-contracted, as Variable.expand_binds.*)
+fun expand_bound_variables ctxt ts =
+  let
+    val binds = Variable.binds_of ctxt;
+    fun is_bound (Var (xi, _)) = Vartab.defined binds xi
+      | is_bound _ = false;
+  in
+    if Vartab.is_empty binds orelse
+      not (exists (fn t => has_mark t orelse has_trigger t) ts) orelse
+      not (exists (Term.exists_subterm is_bound) ts)
+    then ts
+    else
+      let
+        val next = Unsynchronized.ref (next_index ts);
+        fun bound true (Var (xi, _)) =
+              (case (Proof_Context.def_type ctxt xi, Vartab.lookup binds xi) of
+                (SOME _, SOME (_, t)) => SOME (Term.map_types (parameters (fresh_for next t)) t)
+              | _ => NONE)
+          | bound _ _ = NONE;
+      in expand_heads bound ts end
+  end;
 
 (*Trueprop e says C e where the head of e is an instance or a view written out, applied to all its
   arguments, and C the concept of that structure (5.10): it is read as if C e were written, under
@@ -3103,8 +3173,11 @@ fun expand_propositions ctxt =
       | expand _ = raise Same.SAME;
   in Same.commit expand end;
 
-(*what stage -200 expands first, as written*)
-fun expand_written ctxt = expand_composite_names ctxt #> map (expand_propositions ctxt);
+(*what stage -200 expands first, as written: the composite names; in written structures, the
+  variables bound to terms, so that a structure reads as with their terms written out; the
+  propositions that are structures*)
+fun expand_written ctxt =
+  expand_composite_names ctxt #> expand_bound_variables ctxt #> map (expand_propositions ctxt);
 
 
 (* the structures that read short names of types (10.5, 10.6, 10.8) *)
@@ -3805,12 +3878,6 @@ fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
 
 (* the check *)
 
-val has_trigger = Term.exists_Const (fn (c, _) => c = trigger_head);
-
-(*an index above every index of the batch, of variables and of inference parameters*)
-fun next_index ts =
-  Int.max (fold (Integer.max o Term.maxidx_of_term) ts ~1, Type_Infer.param_maxidx_of ts) + 1;
-
 (*Reading a text, the term at a place (pass 2 of the ruling, 5.4): each trigger becomes what it is
   read as, or a placeholder where several candidates differ, by the sources at its place in env.
   The marks of the batch are read already: a mark of the whole statement is left as it is, a
@@ -3894,8 +3961,9 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         | Explicit_Form r => explicit at sources at_whole wrap ps key (walk payload r) args)
       end
 
-    (*k\<^bsub>r\<^esub> (6.4 (c)): 1. r is C K: C's entries on K; 2. r is the structure of sources in scope:
-      their entries; 3. otherwise by the type of r (6.3.9); to each, the entries of the tables of
+    (*k\<^bsub>r\<^esub> (6.4 (c)), a bound variable in r its term (expand_written): 1. r is C K:
+      C's entries on K; 2. r is the structure of sources in scope: their entries;
+      3. otherwise by the type of r (6.3.9); to each, the entries of the tables of
       instances whose instance term the structure is added.  The structure as the user wrote it goes into
       an occurrence decided here; its structure (read_structure) stands for it in the candidates
       of a placeholder, as closures over its copies where it has any.*)
@@ -5352,9 +5420,12 @@ fun uncheck ctxt ts =
             (case strip_comb t of
               (Var (xi, T), args) =>
                 (case Vartab.lookup table xi of
-                  SOME {key, copies, form, ...} =>
+                  SOME {key, copies, copies_written, form, ...} =>
                     let
-                      val (cps, rest) = chop copies (map as_trigger args);
+                      (*the operator of a type error lacks its copies: they print as written
+                        (5.8)*)
+                      val (cps, rest) =
+                        chop copies (map as_trigger (args @ drop (length args) copies_written));
                       val U = funpow copies range_type T;
                       (*the structure with its copies as inferred*)
                       val form' =

@@ -275,4 +275,80 @@ val _ = check ("one concept binds it in two of them, got " ^ the_default "(none)
      "Please write one of the above terms"]));
 \<close>
 
+text \<open>A variable bound to a term, in a written structure, reads as that term written out there
+  (fable/bound_structure.md 5); by type alone \<open>\<odot>\<^bsub>G\<^esub>\<close> is ambiguous.\<close>
+
+lemma fixes G H :: "'a grp" assumes "cg G" (structure) shows True
+proof -
+  let ?S = "G" and ?i = "\<lambda>K :: 'a grp. K"
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a bound variable as the structure of a stored mark"
+      (reads ctxt "x \<odot>\<^bsub>?S\<^esub> y" "cg.cmult G x y");
+    val _ = check "a bound variable applied to an argument"
+      (reads ctxt "x \<odot>\<^bsub>?i G\<^esub> y" "cg.cmult G x y");
+  \<close>
+  let ?S = "H"
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val bound = message (fn () => Syntax.read_term ctxt "x \<odot>\<^bsub>?S\<^esub> y");
+    val _ = check ("a later binding: the message of its term, got " ^ the_default "(none)" bound)
+      (is_some bound andalso bound = message (fn () => Syntax.read_term ctxt "x \<odot>\<^bsub>H\<^esub> y"));
+  \<close>
+  show True ..
+qed
+
+lemma fixes G :: "'a grp" assumes "cg (THE K. G = K)" (structure) shows True
+proof -
+  let ?S = "THE K. G = K"
+  ML_val \<open>
+    (*as the subscript written out; both place the structure in the operation eta-contracted*)
+    val _ = check "a bound term with an eta-redex: as the subscript written out"
+      (reads \<^context> "x \<odot>\<^bsub>?S\<^esub> y" "x \<odot>\<^bsub>THE K. G = K\<^esub> y");
+  \<close>
+  show True ..
+qed
+
+notepad
+begin
+  fix G :: "'a grp"
+  let ?S = "G" and ?B = "cg G"
+  ML_val \<open>
+    val ctxt = \<^context>;
+    fun reads_prop s e = Syntax.read_prop ctxt s aconv Syntax.read_prop ctxt e;
+    val _ = check "a mark and a subscript on a bound variable in one statement"
+      (reads_prop "cg ?S \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<odot>\<^bsub>?S\<^esub> y = z" "cg G \<Longrightarrow> cg.cmult G x y = z");
+    val _ = check "a mark alone on a bound variable"
+      (reads_prop "cg ?S \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<odot>\<^bsub>G\<^esub> y = z" "cg G \<Longrightarrow> cg.cmult G x y = z");
+    val _ = check "a bound variable in a compound subscript"
+      (reads_prop "cg (id G) \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<odot>\<^bsub>id ?S\<^esub> y = z"
+        "cg (id G) \<Longrightarrow> cg.cmult (id G) x y = z");
+    val _ = check "a marked bound variable"
+      (reads_prop "?B \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<odot> y = z" "cg G \<Longrightarrow> cg.cmult G x y = z");
+    val _ = check "a bound variable in an annotation"
+      (reads ctxt "(x::'a) \<odot>\<^bsub>G\<^esub> y \<lbrakk>structure: cg ?S\<rbrakk>" "cg.cmult G (x::'a) y");
+    val _ = check "a bound variable in a bracket"
+      (reads (Proof_Context.read_bracket [("?S", SOME "'a cg")] ctxt) "x \<odot>\<^bsub>G\<^esub> y" "cg.cmult G x y");
+    val _ = check "in a pattern the variable stays"
+      (Term.exists_subterm (fn Var (("S", 0), _) => true | _ => false)
+        (Proof_Context.read_term_pattern ctxt "x \<odot>\<^bsub>cg ?S\<^esub> y"));
+  \<close>
+end
+
+ML \<open>
+(*b, of unknown type where it is written, is typed outside the concepts before the placeholder,
+  whose candidates are both on 'a grp, is applied to it: the type error prints the occurrence as
+  written*)
+val typed_outside = message (fn () => Syntax.read_term \<^context> "b = (0::nat) \<and> x \<odot>\<^bsub>b\<^esub> y = z");
+val _ = check ("a structure typed outside the concepts: Isabelle's type error, got " ^
+    the_default "(none)" typed_outside)
+  (typed_outside = SOME (cat_lines
+    ["Type unification failed: No type arity nat :: concept",
+     "",
+     "Type error in application: incompatible operand type",
+     "",
+     "Operator:  (\<odot>\<^bsub>b\<^esub>) :: ??'a \<Rightarrow> ??'b \<Rightarrow> ??'c \<Rightarrow> ??'b",
+     "Operand:   b :: nat"] ^ "\n"));
+\<close>
+
 end

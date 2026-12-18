@@ -1426,4 +1426,345 @@ val _ = check "a pattern before the mark in a long statement: the mark governs t
   (run thy "lemma assumes \"x \<otimes> y = z\" (is \"?a \<otimes> _ = _\") and \"grp G\" (structure) shows True by simp" = NONE);
 \<close>
 
+section \<open>A structure clause with (is ?X): ?X stands for the structure in the rest of the statement,
+  and is bound to it in the proof (STRUCTURE_IS_PLAN, fable/structure_is.md)\<close>
+
+text \<open>Two concepts with the same symbol, beside that of \<open>mon\<close>: only the structure decides
+  between them.\<close>
+
+concept 'a mg = mm :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl "\<otimes>" 70) + assumes mg_triv: "True"
+concept 'a mh = hm :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl "\<otimes>" 70) + assumes mh_triv: "True"
+
+axiomatization qf :: "'a mg \<Rightarrow> 'a mg" and nrm :: "'a set \<Rightarrow> bool"
+  and quot :: "'a set \<Rightarrow> 'a grp" and qfree :: "'b set \<Rightarrow> 'a grp"
+
+ML \<open>
+val ctxt = \<^context>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+(*the assumptions of the statement being proved: those expected, read here, and without a
+  schematic type variable*)
+fun assms_are ctxt expected =
+  let val props = map Thm.prop_of (Proof_Context.get_thms ctxt "assms") in
+    eq_list (op aconv) (props, map (Syntax.read_prop ctxt) expected) andalso
+    not (exists (Term.exists_type (Term.exists_subtype Term.is_TVar)) props)
+  end;
+(*the term that the variable xi is bound to has no schematic type variable*)
+fun bound_without_tvars ctxt xi =
+  (case Vartab.lookup (Variable.binds_of ctxt) xi of
+    SOME (_, t) => not (Term.exists_type (Term.exists_subtype Term.is_TVar) t)
+  | NONE => false);
+\<close>
+
+lemma fixes G :: "'a mg" and x y :: 'a structure "qf G" :: "'a mg" (is ?X)
+  assumes "x \<otimes>\<^bsub>?X\<^esub> y = y" shows "x \<otimes>\<^bsub>?X\<^esub> y = y"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a shared symbol on ?X: the conclusion reads it as on the structure"
+      (reads ctxt "?thesis" "mg.mm (qf G) x y = y");
+    val _ = check "and so does an assumption after the clause"
+      (assms_are ctxt ["mg.mm (qf G) x y = y"]);
+    val _ = check "?X in the proof: the structure, without a schematic type variable"
+      (reads ctxt "?X" "qf G" andalso bound_without_tvars ctxt ("X", 0));
+    val _ = check "the symbol on ?X in the proof"
+      (reads ctxt "x \<otimes>\<^bsub>?X\<^esub> y" "mg.mm (qf G) x y");
+  \<close>
+  show ?thesis by (rule assms)
+qed
+
+text \<open>A variable bound by \<open>let\<close>, in a written structure, reads as its term written out there
+  (fable/bound_structure.md).\<close>
+
+notepad
+begin
+  fix G :: "'a mg" and x y :: 'a
+  let ?B = "mg (qf G)" and ?S = "qf G" and ?T = "True"
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a bound variable for C K"
+      (reads ctxt "x \<otimes>\<^bsub>?B\<^esub> y" "mg.mm (qf G) x y");
+    val _ = check "a bound variable for K"
+      (reads ctxt "x \<otimes>\<^bsub>?S\<^esub> y" "mg.mm (qf G) x y");
+    val written = message (fn () => Syntax.read_term ctxt "x \<otimes>\<^bsub>True\<^esub> y");
+    val _ = check "a bound variable for no structure: the message of its term written"
+      (written <> "(none)" andalso
+        message (fn () => Syntax.read_term ctxt "x \<otimes>\<^bsub>?T\<^esub> y") = written);
+  \<close>
+end
+
+notepad
+begin
+  let ?F = "fg"
+  ML_val \<open>
+    val _ = check "a bound term with a schematic type variable under a mark: one type variable"
+      (reads_prop \<^context> "grp ?F \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+        "grp (fg :: 'a grp) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+  \<close>
+end
+
+text \<open>A bound term with a type variable not in its type is closed over it by a binder of an
+  itself type (Term.close_schematic_term): a TYPE argument gives that binder its type first.\<close>
+
+notepad
+begin
+  let ?Q = "qfree {}"
+  ML_val \<open>
+    val _ = check "a bound term applied to TYPE(nat): as written out"
+      (reads_prop \<^context>
+        "grp (?Q TYPE(nat)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes>\<^bsub>?Q TYPE(nat)\<^esub> y = z"
+        "grp (qfree ({}::nat set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes>\<^bsub>qfree ({}::nat set)\<^esub> y = z");
+  \<close>
+end
+
+text \<open>A marked variable bound to an instance reads as the instance written out, a proposition
+  that says its concept (5.10).\<close>
+
+notepad
+begin
+  fix G1 G2 :: "'a mon" and H :: "'a set"
+  let ?Q = "s8 G1 G2 H"
+  ML_val \<open>
+    val _ = check "a marked variable bound to an instance: as written out"
+      (reads_prop \<^context> "?Q \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+        "s8 G1 G2 H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z");
+  \<close>
+end
+
+ML \<open>
+val thy = \<^theory>;
+fun error_of text = run thy text;
+(*each proof confirms the reading written after "shows"*)
+val _ = check_text "two structures of one concept: each subscript its own"
+  (error_of
+    ("lemma fixes G H :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is ?X) and \"qf H\" :: \"'a mg\" (is ?Y) " ^
+      "shows \"x \<otimes>\<^bsub>?X\<^esub> y = mg.mm (qf G) x y \<and> x \<otimes>\<^bsub>?Y\<^esub> y = mg.mm (qf H) x y\" by simp"))
+  NONE;
+val _ = check_text "a later structure of the same clause uses ?X"
+  (error_of
+    ("lemma fixes G :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is ?X) and \"qf ?X\" :: \"'a mg\" (is ?Y) " ^
+      "shows \"x \<otimes>\<^bsub>?Y\<^esub> y = mg.mm (qf (qf G)) x y\" by (rule refl)"))
+  NONE;
+val _ = check_text "?X is read with the earlier marks of the statement"
+  (error_of
+    ("lemma fixes G :: \"'a grp\" and a :: 'a " ^
+      "structure \"G\" :: \"'a grp\" and \"shift (a \<otimes> a) G\" :: \"'a grp\" (is ?S) " ^
+      "shows \"x \<otimes>\<^bsub>?S\<^esub> y = mon.mult (grp.mon (shift (mon.mult (grp.mon G) a a) G)) x y\" " ^
+      "by (rule refl)"))
+  NONE;
+val _ = check_text "a variable of the structure that no fixes declares: one free variable of the goal"
+  (error_of
+    ("lemma structure \"qf G\" :: \"'a mg\" (is ?X) " ^
+      "shows \"x \<otimes>\<^bsub>?X\<^esub> y = mg.mm (qf G) x y\" by (rule refl)"))
+  NONE;
+val _ = check_text "a lemma in a concept's block takes the clause"
+  (error_of
+    ("context mg begin lemma structure \"qf \<S>\" :: \"'a mg\" (is ?X) " ^
+      "shows \"x \<otimes>\<^bsub>?X\<^esub> y = x \<otimes>\<^bsub>qf \<S>\<^esub> y\" by (rule refl) end"))
+  NONE;
+val _ = check_text "and a lemma in context ... begin"
+  (error_of
+    ("context fixes G :: \"'a mg\" begin lemma structure \"qf G\" :: \"'a mg\" (is ?X) " ^
+      "shows \"x \<otimes>\<^bsub>?X\<^esub> y = mg.mm (qf G) x y\" by (rule refl) end"))
+  NONE;
+
+(*the statement is typed once, with the structure written out for each ?X*)
+val _ = check_text "without (is ...): the type of N from an assumption"
+  (error_of "lemma fixes N assumes \"nrm (N::nat set)\" structure \"qfree N\" :: \"'a grp\" shows True by simp")
+  NONE;
+val _ = check_text "with (is ...) the same"
+  (error_of
+    "lemma fixes N assumes \"nrm (N::nat set)\" structure \"qfree N\" :: \"'a grp\" (is ?Q) shows True by simp")
+  NONE;
+
+val _ = check "(is \"qf ?Z\"): only a schematic variable stands after is"
+  (case error_of "lemma fixes G :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is \"qf ?Z\") shows True by simp" of
+    SOME msg => String.isPrefix "Outer syntax error" msg
+  | NONE => false);
+val _ = check "(is \"?X\"): nor a quoted one"
+  (case error_of "lemma fixes G :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is \"?X\") shows True by simp" of
+    SOME msg => String.isPrefix "Outer syntax error" msg
+  | NONE => false);
+val _ = check_text "a structure with a schematic variable and (is ?X): refused as an assumption with one"
+  (error_of
+    ("schematic_goal fixes x y :: 'a structure \"qf ?G\" :: \"'a mg\" (is ?X) " ^
+      "shows \"x \<otimes>\<^bsub>?X\<^esub> y = x \<otimes>\<^bsub>?X\<^esub> y\" by (rule refl)"))
+  (SOME "Unbound schematic variable: ?G\nAt command \"schematic_goal\"");
+val _ = check_text "?X before the clause is not replaced: Isabelle's own error"
+  (error_of "lemma fixes G :: \"'a mg\" assumes \"P ?X\" structure \"qf G\" :: \"'a mg\" (is ?X) shows True by simp")
+  (SOME "Unbound schematic variable: ?X\nAt command \"lemma\"");
+val _ = check_text "context ... begin refuses (is ?X), as the (is ...) of assumes there"
+  (error_of "context fixes G :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is ?X) begin end")
+  (SOME "Illegal term bindings in context element\nAt command \"context\"");
+val _ = check_text "a locale refuses the structure clause itself"
+  (error_of "locale L = fixes G :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is ?X)")
+  (SOME "The structure \"qf G\" is marked in \"locale\", which is not allowed\nAt command \"locale\"");
+val _ = check "a concept's header has no structure clause"
+  (case error_of "concept 'a mk = km :: \"'a\" + assumes mk_triv: \"True\" structure \"G\" :: \"'a mg\" (is ?X)" of
+    SOME msg => String.isPrefix "Bad syntax" msg
+  | NONE => false);
+val _ = check "Isabelle's own (is ...) of assumes binds after the statement: the symbol undecided"
+  (case error_of
+      "lemma fixes G :: \"'a mg\" assumes \"mg (qf G)\" (is \"mg ?X\") shows \"x \<otimes>\<^bsub>?X\<^esub> y = y\" by simp" of
+    SOME msg => String.isPrefix "Ambiguous notation" msg
+  | NONE => false);
+\<close>
+
+lemma fixes N structure "qfree N" :: "'a grp" (is ?Q) assumes "nrm (N::nat set)" and "grp ?Q"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = check "a type of N from an assumption after the clause: one typing"
+      (assms_are \<^context>
+        ["nrm (N::nat set)", "grp (qfree (N::nat set) :: 'a grp)"]);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma fixes N structure "qfree N" :: "'a grp" (is ?Q) assumes "R (y::'b)" and "grp ?Q"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = check "a type variable written after the clause is not the one of N"
+      (not (member (op =) (Term.add_tfree_names (Syntax.read_term \<^context> "N") []) "'b"));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>A type that neither the written type, nor the variables of the structure, nor a type
+  written in it fixes is open at each use of ?Q, as in the structure written out there\<close>
+
+lemma structure "qfree {}" :: "'a grp" (is ?Q) assumes "grp ?Q" and "grp ?Q" shows True
+proof -
+  ML_val \<open>
+    val _ = check "qfree {}: the two uses of ?Q at two types"
+      (case map Thm.prop_of (Proof_Context.get_thms \<^context> "assms") of
+        [a, b] => not (a aconv b)
+      | _ => false);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma structure "qfree ({} :: 'b set)" :: "'a grp" (is ?Q) assumes "grp ?Q" and "grp ?Q"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "qfree ({} :: 'b set): the type written in the structure ties the uses"
+      (case map Thm.prop_of (Proof_Context.get_thms ctxt "assms") of
+        [a, b] => a aconv b
+      | _ => false);
+    val _ = check "and ?Q in the proof"
+      (reads ctxt "?Q" "qfree ({} :: 'b set) :: 'a grp");
+  \<close>
+  show ?thesis ..
+qed
+
+lemma fixes G :: "'a grp" structure "G" :: "'a mon" (is ?M) assumes "P ?M" shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "?M at the written type of the structure: the view put in"
+      (assms_are ctxt ["P (grp.mon G)"]);
+    val _ = check "and in the proof" (reads ctxt "?M" "grp.mon G");
+  \<close>
+  show ?thesis ..
+qed
+
+lemma structure "fg" :: "'a grp" (is ?F) assumes "Q ?F" and "(x::'a) \<otimes>\<^bsub>?F\<^esub> y = z"
+  shows "(x::'a) \<otimes>\<^bsub>?F\<^esub> y = z"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a constant structure: one type variable"
+      (assms_are ctxt
+        ["Q (fg :: 'a grp)", "mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z"] andalso
+        reads ctxt "?thesis" "mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
+  \<close>
+  show ?thesis by (rule assms(2))
+qed
+
+lemma structure "qf G" :: "'a mg" (is ?X) assumes "\<forall>G::'a mg. P G ?X"
+  shows "\<forall>G::'a mg. P G ?X"
+proof -
+  ML_val \<open>
+    val _ = check "?X under a binder of the name of a variable of the structure: not captured"
+      (reads \<^context> "?thesis" "\<forall>H::'a mg. P H (qf G)");
+  \<close>
+  show ?thesis by (rule assms)
+qed
+
+lemma fixes G :: "'a mg" and x :: 'a structure "qf G" :: "'a mg" (is ?X)
+  obtains y where "y = x \<otimes>\<^bsub>?X\<^esub> x"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val that = map Thm.prop_of (Proof_Context.get_thms ctxt "that");
+    val _ =
+      check ("obtains: ?X in its proposition; got " ^ commas (map (Syntax.string_of_term ctxt) that))
+        (eq_list (op aconv)
+          (that, [Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt)
+            "?y = mg.mm (qf G) x x \<Longrightarrow> thesis"]));
+  \<close>
+  show thesis by (rule that) (rule refl)
+qed
+
+lemma fixes G :: "'a mg" structure "qf G" :: "'a mg" (is ?X) shows "G = G" (is "?X = _")
+proof -
+  ML_val \<open>
+    val _ = check "?X in a pattern is not replaced, and its match is bound later"
+      (reads \<^context> "?X" "G");
+  \<close>
+  show ?thesis by (rule refl)
+qed
+
+text \<open>Untyped fixes, and a type variable that only the type of the structure introduces: the
+  statement has one typing, the variables in the term of \<open>?Q\<close> those elsewhere.\<close>
+
+lemma fixes N and x assumes "nrm N" structure "quot N" :: "'a grp" (is ?Q)
+  assumes "grp ?Q" and "x \<in> carrier\<^bsub>?Q\<^esub>" shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "untyped fixes: one typing, no schematic type variable"
+      (assms_are ctxt
+        ["nrm (N::'a set)", "grp (quot (N::'a set))",
+          "(x::'a) \<in> mon.carrier (grp.mon (quot (N::'a set)))"]);
+    val _ = check "untyped fixes: ?Q in the proof"
+      (reads ctxt "?Q" "quot (N::'a set)" andalso bound_without_tvars ctxt ("Q", 0));
+  \<close>
+  show ?thesis ..
+qed
+
+lemma is_interleaved: fixes G H :: "'a mg"
+  assumes "P G" structure "qf G" :: "'a mg" (is ?X) assumes "Q ?X"
+  structure "qf H" :: "'a mg" (is ?Y) assumes "R ?X ?Y" shows True
+  by simp
+
+ML \<open>
+val _ = check "fixes, assumes and structures interleaved: C ?X gives C K; a clause gives no premise"
+  (same_rule @{thm is_interleaved}
+    "P (G::'a mg) \<Longrightarrow> Q (qf G) \<Longrightarrow> R (qf G) (qf (H::'a mg)) \<Longrightarrow> True");
+
+(*the statement of the lemma with untyped fixes above, as raw elements: plain strings without
+  positions, given to Specification.theorem_cmd*)
+val raw_state =
+  Specification.theorem_cmd {verbose = false, long = true, kind = "lemma"} NONE (K I)
+    Binding.empty_atts []
+    [Element.Fixes [(Binding.name "N", NONE, NoSyn), (Binding.name "x", NONE, NoSyn)],
+     Element.Assumes [(Binding.empty_atts, [("nrm N", [])])],
+     Element.Structures [(("quot N", SOME "'a grp"), SOME ("Q", 0))],
+     Element.Assumes
+      [(Binding.empty_atts, [("grp ?Q", [])]),
+       (Binding.empty_atts, [("x \<in> carrier\<^bsub>?Q\<^esub>", [])])]]
+    (Element.Shows [(Binding.empty_atts, [("True", [])])])
+    (Named_Target.theory_init \<^theory>);
+val raw_ctxt = #context (Proof.goal raw_state);
+val _ = check "raw elements without positions: one typing, no schematic type variable"
+  (assms_are raw_ctxt
+    ["nrm (N::'a set)", "grp (quot (N::'a set))",
+      "(x::'a) \<in> mon.carrier (grp.mon (quot (N::'a set)))"]);
+val _ = check "raw elements without positions: ?Q in the proof"
+  (reads raw_ctxt "?Q" "quot (N::'a set)" andalso bound_without_tvars raw_ctxt ("Q", 0));
+\<close>
+
 end
