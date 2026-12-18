@@ -3593,12 +3593,14 @@ fun at_theory_level site = member (op =) [Theory_Level, Activation_List] site;
 
 (*An item of the list of a concept C (7 of the plan of the reasoner; 4 of the plan of item
   rules).  rule: C ?S ==> ..., a fact that holds where C holds.  mark: where a rule that a
-  declaration registers has the item as its conclusion and C ?S, or another item, gives its
-  premise.  over: the structure term that the rule builds on the structure term of its premise,
-  as an abstraction, its type variables TFree (Concept_Type.app); premise: the place in the list
-  of the item that gives the premise, none where C ?S gives it; rule: the rule,
-  E ?S ==> D (over ?S), over being #3 (rule_parts thy rule), kept for the activation;
-  by_item_rule: the rule is an item rule, not one registered on views.
+  declaration registers gives the item, its further premises and conclusion, and C ?S, or
+  another item, gives its first premise (27 of CONCEPT_DESIGN_B_REASONING.md).  over: the
+  structure term that the rule builds on the structure term of its premise, as an abstraction,
+  its type variables TFree (Concept_Type.app); premise: the place in the list of the item that
+  gives the premise, none where C ?S gives it, as it does for every item with further premises;
+  rule: the rule, E ?S ==> R ==> D (over ?S), over being #3 (rule_parts thy rule), R the further
+  premises of the item, kept for the activation; by_item_rule: the rule is an item rule, not one
+  registered on views.
   The rule concludes a declared concept, so an item with a mark is never of the predicate
   concept.  instance: the item mentions an instance constant.  own: its item rule is
   registered.  parts: those of its rule (rule_parts), made at the declaration*)
@@ -3658,9 +3660,9 @@ fun rule_on thy (_, c, over) t =
   of the structure terms of the items with their types, the type variables of the declaration
   schematic: where that type is matched against the type of an activated structure, the
   constants have their types there.  None where a constant has a type variable that the type of
-  the structure has not.  reach: under each concept, the places of the items with a mark by an
-  item rule whose concept gives it along parent edges and views (Concept_Package.concepts_given),
-  for what a goal of that concept expands (context_facts)*)
+  the structure has not.  reach: under each concept, the places of the items without further
+  premises with a mark by an item rule whose concept gives it along parent edges and views
+  (Concept_Package.concepts_given), for what a goal of that concept expands (context_facts)*)
 type activation =
  {items: item list, constants: (typ * (string * typ) list) option, reach: int list Symtab.table};
 
@@ -4110,7 +4112,8 @@ fun elim_first ctxt rule th =
     |> Seq.hd |> normal ctxt |> Tactic.distinct_subgoals_tac |> Seq.hd
   end;
 
-(*the rule of a mark, E ?S ==> D (over ?S), on the term w: E w ==> D (over w)*)
+(*the rule of a mark, E ?S ==> R ==> D (over ?S), on the term w: E w ==> R ==> D (over w),
+  with w for ?S in R too*)
 fun mark_rule_at ctxt rule w =
   let val thy = Proof_Context.theory_of ctxt in
     Concept_Type.match_at thy (#3 o the o dest_fact thy o curry Logic.nth_prem 1) w rule
@@ -4121,11 +4124,11 @@ fun mark_rule_at ctxt rule w =
   edges and views (Concept_Package.gives_concept), newest first, each where its mask holds: a
   fact as it came in before its form.  stated: the stated facts (rows); else the facts given,
   less those whose key has a usable stated row; and in front of each fact whose list reaches C
-  through items that an item rule marks (reaching), stated or given, those items on its form,
-  the last of the list first: an activation may have passed over them (may_pass_over).  An item
-  whose proposition has a usable row of its own is not given again.  Each as its proposition with
-  its theorem, made where it is asked for.  Looked up at the goal: a fact that comes in is filed
-  under its own concept alone*)
+  through items without further premises that an item rule marks (reaching), stated or given,
+  those items on its form, the last of the list first: an activation may have passed over them
+  (may_pass_over).  An item whose proposition has a usable row of its own is not given again.
+  Each as its proposition with its theorem, made where it is asked for.  Looked up at the goal: a
+  fact that comes in is filed under its own concept alone*)
 fun context_facts {stated} ctxt C =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -5295,8 +5298,9 @@ fun traverse
           elim_first ctxt (Thm.transfer thy rule) (thm ()) |> Drule.zero_var_indexes;
         (*The theorem of an item.  Outside a declaration, whose items keep C S, on a fact with
           premises an item with a mark is the rule of its mark on the term recorded for its
-          premise, where there is one: E w ==> D (over w), without the fact's premises (26 of
-          CONCEPT_DESIGN_B_REASONING.md).  Else the item on the fact*)
+          premise, where there is one: E w ==> R ==> D (over w), with the item's further
+          premises R and without the fact's premises (26, 27 of CONCEPT_DESIGN_B_REASONING.md).
+          Else the item on the fact*)
         fun item_thm ctxt (item as {mark, ...}: item) =
           let
             val on_premise =
@@ -5374,18 +5378,22 @@ fun traverse
               if forward then
                 let
                   val (_, c, _) = parts;
+                  val further = Thm.nprems_of (#rule item) > 1;
                   (*the theorem on the record: the rule of the mark filled by the theorem of its
-                    premise; where that has premises, which the fill refuses, the rule of the mark
-                    on the term recorded for its premise, as item_thm makes it (26)*)
+                    premise; where that has premises, which the fill refuses, or the item has
+                    further premises, which stay on the theorem, that of the item as item_thm
+                    makes it (26, 27)*)
                   val recorded_proof =
                     if Inttab.defined (! records) i then
                       let val {premise, rule, ...} = the mark in
-                        premise_proof premise |> Option.map (fn (with_prems, given) =>
-                          (with_prems, once (fn () =>
-                            if with_prems () then item_thm (! context) item
-                            else
-                              the (Concept_Package.fill_concept_premise (! context) 1
-                                (Thm.transfer thy rule) (given ())))))
+                        premise_proof premise |> Option.map (fn (premise_prems, given) =>
+                          let fun with_prems () = further orelse premise_prems () in
+                            (with_prems, once (fn () =>
+                              if with_prems () then item_thm (! context) item
+                              else
+                                the (Concept_Package.fill_concept_premise (! context) 1
+                                  (Thm.transfer thy rule) (given ()))))
+                          end)
                       end
                     else NONE;
                   val _ = Option.app (put_proof i) recorded_proof;
@@ -5393,7 +5401,7 @@ fun traverse
                     (case recorded_proof of
                       SOME (with_prems, prove) => (s, with_prems (), prove)
                     | NONE =>
-                        (on_fact, premised orelse Thm.nprems_of (#rule item) > 1,
+                        (on_fact, premised orelse further,
                          once (fn () => item_on_fact (! context) item)));
                 in
                   if may_fetch (#1 parts) andalso looked (#1 parts) then
@@ -6718,17 +6726,24 @@ fun declare_activation name thy =
       |> filter_out (fn fact => direct fact andalso (given fact orelse covered fact))
       |> sort (int_ord o apply2 (size_of_term o structure_of));
 
-    (*the rule E ?S ==> D (over ?S) on the term w of its premise: D, over w and the mark.  None
-      where the type of w is no instance of that of E*)
+    (*of a proposition C ?S ==> ..., what follows its first premise: its tail*)
+    val tail = #2 o Logic.dest_implies;
+    (*the rule E ?S ==> R ==> D (over ?S) on the term w of its premise: its tail R ==> D (over w),
+      the names of schematic variables not counted, and the mark.  None where the type of w is
+      no instance of that of E*)
     fun by_rule place w by_item_rule rule =
-      let val (D, _, over) = rule_parts thy rule in
-        try (apply_over thy over) w |> Option.map (fn s =>
-          ((D, s), {over = over, premise = place, rule = rule, by_item_rule = by_item_rule}: mark))
+      let val prop = Logic.unvarify_types_global (Thm.prop_of rule) in
+        try (apply_over thy (Term.lambda (facing_term thy prop) (tail prop))) w
+        |> Option.map (fn t =>
+          (canonical t,
+           {over = #3 (rule_parts thy rule), premise = place, rule = rule,
+            by_item_rule = by_item_rule}: mark))
       end;
     (*what the rules registered on views, and the item rules of the concepts declared before,
       conclude from C S and from the items under the premise C S alone: the rules of C, of the
-      concept of each such item, and of their ancestors.  Each with its mark, the fewest
-      constants on the way up from the hole first*)
+      concept of each such item, and of their ancestors, an item rule with further premises only
+      from C S (27 of CONCEPT_DESIGN_B_REASONING.md).  Each with its mark, the fewest constants
+      on the way up from the hole first*)
     val concluded =
       (NONE, (name, S)) ::
         map_filter (fn (j, fact) =>
@@ -6738,24 +6753,25 @@ fun declare_activation name thy =
           let val concepts = C :: Concept_Package.ancestor_names thy C in
             (concepts |> maps (Concept_Package.view_rules thy)
               |> map_filter (by_rule place w false o Thm.trim_context o #rule)) @
-            (concepts |> maps (filter #own o activation_items thy)
+            (concepts |> maps (activation_items thy)
+              |> filter (fn ({own, rule, ...}: item) =>
+                  own andalso (is_none place orelse Thm.nprems_of rule = 1))
               |> map_filter (by_rule place w true o #rule))
           end)
       |> sort (int_ord o apply2 (length o mark_constants o #over o #2));
-    (*the mark of the fact, with the fewest constants, where a rule concludes it and its premise
-      is given: by C S, or by an item.  Compared up to the names of schematic variables*)
+    (*the mark of the fact, with the fewest constants, where a rule gives its tail and its first
+      premise is given: by C S, or by an item.  Compared up to the names of schematic variables:
+      a rule with further premises marks only an item with the same ones, a rule without them
+      only an item without them (27)*)
     fun mark_of fact =
-      if direct fact then
-        concluded |> get_first (fn ((D, s), mark) =>
-          if D = concept_of fact andalso canonical s aconv canonical (structure_of fact)
-          then SOME mark else NONE)
-      else NONE;
-    (*an item without a mark has an item rule of its own where its only premise is C ?S, its
-      concept is not the predicate concept, and the head of its structure term is no variable
-      and that term has ?S in it (2 of the plan of item rules); the rule marks it, its premise
-      C ?S*)
-    fun own_rule fact rule =
-      direct fact andalso
+      let val t = canonical (tail (Thm.prop_of (Form.thm_of fact))) in
+        concluded |> get_first (fn (u, mark) => if u aconv t then SOME mark else NONE)
+      end;
+    (*an item without a mark has an item rule of its own, with its further premises where it has
+      any (27), where its concept is not the predicate concept, and the head of its structure
+      term is no variable and that term has ?S in it (2 of the plan of item rules); the rule marks
+      it, its premise C ?S*)
+    fun own_rule rule =
       (case (dest_fact thy (Thm.prem_of rule 1), dest_fact thy (Thm.concl_of rule)) of
         (SOME (_, _, Var (v, _)), SOME (D, _, u)) =>
           D <> Concept_Type.base_name thy andalso not (is_Var (Term.head_of u)) andalso
@@ -6769,7 +6785,7 @@ fun declare_activation name thy =
       map2 (fn fact => fn rule =>
         let
           val mark = mark_of fact;
-          val own = is_none mark andalso own_rule fact rule;
+          val own = is_none mark andalso own_rule rule;
           val parts = rule_parts thy rule;
         in
           {rule = rule,
@@ -6792,11 +6808,12 @@ fun declare_activation name thy =
         if closed then SOME (Logic.varifyT_global T, map (apsnd Logic.varifyT_global) consts)
         else NONE
       end;
+    (*an item with further premises is no candidate for a goal with schematic variables (27)*)
     val reach =
-      fold_index (fn (i, item as {mark, ...}: item) =>
+      fold_index (fn (i, item as {rule, mark, ...}: item) =>
           (case mark of
             SOME {by_item_rule = true, ...} =>
-              may_pass_over item ?
+              (may_pass_over item andalso Thm.nprems_of rule = 1) ?
                 fold (fn C => Symtab.cons_list (C, i))
                   (Concept_Package.concepts_given thy (concept_of (nth kept i)))
           | _ => I))
@@ -7862,34 +7879,34 @@ fun add_view_entries name thy =
 (*The item rules of a concept, the items of its list with their own (3 of the plan of item
   rules): each rule itself, strengthened, with its base fact (own_entries), not taken apart; from
   the source Given, at the position of the declaration of the concept.  Safe by the system where
-  the structure term presupposes, down its views, a fact that gives C ?S along parent edges;
-  else unsafe.  An entry of the rule concludes D (over ?S), the names of schematic variables not
-  counted: the gate rests on that*)
+  each premise, C ?S and the further ones, is a concept fact that a fact presupposed by the
+  structure term, down its views, gives along parent edges (27 of CONCEPT_DESIGN_B_REASONING.md);
+  else unsafe.  The form of the rule is the rule itself, its premises in order and its conclusion
+  D (over ?S), the names of schematic variables not counted; strengthening keeps it, or puts in
+  its place the companion that gives it back along parent edges: the gate rests on that*)
 fun register_item_rules name thy =
   (case filter #own (activation_items thy name) of
     [] => thy
   | items =>
       let
         val pos = Name_Space.the_entry_pos (Sign.const_space thy) name;
-        fun rows thy' ({rule, mark, ...}: item) =
+        fun rows thy' ({rule, ...}: item) =
           let
             val ctxt = Proof_Context.init_global thy';
             val rule' = Thm.transfer thy' rule;
-            val (C, _, S) = the (dest_fact thy' (Thm.prem_of rule' 1));
-            val (D, _, w) = the (dest_fact thy' (Thm.concl_of rule'));
-            val safety =
-              if exists (fn fact => gives_along_parent_edges thy' fact (C, S))
-                (Concept_Package.presupposed thy' w)
-              then Safe_By_System else Unsafe;
+            val (_, _, w) = the (dest_fact thy' (Thm.concl_of rule'));
+            val presupposed = Concept_Package.presupposed thy' w;
+            fun given prem =
+              (case dest_fact thy' prem of
+                SOME (E, _, t) =>
+                  exists (fn fact => gives_along_parent_edges thy' fact (E, t)) presupposed
+              | NONE => false);
+            val safety = if forall given (Thm.prems_of rule') then Safe_By_System else Unsafe;
+            val fact = the (Form.of_thm ctxt rule');
+            val _ = \<^assert> (entry_prop fact aconv canonical (Thm.prop_of rule'));
             val own =
               own_entries ctxt
-                {user = false, safety = safety, pos = pos, name = Thm_Name.empty}
-                (the (Form.of_thm ctxt rule'));
-            val concluded = canonical (apply_over thy' (#over (the mark)) S);
-            val _ =
-              \<^assert> (own |> exists (fn {fact, base, ...}: registration =>
-                not base andalso Form.concept (Form.conclusion fact) = D andalso
-                canonical (Form.structure_term (Form.conclusion fact)) aconv concluded));
+                {user = false, safety = safety, pos = pos, name = Thm_Name.empty} fact;
           in rows_of own_note (map (pair Given) own) end;
       in
         register_theory (fn thy' =>
