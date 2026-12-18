@@ -108,10 +108,16 @@ val assumed_by_simp =
     #> Simplifier.add_prems (rev prems));
 
 (*how a call closes the conditions of its search, in the context of the search, and how it
-  assumes the premises of its subgoal: it gives them assumed, and the context*)
+  assumes the premises of its subgoal: it gives them assumed, and the context.  from_simp:
+  whether its goal comes from simp, as the solver concept_fact gets it*)
 type how =
  {closing: Proof.context -> Concept_Search.closing,
-  assume: cterm list -> Proof.context -> thm list * Proof.context};
+  assume: cterm list -> Proof.context -> thm list * Proof.context,
+  from_simp: bool};
+
+(*the context of the search on the goal of a call: goal_from_simp on it alone, so that what the
+  call does around that search, the instantiations and the forms that it makes, never sees it*)
+fun search_context ({from_simp, ...}: how) = Config.put Concept_Search.goal_from_simp from_simp;
 
 
 
@@ -151,7 +157,7 @@ val solver_in_simp = Concept_Search.solver_in_simp;
   those of a subgoal (assumed_by_simp), so the handler concept treats them as it treats the
   premises of every simplification.  Nothing is instantiated; a schematic type variable stays as
   it is, since an entry is matched against the goal.  stopped: as for unconditional_proof*)
-fun unconditional_tac stopped ({closing, assume}: how) ctxt =
+fun unconditional_tac stopped (how as {closing, assume, ...}: how) ctxt =
   SUBGOAL (fn (goal, i) =>
     let
       val thy = Proof_Context.theory_of ctxt;
@@ -159,11 +165,14 @@ fun unconditional_tac stopped ({closing, assume}: how) ctxt =
     in
       if Term.exists_subterm is_Var concl then no_tac
       else if is_some (Intro.dest_fact thy goal) then
-        solve_fact_tac stopped (closing ctxt) ctxt goal i
+        solve_fact_tac stopped (closing ctxt) (search_context how ctxt) goal i
       else if is_some (Intro.dest_fact thy concl) then
         Concept_Type.FOCUS_PREMS (fn {context = ctxt', asms, concl, ...} =>
           let val ctxt'' = #2 (assume asms ctxt')
-          in solve_fact_tac stopped (closing ctxt'') ctxt'' (Thm.term_of concl) 1 end) ctxt i
+          in
+            solve_fact_tac stopped (closing ctxt'') (search_context how ctxt'')
+              (Thm.term_of concl) 1
+          end) ctxt i
       else no_tac
     end);
 
@@ -459,7 +468,7 @@ fun normal_state ctxt st =
   where no instantiation proves the subgoal either, when the call has failed; what it says of
   collecting alternative solutions, in front of the result that it gives*)
 fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
-    ({closing, assume}: how) ctxt i raw_st =
+    (how as {closing, assume, ...}: how) ctxt i raw_st =
   let val st = normal_state ctxt raw_st in
     if i < 1 orelse i > Thm.nprems_of st then Seq.empty
     else
@@ -471,7 +480,9 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
         val (result, way, report) =
           if conditions then proved_in {max_distance = max_distance, maxidx = maxidx} closing sc
           else
-            (case Concept_Search.unconditional_with_way (closing ctxt') ctxt' concl of
+            (case
+              Concept_Search.unconditional_with_way (closing ctxt') (search_context how ctxt') concl
+             of
               (Intro.Found {value, cut_short}, way) =>
                 (Intro.Found
                   {value = lift_to_subgoal maxidx sc (prove ctxt' value), cut_short = cut_short},
@@ -525,7 +536,9 @@ fun fact_tac {instantiate, conditions, max_distance, warn_goal_limit} (how: how)
 fun concept_fact_tac args ctxt =
   SUBGOAL (fn (subgoal, i) =>
     with_assumed_cache subgoal
-      (fn ctxt' => fact_tac args {closing = bounded_simplifier, assume = with_assumed} ctxt' i)
+      (fn ctxt' =>
+        fact_tac args {closing = bounded_simplifier, assume = with_assumed, from_simp = false}
+          ctxt' i)
       ctxt);
 
 
@@ -546,7 +559,10 @@ fun concept_fact_tac args ctxt =
   concept_condition takes none (the owner, 2026-12-05): there it is unconditional_tac*)
 fun concept_fact_solver {instantiate} =
   Simplifier.mk_solver "concept_fact" (fn ctxt =>
-    let val how = {closing = K (Concept_Search.simplifier NONE), assume = assumed_by_simp} in
+    let
+      val how =
+        {closing = K (Concept_Search.simplifier NONE), assume = assumed_by_simp, from_simp = true};
+    in
       if not (Config.get ctxt solver_in_simp) then K no_tac
       else if instantiate andalso Concept_Type.making_form ctxt then
         unconditional_tac (K ()) how ctxt

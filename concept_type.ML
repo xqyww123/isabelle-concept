@@ -142,6 +142,8 @@ sig
   val condition_solver_step_limit: int Config.T
   val put_closing_simpset: closing_simpset -> Proof.context -> Proof.context
   val closing_rewrite: Proof.context -> closing_simpset -> cterm -> thm option
+  (*l: t == w and r: u == w joined to t == u, none where the two right sides differ*)
+  val join_converted: thm * thm -> thm option
   val equality: theory -> string -> thm option
   val plural: 'a list -> string -> string
   val commas_and: string list -> string

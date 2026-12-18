@@ -574,4 +574,75 @@ ML \<open>
   end
 \<close>
 
+
+section \<open>Value arguments\<close>
+
+text \<open>The second argument of vt is a set, at a value position (CONCEPT_SKELETON_MATCHING_PLAN.md
+  section 0).  A goal written with pset A, as a user's simp would write Pow A, meets vt_pow at
+  its structure position only, and the search reads vt_pow there through value arguments (2.3):
+  the equation pset A = Pow ?A has a variable on each side.  It does not read vt_empty:
+  pset A = {} has a variable on the goal's side only and goes to no closing, and the two sides
+  have different numeral writings (11.4); with {} \<union> {}, which the simplified writing of the
+  goal's side makes {}, it reads vt_empty.  These come after the literal entries of the key and
+  the rules about an arbitrary structure; nothing is proved for the list (plan 8 item 7).  A
+  goal without a value argument, and a pattern with a variable there, which meets the entries
+  literally, list what they listed before.  vn_2 is read on Suc (Suc 0) through the numeral
+  writing.  vn_1 has a simplified shape on Suc 0, a rule without a name: a goal in either
+  writing reads the one that matches it literally, and not the other.  vh_3 is read on c where
+  c = 3 is a rule of the simpset in a block, through the simplified writing of the goal's
+  side.\<close>
+
+consts
+  vt :: "'a grp \<Rightarrow> 'a set set \<Rightarrow> 'a grp"
+  pset :: "'a set \<Rightarrow> 'a set set"
+
+lemma vt_pow: "grp G \<Longrightarrow> cgrp (vt G (Pow A))" sorry
+lemma vt_empty: "grp G \<Longrightarrow> cgrp (vt G {})" sorry
+lemma vt_agrp_pow: "fin G \<Longrightarrow> agrp (vt G (Pow A))" sorry
+lemma vt_agrp_lit: "fin G \<Longrightarrow> agrp (vt G (pset A))" sorry
+
+consts
+  vn :: "'a grp \<Rightarrow> nat \<Rightarrow> 'a grp"
+  vh :: "'a grp \<Rightarrow> nat \<Rightarrow> 'a grp"
+
+lemma vn_2: "grp G \<Longrightarrow> cgrp (vn G 2)" sorry
+lemma vn_1: "grp G \<Longrightarrow> cgrp (vn G 1)" sorry
+lemma vh_3: "grp G \<Longrightarrow> cgrp (vh G 3)" sorry
+
+ML \<open>
+  val _ = RO.note "== value arguments";
+  local
+    open RO;
+    val thy = \<^theory>;
+    fun ordered names = commas (sort (Thm.thm_ord o apply2 (Global_Theory.get_thm thy)) names);
+    val values = with_rules thy [intro "vt_pow", intro "vt_empty"];
+    val ordering =
+      with_rules thy [intro "vt_agrp_pow", intro "cgrp_fin", intro "vt_agrp_lit"];
+  in
+    val _ = backward "a value argument that the user's simp has written"
+      (with_rules thy [intro "vt_pow"]) \<open>cgrp (vt H (pset A))\<close> "vt_pow";
+    val _ = backward "not an unequal value without a variable" values
+      \<open>cgrp (vt H (pset A))\<close> "vt_pow";
+    val _ = backward "a value that simp writes otherwise, in its simplified writing" values
+      \<open>cgrp (vt H ({} \<union> {}))\<close> "vt_empty";
+    val _ = backward "the order of the search: literally, about any structure, through values"
+      ordering \<open>agrp (vt H (pset A))\<close> "vt_agrp_lit, cgrp_fin, vt_agrp_pow";
+    val _ = backward "a variable at the value position, literally" values \<open>cgrp (vt H ?X)\<close>
+      (ordered ["vt_pow", "vt_empty"]);
+    val _ = backward "no value argument" (with_rules thy [intro "quot_center", intro "vt_pow"])
+      \<open>cgrp (quot H N)\<close> "no rule";
+    val _ = backward "two written with Suc over 0" (with_rules thy [intro "vn_2"])
+      \<open>cgrp (vn H (Suc (Suc 0)))\<close> "vn_2";
+    val _ = backward "a goal in the writing of the shape" (with_rules thy [intro "vn_1"])
+      \<open>cgrp (vn H (Suc 0))\<close> "a rule without a name that states no lemma";
+    val _ = backward "a goal in the writing of the source" (with_rules thy [intro "vn_1"])
+      \<open>cgrp (vn H 1)\<close> "vn_1";
+    val _ = backward "a rule of the simpset in a block, c = 3"
+      (in_block thy
+        "declare vh_3 [concept_intro]\n\
+        \context fixes c :: nat assumes c3 [simp]: \"c = 3\" begin\n")
+      \<open>cgrp (vh H c)\<close> "vh_3";
+  end
+\<close>
+
 end

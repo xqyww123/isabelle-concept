@@ -31,7 +31,8 @@ local
     |> filter (String.isSubstring "its structure does not match that of the goal");
 in
 val _ = S.expect
- [("the trace: a line for each rule of the key whose structure does not match", "2",
+ [(*tk_1 has its simplified shape cgrp (tk (Suc 0)) beside it: simp writes 1 as Suc 0*)
+  ("the trace: a line for each rule of the key whose structure does not match", "3",
     string_of_int (length lines)),
   ("the trace: the lines are those of tk_1 and tk_2", "true",
     Value.print_bool

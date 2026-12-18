@@ -10,11 +10,11 @@ begin
 ML \<open>S1.start \<^theory>\<close>
 
 text \<open>r1 and r2, on the two sides of the addition.  With r1 before it and r2 after it, r2 is
-  registered with its premise in the new form, and only the completion of r1 meets it.  The
-  discharge at the match reads the table literally: the goals told on G1 are 1 where a fact in
-  hand gives the premise of r2 there.  With r2 before and r1 after, the fact is in the new form
-  and the premise in the old one, which are two goals more: the premise as it is written, and
-  its form\<close>
+  registered with its premise in the new form, and only the completion of r1 meets it literally.
+  The discharge at the match reads the table literally: the goals told on G1 are 1 where a fact
+  in hand gives the premise of r2 there.  With r2 before and r1 after, the fact is in the new
+  form and the premise in the old one, which are two goals more: the premise as it is written,
+  and its form\<close>
 
 ML \<open>
 local
@@ -55,8 +55,9 @@ in
 end
 \<close>
 
-text \<open>r4, and a goal G4 that meets it through its form alone: without the completion the addition
-  would take G4 away\<close>
+text \<open>r4, and a goal G4 that meets it through its form alone.  After the addition the completion
+  of r4 meets that form literally; without it, r4 would meet the form through value arguments, so
+  only the entry check pins the completion\<close>
 
 ML \<open>
 local

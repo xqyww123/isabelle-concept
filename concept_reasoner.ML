@@ -39,11 +39,18 @@ sig
     or at repeated variables): for readers that match each so.  The table itself where that is
     all of it*)
   val candidates: (term -> bool) -> term -> 'a T -> 'a Termtab.table
+  (*the same for a query q whose variables stand for any term: every entry whose structure term
+    may unify with q, and perhaps others*)
+  val candidates_unifying: (term -> bool) -> term -> 'a T -> 'a Termtab.table
   (*the entries in the order of the key, one by one: those of the whole key (read: none), or the
     candidates of t as candidates gives them where select accepts all (read: some t).  The first
     read of a group after a change of it puts all its entries in order; past that, what a reader
     that stops early does not take is not looked at*)
   val ordered: term option -> 'a T -> (term * 'a) Seq.seq
+  (*the same of the candidates of a query, as candidates_unifying gives them*)
+  val ordered_unifying: term -> 'a T -> (term * 'a) Seq.seq
+  (*whether the net gives the query q a structure term that it does not give t*)
+  val beyond: term -> term -> 'a T -> bool
   val index_agrees: ('a * 'a -> bool) -> 'a T -> bool  (*for tests*)
 end;
 
@@ -57,6 +64,7 @@ sig
   val canonical: term -> term
   type form
   val form_of_goal: Proof.context -> term -> form option
+  val form_of_value_arg: Proof.context -> term -> thm option
   val form_prop: form -> term
   val form_equation: form -> thm lazy option
   (*the term is the goal's own proposition, a concept fact in beta-eta normal form: as it was
@@ -69,6 +77,19 @@ sig
     CONCEPT_DESIGN_B_REASONING.md): no step of completion behind them that gave values took the
     equations of an instance*)
   val unclosed_candidate_entry_seq: Proof.context -> term -> entry Seq.seq
+  (*those under the key of the goal whose structure terms match the goal's at its structure
+    positions, and perhaps others, in the order of their theorems, one by one
+    (CONCEPT_SKELETON_MATCHING_PLAN.md 2.4): the candidates of a query of the index whose
+    variables stand for the value arguments of the goal, its own schematic variables fixed*)
+  val structure_entry_seq: Proof.context -> term -> entry Seq.seq
+  (*whether the nets of the key of the goal give its structure query an entry that the literal
+    read does not give*)
+  val structure_beyond: Proof.context -> term -> bool
+  (*the value arguments of a structure term, at every depth, in their order*)
+  val value_args: theory -> term -> term list
+  (*the structure term with each value argument a schematic variable of its own, of an index
+    above those of the term*)
+  val structure_query: theory -> term -> term
   (*the introduction rules about an arbitrary structure, in the order of their theorems*)
   val arbitrary_structure_rules: Proof.context -> entry list
   (*the entries of the theory alone at the keys that the instances of the pattern of a goal have*)
@@ -83,6 +104,15 @@ sig
    {premises: term list, rule: thm lazy, concept_distance: int lazy,
     discharged: (entry * Concept_Package.step list) list}
   val context_facts: {stated: bool} -> Proof.context -> string -> (term * (unit -> thm)) list
+  datatype match =
+      Literal of matched
+    | Structure of {matched: matched, forms: thm option list}
+    | Not_Literal
+    | Unmatched
+  val match_entry: Proof.context ->
+    {trace: bool, in_form: (entry -> term -> thm option) option,
+      goal_side: (entry -> term -> thm option) option, may_close: term -> bool} ->
+    term -> entry -> match
   val match_rule: Proof.context -> {trace: bool} -> term -> entry -> matched option
   (*the instance of a pattern (third) at which a term made of it (second) meets a term of a rule*)
   val instance_meeting: Proof.context -> term * term -> term -> term option
@@ -179,6 +209,13 @@ sig
      begun: (int * term) list}  (*for tests*)
   val taken_pieces: Proof.context -> (int * term) list  (*for tests*)
   val theory_propositions: theory -> term list  (*for tests*)
+  (*the canonical proposition of the simplified shape of the entry of this canonical proposition*)
+  val simplified_shape: Proof.context -> term -> term option
+  (*a value argument a == a' as an entry's is simplified for its shape; none where that reaches
+    the bound or changes nothing*)
+  val simplify_value: Proof.context -> term -> thm option
+  (*v = u of v == u, its schematic variables as they are*)
+  val obj_eq: thm -> thm
   val masked_theorem_counts: Proof.context -> int list  (*for tests*)
   val premise_registrations: Proof.context -> (term * string) list  (*for tests*)
   datatype handling = Taken_Apart | Registered_Only | Merged
@@ -216,6 +253,7 @@ sig
   (*the form of the concept fact that the proposition states, Trueprop (C t); no theorem*)
   val of_prop: theory -> term -> form
   val of_goal: Proof.context -> term -> form option
+  val of_value_arg: Proof.context -> term -> thm option
   type fact
   (*the first argument holds the premises of the theorem as true in the context where the
     selector Simpset rewrites its conclusion*)
@@ -246,7 +284,8 @@ datatype safety = Unsafe | Safe_By_User | Safe_By_System;
   declaration that made the entry stands; none where no declaration stands behind it, as for a
   fact put into a proof context.  name: the name hint of the theorem that the declaration
   registered, read there and nowhere later; empty where it had none, and where the package made
-  the entry: by strengthening, by completion, by taking a fact apart, or as a copy of an import.
+  the entry: by strengthening, by simplifying its conclusion (a simplified shape), by completion,
+  by taking a fact apart, or as a copy of an import.
   An entry without a name that is joined with another takes the name of that one
   (join_entries_by).  It is for what reports rules: what refers to a concept fact gives its
   proposition*)
@@ -307,20 +346,24 @@ fun inner (Form {inner, ...}) = inner;
 fun prop (Form {prop, ...}) = prop;
 fun equation (Form {equation, ...}) = equation;
 
+(*the steps of a form on a term, each t1 == t2, none where it changes nothing*)
+fun normal ctxt t1 =
+  if Envir.beta_eta_contract t1 aconv t1 then NONE
+  else SOME (Drule.beta_eta_conversion (Thm.cterm_of ctxt t1));
+
+fun simp ctxt selector t1 =
+  if Concept_Type.may_rewrite ctxt t1 then
+    let val eq = Concept_Type.selector_conv (selector ctxt) (Thm.cterm_of ctxt t1)
+    in if Thm.is_reflexive eq then NONE else SOME eq end
+  else NONE;
+
 (*no schematic variables; selector: the context in which the selector Simpset rewrites, made of
   ctxt where it does*)
 fun fixed_form ctxt selector (C, c, t) =
   let
     val thy = Proof_Context.theory_of ctxt;
-    (*the steps on the structure term, each t1 == t2, none where it changes nothing*)
-    fun normal t1 =
-      if Envir.beta_eta_contract t1 aconv t1 then NONE
-      else SOME (Drule.beta_eta_conversion (Thm.cterm_of ctxt t1));
-    fun simp t1 =
-      if Concept_Type.may_rewrite ctxt t1 then
-        let val eq = Concept_Type.selector_conv (selector ctxt) (Thm.cterm_of ctxt t1)
-        in if Thm.is_reflexive eq then NONE else SOME eq end
-      else NONE;
+    val normal = normal ctxt;
+    val simp = simp ctxt selector;
     (*a step on the structure term t1 == t2 as one on the proposition, C t1 == C t2*)
     fun lift f t1 =
       f t1 |> Option.map (Drule.arg_cong_rule
@@ -363,6 +406,25 @@ fun of_goal ctxt goal =
          {concept = C, structure_term = thaw structure_term, inner = thaw inner,
           prop = thaw prop, equation = Option.map (Lazy.map thaw_thm) equation}
       end);
+
+(*The form of a value argument t (CONCEPT_SKELETON_MATCHING_PLAN.md 2.1), in beta-eta normal
+  form: t rewritten by the selector Simpset and normalised again, as a structure term is, its
+  schematic variables fixed meanwhile; t == the form, none where the two are the same*)
+fun of_value_arg ctxt t =
+  if not (Concept_Type.may_rewrite ctxt t) then NONE
+  else
+    let
+      fun formed ctxt' t' =
+        simp ctxt' I t' |> Option.map (fn eq =>
+          (case normal ctxt' (Thm.term_of (Thm.rhs_of eq)) of
+            SOME eq' => Thm.transitive eq eq'
+          | NONE => eq));
+    in
+      if Term.maxidx_of_term t = ~1 then formed ctxt t
+      else
+        let val {context, fix, thaw_thm, ...} = Concept_Type.fix_schematics ctxt [t]
+        in Option.map thaw_thm (formed context (fix t)) end
+    end;
 
 (*the form of the concept fact that prop states, Trueprop (C t); there is no theorem*)
 fun of_prop thy prop =
@@ -484,6 +546,7 @@ end;
 
 type form = Form.form;
 val form_of_goal = Form.of_goal;
+val form_of_value_arg = Form.of_value_arg;
 val form_prop = Form.prop;
 val form_equation = Form.equation;
 
@@ -536,6 +599,83 @@ fun schematic_head form =
   (case Term.head_of (Form.structure_term form) of head as Var _ => SOME head | _ => NONE);
 
 
+(* structure positions and value positions *)
+
+(*The argument positions of an application whose head is a constant or a free variable
+  (CONCEPT_SKELETON_MATCHING_PLAN.md 0): a structure position where the type of the argument
+  is a concept type, of sort concept; a value position otherwise.  Where a rule is paired with a
+  goal, the goal's term decides.  The structure term of a concept fact is at a structure
+  position.  What stands at a structure position is taken apart again; a value argument, the
+  argument at a value position, is taken whole.  A variable, a constant, an abstraction and an
+  application with a schematic variable at its head are not taken apart.
+  structure_positions: the head and the arguments of t, each with whether it is at a structure
+  position, where t is so taken apart.  positions_by: the same, a position being a structure
+  position where its type satisfies at_structure*)
+fun positions_by at_structure t =
+  let fun position u = (u, at_structure (fastype_of u)) in
+    (case Term.strip_comb t of
+      (_, []) => NONE
+    | (head as Const _, args) => SOME (head, map position args)
+    | (head as Free _, args) => SOME (head, map position args)
+    | _ => NONE)
+  end;
+
+fun concept_typed thy T = Sign.of_sort thy (T, \<^sort>\<open>concept\<close>);
+
+fun structure_positions thy = positions_by (concept_typed thy);
+
+(*t with each value argument, as positions_by at_structure takes t apart, a schematic variable
+  ?v of its own numbered from i on; and the value arguments, in their order*)
+fun abstract_value_args at_structure i t =
+  let
+    fun walk u (n, args) =
+      (case positions_by at_structure u of
+        SOME (head, positions) => fold_map argument positions (n, args) |>> curry list_comb head
+      | NONE => (u, (n, args)))
+    and argument (u, true) acc = walk u acc
+      | argument (u, false) (n, args) = (Var (("v", i + n), fastype_of u), (n + 1, u :: args));
+    val (t', (_, args)) = walk t (0, []);
+  in (t', rev args) end;
+
+(*the value arguments of a structure term t, at every depth, in their order*)
+fun value_args thy = #2 o abstract_value_args (concept_typed thy) 0;
+
+(*conv at each value argument of ct, as positions_by at_structure takes it apart*)
+fun value_args_conv at_structure conv ct =
+  (case positions_by at_structure (Thm.term_of ct) of
+    SOME (_, positions) =>
+      fold (fn (_, at) => fn cv =>
+          Conv.combination_conv cv (if at then value_args_conv at_structure conv else conv))
+        positions Conv.all_conv ct
+  | NONE => Conv.all_conv ct);
+
+(*t with each value argument a schematic variable of its own, of an index above those of t,
+  which stands for any term: as a query of the net (Key_Entries.candidates_unifying), t without
+  schematic variables, its candidates are the entries whose structure terms match t at its
+  structure positions, and perhaps others*)
+fun structure_query thy t =
+  #1 (abstract_value_args (concept_typed thy) (Term.maxidx_of_term t + 1) t);
+
+(*The value arguments of t, each with the term at its position in s, the structure term of a
+  rule, in their order, where s matches t literally at the structure positions of t under env,
+  which this extends; none where it does not.  Where t is not taken apart at a position, s and t
+  are matched there as a whole*)
+fun match_structure thy (s, t) env =
+  let
+    fun walk (s', t') (pairs, env') =
+      (case (structure_positions thy s', structure_positions thy t') of
+        (SOME (head', args'), SOME (head, args)) =>
+          if length args' <> length args then raise Pattern.MATCH
+          else fold argument (map #1 args' ~~ args) (pairs, Pattern.match thy (head', head) env')
+      | _ => (pairs, Pattern.match thy (s', t') env'))
+    and argument (s', (t', true)) (pairs, env') = walk (s', t') (pairs, env')
+      | argument (s', (t', false)) (pairs, env') = ((s', t') :: pairs, env');
+  in
+    SOME (walk (s, t) ([], env) |>> rev)
+      handle Pattern.MATCH => NONE | Pattern.Pattern => NONE
+  end;
+
+
 (* entries of one proposition *)
 
 (*a term with its schematic variables named in the order in which they first occur: the same
@@ -585,6 +725,32 @@ fun mask_of th0 ctxt = Raw_Simplifier.simproc_can_use_thm ctxt th0;
   brought in, by their places in the order of canonical on its proposition*)
 type depth_record = {closed: bool, brought: int list * int list};
 type depth = {walked: string list, record: depth_record option};
+
+(*the names of the term and the type variables of a proposition, in the order of canonical*)
+fun canonical_variables prop =
+  (map #1 (rev (Term.add_vars prop [])), map #1 (rev (Term.add_tvars prop [])));
+
+(*the places in names of those of xs that it has*)
+fun places_in names xs =
+  map_filter (fn x => (case find_index (fn y => y = x) names of ~1 => NONE | i => SOME i)) xs;
+
+(*a record with its positions moved from the variables of prop onto those of prop', which calls
+  them as rename and renameT say*)
+fun moved_record prop (rename, renameT) prop' ({closed, brought = (is, js)}: depth_record) =
+  let
+    val (names, tnames) = canonical_variables prop;
+    val (names', tnames') = canonical_variables prop';
+  in
+    {closed = closed,
+     brought =
+      (places_in names' (map_filter (rename o nth names) is),
+       places_in tnames' (map_filter (renameT o nth tnames) js))}: depth_record
+  end;
+
+(*a depth with its record moved so (32.4, 32.5)*)
+fun moved_depth prop renames prop' : depth option -> depth option =
+  Option.map (fn {walked, record} =>
+    {walked = walked, record = Option.map (moved_record prop renames prop') record});
 
 (*an entry as the table keeps it.  name: as entry has it; depth: none for an entry that is in the
   table in its own right; through_body: made at an instance in a concept, by the import or by a
@@ -824,23 +990,36 @@ fun join f (es as Key_Entries {by_prop, ...}, es' as Key_Entries {by_prop = by_p
 fun matching_groups groups net t =
   map (the o Termtab.lookup groups) (Net.match_term net (Envir.beta_eta_contract t));
 
-fun candidates select t (Key_Entries {by_prop, groups, net, ...}) =
+(*those that the net gives a query whose variables stand for any term, each once*)
+fun unifying_groups groups net q = map (the o Termtab.lookup groups) (Net.unify_term net q);
+
+fun candidates_by groups_of select t (Key_Entries {by_prop, groups, net, ...}) =
   let
     val found =
-      matching_groups groups net t
+      groups_of groups net t
       |> maps (fn {entries, ...} => filter (select o #1) (Termtab.dest entries));
   in if length found = Termtab.size by_prop then by_prop else Termtab.make found end;
 
+fun candidates select t es = candidates_by matching_groups select t es;
+fun candidates_unifying select q es = candidates_by unifying_groups select q es;
+
+(*the entries of the groups gs merged in the order of the key*)
+fun merged ord gs =
+  merge_all_ordered (key_ord ord)
+    (map (fn {in_order, ...} => list_seq (Lazy.force in_order)) gs);
+
 fun ordered read (Key_Entries {groups, net, ord, ...}) =
-  let
-    val gs =
-      (case read of
-        NONE => Termtab.fold (cons o #2) groups []
-      | SOME t => matching_groups groups net t);
-  in
-    merge_all_ordered (key_ord ord)
-      (map (fn {in_order, ...} => list_seq (Lazy.force in_order)) gs)
-  end;
+  merged ord
+    (case read of
+      NONE => Termtab.fold (cons o #2) groups []
+    | SOME t => matching_groups groups net t);
+
+fun ordered_unifying q (Key_Entries {groups, net, ord, ...}) =
+  merged ord (unifying_groups groups net q);
+
+fun beyond q t (Key_Entries {net, ...}) =
+  let val literal = Net.match_term net (Envir.beta_eta_contract t)
+  in exists (fn s => not (member (op aconv) literal s)) (Net.unify_term net q) end;
 
 (*The net has the structure term of each group once, and nothing else; a group has the
   entries of the key under its structure term as by_prop has them, in the order of the key.
@@ -1221,6 +1400,74 @@ fun entry_constants thy (s: stored) =
     SOME (_, _, t) => Term.add_const_names t []
   | NONE => []);
 
+
+(* the simplified shape of an entry (CONCEPT_SKELETON_MATCHING_PLAN.md 11.3, 11.4) *)
+
+(*a value argument a == a': by the closing simpset of the contextual simpset of ctxt, as the lookup
+  table simplifies a fact (further_forms), within the bound of its own counter; none where that
+  reaches the bound or changes nothing*)
+fun simplify_value ctxt a =
+  let val closing = Concept_Type.closing_simpset ctxt (Concept_Type.contextual_simpset ctxt) in
+    Concept_Type.closing_rewrite ctxt closing (Thm.cterm_of ctxt a)
+    |> Option.mapPartial (Option.filter (not o Thm.is_reflexive))
+  end;
+
+(*The simplified shape of the rule th of thy: th with each value argument of the structure term
+  of its conclusion simplified once by simplify_value in ctxt, its schematic variables fixed
+  meanwhile; an argument whose simplification fails or reaches the bound stays.  The positions
+  are those of th as it is, with no goal to decide: a type variable that a concept type may
+  instantiate makes a structure position (0 of the plan).  None where nothing changes; ctxt is
+  forced only where th has a value argument*)
+fun simplified_shape_of thy ctxt0 th =
+  let
+    fun may_be_concept T =
+      concept_typed thy T orelse
+      (case T of
+        TFree (_, S) => Sign.subsort thy (\<^sort>\<open>concept\<close>, S)
+      | TVar (_, S) => Sign.subsort thy (\<^sort>\<open>concept\<close>, S)
+      | _ => false);
+    val concl = Thm.concl_of th;
+    val has_value_arg =
+      (case (dest_fact thy concl, try (Term.dest_comb o HOLogic.dest_Trueprop) concl) of
+        (SOME (_, _, t), SOME (_, t0)) =>
+          t0 aconv t andalso not (null (#2 (abstract_value_args may_be_concept 0 t)))
+      | _ => false);
+  in
+    if not has_value_arg then NONE
+    else
+      let
+        val ctxt = Lazy.force ctxt0;
+        fun simplify ct =
+          Concept_Type.fixing ctxt [Thm.term_of ct] (fn ctxt' => fn _ => fn fix =>
+            let val a = fix (Thm.term_of ct) in
+              the_default (Thm.reflexive (Thm.cterm_of ctxt' a))
+                (Option.join (\<^try>\<open>simplify_value ctxt' a\<close>))
+            end);
+        val th' =
+          th
+          |> Conv.fconv_rule (Conv.concl_conv ~1
+              (HOLogic.Trueprop_conv (Conv.arg_conv (value_args_conv may_be_concept simplify))))
+          |> Conv.fconv_rule Drule.beta_eta_conversion |> Drule.zero_var_indexes;
+      in if canonical (Thm.prop_of th') aconv canonical (Thm.prop_of th) then NONE else SOME th' end
+  end;
+
+(*of each entry that has a simplified shape, the canonical proposition of the shape, by the
+  canonical proposition of the entry: what tells the search that the two are of one source.  A
+  record outlives its shape where a deletion takes the shape, or where the entry is registered
+  again under another simpset; only a record whose shape stands in the table at its key counts
+  (simplified_shape)*)
+structure Simplified_Shapes = Generic_Data
+(
+  type T = term Termtab.table;
+  val empty = Termtab.empty;
+  fun merge data = Termtab.join (K #1) data;
+);
+
+fun note_shape (th, th') =
+  Simplified_Shapes.map
+    (Termtab.update (canonical (Thm.prop_of th), canonical (Thm.prop_of th')));
+
+
 local
 
 (*the two parts of the table: nothing outside this block writes them.  The part of the theory
@@ -1415,10 +1662,43 @@ fun put_rows (rows: row list) = fold (fn (place, (_, s)) => insert place s) rows
 (*The only writer of the part of the theory that adds.  made gets the theory before anything
   of this registration is in it; what it gives goes in at once, so no entry of a registration
   can hide the activation of another.  Each row goes in as the entry of its one source, joined
-  with the entry that is there and its sources; then what the traversals of the writing left of
-  the work that the limit stopped goes into the work*)
+  with the entry that is there and its sources; an unmasked row at the key of a structure brings
+  the row of its simplified shape, of the same source, where the rule has one, without a name
+  and with the depth moved onto the shape's proposition.  The shape comes after what made
+  gives, so this writing does not complete it; from then on it is an entry as any other, which
+  later declarations, late passes and the put-back after a deletion take.  Then what the
+  traversals of the writing left of the work that the limit stopped goes into the work*)
 fun write_theory (made: theory -> row list * work_delta list) thy =
-  let val (rows, deltas) = made thy in
+  let
+    val (rows0, deltas) = made thy;
+    val ctxt = Lazy.lazy (fn () => Proof_Context.init_global thy);
+    val shapes = Unsynchronized.ref (Termtab.empty: thm option Termtab.table);
+    fun shape th =
+      let val prop = Thm.prop_of th in
+        (case Termtab.lookup (! shapes) prop of
+          SOME r => r
+        | NONE =>
+            let val r = simplified_shape_of thy ctxt (Thm.transfer thy th)
+            in Unsynchronized.change shapes (Termtab.update (prop, r)); r end)
+      end;
+    fun shape_row (((key, _), (source, s)): row) =
+      if key = schematic_key orelse no_structure_key key then []
+      else
+        (case #rules s of
+          Unmasked th =>
+            (case shape th of
+              SOME th' =>
+                [(((key, canonical (Thm.prop_of th')),
+                  (source,
+                   {concept = #concept s, rules = Unmasked (Thm.trim_context th'),
+                    user = #user s, safety = #safety s, pos = #pos s, name = Thm_Name.empty,
+                    depth = moved_depth (Thm.prop_of th) (SOME, SOME) (Thm.prop_of th') (#depth s),
+                    through_body = #through_body s})), (th, th'))]
+            | NONE => [])
+        | Masked _ => []);
+    val shaped = maps shape_row rows0;
+    val rows = rows0 @ map #1 shaped;
+  in
     thy |> Static.map (fn {entries, by_constant, declared, by_head, forward_acting, pending,
         joined, work} =>
       let
@@ -1437,6 +1717,7 @@ fun write_theory (made: theory -> row list * work_delta list) thy =
          forward_acting = forward_acting, pending = pending, joined = joined,
          work = fold (add_delta entries') deltas work}
       end)
+    |> Context.theory_map (fold (note_shape o #2) shaped)
   end;
 
 (*the entry that the theory has at this key of this proposition*)
@@ -1827,7 +2108,7 @@ fun add_context_fact {stated} mask fact written ctxt =
   only gives it its mark.  The concept facts of the context get the fact either way; so does
   the row of the source of the call beside the contextual part (Contextual_Sources), where the
   call has a source, outside a proof*)
-fun add_contextual arbitrary source (r: registration) ctxt0 =
+fun add_contextual_one arbitrary source (r: registration) ctxt0 =
   let
     val (key, prop) = place r;
     val e = entry_of own_note r;
@@ -1872,6 +2153,27 @@ fun add_contextual arbitrary source (r: registration) ctxt0 =
          else insert (key, prop) e tab) ctxt)
   end;
 
+(*add_contextual_one, and for a registration that is not masked, the same of the simplified
+  shape of its fact (simplified_shape_of), without a name, in the context as the first has left
+  it, where the fact has one; what is told is of the first.  A fact handed later at the shape's
+  place is not new, as one at a completed entry (32.4)*)
+fun add_contextual arbitrary source (r: registration) ctxt0 =
+  let val (result, ctxt) = add_contextual_one arbitrary source r ctxt0 in
+    if is_some (#mask r) then (result, ctxt)
+    else
+      (case
+        simplified_shape_of (Proof_Context.theory_of ctxt) (Lazy.value ctxt)
+          (Form.thm_of (#fact r))
+       of
+        SOME th' =>
+          (result,
+           #2 (add_contextual_one arbitrary source
+            {fact = Form.formed ctxt th', user = #user r, safety = #safety r, mask = #mask r,
+             pos = #pos r, name = Thm_Name.empty, base = #base r} ctxt)
+           |> Context.proof_map (note_shape (Form.thm_of (#fact r), th')))
+      | NONE => (result, ctxt))
+  end;
+
 (*whether the table has an entry at this place that serves a call with the mask: where
   add_contextual finds a registration there not new*)
 fun in_table ctxt mask (key, prop) =
@@ -1879,6 +2181,12 @@ fun in_table ctxt mask (key, prop) =
   (case Termtab.lookup (entries_of (Contextual.get ctxt) key) prop of
     SOME s => is_some (serving ctxt mask (#rules s))
   | NONE => false);
+
+(*the canonical proposition of the simplified shape of the entry whose canonical proposition is
+  prop, where the record of Simplified_Shapes has one that stands in the table at its key*)
+fun simplified_shape ctxt prop =
+  Termtab.lookup (Simplified_Shapes.get (Context.Proof ctxt)) prop
+  |> Option.mapPartial (Option.filter (fn shape => in_table ctxt NONE (name_key shape, shape)));
 
 (*the contextual part as a whole: a fact that the limit has cut is taken apart again on what
   its context had before (4A.5 of the plan of defining contexts)*)
@@ -2039,16 +2347,31 @@ fun now ctxt select (es: stored Termtab.table) =
                  through_body = #through_body s})
           | NONE => Termtab.delete prop))) es es;
 
-(*the contextual entries under key that read and select give (all of the key, or the candidates
-  of a structure term: Key_Entries.candidates), as now gives them, each joined with the entry of
-  the theory for its proposition where there is one.  Now and the join can change the theorem of
-  an entry, so this part is sorted at each read, not kept in order*)
+(*what a read of a key takes: all of it; the candidates of a structure term
+  (Key_Entries.candidates); those of a query whose variables stand for any term
+  (Key_Entries.candidates_unifying)*)
+datatype read = Whole | Of_Term of term | Of_Query of term;
+
+fun read_table read select es =
+  (case read of
+    Whole => Key_Entries.table es
+  | Of_Term t => Key_Entries.candidates select t es
+  | Of_Query q => Key_Entries.candidates_unifying select q es);
+
+fun read_ordered read es =
+  (case read of
+    Whole => Key_Entries.ordered NONE es
+  | Of_Term t => Key_Entries.ordered (SOME t) es
+  | Of_Query q => Key_Entries.ordered_unifying q es);
+
+(*the contextual entries under key that read and select give, as now gives them, each joined
+  with the entry of the theory for its proposition where there is one.  Now and the join can
+  change the theorem of an entry, so this part is sorted at each read, not kept in order*)
 fun contextual_entries ctxt select read key =
   let
     val es = contextual_key_entries ctxt key;
     val of_theory = Key_Entries.table (theory_key_entries (Proof_Context.theory_of ctxt) key);
-    val read_entries =
-      (case read of NONE => Key_Entries.table es | SOME t => Key_Entries.candidates select t es);
+    val read_entries = read_table read select es;
   in
     now ctxt select read_entries
     |> Termtab.map (fn prop => fn s' =>
@@ -2060,8 +2383,7 @@ fun contextual_entries ctxt select read key =
 fun entries_at ctxt select read key =
   let
     val es = theory_key_entries (Proof_Context.theory_of ctxt) key;
-    val of_theory =
-      (case read of NONE => Key_Entries.table es | SOME t => Key_Entries.candidates select t es);
+    val of_theory = read_table read select es;
     val contextual = contextual_entries ctxt select read key;
   in
     Termtab.fold (fn (prop, (s, _)) =>
@@ -2071,15 +2393,15 @@ fun entries_at ctxt select read key =
   end;
 
 (*those under key that read gives and keep accepts, in the order of their theorems, one by one:
-  the part of the theory in the order of its key (Key_Entries.ordered), merged with the few of
-  the context, sorted.  The two parts never tie: entries of distinct propositions have theorems
-  of distinct propositions*)
+  the part of the theory in the order of its key (read_ordered), merged with the few of the
+  context, sorted.  The two parts never tie: entries of distinct propositions have theorems of
+  distinct propositions*)
 fun ordered_entries_at ctxt keep read key : entry Seq.seq =
   let
     val contextual = contextual_entries ctxt (K true) read key;
     val rule_ord = Thm.thm_ord o apply2 first_rule;
   in
-    Key_Entries.ordered read (theory_key_entries (Proof_Context.theory_of ctxt) key)
+    read_ordered read (theory_key_entries (Proof_Context.theory_of ctxt) key)
     |> Seq.map_filter (fn (prop, (s, _)) =>
         if Termtab.defined contextual prop then NONE else SOME s)
     |> (fn xq =>
@@ -2093,20 +2415,42 @@ fun goal_structure ctxt goal = #3 (the (dest_fact (Proof_Context.theory_of ctxt)
 (*those under the key of the goal, in the order of their theorems*)
 fun entries_for ctxt goal =
   let val t = goal_structure ctxt goal
-  in Seq.list_of (ordered_entries_at ctxt (K true) NONE (key_of t)) end;
+  in Seq.list_of (ordered_entries_at ctxt (K true) Whole (key_of t)) end;
 
 fun goal_entry_seq keep ctxt goal =
-  let val t = goal_structure ctxt goal in ordered_entries_at ctxt keep (SOME t) (key_of t) end;
+  let val t = goal_structure ctxt goal in ordered_entries_at ctxt keep (Of_Term t) (key_of t) end;
 
 val candidate_entry_seq = goal_entry_seq (K true);
 val unclosed_candidate_entry_seq = goal_entry_seq (not o closed);
+
+(*the structure term of the goal and its structure query, the schematic variables of the goal
+  fixed, so that they meet only variables of entries*)
+fun structure_of_goal ctxt goal =
+  let
+    val t = goal_structure ctxt goal;
+    val fixed =
+      if Term.maxidx_of_term t = ~1 then t else #fix (Concept_Type.fix_schematics ctxt [t]) t;
+  in (t, structure_query (Proof_Context.theory_of ctxt) fixed) end;
+
+fun structure_entry_seq ctxt goal =
+  let val (t, q) = structure_of_goal ctxt goal
+  in ordered_entries_at ctxt (K true) (Of_Query q) (key_of t) end;
+
+fun structure_beyond ctxt goal =
+  let
+    val (t, q) = structure_of_goal ctxt goal;
+    val key = key_of t;
+  in
+    Key_Entries.beyond q t (theory_key_entries (Proof_Context.theory_of ctxt) key) orelse
+    Key_Entries.beyond q t (contextual_key_entries ctxt key)
+  end;
 
 (*Where the structure term has a variable at its head, its instances have every key: the keys in
   the order of their names.  Each key in the order of its theorems*)
 fun theory_entries_for thy pattern =
   let
     val ctxt = Proof_Context.init_global thy;
-    fun entries_at_key key = Seq.list_of (ordered_entries_at ctxt (K true) NONE key);
+    fun entries_at_key key = Seq.list_of (ordered_entries_at ctxt (K true) Whole key);
     val t = goal_structure ctxt pattern;
   in
     if is_Var (Term.head_of t)
@@ -2118,9 +2462,9 @@ fun theory_entries_for thy pattern =
 
 (*those without premises under the key of the structure term t, in no order*)
 fun entries_without_premises ctxt t =
-  entries_at ctxt Logic.no_prems (SOME t) (key_of t);
+  entries_at ctxt Logic.no_prems (Of_Term t) (key_of t);
 fun entries_without_premises_in_full ctxt t =
-  entries_at ctxt Logic.no_prems NONE (key_of t);
+  entries_at ctxt Logic.no_prems Whole (key_of t);
 
 
 (* introduction rules about an arbitrary structure *)
@@ -2134,7 +2478,7 @@ fun entries_without_premises_in_full ctxt t =
 
 (*all of them, of the theory and of the context, in the order of their theorems*)
 fun arbitrary_structure_rules ctxt =
-  Seq.list_of (ordered_entries_at ctxt (K true) NONE arbitrary_structure_key);
+  Seq.list_of (ordered_entries_at ctxt (K true) Whole arbitrary_structure_key);
 (*their rows that only activation reads, under the name of a concept or a relation's predicate,
   each with the proposition of its rule (its source), which tells the rules apart (31.4).  These
   rules are of the theory alone*)
@@ -2276,13 +2620,59 @@ fun instance_at ctxt inst th =
 
 fun instance_of ctxt env = instance_at ctxt (Concept_Type.instantiation env);
 
+(*v = u of v == u, its schematic variables as they are, which RS would rename*)
+fun obj_eq eq =
+  let val (v, u) = Thm.dest_equals (Thm.cprop_of eq) in
+    Thm.implies_elim
+      (Thm.instantiate' [SOME (Thm.ctyp_of_cterm v)] [SOME v, SOME u] @{thm meta_eq_to_obj_eq}) eq
+  end;
+
+(*ct == t, where ct and t differ only at places where an equation l == r of eqs has ct's l and
+  t's r: by congruence on the applications above those places*)
+fun congruent eqs t ct =
+  if Thm.term_of ct aconv t then Thm.reflexive ct
+  else
+    (case
+      find_first (fn eq =>
+        Thm.lhs_of eq aconvc ct andalso Thm.term_of (Thm.rhs_of eq) aconv t) eqs
+     of
+      SOME eq => eq
+    | NONE =>
+        let val (f, u) = Term.dest_comb t
+        in Conv.combination_conv (congruent eqs f) (congruent eqs u) ct end);
+
+(*What a rule makes of a goal.  Literal: its structure term matches that of the goal literally.
+  Structure: it matches at the structure positions of the goal literally and some value
+  arguments do not (CONCEPT_SKELETON_MATCHING_PLAN.md 2.1).  The first premises of matched, one
+  for each of those, are the argument equations, goal's argument = rule's argument, which a call
+  closes at the match or else takes no step of the rule; the theorem gives the goal as it is
+  written.  forms: for each equation, in their order, the equation closed where comparison 1 or
+  2 closed it in the goal's simplified writing or comparison 2 in its writing.  Not_Literal: the
+  concept of the rule gives that of the goal, and its structure term matches the goal's neither
+  literally nor, where in_form is given, at the structure positions.  Unmatched: none of these*)
+datatype match =
+    Literal of matched
+  | Structure of {matched: matched, forms: thm option list}
+  | Not_Literal
+  | Unmatched;
+
 (*A rule ... ==> N s on a goal C t, N being C or entailing it as the search reads entailments:
-  s is matched against t as written, and nothing else (3 of the search plan).  The schematic
-  variables of the goal stay.  Those of the rule have index 0; the ones that the match leaves
-  get an index that no other call gives.  The goal is given once for all entries tried on it:
-  what the distance reads of it is computed at most once.  trace: whether a rule that does not
-  apply says why, which the caller decides*)
-fun match_rule ctxt {trace} goal =
+  s is matched against t as written (3 of the search plan).  Where that fails and in_form is
+  given, s against t at the structure positions of t as written (match_structure), then each
+  value argument v of t in turn, the values found before in place, against the term u at its
+  position in s (2.2, 11.4 of the plan): literally (comparison 1); else where the form of u at
+  those values, which in_form entry gives where it differs from u, matches v, no schematic
+  variable of the goal getting another value (comparison 2); else, where goal_side entry gives
+  v == v', the simplified writing of v, the two compared again with v'.  Of a pair that
+  comparison 2 or one with v' closes the argument equation v = u is closed; of any other, its
+  equation is v = u, or v' = u where there is v', for the third comparison; where may_close
+  refuses one, the rule does not match.  An equation is at the values of all.  The variables
+  of the rule that the open equations alone have stay.  The schematic variables of the goal
+  stay.  Those of the rule have index 0; the ones that the match leaves get an index that no
+  other call gives.  The goal is given once for all entries tried on it: what the distance reads
+  of it is computed at most once.  trace: whether a rule that does not apply literally says
+  why, which the caller decides*)
+fun match_entry ctxt {trace, in_form, goal_side, may_close} goal =
   let
     val thy = Proof_Context.theory_of ctxt;
     val (C, _, t) = the (dest_fact thy goal);
@@ -2292,7 +2682,7 @@ fun match_rule ctxt {trace} goal =
         |> maps (fn fact => Concept_Package.given_in_search thy fact t)
         |> filter (fn P => entails_in_search thy P C));
   in
-    fn ({concept = N, rule, pos, ...}: entry) =>
+    fn entry as ({concept = N, rule, pos, ...}: entry) =>
       let
         val i = fresh_index (Term.maxidx_of_term goal);
         val shift = Logic.incr_indexes ([], i);
@@ -2300,24 +2690,24 @@ fun match_rule ctxt {trace} goal =
 
         (*under trace, a rule of a concept that gives that of the goal says why it does not
           apply; a rule of another concept is passed over in silence*)
-        fun dropped reason =
-          (if trace then
+        fun say reason =
+          if trace then
             tracing ("concept_fact: the rule " ^ Thm.string_of_thm ctxt rule ^ Position.here pos ^
               " does not apply to " ^ Syntax.string_of_term ctxt goal ^ ": " ^ reason)
-           else ();
-           NONE);
+          else ();
 
         (*the instance of the rule under a matcher of s, in beta-eta normal form like the goal and
           the premises handed back*)
         fun instance env = instance_of ctxt env (Thm.incr_indexes i rule);
-        fun instantiated env =
-          Envir.beta_eta_contract o Term_Subst.instantiate (Concept_Type.instantiation env) o shift;
+        fun at env =
+          Envir.beta_eta_contract o Term_Subst.instantiate (Concept_Type.instantiation env);
+        fun instantiated env = at env o shift;
       in
         (case
           if N = C then SOME NONE
           else Option.map SOME (Concept_Package.entailment_in_search thy N C)
          of
-          NONE => NONE
+          NONE => Unmatched
         | SOME up =>
             let
               (*N u ==> C u*)
@@ -2325,7 +2715,7 @@ fun match_rule ctxt {trace} goal =
                 (case up of SOME {entailment, ...} => th RS Lazy.force entailment | NONE => th);
               fun result premises derive =
                 if exists (fn prem => prem aconv goal) premises then
-                  dropped "one of its premises is the goal"
+                  (say "one of its premises is the goal"; NONE)
                 else
                   SOME
                    {premises = premises, rule = Lazy.lazy derive,
@@ -2336,6 +2726,56 @@ fun match_rule ctxt {trace} goal =
                         | SOME {distance, ...} =>
                             concept_distance thy N (Lazy.force presupposed) distance)),
                     discharged = []};
+
+              (*the argument equation w = u of a pair, at env*)
+              fun argument_equation env ((u, w), _, _) =
+                HOLogic.mk_Trueprop (HOLogic.mk_eq (w, at env u));
+
+              (*The rule at env with the value arguments v of the goal in place of the terms u
+                at their positions, of pairs ((u, w), formed, side): the equations w = u as its
+                first premises, w being v or v'.  The variables are fixed while the theorem is
+                made, an equation assumed and the conclusion turned into the goal by congruence
+                (congruent), the equation read backwards, through v == v' (side) where w is v'.
+                formed, at env: u == v where comparison 2 matched v; u == v' where comparison 1
+                or 2 matched v', w being v*)
+              fun generalised env unequal =
+                let
+                  val equations = map (argument_equation env) unequal;
+                  val premises = map (instantiated env) (Thm.prems_of rule);
+                  fun derive () =
+                    let val th = instance env in
+                      Concept_Type.fixing ctxt [goal, Thm.prop_of th]
+                        (fn ctxt' => fn freeze => fn fix =>
+                          let
+                            val assumed = map (Thm.cterm_of ctxt' o fix) equations;
+                            fun backwards (ceq, (_, formed, side)) =
+                              let val b = Thm.symmetric (Thm.assume ceq RS @{thm eq_reflection})
+                              in
+                                (case (formed, side) of
+                                  (NONE, SOME e) => Thm.transitive b (Thm.symmetric (freeze e))
+                                | _ => b)
+                              end;
+                          in
+                            freeze th |> entail
+                            |> Conv.fconv_rule (Conv.concl_conv ~1
+                                (congruent (map backwards (assumed ~~ unequal)) (fix goal)))
+                            |> Drule.implies_intr_list assumed
+                          end)
+                    end;
+                  val inst = Concept_Type.instantiation env;
+                  (*v = u, through v == v' where comparison 1 or 2 matched v'*)
+                  fun closing side eq =
+                    let val eq' = instance_at ctxt inst eq in
+                      obj_eq (Thm.symmetric
+                        (case side of SOME e => Thm.transitive eq' (Thm.symmetric e) | NONE => eq'))
+                    end;
+                in
+                  result (equations @ premises) derive
+                  |> Option.map (fn matched =>
+                    {matched = matched,
+                     forms =
+                      map (fn (_, formed, side) => Option.map (closing side) formed) unequal})
+                end;
             in
               (case try (Pattern.match thy (s, t)) (Vartab.empty, Vartab.empty) of
                 SOME env =>
@@ -2345,17 +2785,96 @@ fun match_rule ctxt {trace} goal =
                       else
                         Concept_Type.fixing ctxt (goal :: premises) (fn _ => fn freeze => fn _ =>
                           entail (freeze (instance env))))
+                    |> (fn SOME matched => Literal matched | NONE => Unmatched)
                   end
-              | NONE => dropped "its structure does not match that of the goal")
+              | NONE =>
+                  (say "its structure does not match that of the goal";
+                    (case in_form of
+                      NONE => Not_Literal
+                    | SOME form_of =>
+                        (case match_structure thy (s, t) (Vartab.empty, Vartab.empty) of
+                          NONE => Not_Literal
+                        | SOME (pairs, env0) =>
+                            let
+                              val form = form_of entry;
+                              (*v == v', the simplified writing of v in beta-eta normal form*)
+                              val side =
+                                (case goal_side of
+                                  SOME f =>
+                                    Option.map (Conv.fconv_rule
+                                      (Conv.arg_conv Drule.beta_eta_conversion)) o f entry
+                                | NONE => K NONE);
+                              (*a match that gives no schematic variable of the goal another
+                                value*)
+                              fun of_rule (tyenv, tenv) =
+                                Vartab.forall (fn (xi as (_, j), (S, T)) =>
+                                  j >= i orelse T = TVar (xi, S)) tyenv andalso
+                                Vartab.forall (fn (xi as (_, j), (T, u)) =>
+                                  j >= i orelse u aconv Var (xi, T)) tenv;
+                              (*comparison 2: the form of u at env matched against v*)
+                              fun in_form_of env (u, v) =
+                                form (at env u) |> Option.mapPartial (fn eq =>
+                                  (case try (Pattern.match thy (Thm.term_of (Thm.rhs_of eq), v)) env
+                                   of
+                                    SOME env' => if of_rule env' then SOME (env', eq) else NONE
+                                  | NONE => NONE));
+                              (*comparisons 1 and 2 of u against w, with u == w where 2 matched*)
+                              fun compared env (u, w) =
+                                (case try (Pattern.match thy (u, w)) env of
+                                  SOME env' => SOME (env', NONE)
+                                | NONE => Option.map (apsnd SOME) (in_form_of env (u, w)));
+                              (*the value arguments in turn, the values flowing on: those that
+                                do not match as written, as generalised takes them*)
+                              fun value_arg (pair as (u, v)) (env, unequal) =
+                                (case compared env pair of
+                                  SOME (env', NONE) => (env', unequal)
+                                | SOME (env', formed) => (env', (pair, formed, NONE) :: unequal)
+                                | NONE =>
+                                    (case side v of
+                                      NONE => (env, (pair, NONE, NONE) :: unequal)
+                                    | SOME e =>
+                                        let val v' = Thm.term_of (Thm.rhs_of e) in
+                                          (case compared env (u, v') of
+                                            SOME (env', formed) =>
+                                              (env',
+                                                (pair,
+                                                  SOME (the_default
+                                                    (Thm.reflexive (Thm.cterm_of ctxt (at env u)))
+                                                    formed),
+                                                  SOME e) :: unequal)
+                                          | NONE => (env, ((u, v'), NONE, SOME e) :: unequal))
+                                        end));
+                              fun refused env (pair as (_, NONE, _)) =
+                                    not (may_close (argument_equation env pair))
+                                | refused _ _ = false;
+                            in
+                              (case fold value_arg pairs (env0, []) of
+                                (_, []) => Unmatched
+                              | (env, unequal) =>
+                                  if exists (refused env) unequal then Unmatched
+                                  else
+                                    (case generalised env (rev unequal) of
+                                      SOME by_values => Structure by_values
+                                    | NONE => Unmatched))
+                            end))))
             end)
       end
   end;
 
+(*the same where only a literal match counts: for the readers of the table that match
+  literally (CONCEPT_SKELETON_MATCHING_PLAN.md 2.5)*)
+fun match_rule ctxt {trace} goal =
+  let
+    val matching =
+      match_entry ctxt {trace = trace, in_form = NONE, goal_side = NONE, may_close = K true} goal
+  in fn entry => (case matching entry of Literal matched => SOME matched | _ => NONE) end;
+
 (*The most general instance of P at which u, a term made of P, is also an instance of s, a term
-  of a rule, whose variables are not those of P; none where there is no such instance.  P is a
-  pattern: its schematic term and type variables stand for anything, all else for itself.  Where
-  it has none, and where s or u is no higher-order pattern, P as it is: what then matches s
-  against u has the variables of P fixed, as match_rule has those of a goal*)
+  of a rule, whose variables are not those of P; none where there is no such instance.  Variables
+  of u that P has not (as structure_query makes them) stand for anything too.  P is a pattern:
+  its schematic term and type variables stand for anything, all else for itself.  Where it has
+  none, and where s or u is no higher-order pattern, P as it is: what then matches s against u
+  has the variables of P fixed, as match_rule has those of a goal*)
 fun instance_meeting ctxt =
   let val quiet = Context.Proof (Loop.quiet ctxt) in
     fn (s, u) => fn P =>
@@ -2363,11 +2882,12 @@ fun instance_meeting ctxt =
         if i = ~1 then SOME P
         else
           let
-            val s' = Logic.incr_indexes ([], i + 1) s;
+            val j = Int.max (i, Term.maxidx_of_term u);
+            val s' = Logic.incr_indexes ([], j + 1) s;
             (*as Pure.term s' and Pure.term u: the types of the two are unified first*)
             val env =
               Pattern.unify quiet (apply2 Logic.mk_term (s', u))
-                (Envir.empty (Term.maxidx_term s' i));
+                (Envir.empty (Term.maxidx_term s' j));
           in SOME (Envir.beta_eta_contract (Envir.norm_term env P)) end
           handle Pattern.Unif => NONE | Pattern.Pattern => SOME P
       end
@@ -7116,39 +7636,14 @@ fun unifier_instantiation env =
        Vartab.map (K (apsnd (Envir.norm_term env))) (Envir.term_env env))
   end;
 
-(*the names of the term and the type variables of a proposition, in the order of canonical*)
-fun canonical_variables prop =
-  (map #1 (rev (Term.add_vars prop [])), map #1 (rev (Term.add_tvars prop [])));
-
-(*the places in names of those of xs that it has*)
-fun places_in names xs =
-  map_filter (fn x => (case find_index (fn y => y = x) names of ~1 => NONE | i => SOME i)) xs;
-
-(*a record with its positions moved from the variables of prop onto those of prop', which calls
-  them as rename and renameT say*)
-fun moved_record prop (rename, renameT) prop' ({closed, brought = (is, js)}: depth_record) =
-  let
-    val (names, tnames) = canonical_variables prop;
-    val (names', tnames') = canonical_variables prop';
-  in
-    {closed = closed,
-     brought =
-      (places_in names' (map_filter (rename o nth names) is),
-       places_in tnames' (map_filter (renameT o nth tnames) js))}: depth_record
-  end;
 
 (*The row of a registration r under a source, with the depth note of what r was made from: its
   depth, none for an entry in its own right, and whether it has passed through an instance in a
-  concept; the positions of the record moved from the variables of prop onto those of r's
-  proposition, which r calls as renames says (32.4, 32.5)*)
+  concept; the depth moved from the variables of prop onto those of r's proposition, which r
+  calls as renames say (moved_depth)*)
 fun noted_row prop renames ((depth, through_body): depth option * bool) source r =
-  let
-    val depth' =
-      depth |> Option.map (fn {walked, record} =>
-        {walked = walked,
-         record =
-           Option.map (moved_record prop renames (Thm.prop_of (Form.thm_of (#fact r)))) record});
-  in row_at (place r) source (depth', through_body) r end;
+  row_at (place r) source
+    (moved_depth prop renames (Thm.prop_of (Form.thm_of (#fact r))) depth, through_body) r;
 
 (*whether the theory, or extra, has an entry of the proposition, as the theory writes it*)
 fun known_in thy extra prop =
@@ -7569,11 +8064,12 @@ fun completing thy (registered, deltas) more =
          more ctxt);
   in (registered @ completed, deltas @ deltas') end;
 
-(*Every registration in a theory: what it puts is completed against the recorded declarations,
-  in the same writing.  The entries are completed as the rows give them, joined.  One that is
-  new to the theory is completed; one that the theory has only where the registration joins it
-  into an entry that completion takes further (completion_covers): a more open depth, a
-  stronger mark, or one that has not passed through an instance in a concept*)
+(*Every registration in a theory: the rows that made gives are completed against the recorded
+  declarations, in the same writing (not their simplified shapes, which write_theory adds
+  after).  The entries are completed as the rows give them, joined.  One that is new to the
+  theory is completed; one that the theory has only where the registration joins it into an
+  entry that completion takes further (completion_covers): a more open depth, a stronger mark,
+  or one that has not passed through an instance in a concept*)
 fun register_theory (made: theory -> row list * work_delta list) =
   write_theory (fn thy => completing thy (made thy) (K []));
 

@@ -9,6 +9,16 @@ theory Selector_Rule_World
   imports S1_World
 begin
 
+text \<open>These tests are about what the feed stores, so three rewrites leave the simpset of the
+  theory, which gives an entry its simplified shape and a goal its simplified writing (11.3 and
+  11.4 of CONCEPT_SKELETON_MATCHING_PLAN.md).  With Pow_iff, an entry would have its new form
+  already as its shape, and a goal written with the left side would meet it; with Collect_mem_eq
+  and the procedure Collect_mem, an entry on {x. x \<in> ?S}, as r3, would have the shape
+  sfm (sfp ?S), which meets every goal on sfp\<close>
+
+declare Pow_iff [simp del] Collect_mem_eq [simp del]
+declare [[simproc del: Collect_mem]]
+
 concept 'a sfm = carrier :: "'a set"
 concept 'a sfg = carrier :: "'a set" + one :: 'a
 

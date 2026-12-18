@@ -34,7 +34,7 @@ struct
     known already where the goal is in known, with the outcome that it would give*)
   fun step closes known stop_at (goal, rule, conds, goals) : (int, int, int) K.step =
     {rule = rule, premises = map K.Condition conds @ map (fn g => K.Subgoal (g, true)) goals,
-     leap = 0,
+     leap = 0, after_unconditional = false,
      tried =
       if forall (fn c => c = 0) conds then NONE
       else if member (op =) known (goal, rule) then SOME (Lazy.value (rule, close_in_order closes conds))

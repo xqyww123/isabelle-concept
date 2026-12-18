@@ -51,10 +51,10 @@ local
          solved = K (K ()), simplify = K I, as_written = I, reading = V.reading (fn c => c = 0),
          judged = K (), trace = false, unconditional = unconditional};
       fun at_match _ ({rule, premises, leap, ...}: (int, int, int) K.step) : (int, int, int) K.step =
-        {rule = rule, leap = leap, tried = NONE,
+        {rule = rule, leap = leap, after_unconditional = false, tried = NONE,
          premises = map (fn K.Condition c => K.Condition (if even c then 0 else c) | p => p) premises};
       fun tried head ({rule, premises, leap, ...}: (int, int, int) K.step) : (int, int, int) K.step =
-        {rule = rule, leap = leap, premises = premises,
+        {rule = rule, leap = leap, after_unconditional = false, premises = premises,
          tried =
           if exists (fn K.Condition _ => true | _ => false) premises then
             SOME (Lazy.lazy (fn () =>

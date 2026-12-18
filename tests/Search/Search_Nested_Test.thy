@@ -840,7 +840,8 @@ proof -
       (*This search has cgrp (ub G 0) under way, by ub_f, when the search inside for
         cgrp (uq G 0), started to give the premise of ua_0 its form, proves it.  The second
         premise of ut_a0 is that goal, not taken from the search inside: ut_b and ub_f give the
-        solution*)
+        solution.  Its least limit also pins that the step through value arguments comes after
+        the others (CONCEPT_SKELETON_MATCHING_PLAN.md 2.3)*)
       ("a goal proved by a search inside is not taken while this search has it under way",
         "found: cgrp (ut G 0) by ut_b [(cgrp (ub G 0) by ub_f [(grp (uf G 0) by uf_grp), " ^
           "(grp (uf G 1) by uf_grp), (grp (uf G 2) by uf_grp)])]; conditions []; calls 1",
@@ -919,7 +920,7 @@ proof -
         "found: grp (ll1 G G' x) by ll1_grp [cond cgrp (center G') \<longrightarrow> x \<in> l1core G G' = " ^
           "cgrp (center G') \<longrightarrow> x \<in> mon.carrier (grp.mon G), cond x \<in> l1core G G']; " ^
           "conditions [cgrp (center G') \<longrightarrow> x \<in> mon.carrier (grp.mon G), x \<in> l1core G G']; calls 5",
-        search 11 "grp (ll1 G G' x)"),
+        search 12 "grp (ll1 G G' x)"),
       ("stopped at the top goal",
         "stopped; calls 0",
         search 0 "grp (ll1 G G' x)"),
@@ -977,11 +978,12 @@ proof -
         of the top goal that L kept for the premise of vi_g went when that premise was
         simplified again: L does not give up, and the premise of vt_h stays as written.
         Twenty goals: as there, N proves cgrp (vp G 1) again, and inside L the branch that takes
-        the premise of vi_g through the goal of its form is dropped, and that goal is not told*)
+        the premise of vi_g through the goal of its form is dropped, and that goal is not told;
+        the matching at structure positions (CONCEPT_SKELETON_MATCHING_PLAN.md 2) tells one more*)
       ("the marks of a goal go when it is told",
         "found: cgrp (vt G 1) by vt_h [(grp (box G (vcore G 1)) by box_grp" ^
           ")]; conditions []; calls 3",
-        search 20 "cgrp (vt G 1)"),
+        search 21 "cgrp (vt G 1)"),
       (*the line of the premise of vi_g is one of L, which does not trace*)
       ("there the premise of vt_h has no other form", "",
         S.forms ctxt (fn ctxt' => S.search ctxt' NONE "cgrp (vt G 1)")),
@@ -993,12 +995,12 @@ proof -
         five calls.  Only vz_t leaves a condition.  A solution of a goal already solved without
         conditions is not recorded, and the branch of vt_h is dropped once its premise has been
         told again: the steps of that premise are not made, so the goal of its form is not told.
-        23 goals*)
+        23 goals, and two more that the matching at structure positions tells*)
       ("a search gives up for a goal that still waits when it ends",
         "found: cgrp (vz G) by vz_t [(cgrp (vt G 2) by vt_q2 [(cgrp (vq G) by vq_g" ^
           ")]), cond cyclic (mon.carrier (grp.mon G))]; " ^
           "conditions [cyclic (mon.carrier (grp.mon G))]; calls 5",
-        search 23 "cgrp (vz G)"),
+        search 25 "cgrp (vz G)"),
       ("stopped one goal before the first solution",
         "stopped; calls 2",
         search 10 "cgrp (vz G)"),
@@ -1067,7 +1069,7 @@ proof -
         "found: grp (gprod I (\<lambda>i. box G {y. Q i \<longrightarrow> y \<in> hcore G I})) by gprod_grp " ^
           "[!!i_. i_ \<in> I ==> (grp (box G {y. Q i_ \<longrightarrow> y \<in> hcore G I}) by box_grp" ^
           ")]; conditions []; calls 2",
-        search 6 "grp (gprod I (\<lambda>i. box G {y. Q i \<longrightarrow> y \<in> hcore G I}))"),
+        search 8 "grp (gprod I (\<lambda>i. box G {y. Q i \<longrightarrow> y \<in> hcore G I}))"),
       (*tcore G stands twice in the goal, and the selector Simpset asks for cgrp (tcen G) twice
         where the goal is given its form, and once more for the form of the premise of
         box_grp: the first search inside proves it by tcen_comm, whose premise on tick G is

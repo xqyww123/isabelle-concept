@@ -71,9 +71,10 @@ session Concept_Search_Test in "Search" = Concept +
     and depth, values of the variables that a rule leaves, and the cache of whole searches
     (ai-artifacts/CONCEPT_FACT_SEARCH_NO_EXTENSION_PLAN.md, CONCEPT_FACT_CONDITION_PLAN.md,
     WITH_CONCEPT_CACHE_PLAN.md 8.1), the index within a key of the intro table
-    (concept_A_within_key_index_design_2026-12-12), and what a tool asks of a lemma: the
-    attribute that declares it and the rules that cover it, with their names (Covering_Test),
-    and of a proposition: the rules that apply to it (Rules_Of_Test).
+    (concept_A_within_key_index_design_2026-12-12), the matching at structure positions
+    (CONCEPT_SKELETON_MATCHING_PLAN.md), and what a tool asks of a lemma: the attribute that
+    declares it and the rules that cover it, with their names (Covering_Test), and of a
+    proposition: the rules that apply to it (Rules_Of_Test).
     A rule of a test world is stated with sorry.
     The proofs are checked in place, so that the checks in them run in order.  Some tests also
     write what they check to a file NAME.out next to their theory.
@@ -117,6 +118,7 @@ session Concept_Search_Test in "Search" = Concept +
     Key_Index_Search_Test
     Covering_Test
     Rules_Of_Test
+    Skeleton_Matching_Test
 
 session Concept_Declaration_Test in "Declaration" = Concept +
   description "

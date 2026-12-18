@@ -20,7 +20,8 @@ ML \<open>
      steps = fn _ => fn goal =>
        steps |> map_filter (fn (head, rule, goals) =>
          if head = goal then
-           SOME {rule = rule, premises = map (fn g => K.Subgoal (g, true)) goals, leap = 0, tried = NONE}
+           SOME {rule = rule, premises = map (fn g => K.Subgoal (g, true)) goals, leap = 0, tried = NONE,
+                 after_unconditional = false}
          else NONE),
      solved = K (K ()), simplify = K I, as_written = I, reading = reading, judged = K (),
      trace = trace, unconditional = K false};
@@ -89,7 +90,8 @@ ML \<open>
        {key = K I,
         steps = fn _ => fn goal =>
           steps |> map_filter (fn (head, rule, leap, goals) =>
-            if head = goal then SOME {rule = rule, premises = map K.Subgoal goals, leap = leap, tried = NONE}
+            if head = goal then SOME {rule = rule, premises = map K.Subgoal goals, leap = leap, tried = NONE,
+                                      after_unconditional = false}
             else NONE),
         solved = K (K ()), simplify = K I, as_written = I, reading = reading, judged = K (),
         trace = true, unconditional = K false}

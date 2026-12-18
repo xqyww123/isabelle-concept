@@ -119,6 +119,20 @@ proof -
     val _ = expect_made "5, in a form twice" ctxt [in_form, in_form] n_form;
     val _ = expect_made "5, in simp twice" ctxt [in_simp, in_simp] n_simp;
 
+    (*5. from_simp: the same search as the solver concept_fact starts it on a goal from simp,
+      and as a call starts it: the second is made again.  The searches inside it, to which the
+      search does not pass the flag, are given*)
+    fun from_simp flag c =
+      ignore (Concept_Search.search {max_distance = NONE, closing = Concept_Search.simplifier NONE}
+        (Config.put Concept_Search.goal_from_simp flag c) (S.goal c "grp (far G)"));
+    val n_solver = made_by ctxt [from_simp true] and n_call = made_by ctxt [from_simp false];
+    val _ = \<^assert> (n_solver >= 2 andalso n_call >= 2);
+    val n = made_by ctxt [from_simp true, from_simp false];
+    val _ =
+      if n > n_solver andalso n < n_solver + n_call then ()
+      else error ("5, from_simp: " ^ string_of_int n);
+    val _ = expect_made "5, from the solver twice" ctxt [from_simp true, from_simp true] n_solver;
+
     (*11. Two simpsets alike that are not the same value: not given; the same value: given*)
     val ss1 = basic_with [\<^simproc>\<open>user_sub\<close>] ctxt and ss2 = basic_with [\<^simproc>\<open>user_sub\<close>] ctxt;
     val _ = \<^assert> (not (pointer_eq (ss1, ss2)));

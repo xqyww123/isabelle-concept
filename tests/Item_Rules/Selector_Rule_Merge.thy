@@ -20,7 +20,7 @@ local
   val pow = add "Pow_iff";
 
   (*in one parent: the other has r1, and the first r2, registered after the addition, whose
-    premise only the completion of r1 meets*)
+    premise only the completion of r1 meets literally*)
   val rule = S1.child "Selector_Rule_One_A" [world] (pow #> intro "r2");
   val entry_old = S1.child "Selector_Rule_One_B" [world] (intro "r1");
   val _ =
@@ -64,17 +64,22 @@ local
   val _ = expect_entry out gone "deleted in both parents" old true;
   val _ = expect_entry out gone "deleted in both parents" new false;
 
-  (*a fixed rule deleted in one: r5 is stored there as it is written*)
+  (*a fixed rule deleted in one: r5 is stored there as it is written.  UNIV_I leaves the
+    simpset of that theory too, else r5 would have the old form as its simplified shape; the
+    merge brings it back into the simpset as well, so it leaves again before r5 is registered
+    in the merged theory*)
   val written = "sfm (sfp {x. x \<in> UNIV \<and> x \<in> Pow ?A})";
-  val fixed = S1.child "Selector_Rule_Fixed_Deleted" [world] (del "UNIV_I" #> intro "r5");
+  val fixed =
+    S1.child "Selector_Rule_Fixed_Deleted" [world]
+      (del "UNIV_I" #> declared "simp del" "UNIV_I" #> intro "r5");
   val other = S1.child "Selector_Rule_Other" [world] (intro "r3");
   val fixed_back = begun "Selector_Rule_Fixed_Back" [fixed, other];
   val _ = S1.note out "-- a fixed rule deleted in one parent";
   val _ = expect_entry out fixed_back "a fixed rule that comes back" written true;
   val _ = expect_entry out fixed_back "a fixed rule that comes back is not followed" old false;
   val _ =
-    expect_entry out (intro "r5" fixed_back) "a fixed rule that comes back forms what is registered"
-      old true;
+    expect_entry out ((declared "simp del" "UNIV_I" #> intro "r5") fixed_back)
+      "a fixed rule that comes back forms what is registered" old true;
   val _ =
     expect_completion out (add "UNIV_I" fixed_back) "a fixed rule that comes back, then added"
       old written;
