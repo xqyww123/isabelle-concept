@@ -115,7 +115,7 @@ fun read ctxt source =
     (Syntax.implode_input source);
 
 (*the lemmas by which a rule without a name is known*)
-val lemmas = ["center_cgrp", "sub_grp", "agrp_mon", "cgrp.cm"];
+val lemmas = ["center_cgrp", "sub_grp", "agrp_mon"];
 
 (*a rule by its name under this theory, and whether the fact of that name states it; one without
   a name by the lemma that it states*)
@@ -155,6 +155,32 @@ fun check kind asked what ctxt source expected =
 
 val backward = check "goal" Concept_Search.backward_rules;
 val forward = check "fact" Concept_Search.forward_rules;
+
+(*among the rules, the one that states the lemma a, by its name*)
+fun stating ctxt rules a =
+  let val th = Global_Theory.get_thm (Proof_Context.theory_of ctxt) a in
+    (case filter (fn {thm = th', ...} => R.rule_prop th' aconv R.rule_prop th) rules of
+      [] => "not there"
+    | [r as {name, ...}] => if Thm_Name.is_empty name then "no name" else rule ctxt r
+    | _ => "there more than once")
+  end;
+
+(*the rule that states the lemma a among those of the goal, by its name; where a fact is given,
+  among those of the fact too: the same both ways*)
+fun check_rule ctxt goal fact a expected =
+  let
+    fun named asked source = stating ctxt (asked ctxt (read ctxt source)) a;
+    val g = named Concept_Search.backward_rules goal;
+  in
+    check_is
+      ("goal " ^ Input.string_of goal ^
+        (case fact of SOME source => " and fact " ^ Input.string_of source | NONE => "") ^
+        ", the rule " ^ a)
+      (case Option.map (named Concept_Search.forward_rules) fact of
+        SOME f => if f = g then g else "goal: " ^ g ^ "; fact: " ^ f
+      | NONE => g)
+      expected
+  end;
 
 (*the lemmas in the order of their theorems, in which the table has the entries of a key*)
 fun in_order names =
@@ -222,8 +248,8 @@ ML \<open>
     val _ = backward "rules of other structures and of facts" (with_rules base others)
       \<open>cgrp (center H)\<close> "no rule";
     val _ = backward "no concept fact" (with_rules base others) \<open>subgroup H G\<close> "no rule";
-    val _ = backward "a rule that the package makes of the definition" (with_rules base [])
-      \<open>cmon (grp.mon H)\<close> "a rule without a name that states cgrp.cm";
+    val _ = backward "a rule of the definition, with the name of its assumption"
+      (with_rules base []) \<open>cmon (grp.mon H)\<close> "cgrp.cm";
     val _ = backward "a rule without a name hint"
       (base
         |> declared "concept_intro"
@@ -473,7 +499,8 @@ section \<open>The names of the items of an activation list\<close>
 text \<open>The items that a rule of the concept itself states have its name: the parent and the part
   of rng, the assumptions of crng and of pre, the latter with a premise of its own, and the item
   rules of mixed, the first of which is the fact ta.  Those that the rule of another concept
-  gives have none.\<close>
+  gives have none.  A goal finds those with a name in the table under the same name, and the
+  fact concept (rng.add ?S), which is no item, under rng.add.concept.\<close>
 
 concept 'a rng = "'a mon" + add: "'a cgrp" where carrier = carrier
 concept 'a crng = "'a rng" + assumes crng_cm: "cmon (rng.mon \<S>)"
@@ -500,14 +527,7 @@ ML \<open>
     val ctxt = with_rules thy [];
     val asked = Concept_Search.forward_rules ctxt o read ctxt;
     (*among the rules of the fact, the one that states the lemma*)
-    fun item source a =
-      (case
-        filter (fn {thm = th, ...} =>
-          R.rule_prop th aconv R.rule_prop (Global_Theory.get_thm thy a)) (asked source)
-       of
-        [] => "not there"
-      | [r as {name, ...}] => if Thm_Name.is_empty name then "no name" else rule ctxt r
-      | _ => "there more than once");
+    fun item source a = stating ctxt (asked source) a;
     fun check_item source a expected =
       check_is ("fact " ^ Input.string_of source ^ ", the item " ^ a) (item source a) expected;
     (*the rules of the fact are the items of the list, in its order*)
@@ -532,6 +552,18 @@ ML \<open>
         (commas (sort_strings (map (item \<open>mixed K\<close>) ["mixed_b", "mixed_c"])))
         "mixed.item_rules(1), mixed.item_rules(2)";
     val _ = check_item \<open>mixed K\<close> "mixed_a_cm" "no name";
+    val _ = check_rule ctxt \<open>cgrp (rng.add K)\<close> (SOME \<open>rng K\<close>) "rng_add" "rng.add";
+    val _ =
+      check_rule ctxt \<open>cmon (rng.mon K)\<close> (SOME \<open>crng K\<close>) "crng_mon" "crng.crng_cm";
+    val _ = check_rule ctxt \<open>cmon (grp.mon K)\<close> (SOME \<open>pre K\<close>) "pre_mon" "pre.pre_cm";
+    val _ = check_rule ctxt \<open>cgrp (mixed.a K)\<close> (SOME \<open>mixed K\<close>) "mixed_a" "mixed.ta";
+    val _ =
+      check_rule ctxt \<open>cgrp (mixed.b K)\<close> (SOME \<open>mixed K\<close>) "mixed_b"
+        "mixed.item_rules(1)";
+    val _ =
+      check_rule ctxt \<open>cgrp (mixed.c K)\<close> (SOME \<open>mixed K\<close>) "mixed_c"
+        "mixed.item_rules(2)";
+    val _ = check_rule ctxt \<open>concept (rng.add K)\<close> NONE "rng.add.concept" "rng.add.concept";
   end
 \<close>
 
@@ -642,6 +674,70 @@ ML \<open>
         "declare vh_3 [concept_intro]\n\
         \context fixes c :: nat assumes c3 [simp]: \"c = 3\" begin\n")
       \<open>cgrp (vh H c)\<close> "vh_3";
+  end
+\<close>
+
+
+section \<open>An item rule in whose place strengthening puts its companion\<close>
+
+text \<open>The item of hm has a further premise and concludes mon (grp.mon (gn (hs.k \<S>))), gn an
+  instance declared as grp: strengthening puts the companion grp (gn (hs.k \<S>)) in the place of
+  its item rule, as that gives the item back along parent edges.  The item has its name in the
+  list, and no entry.  The list keeps the companion as an item too, under the same premises and
+  without a mark, so that it is an item rule of its own, hs.item_rules, listed before hm: the
+  entry that strengthening puts in the place of hm is the same entry, which a goal finds under
+  that name.\<close>
+
+concept_instance gn: "int grp"
+  where carrier = "{..n}" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
+    inv = "uminus" (transparent)
+  for n :: int
+  sorry
+
+concept 'a hs = c :: 'a + k :: int + P :: bool + assumes hm: "P \<Longrightarrow> mon (grp.mon (gn k))"
+
+lemma hs_hm: "hs S \<Longrightarrow> hs.P S \<Longrightarrow> mon (grp.mon (gn (hs.k S)))" sorry
+lemma hs_gn: "hs S \<Longrightarrow> hs.P S \<Longrightarrow> grp (gn (hs.k S))" sorry
+
+ML \<open>
+  val _ = RO.note "== an item rule in whose place strengthening puts its companion";
+  local
+    open RO;
+    val ctxt = with_rules \<^theory> [];
+  in
+    (*hm is an item rule, as its companion is, in the order of the list: its own entry is gone*)
+    val _ =
+      check_is "the item rules of hs"
+        (commas (R.item_rules_of \<^theory> \<^const_name>\<open>hs\<close> |> map (fn th =>
+          the_default "another rule" (["hs_gn", "hs_hm"] |> find_first (fn a =>
+            R.rule_prop (Global_Theory.get_thm \<^theory> a) aconv R.rule_prop th)))))
+        "hs_gn, hs_hm";
+    val _ =
+      check_rule ctxt \<open>mon (grp.mon (gn (hs.k K)))\<close> (SOME \<open>hs K\<close>) "hs_hm"
+        "goal: not there; fact: hs.hm";
+    val _ = check_rule ctxt \<open>grp (gn (hs.k K))\<close> (SOME \<open>hs K\<close>) "hs_gn" "hs.item_rules";
+  end
+\<close>
+
+
+section \<open>An assumption under a view whose attribute makes another theorem of its fact\<close>
+
+text \<open>The fact tgrp.cm states mon (grp.mon ?S), not what the rule of the assumption states: no
+  fact of the declaration states that rule, and it has no name either way.\<close>
+
+lemma cmon_mon: "cmon M \<Longrightarrow> mon M" sorry
+
+concept 'a tgrp = "'a grp" + assumes cm [THEN cmon_mon]: "cmon (grp.mon \<S>)"
+
+lemma tgrp_cm: "tgrp S \<Longrightarrow> cmon (grp.mon S)" sorry
+
+ML \<open>
+  val _ = RO.note "== an assumption under a view whose attribute changes its fact";
+  local
+    open RO;
+    val ctxt = with_rules \<^theory> [];
+  in
+    val _ = check_rule ctxt \<open>cmon (grp.mon K)\<close> (SOME \<open>tgrp K\<close>) "tgrp_cm" "no name";
   end
 \<close>
 

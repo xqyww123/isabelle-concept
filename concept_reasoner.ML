@@ -287,9 +287,10 @@ datatype safety = Unsafe | Safe_By_User | Safe_By_System;
 (*an entry as it is handed out, with the theorem that holds where it is asked for.  pos: where the
   declaration that made the entry stands; none where no declaration stands behind it, as for a
   fact put into a proof context.  name: the name hint of the theorem that the declaration
-  registered, read there and nowhere later; empty where it had none, and where the package made
-  the entry: by strengthening, by simplifying its conclusion (a simplified shape), by completion,
-  by taking a fact apart, or as a copy of an import.
+  registered, read there and nowhere later; for a rule that the declaration of a concept
+  registers, the name of its fact that states it (declared_name); empty where it had none, and
+  where the package made the entry: by strengthening, by simplifying its conclusion (a
+  simplified shape), by completion, by taking a fact apart, or as a copy of an import.
   An entry without a name that is joined with another takes the name of that one
   (join_entries_by).  It is for what reports rules: what refers to a concept fact gives its
   proposition*)
@@ -8209,20 +8210,21 @@ fun unregister_and_complete prop thy =
 (* declarations *)
 
 (*rules of the system, each with its mark and whether what it puts has passed through an
-  instance in a concept (through_body): one writing for all of them, at the position pos,
-  without names: the copies of an import have none.  source: as for entries_of_rule*)
-fun system_entries source pos rules =
+  instance in a concept (through_body): one writing for all of them, at the position pos, each
+  with the name that name_of gives it.  source: as for entries_of_rule*)
+fun system_entries source name_of pos rules =
   register_theory (fn thy =>
     rules
     |> map (fn {rule, safety, through_body} =>
         entries_of_rule source
-          {user = false, pos = pos, safety = safety, name = Thm_Name.empty}
+          {user = false, pos = pos, safety = safety, name = name_of rule}
           {rule = rule, theorem = rule} thy
         |>> through_body ? map row_through_body)
     |> split_list |>> flat ||> flat);
 
-(*rules of the system: those of an import, and the rule that a rewrite proves*)
-val add_system_entries = system_entries (Rule o rule_prop);
+(*rules of the system without names: those of an import, whose copies have none, and the rule
+  that a rewrite proves*)
+val add_system_entries = system_entries (Rule o rule_prop) (K Thm_Name.empty);
 
 (*Of a left side l = V u, V a nonempty chain of views of major parents: u, where it is a
   variable or has one at its head.  An equation with such a left side would rewrite V of every
@@ -8393,10 +8395,56 @@ fun safety_on_views thy C {rule, concept = D, views} =
     else Unsafe
   end;
 
+(*the facts that the declaration of a concept stores of its parents, fields and assumptions, each
+  by what it states, after the attributes of an assumption, with its name; the predicate concept
+  has no declaration, and none*)
+fun component_facts thy name =
+  these (Option.map #components (Concept_Package.get_concept thy name))
+  |> map_filter (fn {name = a, ...} =>
+    a |> Option.map (fn a' =>
+      (rule_prop (Global_Theory.get_thm_name thy (a', Position.none)), a')));
+
+(*Every concept intro rule that the system makes is a named fact (the owner, 2026-12-09).  An
+  item rule that states what the stored fact of a header assumption states, after its
+  attributes, has that name; the others are the fact C.item_rules, in the order of the list,
+  where there are any.  Named before their entries are registered, which record the names*)
+fun name_item_rules name thy =
+  let
+    val stated = map #1 (component_facts thy name);
+    val unnamed =
+      item_rules_of thy name |> filter_out (fn rule => member (op aconv) stated (rule_prop rule));
+  in
+    if null unnamed then thy
+    else Concept_Package.note_fact name (Binding.name Concept_Package.item_rules) unnamed thy
+  end;
+
+(*The name of the fact of the declaration of the concept C that states th, the names of
+  schematic variables not counted: of a parent, a field or an assumption (component_facts), a
+  fact concept (C.q ?S), or C.item_rules; empty where none does, as for the rule of an
+  assumption under views whose fact an attribute has changed.  The one source of the names that
+  the entries registered by the declaration record and that the items of its list have
+  (named_items)*)
+fun declared_name thy C =
+  let
+    fun stated a =
+      (case Facts.lookup (Context.Theory thy) (Global_Theory.facts_of thy) a of
+        SOME {thms, ...} =>
+          map (fn (name, th) => (rule_prop th, name)) (Thm_Name.make_list (a, thms))
+      | NONE => []);
+    val facts =
+      if is_none (Concept_Package.get_concept thy C) then []
+      else
+        component_facts thy C @
+        maps (stated o Long_Name.append C)
+          (map (Binding.long_name_of o #1) (Concept_Package.view_facts thy C) @
+            [Concept_Package.item_rules]);
+  in the_default Thm_Name.empty o AList.lookup (op aconv) facts o rule_prop end;
+
 (*The entries of the views of a concept, from the source Given, so that no deletion takes one
   away (14.4 of the plan of item rules): the marks of activation lists rest on the rules of the
   views; the facts concept (C.q ?S), which the declaration stores as C.q.concept, go with them,
-  so that nothing that the declaration of a concept registers is deleted*)
+  so that nothing that the declaration of a concept registers is deleted.  Each with the name of
+  the fact that states it (declared_name)*)
 fun add_view_entries name thy =
   let
     val rules =
@@ -8407,7 +8455,7 @@ fun add_view_entries name thy =
       |> map (fn (_, th) => {rule = th, safety = Safe_By_System, through_body = false});
     (*where the concept is declared: the name of its predicate*)
     val pos = Name_Space.the_entry_pos (Sign.const_space thy) name;
-  in system_entries (K Given) pos (facts @ rules) thy end;
+  in system_entries (K Given) (declared_name thy name) pos (facts @ rules) thy end;
 
 (*The item rules of a concept, the items of its list with their own (3 of the plan of item
   rules): each rule itself, strengthened, with its base fact (own_entries), not taken apart; from
@@ -8416,13 +8464,16 @@ fun add_view_entries name thy =
   structure term, down its views, gives along parent edges (27 of CONCEPT_DESIGN_B_REASONING.md);
   else unsafe.  The form of the rule is the rule itself, its premises in order and its conclusion
   D (over ?S), the names of schematic variables not counted; strengthening keeps it, or puts in
-  its place the companion that gives it back along parent edges: the gate rests on that*)
+  its place the companion that gives it back along parent edges: the gate rests on that.  The
+  entry of the rule itself records the name of its fact (declared_name); what strengthening
+  makes, none*)
 fun register_item_rules name thy =
   (case filter #own (activation_items thy name) of
     [] => thy
   | items =>
       let
         val pos = Name_Space.the_entry_pos (Sign.const_space thy) name;
+        val name_of = declared_name thy name;
         fun rows thy' ({rule, ...}: item) =
           let
             val ctxt = Proof_Context.init_global thy';
@@ -8439,7 +8490,7 @@ fun register_item_rules name thy =
             val _ = \<^assert> (entry_prop fact aconv canonical (Thm.prop_of rule'));
             val own =
               own_entries ctxt
-                {user = false, safety = safety, pos = pos, name = Thm_Name.empty} fact;
+                {user = false, safety = safety, pos = pos, name = name_of rule'} fact;
           in rows_of own_note (map (pair Given) own) end;
       in
         register_theory (fn thy' =>
@@ -8453,36 +8504,13 @@ fun register_item_rules name thy =
           in (registered @ late, deltas) end) thy
       end);
 
-(*the facts that the declaration of a concept stores of its parents, fields and assumptions, each
-  by what it states, after the attributes of an assumption, with its name; the predicate concept
-  has no declaration, and none*)
-fun component_facts thy name =
-  these (Option.map #components (Concept_Package.get_concept thy name))
-  |> map_filter (fn {name = a, ...} =>
-    a |> Option.map (fn a' =>
-      (rule_prop (Global_Theory.get_thm_name thy (a', Position.none)), a')));
-
-(*Every concept intro rule that the system makes is a named fact (the owner, 2026-12-09).  An
-  item rule that states what the stored fact of a header assumption states, after its
-  attributes, has that name; the others are the fact C.item_rules, in the order of the list,
-  where there are any.  Their entries, registered before, have no names*)
-fun name_item_rules name thy =
-  let
-    val stated = map #1 (component_facts thy name);
-    val unnamed =
-      item_rules_of thy name |> filter_out (fn rule => member (op aconv) stated (rule_prop rule));
-  in
-    if null unnamed then thy
-    else Concept_Package.note_fact name (Binding.name Concept_Package.item_rules) unnamed thy
-  end;
-
 (*what the declaration of a concept gives: its equations, completed against; the entries of its
   views; then its activation list, whose marks are read off the same rules and the item rules of
-  the concepts declared before; then its own item rules, and their names*)
+  the concepts declared before; then the names of its own item rules, and the rules*)
 val _ =
   Theory.setup (Context.theory_map (Concept_Package.Declared.add 0 (fn name =>
     add_concept_equations name #> add_view_entries name #> declare_activation name #>
-    register_item_rules name #> name_item_rules name)));
+    name_item_rules name #> register_item_rules name)));
 
 (*a fact that comes into a context: it is taken apart there, and each concept fact of its first
   stage that has no premises is a safe introduction rule of the context.  It gives what rules
@@ -9094,22 +9122,14 @@ fun is_rule ctxt ({rule, user, ...}: entry) =
 
 (** the rules that act on a fact (Concept_Search.forward_rules) **)
 
-(*The items of the list of C, each with its name: that of the fact of the declaration of C that
-  states it, of a parent, a field, an assumption or C.item_rules; none where no fact of C does,
-  as where the rule of another concept gives the item (12.1 of CONCEPT_DESIGN_B_REASONING.md)*)
+(*The items of the list of C, each with its name (declared_name), which the entry of an item rule
+  itself records too: that of the fact of the declaration of C that states it, of a parent, a
+  field, an assumption or C.item_rules; none where no fact of C does, as where the rule of
+  another concept gives the item (12.1 of CONCEPT_DESIGN_B_REASONING.md)*)
 fun named_items thy C =
-  let
-    val a = Long_Name.append C Concept_Package.item_rules;
-    val item_rules =
-      (case Facts.lookup (Context.Theory thy) (Global_Theory.facts_of thy) a of
-        SOME {thms, ...} =>
-          map (fn (name, th) => (rule_prop th, name)) (Thm_Name.make_list (a, thms))
-      | NONE => []);
-    val name_of = AList.lookup (op aconv) (component_facts thy C @ item_rules) o rule_prop;
-  in
+  let val name_of = declared_name thy C in
     activation_items thy C |> map (fn {rule, ...} =>
-      let val th = Thm.transfer thy rule
-      in {thm = th, name = the_default Thm_Name.empty (name_of th)} end)
+      let val th = Thm.transfer thy rule in {thm = th, name = name_of th} end)
   end;
 
 (*The rules of the theory that a traversal would use on an instance of the pattern as a fact
