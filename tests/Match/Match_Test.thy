@@ -269,18 +269,18 @@ subsection \<open>More than eight\<close>
 
 text \<open>nine instances with the values + and 0, one with the values tf and 0\<close>
 
-concept_instance c1: monoid where carrier = "{0::int, 1}"  mult = "(+)"  one = 0 sorry
-concept_instance c2: monoid where carrier = "{0::int, 2}"  mult = "(+)"  one = 0 sorry
-concept_instance c3: monoid where carrier = "{0::int, 3}"  mult = "(+)"  one = 0 sorry
-concept_instance c4: monoid where carrier = "{0::int, 4}"  mult = "(+)"  one = 0 sorry
-concept_instance c5: monoid where carrier = "{0::int, 5}"  mult = "(+)"  one = 0 sorry
-concept_instance c6: monoid where carrier = "{0::int, 6}"  mult = "(+)"  one = 0 sorry
-concept_instance c7: monoid where carrier = "{0::int, 7}"  mult = "(+)"  one = 0 sorry
-concept_instance c8: monoid where carrier = "{0::int, 8}"  mult = "(+)"  one = 0 sorry
-concept_instance c9: monoid where carrier = "{0::int, 9}"  mult = "(+)"  one = 0 sorry
+concept_instance c1: monoid where carrier = "{0::int, 1}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c2: monoid where carrier = "{0::int, 2}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c3: monoid where carrier = "{0::int, 3}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c4: monoid where carrier = "{0::int, 4}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c5: monoid where carrier = "{0::int, 5}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c6: monoid where carrier = "{0::int, 6}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c7: monoid where carrier = "{0::int, 7}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c8: monoid where carrier = "{0::int, 8}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
+concept_instance c9: monoid where carrier = "{0::int, 9}" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent) sorry
 
 consts tf :: "int \<Rightarrow> int \<Rightarrow> int"
-concept_instance tm: monoid where carrier = UNIV  mult = tf  one = 0 sorry
+concept_instance tm: monoid where carrier = UNIV (transparent)  mult = tf (transparent)  one = 0 (transparent) sorry
 
 text \<open>The value tf, which one structure has, comes before + and 0; then the structure with more
   parts.  int.group takes one place, int.monoid none.  An instance written in the goal comes first,

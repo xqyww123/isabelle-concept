@@ -3,6 +3,6 @@ theory S4_Rule_Merge_A
   imports S4_World
 begin
 
-concept_instance zq: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zq: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 end

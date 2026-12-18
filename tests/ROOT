@@ -47,6 +47,7 @@ session Concept_Instance_Test in "Instance" = Concept +
     Core_Test_Path
     Core_Test_Path2
     Core_Test_View_Source
+    Core_Test_Transparent
 
 session Concept_Type_Notation_Test in "Type_Notation" = Concept +
   description "

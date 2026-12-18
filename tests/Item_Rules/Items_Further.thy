@@ -16,15 +16,15 @@ text \<open>Three instances; the terms of type i, their relations with the extra
   instance nn, kc on mk, whose pick the selector Simpset turns into nn.\<close>
 
 concept_instance Zm: monoid
-  where carrier = "{0 :: int}"  mult = "(*)"  one = "0"
+  where carrier = "{0 :: int}" (transparent)  mult = "(*)" (transparent)  one = "0" (transparent)
   sorry
 
 concept_instance Za: comm_group
-  where carrier = "{0 :: int}"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "{0 :: int}" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   sorry
 
 concept_instance Zf: field
-  where monoid = Zm  add = Za
+  where monoid = Zm (transparent)  add = Za (transparent)
   sorry
 
 concept 'a rg = rset :: "'a set" + assumes rfin: "finite rset"
@@ -105,11 +105,11 @@ concept 'a km = lx2 :: 'a + assumes km_a: "\<forall>i\<in>sb (fl \<S>). vh ri i"
 concept 'a kpre = lpre :: 'a + assumes kpre_a: "r0 (fi \<S>) \<Longrightarrow> gr (fi \<S>)"
 
 concept_instance Gi: gfam
-  where base = Za  idx = "{0 :: nat}"  comp = "\<lambda>_. Za"
+  where base = Za (transparent)  idx = "{0 :: nat}" (transparent)  comp = "\<lambda>_. Za" (transparent)
   sorry
 
 concept_instance Ri: rfam
-  where rbase = Zf  ridx = "{0 :: nat}"  rcomp = "\<lambda>_. Zf"
+  where rbase = Zf (transparent)  ridx = "{0 :: nat}" (transparent)  rcomp = "\<lambda>_. Zf" (transparent)
   sorry
 
 text \<open>The concepts that the tests add.  gfamr, a refinement of gfam without fields, and gfamn, one
@@ -420,8 +420,8 @@ text \<open>An item with a further premise on the term of an instance, group.sub
 axiomatization okh :: "'a group \<Rightarrow> 'a set \<Rightarrow> bool"
 
 concept_instance (in group) subg: group
-  where carrier = "H"  mult = "\<lambda>x y. x"  one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)  mult = "\<lambda>x y. x" (transparent)  one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   if c: "okh \<S> H"
   for H :: "'a set"
   sorry
@@ -700,11 +700,11 @@ axiomatization R0 :: "nat rfam" and R1 :: "nat rfam"
 
 declare rf0 [concept_intro] and rf1 [concept_intro] and rf0_idx [simp]
 
-concept_instance Hr0: rholder where rh = "rfam.rcomp R0"
+concept_instance Hr0: rholder where rh = "rfam.rcomp R0" (transparent)
   apply (tactic \<open>IF.obligation check "9: on R0, where the condition closes" \<^context> []\<close>)
   sorry
 
-concept_instance Hr1: rholder where rh = "rfam.rcomp R1"
+concept_instance Hr1: rholder where rh = "rfam.rcomp R1" (transparent)
   apply (tactic \<open>IF.obligation check "9: on R1, where it does not" \<^context>
     ["field (rfam.rcomp R1 0)"]\<close>)
   sorry

@@ -242,8 +242,8 @@ section \<open>The relation route takes apart a conditioned instance (31.2)\<clo
 axiomatization P :: "nat \<Rightarrow> bool"
 
 concept_instance zr: "int ring"
-  where carrier = "UNIV" mult = "(*)" one = "1"
-    add.mult = "(+)" add.one = "0" add.inv = "uminus"
+  where carrier = "UNIV" (transparent) mult = "(*)" (transparent) one = "1" (transparent)
+    add.mult = "(+)" (transparent) add.one = "0" (transparent) add.inv = "uminus" (transparent)
   if p: "P n" for n :: nat
   sorry
 
@@ -751,8 +751,8 @@ axiomatization ExtraC :: "int group"
 concept 'a wxc = "'a ring" + assumes wxc_e: "Items_Base.group ExtraC"
 
 concept_instance zw: "int wxc"
-  where carrier = "UNIV" mult = "(*)" one = "1"
-    add.mult = "(+)" add.one = "0" add.inv = "uminus"
+  where carrier = "UNIV" (transparent) mult = "(*)" (transparent) one = "1" (transparent)
+    add.mult = "(+)" (transparent) add.one = "0" (transparent) add.inv = "uminus" (transparent)
   sorry
 
 axiomatization where Lq: "comm_group (ring.add R) \<Longrightarrow> pp R \<Longrightarrow> wx R"
@@ -929,7 +929,7 @@ axiomatization ExtraG :: "int group"
 concept 'a cg2 = "'a comm_group" + assumes cg2_e: "Items_Base.group ExtraG"
 
 concept_instance ci: "int cg2"
-  where carrier = "UNIV" mult = "(+)" one = "0" inv = "uminus"
+  where carrier = "UNIV" (transparent) mult = "(+)" (transparent) one = "0" (transparent) inv = "uminus" (transparent)
   sorry
 
 axiomatization Zs :: "int ring" and Zt :: "int ring" and Zsm :: "int monoid"

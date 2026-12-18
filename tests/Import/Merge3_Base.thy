@@ -10,7 +10,7 @@ concept 'a m3 = carrier :: "'a set"
   + assumes z: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
 concept_instance (in m3) part: m3
-  where carrier = A
+  where carrier = A (transparent)
   if s: "A \<subseteq> m3.carrier \<S>"
   for A :: "'a set"
   sorry

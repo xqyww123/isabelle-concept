@@ -5,7 +5,7 @@ theory Merge2_E
 begin
 
 concept_instance we: w
-  where carrier = "{7::nat}"
+  where carrier = "{7::nat}" (transparent)
   by -
 
 ML \<open>

@@ -15,10 +15,10 @@ lemma cg_s [concept_intro]:
   "cg G \<Longrightarrow> comm_group (group.sub (gq (group.monoid G)) zH)" sorry
 lemma pc_s [concept_intro]: "Pc M \<Longrightarrow> comm_group (group.sub (gq (fx M)) zH)" sorry
 
-concept_instance zs: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zs: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 concept_instance zw: cg
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   rewrites f: "fx (group.monoid zw) = zm"
   sorry
 

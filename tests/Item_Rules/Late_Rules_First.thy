@@ -8,7 +8,7 @@ ML \<open>S1.start \<^theory>\<close>
 
 declare Lcg [concept_intro] and L2 [concept_intro] and L3 [concept_intro]
 
-concept_instance zq: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zq: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 ML \<open>Late.check_witnesses \<^context> "Late_Rules_First"\<close>
 

@@ -14,7 +14,7 @@ text \<open>All fields from a structure of the same type, and the type argument 
   which the second stage proves by the fact of zg; the user gets the axiom of the refinement
   itself.\<close>
 
-concept_instance zadd: comm_group = zg
+concept_instance zadd: comm_group = zg (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test2.zadd"\<close>)
   by (auto simp: algebra_simps)
@@ -31,7 +31,7 @@ lemma "monoid.carrier (group.monoid zadd) = UNIV" by simp
 text \<open>The same on a concept that owns its type, where the source is known to be a group: the
   goal at the top is closed from group zg, and nothing is left.\<close>
 
-concept_instance zg3: group = zg
+concept_instance zg3: group = zg (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -40,8 +40,8 @@ lemma "group.inv zg3 = uminus" by simp
 
 text \<open>A term of the type of the major parent, with a clause for the field that it lacks.\<close>
 
-concept_instance zg4: group = zint
-  where inv = "uminus"
+concept_instance zg4: group = zint (transparent)
+  where inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
@@ -56,7 +56,7 @@ lemma "group.monoid zg4 = zint" by simp
 text \<open>The same written as the clause others.\<close>
 
 concept_instance zg5: group
-  where others = zint  inv = "uminus"
+  where others = zint (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
@@ -65,7 +65,7 @@ lemma "group.monoid zg5 = zint" by simp
 text \<open>A term of the type of a concept below: its fields of the same paths.  The source is
   group.monoid zg, a monoid by the rule of the view: nothing is left.\<close>
 
-concept_instance zm2: monoid = zg
+concept_instance zm2: monoid = zg (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -79,7 +79,7 @@ lemma "monoid.mult zm2 = (+)" by simp
 text \<open>With a parameter whose type the term gives.  The goal at the top is closed from group G,
   which the condition gives: nothing is left.\<close>
 
-concept_instance copy: group = G
+concept_instance copy: group = G (transparent)
   if G: "'a group"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
@@ -98,7 +98,7 @@ text \<open>The equation of the part with its source has the premise concept (co
   context of the obligation proves: the part is said of the source.\<close>
 
 concept_instance cond: "int group"
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   if c: "b \<or> \<not> b"
   for b :: bool
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
@@ -114,7 +114,7 @@ text \<open>All fields from the term of the clause, whose concept fact is a cond
   left.\<close>
 
 concept_instance (in group) part: group
-  where subgroup: "group.sub \<S> H"
+  where subgroup: "group.sub \<S> H" (transparent)
   if extra: "H \<noteq> {}"
   for H :: "'a set"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -147,7 +147,7 @@ lemma "monoid.carrier (group.monoid (group.part G H)) = H" by simp
 text \<open>A global instance without parameters, the type argument of the concept from the term.\<close>
 
 concept_instance zalias: group
-  where g: zg
+  where g: zg (transparent)
   .
 
 ML \<open>
@@ -163,7 +163,7 @@ text \<open>The condition is read of the head of the term: zadd is declared of c
   its type is that of a group.\<close>
 
 concept_instance zc2: comm_group
-  where g: zadd
+  where g: zadd (transparent)
   .
 
 lemma "comm_group zc2 \<longleftrightarrow> comm_group zadd" by (rule zc2)
@@ -173,7 +173,7 @@ text \<open>A term of the type of a concept below: the instance is the term unde
   proves it, and nothing is left.\<close>
 
 concept_instance under: monoid
-  where h: "group.sub G H"
+  where h: "group.sub G H" (transparent)
   for G H
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
@@ -193,7 +193,7 @@ lemma "monoid.carrier (under G H) = H" by simp
 text \<open>Two named clauses whose terms have the same fields: each brings its condition.\<close>
 
 concept_instance twice: monoid
-  where a: zint  b: "group.monoid zg"
+  where a: zint (transparent)  b: "group.monoid zg" (transparent)
   .
 
 ML \<open>
@@ -209,7 +209,7 @@ section \<open>More shapes of a declaration\<close>
 text \<open>A for variable without a type: the clauses and the condition give it.\<close>
 
 concept_instance capped2: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0 :: int"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0 :: int" (transparent)
   if nonneg: "0 \<le> n"
   for n
   using nonneg by (auto simp: max_def)
@@ -223,7 +223,7 @@ text \<open>A parameter and no condition: on the name is the fact itself, a safe
   rule.\<close>
 
 concept_instance shifted: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   for k :: nat
   by (auto simp: algebra_simps)
 
@@ -233,7 +233,7 @@ lemma "monoid (shifted k)" by safe
 text \<open>A condition and no parameter.\<close>
 
 concept_instance trivially: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   if c: "True"
   by (auto simp: algebra_simps)
 
@@ -248,7 +248,7 @@ text \<open>In a concept, a structure by an if clause: the host, then that struc
   for variable.\<close>
 
 concept_instance (in group) other: monoid
-  where carrier = "monoid.carrier K"  mult = "monoid.mult K"  one = "monoid.one K"
+  where carrier = "monoid.carrier K" (transparent)  mult = "monoid.mult K" (transparent)  one = "monoid.one K" (transparent)
   if K: "'a monoid"
   for tag :: nat
   using K by (auto simp: monoid.closed monoid.assoc)
@@ -279,7 +279,7 @@ text \<open>A part taken from a parameter of which an if clause says a concept: 
 concept 'a pointed = "'a monoid" + pt :: 'a + assumes pt_in: "pt \<in> carrier"
 
 concept_instance at_one: "'a pointed"
-  where monoid = K  pt = "monoid.one K"
+  where monoid = K (transparent)  pt = "monoid.one K" (transparent)
   if K: "'a monoid"
   using K by (auto simp: monoid.closed monoid.assoc)
 
@@ -296,7 +296,7 @@ text \<open>A value of the type of a concept below, where the declaration leaves
 concept 'a holder = carrier :: "'a set" + part: "'a monoid" where carrier = carrier
 
 concept_instance held: holder
-  where carrier = "UNIV :: int set"  part = zg
+  where carrier = "UNIV :: int set" (transparent)  part = zg (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -339,7 +339,7 @@ text \<open>After the axioms, each equation under the fact of the instance.  The
   of the selector Simpset, by their own names and together by the name rewrites.\<close>
 
 concept_instance zr: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites d: "dbl zr x = 2 * x" and "dbl zr 0 = 0"
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   apply (tactic \<open>under 2 \<^context>\<close>)
@@ -360,7 +360,7 @@ text \<open>For an instance with a condition the stored equation has the premise
   instance holds.\<close>
 
 concept_instance capr: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   rewrites d: "dbl (capr n) x = x"
   if nonneg: "0 \<le> n"
   for n :: int
@@ -372,7 +372,7 @@ text \<open>An equation whose two sides are the same once the part is said of it
   left out: no obligation, no name.\<close>
 
 concept_instance zg7: "int group"
-  where monoid = zr  inv = "uminus"
+  where monoid = zr (transparent)  inv = "uminus" (transparent)
   rewrites r: "dbl (group.monoid zg7) x = dbl zr x"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
@@ -389,7 +389,7 @@ text \<open>The same where the equation of the part with its source needs the im
   stage proves by the condition; the user gets that the point is in the carrier.\<close>
 
 concept_instance at_one2: "'a pointed"
-  where monoid = K  pt = "monoid.one K"
+  where monoid = K (transparent)  pt = "monoid.one K" (transparent)
   rewrites r: "dbl (pointed.monoid (at_one2 K)) x = dbl K x"
   if K: "'a monoid"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
@@ -399,7 +399,7 @@ text \<open>The left side of a stored equation has the part said of its source: 
   equation meets what simp makes of a term.\<close>
 
 concept_instance zg8: "int group"
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   rewrites k: "dbl (group.monoid zg8) x = 2 * x"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: dbl_def)
@@ -416,7 +416,7 @@ definition fin_car :: "'a monoid \<Rightarrow> bool"
   where "fin_car M \<longleftrightarrow> finite (monoid.carrier M)"
 
 concept_instance fin: "'a set monoid"
-  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  where carrier = "UNIV" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
   rewrites c: "fin_car fin = True"
   if f: "finite (UNIV :: 'a set)"
   using f by (auto simp: fin_car_def Finite_Set.finite_set)
@@ -430,7 +430,7 @@ text \<open>Attributes written on an equation are applied to it.\<close>
 named_theorems eqs
 
 concept_instance zr3: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites d [eqs]: "dbl zr3 x = 2 * x" and e [simp]: "dbl zr3 0 = 0"
   by (auto simp: algebra_simps dbl_def)
 
@@ -475,7 +475,7 @@ attribute_setup recorded_fact =
     Thm.declaration_attribute (K (Recorded_Fact.map (cons (Thm.prop_of fact)))))\<close>
 
 concept_instance capped3: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0 :: int"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0 :: int" (transparent)
   rewrites p [OF TrueI, recorded "capped3 n"]: "True \<Longrightarrow> dbl (capped3 n) 0 = 0"
   if nonneg: "0 \<le> n"
   for n
@@ -497,7 +497,7 @@ text \<open>A declaration written before a rule attribute acts on the equation b
   and in the completion, is the one after OF.  The same for an equation without a name.\<close>
 
 concept_instance capped5: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0 :: int"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0 :: int" (transparent)
   rewrites p [recorded "capped5 n", OF TrueI]: "True \<Longrightarrow> dbl (capped5 n) 0 = 0"
     and [recorded "capped5 n", OF TrueI]: "True \<Longrightarrow> dbl (capped5 n) n = n"
   if nonneg: "0 \<le> n"
@@ -527,7 +527,7 @@ text \<open>An argument names the instance at the type that it has in the equati
   same type variable.\<close>
 
 concept_instance fin2: "'a set monoid"
-  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  where carrier = "UNIV" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
   rewrites c [recorded "fin2"]: "fin_car fin2 = True"
   if f: "finite (UNIV :: 'a set)"
   using f by (auto simp: fin_car_def Finite_Set.finite_set)
@@ -546,7 +546,7 @@ ML \<open>
   val text =
     complaint \<^theory>
       "concept_instance capped4: monoid\n\
-      \  where carrier = \"{0..n}\"  mult = \"max\"  one = \"0 :: int\"\n\
+      \  where carrier = \"{0..n}\" (transparent)  mult = \"max\" (transparent)  one = \"0 :: int\" (transparent)\n\
       \  rewrites q [where n = 1]: \"dbl (capped4 n) 0 = 0\"\n\
       \  if nonneg: \"0 \<le> n\"  for n\n\
       \  using nonneg by (auto simp: max_def dbl_def)";
@@ -571,7 +571,7 @@ ML \<open>
   val _ = \<^assert> (tw_form \<^context> aconv \<^term>\<open>tw (group.monoid \<S>) x\<close>);
 \<close>
 concept_instance same2: "'a group"
-  where monoid = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   rewrites t: "tw (group.monoid (group.same2 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
     group.monoid[OF group_axiom] tw_def)
@@ -603,7 +603,7 @@ text \<open>In the block, an argument of an attribute on an equation is read as 
 
 context group begin
 concept_instance same3: "'a group"
-  where monoid = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   rewrites t [recorded "group.inv \<S>"]:
     "tw3 (group.monoid (group.same3 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
@@ -631,7 +631,7 @@ text \<open>An attribute that turns the equation round acts before it is stored:
 
 context group begin
 concept_instance same4: "'a group"
-  where monoid = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   rewrites t [symmetric]:
     "monoid.mult (group.monoid \<S>) x x = tw4 (group.monoid (group.same4 \<S>)) x"
   by (simp_all add: monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
@@ -660,7 +660,7 @@ text \<open>A fact as an argument leaves by the rule for existing facts: the ass
 
 context group begin
 concept_instance same5: "'a group"
-  where monoid = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   rewrites t [recorded_fact fin, recorded_fact group_axiom]:
     "tw5 (group.monoid (group.same5 \<S>)) x = monoid.mult (group.monoid \<S>) x x"
   if fin: "finite (monoid.carrier (group.monoid \<S>))"
@@ -691,7 +691,7 @@ text \<open>A part given by a structure of a concept further down the major chai
   argument of the concept is not written: it comes from that structure.\<close>
 
 concept_instance zp: pointed
-  where monoid = zg  pt = "0"
+  where monoid = zg (transparent)  pt = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 

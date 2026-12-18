@@ -166,7 +166,7 @@ text \<open>A simp rule with a node redex and a field of a global instance: the 
   give the value of the field as well, simp's writing of the rule (D6) does not.  No copy, so no
   second simp rule\<close>
 
-concept_instance zmon7: mon7 where carrier = "UNIV :: int set"  mult = "(+)"  one = "0" by -
+concept_instance zmon7: mon7 where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent) by -
 
 lemma (in ghom7) b2g [simp]: "tag_g (units7 (grp7.mon7 (ghom7.GA \<S>))) (mon7.carrier zmon7)"
   sorry

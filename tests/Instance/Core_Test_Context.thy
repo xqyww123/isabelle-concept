@@ -102,7 +102,7 @@ text \<open>An instance without parameters whose type has a type variable with a
   variable is fixed in its context with its sort, so a statement there can name it.\<close>
 
 concept_instance zz: "'a::zero pointed"
-  where carrier = "{0}"  mult = "\<lambda>x y. 0"  one = "0"  pt = "0"
+  where carrier = "{0}" (transparent)  mult = "\<lambda>x y. 0" (transparent)  one = "0" (transparent)  pt = "0" (transparent)
   by auto
 
 context zz begin
@@ -204,7 +204,7 @@ concept 'a acm = "'a comm_monoid" + assumes acm_one: "one \<in> carrier"
 concept_family p
 
 concept_instance p: monoid
-  where carrier = "{x}"  mult = "\<lambda>_ _. x"  one = "x"
+  where carrier = "{x}" (transparent)  mult = "\<lambda>_ _. x" (transparent)  one = "x" (transparent)
   for x :: 'a
   by auto
 
@@ -231,7 +231,7 @@ text \<open>The members with the same constant at the head of their structure te
 concept_family e
 
 concept_instance e: monoid
-  where carrier = "{x}"  mult = "\<lambda>_ _. x"  one = "x"
+  where carrier = "{x}" (transparent)  mult = "\<lambda>_ _. x" (transparent)  one = "x" (transparent)
   for x :: 'a
   by auto
 
@@ -302,7 +302,7 @@ text \<open>They are its own for variables, in the order of the parameters of th
 concept_family d
 
 concept_instance d: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   for b :: nat and a :: bool
   by (auto simp: algebra_simps)
 
@@ -423,7 +423,7 @@ text \<open>An instance in a concept, declared in a theory that has no lemma of 
   concept: its fact is found by its short name in a block of the concept in a later theory
   (Core_Test_Context2).\<close>
 
-concept_instance (in tagged) tinst: monoid = "tagged.monoid \<S>"
+concept_instance (in tagged) tinst: monoid = "tagged.monoid \<S>" (transparent)
   done
 
 section \<open>of_concept without a proposition in the context of an instance\<close>

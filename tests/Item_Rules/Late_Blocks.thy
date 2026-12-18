@@ -21,7 +21,7 @@ axiomatization where Lc: "comm_monoid M \<Longrightarrow> Q M \<Longrightarrow> 
 locale LL = fixes x :: nat
 interpretation LL 0 .
 
-concept_instance zcm: comm_monoid where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+concept_instance zcm: comm_monoid where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   sorry
 
 bundle Lc_bundle = Lc [concept_intro]
@@ -289,7 +289,7 @@ text \<open>The deletion of the two kinds inside a block (block_deletion_plan.md
   comes by notes of a theorem that the theory does not take in, so that a deletion in the block
   names the rule as the theory records it\<close>
 
-concept_instance zq: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zq: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 axiomatization zk :: "int group" and zkm :: "int monoid" and zks :: "int semigroup"
   where gzk: "group.monoid zk = zkm" and uzk: "monoid.semigroup (un zkm) = zks"
@@ -488,10 +488,10 @@ text \<open>A fact capped on a level and taken in again at a higher limit (block
   again only after the deletion, it puts them anew: they have left its snapshot too\<close>
 
 concept_instance (in cgu) su: group
-  where carrier = "H"
-    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)
+    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   for H :: "'a set"
   sorry
 

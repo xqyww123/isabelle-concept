@@ -10,15 +10,15 @@ text \<open>instances by names that another theory has: gx that of Merge2_Base, 
   gz has that of an instance of m2 in Merge2_C\<close>
 
 concept_instance gx: m0
-  where carrier = "{12::nat}"
+  where carrier = "{12::nat}" (transparent)
   by -
 
 concept_instance gy: m0
-  where carrier = "{13::nat}"
+  where carrier = "{13::nat}" (transparent)
   by -
 
 concept_instance gz: m1
-  where carrier = "{14::nat}"
+  where carrier = "{14::nat}" (transparent)
   by -
 
 text \<open>rd declared again (2.5): import_concept opens the new one, here and in the context of
@@ -26,7 +26,7 @@ text \<open>rd declared again (2.5): import_concept opens the new one, here and 
   name, the later gives it\<close>
 
 concept_instance (in m5) rd: m5
-  where carrier = "A \<union> A"
+  where carrier = "A \<union> A" (transparent)
   for A :: "'a set"
   sorry
 
@@ -41,7 +41,7 @@ lemma (in m5) r5x [concept_export]: "{} \<union> m5.carrier \<S> = m5.carrier \<
   sorry
 
 concept_instance zj: m5
-  where carrier = "{22::nat}"
+  where carrier = "{22::nat}" (transparent)
   by -
 
 ML \<open>

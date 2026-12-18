@@ -10,7 +10,7 @@ ML \<open>S1.start \<^theory>\<close>
 
 declare L3 [concept_intro]
 
-concept_instance zq: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zq: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 ML \<open>
   val thy = \<^theory>;

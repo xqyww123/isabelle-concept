@@ -5,7 +5,7 @@ theory Merge_A
 begin
 
 concept_instance ma: monoid
-  where carrier = "UNIV :: q set"  mult = qa  one = q0
+  where carrier = "UNIV :: q set" (transparent)  mult = qa (transparent)  one = q0 (transparent)
   sorry
 
 concept 'a near = "'a monoid" + plus :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"

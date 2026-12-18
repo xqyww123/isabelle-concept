@@ -22,10 +22,10 @@ concept 'a csg = "'a semigroup"
 
 text \<open>for the example of mapped leaves: a subgroup on any set\<close>
 concept_instance (in group) sub: group
-  where carrier = "H"
-    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)
+    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   for H :: "'a set"
   sorry
 

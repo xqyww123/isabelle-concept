@@ -12,7 +12,7 @@ ML \<open>S1.start \<^theory>\<close>
 lemma bare [concept_intro]: "Pc P \<Longrightarrow> comm_monoid (pmon.monoid P)" sorry
 lemma under [concept_intro]: "Pc P \<Longrightarrow> comm_monoid (fx (pmon.monoid P))" sorry
 
-concept_instance (in monoid) wp: pmon where monoid = "\<S>"  pt = "monoid.one \<S>" sorry
+concept_instance (in monoid) wp: pmon where monoid = "\<S>" (transparent)  pt = "monoid.one \<S>" (transparent) sorry
 
 ML \<open>
   val thy = \<^theory>;

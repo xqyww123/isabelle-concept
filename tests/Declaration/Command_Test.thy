@@ -1023,7 +1023,7 @@ end
 text \<open>in the context of an instance: the short name is the instance's, not the concept's\<close>
 
 concept_instance pn: pointed
-  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"  pt = "0"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  pt = "0" (transparent)
   by (auto simp: add.assoc)
 
 context pn begin

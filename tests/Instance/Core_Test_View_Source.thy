@@ -13,18 +13,18 @@ concept 'a pring = "'a comm_group" + mul: "'a monoid" where carrier = carrier + 
 concept 'a ringm = "'a monoid" + add: "'a comm_group" where carrier = carrier
 
 concept_instance int_r: ring
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
-    mul.mult = "(*)"  mul.one = "1"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
+    mul.mult = "(*)" (transparent)  mul.one = "1" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance int_pr: pring
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
-    mul.mult = "(*)"  mul.one = "1"  pt = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
+    mul.mult = "(*)" (transparent)  mul.one = "1" (transparent)  pt = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance int_rm: ringm
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
-    add.mult = "(+)"  add.one = "0"  add.inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
+    add.mult = "(+)" (transparent)  add.one = "0" (transparent)  add.inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 
@@ -34,7 +34,7 @@ text \<open>A leaf of the major chain changed: no node of it agrees, the view mu
   proves the additive group alone.\<close>
 
 concept_instance r2: ring
-  where mult = "\<lambda>x y. y + x"  others = int_r
+  where mult = "\<lambda>x y. y + x" (transparent)  others = int_r (transparent)
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -49,7 +49,7 @@ text \<open>The opposite ring: the additive group, a view, is taken from int_rm;
   monoid of the multiplication alone, on a parameter too.\<close>
 
 concept_instance rop: ringm
-  where mult = "\<lambda>x y. y * x"  others = int_rm
+  where mult = "\<lambda>x y. y * x" (transparent)  others = int_rm (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -62,7 +62,7 @@ ML \<open>
 \<close>
 
 concept_instance rop2: ringm
-  where mult = "\<lambda>x y. monoid.mult (ringm.monoid R) y x"  others = R
+  where mult = "\<lambda>x y. monoid.mult (ringm.monoid R) y x" (transparent)  others = R (transparent)
   if R: "'a ringm"
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   oops
@@ -72,7 +72,7 @@ text \<open>The equation of the view and its source has no condition: without th
   group.\<close>
 
 concept_instance rop3: ringm
-  where mult = "\<lambda>x y. monoid.mult (ringm.monoid R) y x"  others = R
+  where mult = "\<lambda>x y. monoid.mult (ringm.monoid R) y x" (transparent)  others = R (transparent)
   for R :: "'a ringm"
   apply (tactic \<open>left (6, 1) \<^context>\<close>)
   oops
@@ -82,7 +82,7 @@ text \<open>A field of its own changed: the source of the major chain is the gro
   is then written as that of its source.\<close>
 
 concept_instance r6: pring
-  where pt = "1"  others = int_pr
+  where pt = "1" (transparent)  others = int_pr (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -100,7 +100,7 @@ ML \<open>
 lemma "pring.mul r6 = pring.mul int_pr" by simp
 
 concept_instance r7: pring
-  where pt = p  others = R
+  where pt = p (transparent)  others = R (transparent)
   if R: "'a pring"
   for p :: 'a
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -116,7 +116,7 @@ ML \<open>
 text \<open>The whole structure from a parameter of which only the two views are known: the source
   of the whole does not cover the view, which is taken from R.\<close>
 
-concept_instance r5: ring = R
+concept_instance r5: ring = R (transparent)
   if a: "comm_group (ring.comm_group R)" and m: "monoid (ring.mul R)"
   for R :: "'a ring"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -133,7 +133,7 @@ ML \<open>
 text \<open>Beside a source of the major chain given by the name of the major parent.\<close>
 
 concept_instance r11: ring
-  where comm_group = "ring.comm_group int_r"  others = int_r
+  where comm_group = "ring.comm_group int_r" (transparent)  others = int_r (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -153,7 +153,7 @@ text \<open>Beside a source of the major chain given by the member of a family t
 
 concept_family fr
 
-concept_instance fr: group = "ring.comm_group int_r"
+concept_instance fr: group = "ring.comm_group int_r" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -162,7 +162,7 @@ concept_instance fr: comm_group
   by (auto simp: algebra_simps)
 
 concept_instance fr: ring
-  where others = int_r
+  where others = int_r (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -184,7 +184,7 @@ section \<open>Not recognised\<close>
 text \<open>The view given whole by a clause: its source is that term, once.\<close>
 
 concept_instance r3: ring
-  where mult = "\<lambda>x y. y + x"  mul = "ring.mul int_r"  others = int_r
+  where mult = "\<lambda>x y. y + x" (transparent)  mul = "ring.mul int_r" (transparent)  others = int_r (transparent)
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -201,12 +201,12 @@ text \<open>A view of the major parent, covered by the source of that parent: it
 concept 'a pring2 = "'a ring" + pt :: 'a
 
 concept_instance int_p2: pring2
-  where ring = int_r  pt = "0"
+  where ring = int_r (transparent)  pt = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 concept_instance p2: pring2
-  where pt = "1"  others = int_p2
+  where pt = "1" (transparent)  others = int_p2 (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -223,7 +223,7 @@ ML \<open>
 text \<open>A leaf of the view changed.\<close>
 
 concept_instance r4: ring
-  where mul.mult = "\<lambda>x y. y * x"  others = int_r
+  where mul.mult = "\<lambda>x y. y * x" (transparent)  others = int_r (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -233,8 +233,8 @@ text \<open>Every leaf of the view written, the shared carrier too: others gave 
   user proves the monoid of the view.\<close>
 
 concept_instance r7w: pring
-  where pt = p  carrier = "monoid.carrier (group.monoid (pring.comm_group R))"
-    mul.mult = "monoid.mult (pring.mul R)"  mul.one = "monoid.one (pring.mul R)"  others = R
+  where pt = p (transparent)  carrier = "monoid.carrier (group.monoid (pring.comm_group R))" (transparent)
+    mul.mult = "monoid.mult (pring.mul R)" (transparent)  mul.one = "monoid.one (pring.mul R)" (transparent)  others = R (transparent)
   if R: "'a pring"
   for p :: 'a
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
@@ -248,7 +248,7 @@ text \<open>The carrier that the view shares comes from G by the clause on comm_
   int_r: not every leaf of the view agrees with ring.mul int_r.\<close>
 
 concept_instance r11b: ring
-  where comm_group = G  others = int_r
+  where comm_group = G (transparent)  others = int_r (transparent)
   if G: "comm_group G"
   for G :: "int comm_group"
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
@@ -260,12 +260,12 @@ text \<open>A view whose header gives one of its leaves a value (no q = t can be
 concept 'a uring = "'a comm_group" + mul: "'a monoid" where carrier = "UNIV"
 
 concept_instance int_u: uring
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
-    mul.mult = "(*)"  mul.one = "1"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
+    mul.mult = "(*)" (transparent)  mul.one = "1" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance u2: uring
-  where mult = "\<lambda>x y. y + x"  others = int_u
+  where mult = "\<lambda>x y. y + x" (transparent)  others = int_u (transparent)
   apply (tactic \<open>left (8, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -279,13 +279,13 @@ text \<open>Every value of a leaf is compared with the value stored, by the sele
 
 concept 'a ordered_group = "'a group" + ord: "'a order" where carrier = carrier
 
-concept_instance ioc: order where carrier = "UNIV :: int set"  le = "(\<le>)"
+concept_instance ioc: order where carrier = "UNIV :: int set" (transparent)  le = "(\<le>)" (transparent)
   by simp
 
 text \<open>carrier written, and given again through ord.\<close>
 
 concept_instance ogc1: ordered_group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"  ord = ioc
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)  ord = ioc (transparent)
   apply (tactic \<open>left (4, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -328,12 +328,12 @@ text \<open>A leaf whose value is a lambda with pattern matching, given by the c
   does not do elsewhere.\<close>
 
 concept_instance pgc: group
-  where carrier = "UNIV :: (int \<times> int) set"  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"
-    one = "(0, 0)"  inv = "\<lambda>(a, b). (- a, - b)"
+  where carrier = "UNIV :: (int \<times> int) set" (transparent)  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)" (transparent)
+    one = "(0, 0)" (transparent)  inv = "\<lambda>(a, b). (- a, - b)" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance pgc2: ordered_group
-  where group = pgc  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"  ord.le = "\<lambda>_ _. True"
+  where group = pgc (transparent)  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)" (transparent)  ord.le = "\<lambda>_ _. True" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -350,15 +350,15 @@ text \<open>In a family, the value that a member continues is compared with the 
   gives: the same carrier.\<close>
 
 concept_instance iac: comm_group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 concept_family fic
 
-concept_instance fic: monoid where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+concept_instance fic: monoid where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by (auto simp: algebra_simps)
 
-concept_instance fic: ringm where add = iac
+concept_instance fic: ringm where add = iac (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -366,7 +366,7 @@ text \<open>The same with another carrier: the value that the member continues i
 
 concept_family fic0
 
-concept_instance fic0: monoid where carrier = "{0 :: int..}"  mult = "(*)"  one = "1"
+concept_instance fic0: monoid where carrier = "{0 :: int..}" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -380,16 +380,16 @@ ML \<open>
 text \<open>others is never compared.  The carrier comes from add; where the carrier of the term of
   others is another, its node is not recognised and the user proves the axioms of a monoid.\<close>
 
-concept_instance imc: monoid where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+concept_instance imc: monoid where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by (auto simp: algebra_simps)
-concept_instance imc0: monoid where carrier = "{x :: int. 0 \<le> x}"  mult = "(*)"  one = "1"
+concept_instance imc0: monoid where carrier = "{x :: int. 0 \<le> x}" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by (auto simp: algebra_simps)
 
-concept_instance rmc6: ringm where others = imc  add = iac
+concept_instance rmc6: ringm where others = imc (transparent)  add = iac (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
-concept_instance rmc7: ringm where others = imc0  add = iac
+concept_instance rmc7: ringm where others = imc0 (transparent)  add = iac (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 

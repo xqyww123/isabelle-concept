@@ -389,7 +389,7 @@ lemma (in ghom) a2 [simp]: "tag_d (units (grp.mon (ghom.GA \<S>))) k0" sorry
 lemma (in ghom) a2b [simp]: "tag_d (units (grp.mon (ghom.GB \<S>))) k0" sorry
 lemma (in ghom) a2c [simp]: "tag_d (units (grp.mon (ghom.GB \<S>))) (Suc k0)" sorry
 
-concept_instance mon0: mon where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"
+concept_instance mon0: mon where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites r: "k0 = k1"
   sorry
 
@@ -516,11 +516,11 @@ concept ('a, 'b) hw = h: "('a, 'b) ghom"
 concept ('a, 'b) he = d: "('a, 'b) ghom" + v: "('a, 'b) hw" where h = d
 
 concept_instance g0: grp
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   sorry
-concept_instance gh0: ghom where GA = g0  GB = g0  f = "id :: int \<Rightarrow> int"
+concept_instance gh0: ghom where GA = g0 (transparent)  GB = g0 (transparent)  f = "id :: int \<Rightarrow> int" (transparent)
   sorry
-concept_instance he0: he where v.h = gh0
+concept_instance he0: he where v.h = gh0 (transparent)
   sorry
 
 axiomatization tag_h :: "('a, 'b) ghom \<Rightarrow> bool"

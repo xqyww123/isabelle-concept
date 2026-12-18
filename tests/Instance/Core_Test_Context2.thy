@@ -36,7 +36,7 @@ text \<open>In the block of a concept, the declaration of a nested instance read
   those of group.sub.\<close>
 
 concept_instance (in group) sub_s: group
-  where carrier = "H"  mult = "mult"  one = "one"  inv = "inv"
+  where carrier = "H" (transparent)  mult = "mult" (transparent)  one = "one" (transparent)  inv = "inv" (transparent)
   if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> mult x y \<in> H"
     and one_in: "one \<in> H"
     and inv_in: "\<And>x. x \<in> H \<Longrightarrow> inv x \<in> H"
@@ -58,7 +58,7 @@ text \<open>sub H, the instance of the ambient structure by its short name, as t
   a condition: in the block of marked it reads with the view of the major parent inserted, and
   as a proposition it reads as group of it.\<close>
 
-concept_instance (in marked) msub: group = "sub H"
+concept_instance (in marked) msub: group = "sub H" (transparent)
   if subgroup: "sub H"
   for H
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -89,7 +89,7 @@ concept 'a dgroup = "'a dmonoid" + inv :: "'a \<Rightarrow> 'a"
 concept_family ds
 
 concept_instance ds: dmonoid
-  where carrier = "H"  dmul = "dmonoid.dmul G"  one = "dmonoid.one G"
+  where carrier = "H" (transparent)  dmul = "dmonoid.dmul G" (transparent)  one = "dmonoid.one G" (transparent)
   if G: "'a dmonoid" and K: "'b dmonoid"
   for H :: "'a set"
   done

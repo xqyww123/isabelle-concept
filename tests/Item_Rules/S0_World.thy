@@ -33,17 +33,17 @@ concept ('a, 'b) gh1 = "('a, 'b) monoid_hom"
 text \<open>two instances in a concept, for the mark: their declarations are those of instances in a
   concept (they have the destruction lemma ambient)\<close>
 concept_instance (in group) sub: group
-  where carrier = "H"
-    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)
+    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   for H :: "'a set"
   sorry
 concept_instance (in group) nrm: group
-  where carrier = "N"
-    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "N" (transparent)
+    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   for N :: "'a set"
   sorry
 

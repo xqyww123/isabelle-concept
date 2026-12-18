@@ -9,11 +9,11 @@ ML \<open>S1.start \<^theory>\<close>
 lemma cg_cm [concept_intro]: "cg G \<Longrightarrow> comm_monoid (group.monoid G)" sorry
 
 concept_instance zmp: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   for n :: int
   sorry
 
-concept_instance zn: cg where monoid = "zmp n"  inv = "uminus" for n :: int sorry
+concept_instance zn: cg where monoid = "zmp n" (transparent)  inv = "uminus" (transparent) for n :: int sorry
 
 ML \<open>S4.check \<^context> "Parameters" \<^const_name>\<open>zn\<close>
   "comm_monoid (group.monoid (zn n))"

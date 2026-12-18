@@ -109,7 +109,7 @@ ML \<open>val _ = \<^assert> (HA.registered_in \<^context> "rx a b")\<close>
 end
 
 concept_instance tat_nat: ba_tat
-  where carrier = "UNIV :: nat set"  rx = "\<lambda>x y. even x = even y"  f = "\<lambda>x. x + 2"
+  where carrier = "UNIV :: nat set" (transparent)  rx = "\<lambda>x y. even x = even y" (transparent)  f = "\<lambda>x. x + 2" (transparent)
   by auto
 
 context tat_nat begin
@@ -432,7 +432,7 @@ concept 'a ba_inst = carrier :: "'a set" + rx :: "'a \<Rightarrow> 'a \<Rightarr
   + assumes ax_trans: "rx x y \<Longrightarrow> rx y z \<Longrightarrow> rx x z" and ax_refl: "rx x x"
 
 concept_instance inst_mod: ba_inst
-  where carrier = "UNIV :: nat set"  rx = "\<lambda>x y. x mod n = y mod n"
+  where carrier = "UNIV :: nat set" (transparent)  rx = "\<lambda>x y. x mod n = y mod n" (transparent)
   for n :: nat
   done
 

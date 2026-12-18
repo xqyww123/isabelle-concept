@@ -12,7 +12,7 @@ ML \<open>S1.start \<^theory>\<close>
 concept 'a ring2 = "'a monoid" + add: "'a comm_group" where carrier = carrier
 
 concept_instance (in group) center: comm_group
-  where group = "group.sub \<S> {x \<in> carrier_struct.carrier (semigroup.carrier_struct (monoid.semigroup (group.monoid \<S>))). Pc x}"
+  where group = "group.sub \<S> {x \<in> carrier_struct.carrier (semigroup.carrier_struct (monoid.semigroup (group.monoid \<S>))). Pc x}" (transparent)
   if c: "Pc \<S>"
   sorry
 

@@ -4,14 +4,14 @@ theory Merge_B
 begin
 
 concept_instance mi: mag
-  where carrier = "UNIV :: int set"  op = "max"
+  where carrier = "UNIV :: int set" (transparent)  op = "max" (transparent)
   by -
 
 concept 'a two = carrier :: "'a set" + plus :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
   + p: "'a mag" where carrier = carrier  op = plus
 
 concept_instance ti: two
-  where carrier = "UNIV :: nat set"  plus = "min"
+  where carrier = "UNIV :: nat set" (transparent)  plus = "min" (transparent)
   by -
 
 lemma (in mgh) mb [intro]: "mtag_b (mg.mm (mgh.GA \<S>))"

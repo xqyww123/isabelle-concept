@@ -48,7 +48,7 @@ text \<open>An instance with a condition, on whose structure term the item of gr
   mkc n: its activation stores the item rule on pg ?n, moved, not under concept (pg ?n).\<close>
 
 concept_instance pg: graded
-  where comp = "\<lambda>i. mkc n"
+  where comp = "\<lambda>i. mkc n" (transparent)
   if c: "Pn n"
   for n :: nat
   sorry
@@ -60,7 +60,7 @@ text \<open>An instance with a condition in the block of twin, on whose structur
   rule, not of that theorem.\<close>
 
 concept_instance (in twin) gb: graded
-  where comp = "\<lambda>i. Fb \<S> N i"
+  where comp = "\<lambda>i. Fb \<S> N i" (transparent)
   if c: "Pb N"
   for N :: nat
   sorry

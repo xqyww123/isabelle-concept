@@ -15,13 +15,13 @@ lemma (in m0) r_a [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x
   sorry
 
 concept_instance mh: m0
-  where carrier = "{4::nat}"
+  where carrier = "{4::nat}" (transparent)
   by -
 
 text \<open>a site declared after the merge\<close>
 
 concept_instance wn2: w
-  where carrier = "{8::nat}"
+  where carrier = "{8::nat}" (transparent)
   by -
 
 text \<open>an instance of the concept of the other side that has a view onto w, declared after the
@@ -29,7 +29,7 @@ text \<open>an instance of the concept of the other side that has a view onto w,
   other way and one after it by the way that stays, it takes the latter\<close>
 
 concept_instance qn: q0
-  where carrier = "{3::nat}"
+  where carrier = "{3::nat}" (transparent)
   by -
 
 ML \<open>
@@ -124,7 +124,7 @@ end
 text \<open>an instance of m2 by the name of the instance of m1 in Merge2_A\<close>
 
 concept_instance gz: m2
-  where carrier = "{16::nat}"
+  where carrier = "{16::nat}" (transparent)
   by -
 
 text \<open>both theories that declare rd again: the sites of all three stay open, each with the rules
@@ -159,7 +159,7 @@ text \<open>an instance declared under a path of the theory, with a lemma of its
 setup \<open>Sign.mandatory_path "alg"\<close>
 
 concept_instance ab: m0
-  where carrier = "{6::nat}"
+  where carrier = "{6::nat}" (transparent)
   by -
 
 context alg.ab begin

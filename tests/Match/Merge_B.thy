@@ -4,7 +4,7 @@ theory Merge_B
 begin
 
 concept_instance lb: monoid
-  where carrier = "UNIV :: q set"  mult = qa  one = q1
+  where carrier = "UNIV :: q set" (transparent)  mult = qa (transparent)  one = q1 (transparent)
   rewrites "dbl lb = qn"
   sorry
 

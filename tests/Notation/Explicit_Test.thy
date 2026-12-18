@@ -275,7 +275,7 @@ val _ = check "operands of the refinement's type: Isabelle's own error"
   (case set_operands of SOME m => String.isPrefix "Type unification failed" m | NONE => false);
 \<close>
 
-concept_instance nz: om where oe = "0::nat" by -
+concept_instance nz: om where oe = "0::nat" (transparent) by -
 
 context nz begin
 definition nzop :: "nat set \<Rightarrow> nat set \<Rightarrow> nat set" where "nzop A B = A \<inter> B"

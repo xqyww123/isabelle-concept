@@ -4,7 +4,7 @@ theory S1_Leaf_Instance_Merge_B
 begin
 
 concept_instance (in group) center: comm_group
-  where group = "group.sub \<S> {x \<in> carrier_struct.carrier (semigroup.carrier_struct (monoid.semigroup (group.monoid \<S>))). Pc x}"
+  where group = "group.sub \<S> {x \<in> carrier_struct.carrier (semigroup.carrier_struct (monoid.semigroup (group.monoid \<S>))). Pc x}" (transparent)
   if c: "Pc \<S>"
   sorry
 

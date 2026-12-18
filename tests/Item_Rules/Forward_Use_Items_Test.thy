@@ -912,14 +912,14 @@ text \<open>The table of the theory has ring (zz 0): handed over, alone or as a 
 axiomatization Pz :: "nat \<Rightarrow> bool"
 
 concept_instance zz: "int ring"
-  where carrier = "UNIV" mult = "(*)" one = "1"
-    add.mult = "(+)" add.one = "0" add.inv = "uminus"
+  where carrier = "UNIV" (transparent) mult = "(*)" (transparent) one = "1" (transparent)
+    add.mult = "(+)" (transparent) add.one = "0" (transparent) add.inv = "uminus" (transparent)
   if pz: "Pz n" for n :: nat
   sorry
 
 concept_instance zc: "int cring"
-  where carrier = "UNIV" mult = "(*)" one = "1"
-    add.mult = "(+)" add.one = "0" add.inv = "uminus"
+  where carrier = "UNIV" (transparent) mult = "(*)" (transparent) one = "1" (transparent)
+    add.mult = "(+)" (transparent) add.one = "0" (transparent) add.inv = "uminus" (transparent)
   sorry
 
 concept 'a uw = "'a ring" + assumes uw_ne: "carrier \<noteq> {}"

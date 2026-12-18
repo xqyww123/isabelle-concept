@@ -749,7 +749,7 @@ text \<open>concept_instance cannot be used inside an unnamed context, so its pr
   marks: the bracket, then the marks of its declaration.\<close>
 
 concept_instance s8: mon
-  where (structure "G1" :: "'a mon") carrier = H  mult = mult
+  where (structure "G1" :: "'a mon") carrier = H (transparent)  mult = mult (transparent)
   for G1 :: "'a mon" and G2 :: "'a mon" (structure) and H :: "'a set"
   ML_val \<open>
     val _ = check "concept_instance: the bracket, then the marks of its declaration"

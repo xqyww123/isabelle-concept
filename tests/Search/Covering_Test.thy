@@ -131,7 +131,7 @@ lemma normal_rel: "normal N G \<Longrightarrow> relc N \<Longrightarrow> cgrp N"
 lemma normal_rel2: "normal K L \<Longrightarrow> relc K \<Longrightarrow> cgrp K" sorry
 
 concept_instance zg: "int grp"
-  where carrier = "UNIV" mult = "(+)" one = "0" inv = "uminus"
+  where carrier = "UNIV" (transparent) mult = "(+)" (transparent) one = "0" (transparent) inv = "uminus" (transparent)
   sorry
 
 lemma center_zg: "cgrp (center zg)" sorry
@@ -139,10 +139,10 @@ lemma zg_cm: "cmon (grp.mon zg)" sorry
 lemma tw_zg: "grp (tw zg)" sorry
 
 concept_instance (in grp) opp: "'a grp"
-  where carrier = "mon.carrier (grp.mon \<S>)"
-    mult = "\<lambda>x y. mon.mult (grp.mon \<S>) y x"
-    one = "mon.one (grp.mon \<S>)"
-    inv = "grp.inv \<S>"
+  where carrier = "mon.carrier (grp.mon \<S>)" (transparent)
+    mult = "\<lambda>x y. mon.mult (grp.mon \<S>) y x" (transparent)
+    one = "mon.one (grp.mon \<S>)" (transparent)
+    inv = "grp.inv \<S>" (transparent)
   sorry
 
 lemma rel_opp: "relc (grp.opp G) \<Longrightarrow> grp G" sorry

@@ -394,7 +394,7 @@ concept 'a cx6 = "'a ring" + assumes c6: "comm_monoid (mw \<S>)"
 
 axiomatization where cmI: "idm M \<Longrightarrow> iq M \<Longrightarrow> comm_monoid M"
 
-concept_instance kU: cx2 = "V0 :: 'a ring"
+concept_instance kU: cx2 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left
     ["concept (sv kU)", "Arbitrary_Structure_Test.monoid (group.monoid (ring.add (sv kU)))",
      "Arbitrary_Structure_Test.monoid (ring.monoid (sv kU))"] \<^context>\<close>)
@@ -404,7 +404,7 @@ concept_instance kU: cx2 = "V0 :: 'a ring"
   as k1 leaves it*)
 declare sw_law [simp]
 
-concept_instance k8: cx1 = "V0 :: 'a ring"
+concept_instance k8: cx1 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left [] \<^context>\<close>)
   oops
 
@@ -412,7 +412,7 @@ declare sw_law [simp del]
 
 declare cfI [concept_intro!]
 
-concept_instance k5: cx5 = "V0 :: 'a ring"
+concept_instance k5: cx5 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left
     ["Arbitrary_Structure_Test.monoid (ring.monoid (sr k5))",
      "Arbitrary_Structure_Test.monoid (group.monoid (ring.add (sr k5)))"] \<^context>\<close>)
@@ -422,7 +422,7 @@ declare cfI [concept_intro del]
 
 declare fcI [concept_intro!]
 
-concept_instance k7: cx2 = "V0 :: 'a ring"
+concept_instance k7: cx2 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left ["cring (sv k7)"] \<^context>\<close>)
   sorry
 
@@ -430,27 +430,27 @@ declare fcI [concept_intro del]
 
 declare cringI [concept_intro!]
 
-concept_instance k1: cx1 = "V0 :: 'a ring"
+concept_instance k1: cx1 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left ["ldist (sw k1)"] \<^context>\<close>)
   sorry
 
-concept_instance k2: cx2 = "V0 :: 'a ring"
+concept_instance k2: cx2 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left ["cring (sv k2)"] \<^context>\<close>)
   sorry
 
-concept_instance k3: cx3 = "V0 :: 'a ring"
+concept_instance k3: cx3 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left ["ring (sw k3)"] \<^context>\<close>)
   sorry
 
 declare cgI [concept_intro!]
 
-concept_instance k4: cx4 = "V0 :: 'a ring"
+concept_instance k4: cx4 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left ["comm_group (gw k4)"] \<^context>\<close>)
   sorry
 
 declare cmI [concept_intro!]
 
-concept_instance k6: cx6 = "V0 :: 'a ring"
+concept_instance k6: cx6 = "V0 :: 'a ring" (transparent)
   apply (tactic \<open>AS.left ["Arbitrary_Structure_Test.comm_monoid (mw k6)"] \<^context>\<close>)
   sorry
 

@@ -113,7 +113,7 @@ consts q9 :: "'a \<Rightarrow> bool"
 
 concept 'a g9 = carrier :: "'a set" + flip :: "'a \<Rightarrow> 'a" + e :: 'a
 
-concept_instance zg9: g9 where carrier = "UNIV :: int set"  flip = "neg9"  e = "0" by -
+concept_instance zg9: g9 where carrier = "UNIV :: int set" (transparent)  flip = "neg9" (transparent)  e = "0" (transparent) by -
 
 ML_val \<open>
   val _ = TTest.check "before the rules: simp does not prove the rule on the writing of zg9"
@@ -242,7 +242,7 @@ section \<open>Where it is seen\<close>
 
 text \<open>an instance declared after the rules gets the copies\<close>
 
-concept_instance zg9': g9 where carrier = "UNIV :: nat set"  flip = "neg9'"  e = "0" by -
+concept_instance zg9': g9 where carrier = "UNIV :: nat set" (transparent)  flip = "neg9'" (transparent)  e = "0" (transparent) by -
 
 ML_val \<open>
   val _ = TTest.check "a later instance gets the copy"
@@ -319,7 +319,7 @@ ML_val \<open>
 \<close>
 
 consts neg9b :: "int \<Rightarrow> int"
-concept_instance zg9b: g9 where carrier = "UNIV :: int set"  flip = "neg9b"  e = "1" by -
+concept_instance zg9b: g9 where carrier = "UNIV :: int set" (transparent)  flip = "neg9b" (transparent)  e = "1" (transparent) by -
 
 ML_val \<open>
   val _ = TTest.check "an instance after the deletion has no simp copy of the rule"
@@ -407,7 +407,7 @@ consts good9 :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
 concept 'a p9 = carrier :: "'a set" + point :: 'a
   + assumes ok9: "good9 carrier point"
 
-concept_instance zp9: p9 where carrier = "{0::nat..5}"  point = "0" sorry
+concept_instance zp9: p9 where carrier = "{0::nat..5}" (transparent)  point = "0" (transparent) sorry
 
 ML_val \<open>
   val _ = TTest.check "before: simp proves the assumption on the writing of zp9"
@@ -438,7 +438,7 @@ ML_val \<open>
 declare flipE9q [rule del]
 
 consts neg9e :: "int \<Rightarrow> int"
-concept_instance zg9e: g9 where carrier = "UNIV :: int set"  flip = "neg9e"  e = "2" by -
+concept_instance zg9e: g9 where carrier = "UNIV :: int set" (transparent)  flip = "neg9e" (transparent)  e = "2" (transparent) by -
 
 ML_val \<open>
   val ctxt = \<^context>;
@@ -613,7 +613,7 @@ consts goodq9 :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
 concept 'a pq9 = carrier :: "'a set" + point :: 'a
   + assumes okq9 [simp]: "goodq9 carrier point"
 
-concept_instance pqc9: pq9 where carrier = "{0..5::nat}"  point = "0"
+concept_instance pqc9: pq9 where carrier = "{0..5::nat}" (transparent)  point = "0" (transparent)
   if c: "(2::nat) < 3"
   sorry
 
@@ -664,7 +664,7 @@ declare ex9 [concept_export]
 text \<open>a site opened after the marks binds the name too, once\<close>
 
 consts neg9x :: "int \<Rightarrow> int"
-concept_instance zg9x: g9 where carrier = "UNIV :: int set"  flip = "neg9x"  e = "1" by -
+concept_instance zg9x: g9 where carrier = "UNIV :: int set" (transparent)  flip = "neg9x" (transparent)  e = "1" (transparent) by -
 
 ML_val \<open>
   val _ = TTest.check "a later instance has the copy under the name, one theorem"

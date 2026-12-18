@@ -179,7 +179,7 @@ concept 'a nqc = "'a nqm" + nqflag :: bool
 definition tag_nq :: "'a nqm \<Rightarrow> bool" where "tag_nq x = True"
 lemma (in nqc) nq_rule [simp]: "tag_nq (nqc.nqm \<S>)"
   by (simp add: tag_nq_def)
-concept_instance znq: nqm where nqone = "1 :: int" by -
+concept_instance znq: nqm where nqone = "1 :: int" (transparent) by -
 concept 'a nqd = nqzero :: 'a + v: "int nqc" where nqm = znq
 
 ML_val \<open>

@@ -35,7 +35,7 @@ text \<open>The first member stands apart from every other: it is declared as an
   name of the family and of the concept.\<close>
 
 concept_instance z: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -54,7 +54,7 @@ text \<open>A member continues the member that provides the nearest node of its 
   the inverse is in UNIV, having become True.\<close>
 
 concept_instance z: group
-  where inv = "uminus"
+  where inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test3.z.group"\<close>)
   by auto
@@ -100,7 +100,7 @@ text \<open>A clause on the major parent that gives the constant of the node say
   member continues that member as without it.\<close>
 
 concept_instance z: "int pointed"
-  where monoid = z.monoid  pt = "0"
+  where monoid = z.monoid (transparent)  pt = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -118,7 +118,7 @@ concept 'a ptd_b = "'a monoid" + pb :: 'a
 concept_family zq
 
 concept_instance zq: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -126,12 +126,12 @@ alias zqm = zq.monoid
 abbreviation "zqm' \<equiv> zq.monoid"
 
 concept_instance zq: "int ptd_a"
-  where monoid = zqm  pa = "0"
+  where monoid = zqm (transparent)  pa = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 concept_instance zq: "int ptd_b"
-  where monoid = zqm'  pb = "0"
+  where monoid = zqm' (transparent)  pb = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -150,7 +150,7 @@ text \<open>A member whose constant has a type variable that no parameter fixes:
 concept_family pw
 
 concept_instance pw: "'a set monoid"
-  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  where carrier = "UNIV" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
   by auto
 
 ML \<open>
@@ -170,7 +170,7 @@ ML \<open>
 text \<open>A deeper member continues the nearest member.\<close>
 
 concept_instance z: marked
-  where mark = "1"
+  where mark = "1" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -188,7 +188,7 @@ concept_instance z: acg
 lemma "acg z.group" by (rule z.acg)
 
 concept_instance z: cmark
-  where cm = "0"
+  where cm = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -217,11 +217,11 @@ text \<open>A member by a named clause continues the member of its family all th
 concept_family k
 
 concept_instance k: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance k: group
-  where g: zg
+  where g: zg (transparent)
   .
 
 ML \<open>
@@ -241,7 +241,7 @@ text \<open>A clause on a farther ancestor that gives the constant of the node i
   of that member, whose condition is the fact of zg.\<close>
 
 concept_instance k: "int marked"
-  where monoid = k.monoid  mark = "1"
+  where monoid = k.monoid (transparent)  mark = "1" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -257,7 +257,7 @@ section \<open>Members with parameters\<close>
 concept_family s
 
 concept_instance s: monoid
-  where carrier = "H"  mult = "monoid.mult G"  one = "monoid.one G"
+  where carrier = "H" (transparent)  mult = "monoid.mult G" (transparent)  one = "monoid.one G" (transparent)
   if G: "'a monoid"
     and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
     and one_in: "monoid.one G \<in> H"
@@ -274,7 +274,7 @@ text \<open>The member that is continued has conditions: that its concept holds 
   structure under the view of the major parent.\<close>
 
 concept_instance s: group
-  where inv = "group.inv G"
+  where inv = "group.inv G" (transparent)
   if G: "'a group"
     and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid G) x y \<in> H"
     and one_in: "monoid.one (group.monoid G) \<in> H"
@@ -376,7 +376,7 @@ text \<open>A clause on the major parent that gives the constant of the node on 
   on that member is left.\<close>
 
 concept_instance s: "'a marked"
-  where group = "s.group G H"  mark = "monoid.one (group.monoid G)"
+  where group = "s.group G H" (transparent)  mark = "monoid.one (group.monoid G)" (transparent)
   if G: "'a group" and sub: "group (s.group G H)"
   for H
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -392,7 +392,7 @@ text \<open>In the term of such a clause a structure stands with the view of the
   under which the member that is continued takes it, or without it.\<close>
 
 concept_instance s: "'a tagged"
-  where monoid = "s.monoid (group.monoid G) H"  tag = "0"
+  where monoid = "s.monoid (group.monoid G) H" (transparent)  tag = "0" (transparent)
   if G: "'a group" and sub: "monoid (s.monoid (group.monoid G) H)"
   for H
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -410,7 +410,7 @@ text \<open>The views over a structure may be written as a composite name: marke
 concept 'a mtag = "'a monoid" + mtg :: nat
 
 concept_instance s: "'a mtag"
-  where monoid = "s.monoid (marked.monoid G) H"  mtg = "0"
+  where monoid = "s.monoid (marked.monoid G) H" (transparent)  mtg = "0" (transparent)
   if G: "'a marked" and sub: "monoid (s.monoid (group.monoid (marked.group G)) H)"
   for H
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -426,7 +426,7 @@ text \<open>The type of a for variable comes from the member that is continued a
   the structure under the view.  The proofs are not finished here.\<close>
 
 concept_instance s: "'a pointed"
-  where monoid = "s.monoid G H"  pt = "monoid.one (group.monoid G)"
+  where monoid = "s.monoid G H" (transparent)  pt = "monoid.one (group.monoid G)" (transparent)
   if G: "'a group"
   for H
   apply (tactic \<open>mentions \<^context> "monoid (s.monoid (group.monoid G) H)"\<close>)
@@ -447,7 +447,7 @@ text \<open>A member by a named clause on a member with a condition: the goal is
   that member; the axiom of the refinement is left, under the premise.\<close>
 
 concept_instance s: comm_monoid
-  where m: "s.monoid G H"
+  where m: "s.monoid G H" (transparent)
   for G H
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test3.s.comm_monoid"\<close>)
@@ -460,7 +460,7 @@ section \<open>A member without a condition on a member with one\<close>
 concept_family t
 
 concept_instance t: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   if pos: "(0::int) \<le> 1"
   by (auto simp: algebra_simps)
 
@@ -471,7 +471,7 @@ text \<open>The statement on the member that is continued is proved in the secon
   instance to that member.  The equation that is kept is stored on that member.\<close>
 
 concept_instance t: group
-  where inv = "uminus"
+  where inv = "uminus" (transparent)
   rewrites d: "dbl (group.monoid t.group) x = 2 * x"
     and "monoid.one (group.monoid t.group) = monoid.one t.monoid"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
@@ -496,7 +496,7 @@ section \<open>A member that defines no constant, on a member with a condition\<
 concept_family c
 
 concept_instance c: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   if nonneg: "0 \<le> n"
   for n :: int
   using nonneg by (auto simp: max_def)
@@ -537,25 +537,25 @@ concept_family u
 concept_family q
 
 concept_instance y: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 text \<open>the part of the major parent from elsewhere\<close>
 concept_instance v: "int group"
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   by (auto simp: zint)
 
 concept_instance u: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance natm: monoid
-  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 text \<open>the node of monoid from elsewhere, that of group by values of its own\<close>
 concept_instance q: "int marked"
-  where monoid = zint  inv = "uminus"  mark = "0"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)  mark = "0" (transparent)
   by (auto simp: zint)
 
 ML \<open>
@@ -793,7 +793,8 @@ text \<open>Neither is ever ignored: the theory and the block of a concept have 
 
 ML \<open>
   val thy = \<^theory>;
-  val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"";
+  val fields =
+    " where carrier = \"UNIV :: int set\" (transparent)  mult = \"(+)\" (transparent)  one = \"0\" (transparent)";
   val no_scope = "Missing local scope -- cannot restrict name space accesses\226\140\130";
   val _ = check (complaint thy ("private concept_instance p1: monoid" ^ fields)) no_scope;
   val _ = check (complaint thy ("qualified concept_instance p2: monoid" ^ fields)) no_scope;
@@ -816,12 +817,12 @@ text \<open>A farther ancestor: its name alone, or the path through the names be
   inverse; the other, on UNIV, has become True.\<close>
 
 concept_instance mk1: "int marked"
-  where monoid = zint  inv = "uminus"  mark = "0"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)  mark = "0" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: zint)
 
 concept_instance mk2: "int marked"
-  where group.monoid = zint  inv = "uminus"  mark = "0"
+  where group.monoid = zint (transparent)  inv = "uminus" (transparent)  mark = "0" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: zint)
 
@@ -833,22 +834,22 @@ text \<open>A name reached through a refinement: on cmark, whose major parent co
   of its own, which nothing else here says commutes: the user proves that it does.\<close>
 
 concept_instance zh1: "int group"
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 concept_instance zh2: "int group"
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
 concept_instance cmk1: "int cmark"
-  where comm_group = zh1  cm = "0"
+  where comm_group = zh1 (transparent)  cm = "0" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
 concept_instance cmk2: "int cmark"
-  where group = zh2  cm = "0"
+  where group = zh2 (transparent)  cm = "0" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -857,12 +858,12 @@ text \<open>Two such clauses of the same value: the source is the one of the few
   cmk1: nothing is left.\<close>
 
 concept_instance cmk3: "int cmark"
-  where comm_group = zh1  group = zg2  cm = "0"
+  where comm_group = zh1 (transparent)  group = zg2 (transparent)  cm = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 concept_instance cmk4: "int cmark"
-  where group = zg2  comm_group = zh1  cm = "0"
+  where group = zg2 (transparent)  comm_group = zh1 (transparent)  cm = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -886,7 +887,7 @@ text \<open>The right side is a term: the host, or its view written out, gives t
 
 context group begin
 concept_instance same5: "'a group"
-  where monoid = "group.monoid \<S>"  inv = "group.inv \<S>"
+  where monoid = "group.monoid \<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: group.inv_closed group.l_inv group_axiom)
 end
@@ -923,17 +924,17 @@ concept_family nb
 concept_family nc
 
 concept_instance na: "int marked"
-  where monoid = zint  group = v.group  mark = "0"
+  where monoid = zint (transparent)  group = v.group (transparent)  mark = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 concept_instance nb: "int marked"
-  where group = v.group  monoid = zint  mark = "0"
+  where group = v.group (transparent)  monoid = zint (transparent)  mark = "0" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 concept_instance nc: "int marked"
-  where group.monoid = zint  monoid = zint  inv = "uminus"  mark = "0"
+  where group.monoid = zint (transparent)  monoid = zint (transparent)  inv = "uminus" (transparent)  mark = "0" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: zint)
 
@@ -965,7 +966,7 @@ concept 'a rmon = "'a monoid" + assumes rmon_one: "one \<in> carrier"
 concept_family nr
 
 concept_instance nr: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -1038,18 +1039,18 @@ ML \<open>
   fun declaration opening concept clauses eq =
     opening ^ "concept_instance e: " ^ concept ^ clauses ^ "\n  rewrites \"" ^ eq ^ "\"";
   fun declared opening concept clauses = complaint thy o declaration opening concept clauses;
-  val group_fields = fields ^ "  inv = \"uminus\"";
+  val group_fields = fields ^ "  inv = \"uminus\" (transparent)";
   val on_ints = declared "" "\"int group\"" group_fields;
   (*the same, with a check that n subgoals are left, none of them on a concept*)
   fun leaves n eq =
     complaint thy (declaration "" "\"int group\"" group_fields eq ^
       "\n  apply (tactic \<open>left (" ^ string_of_int n ^ ", 0) \<^context>\<close>)");
-  val zint_clauses = " where monoid = zint  inv = \"uminus\"";
+  val zint_clauses = " where monoid = zint (transparent)  inv = \"uminus\" (transparent)";
   val on_zint = declared "" "\"int group\"" zint_clauses;
-  val on_marked = declared "" "\"int marked\"" " where monoid = zint  inv = \"uminus\"  mark = \"0\"";
-  val on_leaves = declared "" "\"int monoid\"" " where carrier = \"UNIV\"  mult = \"(+)\"  one = \"0\"";
+  val on_marked = declared "" "\"int marked\"" " where monoid = zint (transparent)  inv = \"uminus\" (transparent)  mark = \"0\" (transparent)";
+  val on_leaves = declared "" "\"int monoid\"" " where carrier = \"UNIV\" (transparent)  mult = \"(+)\" (transparent)  one = \"0\" (transparent)";
   fun on_param eq =
-    complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\"  inv = \"group.inv K\"\n\
+    complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\" (transparent)  inv = \"group.inv K\" (transparent)\n\
       \  rewrites \"" ^ eq ^ "\"\n  if K: \"'a group\"");
   (*the warnings on rewritings of f x, where it gives no error*)
   fun warned f x =
@@ -1082,7 +1083,7 @@ ML \<open>
   val _ =
     check
       (warned (complaint thy)
-        "concept_instance (in group) sub9: group = \"\<S>\"\n\
+        "concept_instance (in group) sub9: group = \"\<S>\" (transparent)\n\
         \  rewrites \"group.monoid (group.sub9 \<S>) = group.monoid \<S>\"")
       (redundant "group.monoid (group.sub9 \<S>) = group.monoid \<S>");
   val _ =
@@ -1107,19 +1108,19 @@ ML \<open>
         "\"monoid = zint\"⌂");
   (*the path as written, not the view*)
   val _ =
-    check (declared "" "\"int cmark\"" " where group = zh2  cm = \"0\"" "cmark.comm_group e = zg2")
+    check (declared "" "\"int cmark\"" " where group = zh2 (transparent)  cm = \"0\" (transparent)" "cmark.comm_group e = zg2")
       (conflict "cmark.comm_group e = zg2" "cmark.comm_group e = zh2" "\"group = zh2\"⌂");
   (*a view with a qualifier given as a whole*)
   val _ =
     check
-      (declared "" "holder" " where carrier = \"UNIV :: int set\"  part = zint" "holder.part e = zr")
+      (declared "" "holder" " where carrier = \"UNIV :: int set\" (transparent)  part = zint (transparent)" "holder.part e = zr")
       (conflict "holder.part e = zr" "part\<^bsub>e\<^esub> = zint" "\"part = zint\"⌂");
   (*the term after =, as others = t at the term; a named clause as it is written, at its name*)
-  val msg = declared "" "\"int group\" =\n  zg" "" "group.monoid e = zr";
+  val msg = declared "" "\"int group\" =\n  zg (transparent)" "" "group.monoid e = zr";
   val _ =
     check msg (conflict "group.monoid e = zr" "group.monoid e = group.monoid zg" "\"others = zg\"⌂");
   val _ = \<^assert> (places_of msg = ["3", "2"]);
-  val msg = declared "" "group" "\n  where g: zg" "group.monoid e = zr";
+  val msg = declared "" "group" "\n  where g: zg (transparent)" "group.monoid e = zr";
   val _ =
     check msg (conflict "group.monoid e = zr" "group.monoid e = group.monoid zg" "g: \"zg\"⌂");
   val _ = \<^assert> (places_of msg = ["3", "2"]);
@@ -1128,7 +1129,7 @@ ML \<open>
   val msg =
     complaint thy
       "concept_instance e: \"int gview\"\n\
-      \  where others = P  gpart.inv = \"id\"\n\
+      \  where others = P (transparent)  gpart.inv = \"id\" (transparent)\n\
       \  rewrites \"gview.mpart (e P) = zr\"\n  if P: \"int gview\"";
   val _ =
     check msg
@@ -1137,7 +1138,7 @@ ML \<open>
   (*inside the block of a concept*)
   val msg =
     complaint thy
-      "concept_instance (in group) sub9: group = \"\<S>\"\n\
+      "concept_instance (in group) sub9: group = \"\<S>\" (transparent)\n\
       \  rewrites \"group.monoid (group.sub9 \<S>) = under \<S>\"";
   val _ =
     check msg
@@ -1176,9 +1177,9 @@ ML \<open>
   val msg =
     complaint thy
       "concept_family fw\n\
-      \concept_instance fw: monoid where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"\n\
+      \concept_instance fw: monoid where carrier = \"UNIV :: int set\" (transparent)  mult = \"(+)\" (transparent)  one = \"0\" (transparent)\n\
       \  by (auto simp: algebra_simps)\n\
-      \concept_instance fw: group where inv = \"uminus\"\n\
+      \concept_instance fw: group where inv = \"uminus\" (transparent)\n\
       \  rewrites \"group.monoid fw.group = zr\"";
   val _ =
     check msg
@@ -1210,7 +1211,7 @@ ML \<open>
         "group.monoid gpart\<^bsub>P\<^esub> = mpart\<^bsub>P\<^esub>" "the concept \"gview\"⌂");
   val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>gview\<close>);
   val _ =
-    check (declared "" "gview" " where gpart = zg" "gview.mpart e = zr")
+    check (declared "" "gview" " where gpart = zg (transparent)" "gview.mpart e = zr")
       (conflict "gview.mpart e = zr" "mpart\<^bsub>e\<^esub> = group.monoid zg" "the concept \"gview\"⌂");
   val msg =
     complaint thy
@@ -1235,7 +1236,7 @@ ML \<open>
       (conflict "monoid.mult e x y = x - y" "mult\<^bsub>e\<^esub> x y = x + y" "\"mult = (+)\"⌂");
   val msg =
     declared "" "\"(int \<times> int) monoid\""
-      "\n  where carrier = \"UNIV\"\n    mult = \"\<lambda>(a, b) (c, d). (a + c, b + d)\"\n    one = \"(0, 0)\""
+      "\n  where carrier = \"UNIV\" (transparent)\n    mult = \"\<lambda>(a, b) (c, d). (a + c, b + d)\" (transparent)\n    one = \"(0, 0)\" (transparent)"
       "monoid.mult e (a, b) (c, d) = (a - c, b - d)";
   val _ =
     check msg
@@ -1246,22 +1247,22 @@ ML \<open>
   val _ =
     check
       (complaint thy
-        "concept_instance e: monoid where carrier = \"{0..n}\"  mult = \"max\"  one = \"0\"\n\
+        "concept_instance e: monoid where carrier = \"{0..n}\" (transparent)  mult = \"max\" (transparent)  one = \"0\" (transparent)\n\
         \  rewrites \"monoid.one (e n) = 1\"\n  if nonneg: \"0 \<le> n\"  for n :: int")
       (conflict "monoid.one (e n) = 1" "one\<^bsub>e n\<^esub> = 0" "\"one = 0\"⌂");
   (*the clause whose path has a qualifier, others = t and a named clause give the value*)
   val _ =
     check
       (declared "" "holder"
-        " where carrier = \"UNIV :: int set\"  part.mult = \"(+)\"  part.one = \"0\""
+        " where carrier = \"UNIV :: int set\" (transparent)  part.mult = \"(+)\" (transparent)  part.one = \"0\" (transparent)"
         "monoid.one (holder.part e) = 1")
       (conflict "monoid.one (holder.part e) = 1" "one\<^bsub>holder.part e\<^esub> = 0"
         "\"part.one = 0\"⌂");
   val _ =
-    check (declared "" "\"int group\" = zg" "" "group.inv e = id")
+    check (declared "" "\"int group\" = zg (transparent)" "" "group.inv e = id")
       (conflict "group.inv e = id" "inv\<^bsub>e\<^esub> = uminus" "\"others = zg\"⌂");
   val _ =
-    check (declared "" "group" " where g: zg" "group.inv e = id")
+    check (declared "" "group" " where g: zg (transparent)" "group.inv e = id")
       (conflict "group.inv e = id" "inv\<^bsub>e\<^esub> = uminus" "g: \"zg\"⌂");
   (*a component of another instance: that instance*)
   val msg = on_ints "monoid.carrier zint = {x. True}";
@@ -1275,7 +1276,7 @@ ML \<open>
   val msg =
     complaint thy
       ("concept_instance h: holder\n\
-       \  where carrier = \"UNIV :: int set\"  part.mult = \"(+)\"  part.one = \"0\"\n\
+       \  where carrier = \"UNIV :: int set\" (transparent)  part.mult = \"(+)\" (transparent)  part.one = \"0\" (transparent)\n\
        \  by (auto simp: algebra_simps)\n" ^
         declaration "" "\"int group\"" group_fields "monoid.one (holder.part h) = 1");
   val _ =
@@ -1334,7 +1335,7 @@ definition vbase :: "'a group \<Rightarrow> 'a monoid" where "vbase G = group.mo
 lemma in_singleton: "x = y \<Longrightarrow> x \<in> {y}" by simp
 
 concept_instance vm: "'a marked"
-  where group = "G"  mark = "monoid.one (group.monoid G)"
+  where group = "G" (transparent)  mark = "monoid.one (group.monoid G)" (transparent)
   if G: "'a group"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
@@ -1358,13 +1359,13 @@ ML \<open>
       simp_lemma);
   (*the structure of a block*)
   val _ =
-    check (complaint thy ("concept_instance (in group) sub10: group = \"\<S>\"\n\
+    check (complaint thy ("concept_instance (in group) sub10: group = \"\<S>\" (transparent)\n\
       \  rewrites \"group.monoid \<S> = under \<S>\""))
     (every_variable "group.monoid \<S> = under \<S>" "\<S>" "'a group");
   (*a parameter under a part that its source gives, where its condition holds: as stored (on
     this theory, which has vm)*)
   val _ =
-    check (complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\"  inv = \"group.inv K\"\n\
+    check (complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\" (transparent)  inv = \"group.inv K\" (transparent)\n\
       \  rewrites \"group.monoid (marked.group (vm K)) = under K\"\n  if K: \"'a group\""))
     (every_variable "group.monoid (marked.group (vm K)) = under K" "K" "'a group");
   (*made so by attributes: after the proof, at the equation (line 2), as a meta equality too;

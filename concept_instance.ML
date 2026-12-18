@@ -8,10 +8,10 @@ and what is printed of the instances.
 signature CONCEPT_INSTANCE =
 sig
   datatype where_clause =
-    Field of Concept_Package.clause
-  | Named of binding * string
+    Field of Concept_Package.clause * bool
+  | Named of (binding * string) * bool
   type spec =
-   {name: binding, concept: string, others: string option,
+   {name: binding, concept: string, others: (string * bool) option,
     where_: where_clause list, rewrites: (Attrib.binding * string) list,
     if_: (binding * string) list, for_: (binding * string option * mixfix) list}
   val spec: spec parser
@@ -57,7 +57,10 @@ val instance_syntax =
    ["  concept_instance int: group where carrier = \"UNIV\"  mult = \"(+)\"  one = \"0\"" ^
       "  inv = \"uminus\"",
     "  concept_instance (in group) sub: group",
-    "    where carrier = H  mult = mult  one = one  inv = inv",
+    "    where carrier = H (transparent)",
+    "          mult = mult (transparent)",
+    "          one = one (transparent)",
+    "          inv = inv (transparent)",
     "    if closed: \"\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> " ^
       "x * y \<in> H\" and one_in: \"\<one> \<in> H\"",
     "    for H :: \"'a set\"",
@@ -74,16 +77,17 @@ val of_family_syntax =
 (* concept_instance *)
 
 (*a where clause: path = "term", or name: "term", which stands for all fields and adds an
-  assumption of that name*)
+  assumption of that name; each with whether it is marked (transparent)*)
 datatype where_clause =
-  Field of Concept_Package.clause
-| Named of binding * string;
+  Field of Concept_Package.clause * bool
+| Named of (binding * string) * bool;
 
 (*what follows the command and its target.  concept: the type naming it, as written; others:
-  the term after =, short for the clause others = term; if_: one string each, a type or a
-  proposition, which only reading tells apart*)
+  the term after =, short for the clause others = term, with whether it is marked
+  (transparent); if_: one string each, a type or a proposition, which only reading tells
+  apart*)
 type spec =
- {name: binding, concept: string, others: string option,
+ {name: binding, concept: string, others: (string * bool) option,
   where_: where_clause list, rewrites: (Attrib.binding * string) list,
   if_: (binding * string) list, for_: (binding * string option * mixfix) list};
 
@@ -91,12 +95,21 @@ local
 
 fun cut parser = Concept_Package.cut_with instance_syntax parser;
 
+(*(transparent) after the term of a clause: whether it is there.  transparent is no keyword,
+  as sequential in function (sequential).  After ( transparent, ) must follow; any other
+  parenthesis is left to the end of the command, where it is no syntax of the command*)
+val transparent =
+  Scan.optional (Parse.$$$ "(" |-- Parse.reserved "transparent" --| cut (Parse.$$$ ")") >> K true)
+    false;
+
 (*as in a header, a path followed by neither = nor : is no clause*)
 val where_clause =
   Concept_Package.path :|-- (fn path =>
-    Parse.$$$ "=" |-- cut Parse.term >> (fn t => Field (path, t)) ||
+    Parse.$$$ "=" |-- cut Parse.term -- transparent >> (fn (t, mark) => Field ((path, t), mark)) ||
     (case path of
-      [x] => Parse.$$$ ":" |-- cut Parse.term >> (fn t => Named (Binding.make x, t))
+      [x] =>
+        Parse.$$$ ":" |-- cut Parse.term -- transparent >>
+          (fn (t, mark) => Named ((Binding.make x, t), mark))
     | _ => Scan.fail));
 
 val rewrite = Parse_Spec.opt_thm_name ":" -- cut Parse.prop;
@@ -114,7 +127,7 @@ in
 (*the clauses in their one order, each at most once, up to the end of the command*)
 val spec: spec parser =
   cut Concept_Package.name --| cut (Parse.$$$ ":") -- cut Parse.typ --
-  Scan.option (Parse.$$$ "=" |-- cut Parse.term) --
+  Scan.option (Parse.$$$ "=" |-- cut Parse.term -- transparent) --
   Scan.optional (Parse.where_ |-- cut (Scan.repeat1 where_clause)) [] --
   Scan.optional (Parse.$$$ "rewrites" |-- Parse.and_list1 rewrite) [] --
   Scan.optional (Parse.$$$ "if" |-- Parse.and_list1 if_clause) [] --
@@ -125,15 +138,21 @@ val spec: spec parser =
 
 end;
 
-(*the names that an instance binds by itself*)
-fun check_reserved ({where_, rewrites, if_, ...}: spec) =
+(*the names that an instance of concept D binds by itself, among them the names of the
+  equations of its leaves, by the leaves of D whose path is one word (6.4, 7.5)*)
+fun check_reserved thy D ({where_, rewrites, if_, ...}: spec) =
   let
-    val assumptions = map_filter (fn Named (b, _) => SOME b | Field _ => NONE) where_ @ map #1 if_;
+    val leaves =
+      map_filter (fn {name, parent = NONE, ...}: Concept_Type.component => SOME name | _ => NONE)
+        (Concept_Type.components thy D);
+    val assumptions =
+      map_filter (fn Named ((b, _), _) => SOME b | Field _ => NONE) where_ @ map #1 if_;
     val equations = map (#1 o #1) rewrites;
   in
     List.app (Concept_Package.check_reserved_name "an assumption"
-      ["ambient", "rewrites", "of_concept"]) assumptions;
-    List.app (Concept_Package.check_reserved_name "a rewrite equation" ["rewrites"]) equations
+      (["ambient", "rewrites", "of_concept"] @ leaves)) assumptions;
+    List.app (Concept_Package.check_reserved_name "a rewrite equation" ("rewrites" :: leaves))
+      equations
   end;
 
 (*a where clause path = t as the texts quote it, t as written*)
@@ -302,6 +321,11 @@ val member_name = Concept_Type.member_name;
 fun members_of_family thy a =
   fold (fn (name, {family, ...}: Concept_Type.member) => family = a ? cons name)
     (Concept_Type.members thy) [];
+
+(*the members of a family that have a constant*)
+fun instances_of_family thy a =
+  Concept_Type.instances thy
+  |> filter (fn {family, ...}: Concept_Type.instance => family = SOME a);
 
 (*the constant of the member that a member that defines no constant continues; none for any
   other name*)
@@ -584,12 +608,13 @@ type reading =
   wheres: Concept_Type.wheres, written: written, clauses: (Position.T * string) list,
   member: membership option};
 
-fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy : reading =
+fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec) lthy : reading =
   let
     val thy = Proof_Context.theory_of lthy;
     val host = host_of "concept_instance" lthy;
     val pos = Binding.pos_of b;
     val (args_D, D) = read_concept lthy b concept;
+    val _ = check_reserved thy D spec;
     (*an instance of a theory by the name of a family is a member of it, named by the family
       and the concept*)
     val family =
@@ -613,12 +638,14 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
           SOME (layer, the (Concept_Type.get_instance thy member))
       | _ => NONE);
     (*the term after = is the clause others = term, in front of the clauses written: its
-      position is that of the term*)
-    val clauses =
-      the_list (others |> Option.map (fn t =>
-        ([("others", Input.pos_of (Syntax.read_input t))], t))) @
+      position is that of the term.  Each clause with whether it is marked (transparent)*)
+    val marked_clauses =
+      the_list (others |> Option.map (fn (t, mark) =>
+        (([("others", Input.pos_of (Syntax.read_input t))], t), mark))) @
       map_filter (fn Field clause => SOME clause | Named _ => NONE) where_;
-    val named = map_filter (fn Named clause => SOME clause | Field _ => NONE) where_;
+    val clauses = map #1 marked_clauses;
+    val marked_named = map_filter (fn Named clause => SOME clause | Field _ => NONE) where_;
+    val named = map #1 marked_named;
     (*a named clause stands with no clause path = term: the approved text*)
     val _ =
       (case (named, clauses) of
@@ -840,14 +867,15 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
       end;
     (*where the types of the member that is continued do not fit, the type layer reports
       them, and these clauses are not judged*)
-    val kept =
+    val marked_kept =
       (case (family, continued) of
         (SOME a, SOME c) =>
-          filter_out (fn clause as (path, _) =>
+          filter_out (fn (clause as (path, _), _) =>
             (case major_walk thy D (map #1 path) of
               SOME (node, _) => not fits orelse says_nothing a c node clause
-            | NONE => false)) clauses
-      | _ => clauses);
+            | NONE => false)) marked_clauses
+      | _ => marked_clauses);
+    val kept = map #1 marked_kept;
     val member =
       family |> Option.map (fn a =>
         {family = a, continued = continued,
@@ -858,10 +886,10 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     {context = context, binding = b', host = host, concept = p_D', params = params,
      conditions = conditions,
      wheres =
-      if null named then Concept_Type.Clauses (map (pair true) kept)
+      if null named then Concept_Type.Clauses (map swap marked_kept)
       else
-        Concept_Type.Named (map2 (fn (a, _) => fn t =>
-          (true, ((Binding.name_of a, Binding.pos_of a), t))) named named_terms),
+        Concept_Type.Named (map2 (fn ((a, _), mark) => fn t =>
+          (mark, ((Binding.name_of a, Binding.pos_of a), t))) marked_named named_terms),
      written =
       {host = Option.map #1 host, concept = p_D',
        named = map (Binding.name_of o #1) named ~~ named_terms,
@@ -1068,6 +1096,16 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
       own andalso
         (t aconv x orelse
           (case Concept_Type.dest_view thy t of SOME s => on_x s | NONE => false));
+    (*the axioms are stated on the values of x and of the members of its family; other
+      instances are read as the user's simp reads them (8.4)*)
+    val values_ctxt =
+      let
+        val c = dest_Const_name (Term.head_of x);
+        val names =
+          (case #family (the (Concept_Type.get_instance thy c)) of
+            SOME a => map #name (instances_of_family thy a)
+          | NONE => [c]);
+      in Concept_Type.request_values (Concept_Type.Instances names) ctxt end;
     val source = if own then Concept_Type.source_equation ctxt x else NONE;
     (*x = s for the source s of the type of x itself, under the premise concept s unless the
       hidden field of s is True: a rule of one call of the selector Simpset*)
@@ -1110,14 +1148,14 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
     (*path: the goals that are being taken apart, from the goal at the top down to this one*)
     fun construct path P i =
       (resolve_tac ctxt [#construction (Concept_Package.the_concept thy P)]
-        THEN_ALL_NEW (Concept_Type.selector_simp_tac ctxt [] THEN_ALL_NEW continue path)) i
+        THEN_ALL_NEW (Concept_Type.selector_simp_tac values_ctxt [] THEN_ALL_NEW continue path)) i
     and continue path i =
       SUBGOAL (fn (goal, _) =>
         (case #2 (focus goal) of
           prop as \<^Const_>\<open>Trueprop for \<open>Const (P, _) $ u\<close>\<close> =>
             if P = base orelse is_none (Concept_Package.get_concept thy P) then all_tac
             else if u aconv x andalso is_some to_source then
-              (Concept_Type.selector_simp_tac ctxt [the to_source]
+              (Concept_Type.selector_simp_tac values_ctxt [the to_source]
                 THEN_ALL_NEW after_source path) i
             else if on_x u then construct (prop :: path) P i
             else other path i
@@ -1704,6 +1742,19 @@ fun assume_all assms ctxt =
   ||> Proof_Context.restore_stmt ctxt
   ||> Config.restore Concept_Package.auto_extraction ctxt;
 
+(*The names of the equations of the leaves of instance x, bound under b, the binding of x: one
+  for each leaf that the type layer names, by its path, declared at the clause that gives its
+  value (CONCEPT_DESIGN_C_INSTANCE.md 6.4).  A name is a dynamic fact: its equation is made
+  here, once, and kept without its theory; it is in no simpset*)
+fun name_leaves b x thy =
+  fold (fn {leaf, path, pos, ...}: Concept_Type.named_leaf =>
+      let
+        val eq = Thm.trim_context (Concept_Type.leaf_equation thy x leaf);
+        val binding =
+          Binding.new_pos pos (fold (fn seg => fn b' => Binding.qualify_name true b' seg) path b);
+      in Global_Theory.add_thms_dynamic (binding, fn context => [Thm.transfer'' context eq]) end)
+    (Concept_Type.named_leaves thy x) thy;
+
 (*a declaration that defines no constant: of a refinement, in a family, without a condition.
   Such a member continues the member of its own type*)
 fun defines_none thy ({concept = (_, D), conditions, member, ...}: reading) =
@@ -1772,7 +1823,10 @@ fun defined_cmd rewrites
             {family = Option.map #family member, name = b', define = true, concept = concept,
              params = params, where_ = wheres, premises = map formula table}
         |> (fn ({instance, term}, thy') =>
-            ((instance, term), enter_member reading (Concept_Type.Own (#name instance)) thy')));
+            ((instance, term),
+             thy'
+             |> enter_member reading (Concept_Type.Own (#name instance))
+             |> name_leaves b' (#name instance))));
     (*before the proof, zone D checks the name of the constant (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
     val lthy' = Defined.invoke (Context.Proof lthy1) (#name instance) lthy1;
 
@@ -1852,7 +1906,6 @@ fun defined_cmd rewrites
 
 fun instance_cmd (spec as {rewrites, ...}: spec) lthy : Proof.state =
   let
-    val _ = check_reserved spec;
     val reading = read_spec spec lthy;
   in
     if defines_none (Proof_Context.theory_of lthy) reading then member_cmd rewrites reading lthy
@@ -1983,11 +2036,6 @@ val _ =
 fun instances_of_concept thy D =
   Concept_Type.instances thy
   |> filter (fn {concept = (_, D'), ...}: Concept_Type.instance => D' = D);
-
-(*the members of a family that have a constant*)
-fun instances_of_family thy a =
-  Concept_Type.instances thy
-  |> filter (fn {family, ...}: Concept_Type.instance => family = SOME a);
 
 (*the instances of a concept, and the members of a family, those that define no constant among
   them: by their names as they are written, in the order of the names*)

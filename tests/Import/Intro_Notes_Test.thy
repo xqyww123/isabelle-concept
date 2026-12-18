@@ -91,8 +91,8 @@ concept 'a r5 = "'a m5" + zero :: 'a
 consts units5 :: "'a m5 \<Rightarrow> 'a m5"
 consts units5' :: "'a m5 \<Rightarrow> 'a m5"
 
-concept_instance zm5: m5 where carrier = "UNIV :: int set"  one = "1" by -
-concept_instance zr5: r5 where m5 = zm5  zero = "0" by -
+concept_instance zm5: m5 where carrier = "UNIV :: int set" (transparent)  one = "1" (transparent) by -
+concept_instance zr5: r5 where m5 = zm5 (transparent)  zero = "0" (transparent) by -
 
 ML_val \<open>
   val _ = ITest.check "before the rule: concept_fact does not prove the goal on the source"
@@ -148,8 +148,8 @@ ML_val \<open>
 
 text \<open>an instance declared after the rule: no copy, the completion\<close>
 
-concept_instance zm6: m5 where carrier = "UNIV :: nat set"  one = "1" by -
-concept_instance zr6: r5 where m5 = zm6  zero = "0" by -
+concept_instance zm6: m5 where carrier = "UNIV :: nat set" (transparent)  one = "1" (transparent) by -
+concept_instance zr6: r5 where m5 = zm6 (transparent)  zero = "0" (transparent) by -
 
 ML_val \<open>
   val _ = ITest.check "a later instance: no copy; concept_fact proves the goal by the completion"
@@ -184,8 +184,8 @@ ML_val \<open>
 
 text \<open>an instance declared after the deletion\<close>
 
-concept_instance zm7: m5 where carrier = "UNIV :: bool set"  one = "True" by -
-concept_instance zr7: r5 where m5 = zm7  zero = "False" by -
+concept_instance zm7: m5 where carrier = "UNIV :: bool set" (transparent)  one = "True" (transparent) by -
+concept_instance zr7: r5 where m5 = zm7 (transparent)  zero = "False" (transparent) by -
 
 ML_val \<open>
   val _ = ITest.check
@@ -254,7 +254,7 @@ text \<open>a user's rule has the proposition of a note that a view makes for it
 consts u6 :: "'a set \<Rightarrow> 'a m5"
 
 concept 'a h6 = carrier :: "'a set" + v: "'a m5" where carrier = carrier
-concept_instance zh6: h6 where carrier = "{1::nat}"  v.one = "0" by -
+concept_instance zh6: h6 where carrier = "{1::nat}" (transparent)  v.one = "0" (transparent) by -
 
 lemma user6 [concept_intro]: "h6 S \<Longrightarrow> m5 (u6 (h6.carrier S))"
   sorry
@@ -339,8 +339,8 @@ text \<open>an upstream deletion of a concept_intro rule takes back what it gave
 
 concept 'a pm8 = carrier :: "'a set" + one :: 'a
 concept 'a ph8 = carrier :: "'a set" + v: "'a pm8" where carrier = carrier
-concept_instance zpm8: pm8 where carrier = "{2::nat}"  one = "2" by -
-concept_instance zph8: ph8 where carrier = "{1::nat}"  v.one = "0" by -
+concept_instance zpm8: pm8 where carrier = "{2::nat}" (transparent)  one = "2" (transparent) by -
+concept_instance zph8: ph8 where carrier = "{1::nat}" (transparent)  v.one = "0" (transparent) by -
 
 consts pu8 :: "'a set \<Rightarrow> 'a pm8"
 consts pw8 :: "'a set \<Rightarrow> 'a pm8"

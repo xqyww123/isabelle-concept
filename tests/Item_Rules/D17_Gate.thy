@@ -87,10 +87,10 @@ ML \<open>File.write (D17_Gate.out \<^theory>) ""\<close>
 text \<open>An instance in a concept with destruction lemmas: ambient gives group zG\<close>
 
 concept_instance (in group) nrm: group
-  where carrier = "N"
-    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "N" (transparent)
+    mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   if n: "Pc N"
   for N :: "'a set"
   sorry
@@ -143,10 +143,10 @@ ML \<open>
 
 text \<open>A stronger concept at an instance whose view monoid has the source zm\<close>
 
-concept_instance zm: "int monoid" where carrier = "UNIV"  mult = "(*)"  one = "1" sorry
+concept_instance zm: "int monoid" where carrier = "UNIV" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent) sorry
 consts wrapr :: "'a \<Rightarrow> int ring"
 concept_instance zr: "int ring"
-  where monoid = zm  add.mult = "(+)"  add.one = "0"  add.inv = "uminus"
+  where monoid = zm (transparent)  add.mult = "(+)" (transparent)  add.one = "0" (transparent)  add.inv = "uminus" (transparent)
   sorry
 
 lemma cr [concept_intro]: "Qg x \<Longrightarrow> cring (wrapr x)" sorry

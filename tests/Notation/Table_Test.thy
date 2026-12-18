@@ -242,7 +242,7 @@ text \<open>The entries of an instance's table are in the normal form too: a sym
   in an instance context reads as what the where clause gives, and binding a symbol of the
   concept to the term that it already means is no other term.\<close>
 
-concept_instance ix: "nat nr" where stuff = "UNIV"  plus2 = "(+)" by -
+concept_instance ix: "nat nr" where stuff = "UNIV" (transparent)  plus2 = "(+)" (transparent) by -
 
 context ix
 begin
@@ -461,11 +461,11 @@ setup \<open>symbol \<^const_name>\<open>pt\<close> "pmul" (infixl_ "\<otimes>" 
 concept 'a hg = "'a group" + assumes hg_triv: "True"
 
 concept_instance (in hg) pwp: pt
-  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 concept_instance (in hg) pwq: pt
-  where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
+  where pt_carrier = "{}" (transparent)  pmul = "\<lambda>(A::'a set) B. A \<inter> B" (transparent)
   by -
 
 context hg
@@ -500,7 +500,7 @@ text \<open>An instance of the concept itself, at another type: the concept's ow
   its table without class 5.\<close>
 
 concept_instance (in pt) ppt: pt
-  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 context pt
@@ -526,7 +526,7 @@ concept 'a pq = "'a pt" + assumes q: "pt (pset \<S>)"
 concept 'a pr = pr_carrier :: "'a set" + assumes pr_triv: "True"
 
 concept_instance (in pr) py: pq
-  where pt_carrier = "pr.pr_carrier \<S>"  pmul = "\<lambda>(x::'a) z. x"
+  where pt_carrier = "pr.pr_carrier \<S>" (transparent)  pmul = "\<lambda>(x::'a) z. x" (transparent)
   by (simp_all add: pt_pset concept_pset)
 
 context pq
@@ -559,7 +559,7 @@ definition rqop (infixl \<open>\<star>\<close> 70) where "rqop x y = pmul x y"
 end
 
 concept_instance (in pt) prq: rq
-  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<inter> B"
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)" (transparent)  pmul = "\<lambda>A B. A \<inter> B" (transparent)
   by -
 
 ML \<open>
@@ -581,7 +581,7 @@ definition rop (infixl \<open>\<odot>\<close> 70) where "rop x y = pmul y x"
 end
 
 concept_instance (in rp) prp: rp
-  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 ML \<open>
@@ -604,7 +604,7 @@ definition qop (infixl \<open>\<circledast>\<close> 70) where "qop x y = pmul y 
 end
 
 concept_instance (in rs) prs: rs
-  where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (pt.pt_carrier \<S>)" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 context rs
@@ -645,7 +645,7 @@ definition rgs :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<o
 end
 
 concept_instance (in rg) prg: pt
-  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 ML \<open>
@@ -701,7 +701,7 @@ val _ = check "the assumption's concept first, then the refinement: refused"
 \<close>
 
 concept_instance (in qgroup) qpt: pt
-  where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
+  where pt_carrier = "{}" (transparent)  pmul = "\<lambda>(A::'a set) B. A \<inter> B" (transparent)
   by -
 
 context qgroup
@@ -724,7 +724,7 @@ context hb
 begin
 
 concept_instance pwb: pt
-  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   if c: "finite (monoid.carrier (group.monoid \<S>))"
 proof -
   ML_val \<open>
@@ -748,7 +748,7 @@ text \<open>An instance with parameters brings no symbol (3.6).\<close>
 concept 'a hpp = "'a group" + assumes hpp_triv: "True"
 
 concept_instance (in hpp) pwh: pt
-  where pt_carrier = "Pow H"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow H" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   for H :: "'a set"
   by -
 

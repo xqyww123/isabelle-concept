@@ -42,8 +42,8 @@ text \<open>a structure that only concept_fact knows to be one\<close>
 axiomatization idd :: "nat cs" where idd_cs [concept_intro]: "cs idd"
 
 text \<open>an instance whose relation has a value\<close>
-concept_instance csn: cs where carrier = "UNIV :: nat set"  rx = "\<lambda>x y. even x = even y"
-  f = "\<lambda>x. x + 2"
+concept_instance csn: cs where carrier = "UNIV :: nat set" (transparent)  rx = "\<lambda>x y. even x = even y" (transparent)
+  f = "\<lambda>x. x + 2" (transparent)
   by auto
 
 ML \<open>

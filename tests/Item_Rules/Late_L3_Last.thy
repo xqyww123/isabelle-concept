@@ -6,7 +6,7 @@ begin
 
 ML \<open>S1.start \<^theory>\<close>
 
-concept_instance zq: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zq: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 declare Lcg [concept_intro] and L2 [concept_intro]
 

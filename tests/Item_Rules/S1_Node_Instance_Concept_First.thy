@@ -13,7 +13,7 @@ concept ('a, 'b) group_hom = "('a, 'b) monoid_hom"
   + GA: "'a group" where monoid = MA
   + GB: "'b group" where monoid = MB
 
-concept_instance (in group) ab: comm_group where group = "\<S>" if q: "Qg \<S>" sorry
+concept_instance (in group) ab: comm_group where group = "\<S>" (transparent) if q: "Qg \<S>" sorry
 
 ML \<open>S1.check \<^context> "Node_Instance Concept_First"
   "group_hom (h :: ('a, 'b) group_hom) \<Longrightarrow> Qg (group_hom.GA h) \<Longrightarrow> comm_monoid (group.monoid (group.ab (group_hom.GA h)))"

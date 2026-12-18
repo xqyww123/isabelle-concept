@@ -10,10 +10,10 @@ ML \<open>S1.start \<^theory>\<close>
 lemma pc_pm [concept_intro]: "Pc P \<Longrightarrow> comm_monoid (pmon.monoid P)" sorry
 
 concept_instance zp0: pmon
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  pt = "1"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  pt = "1" (transparent)
   sorry
 
-concept_instance zpw: pmon = zp0 sorry
+concept_instance zpw: pmon = zp0 (transparent) sorry
 
 ML \<open>S4.check \<^context> "Source_Of_Own_Type" \<^const_name>\<open>zpw\<close>
   "Pc zpw \<Longrightarrow> comm_monoid (pmon.monoid zpw)"

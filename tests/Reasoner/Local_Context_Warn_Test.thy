@@ -367,7 +367,7 @@ lemma (in mon) mq_a [concept_intro]: "mon (kq (mon.carrier \<S>))"
   by (rule kq_mon)
 lemma (in mon) mq_b [concept_intro]: "mon (kq (insert (mon.one \<S>) (mon.carrier \<S>)))"
   by (rule kq_mon)
-concept_instance mq7: mon where carrier = "{0::nat..7}"  one = "3" by auto
+concept_instance mq7: mon where carrier = "{0::nat..7}" (transparent)  one = "3" (transparent) by auto
 ML \<open>
   val _ = check "s47: no copy of mq_a on the instance mq7"
     (not (copied \<^context> "mon (kq {0::nat..7})"));
@@ -379,7 +379,7 @@ ML \<open>
   val _ = check "s47: the deletion of mq_a takes back its completion on mq7"
     (not (provable \<^context> "mon (kq {0::nat..7})"));
 \<close>
-concept_instance mqn: mon where carrier = "{0::nat..n}"  one = "n" for n :: nat by auto
+concept_instance mqn: mon where carrier = "{0::nat..n}" (transparent)  one = "n" (transparent) for n :: nat by auto
 lemma True
 proof -
   ML_val \<open>

@@ -10,7 +10,7 @@ text \<open>Nested concept instances without parameters declared in two branches
 concept 'a hm = "'a group" + assumes hm_triv: "True"
 
 concept_instance (in hm) hmp: pt
-  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 concept 'a hn = "'a group" + assumes hn_triv: "True"
@@ -20,7 +20,7 @@ text \<open>An instance that Table_Merge_A2 declares again (3.8).\<close>
 concept 'a hs = "'a group" + assumes hs_triv: "True"
 
 concept_instance (in hs) hsp: pt
-  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))" (transparent)  pmul = "\<lambda>A B. A \<union> B" (transparent)
   by -
 
 end

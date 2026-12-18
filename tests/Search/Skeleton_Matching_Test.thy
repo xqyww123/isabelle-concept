@@ -112,7 +112,7 @@ text \<open>An instance has its parameters as variables in its rules: they match
   literally, rewritten or not.\<close>
 
 concept_instance pwg: grp
-  where carrier = "Pow A"  mult = "(\<union>)"  one = "{}"  inv = "\<lambda>x. x"
+  where carrier = "Pow A" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)  inv = "\<lambda>x. x" (transparent)
   for A :: "'a set"
   sorry
 

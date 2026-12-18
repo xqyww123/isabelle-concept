@@ -23,7 +23,7 @@ lemma True apply m done
 end
 
 (*the context of an instance: its lookup chain ends with that of its concept*)
-concept_instance zm: monoid where carrier = "UNIV :: int set"  one = "0" by -
+concept_instance zm: monoid where carrier = "UNIV :: int set" (transparent)  one = "0" (transparent) by -
 
 context zm begin
 lemma "z0 = 0" including b by simp

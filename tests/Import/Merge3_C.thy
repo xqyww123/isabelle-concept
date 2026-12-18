@@ -6,14 +6,14 @@ theory Merge3_C
 begin
 
 concept_instance wn: w3
-  where carrier = "{6::nat}"
+  where carrier = "{6::nat}" (transparent)
   by -
 
 lemma (in m3) r2 [intro, concept_export]: "x \<in> m3.carrier \<S> \<Longrightarrow> t3 (m3.carrier \<S>) (id x)"
   sorry
 
 concept_instance wp: w3
-  where carrier = "{n}"
+  where carrier = "{n}" (transparent)
   for n :: nat
   by -
 
@@ -26,7 +26,7 @@ local_setup \<open>
 \<close>
 
 concept_instance mg: m3
-  where carrier = "{7::nat}"
+  where carrier = "{7::nat}" (transparent)
   by -
 
 ML \<open>

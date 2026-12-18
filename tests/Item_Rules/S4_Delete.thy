@@ -8,7 +8,7 @@ ML \<open>S1.start \<^theory>\<close>
 
 lemma cg_cm [concept_intro]: "cg G \<Longrightarrow> comm_monoid (group.monoid G)" sorry
 
-concept_instance zq: cg where monoid = zm  inv = "uminus" sorry
+concept_instance zq: cg where monoid = zm (transparent)  inv = "uminus" (transparent) sorry
 
 ML \<open>
   S1.expect \<^context> "Delete, before" "comm_monoid zm" true;

@@ -10,7 +10,7 @@ concept 'a m0 = carrier :: "'a set"
   + assumes z: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
 concept_instance (in m0) part: m0
-  where carrier = A
+  where carrier = A (transparent)
   if s: "A \<subseteq> m0.carrier \<S>"
   for A :: "'a set"
   sorry
@@ -28,7 +28,7 @@ text \<open>two instances by one name (7.4): gx here and in Merge2_A; m1 and m2 
   lookup chains, and neither has the other\<close>
 
 concept_instance gx: m0
-  where carrier = "{11::nat}"
+  where carrier = "{11::nat}" (transparent)
   by -
 
 concept 'a m1 = "'a m0" + assumes m1_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
@@ -37,7 +37,7 @@ concept 'a m2 = "'a m0" + assumes m2_ax: "x \<in> carrier \<Longrightarrow> x \<
 text \<open>a site that both sides change\<close>
 
 concept_instance mb: m0
-  where carrier = "{1::nat}"
+  where carrier = "{1::nat}" (transparent)
   by -
 
 text \<open>an instance in a concept that later theories declare again (2.5): rd here, in Merge2_A
@@ -49,14 +49,14 @@ concept 'a m5 = carrier :: "'a set"
   + assumes m5_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
 concept_instance (in m5) rd: m5
-  where carrier = A
+  where carrier = A (transparent)
   for A :: "'a set"
   sorry
 
 import_concept (in m5) rd
 
 concept_instance zr: m5
-  where carrier = "{21::nat}"
+  where carrier = "{21::nat}" (transparent)
   by -
 
 context zr begin import_concept rd end

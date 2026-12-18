@@ -21,9 +21,9 @@ consts wrz :: "'a set \<Rightarrow> 'a svt"
 lemma (in svm) sv_one [concept_intro]: "svt (svs (svm.one \<S>))" sorry
 lemma (in svm) sv_ins [concept_intro]: "svt (wrz (insert (svm.one \<S>) (svm.carrier \<S>)))" sorry
 
-concept_instance svi: svm where carrier = "{0::nat..5}"  one = "3"  op = "(+)" sorry
+concept_instance svi: svm where carrier = "{0::nat..5}" (transparent)  one = "3" (transparent)  op = "(+)" (transparent) sorry
 
-concept_instance svc: svm where carrier = "{0..n}"  one = "0"  op = "(+)"
+concept_instance svc: svm where carrier = "{0..n}" (transparent)  one = "0" (transparent)  op = "(+)" (transparent)
   if c: "n < 100"
   for n :: nat
   sorry
@@ -31,14 +31,14 @@ concept_instance svc: svm where carrier = "{0..n}"  one = "0"  op = "(+)"
 lemma (in svm) sv_late [concept_intro]: "svt (wrz (svm.carrier \<S>))" sorry
 
 concept 'a svg = "'a svm" + inv :: "'a \<Rightarrow> 'a"
-concept_instance svgi: svg where carrier = "{0::int..7}"  one = "2"  op = "(+)"  inv = "uminus" sorry
+concept_instance svgi: svg where carrier = "{0::int..7}" (transparent)  one = "2" (transparent)  op = "(+)" (transparent)  inv = "uminus" (transparent) sorry
 
 concept 'a svh = carrier :: "'a set" + w: "'a svm" where carrier = carrier
-concept_instance svhi: svh where carrier = "{1::nat}"  w.one = "4"  w.op = "(+)" sorry
+concept_instance svhi: svh where carrier = "{1::nat}" (transparent)  w.one = "4" (transparent)  w.op = "(+)" (transparent) sorry
 
 concept_instance svp: svm
-  where carrier = "UNIV :: (nat \<times> nat) set"  one = "(0, 0)"
-    op = "\<lambda>(a, b) (c, d). (a + c, b + d)"
+  where carrier = "UNIV :: (nat \<times> nat) set" (transparent)  one = "(0, 0)" (transparent)
+    op = "\<lambda>(a, b) (c, d). (a + c, b + d)" (transparent)
   sorry
 
 ML \<open>

@@ -166,15 +166,15 @@ lemma (in group) l_inv' [simp]:
   sorry
 
 concept_instance zint: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance zg: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance (in monoid) sub: monoid
-  where carrier = H  mult = "monoid.mult \<S>"  one = "monoid.one \<S>"
+  where carrier = H (transparent)  mult = "monoid.mult \<S>" (transparent)  one = "monoid.one \<S>" (transparent)
   if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult \<S> x y \<in> H"
     and one_in: "monoid.one \<S> \<in> H"
     and both: "H \<subseteq> monoid.carrier \<S> \<and> H \<noteq> {}"

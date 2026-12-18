@@ -405,7 +405,7 @@ section \<open>The rank of \<open>k\<^sub>\<emptyset>\<close> (6.4 "打印" step
 concept 'a mo = op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes mo_triv: "True"
 
 concept_instance zi: mo
-  where op = "(+) :: int \<Rightarrow> int \<Rightarrow> int"
+  where op = "(+) :: int \<Rightarrow> int \<Rightarrow> int" (transparent)
   done
 
 context zi begin

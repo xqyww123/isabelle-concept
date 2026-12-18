@@ -107,7 +107,7 @@ text \<open>The type argument of the concept is not written: the where clauses d
   and nothing on the predicate concept.  The premises that an element is in UNIV are gone too.\<close>
 
 concept_instance zint: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test.zint"\<close>)
   apply (tactic \<open>no_true_premise\<close>)
@@ -132,7 +132,7 @@ concept 'a outm = "'a monoid" + osh :: "'a \<Rightarrow> 'a"
   + assumes osh_out: "x \<notin> carrier \<Longrightarrow> osh x = x"
 
 concept_instance zo: outm
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  osh = "\<lambda>x. x + 1"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  osh = "\<lambda>x. x + 1" (transparent)
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   apply (tactic \<open>no_true_premise\<close>)
   by (auto simp: algebra_simps)
@@ -144,7 +144,7 @@ text \<open>The part of the major parent is taken apart too: the axioms of a mon
   read on the given values, but the three that say an element is in UNIV.\<close>
 
 concept_instance zg: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (4, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test.zg"\<close>)
   by (auto simp: algebra_simps)
@@ -159,9 +159,9 @@ lemma "concept zg \<Longrightarrow> group zg" by (rule zg.of_concept)
 lemma "monoid.carrier (group.monoid zg) = UNIV" by simp
 lemma "group.inv zg = uminus" by simp
 
-text \<open>The trigger offers Sledgehammer a selector equation by a name that is read back (plan of
-  zone C, 5.2).  A name written on the rule of a view, which the trigger does not print, is read
-  back too.\<close>
+text \<open>The trigger offers Sledgehammer the equation of a leaf by its name x.f, where the
+  instance has one (6.4).  A selector equation by a name that is read back, written on the rule
+  of a view, which the trigger does not print, is read back too.\<close>
 
 ML \<open>
   val _ =
@@ -169,8 +169,7 @@ ML \<open>
         (Sledgehammer_Commands.default_params \<^theory> []) 20 NONE []
         \<^prop>\<open>group.inv zg x = - x\<close> []
       |> exists (fn (((name, _), _), origin) =>
-        origin = Sledgehammer_MePo.From_Trigger andalso
-        name = "[[concept_selector \"inv\<^bsub>zg\<^esub>\"]]"));
+        origin = Sledgehammer_MePo.From_Trigger andalso name = "zg.inv"));
 \<close>
 
 lemma "group.inv zg x = - x" by (metis [[concept_selector "group.inv zg"]])
@@ -181,7 +180,7 @@ lemma "monoid.carrier (group.monoid zg) = UNIV"
 section \<open>A global instance with a for variable and a condition\<close>
 
 concept_instance capped: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   if nonneg: "0 \<le> n"
   for n :: int
   using nonneg by (auto simp: max_def)
@@ -213,7 +212,7 @@ text \<open>The clause K: "'a monoid" stands for the parameter K and the conditi
   parameter comes before the for variable.\<close>
 
 concept_instance opp: monoid
-  where carrier = "monoid.carrier K"  mult = "\<lambda>x y. monoid.mult K y x"  one = "monoid.one K"
+  where carrier = "monoid.carrier K" (transparent)  mult = "\<lambda>x y. monoid.mult K y x" (transparent)  one = "monoid.one K" (transparent)
   if K: "'a monoid"
   for tag :: nat
   using K by (auto simp: monoid.closed monoid.assoc)
@@ -238,10 +237,10 @@ text \<open>With the target written at the command.  The values are written on t
   host: the short names of its fields are not read in a where clause yet.\<close>
 
 concept_instance (in group) sub: group
-  where carrier = "H"
-    mult = "monoid.mult (group.monoid \<S>)"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)
+    mult = "monoid.mult (group.monoid \<S>)" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid \<S>) x y \<in> H"
     and one_in: "monoid.one (group.monoid \<S>) \<in> H"
     and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv \<S> x \<in> H"
@@ -295,7 +294,7 @@ text \<open>In the block of the concept, the part of the major parent taken from
 
 context group begin
 concept_instance same: "'a group"
-  where monoid = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: group.inv_closed group.l_inv group_axiom)
 
@@ -308,7 +307,7 @@ end
 text \<open>Written whole from the host: the goal at the top is closed from group \<S>, and nothing is
   left; same, whose field inv is written apart, leaves two.\<close>
 
-concept_instance (in group) same': group = "\<S>"
+concept_instance (in group) same': group = "\<S>" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -332,7 +331,7 @@ text \<open>The part of the major parent is rewritten to its source.  What is sa
   it.  The user gets the axioms of the group alone, the one on UNIV gone.\<close>
 
 concept_instance zg2: "int group"
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
@@ -344,7 +343,7 @@ text \<open>The type argument of the concept is not written: the clause on the m
   determines it.\<close>
 
 concept_instance zg6: group
-  where monoid = zint  inv = "uminus"
+  where monoid = zint (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp_all
 
@@ -365,7 +364,7 @@ concept 'a two_orders = carrier :: "'a set" + rel :: "'a \<Rightarrow> 'a \<Righ
   + b: "'a order" where carrier = carrier  le = rel
 
 concept_instance natle: two_orders
-  where carrier = "UNIV :: nat set"  rel = "(\<le>)"
+  where carrier = "UNIV :: nat set" (transparent)  rel = "(\<le>)" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by simp
 
@@ -440,7 +439,10 @@ ML \<open>
       ["Bad syntax⌂. The correct syntax of concept_instance is:",
        "  concept_instance int: group where carrier = \"UNIV\"  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"",
        "  concept_instance (in group) sub: group",
-       "    where carrier = H  mult = mult  one = one  inv = inv",
+       "    where carrier = H (transparent)",
+       "          mult = mult (transparent)",
+       "          one = one (transparent)",
+       "          inv = inv (transparent)",
        "    if closed: \"\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> x * y \<in> H\" and one_in: \"\<one> \<in> H\"",
        "    for H :: \"'a set\"",
        "Every if clause has a name"];

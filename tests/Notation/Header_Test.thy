@@ -407,7 +407,7 @@ concept 'a ht_host = ho_e :: "'a set"
 axiomatization hoF :: "'a \<Rightarrow> 'a ht_host"
 
 concept_instance (in ht_host) hpw: ht_cg
-  where cg_e = "ht_host.ho_e \<S>"  op5 = "\<lambda>x y. x"
+  where cg_e = "ht_host.ho_e \<S>" (transparent)  op5 = "\<lambda>x y. x" (transparent)
   by -
 
 concept 'a ht_wt = "'a ht_host" + a5 :: 'a + assumes q: "hpw" and c: "a5 \<diamond> a5 = a5"
@@ -485,7 +485,7 @@ text \<open>a structure that cannot be read yet, as the assumption that brings i
 axiomatization hmF :: "'a \<Rightarrow> 'a ht_magma"
 
 concept_instance (in ht_magma) hpx: ht_cg
-  where cg_e = "X"  op5 = "ht_magma.mul \<S>"
+  where cg_e = "X" (transparent)  op5 = "ht_magma.mul \<S>" (transparent)
   for X :: "'a set"
   by -
 
@@ -638,7 +638,7 @@ text \<open>the same with the structure written, whose type says the concept: no
 
 concept 'a ht_o = oe :: "'a set"
 concept_instance (in ht_o) hcomm: ht_cg
-  where cg_e = "B"  op5 = "\<lambda>_ _. b"
+  where cg_e = "B" (transparent)  op5 = "\<lambda>_ _. b" (transparent)
   for b :: 'a and B :: "'a set"
   by -
 
@@ -677,7 +677,7 @@ val _ = refused_at line_one \<^theory> "H1.2: a later head that reads as no conc
 
 concept 'a ht_o2 = oe2 :: "'a set"
 concept_instance (in ht_o2) hcomm: hs1
-  where cg_e = "B"  op5 = "\<lambda>_ _. b"  hs1f = "b"
+  where cg_e = "B" (transparent)  op5 = "\<lambda>_ _. b" (transparent)  hs1f = "b" (transparent)
   for b :: 'a and B :: "'a set"
   by -
 

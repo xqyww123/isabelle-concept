@@ -294,7 +294,7 @@ text \<open>the context of an instance that fixes a type variable: a type that d
   accepted yet; one that does not gets a type of the theory, with the stock short name\<close>
 
 concept_instance lm: monoid
-  where carrier = "UNIV :: 'a list set"  mult = "(@)"  one = "[]"
+  where carrier = "UNIV :: 'a list set" (transparent)  mult = "(@)" (transparent)  one = "[]" (transparent)
   by -
 
 context lm begin
@@ -702,12 +702,12 @@ text \<open>a value of an instance sees the structures on the parameters and in 
   also where the declaration leaves a type open\<close>
 
 concept_instance lq: monoid
-  where carrier = "UNIV :: nat set"  mult = "\<lambda>x y. hd ([x] :: q)"  one = "0 :: nat"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "\<lambda>x y. hd ([x] :: q)" (transparent)  one = "0 :: nat" (transparent)
   for G :: "nat monoid" (structure)
   by -
 
 concept_instance lq2: monoid
-  where carrier = "UNIV :: nat set"  mult = "\<lambda>x y. hd ([x] :: q)"  one = "0 :: nat"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "\<lambda>x y. hd ([x] :: q)" (transparent)  one = "0 :: nat" (transparent)
   if k: "monoid K \<lbrakk>structure\<rbrakk>"
   for K
   by -
@@ -1129,8 +1129,8 @@ text \<open>in the head of a statement, a type sees a mark written before it as 
   inference parameter in a mark's type is not known there\<close>
 
 concept_instance (in group) one_sub: monoid
-  where carrier = "{monoid.one (group.monoid \<S>)}"
-    mult = "\<lambda>_ _. monoid.one (group.monoid \<S>)"  one = "monoid.one (group.monoid \<S>)"
+  where carrier = "{monoid.one (group.monoid \<S>)}" (transparent)
+    mult = "\<lambda>_ _. monoid.one (group.monoid \<S>)" (transparent)  one = "monoid.one (group.monoid \<S>)" (transparent)
   by simp
 
 lemma fixes G :: "nat group" assumes "one_sub\<^bsub>G\<^esub>" (structure) fixes x :: q
@@ -1194,7 +1194,7 @@ type_synonym cq = "'a set"
 end
 
 concept_instance icm: cm
-  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0 :: nat"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0 :: nat" (transparent)
   by (simp_all add: add.commute)
 
 lemma assumes "(icm :: nat monoid)" (structure) fixes x :: cq shows "x = (x :: nat set)"

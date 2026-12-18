@@ -253,7 +253,7 @@ section \<open>An instance in a concept\<close>
 text \<open>The instance term and the structure of the concept both provide short names.  Where they
   read a name as the same type it is read; group has declared tr again, so tr has two readings\<close>
 
-concept_instance (in group) gm: monoid = "group.monoid \<S>"
+concept_instance (in group) gm: monoid = "group.monoid \<S>" (transparent)
   done
 
 context group.gm begin
@@ -310,7 +310,7 @@ end
 text \<open>comm_group has no type of its own and has the tr of group: the candidate of the structure
   of the concept is shown with comm_group, the concept of that structure\<close>
 
-concept_instance (in comm_group) cgm: monoid = "group.monoid \<S>"
+concept_instance (in comm_group) cgm: monoid = "group.monoid \<S>" (transparent)
   done
 
 context comm_group.cgm begin

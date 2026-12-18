@@ -16,10 +16,10 @@ concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
     and l_inv: "x \<in> carrier \<Longrightarrow> mult (inv x) x = one"
 
 concept_instance (in group) sub: group
-  where carrier = "H"
-    mult = "monoid.mult (group.monoid \<S>)"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)
+    mult = "monoid.mult (group.monoid \<S>)" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid \<S>) x y \<in> H"
     and one_in: "monoid.one (group.monoid \<S>) \<in> H"
     and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv \<S> x \<in> H"
@@ -316,7 +316,7 @@ text \<open>A command's bracket on a global instance is a source of known type w
   reading: the instance's table counts.\<close>
 
 concept_instance zint: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 context zint begin
@@ -344,7 +344,7 @@ text \<open>A bracket on a global instance whose name is also a name of a concep
 concept 'a named = zq :: 'a + assumes named_triv: "True"
 
 concept_instance zq: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 context zq begin
@@ -518,7 +518,7 @@ val _ = check ("the condition is on G, got " ^ the_default "(none)" free_copy)
 text \<open>A global instance whose constant has a type variable and no argument: its table counts.\<close>
 
 concept_instance pset: "'a set monoid"
-  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  where carrier = "UNIV" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
   by auto
 
 context pset begin
@@ -562,7 +562,7 @@ concept 'a cmon = "'a monoid" + assumes cmon_comm: "mult x y = mult y x"
 concept_family fam
 
 concept_instance fam: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance fam: cmon
@@ -781,13 +781,13 @@ declare [[quick_and_dirty]]
 concept_family lfam
 
 concept_instance lfam: lmonoid
-  where carrier = "H"  mult = "lmonoid.mult G"  one = "lmonoid.one G"
+  where carrier = "H" (transparent)  mult = "lmonoid.mult G" (transparent)  one = "lmonoid.one G" (transparent)
   if G: "'a lmonoid"
   for H :: "'a set"
   sorry
 
 concept_instance lfam: lgroup
-  where inv = "lgroup.inv G"
+  where inv = "lgroup.inv G" (transparent)
   if G: "'a lgroup" (structure)
     and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> x * y \<in> H"
   for H
@@ -839,7 +839,7 @@ val _ = check "a mark in a value and its symbol in the same value"
 \<close>
 
 concept_instance vi6: vc
-  where velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}"  vop = "\<lambda>x y. x \<circledast> y"
+  where velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}" (transparent)  vop = "\<lambda>x y. x \<circledast> y" (transparent)
   if k: "vm K" (structure)
   for K L
   by -
@@ -853,7 +853,7 @@ text \<open>The command's bracket comes before a value's own mark.\<close>
 
 concept_instance vi7: vc
   where (structure "K" :: "_ vm")
-    velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}"  vop = "vm.vmul L"
+    velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}" (transparent)  vop = "vm.vmul L" (transparent)
   for K L
   by -
 
@@ -926,7 +926,7 @@ end
 text \<open>The same with the long name written: the head alone says the concept.\<close>
 
 concept_instance dcm: cmon
-  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 inductive lnb :: "'a group \<Rightarrow> 'a set \<Rightarrow> bool" where (structure "G" :: "'a group")
@@ -977,10 +977,10 @@ qed
 text \<open>a constant of the same name is a candidate too, and no concept fact\<close>
 
 concept_instance (in group) quotient: group
-  where carrier = "monoid.carrier (group.monoid \<S>)"
-    mult = "monoid.mult (group.monoid \<S>)"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "monoid.carrier (group.monoid \<S>)" (transparent)
+    mult = "monoid.mult (group.monoid \<S>)" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   for N :: "'a set"
   by (simp_all add: group.l_inv[OF group_axiom] group.inv_closed[OF group_axiom]
     monoid.closed[OF group.monoid[OF group_axiom]] monoid.assoc[OF group.monoid[OF group_axiom]]
@@ -1014,7 +1014,7 @@ text \<open>No candidate is preferred by its order: the mark is refused.\<close>
 
 concept 'a pt0 = pt0_c :: "'a set" + assumes pt0_triv: "True"
 
-concept_instance (in pt0) sub: pt0 where pt0_c = "H" for H :: "'a set" by -
+concept_instance (in pt0) sub: pt0 where pt0_c = "H" (transparent) for H :: "'a set" by -
 
 context group begin
 ML \<open>

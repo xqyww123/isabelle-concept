@@ -12,10 +12,10 @@ text \<open>Its constant and its facts are stored under the path of the naming, 
   instance there.\<close>
 
 concept_instance (in group) sub2: group
-  where carrier = "H"
-    mult = "monoid.mult (group.monoid \<S>)"
-    one = "monoid.one (group.monoid \<S>)"
-    inv = "group.inv \<S>"
+  where carrier = "H" (transparent)
+    mult = "monoid.mult (group.monoid \<S>)" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
   if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid \<S>) x y \<in> H"
     and one_in: "monoid.one (group.monoid \<S>) \<in> H"
     and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv \<S> x \<in> H"
@@ -52,7 +52,7 @@ ML \<open>
 section \<open>A global instance outside any family\<close>
 
 concept_instance pz: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 context alg.pz begin
@@ -79,7 +79,7 @@ text \<open>A member that defines no constant is opened from its fact, which is 
 concept_family pa
 
 concept_instance pa: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance pa: comm_monoid

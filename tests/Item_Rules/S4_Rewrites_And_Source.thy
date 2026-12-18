@@ -19,7 +19,7 @@ lemma two [concept_intro]:
   "cg G \<Longrightarrow> Pc M \<Longrightarrow>
     comm_group (group.sub (pr (group.monoid G) (fx M)) zH)" sorry
 
-concept_instance zr: cg where monoid = zm  inv = "uminus"
+concept_instance zr: cg where monoid = zm (transparent)  inv = "uminus" (transparent)
   rewrites f: "fx zm = zm"
   sorry
 

@@ -8,7 +8,7 @@ lemma (in m0) r_d [concept_export]: "x \<in> m0.carrier \<S> \<Longrightarrow> x
   sorry
 
 concept_instance wn3: w
-  where carrier = "{9::nat}"
+  where carrier = "{9::nat}" (transparent)
   by -
 
 ML \<open>

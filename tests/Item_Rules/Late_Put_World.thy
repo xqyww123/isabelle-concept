@@ -43,9 +43,9 @@ text \<open>An instance in comm_monoid: the fact monoid (comm_monoid.msub (un zm
   into comm_monoid (un zm)\<close>
 
 concept_instance (in comm_monoid) msub: monoid
-  where carrier = "H"
-    mult = "semigroup.mult (monoid.semigroup \<S>)"
-    one = "monoid.one \<S>"
+  where carrier = "H" (transparent)
+    mult = "semigroup.mult (monoid.semigroup \<S>)" (transparent)
+    one = "monoid.one \<S>" (transparent)
   for H :: "'a set"
   sorry
 
@@ -84,7 +84,7 @@ concept 'a ka = "'a semigroup" + assumes ka_c: "cmy zsk"
 concept 'a kb = "'a ka" + assumes kb_c: "csg zsk"
 concept 'a kt = "'a comm_monoid" + assumes kt_c: "ka (tw \<S>)"
 
-concept_instance ki: kb where carrier = "UNIV :: int set"  mult = "(+)"
+concept_instance ki: kb where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)
   sorry
 
 axiomatization zmk :: "int monoid"

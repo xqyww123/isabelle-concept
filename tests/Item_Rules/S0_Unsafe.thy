@@ -15,7 +15,7 @@ text \<open>a rule of the user without "!": unsafe.  Its completion has the cond
 lemma w0 [concept_intro]: "cmon (wrap0 M n)" sorry
 
 concept_instance cw: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   rewrites e: "wrap0 (cw n) 1 = cw n"
   if nonneg: "0 \<le> n"
   for n :: int

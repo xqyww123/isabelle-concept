@@ -9,7 +9,7 @@ begin
 
 ML \<open>S1.start \<^theory>\<close>
 
-concept_instance (in group) ab: comm_group where group = "\<S>" if q: "Qg \<S>" sorry
+concept_instance (in group) ab: comm_group where group = "\<S>" (transparent) if q: "Qg \<S>" sorry
 
 concept ('a, 'b) group_hom = "('a, 'b) monoid_hom"
   + GA: "'a group" where monoid = MA

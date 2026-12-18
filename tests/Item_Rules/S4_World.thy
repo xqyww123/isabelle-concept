@@ -14,7 +14,7 @@ concept 'a pmon = "'a monoid" + pt :: 'a
 
 text \<open>an instance with fields only, the source of the instances of the tests\<close>
 concept_instance zm: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   sorry
 
 ML \<open>

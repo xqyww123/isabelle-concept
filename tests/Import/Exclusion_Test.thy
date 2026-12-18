@@ -67,7 +67,7 @@ lemma (in c8) c_rule [simp, concept_export]: "tag_c (c8.flag \<S>) = True"
 text \<open>an instance in r8, opened in its block: its notes are notes of r8\<close>
 
 concept_instance (in r8) rs: r8
-  where carrier = H  one = "m8.one (r8.m8 \<S>)"  zero = "r8.zero \<S>"  rv.one = "m8.one (r8.rv \<S>)"
+  where carrier = H (transparent)  one = "m8.one (r8.m8 \<S>)" (transparent)  zero = "r8.zero \<S>" (transparent)  rv.one = "m8.one (r8.rv \<S>)" (transparent)
   if h: "r8.zero \<S> \<in> H"
   for H :: "'a set"
   sorry
@@ -77,7 +77,7 @@ import_concept (in r8) rs
 text \<open>another instance in r8, which the block of r8 does not open\<close>
 
 concept_instance (in r8) rs2: r8
-  where carrier = H  one = "m8.one (r8.m8 \<S>)"  zero = "r8.zero \<S>"  rv.one = "m8.one (r8.rv \<S>)"
+  where carrier = H (transparent)  one = "m8.one (r8.m8 \<S>)" (transparent)  zero = "r8.zero \<S>" (transparent)  rv.one = "m8.one (r8.rv \<S>)" (transparent)
   if h: "r8.zero \<S> \<in> H"
   for H :: "'a set"
   sorry
@@ -85,16 +85,16 @@ concept_instance (in r8) rs2: r8
 text \<open>three sources of the ring node: without parameters and conditions; with a parameter,
   not opened; with a condition, opened at its declaration with copies under its premise\<close>
 
-concept_instance zm8: m8 where carrier = "UNIV :: int set"  one = "1" by -
-concept_instance zr8: r8 where m8 = zm8  zero = "0"  rv.one = "1" by -
-concept_instance pr8: r8 where m8 = zm8  zero = "n"  rv.one = "1" for n :: int by -
-concept_instance qr8: r8 where m8 = zm8  zero = "0"  rv.one = "1" if q: "qc8 True" sorry
+concept_instance zm8: m8 where carrier = "UNIV :: int set" (transparent)  one = "1" (transparent) by -
+concept_instance zr8: r8 where m8 = zm8 (transparent)  zero = "0" (transparent)  rv.one = "1" (transparent) by -
+concept_instance pr8: r8 where m8 = zm8 (transparent)  zero = "n" (transparent)  rv.one = "1" (transparent) for n :: int by -
+concept_instance qr8: r8 where m8 = zm8 (transparent)  zero = "0" (transparent)  rv.one = "1" (transparent) if q: "qc8 True" sorry
 
 text \<open>the instances of c8 on them\<close>
 
-concept_instance cA: c8 where r8 = zr8  flag = "True" by -
-concept_instance cB: c8 where r8 = "pr8 3"  flag = "True" by -
-concept_instance cC: c8 where r8 = qr8  flag = "True" sorry
+concept_instance cA: c8 where r8 = zr8 (transparent)  flag = "True" (transparent) by -
+concept_instance cB: c8 where r8 = "pr8 3" (transparent)  flag = "True" (transparent) by -
+concept_instance cC: c8 where r8 = qr8 (transparent)  flag = "True" (transparent) sorry
 
 ML_val \<open>
   val thy = \<^theory>;
@@ -125,7 +125,7 @@ ML_val \<open>
 
 text \<open>use_concept on an instance with a parameter whose ring node is zr8: the same judgement\<close>
 
-concept_instance cP: c8 where r8 = zr8  flag = "b" for b :: bool by -
+concept_instance cP: c8 where r8 = zr8 (transparent)  flag = "b" (transparent) for b :: bool by -
 
 lemma True
 proof -
@@ -312,8 +312,8 @@ lemma (in mq) mq_rule [simp, concept_export]: "tag_mq (mq.opq \<S> x y) = True"
 lemma (in gq) gq_rule [simp, concept_export]: "tag_gq (gq.ivq \<S> x) = True"
   sorry
 
-concept_instance adm: "'a::monoid_add mq" where opq = "(+)"  uq = "0" by -
-concept_instance agq: "'a::group_add gq" where mq = adm  ivq = "uminus" by -
+concept_instance adm: "'a::monoid_add mq" where opq = "(+)" (transparent)  uq = "0" (transparent) by -
+concept_instance agq: "'a::group_add gq" where mq = adm (transparent)  ivq = "uminus" (transparent) by -
 
 ML_val \<open>
   val thy = \<^theory>;
@@ -336,7 +336,7 @@ ML_val \<open>
     (by_simp \<^prop>\<open>tag_gq (- (a :: 'b::group_add))\<close>);
 \<close>
 
-concept_instance agl: "'a::group_add gq" where opq = "(+)"  uq = "0"  ivq = "uminus" by -
+concept_instance agl: "'a::group_add gq" where opq = "(+)" (transparent)  uq = "0" (transparent)  ivq = "uminus" (transparent) by -
 
 ML_val \<open>
   val l = XTest.named \<^theory> "agl";

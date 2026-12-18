@@ -95,7 +95,7 @@ text \<open>A value \<lambda>xs. b by its body b, with a schematic variable in p
   Suc inside\<close>
 
 concept_instance cmp: "(nat \<Rightarrow> nat) monoid"
-  where carrier = UNIV  mult = "\<lambda>f g x. f (Suc (g x))"  one = id
+  where carrier = UNIV (transparent)  mult = "\<lambda>f g x. f (Suc (g x))" (transparent)  one = id (transparent)
   sorry
 
 ML \<open>
@@ -193,7 +193,7 @@ val simpset0 = simpset \<^theory>;
 \<close>
 
 concept_instance v1: monoid
-  where carrier = "UNIV :: q set"  mult = qm  one = q1
+  where carrier = "UNIV :: q set" (transparent)  mult = qm (transparent)  one = q1 (transparent)
   sorry
 
 ML \<open>
@@ -203,7 +203,7 @@ val _ =
 \<close>
 
 concept_instance v2: monoid
-  where carrier = "UNIV :: q set"  mult = qm  one = q1
+  where carrier = "UNIV :: q set" (transparent)  mult = qm (transparent)  one = q1 (transparent)
   rewrites "dbl v2 = qr"
   sorry
 

@@ -245,14 +245,14 @@ lemma (in group) l_inv' [simp]:
 text \<open>an instance declared after the rules: the rules of monoid are imported at it\<close>
 
 concept_instance zint: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 text \<open>an instance of group: the notes of monoid under the view of the major parent, and those
   of group\<close>
 
 concept_instance zg: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 text \<open>a rule that comes after the instances reaches them in the same command\<close>
@@ -290,7 +290,7 @@ concept 'a preorder = carrier :: "'a set" + rel :: "'a \<Rightarrow> 'a \<Righta
   + a: "'a order" where carrier = carrier  le = rel
 
 concept_instance natle: preorder
-  where carrier = "UNIV :: nat set"  rel = "(\<le>)"
+  where carrier = "UNIV :: nat set" (transparent)  rel = "(\<le>)" (transparent)
   by simp
 
 ML \<open>
@@ -349,7 +349,7 @@ text \<open>an instance with a parameter is a site once import_concept opens it;
   import_concept does nothing\<close>
 
 concept_instance shifted: monoid
-  where carrier = "UNIV :: int set"  mult = "\<lambda>x y. x + y - n"  one = "n"
+  where carrier = "UNIV :: int set" (transparent)  mult = "\<lambda>x y. x + y - n" (transparent)  one = "n" (transparent)
   for n :: int
   by auto
 
@@ -386,7 +386,7 @@ text \<open>a condition and no parameter, the constant of one type: opened at th
   copies under the premise concept\<close>
 
 concept_instance cnd: monoid
-  where carrier = "UNIV :: nat set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   if p: "(2::nat) < 3"
   by auto
 
@@ -399,7 +399,7 @@ val _ = Test.check "cnd: r_one under its premise"
 text \<open>a condition, the constant of every type: not opened at the declaration\<close>
 
 concept_instance fin: "'a set monoid"
-  where carrier = "UNIV"  mult = "(\<union>)"  one = "{}"
+  where carrier = "UNIV" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
   if f: "finite (UNIV :: 'a set)"
   by auto
 
@@ -415,7 +415,7 @@ text \<open>opened in the block: what it declares is a note of the concept, unde
   instance in a concept\<close>
 
 concept_instance (in monoid) sub: monoid
-  where carrier = H  mult = "monoid.mult \<S>"  one = "monoid.one \<S>"
+  where carrier = H (transparent)  mult = "monoid.mult \<S>" (transparent)  one = "monoid.one \<S>" (transparent)
   if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult \<S> x y \<in> H"
     and one_in: "monoid.one \<S> \<in> H" and sub: "H \<subseteq> monoid.carrier \<S>"
   for H :: "'a set"
@@ -446,7 +446,7 @@ val _ = Test.check "monoid.sub: the note made there is not imported there"
 text \<open>a path through a view\<close>
 
 concept_instance (in order) dual: order
-  where carrier = "order.carrier \<S>"  le = "\<lambda>x y. order.le \<S> y x"
+  where carrier = "order.carrier \<S>" (transparent)  le = "\<lambda>x y. order.le \<S> y x" (transparent)
   sorry
 
 import_concept (in preorder) a.dual
@@ -553,7 +553,7 @@ lemma (in comm_monoid) one_mid [simp]:
 concept_family zi
 
 concept_instance zi: monoid
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by auto
 
 concept_instance zi: comm_monoid
@@ -583,7 +583,7 @@ lemma (in monoid) dbl_one [simp]: "dbl \<S> (monoid.one \<S>) = monoid.one \<S>"
   sorry
 
 concept_instance zr: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites d: "dbl zr x = 2 * x"
   sorry
 
@@ -600,11 +600,11 @@ concept 'a pointed = carrier :: "'a set" + point :: 'a
   + assumes inside: "point \<in> carrier" and nonempty: "carrier \<noteq> {}"
 
 concept_instance pn: pointed
-  where carrier = "{0::nat..5}"  point = "3"
+  where carrier = "{0::nat..5}" (transparent)  point = "3" (transparent)
   by auto
 
 concept_instance pc: pointed
-  where carrier = "{0..n}"  point = "0"
+  where carrier = "{0..n}" (transparent)  point = "0" (transparent)
   if c: "n < 100"
   for n :: nat
   by auto
@@ -629,7 +629,7 @@ concept 'a marked = carrier :: "'a set" + point :: 'a
   + assumes ok: "good carrier point"
 
 concept_instance m5: marked
-  where carrier = "{0::nat..5}"  point = "0"
+  where carrier = "{0::nat..5}" (transparent)  point = "0" (transparent)
   sorry
 
 ML \<open>
@@ -650,7 +650,7 @@ concept 'a twin = carrier :: "'a set" + p :: 'a + q :: 'a
   + vq: "'a marked" where carrier = carrier  point = q
 
 concept_instance t5: twin
-  where carrier = "{0::nat..5}"  p = "1"  q = "2"
+  where carrier = "{0::nat..5}" (transparent)  p = "1" (transparent)  q = "2" (transparent)
   sorry
 
 ML \<open>
@@ -671,7 +671,7 @@ text \<open>a condition and no parameter: the premise of the copy has no variabl
   is a simp rule though its left-hand side does not show the instance\<close>
 
 concept_instance mc: marked
-  where carrier = "{0::nat..7}"  point = "0"
+  where carrier = "{0::nat..7}" (transparent)  point = "0" (transparent)
   if c: "(2::nat) < 3"
   sorry
 
@@ -917,7 +917,7 @@ concept 'a np = carrier :: "'a set" + one :: 'a
 setup \<open>Sign.mandatory_path "alg"\<close>
 
 concept_instance (in np) sub: np
-  where carrier = H  one = "np.one \<S>"
+  where carrier = H (transparent)  one = "np.one \<S>" (transparent)
   if one_h: "np.one \<S> \<in> H"
   for H :: "'a set"
   sorry
@@ -935,7 +935,7 @@ concept 'a npw = carrier :: "'a set" + one :: 'a
 import_concept (in alg.npw) v.sub
 
 concept_instance npi: np
-  where carrier = "{3::nat}"  one = 3
+  where carrier = "{3::nat}" (transparent)  one = 3 (transparent)
   by auto
 
 context alg.npi begin
@@ -978,7 +978,7 @@ consts qpk :: "bool \<Rightarrow> bool"
 concept 'a pk = carrier :: "'a set" + one :: 'a
 
 concept_instance (in pk) ksub: pk
-  where carrier = H  one = "pk.one \<S>"
+  where carrier = H (transparent)  one = "pk.one \<S>" (transparent)
   if one_h: "pk.one \<S> \<in> H"
   for H :: "'a set"
   sorry
@@ -986,9 +986,9 @@ concept_instance (in pk) ksub: pk
 lemma (in pk) pk_one [simp, concept_export]: "pk.one \<S> \<in> pk.carrier \<S> \<or> False"
   sorry
 
-concept_instance zpk: pk where carrier = "UNIV :: int set"  one = "0" by -
-concept_instance ppk: pk where carrier = "UNIV :: int set"  one = "n" for n :: int by -
-concept_instance cpk: pk where carrier = "UNIV :: nat set"  one = "0" if q: "qpk True" sorry
+concept_instance zpk: pk where carrier = "UNIV :: int set" (transparent)  one = "0" (transparent) by -
+concept_instance ppk: pk where carrier = "UNIV :: int set" (transparent)  one = "n" (transparent) for n :: int by -
+concept_instance cpk: pk where carrier = "UNIV :: nat set" (transparent)  one = "0" (transparent) if q: "qpk True" sorry
 
 ML \<open>val pk_notes_before = length (Test.notes \<^context> "pk")\<close>
 
@@ -1076,13 +1076,13 @@ text \<open>the block first while the table of pk2 is empty: every open site rec
 concept 'a pk2 = carrier :: "'a set" + one :: 'a
 
 concept_instance (in pk2) ksub2: pk2
-  where carrier = H  one = "pk2.one \<S>"
+  where carrier = H (transparent)  one = "pk2.one \<S>" (transparent)
   if one_h: "pk2.one \<S> \<in> H"
   for H :: "'a set"
   sorry
 
-concept_instance zpk2: pk2 where carrier = "UNIV :: int set"  one = "0" by -
-concept_instance ppk2: pk2 where carrier = "UNIV :: int set"  one = "n" for n :: int by -
+concept_instance zpk2: pk2 where carrier = "UNIV :: int set" (transparent)  one = "0" (transparent) by -
+concept_instance ppk2: pk2 where carrier = "UNIV :: int set" (transparent)  one = "n" (transparent) for n :: int by -
 
 import_concept (in pk2) ksub2
 
@@ -1148,7 +1148,7 @@ concept 'a b0 = carrier :: "'a set"
   + assumes z: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
 concept_instance (in b0) part: b0
-  where carrier = A
+  where carrier = A (transparent)
   if s: "A \<subseteq> b0.carrier \<S>"
   for A :: "'a set"
   sorry
@@ -1180,7 +1180,7 @@ text \<open>iff, elim (with and without a count of what it consumes), dest, rule
 consts tagc :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
 
 concept_instance bi: b0
-  where carrier = "{1::nat}"
+  where carrier = "{1::nat}" (transparent)
   by -
 
 lemma (in b0) mem_iff [iff]:
@@ -1250,7 +1250,7 @@ lemma seven [concept_import_simp]: "{0::nat..7} = {..7}"
   by auto
 
 concept_instance pn7: pointed
-  where carrier = "{0::nat..7}"  point = "3"
+  where carrier = "{0::nat..7}" (transparent)  point = "3" (transparent)
   by auto
 
 ML \<open>
@@ -1300,7 +1300,7 @@ val _ = Test.check "pn7: after the deletion concept_fact proves neither"
 text \<open>an instance declared after the deletion: the completion gives to_b0' there, not to_b0\<close>
 
 concept_instance pn9: pointed
-  where carrier = "{0::nat..9}"  point = "3"
+  where carrier = "{0::nat..9}" (transparent)  point = "3" (transparent)
   by auto
 
 ML \<open>
@@ -1314,7 +1314,7 @@ val _ = Test.check "pn9: not that of to_b0, which is deleted"
 text \<open>use_concept: the copies of concept_intro rules go into the intro table of the proof\<close>
 
 concept_instance pp: pointed
-  where carrier = "{0::nat..n}"  point = "n"
+  where carrier = "{0::nat..n}" (transparent)  point = "n" (transparent)
   for n :: nat
   by auto
 
@@ -1406,7 +1406,7 @@ consts eqa :: nat  eqb :: nat
 concept 'a eqp = u :: 'a + v :: 'a
   + assumes uv: "u = v"
 
-concept_instance eqi: eqp where u = eqa  v = eqb
+concept_instance eqi: eqp where u = eqa (transparent)  v = eqb (transparent)
   sorry
 
 ML \<open>
@@ -1440,10 +1440,10 @@ concept 'a hdp = u :: 'a + v :: 'a + r :: "'a \<Rightarrow> 'a \<Rightarrow> boo
 concept 'a hdq = u :: 'a + v :: 'a + r :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
   + assumes eq: "u = v" and neg: "\<not> r u v" and both: "r u u \<and> r v v" and rel: "r v u"
 
-concept_instance hpi: hdp where u = hpa  v = hpb  r = hpr
+concept_instance hpi: hdp where u = hpa (transparent)  v = hpb (transparent)  r = hpr (transparent)
   sorry
 
-concept_instance hqi: hdq where u = hqa  v = hqb  r = hqr
+concept_instance hqi: hdq where u = hqa (transparent)  v = hqb (transparent)  r = hqr (transparent)
   sorry
 
 ML \<open>
@@ -1575,10 +1575,10 @@ concept 'a hmp = u :: 'a + v :: 'a + w :: 'a + r :: "'a \<Rightarrow> 'a"
 concept 'a hmq = u :: 'a + v :: 'a + w :: 'a + r :: "'a \<Rightarrow> 'a"
   + assumes me: "r u \<equiv> v" and mc: "r u = v &&& r v = w"
 
-concept_instance hmpi: hmp where u = hma  v = hmb  w = hmc  r = hmr
+concept_instance hmpi: hmp where u = hma (transparent)  v = hmb (transparent)  w = hmc (transparent)  r = hmr (transparent)
   sorry
 
-concept_instance hmqi: hmq where u = hna  v = hnb  w = hnc  r = hnr
+concept_instance hmqi: hmq where u = hna (transparent)  v = hnb (transparent)  w = hnc (transparent)  r = hnr (transparent)
   sorry
 
 ML \<open>
@@ -1710,7 +1710,7 @@ concept 'a rfx = r :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
   + assumes rf_refl: "r x x"
 
 concept_instance rfi: rfx
-  where r = rf0
+  where r = rf0 (transparent)
   sorry
 
 lemma (in rfx) rf_refl_again: "rfx.r \<S> y y"
@@ -1749,7 +1749,7 @@ concept 'a r0 = carrier :: "'a set" + f :: "'a \<Rightarrow> 'a"
   + assumes z: "x \<in> carrier \<Longrightarrow> f x = f x"
 
 concept_instance (in r0) part: r0
-  where carrier = A  f = "r0.f \<S>"
+  where carrier = A (transparent)  f = "r0.f \<S>" (transparent)
   if s: "A \<subseteq> r0.carrier \<S>"
   for A :: "'a set"
   sorry
@@ -1774,7 +1774,7 @@ text \<open>a rule taken by both ways, deleted afterwards: a site declared later
 declare (in r0) early [simp del]
 
 concept_instance rj: r1
-  where carrier = "{3::nat}"  f = Suc
+  where carrier = "{3::nat}" (transparent)  f = Suc (transparent)
   sorry
 
 ML \<open>
@@ -1792,7 +1792,7 @@ val _ = Test.check "rj: its copy has the declaration of one note, so it came by 
 \<close>
 
 concept_instance ri: r1
-  where carrier = "{2::nat}"  f = Suc
+  where carrier = "{2::nat}" (transparent)  f = Suc (transparent)
   sorry
 
 lemma (in r0) rs [intro]: "x \<in> r0.carrier \<S> \<Longrightarrow> tagr \<S> (r0.carrier \<S>) (r0.f \<S> x)"
@@ -1839,7 +1839,7 @@ text \<open>use_concept on an instance that no site has: on the ancestor first, 
   refinement; the second call takes the group at part no more\<close>
 
 concept_instance rk: r1
-  where carrier = "{k}"  f = Suc
+  where carrier = "{k}" (transparent)  f = Suc (transparent)
   for k :: nat
   sorry
 
@@ -1869,7 +1869,7 @@ concept 'a s0 = carrier :: "'a set" + f :: "'a \<Rightarrow> 'a"
   + assumes z: "x \<in> carrier \<Longrightarrow> f x = f x"
 
 concept_instance (in s0) part: s0
-  where carrier = A  f = "s0.f \<S>"
+  where carrier = A (transparent)  f = "s0.f \<S>" (transparent)
   if s: "A \<subseteq> s0.carrier \<S>"
   for A :: "'a set"
   sorry
@@ -1886,7 +1886,7 @@ lemma (in s0) ss [intro]: "x \<in> s0.carrier \<S> \<Longrightarrow> tagq \<S> (
   sorry
 
 concept_instance sk: s1
-  where carrier = "{k}"  f = Suc
+  where carrier = "{k}" (transparent)  f = Suc (transparent)
   for k :: nat
   sorry
 
@@ -1924,7 +1924,7 @@ concept 'a m4 = carrier :: "'a set"
   + assumes z: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
 concept_instance (in m4) p: m4
-  where carrier = A
+  where carrier = A (transparent)
   if s: "A \<subseteq> m4.carrier \<S>"
   for A :: "'a set"
   sorry
@@ -1959,7 +1959,7 @@ section \<open>A marked rule that is marked again\<close>
 declare (in monoid) twice [concept_export]
 
 concept_instance zh: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -2012,7 +2012,7 @@ text \<open>in a proof: the fact is proved and extracted, then the rules of its 
   site of the theory has\<close>
 
 concept_instance scaled: monoid
-  where carrier = "UNIV :: int set"  mult = "\<lambda>x y. x + y - 2 * k"  one = "2 * k"
+  where carrier = "UNIV :: int set" (transparent)  mult = "\<lambda>x y. x + y - 2 * k" (transparent)  one = "2 * k" (transparent)
   for k :: int
   by auto
 
@@ -2165,7 +2165,7 @@ lemma (in monoid) l_three [simp]:
 declare (in monoid) l_three [simp del, intro]
 
 concept_instance pu: monoid
-  where carrier = "Pow A"  mult = "(\<union>)"  one = "{}"
+  where carrier = "Pow A" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
   for A :: "nat set"
   sorry
 
@@ -2217,7 +2217,7 @@ qed
 text \<open>the same through a view: the notes of wrap are all made at its view onto monoid\<close>
 
 concept_instance wp: wrap
-  where carrier = "Pow A"  op = "(\<union>)"  unit = "{}"
+  where carrier = "Pow A" (transparent)  op = "(\<union>)" (transparent)  unit = "{}" (transparent)
   for A :: "nat set"
   sorry
 
@@ -2248,20 +2248,20 @@ consts qc :: "bool \<Rightarrow> bool"
 
 concept 'a sq1 = carrier :: "'a set" + one :: 'a
 concept 'a gq1 = "'a sq1" + inv :: "'a \<Rightarrow> 'a"
-concept_instance zq1: sq1 where carrier = "UNIV :: int set"  one = "n + 1" for n :: int by -
-concept_instance cq1: "int gq1" where sq1 = "zq1 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance zq1: sq1 where carrier = "UNIV :: int set" (transparent)  one = "n + 1" (transparent) for n :: int by -
+concept_instance cq1: "int gq1" where sq1 = "zq1 0" (transparent)  inv = "uminus" (transparent) if c: "qc b" for b :: bool
   sorry
 
 concept 'a sq2 = carrier :: "'a set" + one :: 'a
 concept 'a gq2 = "'a sq2" + inv :: "'a \<Rightarrow> 'a"
-concept_instance zq2: sq2 where carrier = "UNIV :: int set"  one = "n + 2" for n :: int by -
-concept_instance cq2: "int gq2" where sq2 = "zq2 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance zq2: sq2 where carrier = "UNIV :: int set" (transparent)  one = "n + 2" (transparent) for n :: int by -
+concept_instance cq2: "int gq2" where sq2 = "zq2 0" (transparent)  inv = "uminus" (transparent) if c: "qc b" for b :: bool
   sorry
 
 concept 'a sq3 = carrier :: "'a set" + one :: 'a
 concept 'a gq3 = "'a sq3" + inv :: "'a \<Rightarrow> 'a"
-concept_instance zq3: sq3 where carrier = "UNIV :: int set"  one = "n + 3" for n :: int by -
-concept_instance cq3: "int gq3" where sq3 = "zq3 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance zq3: sq3 where carrier = "UNIV :: int set" (transparent)  one = "n + 3" (transparent) for n :: int by -
+concept_instance cq3: "int gq3" where sq3 = "zq3 0" (transparent)  inv = "uminus" (transparent) if c: "qc b" for b :: bool
   sorry
 
 lemma (in sq1) a_field [simp]: "tagc (sq1.carrier \<S>) (sq1.one \<S>)"
@@ -2320,8 +2320,8 @@ consts wrapq :: "'a set \<Rightarrow> 'a tq"
 
 concept 'a sq4 = carrier :: "'a set" + one :: 'a
 concept 'a gq4 = "'a sq4" + inv :: "'a \<Rightarrow> 'a"
-concept_instance zq4: sq4 where carrier = "UNIV :: int set"  one = "n" for n :: int by -
-concept_instance cq4: "int gq4" where sq4 = "zq4 0"  inv = "uminus" if c: "qc b" for b :: bool
+concept_instance zq4: sq4 where carrier = "UNIV :: int set" (transparent)  one = "n" (transparent) for n :: int by -
+concept_instance cq4: "int gq4" where sq4 = "zq4 0" (transparent)  inv = "uminus" (transparent) if c: "qc b" for b :: bool
   sorry
 
 lemma cq4_source [concept_import_simp]: "gq4.sq4 (cq4 b) = zq4 0"
@@ -2462,7 +2462,7 @@ lemma (in xl_i) e: "{xl_i.one \<S>} \<subseteq> xl_i.carrier \<S>"
   sorry
 
 concept_instance xl_zi: xl_i
-  where carrier = "{10::nat}"  one = "10"
+  where carrier = "{10::nat}" (transparent)  one = "10" (transparent)
   sorry
 
 import_concept xl_zi
@@ -2498,7 +2498,7 @@ lemma (in xl_nc) d: "xl_n.one \<S> \<in> xl_n.carrier \<S>"
 concept_family xl_fa
 
 concept_instance xl_fa: xl_n
-  where carrier = "{10::nat}"  one = "10"
+  where carrier = "{10::nat}" (transparent)  one = "10" (transparent)
   by auto
 
 concept_instance xl_fa: xl_nc
@@ -2515,7 +2515,7 @@ lemma (in xl_p) d: "xl_p.one \<S> \<in> xl_p.carrier \<S>"
 declare (in xl_p) d [dest, concept_export]
 
 concept_instance xl_zq: xl_p
-  where carrier = "{x}"  one = "x"
+  where carrier = "{x}" (transparent)  one = "x" (transparent)
   if q: "x = x"
   for x :: 'a
   sorry
@@ -2539,7 +2539,7 @@ lemma (in xl_b) d: "xl_b.one \<S> \<in> xl_b.carrier \<S>"
   sorry
 
 concept_instance (in xl_b) sub: xl_b
-  where carrier = H  one = "xl_b.one \<S>"
+  where carrier = H (transparent)  one = "xl_b.one \<S>" (transparent)
   if one_in: "xl_b.one \<S> \<in> H"
   for H :: "'a set"
   sorry
@@ -2556,7 +2556,7 @@ lemma (in xl_w) d: "xl_w.one \<S> \<in> xl_w.carrier \<S>"
   sorry
 
 concept_instance (in xl_w) sub: xl_w
-  where carrier = H  one = "xl_w.one \<S>"
+  where carrier = H (transparent)  one = "xl_w.one \<S>" (transparent)
   if one_in: "xl_w.one \<S> \<in> H"
   for H :: "'a set"
   sorry
@@ -2694,16 +2694,16 @@ lemma xc_h [consumes 1]: "xc_m S \<Longrightarrow> x \<in> xc_m.carrier S \<Long
   sorry
 
 concept_instance xc_zi: xc_m
-  where carrier = "{10::nat}"  one = "10"
+  where carrier = "{10::nat}" (transparent)  one = "10" (transparent)
   sorry
 
 concept_instance xc_zp: xc_m
-  where carrier = "{n}"  one = "n"
+  where carrier = "{n}" (transparent)  one = "n" (transparent)
   for n :: nat
   sorry
 
 concept_instance xc_zn: xc_n
-  where carrier = "{3::nat}"
+  where carrier = "{3::nat}" (transparent)
   sorry
 
 import_concept xc_zi
@@ -2918,7 +2918,7 @@ text \<open>an instance in the concept gr2 with the components of its major pare
   premise of the concept: the fact of the instance gives gr2 S and gc (gr2.gm S) by itself\<close>
 
 concept_instance (in gr2) gk: gc
-  where carrier = "gm.carrier (gr2.gm \<S>)"  one = "gm.one (gr2.gm \<S>)"
+  where carrier = "gm.carrier (gr2.gm \<S>)" (transparent)  one = "gm.one (gr2.gm \<S>)" (transparent)
   sorry
 
 import_concept (in gr2) gk
@@ -2981,11 +2981,11 @@ lemma (in xc) op_idem [simp]: "ueqx (xc.op \<S> x x) x"
   sorry
 
 concept_instance xn: xc
-  where carrier = "UNIV :: nat set"  op = opx
+  where carrier = "UNIV :: nat set" (transparent)  op = opx (transparent)
   sorry
 
 concept_instance (in xc) xs: xc
-  where carrier = A  op = "xc.op \<S>"
+  where carrier = A (transparent)  op = "xc.op \<S>" (transparent)
   if s: "A \<subseteq> xc.carrier \<S>"
   for A :: "'a set"
   sorry
@@ -3022,7 +3022,7 @@ lemma (in xc) op_cong_sub [cong "ueqx"]:
   sorry
 
 concept_instance xw: xc
-  where carrier = "{j}"  op = "opw k"
+  where carrier = "{j}" (transparent)  op = "opw k" (transparent)
   for k j :: nat
   sorry
 
@@ -3106,7 +3106,7 @@ text \<open>a copy that the general rule does not cover, its left side on a stru
 consts xf :: "'a set \<Rightarrow> 'a set"
 
 concept_instance (in xc) xk: xc
-  where carrier = "xf (xc.carrier \<S>)"  op = "xc.op \<S>"
+  where carrier = "xf (xc.carrier \<S>)" (transparent)  op = "xc.op \<S>" (transparent)
   sorry
 
 import_concept (in xc) xk
@@ -3134,7 +3134,7 @@ lemma (in xc) gk2_cong [cong "ueqx"]:
   sorry
 
 concept_instance xl: xc
-  where carrier = "{..<n}"  op = opx
+  where carrier = "{..<n}" (transparent)  op = opx (transparent)
   for n :: nat
   sorry
 
@@ -3151,7 +3151,7 @@ lemma (in yc) yop_cong [cong "ueqx"]:
   sorry
 
 concept_instance yw: yc
-  where carrier = UNIV  op = "opw (Suc k)"
+  where carrier = UNIV (transparent)  op = "opw (Suc k)" (transparent)
   for k :: nat
   sorry
 
@@ -3277,14 +3277,14 @@ concept 'a rp = carrier :: "'a set"
 concept 'a rq = "'a rp" + pt :: 'a
 
 concept_instance (in rp) rs: rp
-  where carrier = A
+  where carrier = A (transparent)
   for A :: "'a set"
   sorry
 
 import_concept (in rq) rs
 
 concept_instance (in rq) rs: rp
-  where carrier = "A \<union> A"
+  where carrier = "A \<union> A" (transparent)
   for A :: "'a set"
   sorry
 
@@ -3325,11 +3325,11 @@ lemma (in lq) lq_rec [simp, concept_export]: "lqt (lqd \<S>) = True"
 lemma lqba [concept_import_simp]: "lqb y = lqa y"
   sorry
 
-concept_instance lqc: lq where carrier = "UNIV :: nat set"
+concept_instance lqc: lq where carrier = "UNIV :: nat set" (transparent)
   rewrites "lqa lqc = lqb lqc"
   sorry
 
-concept_instance lqr: lq where carrier = "UNIV :: nat set"
+concept_instance lqr: lq where carrier = "UNIV :: nat set" (transparent)
   rewrites "lqd lqr = lqk (lqd lqr)"
   sorry
 
@@ -3375,7 +3375,7 @@ consts tagu :: "'a \<Rightarrow> bool"  tagw :: "'a set \<Rightarrow> 'a \<Right
 
 concept 'a tu = carrier :: "'a set"
 
-concept_instance tui: tu where carrier = "UNIV :: nat set" by -
+concept_instance tui: tu where carrier = "UNIV :: nat set" (transparent) by -
 
 lemma (in tu) tuE [consumes 2, elim]:
   "x \<in> tu.carrier \<S> \<Longrightarrow> tagw (tu.carrier \<S>) x \<Longrightarrow> (tagu x \<Longrightarrow> P) \<Longrightarrow> P"
@@ -3563,7 +3563,7 @@ val _ = Test.check "tuh.v: a rule that consumes nothing, one case pruned: the na
       [["inside"]]);
 \<close>
 
-concept_instance tuhi: tuh where carrier = "UNIV :: int set" by -
+concept_instance tuhi: tuh where carrier = "UNIV :: int set" (transparent) by -
 
 ML \<open>
 (*the facts below an instance with this base name, as they are shown*)
@@ -3602,7 +3602,7 @@ val _ = Test.check "pth.vp: no note of the host from a header note whose copy is
 
 text \<open>an instance in tu whose carrier is UNIV, opened in the block: the notes of tu that it makes\<close>
 
-concept_instance (in tu) whole: tu where carrier = "UNIV" by -
+concept_instance (in tu) whole: tu where carrier = "UNIV" (transparent) by -
 
 import_concept (in tu) whole
 
@@ -3678,7 +3678,7 @@ lemma (in ngm) ng_forced [intro, concept_export]: "ngm.mult \<S> (ngm.one \<S>) 
   sorry
 
 concept_instance (in ngm) nsub: ngm
-  where carrier = H  mult = "ngm.mult \<S>"  one = "ngm.one \<S>"
+  where carrier = H (transparent)  mult = "ngm.mult \<S>" (transparent)  one = "ngm.one \<S>" (transparent)
   if h: "H \<subseteq> ngm.carrier \<S>"
   for H :: "'a set"
   sorry
@@ -3686,7 +3686,7 @@ concept_instance (in ngm) nsub: ngm
 import_concept (in ngm) nsub
 
 concept_instance nzi: ngm
-  where carrier = "{0::int..9}"  mult = "(+)"  one = "0"
+  where carrier = "{0::int..9}" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   sorry
 
 ML \<open>
@@ -3724,7 +3724,7 @@ text \<open>a copy at an instance in a concept that only leaves the ambient stru
 consts ngv :: "'a set \<Rightarrow> bool"
 
 concept_instance (in ngm) nall: ngm
-  where carrier = UNIV  mult = "ngm.mult \<S>"  one = "ngm.one \<S>"
+  where carrier = UNIV (transparent)  mult = "ngm.mult \<S>" (transparent)  one = "ngm.one \<S>" (transparent)
   if h: "ngv (ngm.carrier \<S>)"
   sorry
 
@@ -3757,7 +3757,7 @@ val _ = Test.check "ngw.v: not declared"
 \<close>
 
 concept_instance nwi: ngw
-  where carrier = "{0::nat..3}"  v.mult = "(+)"  v.one = "0"
+  where carrier = "{0::nat..3}" (transparent)  v.mult = "(+)" (transparent)  v.one = "0" (transparent)
   sorry
 
 ML \<open>
@@ -3839,7 +3839,7 @@ val _ = Test.check "nzi.ng_two: both theorems in order, though the first is not 
 declare (in ngm) ng_two [concept_export]
 
 concept_instance nzj: ngm
-  where carrier = "{0::int..8}"  mult = "(-)"  one = "0"
+  where carrier = "{0::int..8}" (transparent)  mult = "(-)" (transparent)  one = "0" (transparent)
   sorry
 
 ML \<open>
@@ -3877,7 +3877,7 @@ val _ = Test.check "nzi.ng_sep: no name, as one theorem of two is declared"
 declare (in ngm) ng_sep [concept_export]
 
 concept_instance nzk: ngm
-  where carrier = "{0::int..7}"  mult = "(*)"  one = "1"
+  where carrier = "{0::int..7}" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   sorry
 
 ML \<open>
@@ -3902,7 +3902,7 @@ concept 'a ngd = "'a ngm" + plus :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + zer
 declare (in ngd) add.ng_one [simp]
 
 concept_instance nzd: ngd
-  where carrier = "{0::int..6}"  mult = "(*)"  one = "1"  plus = "(+)"  zero = "0"
+  where carrier = "{0::int..6}" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)  plus = "(+)" (transparent)  zero = "0" (transparent)
   sorry
 
 ML \<open>
@@ -3918,7 +3918,7 @@ text \<open>a condition: with a parameter the premise has a variable, and a matc
   without a parameter it asks the same at every match, and its rules are declared and named\<close>
 
 concept_instance npc: ngm
-  where carrier = "{0::nat..n}"  mult = "max"  one = "0"
+  where carrier = "{0::nat..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   if c: "n < 100"
   for n :: nat
   sorry
@@ -3926,7 +3926,7 @@ concept_instance npc: ngm
 import_concept npc
 
 concept_instance ncn: ngm
-  where carrier = "{0::nat..6}"  mult = "min"  one = "0"
+  where carrier = "{0::nat..6}" (transparent)  mult = "min" (transparent)  one = "0" (transparent)
   if c: "(2::nat) < 3"
   sorry
 
@@ -3971,7 +3971,7 @@ lemma (in nqm) qm_idem [simp]: "nqm.qr \<S> (nqm.qm \<S> x x) x"
   sorry
 
 concept_instance (in nqm) quot: nqm
-  where qc = "nqm.qc \<S>"  qm = "nqm.qm \<S>"  qr = "nrel \<S> N"
+  where qc = "nqm.qc \<S>" (transparent)  qm = "nqm.qm \<S>" (transparent)  qr = "nrel \<S> N" (transparent)
   if h: "N \<subseteq> nqm.qc \<S>"
   for N :: "'a set"
   sorry

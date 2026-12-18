@@ -103,7 +103,7 @@ ML \<open>
     \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [\<^prop>\<open>cgrp zg\<close>] goal));
 \<close>
 
-concept_instance zcg: cgrp = zg
+concept_instance zcg: cgrp = zg (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -131,7 +131,7 @@ text \<open>int: group, then int: comm_group, with no member of the monoid in th
 concept_family ic
 
 concept_instance ic: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -152,8 +152,8 @@ text \<open>The same on rings: int: cring after int.ring, with no int.monoid.\<c
 concept_family rs
 
 concept_instance rs: rgm
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
-    add.mult = "(+)"  add.one = "0"  add.inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
+    add.mult = "(+)" (transparent)  add.one = "0" (transparent)  add.inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 ML \<open>
@@ -180,8 +180,8 @@ consts qcond :: "int \<Rightarrow> bool"
 concept_family rs2
 
 concept_instance rs2: rgm
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
-    add.mult = "(+)"  add.one = "0"  add.inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
+    add.mult = "(+)" (transparent)  add.one = "0" (transparent)  add.inv = "uminus" (transparent)
   if q: "qcond n"
   for n :: int
   by (auto simp: algebra_simps)
@@ -212,14 +212,14 @@ text \<open>An instance in the commutative ring by a named clause, on the opposi
 consts qc :: "'a rgm \<Rightarrow> bool"
 
 concept_instance (in rgm) opp: rgm
-  where mult = "\<lambda>x y. monoid.mult (rgm.monoid \<S>) y x"  others = "\<S>"
+  where mult = "\<lambda>x y. monoid.mult (rgm.monoid \<S>) y x" (transparent)  others = "\<S>" (transparent)
   if q: "qc \<S>"
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   using monoid.closed[of_concept _] monoid.assoc[of_concept _] monoid.unit[of_concept _]
   by auto
 
 concept_instance (in crgm) csub: crgm
-  where r: "rgm.opp \<S>"
+  where r: "rgm.opp \<S>" (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   oops
 
@@ -231,7 +231,7 @@ text \<open>All fields from a parameter of the same type, which the condition sa
   concept K by the condition; the second stage proves it.  The axiom of the refinement is
   left.\<close>
 
-concept_instance ck: comm_monoid = K
+concept_instance ck: comm_monoid = K (transparent)
   if K: "'a monoid"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   oops
@@ -243,7 +243,7 @@ text \<open>The part of the major parent, which has the type of the instance, fr
   left.\<close>
 
 concept_instance (in group) subcg: cgrp
-  where group = "group.sub \<S> H"
+  where group = "group.sub \<S> H" (transparent)
   if subgroup: "group (group.sub \<S> H)"
   for H
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
@@ -254,7 +254,7 @@ text \<open>Without that condition nothing says that the term is a structure: th
   axioms on the fields: five of a monoid, two of a group, and commutativity.\<close>
 
 concept_instance (in group) subcg: cgrp
-  where group = "group.sub \<S> H"
+  where group = "group.sub \<S> H" (transparent)
   for H
   apply (tactic \<open>left (8, 0) \<^context>\<close>)
   oops
@@ -268,10 +268,10 @@ text \<open>A subgoal that has a rule which the second stage cannot use to the e
 concept 'a cgrp2 = "'a group" + assumes cm2: "comm_monoid (group.monoid \<S>)"
 
 concept_instance zh: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
-concept_instance zcg2: cgrp = zh
+concept_instance zcg2: cgrp = zh (transparent)
   apply (tactic \<open>left (1, 1) \<^context>\<close>)
   apply (tactic \<open>mentions \<^context> "comm_monoid (group.monoid zh)"\<close>)
   oops
@@ -279,7 +279,7 @@ concept_instance zcg2: cgrp = zh
 text \<open>On zg the same declaration leaves nothing: the instance zcg above has zg as its source,
   and what its fact gives of its part is known of that part of zg.\<close>
 
-concept_instance zcg3: cgrp = zg
+concept_instance zcg3: cgrp = zg (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -289,11 +289,11 @@ text \<open>The second stage searches at effective distance 0: no condition that
   left.\<close>
 
 concept_instance zd: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance zd2: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 definition dcu :: bool where "dcu \<longleftrightarrow> comm_monoid (group.monoid zd)"
@@ -305,12 +305,12 @@ lemma dcu_rule [concept_intro]: "dcu \<Longrightarrow> comm_monoid (group.monoid
 lemma dcs_rule [concept_intro!]: "dcs \<Longrightarrow> comm_monoid (group.monoid zd2)"
   by (simp add: dcs_def)
 
-concept_instance zcd: cgrp = zd
+concept_instance zcd: cgrp = zd (transparent)
   apply (tactic \<open>left (1, 1) \<^context>\<close>)
   apply (tactic \<open>mentions \<^context> "comm_monoid (group.monoid zd)"\<close>)
   oops
 
-concept_instance zcd2: cgrp = zd2
+concept_instance zcd2: cgrp = zd2 (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>mentions \<^context> "dcs"\<close>)
   oops
@@ -329,7 +329,7 @@ text \<open>The part of the major parent from the host, and a condition that giv
 
 context group begin
 concept_instance at_sub: "'a pointed"
-  where monoid = "\<S>"  pt = "monoid.one (group.monoid \<S>)"
+  where monoid = "\<S>" (transparent)  pt = "monoid.one (group.monoid \<S>)" (transparent)
   if s: "group (group.sub \<S> H)"
   for H
   using group_axiom by (simp add: group.monoid monoid.unit)
@@ -347,7 +347,7 @@ text \<open>The user writes the predicate of the host as a condition: the table 
   alone, and both destruction lemmas are there.\<close>
 
 concept_instance (in group) own: "'a group"
-  where monoid = "\<S>"  inv = "group.inv \<S>"
+  where monoid = "\<S>" (transparent)  inv = "group.inv \<S>" (transparent)
   if g: "group \<S>"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (simp_all add: group.inv_closed group.l_inv g)
@@ -382,7 +382,7 @@ text \<open>A part given by a term of which nothing says that it is a structure:
   the axioms on the fields.\<close>
 
 concept_instance loose: "'a marked"
-  where group = "group.sub G H"  mark = "monoid.one (group.monoid G)"
+  where group = "group.sub G H" (transparent)  mark = "monoid.one (group.monoid G)" (transparent)
   for G H
   apply (tactic \<open>left (7, 0) \<^context>\<close>)
   oops
@@ -415,7 +415,7 @@ ML \<open>
 \<close>
 
 concept_instance zw: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "wrap zw 1 = wrap2 zw"
   by (auto simp: algebra_simps wrap_def wrap2_def)
 
@@ -431,12 +431,12 @@ ML \<open>
   \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>monoid (wrap2 zw)\<close>))
 \<close>
 
-concept_instance ga: monoid = "wrap2 zw"
+concept_instance ga: monoid = "wrap2 zw" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   oops
 
 concept_instance gw: group
-  where monoid = "wrap2 zw"  inv = "uminus"
+  where monoid = "wrap2 zw" (transparent)  inv = "uminus" (transparent)
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
   by (auto simp: algebra_simps wrap2_def)
 
@@ -447,11 +447,11 @@ text \<open>A member that defines no constant states its concept of the member t
 concept_family zk
 
 concept_instance zk: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance zkr: rgm
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"  add = zk.group
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)  add = zk.group (transparent)
   by (auto simp: algebra_simps)
 
 lemma "comm_group zk.group" by concept_fact
@@ -466,7 +466,7 @@ text \<open>A rule that the completion made without giving values is counted: th
 concept_family wq
 
 concept_instance wq: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 lemma [concept_intro]: "monoid (wrap wq.monoid 1)" by concept_fact
@@ -483,7 +483,7 @@ text \<open>An instance with a condition: its stored equation has concept of the
   and so has what the rule gives through it.\<close>
 
 concept_instance cw: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   rewrites e: "wrap (cw n) 1 = wrap2 (cw n)"
   if nonneg: "0 \<le> n"
   for n :: int
@@ -504,7 +504,7 @@ text \<open>The same for a member that defines no constant.  On a member without
 concept_family wa
 
 concept_instance wa: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance wa: comm_monoid
@@ -517,7 +517,7 @@ ML \<open>\<^assert> (Thm.no_prems @{thm wa.comm_monoid.e})\<close>
 concept_family wb
 
 concept_instance wb: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   if nonneg: "0 \<le> n"
   for n :: int
   using nonneg by (auto simp: max_def)
@@ -536,7 +536,7 @@ text \<open>The attributes on an equation of a member that defines no constant: 
 concept_family wv
 
 concept_instance wv: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   if nonneg: "0 \<le> n"
   for n :: int
   using nonneg by (auto simp: max_def)
@@ -568,7 +568,7 @@ text \<open>The same for an instance in a concept with a condition: concept of t
   and not the host, as the context of the declaration is built from the theory (plan of zone C,
   5.1, step 7).\<close>
 
-concept_instance (in monoid) mwp: monoid = "\<S>"
+concept_instance (in monoid) mwp: monoid = "\<S>" (transparent)
   rewrites e: "wrap (monoid.mwp \<S>) 1 = wrap2 (monoid.mwp \<S>)"
   if fin: "finite (monoid.carrier \<S>)"
   by (simp add: wrap_def wrap2_def)
@@ -607,7 +607,7 @@ setup \<open>
 concept_family wc
 
 concept_instance wc: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "wrap wc.monoid 1 = wrap2 wc.monoid"
   by (auto simp: algebra_simps wrap_def wrap2_def)
 
@@ -617,7 +617,7 @@ concept_instance wc: comm_monoid
 concept_family wd
 
 concept_instance wd: monoid
-  where carrier = "{0..n}"  mult = "max"  one = "0"
+  where carrier = "{0..n}" (transparent)  mult = "max" (transparent)  one = "0" (transparent)
   if nonneg: "0 \<le> n"
   for n :: int
   using nonneg by (auto simp: max_def)
@@ -698,7 +698,7 @@ text \<open>The plain aliases are zg3 and zm2 (Core_Test2).  A source whose equa
   concept u for u not the source: group.monoid (cond b), with u = cond b, whose hidden field is
   not True.\<close>
 
-concept_instance cm: monoid = "cond b"
+concept_instance cm: monoid = "cond b" (transparent)
   for b
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
@@ -710,17 +710,17 @@ ML \<open>\<^assert> (member (op aconv)
 concept_family m
 
 concept_instance m: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
 concept_instance m: comm_monoid
   by (auto simp: algebra_simps)
 
-concept_instance zcm: comm_monoid where monoid = m.monoid
+concept_instance zcm: comm_monoid where monoid = m.monoid (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
-concept_instance zcm2: comm_monoid = m.monoid
+concept_instance zcm2: comm_monoid = m.monoid (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -728,19 +728,19 @@ text \<open>The condition of the rule of the source is closed by the simplifier:
   A condition that it does not close: the step is tried and fails, and the user gets the axioms
   on the values.\<close>
 
-concept_instance cc: monoid = "capped 3"
+concept_instance cc: monoid = "capped 3" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
 concept_instance capq: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   if q: "qcond n"
   for n :: int
   by (auto simp: algebra_simps)
 
 ML \<open>\<^assert> (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>monoid (capq n)\<close>)\<close>
 
-concept_instance cc2: monoid = "capq n"
+concept_instance cc2: monoid = "capq n" (transparent)
   for n
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
@@ -751,7 +751,7 @@ text \<open>comm_group zg has no rule that can be used on it (a rule of a refine
 
 ML \<open>\<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>comm_group zg\<close>))\<close>
 
-concept_instance zadd3: comm_group = zg
+concept_instance zadd3: comm_group = zg (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
@@ -764,7 +764,7 @@ text \<open>A member of a family whose obligation has the premise that the membe
 concept_family sq
 
 concept_instance sq: monoid
-  where carrier = "H"  mult = "monoid.mult G"  one = "monoid.one G"
+  where carrier = "H" (transparent)  mult = "monoid.mult G" (transparent)  one = "monoid.one G" (transparent)
   if G: "'a monoid"
     and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
     and one_in: "monoid.one G \<in> H"
@@ -785,7 +785,7 @@ concept_instance sq: comm_monoid
 concept_family sr
 
 concept_instance sr: monoid
-  where carrier = "H"  mult = "monoid.mult G"  one = "monoid.one G"
+  where carrier = "H" (transparent)  mult = "monoid.mult G" (transparent)  one = "monoid.one G" (transparent)
   if G: "'a monoid"
     and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
     and one_in: "monoid.one G \<in> H"
@@ -809,7 +809,7 @@ text \<open>The second stage proves monoid (capq 5) and monoid (capq2 5), each b
   instance, and each leaves the condition qcond 5: the user gets it once.\<close>
 
 concept_instance capq2: monoid
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   if q: "qcond n"
   for n :: int
   by (auto simp: algebra_simps)
@@ -817,7 +817,7 @@ concept_instance capq2: monoid
 concept 'a qpair = carrier :: "'a set" + n :: int
   + assumes a: "monoid (capq n)" and b: "monoid (capq2 n)"
 
-concept_instance qp5: qpair where carrier = "UNIV :: nat set"  n = 5
+concept_instance qp5: qpair where carrier = "UNIV :: nat set" (transparent)  n = 5 (transparent)
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>mentions \<^context> "qcond 5"\<close>)
   oops
@@ -890,7 +890,7 @@ concept 'a ctwin = a :: "'a group" + b :: "'a group" + assumes ab: "cgrp a \<and
 lemma (in ctwin) ctwin_same [concept_export]: "ctwin.a \<S> = ctwin.b \<S> \<longrightarrow> ctwin.a \<S> = ctwin.b \<S>"
   by simp
 
-concept_instance ctw: ctwin where a = zcg  b = zcg
+concept_instance ctw: ctwin where a = zcg (transparent)  b = zcg (transparent)
   using zcg by simp
 
 ML \<open>
@@ -920,11 +920,11 @@ text \<open>An item rule over a parameter gives the obligation of mg the subgoal
 concept 'a mgraded = mcomp :: "nat \<Rightarrow> 'a monoid" + assumes mc: "monoid (mcomp i)"
 
 concept_instance capn: monoid
-  where carrier = "{0..int n + int i}"  mult = "max"  one = "0 :: int"
+  where carrier = "{0..int n + int i}" (transparent)  mult = "max" (transparent)  one = "0 :: int" (transparent)
   for n i :: nat
   by (auto simp: max_def)
 
-concept_instance mg: mgraded where mcomp = "\<lambda>i. capn n i" for n :: nat
+concept_instance mg: mgraded where mcomp = "\<lambda>i. capn n i" (transparent) for n :: nat
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -1037,7 +1037,7 @@ axiomatization vqf :: "int \<Rightarrow> int group" and vqx :: int and vqfoo :: 
     and vqm0_eq: "vqm0 = group.monoid (vqf vqx)"
 
 concept_instance vqi: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "group.monoid (vqf vqx) = vqfoo"
   by (auto simp: algebra_simps vqf_monoid)
 
@@ -1068,7 +1068,7 @@ axiomatization vqf2 vqf3 :: "int \<Rightarrow> int group"
     and vqf3_monoid: "group.monoid (vqf3 vqx) = vqfoo"
 
 concept_instance vqi2: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e [THEN eq_reflection]: "group.monoid (vqf2 vqx) = vqfoo"
     and e3 [symmetric]: "vqfoo = group.monoid (vqf3 vqx)"
   by (auto simp: algebra_simps vqf2_monoid vqf3_monoid)
@@ -1084,7 +1084,7 @@ axiomatization vqp vqq :: bool
   where vqp_eq: "vqp = vqq"
 
 concept_instance vqi3: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e [THEN eq_reflection, THEN Meson.TruepropI]: "vqp = vqq"
   by (auto simp: algebra_simps vqp_eq)
 
@@ -1098,7 +1098,7 @@ text \<open>Two equations: the first takes vqm0 to the monoid part of vqf vqx, w
   vqi takes to vqfoo.  A fact written on vqm0 gives concept (vqf vqx).\<close>
 
 concept_instance vqi4: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "vqm0 = group.monoid (vqf vqx)"
   by (auto simp: algebra_simps vqm0_eq)
 
@@ -1115,7 +1115,7 @@ axiomatization vqf4 vqf5 :: "int \<Rightarrow> int group"
     and vqf5_monoid: "group.monoid (vqf5 vqx) = vqfoo"
 
 concept_instance vqc: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "group.monoid (vqf4 vqx) = vqfoo"
     and e5: "0 \<le> n \<Longrightarrow> group.monoid (vqf5 vqx) = vqfoo"
   if nonneg: "0 \<le> n"
@@ -1167,7 +1167,7 @@ lemma [concept_intro]: "vqP \<Longrightarrow> monoid (group.monoid (vqf6 vqx))"
   by (simp add: vqf6_monoid vqP_monoid)
 
 concept_instance vqi6: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "group.monoid (vqf6 vqx) = vqfoo"
   by (auto simp: algebra_simps vqf6_monoid)
 
@@ -1184,7 +1184,7 @@ axiomatization vqR :: "int rgm"
   where vqR_monoid: "group.monoid (rgm.add vqR) = vqfoo"
 
 concept_instance vqi7: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   rewrites e: "group.monoid (rgm.add vqR) = vqfoo"
   by (auto simp: algebra_simps vqR_monoid)
 
@@ -1200,7 +1200,7 @@ text \<open>An equation on the instance's own view, under its condition, as the 
   premise concept (vqg ?n) is the conclusion of the rule below the view, and no rule is made.\<close>
 
 concept_instance vqg: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   if c: "0 \<le> n"
   for n :: int
   by (auto simp: algebra_simps)
@@ -1227,14 +1227,14 @@ text \<open>The same through the command, which keeps an equation on the instanc
   of vqg6 is True.  No rule is made in either case.\<close>
 
 concept_instance vqg5: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   rewrites e: "group.monoid (vqg5 n) = vbase (vqg5 n)"
   if c: "0 \<le> n"
   for n :: int
   by (auto simp: algebra_simps vbase_def)
 
 concept_instance vqg6: group
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)  inv = "uminus" (transparent)
   rewrites e: "group.monoid vqg6 = vbase vqg6"
   by (auto simp: algebra_simps vbase_def)
 
@@ -1257,7 +1257,7 @@ text \<open>An instance in a concept: the rule passes through the instance.  The
 axiomatization vqf8 :: "'a group \<Rightarrow> 'a group" and vqfoo8 :: "'a group \<Rightarrow> 'a monoid"
   where vqf8_monoid: "group.monoid (vqf8 G) = vqfoo8 G"
 
-concept_instance (in group) vqs: monoid = "group.monoid \<S>"
+concept_instance (in group) vqs: monoid = "group.monoid \<S>" (transparent)
   rewrites e: "group.monoid (vqf8 \<S>) = vqfoo8 \<S>"
   by (auto simp: vqf8_monoid)
 

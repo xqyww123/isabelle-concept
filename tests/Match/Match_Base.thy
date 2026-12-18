@@ -47,14 +47,14 @@ concept_family int
 consts npow :: "nat \<Rightarrow> int \<Rightarrow> int"
 
 concept_instance int: monoid
-  where carrier = "UNIV :: int set"  mult = "(+)"  one = 0
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent)
   rewrites pow: "pow int.monoid n x = npow n x"  and dbl: "dbl int.monoid x = x + x"
   sorry
 
 concept_instance int: comm_monoid sorry
 
 concept_instance int: group
-  where inv = uminus
+  where inv = uminus (transparent)
   rewrites m_inv: "m_inv int.group = uminus"
   sorry
 
@@ -63,7 +63,7 @@ concept_instance int: comm_group sorry
 text \<open>a ring of its own; its component add has no source\<close>
 
 concept_instance zr: ring
-  where carrier = "UNIV :: int set"  mult = "(*)"  one = 1  plus = "(+)"  zero = 0  neg = uminus
+  where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = 1 (transparent)  plus = "(+)" (transparent)  zero = 0 (transparent)  neg = uminus (transparent)
   sorry
 
 typedecl q
@@ -71,7 +71,7 @@ consts qa :: "q \<Rightarrow> q \<Rightarrow> q"  q0 :: q  qm :: "q \<Rightarrow
   qc :: "q set"
 
 concept_instance qf: field
-  where carrier = qc  mult = qm  one = q1  plus = qa  zero = q0  neg = qn  recip = qr
+  where carrier = qc (transparent)  mult = qm (transparent)  one = q1 (transparent)  plus = qa (transparent)  zero = q0 (transparent)  neg = qn (transparent)  recip = qr (transparent)
   sorry
 
 text \<open>with a parameter that both values fix; with a condition; parameters spread over two values\<close>
@@ -82,41 +82,41 @@ consts gp :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat"  ge :: 
   fa :: "nat \<Rightarrow> bool \<Rightarrow> bool \<Rightarrow> bool"  gb :: "nat \<Rightarrow> bool"
 
 concept_instance par: "nat monoid"
-  where carrier = gc  mult = "gp k"  one = "ge k" for k :: nat
+  where carrier = gc (transparent)  mult = "gp k" (transparent)  one = "ge k" (transparent) for k :: nat
   sorry
 
 concept_instance cnd: "nat monoid"
-  where carrier = "{..<n}"  mult = "cm n"  one = 0
+  where carrier = "{..<n}" (transparent)  mult = "cm n" (transparent)  one = 0 (transparent)
   rewrites pow: "pow (cnd n) = cp n"
   if pos: "0 < n" for n :: nat
   sorry
 
 concept_instance two: "nat monoid"
-  where carrier = gc  mult = "gt a b"  one = 0 for a b :: nat
+  where carrier = gc (transparent)  mult = "gt a b" (transparent)  one = 0 (transparent) for a b :: nat
   sorry
 
 concept_instance spread: "bool monoid"
-  where carrier = UNIV  mult = "fa a"  one = "gb b" for a b :: nat
+  where carrier = UNIV (transparent)  mult = "fa a" (transparent)  one = "gb b" (transparent) for a b :: nat
   sorry
 
 text \<open>with a type variable; with an equation of rewrites whose right side is no constant applied to
   the arguments of the left\<close>
 
 concept_instance lst: "'a list monoid"
-  where carrier = UNIV  mult = "(@)"  one = "[]"
+  where carrier = UNIV (transparent)  mult = "(@)" (transparent)  one = "[]" (transparent)
   sorry
 
 consts st :: "int \<Rightarrow> int \<Rightarrow> int"
 
 concept_instance scale: "int monoid"
-  where carrier = UNIV  mult = st  one = 7
+  where carrier = UNIV (transparent)  mult = st (transparent)  one = 7 (transparent)
   rewrites pow: "pow scale n x = int n * x"
   sorry
 
 text \<open>an instance in a concept, whose operations are those of the host\<close>
 
 concept_instance (in group) sub: group
-  where carrier = H  mult = mult  one = one  inv = inv
+  where carrier = H (transparent)  mult = mult (transparent)  one = one (transparent)  inv = inv (transparent)
   if sub: "subgroup H \<S>" for H
   sorry
 
@@ -124,11 +124,11 @@ text \<open>values that the table leaves out, that begin with a pattern or are a
   abstraction, which it takes by its body\<close>
 
 concept_instance prd: "(nat \<times> nat) monoid"
-  where carrier = UNIV  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"  one = "(0, 0)"
+  where carrier = UNIV (transparent)  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)" (transparent)  one = "(0, 0)" (transparent)
   sorry
 
 concept_instance lam: "nat monoid"
-  where carrier = UNIV  mult = "\<lambda>x y. x + y + 1"  one = e for e :: nat
+  where carrier = UNIV (transparent)  mult = "\<lambda>x y. x + y + 1" (transparent)  one = e (transparent) for e :: nat
   sorry
 
 
@@ -137,7 +137,7 @@ section \<open>An equation of rewrites that never ends; a structure given as a w
 consts loop_at :: "'a monoid \<Rightarrow> nat"  next_at :: "nat \<Rightarrow> nat"
 
 concept_instance looping: "nat monoid"
-  where carrier = UNIV  mult = "(*)"  one = 1
+  where carrier = UNIV (transparent)  mult = "(*)" (transparent)  one = 1 (transparent)
   rewrites "loop_at looping = next_at (loop_at looping)"
   sorry
 

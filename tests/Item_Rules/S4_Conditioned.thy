@@ -9,7 +9,7 @@ ML \<open>S1.start \<^theory>\<close>
 
 lemma cg_cm [concept_intro]: "cg G \<Longrightarrow> comm_monoid (group.monoid G)" sorry
 
-concept_instance zk: cg where monoid = zm  inv = "uminus" if c: "Qg (0 :: int)" sorry
+concept_instance zk: cg where monoid = zm (transparent)  inv = "uminus" (transparent) if c: "Qg (0 :: int)" sorry
 
 ML \<open>S4.check \<^context> "Conditioned" \<^const_name>\<open>zk\<close>
   "Qg (0 :: int) \<Longrightarrow> comm_monoid (group.monoid zk)"
