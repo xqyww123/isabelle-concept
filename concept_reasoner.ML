@@ -7055,16 +7055,17 @@ val rule_entries = entries_of_rule (Rule o rule_prop);
   that they mention.  The contextual part is not completed (2.5 of the plan of fact entries).
 
   How completion goes on from an entry (32.3 of CONCEPT_DESIGN_B_REASONING.md): a step takes
-  the equations of one declaration, at a set of occurrences.  It gives values where it maps a
-  variable of the entry to a term that is no variable, or two variables to one; type variables
-  likewise.  An entry without a record, in the table in its own right or made only by steps
-  that gave no values, takes every step.  Another takes a step that gives values only where it
-  is not closed and each variable given a value is one that its last step giving values brought
-  in; it takes every other step, which leaves its record as it was.  A step that gives values
-  brings in the variables of the values, and with the declaration of an instance it closes.  No
-  entry takes a declaration that made it, nor one that has passed through an instance in a
-  concept that of such an instance (33.4); what the step of such an instance makes has passed
-  through it*)
+  the equations of one declaration, at a set of occurrences; sets that give the variables of the
+  entry the same values and put the same conditions in front are one step (33.2).  It gives
+  values where it maps a variable of the entry to a term that is no variable, or two variables to
+  one; type variables likewise.  An entry without a record, in the table in its own right or
+  made only by steps that gave no values, takes every step.  Another takes a step that gives
+  values only where it is not closed and each variable given a value is one that its last step
+  giving values brought in; it takes every other step, which leaves its record as it was.  A step
+  that gives values brings in the variables of the values, and with the declaration of an
+  instance it closes.  No entry takes a declaration that made it, nor one that has passed through
+  an instance in a concept that of such an instance (33.4); what the step of such an instance
+  makes has passed through it*)
 
 (*whether two occurrences are one: the names of binders do not count*)
 val same_occurrence = eq_pair (eq_list (op = o apply2 #2)) (op aconv);
@@ -7099,14 +7100,6 @@ fun occurrences ls t =
         | _ => found')
       end;
   in rev (walk [] t []) end;
-
-(*the non-empty sets of the occurrences found, each occurrence numbered and with one of its left
-  sides; for one left side, the non-empty sublists of the occurrences*)
-fun occurrence_sets found =
-  filter_out null
-    (fold_rev (fn (k, (occurrence, js)) => fn sets =>
-        maps (fn j => map (cons (k, occurrence, j)) sets) js @ sets)
-      (map_index I found) [[]]);
 
 (*t, under binders given the outermost first, closed over those that it mentions*)
 fun close_over binders t =
@@ -7223,9 +7216,11 @@ fun reformed ctxt th =
 
 (*The completions of an entry against the equations of one declaration, given with its name;
   the entry given as its theorem th0, with its mark, its depth and whether it has passed
-  through an instance in a concept.  Each
-  set of occurrences whose unification succeeds, and whose step the depth allows, gives one:
-  each occurrence of the set is unified, as its abstraction over its binders, with an instance
+  through an instance in a concept.  Each set of occurrences whose unification succeeds, and
+  whose step the depth allows, gives one, and sets of one step the same (33.2): the occurrences
+  are taken one after the other, and of the steps so far the distinct ones are kept, so that the
+  time follows their number and not that of the sets.
+  Each occurrence of a set is unified, as its abstraction over its binders, with an instance
   of its own of its left side: the variables of the equation, lifted over those binders, with
   indexes of their own for the occurrence; so the instances of two occurrences are independent,
   and one under binders may vary with the bound variables.  The conditions of its equation go
@@ -7251,22 +7246,12 @@ fun completions ctxt (name, {instance, in_body, rewrites}: equations)
       the equation with their indexes moved by k times width*)
     val found = occurrences lefts t;
     val width = fold (Integer.max o Thm.maxidx_of o #1) eqs (Thm.maxidx_of th) + 1;
-    val maxidx = length found * width - 1;
-    fun lifted k binders = Logic.incr_indexes (map #2 binders, k * width);
-    fun unify (k, (binders, u), j) =
-      Pattern.unify quiet (apply2 (fold_rev Term.abs binders) (u, lifted k binders (nth lefts j)));
-    fun unifier set =
-      SOME (fold unify set (Envir.empty maxidx))
-        handle Pattern.Unif => NONE | Pattern.Pattern => NONE
-          | ListPair.UnequalLengths => NONE;
-    (*the conditions of the equations for the occurrences of the set, in their order*)
-    fun conditions env set =
-      set |> maps (fn (k, (binders, _), j) =>
-        let val (e, n) = nth eqs j in
-          take n (Logic.strip_imp_prems (Thm.prop_of e)) |> map (fn prem =>
-            Envir.norm_term env (lifted k binders prem)
-            |> close_over (map (apsnd (Envir.norm_type (Envir.type_env env))) binders))
-        end)
+    (*the conditions in front of a step, given by its unifier and the conditions of its equations,
+      each with the binders of its occurrence, in the order of the occurrences*)
+    fun conditions (env, conds) =
+      conds |> map (fn (binders, cond) =>
+        Envir.norm_term env cond
+        |> close_over (map (apsnd (Envir.norm_type (Envir.type_env env))) binders))
       |> distinct (op aconv);
     val (names, tnames) = canonical_variables prop;
     val vars = rev (Term.add_vars prop []);
@@ -7306,57 +7291,87 @@ fun completions ctxt (name, {instance, in_body, rewrites}: equations)
       | brought_in _ (valued, valuedT) =
           (fold (Term.add_var_names o #2) valued [],
            fold (Term.add_tvar_names o #2) valued (fold (Term.add_tvar_namesT o #2) valuedT []));
-    fun completion (set, env) =
-      let val valued = given env in
-        if not (allowed valued) then NONE
-        else
+    (*the term that tells a step from the others: the conditions in front, and the proposition of
+      the entry with the values of its variables; as in the table, the names of variables do not
+      count*)
+    fun step_term (step as (env, _)) =
+      canonical
+        (Logic.list_implies
+          (conditions step, Term_Subst.instantiate (unifier_instantiation env) prop));
+    (*a step with the occurrence k, at its left side j, too.  None where that does not unify, or
+      the depth does not allow it: then it allows none that goes on from it.  The occurrence is
+      normalised first: the occurs check of Pattern.unify does not reduce what it looks at, and
+      could tell sets of one step apart*)
+    fun extended (k, (binders, u), j) ((env, conds), apart) =
+      let
+        val lifted = Logic.incr_indexes (map #2 binders, k * width);
+        val (e, n) = nth eqs j;
+        val env' =
+          Pattern.unify quiet
+            ((u, lifted (nth lefts j)) |> apply2 (fold_rev Term.abs binders)
+              |>> Envir.norm_term env) env;
+        val conds' = conds @ map (pair binders o lifted) (take n (Thm.prems_of e));
+      in
+        if allowed (given env')
+        then SOME ((env', conds'), apart orelse #taken_apart (nth rewrites j))
+        else NONE
+      end
+        handle Pattern.Unif => NONE | Pattern.Pattern => NONE | ListPair.UnequalLengths => NONE;
+    (*the steps so far by their terms; one that comes again is taken apart where either is*)
+    fun add_step (step, apart) =
+      Termtab.map_default (step_term step, (step, apart))
+        (apsnd (fn apart' => apart' orelse apart));
+    val no_step = ((Envir.empty (length found * width - 1), []), false);
+    (*the steps, and each of them, or none, with the occurrence k too*)
+    fun with_occurrence (k, (occurrence, js)) steps =
+      fold add_step
+        (maps (fn step => map_filter (fn j => extended (k, occurrence, j) step) js)
+          (no_step :: map #2 (Termtab.dest steps)))
+        steps;
+    fun completion (step as (env, _), taken_apart) =
+      let
+        val valued = given env;
+        val conds = conditions step;
+        val inst = Concept_Type.certify ctxt (unifier_instantiation env);
+        val instantiated =
+          Thm.instantiate inst th
+          |> fold_rev (Thm.implies_intr o Thm.cterm_of ctxt) conds;
+        (*indexes zero before the form, which keeps them, so that the names of the variables
+          brought in are those of the fact*)
+        val (renameT, rename) =
+          Term_Subst.zero_var_indexes_inst Name.context [Thm.full_prop_of instantiated];
+        fun renamed y =
+          Vars.fold (fn ((y', _), u) => fn z => if y' = y then #1 (dest_Var u) else z) rename y;
+        fun renamedT y =
+          TVars.fold (fn ((y', _), U) => fn z => if y' = y then #1 (dest_TVar U) else z) renameT y;
+        val (bs, bTs) = brought_in env valued;
+        val gives = not (null (#1 valued) andalso null (#2 valued));
+      in
+        reformed ctxt (Drule.zero_var_indexes instantiated) |> Option.map (fn fact =>
           let
-            val conditioned = exists (fn (_, _, j) => #2 (nth eqs j) > 0) set;
-            val inst = Concept_Type.certify ctxt (unifier_instantiation env);
-            val instantiated =
-              Thm.instantiate inst th
-              |> fold_rev (Thm.implies_intr o Thm.cterm_of ctxt) (conditions env set);
-            (*indexes zero before the form, which keeps them, so that the names of the variables
-              brought in are those of the fact*)
-            val (renameT, rename) =
-              Term_Subst.zero_var_indexes_inst Name.context [Thm.full_prop_of instantiated];
-            fun renamed y =
-              Vars.fold (fn ((y', _), u) => fn z => if y' = y then #1 (dest_Var u) else z)
-                rename y;
-            fun renamedT y =
-              TVars.fold (fn ((y', _), U) => fn z => if y' = y then #1 (dest_TVar U) else z)
-                renameT y;
-            val (bs, bTs) = brought_in env valued;
-            val gives = not (null (#1 valued) andalso null (#2 valued));
+            val rule = Form.thm_of fact;
+            val (names', tnames') = canonical_variables (Thm.prop_of rule);
+            val brought =
+              (places_in names' (map renamed bs), places_in tnames' (map renamedT bTs));
           in
-            reformed ctxt (Drule.zero_var_indexes instantiated) |> Option.map (fn fact =>
-              let
-                val rule = Form.thm_of fact;
-                val (names', tnames') = canonical_variables (Thm.prop_of rule);
-                val brought =
-                  (places_in names' (map renamed bs), places_in tnames' (map renamedT bTs));
-              in
-                {fact = fact,
-                 safety =
-                   if conditioned andalso safety <> Unsafe then stored_safety thy rule
-                   else safety,
-                 walked = name :: walked_by depth,
-                 record =
-                   if gives then
-                     SOME
-                      {closed =
-                         (case record of SOME r => #closed r | NONE => false) orelse instance,
-                       brought = brought}
-                   else
-                     Option.map (fn {closed, ...} => {closed = closed, brought = brought}) record,
-                 through_body = through_body orelse in_body,
-                 taken_apart = exists (fn (_, _, j) => #taken_apart (nth rewrites j)) set}
-              end)
-          end
+            {fact = fact,
+             safety =
+               if not (null conds) andalso safety <> Unsafe then stored_safety thy rule
+               else safety,
+             walked = name :: walked_by depth,
+             record =
+               if gives then
+                 SOME
+                  {closed = (case record of SOME r => #closed r | NONE => false) orelse instance,
+                   brought = brought}
+               else
+                 Option.map (fn {closed, ...} => {closed = closed, brought = brought}) record,
+             through_body = through_body orelse in_body, taken_apart = taken_apart}
+          end)
       end;
   in
-    map_filter (fn set => Option.mapPartial (completion o pair set) (unifier set))
-      (occurrence_sets found)
+    fold with_occurrence (map_index I found) Termtab.empty
+    |> Termtab.dest |> map_filter (completion o #2)
   end;
 
 (*The completions of a stored entry against the declarations that it takes, of those given for
