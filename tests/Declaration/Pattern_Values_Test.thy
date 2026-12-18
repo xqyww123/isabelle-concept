@@ -56,7 +56,8 @@ setup \<open>fn thy =>
            concept = ([T], \<^type_name>\<open>monoid\<close>), params = [Free (x', U)],
            where_ =
             Concept_Type.Clauses
-              (map (apfst I.path) [("carrier", "UNIV"), ("mult", mult), ("one", "(0, 0)")]),
+              (map (pair true o apfst I.path)
+                [("carrier", "UNIV"), ("mult", mult), ("one", "(0, 0)")]),
            premises = []} thy
         |> #2
       end;

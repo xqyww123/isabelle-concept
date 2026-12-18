@@ -120,7 +120,8 @@ concept_instance (in group) sub: group
   if sub: "subgroup H \<S>" for H
   sorry
 
-text \<open>values that the table leaves out: that begin with a pattern, an abstraction, a parameter\<close>
+text \<open>values that the table leaves out, that begin with a pattern or are a parameter; one that is an
+  abstraction, which it takes by its body\<close>
 
 concept_instance prd: "(nat \<times> nat) monoid"
   where carrier = UNIV  mult = "\<lambda>(a, b) (c, d). (a + c, b + d)"  one = "(0, 0)"
@@ -202,13 +203,13 @@ fun check_terms ctxt name found expected =
 fun check name ok = if ok then () else error (name ^ ": WRONG");
 
 (*the entries of the table of values for a constant, in their order: each the equation
-  "field part = value", with ! where it comes from an instance, ? where its concept fact has a
-  condition*)
+  "field part xs = value", xs being the variables in place of the abstractions of the value,
+  with ! where it comes from an instance, ? where its concept fact has a condition*)
 fun check_values thy c expected =
   let
     val ctxt = Proof_Context.init_global thy;
-    fun entry {value, const, part, from_instance, conditions, declared = _} =
-      (HOLogic.mk_eq (const $ part, value),
+    fun entry {value, bound, const, part, from_instance, conditions, declared = _} =
+      (HOLogic.mk_eq (list_comb (const $ part, bound), value),
         (if from_instance then "!" else "") ^ (if conditions then "?" else ""));
   in
     check_terms ctxt ("the values that begin with " ^ c)

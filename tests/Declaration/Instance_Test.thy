@@ -7,11 +7,15 @@ structure I =
 struct
   fun path s = map (rpair Position.none) (space_explode "." s);
   fun qb q n = Binding.qualify true q (Binding.name n);
-  (*an instance q.n without parameters, outside any family or a member of the family q*)
-  fun def family (q, n) p wh thy =
+  (*an instance q.n without parameters, outside any family or a member of the family q; each
+    clause with whether it is transparent*)
+  fun def_marks family (q, n) p wh thy =
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = if family then SOME q else NONE, name = qb q n, define = true, concept = p,
-       params = [], where_ = Concept_Type.Clauses (map (apfst path) wh), premises = []} thy;
+       params = [], where_ = Concept_Type.Clauses (map (apsnd (apfst path)) wh),
+       premises = []} thy;
+  (*the same, every clause transparent*)
+  fun def family qn p wh = def_marks family qn p (map (pair true) wh);
   val def_global = def false;
   val intT = \<^typ>\<open>int\<close>;
   val a = TFree ("'a", \<^sort>\<open>type\<close>);
@@ -29,14 +33,17 @@ struct
          concept = ([a], concept), params = [Free (g, GT), Free (h, HT)],
          where_ = wheres ctxt, premises = map (Syntax.read_term ctxt) prems} thy
     end;
+  (*by clauses, each with whether it is transparent*)
+  fun def_params_marks family qn concept types wh =
+    with_params family qn concept types (K (Concept_Type.Clauses (map (apsnd (apfst path)) wh)));
   fun def_params family qn concept types wh =
-    with_params family qn concept types (K (Concept_Type.Clauses (map (apfst path) wh)));
+    def_params_marks family qn concept types (map (pair true) wh);
   fun def_sub qn concept GT = def_params false qn concept (GT, "'a set");
   (*the same by named clauses, each a name and a term as it is written*)
   fun def_named family qn concept types named =
     with_params family qn concept types (fn ctxt =>
       Concept_Type.Named
-        (map (fn (name, t) => ((name, Position.none), Syntax.read_term ctxt t)) named));
+        (map (fn (name, t) => (true, ((name, Position.none), Syntax.read_term ctxt t))) named));
   fun error_of f thy = (f thy; "no error") handle ERROR msg => Protocol_Message.clean_output msg;
   (*the text is the expected one; else it is shown*)
   fun check actual expected =
@@ -404,7 +411,7 @@ ML \<open>
       (Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "m" "nat", define = true,
          concept = ([\<^typ>\<open>nat\<close>], \<^type_name>\<open>monoid\<close>), params = [],
-         where_ = Concept_Type.Named [(("h", Position.none), \<^term>\<open>int.group\<close>)],
+         where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>int.group\<close>))],
          premises = []}) thy;
   val _ = \<^assert> (String.isPrefix "Type unification failed" other_arguments);
   val _ = \<^assert> (not (String.isSubstring "representation" other_arguments));
@@ -623,6 +630,358 @@ ML \<open>
   (*whether a view has node equations*)
   val _ = \<^assert> (not (Concept_Type.has_node_equation thy \<^const_name>\<open>ordered_group.ord\<close>));
   val _ = \<^assert> (not (Concept_Type.has_node_equation thy \<^const_name>\<open>group.monoid\<close>));
+\<close>
+
+
+subsection \<open>Clauses that are not transparent\<close>
+
+text \<open>Instances given as a whole by a structure of their own type, aliases: ia and ib by others =
+  int.og on a concept with a view of a field, the clause of ia not transparent, that of ib
+  transparent; ic and id by a named clause, likewise.  ig gives its part ord as int.order, and the
+  leaf that the header of ordered_group maps there, by clauses that are not transparent; so does
+  ij, whose part is ii.monoid, an instance no clause of which is transparent.  ih has one
+  transparent clause\<close>
+
+setup \<open>fn thy =>
+  let
+    val monoid = ([I.intT], \<^type_name>\<open>monoid\<close>);
+    val group = ([I.intT], \<^type_name>\<open>group\<close>);
+    val og = ([I.intT], \<^type_name>\<open>ordered_group\<close>);
+    fun named mark (q, n) thy =
+      Concept_Type.define_instance (Proof_Context.init_global thy)
+        {family = NONE, name = I.qb q n, define = true, concept = group, params = [],
+         where_ = Concept_Type.Named [(mark, (("h", Position.none), \<^term>\<open>int.group\<close>))],
+         premises = []} thy;
+    val (_, thy) = I.def_marks false ("ia", "og") og [(false, ("others", "int.og"))] thy;
+    val (_, thy) = I.def_marks false ("ib", "og") og [(true, ("others", "int.og"))] thy;
+    val (_, thy) = named false ("ic", "group") thy;
+    val (_, thy) = named true ("id", "group") thy;
+    val (_, thy) =
+      I.def_marks false ("ig", "og") og
+        (map (pair false)
+          [("mult", "(+)"), ("one", "0"), ("inv", "uminus"), ("ord", "int.order"),
+           ("norm", "\<lambda>x. nat \<bar>x\<bar>")]) thy;
+    val (_, thy) =
+      I.def_marks false ("ih", "monoid") monoid
+        [(false, ("carrier", "UNIV")), (true, ("mult", "(+)")), (false, ("one", "0"))] thy;
+    val (_, thy) =
+      I.def_marks false ("ii", "monoid") monoid
+        (map (pair false) [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")]) thy;
+    val (_, thy) =
+      I.def_marks false ("ij", "group") group
+        (map (pair false) [("monoid", "ii.monoid"), ("inv", "uminus")]) thy;
+  in thy end\<close>
+
+ML \<open>
+structure U =
+struct
+  (*what the selector Simpset makes of a term in a context: by the flags, or with a request*)
+  fun rewritten ctxt s =
+    Thm.term_of (Thm.rhs_of
+      (Concept_Type.selector_conv ctxt (Thm.cterm_of ctxt (Syntax.read_term ctxt s))));
+  fun becomes_in ctxt s s' =
+    let val t = rewritten ctxt s in
+      if t aconv Syntax.read_term ctxt s' then ()
+      else error ("The selector Simpset at " ^ quote s ^ ": " ^ Syntax.string_of_term ctxt t)
+    end;
+  fun stays_in ctxt s = becomes_in ctxt s s;
+  fun request xs = Concept_Type.request_values (Concept_Type.Instances xs);
+  (*one step at the head: the right side and where it comes from*)
+  fun at_head ctxt s =
+    Concept_Type.rewrite_at_head ctxt (Syntax.read_term ctxt s)
+    |> Option.map (apfst (#2 o Logic.dest_equals o Logic.strip_imp_concl o Thm.prop_of));
+  fun expect_at_head ctxt s expected =
+    let val actual = at_head ctxt s in
+      if actual = Option.map (apfst (Syntax.read_term ctxt)) expected then ()
+      else error ("rewrite_at_head at " ^ quote s ^ ": " ^ \<^make_string> actual)
+    end;
+  (*the leaves of named_leaves, by their paths, each with whether it unfolds*)
+  fun named_leaves thy c =
+    map (fn {path, unfolds, ...} => (space_implode "." path, unfolds))
+      (Concept_Type.named_leaves thy c);
+  (*the proposition of leaf_equation for the leaf with this path*)
+  fun leaf_equation thy c path =
+    let val {leaf, ...} =
+      the (find_first (fn {path = p, ...} => space_implode "." p = path)
+        (Concept_Type.named_leaves thy c))
+    in Thm.prop_of (Concept_Type.leaf_equation thy c leaf) end;
+end
+\<close>
+
+text \<open>An alias whose clause is not transparent stays whole: neither its views nor its fields
+  move; where it is, every view goes to its source and every field is read there.  A request for
+  the alias reads it as if its clause were transparent\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val becomes = U.becomes_in ctxt and stays = U.stays_in ctxt;
+  val _ = stays "ordered_group.group ia.og";
+  val _ = stays "ordered_group.ord ia.og";
+  val _ = stays "group.inv (ordered_group.group ia.og)";
+  val _ = stays "order.le (ordered_group.ord ia.og)";
+  val _ = stays "ordered_group.norm ia.og";
+  val _ = becomes "ordered_group.group ib.og" "ordered_group.group int.og";
+  val _ = becomes "ordered_group.ord ib.og" "int.order";
+  val _ = becomes "group.inv (ordered_group.group ib.og)" "uminus :: int \<Rightarrow> int";
+  val _ = becomes "order.le (ordered_group.ord ib.og)" "(\<le>) :: int \<Rightarrow> int \<Rightarrow> bool";
+  val _ = stays "group.monoid ic.group";
+  val _ = stays "group.inv ic.group";
+  val _ = becomes "group.monoid id.group" "group.monoid int.group";
+  val _ = becomes "group.inv id.group" "uminus :: int \<Rightarrow> int";
+  val ia = U.request [\<^const_name>\<open>ia.og\<close>] ctxt;
+  val _ = U.becomes_in ia "group.inv (ordered_group.group ia.og)" "uminus :: int \<Rightarrow> int";
+  val _ = U.becomes_in ia "order.le (ordered_group.ord ia.og)" "(\<le>) :: int \<Rightarrow> int \<Rightarrow> bool";
+  val _ = U.becomes_in (U.request [\<^const_name>\<open>ia.og\<close>] ctxt) "ordered_group.group ia.og"
+    "ordered_group.group int.og";
+  (*the equation of a view with the source, and that of the instance itself*)
+  fun source s = Concept_Type.source_equation ctxt (Syntax.read_term ctxt s);
+  val _ = \<^assert> (is_none (source "ordered_group.group ia.og"));
+  val _ = \<^assert> (is_none (source "ordered_group.ord ia.og"));
+  val _ = \<^assert> (is_some (source "ordered_group.group ib.og"));
+  val _ =
+    \<^assert> (Thm.prop_of (the (source "ia.og")) aconv \<^prop>\<open>ia.og = int.og\<close>);
+  (*a request acts on the runs of the entries that it is handed to; the user's simp reads by the
+    flags*)
+  val _ =
+    \<^assert> (Thm.is_reflexive
+      (Simplifier.rewrite ia \<^cterm>\<open>group.inv (ordered_group.group ia.og)\<close>));
+\<close>
+
+text \<open>A part that a clause gives goes to its source in any case, and a leaf whose value is the
+  same leaf read on that source unfolds: the header of ordered_group maps the carrier of ord to
+  that of the group, so both are the carrier of int.order.  A leaf that a clause that is not
+  transparent writes stays\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val becomes = U.becomes_in ctxt and stays = U.stays_in ctxt;
+  val _ = becomes "ordered_group.ord ig.og" "int.order";
+  val _ = becomes "order.le (ordered_group.ord ig.og)" "(\<le>) :: int \<Rightarrow> int \<Rightarrow> bool";
+  val _ = becomes "order.carrier (ordered_group.ord ig.og)" "UNIV :: int set";
+  val _ = becomes "monoid.carrier (group.monoid (ordered_group.group ig.og))" "UNIV :: int set";
+  val _ = stays "group.inv (ordered_group.group ig.og)";
+  val _ = stays "ordered_group.norm ig.og";
+  (*through a part to a structure no leaf of which unfolds*)
+  val _ = becomes "group.monoid ij.group" "ii.monoid";
+  val _ = becomes "monoid.carrier (group.monoid ij.group)" "monoid.carrier ii.monoid";
+  val _ =
+    U.expect_at_head ctxt "monoid.carrier (group.monoid ij.group)"
+      (SOME ("monoid.carrier ii.monoid",
+        Concept_Type.Comes_From_Clause (\<^const_name>\<open>ij.group\<close>, Position.none)));
+  (*a leaf whose clause is transparent beside two whose clauses are not*)
+  val _ = becomes "monoid.mult ih.monoid" "(+) :: int \<Rightarrow> int \<Rightarrow> int";
+  val _ = stays "monoid.one ih.monoid";
+  val _ = stays "monoid.carrier ih.monoid";
+\<close>
+
+text \<open>What the user's simp rewrites on an instance by its declaration (zone E's question): a leaf
+  that unfolds, or a source that it uses; and the flags as the instance has them\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val rewritten = Concept_Type.rewritten_by_simp thy;
+  val _ =
+    \<^assert> (map rewritten
+      [\<^const_name>\<open>ia.og\<close>, \<^const_name>\<open>ib.og\<close>, \<^const_name>\<open>ic.group\<close>,
+       \<^const_name>\<open>id.group\<close>, \<^const_name>\<open>ig.og\<close>, \<^const_name>\<open>ih.monoid\<close>,
+       \<^const_name>\<open>ii.monoid\<close>, \<^const_name>\<open>ij.group\<close>, \<^const_name>\<open>int.group\<close>] =
+      [false, true, false, true, true, true, false, true, true]);
+  val _ = \<^assert> (not (rewritten \<^const_name>\<open>plus\<close>));
+  val _ =
+    \<^assert> (#unfolds (the (Concept_Type.get_instance thy \<^const_name>\<open>ih.monoid\<close>)) =
+      [false, true, false]);
+\<close>
+
+text \<open>The leaves that have a name, each with whether it unfolds, and their equations: every leaf of
+  an alias, whose view sources are those of its clause; not the leaves below a part, here ig's
+  order; the right side as the declaration stores it\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (U.named_leaves thy \<^const_name>\<open>ia.og\<close> =
+      [("carrier", false), ("mult", false), ("one", false), ("inv", false), ("ord.le", false),
+       ("norm", false)]);
+  val _ =
+    \<^assert> (U.named_leaves thy \<^const_name>\<open>ig.og\<close> =
+      [("carrier", true), ("mult", false), ("one", false), ("inv", false), ("norm", false)]);
+  val _ =
+    \<^assert> (U.named_leaves thy \<^const_name>\<open>ij.group\<close> = [("inv", false)]);
+  fun prop s = Logic.varify_global (Syntax.read_prop \<^context> s);
+  val _ =
+    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ia.og\<close> "inv" aconv
+      prop "group.inv (ordered_group.group ia.og) = group.inv (ordered_group.group int.og)");
+  val _ =
+    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ia.og\<close> "ord.le" aconv
+      prop "order.le (ordered_group.ord ia.og) = order.le (ordered_group.ord int.og)");
+  val _ =
+    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ig.og\<close> "carrier" aconv
+      prop "monoid.carrier (group.monoid (ordered_group.group ig.og)) = order.carrier int.order");
+  val _ =
+    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ih.monoid\<close> "one" aconv
+      prop "monoid.one ih.monoid = (0 :: int)");
+\<close>
+
+text \<open>A refinement given as its major parent by a clause group = t, an alias: cgu.of by a clause
+  that is not transparent, cgm.of by one that is.  No leaf of cgu.of unfolds and simp does not
+  use its source, also where its premise concept G holds; the equation of the instance with its
+  source is there all the same\<close>
+
+setup \<open>fn thy =>
+  let
+    fun def mark q =
+      I.def_params_marks false (q, "of") "Type_Layer_Test.comm_group" ("'a group", "'a set")
+        [(mark, ("group", "G"))] [];
+    val (_, thy) = def false "cgu" thy;
+    val (_, thy) = def true "cgm" thy;
+  in thy end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val thy = \<^theory>;
+  val becomes = U.becomes_in ctxt and stays = U.stays_in ctxt;
+  val _ = stays "group.inv (cgu.of (G :: 'a group) H)";
+  val _ = stays "group.monoid (cgu.of (G :: 'a group) H)";
+  val _ = becomes "group.inv (cgm.of (G :: 'a group) H)" "group.inv (G :: 'a group)";
+  val _ = stays "group.monoid (cgm.of (G :: 'a group) H)";
+  val prem = Thm.assume (Thm.cterm_of ctxt (Syntax.read_prop ctxt "concept (G :: 'a group)"));
+  val ctxt_G = Simplifier.add_prems [prem] (Variable.declare_term (Thm.prop_of prem) ctxt);
+  val _ = U.stays_in ctxt_G "group.monoid (cgu.of (G :: 'a group) H)";
+  val _ =
+    U.becomes_in ctxt_G "group.monoid (cgm.of (G :: 'a group) H)" "group.monoid (G :: 'a group)";
+  val cgu = the (Concept_Type.get_instance thy \<^const_name>\<open>cgu.of\<close>);
+  val _ = \<^assert> (#unfolds cgu = [false, false, false, false]);
+  val _ = \<^assert> (map (fn {path, in_simp, ...} => (path, in_simp)) (#sources cgu) = [([], false)]);
+  val _ =
+    \<^assert> (map (Concept_Type.rewritten_by_simp thy)
+      [\<^const_name>\<open>cgu.of\<close>, \<^const_name>\<open>cgm.of\<close>] = [false, true]);
+  val _ =
+    \<^assert> (U.named_leaves thy \<^const_name>\<open>cgu.of\<close> =
+      [("carrier", false), ("mult", false), ("one", false), ("inv", false)]);
+  fun source s = Concept_Type.source_equation ctxt (Syntax.read_term ctxt s);
+  val _ =
+    \<^assert> (Thm.prop_of (the (source "cgu.of (G :: 'a group) H")) aconv
+      Syntax.read_prop ctxt "concept G \<Longrightarrow> cgu.of (G :: 'a group) H = G");
+\<close>
+
+text \<open>others = t recognised as a part, beside clauses that give the rest, none of them
+  transparent: ip.og is no alias.  Its group goes to int.group and every leaf below it unfolds,
+  as does the order; norm, which a clause writes, stays, and alone has a name\<close>
+
+setup \<open>
+  I.def_marks false ("ip", "og") ([I.intT], \<^type_name>\<open>ordered_group\<close>)
+    (map (pair false)
+      [("others", "int.group"), ("ord", "int.order"), ("norm", "\<lambda>x. nat \<bar>x\<bar>")])
+  #> snd\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val thy = \<^theory>;
+  val becomes = U.becomes_in ctxt and stays = U.stays_in ctxt;
+  val _ = becomes "ordered_group.group ip.og" "int.group";
+  val _ = becomes "group.inv (ordered_group.group ip.og)" "uminus :: int \<Rightarrow> int";
+  val _ =
+    U.expect_at_head ctxt "group.inv (ordered_group.group ip.og)"
+      (SOME ("group.inv int.group",
+        Concept_Type.Comes_From_Clause (\<^const_name>\<open>ip.og\<close>, Position.none)));
+  val _ = becomes "order.le (ordered_group.ord ip.og)" "(\<le>) :: int \<Rightarrow> int \<Rightarrow> bool";
+  val _ = stays "ordered_group.norm ip.og";
+  val ip = the (Concept_Type.get_instance thy \<^const_name>\<open>ip.og\<close>);
+  val _ = \<^assert> (#unfolds ip = [true, true, true, true, true, false]);
+  val _ =
+    \<^assert> (map (fn {path, in_simp, ...} => (path, in_simp)) (#sources ip) =
+      [([\<^const_name>\<open>ordered_group.ord\<close>], true), ([\<^const_name>\<open>ordered_group.group\<close>], true)]);
+  val _ = \<^assert> (U.named_leaves thy \<^const_name>\<open>ip.og\<close> = [("norm", false)]);
+  val _ = \<^assert> (Concept_Type.rewritten_by_simp thy \<^const_name>\<open>ip.og\<close>);
+\<close>
+
+text \<open>A request acts on the run that it is handed to only.  Within that run, a selector Simpset
+  that runs again from a procedure of it, here on rk _, and the closing of a condition read by the
+  flags\<close>
+
+consts rk :: "int \<Rightarrow> int"
+
+ML \<open>val nested_reads = Unsynchronized.ref ([]: term list)\<close>
+
+simproc_setup passive nested_reads ("rk x") =
+  \<open>K (fn ctxt => fn _ =>
+    let
+      val ct = \<^cterm>\<open>group.inv (ordered_group.group ia.og)\<close>;
+      val closing = Concept_Type.closing_simpset ctxt (Concept_Type.contextual_simpset ctxt);
+    in
+      nested_reads :=
+        map (Thm.term_of o Thm.rhs_of)
+          [Concept_Type.selector_conv ctxt ct,
+           the (Concept_Type.closing_rewrite ctxt closing ct)];
+      NONE
+    end)\<close>
+
+ML \<open>
+  val ctxt =
+    Context.proof_map
+      (Concept_Type.map_selector_simpset (Simplifier.add_proc \<^simproc>\<open>nested_reads\<close>))
+      \<^context>;
+  val _ =
+    U.becomes_in (U.request [\<^const_name>\<open>ia.og\<close>] ctxt)
+      "rk (group.inv (ordered_group.group ia.og) x)" "rk (- x)";
+  val _ =
+    \<^assert> (! nested_reads =
+      replicate 2 \<^term>\<open>group.inv (ordered_group.group ia.og)\<close>);
+\<close>
+
+text \<open>The attribute concept_selector reads by the flags: a leaf that does not unfold has no
+  equation, nor has a view of an alias whose clause is not transparent; the alias itself has its
+  source\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  fun named s =
+    (Sledgehammer_Util.thms_of_name ctxt ("[[concept_selector \"" ^ s ^ "\"]]"); "no error")
+    handle ERROR msg => Protocol_Message.clean_output msg;
+  val _ = I.check (named "group.inv ic.group") "No selector equation for \"group.inv ic.group\"";
+  val _ =
+    I.check (named "ordered_group.group ia.og")
+      "No selector equation for \"ordered_group.group ia.og\"";
+  val _ = I.check (named "ia.og") "no error";
+  val _ = I.check (named "monoid.mult ih.monoid") "no error";
+\<close>
+
+text \<open>The trigger hands no equation of a leaf that does not unfold where it has no name.  Once
+  the facts x.f are there, as zone C will make them, it hands such an equation by its name, and
+  an equation of a leaf that unfolds by its name where the theorem is the same\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val goal = Syntax.read_prop ctxt "\<forall>x. group.inv (ordered_group.group ia.og) x = x";
+  val inv_ia =
+    Logic.varify_global
+      (Syntax.read_prop ctxt
+        "group.inv (ordered_group.group ia.og) = group.inv (ordered_group.group int.og)");
+  val _ = \<^assert> (not (exists (fn (_, p) => p aconv inv_ia) (offered ctxt goal)));
+\<close>
+
+setup \<open>fn thy =>
+  let
+    (*x.f for the leaf of the instance c with the path f, the qualifiers mandatory*)
+    fun binding c path =
+      let val (qualifiers, base) = split_last (tl (Long_Name.explode c) @ path)
+      in fold_rev (Binding.qualify true) qualifiers (Binding.name base) end;
+    fun facts c thy =
+      fold (fn {leaf, path, ...} =>
+          Global_Theory.add_thms_dynamic (binding c path,
+            fn context => [Concept_Type.leaf_equation (Context.theory_of context) c leaf]))
+        (Concept_Type.named_leaves thy c) thy;
+  in thy |> facts \<^const_name>\<open>ia.og\<close> |> facts \<^const_name>\<open>ih.monoid\<close> end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = \<^assert> (map Thm.prop_of @{thms ia.og.inv} = [inv_ia]);
+  fun offered_as name prop goal =
+    exists (fn (name', prop') => name' = name andalso prop' aconv prop) (offered ctxt goal);
+  val _ = \<^assert> (offered_as "ia.og.inv" inv_ia goal);
+  val _ =
+    \<^assert> (offered_as "ih.monoid.mult" \<^prop>\<open>monoid.mult ih.monoid = (+)\<close>
+      (Syntax.read_prop ctxt "\<forall>x y. monoid.mult ih.monoid x y = y"));
 \<close>
 
 end

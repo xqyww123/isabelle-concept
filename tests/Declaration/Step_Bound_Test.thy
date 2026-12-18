@@ -16,13 +16,16 @@ struct
     map_index (fn (i, (path, rhs)) =>
       (map (rpair (Position.line (i + 1))) (space_explode "." path), rhs));
   (*an instance q.n of a concept at int, in the family q or outside any family; f changes the
-    context that the definition is made in*)
-  fun def_in f family define (q, n) c wh thy =
+    context that the definition is made in; each clause with whether it is transparent*)
+  fun def_marks_in f family define (q, n) c wh thy =
     Concept_Type.define_instance (f (Proof_Context.init_global thy))
       {family = if family then SOME q else NONE, name = I.qb q n, define = define,
-       concept = ([I.intT], c), params = [], where_ = Concept_Type.Clauses (clauses wh),
-       premises = []} thy;
+       concept = ([I.intT], c), params = [],
+       where_ = Concept_Type.Clauses (map #1 wh ~~ clauses (map #2 wh)), premises = []} thy;
+  (*the same, every clause transparent*)
+  fun def_in f family define qn c wh = def_marks_in f family define qn c (map (pair true) wh);
   fun def family = def_in I family true;
+  fun def_marks family = def_marks_in I family true;
   (*rewriting it by the selector Simpset never ends: the equation left of the implication is
     assumed while its right side is rewritten, and makes f a ever larger, never the same term
     again; its right side is no instance of its left, so simp keeps its orientation*)
@@ -468,6 +471,74 @@ ML \<open>
           else error ("rewrite_at_head at " ^ quote s ^ ": " ^ \<^make_string> actual)
         end)
     end;
+\<close>
+
+
+section \<open>clauses that are not transparent\<close>
+
+text \<open>sbh is sbg with no transparent clause: no leaf of it unfolds.  A header still maps a
+  leaf of it to another read of it, where the leaf stays.  Under a request for sbh, or for all
+  instances, its values are read\<close>
+
+setup \<open>fn thy =>
+  B.def_marks false ("sbh", "gg") (Sign.full_name thy (Binding.name "gg"))
+    [(false, ("z", "7")), (false, ("u.a", "9")), (false, ("t.b", "11"))] thy
+  |> snd\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val gg = Concept_Type.Comes_From_Concept \<^type_name>\<open>gg\<close>;
+  val _ =
+    U.expect_at_head ctxt "pair.a (gg.t sbh.gg)" (SOME ("pair.a (gg.u sbh.gg) :: int", gg));
+  val _ = U.expect_at_head ctxt "pair.b (gg.u sbh.gg)" (SOME ("gg.z sbh.gg :: int", gg));
+  val _ = U.expect_at_head ctxt "pair.a (gg.u sbh.gg)" NONE;
+  val _ = U.expect_at_head ctxt "pair.b (gg.t sbh.gg)" NONE;
+  val _ = U.expect_at_head ctxt "gg.z sbh.gg" NONE;
+  val _ = U.becomes_in ctxt "pair.a (gg.t sbh.gg)" "pair.a (gg.u sbh.gg) :: int";
+  val _ = U.becomes_in ctxt "pair.b (gg.u sbh.gg)" "gg.z sbh.gg :: int";
+  val _ = U.becomes_in (U.request [\<^const_name>\<open>sbh.gg\<close>] ctxt) "pair.a (gg.t sbh.gg)" "9 :: int";
+  val _ =
+    U.becomes_in (Concept_Type.request_values Concept_Type.All_Instances ctxt)
+      "pair.b (gg.u sbh.gg)" "7 :: int";
+  val _ = U.becomes_in (U.request [\<^const_name>\<open>sbg.gg\<close>] ctxt) "gg.z sbh.gg" "gg.z sbh.gg";
+\<close>
+
+text \<open>A leaf of sbg and a leaf of sbh under the same selectors, in one run of the selector
+  Simpset and in either order: what the cache keeps for the one is not given for the other.  The
+  cache is keyed by the selector on the skeleton of the structure, which keeps the instance
+  constants; where a leaf does not unfold the key has a variable in place of the instance\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ =
+    U.becomes_in ctxt
+      "[pair.a (gg.t sbh.gg), pair.a (gg.t sbg.gg), pair.a (gg.u sbg.gg), pair.a (gg.u sbh.gg)]"
+      "[pair.a (gg.u sbh.gg), 9, 9, pair.a (gg.u sbh.gg)] :: int list";
+  val _ =
+    U.becomes_in ctxt "[gg.z sbg.gg, gg.z sbh.gg, pair.b (gg.u sbh.gg), pair.b (gg.u sbg.gg)]"
+      "[7, gg.z sbh.gg, gg.z sbh.gg, 7] :: int list";
+\<close>
+
+text \<open>The comparison of two values reads the values of every instance: a clause of sbk that gives
+  sbh's leaf by its read is the same value as one that writes it\<close>
+
+setup \<open>fn thy =>
+  B.def_marks false ("sbk", "gg") (Sign.full_name thy (Binding.name "gg"))
+    (map (pair false)
+      [("z", "gg.z sbh.gg"), ("u.a", "9"), ("u.a", "pair.a (gg.t sbh.gg)"), ("t.b", "11")]) thy
+  |> snd\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val differs =
+    I.error_of (B.def_marks false ("sbm", "gg") (Sign.full_name thy (Binding.name "gg"))
+      [(false, ("z", "gg.z sbh.gg")), (false, ("z", "8")), (false, ("u.a", "9")),
+       (false, ("t.b", "11"))]) thy;
+  val _ = writeln differs;
+  val _ =
+    B.expect [differs]
+      ["The same component \"z\" of \"sbm.gg\" is given different values\n" ^
+       "  z (line 1) = gg.z sbh.gg\n  z (line 2) = 8\nThe specifications must be identical in term"];
 \<close>
 
 end

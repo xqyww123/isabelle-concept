@@ -92,7 +92,7 @@ ML \<open>
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = SOME "z", name = I.qb "z" "group2", define = false,
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
-       where_ = Concept_Type.Clauses (map (apfst I.path) wh), premises = []};
+       where_ = Concept_Type.Clauses (map (pair true o apfst I.path) wh), premises = []};
   val ({instance = {name, ...}, term}, thy') = again [("inv", "uminus"), ("one", "0")] thy;
   val _ = \<^assert> (name = \<^const_name>\<open>z.group\<close>);
   (*the structure that the declaration stands for: the member*)
@@ -117,7 +117,8 @@ ML \<open>
     I.error_of (Concept_Type.define_instance (Proof_Context.init_global \<^theory>)
       {family = SOME "zn", name = I.qb "zn" "monoid2", define = false,
        concept = ([I.intT], \<^type_name>\<open>monoid\<close>), params = [],
-       where_ = Concept_Type.Clauses [(I.path "carrier", "UNIV")], premises = []}) \<^theory>;
+       where_ = Concept_Type.Clauses [(true, (I.path "carrier", "UNIV"))],
+       premises = []}) \<^theory>;
   val _ = writeln differs;
   val _ =
     \<^assert> (differs =
@@ -133,7 +134,8 @@ ML \<open>
     I.error_of (Concept_Type.define_instance (Proof_Context.init_global \<^theory>)
       {family = SOME "z", name = I.qb "z" "og2", define = false,
        concept = ([I.intT], \<^type_name>\<open>ordered_group\<close>), params = [],
-       where_ = Concept_Type.Clauses [(I.path "ord.le", "(<)")], premises = []}) \<^theory>;
+       where_ = Concept_Type.Clauses [(true, (I.path "ord.le", "(<)"))],
+       premises = []}) \<^theory>;
   val _ = writeln differs;
   val _ =
     \<^assert> (differs =
@@ -195,7 +197,7 @@ ML \<open>
     Concept_Type.define_instance ctxt
       {family = SOME "sub", name = I.qb "sub" name, define = define,
        concept = ([I.a], \<^type_name>\<open>group\<close>), params = params,
-       where_ = Concept_Type.Clauses (map (apfst I.path) wh),
+       where_ = Concept_Type.Clauses (map (pair true o apfst I.path) wh),
        premises = [read "H \<subseteq> monoid.carrier (group.monoid G)"]} thy;
   val ({instance = {name, ...}, term}, _) = declared "group3" false [];
   val _ = \<^assert> (name = \<^const_name>\<open>sub.group\<close> andalso term aconv read "sub.group G H");
@@ -261,7 +263,8 @@ setup \<open>fn thy =>
   Concept_Type.define_instance (Proof_Context.init_global thy)
     {family = SOME "z", name = I.qb "z" "cg2", define = true,
      concept = ([I.intT], "Type_Layer_Test.comm_group"), params = [],
-     where_ = Concept_Type.Named [(("h", Position.none), \<^term>\<open>int.group\<close>)], premises = []} thy
+     where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>int.group\<close>))],
+     premises = []} thy
   |> snd\<close>
 
 ML \<open>
@@ -278,7 +281,7 @@ ML \<open>
       Concept_Type.define_instance (Proof_Context.init_global thy)
         {family = SOME "z", name = I.qb "z" "cg3", define = true,
          concept = ([I.intT], "Type_Layer_Test.comm_group"), params = [],
-         where_ = Concept_Type.Named [(("h", Position.none), \<^term>\<open>int.g4\<close>)],
+         where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>int.g4\<close>))],
          premises = []} thy) thy;
   val _ =
     I.check differs
@@ -291,7 +294,7 @@ ML \<open>
       Concept_Type.define_instance (Proof_Context.init_global thy)
         {family = SOME "z", name = I.qb "z" "cg4", define = true,
          concept = ([I.intT], "Type_Layer_Test.comm_group"), params = [],
-         where_ = Concept_Type.Named [(("h", Position.none), \<^term>\<open>undefined :: nat group\<close>)],
+         where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>undefined :: nat group\<close>))],
          premises = []} thy) thy;
   val _ = \<^assert> (String.isPrefix "Type unification failed" other_arguments);
 \<close>
@@ -334,6 +337,143 @@ ML \<open>
   val [{term, ...}] =
     #sources (the (Concept_Type.get_instance thy' (Sign.full_name thy' (I.qb "y" "g5"))));
   val _ = \<^assert> (term aconv \<^term>\<open>int2.monoid\<close>);
+\<close>
+
+
+subsection \<open>Members with clauses that are not transparent\<close>
+
+text \<open>A leaf that a member takes over from the member that it continues is read on that member,
+  and that member decides whether it unfolds.  zu.group continues zu.monoid, no clause of which
+  is transparent; zu.comm_group continues zu.group at its own type; zw.group continues
+  zw.monoid, every clause of which is\<close>
+
+setup \<open>fn thy =>
+  let
+    val monoid = ([I.intT], \<^type_name>\<open>monoid\<close>);
+    val group = ([I.intT], \<^type_name>\<open>group\<close>);
+    val values = [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")];
+    val (_, thy) = I.def_marks true ("zu", "monoid") monoid (map (pair false) values) thy;
+    val (_, thy) = I.def_marks true ("zu", "group") group [(false, ("inv", "uminus"))] thy;
+    val (_, thy) =
+      I.def_marks true ("zu", "comm_group") ([I.intT], "Type_Layer_Test.comm_group") [] thy;
+    val (_, thy) = I.def_marks true ("zw", "monoid") monoid (map (pair true) values) thy;
+    val (_, thy) = I.def_marks true ("zw", "group") group [(false, ("inv", "uminus"))] thy;
+  in thy end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val becomes = U.becomes_in ctxt and stays = U.stays_in ctxt;
+  val _ = becomes "monoid.carrier (group.monoid zu.group)" "monoid.carrier zu.monoid";
+  val _ = stays "group.inv zu.group";
+  val _ = becomes "group.inv zu.comm_group" "group.inv zu.group";
+  val _ = becomes "monoid.one (group.monoid zu.comm_group)" "monoid.one zu.monoid";
+  val _ = becomes "monoid.carrier (group.monoid zw.group)" "UNIV :: int set";
+  val _ = stays "group.inv zw.group";
+  (*one step at the head: the leaf read on the member, or at once its value where the leaf of the
+    member unfolds; from that member*)
+  val from_member = Concept_Type.Comes_From_Instance;
+  val _ =
+    U.expect_at_head ctxt "monoid.carrier (group.monoid zu.group)"
+      (SOME ("monoid.carrier zu.monoid", from_member \<^const_name>\<open>zu.monoid\<close>));
+  val _ =
+    U.expect_at_head ctxt "group.inv zu.comm_group"
+      (SOME ("group.inv zu.group", from_member \<^const_name>\<open>zu.group\<close>));
+  val _ =
+    U.expect_at_head ctxt "monoid.carrier (group.monoid zw.group)"
+      (SOME ("UNIV :: int set", from_member \<^const_name>\<open>zw.monoid\<close>));
+  val _ = U.expect_at_head ctxt "group.inv zu.group" NONE;
+  (*a request: the values of the instances that it names; a member takes its own over*)
+  val _ =
+    U.becomes_in (U.request [\<^const_name>\<open>zu.group\<close>] ctxt)
+      "monoid.carrier (group.monoid zu.group)" "monoid.carrier zu.monoid";
+  val _ =
+    U.becomes_in (U.request [\<^const_name>\<open>zu.group\<close>, \<^const_name>\<open>zu.monoid\<close>] ctxt)
+      "monoid.carrier (group.monoid zu.group)" "UNIV :: int set";
+  val _ =
+    U.becomes_in (U.request [\<^const_name>\<open>zu.comm_group\<close>] ctxt)
+      "group.inv zu.comm_group" "uminus :: int \<Rightarrow> int";
+  val _ =
+    U.becomes_in (Concept_Type.request_values Concept_Type.All_Instances ctxt)
+      "group.inv zu.comm_group" "uminus :: int \<Rightarrow> int";
+\<close>
+
+text \<open>Such a member is rewritten by simp, through its source: a leaf taken over has no name\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (map (Concept_Type.rewritten_by_simp thy)
+      [\<^const_name>\<open>zu.monoid\<close>, \<^const_name>\<open>zu.group\<close>, \<^const_name>\<open>zu.comm_group\<close>,
+       \<^const_name>\<open>zw.group\<close>] =
+      [false, true, true, true]);
+  val _ =
+    \<^assert> (#unfolds (the (Concept_Type.get_instance thy \<^const_name>\<open>zw.group\<close>)) =
+      [true, true, true, false]);
+  val _ =
+    \<^assert> (U.named_leaves thy \<^const_name>\<open>zu.monoid\<close> =
+      [("carrier", false), ("mult", false), ("one", false)]);
+  val _ = \<^assert> (U.named_leaves thy \<^const_name>\<open>zu.group\<close> = [("inv", false)]);
+  val _ = \<^assert> (null (U.named_leaves thy \<^const_name>\<open>zu.comm_group\<close>));
+\<close>
+
+text \<open>The same with parameters and premises: subu.group continues subu.monoid and subu.comm_group
+  continues subu.group, no clause transparent.  A leaf taken over is read on the member, on the
+  arguments that it passes; so is the carrier of subu.group, whose source has a premise that
+  simp cannot prove here.  The equation of a leaf that has a name has no premise\<close>
+
+setup \<open>fn thy =>
+  let
+    fun member qn concept types wh prems =
+      I.def_params_marks true qn concept types (map (pair false) wh) prems;
+    val (_, thy) =
+      member ("subu", "monoid") \<^type_name>\<open>monoid\<close> ("'a monoid", "'a set")
+        [("carrier", "H"), ("mult", "monoid.mult G"), ("one", "monoid.one G")]
+        ["H \<subseteq> monoid.carrier G"] thy;
+    val (_, thy) =
+      member ("subu", "group") \<^type_name>\<open>group\<close> ("'a group", "'a set")
+        [("inv", "group.inv G")] ["H \<subseteq> monoid.carrier (group.monoid G)"] thy;
+    val (_, thy) =
+      member ("subu", "comm_group") "Type_Layer_Test.comm_group" ("'a group", "'a set") []
+        ["H \<subseteq> monoid.carrier (group.monoid G)"] thy;
+  in thy end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val thy = \<^theory>;
+  val becomes = U.becomes_in ctxt and stays = U.stays_in ctxt;
+  val carrier_on_member = "monoid.carrier (subu.monoid (group.monoid (G :: 'a group)) H)";
+  val _ =
+    becomes "group.inv (subu.comm_group (G :: 'a group) H)"
+      "group.inv (subu.group (G :: 'a group) H)";
+  val _ = stays "group.inv (subu.group (G :: 'a group) H)";
+  val _ = becomes "monoid.carrier (group.monoid (subu.group (G :: 'a group) H))" carrier_on_member;
+  val _ =
+    becomes "monoid.carrier (group.monoid (subu.comm_group (G :: 'a group) H))" carrier_on_member;
+  val _ =
+    U.expect_at_head ctxt "group.inv (subu.comm_group (G :: 'a group) H)"
+      (SOME ("group.inv (subu.group (G :: 'a group) H)", from_member \<^const_name>\<open>subu.group\<close>));
+  val _ =
+    U.expect_at_head ctxt "monoid.carrier (group.monoid (subu.group (G :: 'a group) H))"
+      (SOME (carrier_on_member, from_member \<^const_name>\<open>subu.monoid\<close>));
+  val _ =
+    U.becomes_in (U.request [\<^const_name>\<open>subu.comm_group\<close>] ctxt)
+      "group.inv (subu.comm_group (G :: 'a group) H)" "group.inv (G :: 'a group)";
+  val _ =
+    \<^assert> (map (Concept_Type.rewritten_by_simp thy)
+      [\<^const_name>\<open>subu.monoid\<close>, \<^const_name>\<open>subu.group\<close>,
+       \<^const_name>\<open>subu.comm_group\<close>] =
+      [false, true, true]);
+  val _ =
+    \<^assert> (U.named_leaves thy \<^const_name>\<open>subu.monoid\<close> =
+      [("carrier", false), ("mult", false), ("one", false)]);
+  val _ = \<^assert> (U.named_leaves thy \<^const_name>\<open>subu.group\<close> = [("inv", false)]);
+  fun prop s = Logic.varify_global (Syntax.read_prop ctxt s);
+  val _ =
+    \<^assert> (U.leaf_equation thy \<^const_name>\<open>subu.group\<close> "inv" aconv
+      prop "group.inv (subu.group (G :: 'a group) H) = group.inv G");
+  val _ =
+    \<^assert> (U.leaf_equation thy \<^const_name>\<open>subu.monoid\<close> "carrier" aconv
+      prop "monoid.carrier (subu.monoid (G :: 'a monoid) H) = H");
 \<close>
 
 end

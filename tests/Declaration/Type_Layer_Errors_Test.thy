@@ -36,7 +36,7 @@ ML \<open>
       (Concept_Type.define_instance (Proof_Context.init_global thy)
         {family = NONE, name = I.qb "int" name, define = true,
          concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
-         where_ = Concept_Type.Named [(("h", Position.none), t)], premises = []}) thy;
+         where_ = Concept_Type.Named [(true, (("h", Position.none), t))], premises = []}) thy;
   (*a command as a user writes it, in this theory*)
   fun command text =
     let

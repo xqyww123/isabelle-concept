@@ -508,4 +508,61 @@ val _ =
   end;
 \<close>
 
+
+subsection \<open>Instances with clauses that are not transparent\<close>
+
+text \<open>A leaf that does not unfold stays as it is written, in an estimate as in the copy that
+  of_concept makes: at wm, no clause of which is transparent, every copy says nothing new and no
+  estimate is made; at wn, whose clause one alone is, the estimates are the copies\<close>
+
+consts vm :: "int \<Rightarrow> int \<Rightarrow> int"  vo :: int
+
+setup \<open>fn thy =>
+  let
+    fun def n wh thy =
+      Concept_Type.define_instance (Proof_Context.init_global thy)
+        {family = NONE, name = Binding.name n, define = true,
+         concept = ([\<^typ>\<open>int\<close>], \<^type_name>\<open>monoid\<close>), params = [],
+         where_ =
+          Concept_Type.Clauses
+            (map (fn (mark, (x, t)) => (mark, ([(x, Position.none)], t))) wh),
+         premises = []} thy
+      |> snd;
+  in
+    thy
+    |> def "wm" [(false, ("carrier", "UNIV")), (false, ("mult", "vm")), (false, ("one", "vo"))]
+    |> def "wn" [(false, ("carrier", "UNIV")), (false, ("mult", "vm")), (true, ("one", "vo"))]
+  end\<close>
+
+lemma wm_monoid: "monoid wm" and wn_monoid: "monoid wn" sorry
+
+text \<open>their facts in the intro table, as the instance command puts those of an instance\<close>
+
+setup \<open>
+  fold (fn th => Concept_Reasoner.add_instance_entries Position.none {rule = th, theorem = th})
+    @{thms wm_monoid wn_monoid}\<close>
+
+ML \<open>
+val at_wm = (["speaks wm"], []) and at_wn = (["speaks wn"], []);
+val _ = Check.structures \<^context> "an instance whose leaves do not unfold" at_wm [("wm", "")];
+val _ = Test.check "no estimate at wm" (Check.agree \<^context> at_wm rules = 0);
+(*the reads of mult and one, which stay, are values that the goal does not have*)
+val _ = Check.targets \<^context> "r_one at wm" at_wm @{thm monoid.r_one} [("wm", "2-")];
+val _ = Test.check "estimates at wn" (Check.agree \<^context> at_wn rules > 0);
+val _ =
+  Check.estimates \<^context> "r_one at wn" at_wn @{thm monoid.r_one} ["monoid.mult wn (monoid.mult wn ?x vo) vo = ?x"];
+\<close>
+
+
+subsection \<open>Values that are abstractions\<close>
+
+text \<open>The body of a value that is an abstraction finds no structure: that of pow at scale,
+  (*) (int ?n), would find scale at every product int n * y.  Here only zr is found, by its field
+  mult\<close>
+
+ML \<open>
+val _ =
+  Check.structures \<^context> "the body of an abstraction" (["int n * y = z"], []) [("zr", "")];
+\<close>
+
 end

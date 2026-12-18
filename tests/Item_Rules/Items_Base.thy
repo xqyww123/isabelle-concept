@@ -164,7 +164,7 @@ fun inst n Ts C params wh prems thy =
       {family = NONE, name = fold_rev (Binding.qualify true) qualifiers (Binding.name base),
        define = true,
        concept = (map (Syntax.read_typ_global thy) Ts, Sign.intern_const thy C), params = vars,
-       where_ = Concept_Type.Clauses (map (apfst path) wh),
+       where_ = Concept_Type.Clauses (map (pair true o apfst path) wh),
        premises = map (Syntax.read_term ctxt) prems} thy)
   end;
 fun inst_facts c dests of_concept rule thy =

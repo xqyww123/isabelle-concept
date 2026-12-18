@@ -470,6 +470,16 @@ ML \<open>
       (decl "foo" monoid
         [Concept_Type.View {qualifier = Binding.name "\<S>",
           parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>), where_ = []}]);
+  (*the names of facts that an instance binds by itself, which the facts x.f of its leaves would
+    take*)
+  val _ =
+    expect "Illegal component name \"ambient\" in concept \"foo\": this name is reserved"
+      (decl "foo" monoid [field "ambient" \<^typ>\<open>'a\<close>]);
+  val _ =
+    expect "Illegal component name \"of_concept\" in concept \"foo\": this name is reserved"
+      (decl "foo" monoid
+        [Concept_Type.View {qualifier = Binding.name "of_concept",
+          parent = ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>order\<close>), where_ = []}]);
   (*names that were reserved for the more slot, for truncation and for the major parent's part
     are ordinary names now*)
   val _ =

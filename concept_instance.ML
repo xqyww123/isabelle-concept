@@ -858,10 +858,10 @@ fun read_spec ({name = b, concept, others, where_, if_, for_, ...}: spec) lthy :
     {context = context, binding = b', host = host, concept = p_D', params = params,
      conditions = conditions,
      wheres =
-      if null named then Concept_Type.Clauses kept
+      if null named then Concept_Type.Clauses (map (pair true) kept)
       else
         Concept_Type.Named (map2 (fn (a, _) => fn t =>
-          ((Binding.name_of a, Binding.pos_of a), t)) named named_terms),
+          (true, ((Binding.name_of a, Binding.pos_of a), t))) named named_terms),
      written =
       {host = Option.map #1 host, concept = p_D',
        named = map (Binding.name_of o #1) named ~~ named_terms,

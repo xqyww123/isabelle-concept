@@ -152,10 +152,12 @@ fun structures ctxt {goal, facts} =
     fun instance_at t =
       (case Term.head_of t of Const (c, _) => Concept_Type.get_instance thy c | _ => NONE);
     (*(s, (C, t, env)): the subterm s is a value of the structure term t, as env instantiates it, of
-      the concept C; by the constant of the instance t, "" where t is a variable*)
+      the concept C; by the constant of the instance t, "" where t is a variable.  Not of the body
+      of an abstraction: one like ?x * 2 would match every product*)
     val values =
       Symtab.dest by_constant |> maps (fn (c, ss) =>
-        Concept_Type.values_headed_by thy c |> maps (fn {value, part, declared, ...} =>
+        Concept_Type.values_headed_by thy c |> filter (null o #bound)
+        |> maps (fn {value, part, declared, ...} =>
           let
             val t = List.last (Concept_Package.below_views thy part);
             val (name, C) =

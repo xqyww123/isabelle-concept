@@ -80,7 +80,8 @@ setup \<open>fn thy =>
        params = [Free (g, GT), Free (h, HT)],
        where_ =
         Concept_Type.Clauses
-          (map (apfst I.path) [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined")]),
+          (map (pair true o apfst I.path)
+            [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined")]),
        premises = []} thy |> snd
   end\<close>
 
@@ -203,7 +204,7 @@ setup \<open>fn thy =>
        params = [Free (g, GT), Free (h, HT)],
        where_ =
         Concept_Type.Clauses
-          (map (apfst I.path)
+          (map (pair true o apfst I.path)
             [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined"),
              ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid G) x y")]),
        premises = []} thy |> snd
@@ -239,7 +240,7 @@ setup \<open>fn thy =>
        params = [Free (g, GT), Free (h, HT)],
        where_ =
         Concept_Type.Clauses
-          (map (apfst I.path)
+          (map (pair true o apfst I.path)
             [("OA", "G"), ("OB", "H"), ("map", "\<lambda>x. undefined"),
              ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group G)) x y")]),
        premises = []} thy |> snd
@@ -302,7 +303,7 @@ setup \<open>fn thy =>
        params = [Free (g, GT), Free (h, HT)],
        where_ =
         Concept_Type.Clauses
-          (map (apfst I.path)
+          (map (pair true o apfst I.path)
             [("QA", "G"), ("QB", "H"), ("map", "\<lambda>x. undefined"),
              ("MA.mult",
               "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group (og3.ordered_group G))) x y")]),
@@ -384,7 +385,7 @@ setup \<open>fn thy =>
     Concept_Type.define_instance ctxt
       {family = NONE, name = I.qb "he" "of", define = true,
        concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (k, KT)],
-       where_ = Concept_Type.Clauses [(I.path "v", "K")], premises = []} thy |> snd
+       where_ = Concept_Type.Clauses [(true, (I.path "v", "K"))], premises = []} thy |> snd
   end\<close>
 
 lemma "concept K \<Longrightarrow> he.v (he.of K) = K" by simp
@@ -540,7 +541,7 @@ setup \<open>fn thy =>
        concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (g, GT), Free (h, HT)],
        where_ =
         Concept_Type.Clauses
-          (map (apfst I.path)
+          (map (pair true o apfst I.path)
             [("v.h.GA", "G"), ("v.h.GB", "H"), ("v.h.map", "\<lambda>x. undefined")]),
        premises = []} thy |> snd
   end\<close>
@@ -634,6 +635,51 @@ ML \<open>
     \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>gw.k\<close>))) =
       [[\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>gw.w\<close>],
        [\<^const_name>\<open>gw.w\<close>, \<^const_name>\<open>ordered_group.ord\<close>]]);
+\<close>
+
+text \<open>A source made below a source of an alias: the header of kc gives the monoid of q2 as that of
+  the group of q.  ku and km are given by q2 = int.group and others = kt.kc, recognised as a
+  whole; the source at q is kt.kc's, and the clause of q2 makes a source of the monoid of the
+  group of q.  Where the clause others is not transparent, as for ku, simp does not use the
+  source at q, so the one made below it is stored, and both names of that monoid reach the
+  monoid of int.group.  Where it is, as for km, simp reaches that monoid through the source at
+  q, and the one made below it is not stored\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>kc\<close>, args = [a], parent = NONE,
+    items =
+     [view "q" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>ordered_group\<close>) [],
+      view "q2" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>)
+        [("monoid", "group.monoid (ordered_group.group q)")]]} #> snd\<close>
+
+setup \<open>fn thy =>
+  let
+    val kc = ([I.intT], \<^type_name>\<open>kc\<close>);
+    val (_, thy) = I.def_global ("kt", "kc") kc [("q", "int.og"), ("q2.inv", "uminus")] thy;
+    fun def q others_mark =
+      I.def_marks false (q, "kc") kc
+        [(false, ("q2", "int.group")), (others_mark, ("others", "kt.kc"))];
+    val (_, thy) = def "ku" false thy;
+    val (_, thy) = def "km" true thy;
+  in thy end\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val ctxt = \<^context>;
+  (*the paths of the sources stored, each with whether simp uses it*)
+  fun sources c =
+    map (fn {path, in_simp, ...} => (path, in_simp))
+      (#sources (the (Concept_Type.get_instance thy c)));
+  val q = \<^const_name>\<open>kc.q\<close>;
+  val q2 = \<^const_name>\<open>kc.q2\<close>;
+  val monoid_of_q = [q, \<^const_name>\<open>ordered_group.group\<close>, \<^const_name>\<open>group.monoid\<close>];
+  val _ =
+    \<^assert> (sources \<^const_name>\<open>ku.kc\<close> =
+      [([q2], true), ([], false), ([q], false), (monoid_of_q, true)]);
+  val _ = \<^assert> (sources \<^const_name>\<open>km.kc\<close> = [([q2], true), ([], true), ([q], true)]);
+  val _ =
+    U.becomes_in ctxt "group.monoid (ordered_group.group (kc.q ku.kc))" "group.monoid int.group";
+  val _ = U.becomes_in ctxt "group.monoid (kc.q2 ku.kc)" "group.monoid int.group";
 \<close>
 
 text \<open>A header two levels above gw: qg gives the ordered group of its gw as its own, and dq gives
@@ -768,7 +814,8 @@ ML \<open>
       Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "gp" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>gp\<close>), params = map Free (xs ~~ Ts),
-         where_ = Concept_Type.Clauses (map (apfst I.path) clauses), premises = []} thy |> snd
+         where_ = Concept_Type.Clauses (map (pair true o apfst I.path) clauses),
+         premises = []} thy |> snd
     end;
 \<close>
 
@@ -812,7 +859,8 @@ ML \<open>
       Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "he" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (m, T)],
-         where_ = Concept_Type.Clauses (map (apfst I.path) clauses), premises = []} thy |> snd
+         where_ = Concept_Type.Clauses (map (pair true o apfst I.path) clauses),
+         premises = []} thy |> snd
     end;
 \<close>
 
@@ -1215,7 +1263,8 @@ ML \<open>
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = SOME "z", name = I.qb "z" "group2", define = false,
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
-       where_ = Concept_Type.Clauses (map (apfst I.path) [("inv", "uminus"), ("one", "0")]),
+       where_ =
+        Concept_Type.Clauses (map (pair true o apfst I.path) [("inv", "uminus"), ("one", "0")]),
        premises = []} thy;
   val _ = \<^assert> (no_equations thy' (Sign.full_name thy' (I.qb "z" "group2")));
 \<close>

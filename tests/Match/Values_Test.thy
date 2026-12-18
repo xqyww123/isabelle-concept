@@ -9,7 +9,9 @@ begin
 section \<open>The fields of instances\<close>
 
 text \<open>A family, each member for itself: the part of int.group that is int.monoid, and int.monoid.
-  The component of zr: its field mult is read through ring.plus zr to the end\<close>
+  The component of zr: its field mult is read through ring.plus zr to the end.  The values that
+  are abstractions, by their bodies: that of dbl at int.monoid, an equation of rewrites, and that
+  of mult at lam\<close>
 
 ML \<open>
 val values = Test.check_values \<^theory>;
@@ -17,6 +19,8 @@ val values = Test.check_values \<^theory>;
 val _ = values \<^const_name>\<open>plus\<close>
  [("monoid.mult (group.monoid int.group) = (+)", "!"),
   ("monoid.mult int.monoid = (+)", "!"),
+  ("dbl int.monoid ?x = ?x + ?x", "!"),
+  ("monoid.mult (lam ?e) ?x ?y = ?x + ?y + 1", "!"),
   ("ring.plus zr = (+)", "!"),
   ("monoid.mult (group.monoid (ring.add zr)) = (+)", "!")];
 \<close>
@@ -71,15 +75,48 @@ val _ = values \<^const_name>\<open>cp\<close> [("pow (cnd ?n) = cp ?n", "!?")];
 
 section \<open>What is left out\<close>
 
-text \<open>The same field of a parameter; a value that begins with a pattern; UNIV.  The abstractions
-  that are the values of mult at lam and of dbl at int.monoid are not among the values with +
-  above; the value of one at lam, a parameter, has no constant\<close>
+text \<open>The same field of a parameter; a value that begins with a pattern; UNIV.  The value of one
+  at lam, a parameter, has no constant\<close>
 
 ML \<open>
 val _ = values \<^const_name>\<open>monoid.mult\<close> [];
 val _ = values \<^const_name>\<open>case_prod\<close> [];
 val _ = values \<^const_name>\<open>Pair\<close> [("monoid.one prd = (0, 0)", "!")];
 val _ = values \<^const_name>\<open>top\<close> [];
+\<close>
+
+
+section \<open>Values that are abstractions\<close>
+
+text \<open>A value \<lambda>xs. b by its body b, with a schematic variable in place of each x, the outermost
+  first, as the mult of lam above; also of an equation of rewrites, as pow scale n x = int n * x,
+  whose value is \<lambda>n. (*) (int n) once contracted.  The body of dbl at int.monoid as the table
+  has it.  A value whose body has a variable at its head is left out: the mult of cmp, which has
+  Suc inside\<close>
+
+concept_instance cmp: "(nat \<Rightarrow> nat) monoid"
+  where carrier = UNIV  mult = "\<lambda>f g x. f (Suc (g x))"  one = id
+  sorry
+
+ML \<open>
+val values = Test.check_values \<^theory>;
+val _ = values \<^const_name>\<open>times\<close>
+ [("monoid.mult looping = (*)", "!"),
+  ("pow scale ?n = (*) (int ?n)", "!"),
+  ("monoid.mult (ring.monoid zr) = (*)", "!")];
+val _ =
+  let
+    val ctxt = \<^context>;
+    val [{value, bound, ...}] =
+      Concept_Type.values_headed_by \<^theory> \<^const_name>\<open>plus\<close>
+      |> filter (fn {const, ...} => dest_Const_name const = \<^const_name>\<open>dbl\<close>);
+  in
+    Test.check "the body of dbl at int.monoid, and its variable"
+      (value aconv Test.term ctxt "?x + (?x :: int)" andalso
+        bound = [Test.term ctxt "?x :: int"])
+  end;
+val _ = values \<^const_name>\<open>Suc\<close> [];
+val _ = values \<^const_name>\<open>id\<close> [("monoid.one cmp = id", "!")];
 \<close>
 
 
@@ -99,6 +136,50 @@ val _ = values \<^const_name>\<open>qn\<close>
   ("dbl lb = qn", "!")];
 val _ = values \<^const_name>\<open>near.plus\<close>
  [("monoid.mult (near.add ?S) = near.plus ?S", "?")];
+\<close>
+
+
+section \<open>Clauses that are not transparent\<close>
+
+text \<open>A leaf that does not unfold gives no value, neither where it is read as it stands nor where a
+  header maps a field to it.  zu: a monoid no clause of which is transparent; zv: one whose clause
+  one is; zur: a ring whose clause zero alone is, its fields read also through ring.add\<close>
+
+consts um :: "int \<Rightarrow> int \<Rightarrow> int"  uo :: int  up :: "int \<Rightarrow> int \<Rightarrow> int"  uz :: int
+  un :: "int \<Rightarrow> int"
+
+setup \<open>fn thy =>
+  let
+    fun path p = map (rpair Position.none) (space_explode "." p);
+    fun def n concept wh thy =
+      Concept_Type.define_instance (Proof_Context.init_global thy)
+        {family = NONE, name = Binding.name n, define = true, concept = ([\<^typ>\<open>int\<close>], concept),
+         params = [], where_ = Concept_Type.Clauses (map (apsnd (apfst path)) wh), premises = []}
+        thy
+      |> snd;
+    val monoid = [("carrier", "UNIV"), ("mult", "um"), ("one", "uo")];
+  in
+    thy
+    |> def "zu" \<^type_name>\<open>monoid\<close> (map (pair false) monoid)
+    |> def "zv" \<^type_name>\<open>monoid\<close> (map (fn c => (fst c = "one", c)) monoid)
+    |> def "zur" \<^type_name>\<open>ring\<close>
+      (map (fn c => (fst c = "zero", c))
+        (monoid @ [("plus", "up"), ("zero", "uz"), ("neg", "un")]))
+  end\<close>
+
+ML \<open>
+val values = Test.check_values \<^theory>;
+val _ = values \<^const_name>\<open>um\<close> [];
+val _ = values \<^const_name>\<open>uo\<close> [("monoid.one zv = uo", "!")];
+val _ = values \<^const_name>\<open>up\<close> [];
+val _ = values \<^const_name>\<open>un\<close> [];
+val _ =
+  values \<^const_name>\<open>uz\<close>
+    [("ring.zero zur = uz", "!"), ("monoid.one (group.monoid (ring.add zur)) = uz", "!")];
+(*the reads of the header on zur are not among the values of the fields of the concept*)
+val _ = values \<^const_name>\<open>ring.plus\<close>
+ [("monoid.mult (group.monoid (ring.add (pair_of.left ?S))) = ring.plus (pair_of.left ?S)", "?"),
+  ("monoid.mult (group.monoid (ring.add ?S)) = ring.plus ?S", "?")];
 \<close>
 
 

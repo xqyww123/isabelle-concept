@@ -27,10 +27,12 @@ sig
   datatype source_origin =
     From_Clause of Position.T | From_Major_Clause of Position.T | From_Member | Made of string
   type source =
-    {path: string list, term: term, fields: thm, forward: thm option, origin: source_origin}
+    {path: string list, term: term, fields: thm, forward: thm option, origin: source_origin,
+     in_simp: bool}
   type instance =
    {name: string, const: term, concept: parent, params: term list, premises: term list,
-    constraint: term, concept_eq: thm, family: string option, sources: source list}
+    constraint: term, concept_eq: thm, family: string option, sources: source list,
+    unfolds: bool list}
   val base_name: theory -> string
   val get_info: theory -> string -> info option
   val the_info: theory -> string -> info
@@ -47,6 +49,10 @@ sig
   val concept_equations: theory -> string -> thm list
   val instance_equations: theory -> string -> thm list
   val instance_leaf_equations: theory -> string -> thm list
+  val rewritten_by_simp: theory -> string -> bool
+  type named_leaf = {leaf: int, path: string list, read: term, unfolds: bool, pos: Position.T}
+  val named_leaves: theory -> string -> named_leaf list
+  val leaf_equation: theory -> string -> int -> thm
   val under_views_to: theory -> string -> term -> term option
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
@@ -85,6 +91,8 @@ sig
   val replaced_simpset: Proof.context -> simpset option
   val contextual_simpset: Proof.context -> simpset
   val keep_contextual_simpset: Proof.context -> Proof.context
+  datatype value_request = All_Instances | Instances of string list
+  val request_values: value_request -> Proof.context -> Proof.context
   val trace: bool Config.T
   val selector_rewrite: Proof.context -> cterm -> thm option
   val selector_conv: Proof.context -> conv
@@ -103,8 +111,8 @@ sig
   val is_UNIV: term -> bool
   val read_values: Proof.context -> term -> term
   type value_read =
-   {value: term, const: term, part: term, declared: string, from_instance: bool,
-    conditions: bool}
+   {value: term, bound: term list, const: term, part: term, declared: string,
+    from_instance: bool, conditions: bool}
   val values_headed_by: theory -> string -> value_read list
   val value_by_rewrites: Proof.context -> term -> term option
   datatype rewrite_origin =
@@ -187,8 +195,8 @@ sig
   | Where_Clauses of (string list * term) list
   val instance_where_clauses: theory -> string -> instance_where
   datatype wheres =
-    Clauses of ((string * Position.T) list * string) list
-  | Named of ((string * Position.T) * term) list
+    Clauses of (bool * ((string * Position.T) list * string)) list
+  | Named of (bool * ((string * Position.T) * term)) list
   val value_type: theory -> parent -> typ
   val part_type: theory -> string -> parent -> typ option
   val clause_type: theory -> parent -> (string * Position.T) list -> typ
@@ -295,13 +303,17 @@ datatype source_origin =
   N (c ?xs) = term, N being the views of path; the equation without premise where term and the
   views of path applied to the instance both have the hidden field True, the two tests of
   at_source_fixed; forward: concept (c ?xs) ==> concept u, u being term below the views of
-  major parents at its head*)
+  major parents at its head; in_simp: whether the user's simp rewrites the views of path on the
+  instance to term, fixed at the declaration; for the empty path, the views of major parents on
+  the instance, the instance = term itself being no rewrite rule*)
 type 'thm source_of =
-  {path: string list, term: term, fields: 'thm, forward: 'thm option, origin: source_origin};
+  {path: string list, term: term, fields: 'thm, forward: 'thm option, origin: source_origin,
+   in_simp: bool};
 type source = thm source_of;
 
-fun map_source f ({path, term, fields, forward, origin}: 'a source_of) : 'b source_of =
-  {path = path, term = term, fields = f fields, forward = Option.map f forward, origin = origin};
+fun map_source f ({path, term, fields, forward, origin, in_simp}: 'a source_of) : 'b source_of =
+  {path = path, term = term, fields = f fields, forward = Option.map f forward, origin = origin,
+   in_simp = in_simp};
 
 (*an instance constant applied to its parameters: the value of each leaf, and the premises of
   the instance, whose conjunction is the hidden field; def: x ?params == its canonical term;
@@ -310,15 +322,19 @@ fun map_source f ({path, term, fields, forward, origin}: 'a source_of) : 'b sour
   of them under the views to the type of the instance; without premise where the source it is
   taken from has none.  value_positions: for each leaf, the position of the clause that gave its
   value, as source_origin has it; none for a value taken over from the member that the instance
-  continues*)
+  continues.  unfolds: for each leaf, whether the user's simp rewrites it on the instance to its
+  value, fixed at the declaration; for a value taken over, as the member has it.  named: for
+  each leaf, whether it has a name (named_leaves)*)
 type instance_entry =
  {name: string, const: term, concept: parent, params: term list, values: term list,
-  value_positions: Position.T option list, premises: term list, def: stored, concept_eq: stored,
-  family: string option, sources: stored source_of list, whole: stored option};
+  value_positions: Position.T option list, unfolds: bool list, named: bool list,
+  premises: term list, def: stored, concept_eq: stored, family: string option,
+  sources: stored source_of list, whole: stored option};
 
 type instance =
  {name: string, const: term, concept: parent, params: term list, premises: term list,
-  constraint: term, concept_eq: thm, family: string option, sources: source list};
+  constraint: term, concept_eq: thm, family: string option, sources: source list,
+  unfolds: bool list};
 
 (*owners: type constructor ~> the concept owning it; equalities: a concept owning a type ~>
   equality as users see it*)
@@ -598,11 +614,11 @@ fun mk_constraint [] = \<^Const>\<open>True\<close>
   | mk_constraint premises = foldr1 HOLogic.mk_conj premises;
 
 fun instance_of thy
-    ({name, const, concept, params, premises, concept_eq, family, sources, ...}: instance_entry)
-    : instance =
+    ({name, const, concept, params, premises, concept_eq, family, sources, unfolds, ...}:
+      instance_entry) : instance =
   {name = name, const = const, concept = concept, params = params, premises = premises,
    constraint = mk_constraint premises, concept_eq = stored_in thy concept_eq, family = family,
-   sources = map (map_source (stored_in thy)) sources};
+   sources = map (map_source (stored_in thy)) sources, unfolds = unfolds};
 
 fun get_instance thy = Option.map (instance_of thy) o get_instance_entry thy;
 
@@ -617,6 +633,9 @@ fun base_name (_: theory) = concept_const;
 fun owner_of_type thy (Type (tyco, Ts)) =
       Option.map (rpair Ts) (Symtab.lookup (#owners (Data.get thy)) tyco)
   | owner_of_type _ _ = NONE;
+
+(*the concept of the type of a structure*)
+fun concept_of_structure thy t = swap (the (owner_of_type thy (fastype_of t)));
 
 (*the type constructor of the values of a concept*)
 fun type_constructor thy name =
@@ -1798,6 +1817,35 @@ fun contextual_simpset ctxt = the_default (Simplifier.simpset_of ctxt) (replaced
 fun keep_contextual_simpset ctxt =
   Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept) ctxt;
 
+(*A request that one run of the selector Simpset reads the values of all instances, or of these
+  ones, by their constants: where a leaf does not unfold and where the user's simp does not use a
+  source.  Made only for runs whose result is not stored as a rule or a form.  requested: what a
+  caller puts on the context that it hands to an entry; in_force: what put_selector_simpset makes
+  of it for that run, where it is no longer requested, so that an entry started inside the run
+  reads by the flags again; put_closing_simpset puts none in force*)
+datatype value_request = All_Instances | Instances of string list;
+
+structure Value_Request = Proof_Data
+(
+  type T = {requested: value_request option, in_force: value_request option};
+  fun init _ = {requested = NONE, in_force = NONE};
+);
+
+fun request_values request =
+  Value_Request.map (fn {in_force, ...} => {requested = SOME request, in_force = in_force});
+
+fun put_request_in_force ctxt =
+  Value_Request.put {requested = NONE, in_force = #requested (Value_Request.get ctxt)} ctxt;
+
+val no_request = Value_Request.put {requested = NONE, in_force = NONE};
+
+(*whether the request in force covers the instance with the constant x*)
+fun requested ctxt x =
+  (case #in_force (Value_Request.get ctxt) of
+    NONE => false
+  | SOME All_Instances => true
+  | SOME (Instances xs) => member (op =) xs x);
+
 (*where a left side of a simpset comes from: a rewrite rule, with or without premises; the
   selector simproc of the constant at its head; another procedure, with its name; a congruence
   rule, under which the simplifier assumes one side while it rewrites the other, or does not*)
@@ -1824,6 +1872,21 @@ fun value_of_equation (lhs, rhs) =
       else NONE
   | _ => NONE);
 
+(*A value \<lambda>xs. b as b with a schematic variable in place of each x, the variables outermost
+  first, named apart from the schematic variables of ts; with the constant at the head of b.
+  None where b has no constant at its head*)
+fun value_body ts v =
+  let
+    val (xs, b) = Term.strip_abs v;
+    val names = Name.variant_list (map (#1 o #1) (fold Term.add_vars ts [])) (map #1 xs);
+    val bound = map2 (fn x => fn (_, T) => Var ((x, 0), T)) names xs;
+    val body = Term.subst_bounds (rev bound, b);
+  in
+    (case Term.head_of body of
+      Const (c, _) => SOME (c, (body, bound))
+    | _ => NONE)
+  end;
+
 (*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
   the entries to run it, each within a bound.  A procedure that the selector Simpset calls
   gets a context with the counters of the entry*)
@@ -1840,8 +1903,9 @@ local
   premises and those whose only premise is concept _, by the constant at the head of the left
   side.  Permutative rules, whose two sides differ only in which variable stands where, are not
   among them: the simplifier applies them by the order of terms, and the estimates of
-  concept_match.ML do not follow them; values: what value_of_equation makes of these, by the
-  constant at the head of the value.
+  concept_match.ML do not follow them; values: what value_of_equation makes of these, each with
+  the body of its value and the variables in place of its abstractions (value_body), by the
+  constant at the head of the body.
   None when some left side has no constant at its head.  own: the constants whose selector
   simprocs the package has added (map_selector_simpset_own): a simproc named as the constant
   at the head of its left side is the selector simproc of that constant only then*)
@@ -1893,8 +1957,8 @@ fun with_heads own ss =
               Symtab.make_list
                 (map (fn eq => (dest_Const_name (Term.head_of (#1 eq)), eq)) equations),
             values =
-              Symtab.make_list (map_filter value_of_equation equations |> map_filter (fn eq =>
-                (case Term.head_of (#2 eq) of Const (c, _) => SOME (c, eq) | _ => NONE))),
+              Symtab.make_list (map_filter value_of_equation equations |> map_filter (fn (l, v) =>
+                value_body [l, v] v |> Option.map (fn (c, body) => (c, (l, body))))),
             procedure = exists (fn (_, Procedure _) => true | _ => false) lhss,
             extended =
               let
@@ -1949,7 +2013,8 @@ structure Selector_Simpset = Generic_Data
     simpset * Symtab.set *
     {heads: (typ * left_side_origin * (term * int)) list Symtab.table,
      others: (string * typ) list list Symtab.table,
-     rules: (term * term) list Symtab.table, values: (term * term) list Symtab.table,
+     rules: (term * term) list Symtab.table,
+     values: (term * (term * term list)) list Symtab.table,
      procedure: bool, extended: bool}
       option lazy;
   val empty = with_heads Symtab.empty selector_simpset_init;
@@ -1962,14 +2027,16 @@ fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
 
 (*the context having the selector Simpset as simpset, with the premises that a surrounding
   simplification has assumed (put_simpset alone drops them).  The simpset that it replaces is
-  that of the simp call where none is noted (4.13 of the cache plan)*)
+  that of the simp call where none is noted (4.13 of the cache plan).  The request of the caller,
+  or none, is in force*)
 fun put_selector_simpset ctxt =
   ctxt
   |> note_call_simpset (Simplifier.simpset_of ctxt)
   |> keep_contextual_simpset
   |> Simplifier.put_simpset (selector_simpset_of ctxt)
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
-  |> Config.put making_form_config true;
+  |> Config.put making_form_config true
+  |> put_request_in_force;
 
 in
 
@@ -2168,9 +2235,9 @@ val condition_solver_step_limit =
     (K 400);
 
 (*ctxt with the closing simpset: where the conditions of rules are closed.  Whether a form is
-  being made stays as ctxt has it*)
+  being made stays as ctxt has it; no request is in force*)
 fun put_closing_simpset (Closing_Simpset ss) ctxt =
-  Simplifier.put_simpset ss ctxt;
+  Simplifier.put_simpset ss ctxt |> no_request;
 
 (*ct rewritten once as in asm_lr_rewrite by the closing simpset, with the premises of ctxt that it
   lacks, in beta-eta normal form, on a context in which a form is made; none where the
@@ -2306,11 +2373,79 @@ fun skeleton_value thy t =
       | NONE => made ())
   end;
 
-(*the value of a selector on a structure, ct being the selector applied to the structure: that
-  of skeleton_value, at ct*)
+(*that of skeleton_value at ct*)
+fun value_at thy ct =
+  skeleton_value thy (Thm.term_of ct) |> Option.map (at_cterm ct o Thm.transfer thy);
+
+(*The instance whose leaf a selector on a structure reads, as the reading walks: below the views
+  of major parents, and through the slot of a view with a qualifier that holds a leaf, a slot
+  that a header maps included.  The instance, the instance term, the number of the leaf, and the
+  function that puts a term in place of the instance term in t; none where the walk meets a slot
+  to which a header gives a value, or a term that is neither an instance on all its parameters
+  nor a view on one structure*)
+fun instance_leaf thy t =
+  let
+    fun walk k w around =
+      (case dest_head thy w of
+        SOME (Instance_Head inst, _, _) => SOME (inst, w, k, around)
+      | SOME (Major_Head _, _, [s]) => walk k s (around o curry (op $) (Term.head_of w))
+      | SOME (View_Head {slots, ...}, _, [s]) =>
+          (case nth slots k of
+            Leaf j => walk j s (around o curry (op $) (Term.head_of w))
+          | Given _ => NONE)
+      | _ => NONE);
+  in
+    (case t of
+      (f as Const (c, _)) $ w =>
+        (case get_kind thy c of
+          SOME (Leaf_Sel k) => walk k w (curry (op $) f)
+        | _ => NONE)
+    | _ => NONE)
+  end;
+
+(*the member of its family that an instance continues, at the instance term x*)
+fun member_term thy (inst as {sources, ...}: instance_entry) x =
+  sources |> get_first (fn {origin = From_Member, term, ...} =>
+      SOME (instance_term thy inst (fastype_of (Term.head_of x)) (snd (strip_comb x)) term)
+    | _ => NONE);
+
+(*The value of a selector on a structure, ct being the selector applied to the structure: that of
+  skeleton_value, at ct, where the selector reads a leaf of an instance x that unfolds, or that
+  the request in force covers.  Where it does not unfold: what the reading gives with a variable
+  in place of x, which only a header's mapping answers; else, for a leaf that x takes over from
+  the member it continues, that leaf read on the member*)
 fun stored_value ctxt ct =
-  let val thy = Proof_Context.theory_of ctxt
-  in skeleton_value thy (Thm.term_of ct) |> Option.map (at_cterm ct o Thm.transfer thy) end;
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val t = Thm.term_of ct;
+  in
+    (case instance_leaf thy t of
+      SOME (inst as {name, unfolds, value_positions, ...}, x, j, around) =>
+        if nth unfolds j orelse requested ctxt name then value_at thy ct
+        else
+          (case
+            skeleton_value thy (around (Var (("x", Term.maxidx_of_term t + 1), fastype_of x)))
+            |> Option.map (at_cterm ct o Thm.transfer thy)
+           of
+            NONE =>
+              if is_some (nth value_positions j) then NONE
+              else
+                member_term thy inst x |> Option.mapPartial (fn m =>
+                  let val on_m = Thm.cterm_of ctxt (read_leaf thy (concept_of_structure thy m) j m)
+                  in
+                    (case (value_at thy ct, value_at thy on_m) of
+                      (SOME l, SOME r) => join_converted (l, r)
+                    | _ => NONE)
+                  end)
+          | value => value)
+    | NONE => value_at thy ct)
+  end;
+
+(*t is a selector that reads a leaf of an instance that does not unfold*)
+fun reads_folded_leaf thy t =
+  (case instance_leaf thy t of
+    SOME ({unfolds, ...}, _, j, _) => not (nth unfolds j)
+  | NONE => false);
 
 (*the case constant of a datatype with one constructor: the constructor and the case theorem,
   both of the registration of the datatype that has this case constant*)
@@ -2430,14 +2565,16 @@ fun read_values ctxt =
       | value _ = NONE;
   in Pattern.rewrite_term thy [] [value] end;
 
-(*a value of a field as it is compared with another: rewritten by the selector Simpset, with
-  nothing assumed, then once more with the values that begin with a pattern, so that values
-  the selector Simpset makes equal stay equal; beta-eta normal.  It runs where no table of
-  searches is open: concept_pattern_values is not in their key*)
+(*a value of a field as it is compared with another: rewritten by the selector Simpset with the
+  values of all instances, with nothing assumed, then once more with the values that begin with a
+  pattern, so that values the selector Simpset makes equal stay equal; beta-eta normal.  It runs
+  where no table of searches is open: concept_pattern_values is not in their key*)
 fun value_conv ctxt =
-  selector_conv ctxt then_conv
-  selector_conv (Config.put pattern_values true ctxt) then_conv
-  Drule.beta_eta_conversion;
+  let val ctxt' = request_values All_Instances ctxt in
+    selector_conv ctxt' then_conv
+    selector_conv (Config.put pattern_values true ctxt') then_conv
+    Drule.beta_eta_conversion
+  end;
 
 (*two values t and u of a field compared: the same, as they stand or so rewritten, with
   t == u; different, with what t and u are rewritten to; or not told apart, where the steps do
@@ -2492,8 +2629,7 @@ fun concept_at ctxt t th =
         (Thm.symmetric (concept_below_views ctxt t))))
     th;
 
-(*the concept of the type of a structure, and its leaves*)
-fun concept_of_structure thy t = swap (the (owner_of_type thy (fastype_of t)));
+(*the leaves of a structure*)
 fun leaves_of thy t = flat_leaves thy (concept_of_structure thy t);
 
 (*the equations that same gives of what the accessor of each leaf, by the number of the leaf,
@@ -2706,6 +2842,11 @@ fun moved_equation ctxt n node eq =
 datatype 'a leaves =
   Read of 'a | Pulled of int * string list * thm | Moved of int * int * thm;
 
+(*f applied to what Read carries*)
+fun map_read f (Read a) = Read (f a)
+  | map_read _ (Pulled made) = Pulled made
+  | map_read _ (Moved made) = Moved made;
+
 (*The closure of the given sources of a structure, the given ones first: of an instance, whose
   paths start at it; or of c S, the node equations N (c ?S) = r of a view c being its sources,
   those that the header writes given.  A view c' with a qualifier on the path of a source,
@@ -2763,7 +2904,8 @@ fun closed_sources thy given =
   Where several are made for one path, with other terms: the first whose term needs no
   condition, its hidden field being True, else the first.  So where some source of the closure
   at a path has no premise, the one stored there has none, which the rule above relies on.
-  The order of the clauses decides only between terms of which all need a condition, or none*)
+  The order of the clauses decides only between terms of which all need a condition, or none.
+  Only a source that the user's simp uses (the bool with each) stops simp at its path*)
 fun kept_sources ctxt x closure =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2775,15 +2917,15 @@ fun kept_sources ctxt x closure =
     fun reached (source as (_, (path, _))) =
       not (made source) orelse
       null (moved_paths thy path) andalso
-      not (closure |> exists (fn ((_, path_term' as (path', _)), _) =>
-        not (null path') andalso length path' < length path andalso
+      not (closure |> exists (fn (((_, path_term' as (path', _)), in_simp), _) =>
+        in_simp andalso not (null path') andalso length path' < length path andalso
         is_prefix (op =) path' path andalso without_premise path_term'));
-    val candidates = filter (reached o #1) closure;
-    fun kept (source as (_, (path, t)), _) =
+    val candidates = filter (reached o #1 o #1) closure;
+    fun kept (((source as (_, (path, t))), _), _) =
       not (made source) orelse
       let
         val terms =
-          candidates |> map_filter (fn (source' as (_, (path', t')), _) =>
+          candidates |> map_filter (fn ((source' as (_, (path', t')), _), _) =>
             if made source' andalso path' = path then SOME t' else NONE);
       in t aconv the_default (hd terms) (find_first (is_some o concept_holds ctxt) terms) end;
   in filter kept candidates end;
@@ -2926,11 +3068,22 @@ fun source_at thy t =
 (*the equation of t with its source, where source_at finds one; with its premises concept _.
   The view of a major parent of an instance x with a source s of its own type has the equation
   v x = v s under the premises of x = s: the view keeps the hidden field.  Views above it follow
-  by congruence*)
+  by congruence.  Views of x only where the user's simp uses the source, or the request in force
+  covers x; x itself always*)
 fun source_equation ctxt t =
-  source_at (Proof_Context.theory_of ctxt) t |> Option.map
-    (fn (x, At_Views source) => at_source ctxt x t source
-      | (x, Of_Whole source) => cong ctxt (fn u => Term.head_of t $ u) (at_source ctxt x x source));
+  let
+    fun used x ({in_simp, ...}: stored source_of) =
+      in_simp orelse requested ctxt (dest_Const_name (Term.head_of x));
+  in
+    (case source_at (Proof_Context.theory_of ctxt) t of
+      SOME (x, At_Views (source as {path, ...})) =>
+        if null path orelse used x source then SOME (at_source ctxt x t source) else NONE
+    | SOME (x, Of_Whole source) =>
+        if used x source
+        then SOME (cong ctxt (fn u => Term.head_of t $ u) (at_source ctxt x x source))
+        else NONE
+    | NONE => NONE)
+  end;
 
 
 (*nx = r for views nx of a view of a structure and the term r that the header gives them as,
@@ -3042,18 +3195,62 @@ fun instance_leaf_equations thy name =
           else Thm.implies_intr (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (mk_concept x)));
       in map (Drule.export_without_context o under) (leaf_values thy concept x) end);
 
+(*Whether the user's simp rewrites something on an instance by what its declaration gives: a
+  leaf of it unfolds, or simp uses a source of it.  The equation of the instance with a source
+  of its own type is no rewrite rule, and the equations of headers do not count.  False for a
+  name that is no instance constant*)
+fun rewritten_by_simp thy name =
+  (case get_instance_entry thy name of
+    SOME {unfolds, sources, ...} => exists I unfolds orelse exists #in_simp sources
+  | NONE => false);
+
+(*a leaf of an instance by its number, with its path, its read on the instance (read_leaf),
+  whether it unfolds, and the position of the clause that gives its value*)
+type named_leaf = {leaf: int, path: string list, read: term, unfolds: bool, pos: Position.T};
+
+(*The leaves of an instance that have a name x.f, f being the path of the leaf: those whose value
+  is not taken over from the member of its family that it continues, and to whose read no source
+  leads that simp uses whichever clauses are transparent: a source of a part of the instance.
+  Each read on the instance on its parameters, which are schematic, as are the type variables.
+  None for a name that is no instance constant*)
+fun named_leaves thy name =
+  (case get_instance_entry thy name of
+    SOME {const, concept, params, unfolds, named, value_positions, ...} =>
+      let val x = list_comb (const, params) in
+        map_index I named |> map_filter (fn (j, has_name) =>
+          if has_name then
+            SOME {leaf = j, path = leaf_path thy concept j,
+              read = Logic.varify_global (read_leaf thy concept j x), unfolds = nth unfolds j,
+              pos = the (nth value_positions j)}
+          else NONE)
+      end
+  | NONE => []);
+
+(*The equation of the leaf j of named_leaves, the fact x.f: its read on the instance on its
+  parameters = the value that the declaration stores, as written, whether or not it unfolds or
+  begins with a pattern, and not rewritten further.  Without premise: it holds by the definitions
+  alone.  The parameters and type variables schematic*)
+fun leaf_equation thy name j =
+  let
+    val {const, concept, params, ...} = the (get_instance_entry thy name);
+    val ctxt = Proof_Context.init_global thy;
+    val ct = Thm.cterm_of ctxt (read_leaf thy concept j (list_comb (const, params)));
+  in Drule.export_without_context (HOLogic.mk_obj_eq (the (value_at thy ct))) end;
+
 
 (** the values of the fields of instances and concepts, by the constants at their heads **)
 
-(*const on the structure term part is value, all parameters and type variables schematic: the value
-  of a field, read to the end (read_values), or the right side of an equation of rewrites.
-  declared: the instance whose constant is at the head of part below its views, or the concept
-  with the views of whose header part is made, on a variable structure; from_instance: which of
-  the two; conditions: whether the concept fact of part has a condition: for an instance one of
-  its own, for a concept that the variable is a structure of it*)
+(*const on the structure term part, applied to bound, is value, all parameters and type variables
+  schematic: of the value of a field, read to the end (read_values), or of the right side of an
+  equation of rewrites, the body below its abstractions, bound being the schematic variables in
+  their place, outermost first (value_body); [] for a value that is no abstraction.  declared:
+  the instance whose constant is at the head of part below its views, or the concept with the
+  views of whose header part is made, on a variable structure; from_instance: which of the two;
+  conditions: whether the concept fact of part has a condition: for an instance one of its own,
+  for a concept that the variable is a structure of it*)
 type value_read =
- {value: term, const: term, part: term, declared: string, from_instance: bool,
-  conditions: bool};
+ {value: term, bound: term list, const: term, part: term, declared: string,
+  from_instance: bool, conditions: bool};
 
 (*those of the fields: by the constant at the head of the value, then by the declaration*)
 structure Value_Reads = Theory_Data
@@ -3074,10 +3271,11 @@ fun fields_of thy p t =
       | (_, (View_Child {views, parent, ...}, _)) =>
           fields_of thy parent (view_at thy p views t));
 
-(*The values of these fields, selectors on parts of what is declared.  Left out: a field
-  that has no value, or one that begins with a pattern; a value that is an abstraction, a
-  parameter or UNIV, or the same field of a parameter, as the product of a subgroup is that of
-  its group*)
+(*The values of these fields, selectors on parts of what is declared, as the user's simp reads
+  them.  Left out: a field that has no value, or one that begins with a pattern; a value whose
+  body has no constant at its head, as a parameter; one whose body is UNIV, or the same field of
+  a parameter, as the product of a subgroup is that of its group, or a read of a leaf of an
+  instance that does not unfold*)
 fun add_values {declared, from_instance, conditions} fields thy =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -3085,16 +3283,21 @@ fun add_values {declared, from_instance, conditions} fields thy =
           c = c' andalso is_none (dest_head thy (#2 (strip_views thy w)))
       | same_field _ _ = false;
     fun value_read (t as (const as Const (c, _)) $ part) =
-      let val v = Envir.beta_eta_contract (read_values ctxt t) in
-        (case Term.head_of v of
-          Const (c', _) =>
-            if v aconv t orelse is_UNIV v orelse same_field c v then NONE
-            else
-              SOME (c',
-               {value = Logic.varify_global v, const = Logic.varify_types_global const,
-                part = Logic.varify_global part, declared = declared,
-                from_instance = from_instance, conditions = conditions})
-        | _ => NONE)
+      let
+        val v = Envir.beta_eta_contract (read_values ctxt t);
+        val (part', v') = apply2 Logic.varify_global (part, v);
+      in
+        if v aconv t then NONE
+        else
+          (case value_body [part', v'] v' of
+            SOME (c', (body, bound)) =>
+              if is_UNIV body orelse same_field c body orelse reads_folded_leaf thy body then NONE
+              else
+                SOME (c',
+                 {value = body, bound = bound, const = Logic.varify_types_global const,
+                  part = part', declared = declared, from_instance = from_instance,
+                  conditions = conditions})
+          | NONE => NONE)
       end;
     val reads = Symtab.make_list (map_filter value_read fields);
   in
@@ -3127,19 +3330,19 @@ fun instance_below_views thy w =
     SOME (Instance_Head inst, _, _) => SOME inst
   | _ => NONE);
 
-(*The values with the constant c at their head: those of the fields, and the right sides of the
-  equations of rewrites, read off the selector Simpset of the theory, whose part is an instance
-  under views.  In the order of the names of the declarations; of one declaration the fields
-  first, in the order of fields_of*)
+(*The values with the constant c at the head of their bodies: those of the fields, and the right
+  sides of the equations of rewrites, read off the selector Simpset of the theory, whose part is
+  an instance under views.  In the order of the names of the declarations; of one declaration
+  the fields first, in the order of fields_of*)
 fun values_headed_by thy c =
   let
-    fun by_rewrites (const $ part, value) =
+    fun by_rewrites (const $ part, (value, bound)) =
       (case instance_below_views thy part of
         SOME {name, premises, ...} =>
           if is_UNIV value then NONE
           else
-            SOME {value = value, const = const, part = part, declared = name, from_instance = true,
-              conditions = not (null premises)}
+            SOME {value = value, bound = bound, const = const, part = part, declared = name,
+              from_instance = true, conditions = not (null premises)}
       | NONE => NONE);
     val fields =
       maps #2 (these (Option.map Symtab.dest (Symtab.lookup (Value_Reads.get thy) c)));
@@ -3759,17 +3962,51 @@ fun pairs ctxt news rels =
     map_filter (fn (c, w) => if new c andalso is_instance ctxt c then SOME w else NONE) inners
   end;
 
-(*a term as a candidate of MePo, when a text of it reads back and the name written with it
-  denotes an equation*)
+(*an equation as a candidate of MePo by a name that reads back to it*)
+fun named_candidate name th =
+  {name = K name, thm = Lazy.value th, prop = Thm.prop_of th,
+   stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.Simp)};
+
+(*the name x.f of t, the read of a leaf of an instance x that has a name (named_leaves), with
+  its theorem, where the context has a fact of that name: the name of x as a fact name with the
+  path f of the leaf*)
+fun leaf_fact ctxt t =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case instance_leaf thy t of
+      SOME ({name, concept, named, ...}, x, j, _) =>
+        if nth named j andalso read_leaf thy concept j x aconv t then
+          let val fact = Long_Name.append name (implode_path (leaf_path thy concept j)) in
+            if Facts.defined (Proof_Context.facts_of_fact ctxt fact) fact then
+              let val text = #2 (Proof_Context.markup_extern_fact ctxt fact) in
+                (case try (Sledgehammer_Util.thms_of_name ctxt) text of
+                  SOME [th] => SOME (text, th)
+                | _ => NONE)
+              end
+            else NONE
+          end
+        else NONE
+    | NONE => NONE)
+  end;
+
+(*a term as a candidate of MePo: by the name x.f of leaf_fact, where concept_selector gives no
+  equation on the term or the same theorem; else by concept_selector, where a text of the term
+  reads back and the name written with it denotes an equation*)
 fun candidate ctxt t =
-  text_of Roundtrip_Syntax.string_of_term ctxt t |> Option.mapPartial (fn text =>
-    let val name = "[[concept_selector " ^ Symbol_Pos.quote_string_qq text ^ "]]" in
-      (case try (Sledgehammer_Util.thms_of_name ctxt) name of
-        SOME [th] =>
-          SOME {name = K name, thm = Lazy.value th, prop = Thm.prop_of th,
-            stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.Simp)}
-      | _ => NONE)
-    end);
+  let
+    val by_selector =
+      text_of Roundtrip_Syntax.string_of_term ctxt t |> Option.mapPartial (fn text =>
+        let val name = "[[concept_selector " ^ Symbol_Pos.quote_string_qq text ^ "]]" in
+          (case try (Sledgehammer_Util.thms_of_name ctxt) name of
+            SOME [th] => SOME (name, th)
+          | _ => NONE)
+        end);
+    val chosen =
+      (case (leaf_fact ctxt t, by_selector) of
+        (SOME named, NONE) => SOME named
+      | (SOME (named as (_, th)), SOME (selected as (_, th'))) =>
+          SOME (if Thm.prop_of th aconv Thm.prop_of th' then named else selected)
+      | (NONE, selected) => selected);
+  in Option.map (uncurry named_candidate) chosen end;
 
 val _ =
   Theory.setup (Context.theory_map (Sledgehammer_MePo.add_trigger "concept_selector"
@@ -4177,7 +4414,7 @@ fun check_declaration thy b args parent items =
         val n = Binding.name_of x;
         val at = quote n ^ Position.here (Binding.pos_of x);
       in
-        if member (op =) ["others", "\<S>"] n then
+        if member (op =) ["others", "\<S>", "ambient", "of_concept"] n then
           error ("Illegal component name " ^ quote n ^ " in concept " ^ quote cname ^
             ": this name is reserved")
         else if n = cname then
@@ -4478,9 +4715,10 @@ fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse
               eqs @ [pulled_equation ctxt'' N' node (nth eqs i)]
           | equation (Moved (i, n, node), _) eqs =
               eqs @ [moved_equation ctxt'' n node (nth eqs i)];
+        (*simp uses every node equation*)
         val nodes =
-          kept_sources ctxt'' (c $ S) (closure ~~ fold equation closure [])
-          |> map (fn ((_, (N, _)), th) => (N, store (Drule.export_without_context th)));
+          kept_sources ctxt'' (c $ S) (map (rpair true) closure ~~ fold equation closure [])
+          |> map (fn (((_, (N, _)), _), th) => (N, store (Drule.export_without_context th)));
       in (view_consts @ [c], put_nodes cname nodes name thy'') end;
 
     val (_, thy2) =
@@ -4727,23 +4965,25 @@ fun passed_to thy member params =
   of major parents at its head: it is kept for each such source*)
 fun add_implication c th thy =
   let
-    val inst as {name, const, concept, params, values, value_positions, premises, def, concept_eq,
-      family, sources, whole} = the (get_instance_entry thy c);
+    val inst as {name, const, concept, params, values, value_positions, unfolds, named, premises,
+      def, concept_eq, family, sources, whole} = the (get_instance_entry thy c);
     val prop = Thm.prop_of th;
     val u = structure_of prop;
     val (head, args) = strip_comb (premise_structure_of prop);
     (*a stored term of the instance at the types and the arguments of the theorem*)
     val at = instance_term thy inst (fastype_of head) args;
     val sources' =
-      sources |> map (fn source as {path, term, fields, origin, ...} =>
+      sources |> map (fn source as {path, term, fields, origin, in_simp, ...} =>
         if below_major_views thy (at term) aconv u
-        then {path = path, term = term, fields = fields, forward = SOME (store th), origin = origin}
+        then
+          {path = path, term = term, fields = fields, forward = SOME (store th), origin = origin,
+           in_simp = in_simp}
         else source);
   in
     thy |> put_instance
      {name = name, const = const, concept = concept, params = params, values = values,
-      value_positions = value_positions, premises = premises, def = def,
-      concept_eq = concept_eq, family = family, sources = sources', whole = whole}
+      value_positions = value_positions, unfolds = unfolds, named = named, premises = premises,
+      def = def, concept_eq = concept_eq, family = family, sources = sources', whole = whole}
   end;
 
 
@@ -4751,10 +4991,11 @@ fun add_implication c th thy =
 
 (*how the leaves of an instance are given: by clauses, each a path and the source of its
   right-hand side, the clause of the path others standing for others = t; or by named clauses,
-  each a name and a term that gives every leaf*)
+  each a name and a term that gives every leaf.  Each clause with whether it is transparent:
+  marked (transparent)*)
 datatype wheres =
-  Clauses of ((string * Position.T) list * string) list
-| Named of ((string * Position.T) * term) list;
+  Clauses of (bool * ((string * Position.T) list * string)) list
+| Named of (bool * ((string * Position.T) * term)) list;
 
 (*the constant x :: params => D, its value built from the where clauses, its hidden field the
   conjunction of the premises.  A node that a clause gives as a whole has the term of the
@@ -4773,16 +5014,29 @@ datatype wheres =
   of D itself and no clause walks the major chain alone, no constant is made: the given values
   are checked against that member, which is returned.
   The term returned is the structure that the declaration stands for on its parameters: the new
-  constant on them; without define, that member on the parameters as it takes them*)
+  constant on them; without define, that member on the parameters as it takes them.
+  Which clauses are transparent decides what the user's simp rewrites on the instance.  A source
+  of the instance's own type that a clause gives makes it an alias: then that source, and the
+  sources of views recognised of the same others = t, are in the user's simp where the clause is
+  transparent; any other source always is.  A leaf unfolds, where its value is taken over from a
+  member, as that member's does; where its value is that leaf read on the term of a source that a
+  clause gives, where that clause is transparent for an alias, always for any other source; else
+  where some clause that gives it is transparent*)
 fun define_instance ctxt {family, name = b, define, concept = p_D, params, where_, premises} thy =
   let
     val xname = Binding.long_name_of b;
     val dname = Long_Name.base_name (#2 p_D);
     val leaves_D = flat_leaves thy p_D;
-    val (clauses, named) =
+    val (marked_clauses, marked_named) =
       (case where_ of Clauses clauses => (clauses, []) | Named named => ([], named));
-    val (others, clauses) =
-      List.partition (fn ([("others", _)], _) => true | _ => false) clauses;
+    val (marked_others, marked_clauses) =
+      List.partition (fn (_, ([("others", _)], _)) => true | _ => false) marked_clauses;
+    val clauses = map #2 marked_clauses;
+    val named = map #2 marked_named;
+    val others = map #2 marked_others;
+    (*whether each clause is transparent, by its number in read, and whether others = t is*)
+    val marks = map #1 marked_clauses @ map #1 marked_named;
+    val others_mark = (case marked_others of (mark, _) :: _ => mark | [] => false);
     val _ =
       (case others of
         _ :: ([(_, pos)], _) :: _ =>
@@ -5045,7 +5299,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       else NONE;
     (*others = t that gave a leaf, on an instance without another source on its major chain:
       the nearest node of D all of whose leaves are stored as they are read of t has the part
-      of t there as its source*)
+      of t there as its source; with the leaves of that node*)
     val recognised =
       (case others_term of
         SOME (t, pos, _) =>
@@ -5055,42 +5309,54 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
               (case under_views_to thy Q t of
                 NONE => NONE
               | SOME t_Q =>
-                  map_index (fn (j, _) =>
-                    compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q))
-                    (flat_leaves thy p_Q)
-                  |> all_agree |> Option.map (pair (views_to_node Q, t_Q, From_Clause pos))))
+                  let val leaves_Q = flat_leaves thy p_Q in
+                    map_index (fn (j, _) =>
+                      compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q)) leaves_Q
+                    |> all_agree
+                    |> Option.map (pair ((views_to_node Q, t_Q, From_Clause pos),
+                        0 upto length leaves_Q - 1))
+                  end))
       | NONE => NONE);
     val agreed = agreed @ (case recognised of SOME (_, ths) => ths | NONE => []);
-    (*the nodes with a source, by the constants of the views to the node, each with its term
+    (*others = t is the source of the whole instance*)
+    val alias_by_others =
+      (case recognised of SOME (((views, _, _), _), _) => null views | NONE => false);
+    (*The nodes with a source, by the constants of the views to the node, each with its term
       and the origin of its values: the node of the member that the
       instance continues; outside a family, the whole instance by its first named clause;
       the node of the clause chosen among those walking the major chain alone; each view
       with a qualifier that a clause gives as a whole, by the first such clause; the node
       recognised of others = t.  A clause by the position of the last name of its path, as
-      field_of*)
+      field_of.  Each with the number of its clause in read, and whether simp uses it only where
+      its clause is transparent, as a source of an alias: one of the instance's own type that a
+      clause gives, and the views recognised of the same others = t*)
     val sourced =
       (case provided of
-        SOME {layer, term, ...} => [(views_to_node layer, term, From_Member)]
+        SOME {layer, term, ...} => [((views_to_node layer, term, From_Member), (NONE, false))]
       | NONE =>
           (case named ~~ named_terms of
-            (((_, pos), _), t) :: _ => [([], t, From_Clause pos)]
+            (((_, pos), _), t) :: _ => [(([], t, From_Clause pos), (SOME 0, true))]
           | [] => [])) @
       (map_index I read
         |> map_filter (fn (i, ((path, _, Given_Node (_, _, views, {major, ...})), t)) =>
             let val pos = #2 (List.last path) in
               if not (null named) then NONE
-              else if SOME i = major_clause then SOME (views, t, From_Major_Clause pos)
-              else if not (List.last major) then SOME (views, t, From_Clause pos)
+              else if SOME i = major_clause then
+                SOME ((views, t, From_Major_Clause pos), (SOME i, null views))
+              else if not (List.last major) then
+                SOME ((views, t, From_Clause pos), (SOME i, false))
               else NONE
             end
           | _ => NONE)) @
-      the_list (Option.map #1 recognised)
-      |> distinct (fn ((views, _, _), (views', _, _)) => views = views');
+      the_list (Option.map (fn (((views, t, origin), _), _) =>
+        ((views, t, origin), (NONE, null views))) recognised)
+      |> distinct (fn (((views, _, _), _), ((views', _, _), _)) => views = views');
     (*others = t that gave a leaf of a view with a qualifier, also beside a source of the major
       chain: where no source covers the view (one whose path is not empty and leads to it, a
       clause that gives it as a whole among them), its header fixes none of its leaves to a
       value, and every leaf of it is stored as it is read of C.q t, C declaring the view, C.q t
-      is its source, as if q = "C.q t" were written.  Views inside views are not reached*)
+      is its source, as if q = "C.q t" were written; with the leaves of D in the view.  Views
+      inside views are not reached*)
     val recognised_views =
       (case others_term of
         NONE => []
@@ -5102,7 +5368,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                     slot holds one, so that a position here is the index of a slot*)
                   val leaves = map_filter (fn Leaf j => SOME j | Given _ => NONE) slots;
                   val covered =
-                    sourced |> exists (fn (views', _, _) =>
+                    sourced |> exists (fn ((views', _, _), _) =>
                       not (null views') andalso is_prefix (op =) views' views);
                 in
                   if length leaves < length slots orelse covered orelse
@@ -5114,12 +5380,30 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                       let val K = apply_views thy [c] t_C in
                         map_index (fn (r, j) =>
                           compare_values ctxt (nth values j) (read_leaf thy parent r K)) leaves
-                        |> all_agree |> Option.map (pair (views, K, From_Clause pos))
+                        |> all_agree |> Option.map (pair ((views, K, From_Clause pos), leaves))
                       end)
                 end
               | _ => NONE));
     val agreed = agreed @ maps #2 recognised_views;
-    val sourced = sourced @ map #1 recognised_views;
+    val sourced =
+      sourced @
+      map (fn ((source, _), _) => (source, (NONE, alias_by_others))) recognised_views;
+    (*whether the user's simp uses a source of sourced: a source of an alias where its clause
+      is transparent, any other always*)
+    fun in_simp (_, (clause, alias)) =
+      not alias orelse (case clause of SOME i => nth marks i | NONE => others_mark);
+    (*the leaves of the nodes of others = t that are sources*)
+    val others_leaves = maps (#2 o #1) (the_list recognised @ recognised_views);
+    (*whether a leaf unfolds*)
+    fun unfolds j =
+      (case stored j of
+        SOME (Inherited _) => nth (#unfolds (#entry (the provided))) j
+      | SOME (Written {clause = i, ...}) =>
+          (case find_first (fn (_, (clause, _)) => clause = SOME i) sourced of
+            SOME (_, (_, alias)) => not alias orelse nth marks i
+          | NONE => exists (fn {clause, ...} => nth marks clause) (given_to j))
+      | NONE =>
+          not alias_by_others andalso member (op =) others_leaves j orelse others_mark);
     (* the constant and its sealed definition *)
     fun defined () =
       let
@@ -5131,19 +5415,31 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         val (concept_eq, code_eq) =
           prove_definitional thy1 p_D def param_names lhs constraint value;
         val agreed' = map (Thm.transfer thy1) agreed;
-        fun entry sources whole : instance_entry =
+        val value_positions = map_index (value_position o #1) leaves_D;
+        fun entry sources whole names : instance_entry =
          {name = cname, const = c, concept = p_D, params = params, values = values,
-          value_positions = map_index (value_position o #1) leaves_D, premises = premises,
-          def = store (mk_meta_eq code_eq), concept_eq = store concept_eq, family = family,
-          sources = sources, whole = whole};
+          value_positions = value_positions, unfolds = map_index (unfolds o #1) leaves_D,
+          named = names, premises = premises, def = store (mk_meta_eq code_eq),
+          concept_eq = store concept_eq, family = family, sources = sources, whole = whole};
         (*the instance is entered first: that it agrees with its sources is read of it*)
-        val thy2 = put_instance (entry [] NONE) thy1;
+        val thy2 = put_instance (entry [] NONE []) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
         (*the sources that the clauses and the family give, then those that node equations make
-          of them, on terms; their equations are proved together, then those kept are stored*)
+          of them, on terms; their equations are proved together, then those kept are stored.
+          Each with whether the user's simp uses it, and whether it is a source of the instance
+          as an alias; a made one as the one it is made of*)
         val all_sources =
           closed_sources thy2
-            (sourced |> map (fn (views, t, origin) => (Read origin, (views, t))));
+            (sourced |> map (fn s as ((views, t, origin), (_, alias)) =>
+              (Read (origin, (in_simp s, alias)), (views, t))));
+        val all_simps =
+          fold (fn (leaves, _) => fn simps =>
+            simps @
+             [(case leaves of
+                Read (_, simp) => simp
+              | Pulled (i, _, _) => nth simps i
+              | Moved (i, _, _) => nth simps i)])
+            all_sources [];
         fun proved leaves_sources =
           prove_sources ctxt2 lhs agreed'
             (leaves_sources |> map (fn (leaves, (views, t)) =>
@@ -5152,9 +5448,12 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         (*the equation without premise where at_source_fixed gives one: forward being NONE and
           ctxt2 assuming no implication, it has no hypothesis, and wherever the source is used
           the two hidden fields are the same*)
+        val kept =
+          kept_sources ctxt2 lhs
+            (map2 (fn (source, (in_simp, alias)) => fn th => ((source, in_simp), (th, alias)))
+              (all_sources ~~ all_simps) (proved (map (apfst (map_read #1)) all_sources)));
         val sources =
-          kept_sources ctxt2 lhs (all_sources ~~ proved all_sources)
-          |> map (fn ((leaves, (views, t)), th) =>
+          kept |> map (fn (((leaves, (views, t)), in_simp), (th, _)) =>
             let
               (*the view c of the node equation N (c ?S) = r that made it*)
               fun made node = Made (hd (#1 (strip_views thy2 (lhs_of (Thm.prop_of node)))));
@@ -5162,11 +5461,22 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                 {path = views, term = t, fields = fields, forward = NONE,
                  origin =
                   (case leaves of
-                    Read origin => origin
+                    Read (origin, _) => origin
                   | Pulled (_, _, node) => made node
-                  | Moved (_, _, node) => made node)};
+                  | Moved (_, _, node) => made node),
+                 in_simp = in_simp};
               val eq = at_source_fixed ctxt2 lhs (apply_views thy2 views lhs) (source th);
             in source (if Thm.no_prems eq then store (Drule.export_without_context eq) else th) end);
+        (*A leaf has a name unless its value is taken over from the member, or a source kept
+          that is no source of the instance as an alias leads to it: simp rewrites the views
+          to that source first, whichever clauses are transparent*)
+        val part_paths =
+          kept |> map_filter (fn (((_, (views, _)), _), (_, alias)) =>
+            if alias orelse null views then NONE else SOME views);
+        fun has_name j =
+          is_some (nth value_positions j) andalso
+          let val views = #1 (strip_views thy2 (#2 (Term.dest_comb (read_leaf thy2 p_D j lhs))))
+          in not (exists (fn path => is_prefix (op =) path views) part_paths) end;
         (*the instance is the term of its first named clause: the equation of that source, or,
           where the instance continues a member of its family, proved on its own*)
         val whole =
@@ -5180,7 +5490,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                   SOME {fields, ...} => fields
                 | NONE => the_single (proved [(Read (From_Clause pos), ([], t))]))
           | [] => NONE);
-        val instance = entry sources whole;
+        val instance = entry sources whole (map_index (has_name o #1) leaves_D);
         (*this member provides the nodes of its major chain that nothing provides yet*)
         val provider: provider =
          {member = cname, shown = xname, theory = Context.theory_base_name thy,

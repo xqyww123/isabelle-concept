@@ -514,7 +514,7 @@ setup \<open>fn thy =>
     concept = ([\<^typ>\<open>int\<close>], \<^type_name>\<open>rp\<close>), params = [],
     where_ =
       Concept_Type.Clauses
-        (map (apfst (fn x => [(x, Position.none)]))
+        (map (pair true o apfst (fn x => [(x, Position.none)]))
           [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("sel", "{0}")]),
     premises = []} thy |> snd\<close>
 
