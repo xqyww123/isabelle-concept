@@ -399,55 +399,65 @@ val _ = check "the pre-read corner: elsewhere the structure's operation"
 \<close>
 
 text \<open>5.10: a whole assumption that is a trigger, an instance's name, says its concept of the
-  instance\<close>
+  instance.  hpw has a host of its own, ht_host: an instance without parameters brings its symbols
+  to the table of its host (6.3.2 class 5), and no concept below ht_magma has \<open>\<diamond>\<close> here\<close>
 
-concept_instance (in ht_magma) hpw: ht_cg
-  where cg_e = "ht_magma.elems \<S>"  op5 = "ht_magma.mul \<S>"
+concept 'a ht_host = ho_e :: "'a set"
+
+axiomatization hoF :: "'a \<Rightarrow> 'a ht_host"
+
+concept_instance (in ht_host) hpw: ht_cg
+  where cg_e = "ht_host.ho_e \<S>"  op5 = "\<lambda>x y. x"
   by -
 
-concept 'a ht_wt = "'a ht_magma" + a5 :: 'a + assumes q: "hpw" and c: "a5 \<diamond> a5 = a5"
+concept 'a ht_wt = "'a ht_host" + a5 :: 'a + assumes q: "hpw" and c: "a5 \<diamond> a5 = a5"
 
 ML \<open>
 val ctxt = \<^context>;
 val _ = check "5.10: the instance's name as an assumption"
   (stated @{thm ht_wt.q} aconv
-    schematic ctxt "Header_Test.ht_cg (ht_magma.hpw (ht_wt.ht_magma \<S>))");
-val _ = check "5.10: the symbol that it brings"
+    schematic ctxt "Header_Test.ht_cg (ht_host.hpw (ht_wt.ht_host \<S>))");
+val _ = check "5.10: the symbol, which the major parent brings too (class 5)"
   (stated @{thm ht_wt.c} aconv
     schematic ctxt
-      "ht_cg.op5 (ht_magma.hpw (ht_wt.ht_magma \<S>)) (ht_wt.a5 \<S>) (ht_wt.a5 \<S>) = ht_wt.a5 \<S>");
+      "ht_cg.op5 (ht_host.hpw (ht_wt.ht_host \<S>)) (ht_wt.a5 \<S>) (ht_wt.a5 \<S>) = ht_wt.a5 \<S>");
 \<close>
 
-text \<open>the same with the structure written at the instance's name\<close>
+text \<open>the same with the structure written at the instance's name.  The structure is hoF a5, not a
+  field: a field of ht_host would bring \<open>\<diamond>\<close> itself (6.3.2 classes 3 and 5)\<close>
 
-concept 'a ht_ws = "'a ht_magma" + M :: "'a ht_magma" + a5 :: 'a
-  + assumes q: "hpw\<^bsub>M\<^esub>" and c: "a5 \<diamond> a5 = a5"
+concept 'a ht_ws = "'a ht_magma" + a5 :: 'a
+  + assumes q: "hpw\<^bsub>hoF a5\<^esub>" and c: "a5 \<diamond> a5 = a5"
 
 ML \<open>
 val ctxt = \<^context>;
+
 val _ = check "5.10: the instance's name with its structure as an assumption"
   (stated @{thm ht_ws.q} aconv
-    schematic ctxt "Header_Test.ht_cg (ht_magma.hpw (ht_ws.M \<S>))");
+    schematic ctxt "Header_Test.ht_cg (ht_host.hpw (hoF (ht_ws.a5 \<S>)))");
+
 val _ = check "5.10: the symbol that it brings, with its structure"
   (stated @{thm ht_ws.c} aconv
     schematic ctxt
-      "ht_cg.op5 (ht_magma.hpw (ht_ws.M \<S>)) (ht_ws.a5 \<S>) (ht_ws.a5 \<S>) = ht_ws.a5 \<S>");
+      "ht_cg.op5 (ht_host.hpw (hoF (ht_ws.a5 \<S>))) (ht_ws.a5 \<S>) (ht_ws.a5 \<S>) = ht_ws.a5 \<S>");
 \<close>
 
 text \<open>the same with the long name of the instance\<close>
 
-concept 'a ht_ln = "'a ht_magma" + M :: "'a ht_magma" + a5 :: 'a
-  + assumes q: "ht_magma.hpw M" and c: "a5 \<diamond> a5 = a5"
+concept 'a ht_ln = "'a ht_magma" + a5 :: 'a
+  + assumes q: "ht_host.hpw (hoF a5)" and c: "a5 \<diamond> a5 = a5"
 
 ML \<open>
 val ctxt = \<^context>;
+
 val _ = check "5.10: the long name of an instance as an assumption"
   (stated @{thm ht_ln.q} aconv
-    schematic ctxt "Header_Test.ht_cg (ht_magma.hpw (ht_ln.M \<S>))");
+    schematic ctxt "Header_Test.ht_cg (ht_host.hpw (hoF (ht_ln.a5 \<S>)))");
+
 val _ = check "5.10: the symbol that it brings, with the long name"
   (stated @{thm ht_ln.c} aconv
     schematic ctxt
-      "ht_cg.op5 (ht_magma.hpw (ht_ln.M \<S>)) (ht_ln.a5 \<S>) (ht_ln.a5 \<S>) = ht_ln.a5 \<S>");
+      "ht_cg.op5 (ht_host.hpw (hoF (ht_ln.a5 \<S>))) (ht_ln.a5 \<S>) (ht_ln.a5 \<S>) = ht_ln.a5 \<S>");
 \<close>
 
 text \<open>the same with a composite name of a view: hs2.ht_cg is hs1.ht_cg (hs2.hs1 S)\<close>
@@ -487,9 +497,9 @@ fun named quoted written =
     "Please write its structure: \"\<diamond>\<^bsub>" ^ written ^ "\<^esub>\"",
     "At command \"concept\" (line 1)"];
 val _ =
-  [("hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>", "hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>"),
+  [("hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>", "hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>"),
    ("hpx {a5 \<diamond> a5}", "hpx {a5 \<diamond> a5}"),
-   ("ht_magma.hpw (hmF (a5 \<diamond> a5))", "ht_cg (ht_magma.hpw (hmF (a5 \<diamond> a5)))")]
+   ("ht_host.hpw (hoF (a5 \<diamond> a5))", "ht_cg (ht_host.hpw (hoF (a5 \<diamond> a5)))")]
   |> List.app (fn (q, quoted) =>
     refused_at line_one \<^theory>
       ("5.10: a symbol in the structure of " ^ q ^ " that only a later assumption brings")
@@ -501,7 +511,7 @@ val _ =
 text \<open>the assumption that a message quotes has its position, also where it is a structure term\<close>
 
 ML \<open>
-val _ = ["ht_cg (hqt {a5 \<diamond> a5})", "ht_magma.hpw (hmF (a5 \<diamond> a5))"] |> List.app (fn c =>
+val _ = ["ht_cg (hqt {a5 \<diamond> a5})", "ht_host.hpw (hoF (a5 \<diamond> a5))"] |> List.app (fn c =>
   refused_at line_one \<^theory> "the position of the assumption"
     (fn msg =>
       String.isPrefix "Notation \"\<diamond>\" (line 2) cannot be resolved inside \"ht_cg (" msg andalso
@@ -512,11 +522,12 @@ val _ = ["ht_cg (hqt {a5 \<diamond> a5})", "ht_magma.hpw (hmF (a5 \<diamond> a5)
 
 text \<open>the later assumption that H1.2 names is the first that provides the symbol, however it is
   written; where it has a trigger at its head, as C e with e as written; none whose for closes
-  it\<close>
+  it.  The structure of ht_host there is hoF a5, not a field: a field of ht_host would bring
+  \<open>\<diamond>\<close> (see ht_hm below)\<close>
 
 ML \<open>
 fun hy asms =
-  "concept 'a ht_hy = \"'a ht_magma\" + M :: \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a " ^
+  "concept 'a ht_hy = \"'a ht_magma\" + N :: \"'a set\" + a5 :: 'a " ^
   "+ assumes " ^ asms;
 val general =
   cat_lines
@@ -527,30 +538,58 @@ fun refused_with text asms =
   refused_at line_one \<^theory> ("H1.2: " ^ asms) (fn msg => msg = text) (hy asms);
 val in_set = "ht_cg (hqt {a5 \<diamond> a5})";
 val q_set = "q: \"" ^ in_set ^ "\"";
-val by_M = "ht_cg hpw\<^bsub>M\<^esub>";
-val p_M = "\"hpw\<^bsub>M\<^esub>\"";
-val _ = refused_with (named "hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>" by_M)
-  ("q: \"hpw\<^bsub>hmF (a5 \<diamond> a5)\<^esub>\" and p: " ^ p_M);
-val _ = refused_with (named "ht_cg (ht_magma.hpw (hmF (a5 \<diamond> a5)))" by_M)
-  ("q: \"ht_magma.hpw (hmF (a5 \<diamond> a5))\" and p: " ^ p_M);
-val _ = refused_with (named in_set by_M) (q_set ^ " and p: " ^ p_M);
-val _ = refused_with (named in_set "ht_cg hpw") (q_set ^ " and p: \"hpw\"");
+val by_F = "ht_cg hpw\<^bsub>hoF a5\<^esub>";
+val p_F = "\"hpw\<^bsub>hoF a5\<^esub>\"";
+val _ = refused_with (named "hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>" by_F)
+  ("q: \"hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>\" and p: " ^ p_F);
+val _ = refused_with (named "ht_cg (ht_host.hpw (hoF (a5 \<diamond> a5)))" by_F)
+  ("q: \"ht_host.hpw (hoF (a5 \<diamond> a5))\" and p: " ^ p_F);
+val _ = refused_with (named in_set by_F) (q_set ^ " and p: " ^ p_F);
 val _ = refused_with (named in_set "ht_cg (hpx N)") (q_set ^ " and p: \"hpx N\"");
-val _ = refused_with (named in_set by_M) (q_set ^ " and p1: " ^ p_M ^ " and p2: \"ht_cg (hqt N)\"");
-val _ = refused_with (named in_set "ht_cg (hqt N)") (q_set ^ " and p1: \"ht_cg (hqt N)\" and p2: " ^ p_M);
-val _ = refused_with general (q_set ^ " and p: \"hpw\<^bsub>K\<^esub>\" for K :: \"'a ht_magma\"");
+val _ = refused_with (named in_set by_F) (q_set ^ " and p1: " ^ p_F ^ " and p2: \"ht_cg (hqt N)\"");
+val _ = refused_with (named in_set "ht_cg (hqt N)") (q_set ^ " and p1: \"ht_cg (hqt N)\" and p2: " ^ p_F);
+val _ = refused_with general (q_set ^ " and p: \"hpw\<^bsub>K\<^esub>\" for K :: \"'a ht_host\"");
+\<close>
+
+text \<open>a field of ht_host brings the symbol of its instance hpw (6.3.2 classes 3 and 5): with one, the
+  header of the first row above reads\<close>
+
+concept 'a ht_hm = "'a ht_magma" + M :: "'a ht_host" + a5 :: 'a
+  + assumes q: "hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>" and p: "hpw\<^bsub>M\<^esub>"
+
+ML \<open>
+val _ = check "class 5 through a field"
+  (stated @{thm ht_hm.q} aconv
+    schematic \<^context>
+      ("Header_Test.ht_cg (ht_host.hpw (hoF (ht_cg.op5 (ht_host.hpw (ht_hm.M \<S>)) " ^
+       "(ht_hm.a5 \<S>) (ht_hm.a5 \<S>))))"));
+\<close>
+
+text \<open>below the host of hpw its symbol is in the table from the instance's declaration on (6.3.2
+  class 5): there the same assumptions read, the bare instance name as the later one\<close>
+
+concept 'a ht_hw = "'a ht_host" + a5 :: 'a
+  + assumes q: "ht_cg (hqt {a5 \<diamond> a5})" and p: "hpw"
+
+ML \<open>
+val _ = check "class 5 in a header below the host"
+  (stated @{thm ht_hw.q} aconv
+    schematic \<^context>
+      ("Header_Test.ht_cg (hqt {ht_cg.op5 (ht_host.hpw (ht_hw.ht_host \<S>)) (ht_hw.a5 \<S>) " ^
+       "(ht_hw.a5 \<S>)})"));
 \<close>
 
 text \<open>the structure that it names, written, reads\<close>
 
-concept 'a ht_hf = "'a ht_magma" + M :: "'a ht_magma" + a5 :: 'a
-  + assumes q: "ht_cg (hqt {a5 \<diamond>\<^bsub>ht_cg hpw\<^bsub>M\<^esub>\<^esub> a5})" and p: "hpw\<^bsub>M\<^esub>"
+concept 'a ht_hf = "'a ht_magma" + a5 :: 'a
+  + assumes q: "ht_cg (hqt {a5 \<diamond>\<^bsub>ht_cg hpw\<^bsub>hoF a5\<^esub>\<^esub> a5})" and p: "hpw\<^bsub>hoF a5\<^esub>"
 
 ML \<open>
+
 val _ = check "H1.2: the structure named, written"
   (stated @{thm ht_hf.q} aconv
     schematic \<^context>
-      ("Header_Test.ht_cg (hqt {ht_cg.op5 (ht_magma.hpw (ht_hf.M \<S>)) (ht_hf.a5 \<S>) " ^
+      ("Header_Test.ht_cg (hqt {ht_cg.op5 (ht_host.hpw (hoF (ht_hf.a5 \<S>))) (ht_hf.a5 \<S>) " ^
        "(ht_hf.a5 \<S>)})"));
 \<close>
 
@@ -698,7 +737,7 @@ text \<open>H1.2 for such an assumption: a later one is named as written where i
 ML \<open>
 val _ = refused_at line_one \<^theory> "H1.2: a later assumption through an abbreviation"
   (fn msg => msg = named in_set "ht_cg (hqt N)")
-  (hy (q_set ^ " and p1: \"hcg (hqt N)\" and p2: " ^ p_M));
+  (hy (q_set ^ " and p1: \"hcg (hqt N)\" and p2: " ^ p_F));
 val _ = refused_at line_one \<^theory> "H1.2: the assumption checked, through an abbreviation"
   (fn msg => msg = named "hcg (hqt {a5 \<diamond> a5})" "ht_cg (hqt N)")
   (hy "q: \"hcg (hqt {a5 \<diamond> a5})\" and p: \"ht_cg (hqt N)\"");
@@ -800,7 +839,7 @@ text \<open>the other shapes: (3), the third shape of design 6, the whole assump
   list.  Each has no class in the header and class 4 stored, so the same comparison refuses it.
   Each written as the text says is accepted, and H1.7 below holds for it\<close>
 
-context ht_magma
+context ht_host
 begin
 notation hpw (\<open>\<clubsuit>\<close>)
 end
@@ -818,8 +857,8 @@ val c264 = "concept 'a ht_c264 = \"'a ht_magma\" + N :: \"'a set\" + assumes ";
 val c265 = "concept 'a ht_c265 = \"'a ht_magma\" + N :: \"'a set\" + assumes ";
 val _ =
   refused \<^theory> "cost 26 (3): a symbol that a later assumption brings, an instance"
-    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hmF a5\<^esub>")
-    (c263 ^ "a: \"\<clubsuit>\" and p: \"ht_magma (hmF a5)\"");
+    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hoF a5\<^esub>")
+    (c263 ^ "a: \"\<clubsuit>\" and p: \"ht_host (hoF a5)\"");
 val _ =
   refused \<^theory> "cost 26 (4): a name key that Isabelle reads as an abbreviation"
     (fn msg => msg = not_shown "" "q" "ht_cg (hqt N)")
@@ -831,14 +870,14 @@ val _ =
 \<close>
 
 concept 'a ht_c263 = a5 :: 'a
-  + assumes a: "ht_cg \<clubsuit>\<^bsub>hmF a5\<^esub>" and p: "ht_magma (hmF a5)"
+  + assumes a: "ht_cg \<clubsuit>\<^bsub>hoF a5\<^esub>" and p: "ht_host (hoF a5)"
 concept 'a ht_c264 = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg (hqt N)"
 concept 'a ht_c265 = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg (hqt N)"
 
 ML \<open>
 val _ = check "cost 26 (3) written as the text says"
   (stated @{thm ht_c263.a} aconv
-    schematic \<^context> "Header_Test.ht_cg (ht_magma.hpw (hmF (ht_c263.a5 \<S>)))");
+    schematic \<^context> "Header_Test.ht_cg (ht_host.hpw (hoF (ht_c263.a5 \<S>)))");
 \<close>
 
 text \<open>the text is printed with the table that the refused proposition is read with: in (3) with a
@@ -851,8 +890,8 @@ concept 'a ht_pt = pt :: 'a
 ML \<open>
 val _ =
   refused \<^theory> "cost 26 (3): a later structure term without an own field"
-    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hmF (ht_pt.pt \<S>)\<^esub>")
-    "concept 'a ht_c26y = \"'a ht_pt\" + assumes a: \"\<clubsuit>\" and p: \"ht_magma (hmF pt)\"";
+    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hoF (ht_pt.pt \<S>)\<^esub>")
+    "concept 'a ht_c26y = \"'a ht_pt\" + assumes a: \"\<clubsuit>\" and p: \"ht_host (hoF pt)\"";
 val _ =
   refused \<^theory> "cost 26: a redex at the head"
     (fn msg => msg = not_shown "" "d" "ht_drel \<S>")
@@ -866,7 +905,7 @@ val _ =
 \<close>
 
 concept 'a ht_c26y = "'a ht_pt"
-  + assumes a: "ht_cg \<clubsuit>\<^bsub>hmF (ht_pt.pt \<S>)\<^esub>" and p: "ht_magma (hmF pt)"
+  + assumes a: "ht_cg \<clubsuit>\<^bsub>hoF (ht_pt.pt \<S>)\<^esub>" and p: "ht_host (hoF pt)"
 concept 'a ht_c26g = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg ((\<lambda>y. hqt y) N)"
 concept 'a ht_c26s = "'a ht_magma" + N :: "'a set"
   + op7 :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<boxplus>\<close> 70)

@@ -49,7 +49,7 @@ sig
   val declare_own: {concept: string, key: string, term: term} -> theory -> theory
   val declare_notation: {concept: string, name: string, term: term, mixfix: mixfix} ->
     theory -> theory
-  datatype category = Own | Major | View of string | Edge | Assumption | Import
+  datatype category = Own | Major | View of string | Edge | Assumption | Instance
   type entry =
    {key: string, term: term, pattern: typ, category: category, concept: string, id: id option}
   val table: theory -> string -> entry list
@@ -628,8 +628,9 @@ fun reserved_notation key =
 (*A cache of values computed from a theory: a value stays valid while the theory data that it
   is computed from, stamp, are the same values (pointer_eq; 6.3.1, P1.1); the last few stamps are
   kept.  f gets the cached function, for its recursive calls.  The data of the type layer that
-  the tables read are written for a concept before its declaration here (declared), which makes
-  a new value of Own_Entries.*)
+  the tables read are written for a concept before its declaration here (declared), and for an
+  instance before its name entry (nested_instance_declared), each of which makes a new value of
+  Own_Entries.*)
 fun theory_cache name (stamp: theory -> 'b) (same: 'b * 'b -> bool)
     (f: (theory -> string -> 'a) -> theory -> string -> 'a) : theory -> string -> 'a =
   let
@@ -1125,26 +1126,23 @@ fun declare_notation {concept, name, term, mixfix} thy =
 
 
 
-(*An import in the block of a concept of an instance in it without parameters (6.3.2 class 5):
-  the concept of the instance, its instance term over \<S>, and its identity, whose build
-  position orders the imports of the concept; a merge of theories does not reorder them*)
-type import = {concept: string, term: term, id: id};
+(*The nested concept instances of a concept without parameters (6.3.2 class 5), from its own
+  entries: each name entry whose head is the constant of an instance with no parameter but the
+  structure of its host.  Each with its concept, the entry's term C.x \<S> and its identity, by
+  build position, the same position by theory; an instance whose entry is superseded is none*)
+type instance_source = {concept: string, term: term, id: id};
 
-structure Imports = Theory_Data
-(
-  type T = import list Symtab.table;  (*by the importing concept*)
-  val empty = Symtab.empty;
-  val merge = Symtab.merge_list (fn (i: import, j: import) => #id i = #id j);
-);
-
-(*the imports of a concept, by build position, the same position by theory*)
-fun imports thy name =
-  these (Symtab.lookup (Imports.get thy) name)
-  |> sort (prod_ord int_ord string_ord o apply2 (fn {id = {build, theory}, ...}: import => (build, theory)));
-
-(*the theory data that the tables are computed from, and when two values are the same*)
-fun table_data thy = (Own_Entries.get thy, Imports.get thy);
-fun same_table_data ((a1, b1), (a2, b2)) = pointer_eq (a1, a2) andalso pointer_eq (b1, b2);
+fun instance_sources thy (own: own list) : instance_source list =
+  own
+  |> map_filter (fn {key, term, id} =>
+      (case (is_symbol_key key, head_of term) of
+        (false, Const (c, _)) =>
+          (case Concept_Type.get_instance thy c of
+            SOME {params = [_], concept = (_, d), ...} => SOME {concept = d, term = term, id = id}
+          | _ => NONE)
+      | _ => NONE))
+  |> sort (prod_ord int_ord string_ord o
+      apply2 (fn {id = {build, theory}, ...}: instance_source => (build, theory)));
 
 
 
@@ -1152,8 +1150,8 @@ fun same_table_data ((a1, b1), (a2, b2)) = pointer_eq (a1, a2) andalso pointer_e
 
 (*where an entry of a table comes from: the concept itself, its major parent, a view, an
   assumption of its header that says the structure under views of major parents (an edge), one
-  that says another structure, an import in its block*)
-datatype category = Own | Major | View of string | Edge | Assumption | Import;
+  that says another structure, a nested concept instance of it without parameters*)
+datatype category = Own | Major | View of string | Edge | Assumption | Instance;
 
 (*concept: the one that declares the entry; pattern: the type of the term*)
 type entry =
@@ -1243,13 +1241,12 @@ fun stored_class thy S prop =
   sources: as in the type world's part (Concept_Type_Notation_Table.part_with), its major parent
   and the edges of its header; views: each view with a qualifier, its name, its term over \<S>
   and its parent; others: the assumptions of its header that say another structure, each its
-  concept and its structure term over \<S>; imports: those in its block*)
+  concept and its structure term over \<S>*)
 type parts =
  {name: string, own: own list, above: string option,
   sources: Concept_Type_Notation_Table.source list,
   views: (string * term * Concept_Type.parent) list,
-  others: (string * term) list,
-  imports: import list};
+  others: (string * term) list};
 
 (*What a concept gets from its sources, at its type arguments, before its own entries displace
   any (6.3.2, 6.3.3).  The sources that say \<S>, its major parent and the edges of its header,
@@ -1257,10 +1254,11 @@ type parts =
   terms on a key stay, a conflict reported where the key is read; where the owner of the type of
   the major parent's structure has a key name, a source on another type brings nothing on it.
   Then on keys that are not there yet, the first coming first: the symbols of each view, from
-  left to right; of each other assumption of the header, in its order; given imported, the table
-  without imports, of each import in its block, by build position (an import may be of an
-  instance of the concept itself or of a concept below it, whose tables would need this one).*)
-fun inherited_of (table, imported) thy ({name, above, sources, views, others, imports, ...}: parts)
+  left to right; of each other assumption of the header, in its order; given class5, the table
+  without class 5 of the concept of each nested concept instance without parameters
+  (instance_sources), by build position (it may be the concept itself or a concept below it,
+  whose tables would need this one).*)
+fun inherited_of (table, class5) thy ({name, own, above, sources, views, others}: parts)
     : entry list =
   let
     val {parent, ...} = Concept_Type.the_info thy name;
@@ -1275,15 +1273,15 @@ fun inherited_of (table, imported) thy ({name, above, sources, views, others, im
     fun add_view (view, u, p as (_, view_concept)) =
       add (compose thy p u (View view) (table thy view_concept));
     fun add_assumption (d, u) = add (compose thy (parent_at thy d u) u Assumption (table thy d));
-    fun add_import base ({concept = d, term = u, ...}: import) =
-      add (compose thy (parent_at thy d u) u Import (base thy d));
+    fun add_instance base ({concept = d, term = u, ...}: instance_source) =
+      add (compose thy (parent_at thy d u) u Instance (base thy d));
   in
     parents
     |> fold add_view views
     |> fold add_assumption others
-    |> (case imported of
+    |> (case class5 of
         NONE => I
-      | SOME base => fold (add_import base) imports)
+      | SOME base => fold (add_instance base) (instance_sources thy own))
   end;
 
 (*the views of a concept with a qualifier, as parts have them*)
@@ -1299,8 +1297,7 @@ fun qualified_views thy name =
 fun stored_parts thy name : parts =
   let val {above, sources, ...} = Concept_Type_Notation_Table.part_of thy name in
     {name = name, own = own_entries thy name, above = above, sources = sources,
-     views = qualified_views thy name, others = other_structure_facts thy name,
-     imports = imports thy name}
+     views = qualified_views thy name, others = other_structure_facts thy name}
   end;
 
 (*The table of a concept from its parts, in the order of 6.8 P2.  Its own entries come first, by
@@ -1326,14 +1323,15 @@ fun compute_table tables thy name : entry list =
   if not (Symtab.defined (Own_Entries.get thy) name) then []
   else build_table tables thy (stored_parts thy name);
 
-(*the table a concept would have if no block had imports: what an import brings (6.3.2 class 5)*)
-val table_without_imports =
-  theory_cache "Concept_Notation.table_without_imports" Own_Entries.get pointer_eq
+(*the table a concept would have if no nested concept instance without parameters counted at
+  any level: what such an instance brings (6.3.2 class 5)*)
+val table_without_class5 =
+  theory_cache "Concept_Notation.table_without_class5" Own_Entries.get pointer_eq
     (fn base => compute_table (base, NONE));
 val table =
-  theory_cache "Concept_Notation.table" table_data same_table_data
-    (fn table => compute_table (table, SOME table_without_imports));
-fun inherited thy name = inherited_of (table, SOME table_without_imports) thy (stored_parts thy name);
+  theory_cache "Concept_Notation.table" Own_Entries.get pointer_eq
+    (fn table => compute_table (table, SOME table_without_class5));
+fun inherited thy name = inherited_of (table, SOME table_without_class5) thy (stored_parts thy name);
 
 
 (* the header being read *)
@@ -1528,7 +1526,7 @@ val concepts_of_owner =
   theory_cache "Concept_Notation.concepts_of_owner" Own_Entries.get pointer_eq (fn _ => fn thy => fn owner =>
     Symtab.keys (Own_Entries.get thy) |> filter (fn c => owner_of thy c = owner));
 val concepts_with_key =
-  theory_cache "Concept_Notation.concepts_with_key" table_data same_table_data (fn _ => fn thy => fn key =>
+  theory_cache "Concept_Notation.concepts_with_key" Own_Entries.get pointer_eq (fn _ => fn thy => fn key =>
     Symtab.keys (Own_Entries.get thy) |> filter (fn c => exists (fn e => #key e = key) (table thy c)));
 
 (*the concepts on a type: its owner, and the concepts without leaves of their own whose type
@@ -4922,8 +4920,8 @@ fun compute_printing_table (concepts, table_of: string -> entry list) thy =
 
 val printing_tables =
   theory_cache "Concept_Notation.printing_table"
-    (fn thy => (table_data thy, Templates.get thy, Instance_Entries.get thy))
-    (fn ((a1, b1, c1), (a2, b2, c2)) => same_table_data (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2))
+    (fn thy => (Own_Entries.get thy, Templates.get thy, Instance_Entries.get thy))
+    (fn ((a1, b1, c1), (a2, b2, c2)) => pointer_eq (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2))
     (fn _ => fn thy => fn _: string =>
       compute_printing_table (Symtab.keys (Own_Entries.get thy), table thy) thy);
 fun printing_table thy = printing_tables thy "";
@@ -5612,7 +5610,7 @@ fun major_edge thy name =
 
 (*The table of a concept whose header is being read, from what is known of it: its own entries
   and the pending ones (header_own), its major parent and the edges, its views with a qualifier;
-  then given the assumptions that say another structure.  Its block has no imports yet.*)
+  then given the assumptions that say another structure*)
 fun header_table thy name {edges, views, pending} =
   let
     val {above, sources, ...} =
@@ -5620,9 +5618,9 @@ fun header_table thy name {edges, views, pending} =
     val own = header_own thy name pending;
   in
     fn others =>
-      build_table (table, SOME table_without_imports) thy
+      build_table (table, SOME table_without_class5) thy
         {name = name, own = own, above = above, sources = sources, views = views,
-         others = others, imports = []}
+         others = others}
   end;
 
 (*the table of the assumptions of the header of X (6): the edges of class 2 and the views with a
@@ -6034,30 +6032,12 @@ fun nested_instance_defined name lthy =
   (Option.app (check_binding (Proof_Context.theory_of lthy)) (nested_instance_binding lthy name);
    lthy);
 
-(*written when the instance is declared, after the proof*)
+(*written when the instance is declared, after the proof; from then on an instance without
+  parameters is a source of the host's table (6.3.2 class 5, instance_sources)*)
 fun nested_instance_declared ({name, ...}: Concept_Instance.declared) lthy =
   (case nested_instance_binding lthy name of
     SOME binding => Local_Theory.background_theory (declare_own binding) lthy
   | NONE => lthy);
-
-
-
-(*import_concept in the block of a concept of an instance in it without parameters: its instance
-  term over \<S> is a source of the concept's table (6.3.2 class 5); the site's theorem is
-  concept t ==> D t*)
-fun body_opened ({concept, theorem}: Concept_Import.body_opened) =
-  Local_Theory.background_theory (fn thy =>
-    (case Concept_Package.dest_fact thy (Thm.concl_of theorem) of
-      SOME (d, _, t) =>
-        (case (Term.add_vars t [], Term.add_frees t []) of
-          ([v], []) =>
-            let
-              val u = Envir.subst_term (Pattern.match thy (Var v, structure_of thy concept) (Vartab.empty, Vartab.empty)) t;
-              val build = next_build (map #id (imports thy concept));
-              val import = {concept = d, term = u, id = {theory = Context.theory_long_name thy, build = build}};
-            in Imports.map (Symtab.cons_list (concept, import)) thy end
-        | _ => thy)
-    | NONE => thy));
 
 
 
@@ -6149,7 +6129,6 @@ val setup =
     Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>
     Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
       (refuse_structure_in_for ctxt keyword vars; refuse_index_in_for ctxt vars)) #>
-    Concept_Import.Body_Opened.add 0 body_opened #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
       (case (declare, Concept_Package.place_of lthy) of
         (SOME _, _) => declare

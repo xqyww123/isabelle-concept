@@ -2,13 +2,13 @@ theory Table_Merge_M1
   imports Table_Merge_B Table_Merge_A2
 begin
 
-text \<open>Both branches, imported in this order: the first import still comes first.\<close>
+text \<open>Both branches, imported in this order: the first instance still comes first.\<close>
 
 context hm
 begin
 
 ML \<open>
-val _ = check "after the merge, the import with the smaller build position"
+val _ = check "after the merge, the instance with the smaller build position"
   (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hm.hmp \<S>) A B");
 \<close>
 
@@ -18,7 +18,7 @@ context hn
 begin
 
 ML \<open>
-val _ = check "after the merge, the same build position: the import of the theory first by name"
+val _ = check "after the merge, the same build position: the instance of the theory first by name"
   (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hn.hnp \<S>) A B");
 \<close>
 

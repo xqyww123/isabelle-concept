@@ -450,9 +450,9 @@ val _ = check "the name of the structure itself"
 
 end
 
-text \<open>An import in the block, of an instance in it without parameters: the symbols of the
+text \<open>A nested concept instance without parameters, from its declaration: the symbols of the
   instance's concept on keys that are not there yet, after the assumptions of the header, the
-  first import first (6.3.2 class 5).\<close>
+  first declared first (6.3.2 class 5).\<close>
 
 concept 'a pt = pt_carrier :: "'a set" + pmul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes pt_triv: "True"
 
@@ -468,24 +468,21 @@ concept_instance (in hg) pwq: pt
   where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
   by -
 
-import_concept (in hg) pwp
-import_concept (in hg) pwq
-
 context hg
 begin
 
 ML \<open>
 val ctxt = \<^context>;
-val _ = check "a symbol that the first import brings"
+val _ = check "a symbol that the first instance brings"
   (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (hg.pwp \<S>) A B");
 val _ = check "the element operation" (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
-val _ = check "no name from an import: Isabelle's reading, a variable (2.4)"
+val _ = check "no name from the instance: Isabelle's reading, a variable (2.4)"
   (case Syntax.read_term ctxt "pt_carrier" of Free ("pt_carrier", _) => true | _ => false);
 \<close>
 
 end
 
-text \<open>A concept below one whose block has an import gets the import's symbols with its table.\<close>
+text \<open>A concept below the host gets the instance's symbols with its table.\<close>
 
 concept 'a hg2 = "'a hg" + assumes hg2_triv: "True"
 
@@ -493,36 +490,34 @@ context hg2
 begin
 
 ML \<open>
-val _ = check "below the importing concept"
+val _ = check "below the host"
   (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hg.pwp \<S>) A B");
 \<close>
 
 end
 
-text \<open>An import of an instance of the concept itself, at another type: the concept's own symbols
-  on it, from its table without imports.\<close>
+text \<open>An instance of the concept itself, at another type: the concept's own symbols on it, from
+  its table without class 5.\<close>
 
 concept_instance (in pt) ppt: pt
   where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
   by -
-
-import_concept (in pt) ppt
 
 context pt
 begin
 
 ML \<open>
 val ctxt = \<^context>;
-val _ = check "an import of an instance of the concept itself"
+val _ = check "an instance of the concept itself"
   (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (pt.ppt \<S>) A B");
 val _ = check "and the concept's own operation" (reads ctxt "(x::'a) \<otimes> y" "pt.pmul \<S> x y");
 \<close>
 
 end
 
-text \<open>What an import brings is the table that the instance's concept would have if no block had
-  imports: here pq's \<open>\<otimes>\<close> on sets comes, in pq's block, from pt's import; through the import into
-  pr it comes from pq's assumption on another structure instead.\<close>
+text \<open>What an instance brings is the table that its concept would have without class 5: here pq's
+  \<open>\<otimes>\<close> on sets comes, in pq's block, from pt's instance ppt; through the instance py of pr it
+  comes from pq's assumption on another structure instead.\<close>
 
 consts pset :: "'a pt \<Rightarrow> 'a set pt"
 axiomatization where pt_pset: "pt (pset X)" and concept_pset: "concept (pset X)"
@@ -534,12 +529,10 @@ concept_instance (in pr) py: pq
   where pt_carrier = "pr.pr_carrier \<S>"  pmul = "\<lambda>(x::'a) z. x"
   by (simp_all add: pt_pset concept_pset)
 
-import_concept (in pr) py
-
 context pq
 begin
 ML \<open>
-val _ = check "in pq's block, from pt's import"
+val _ = check "in pq's block, from pt's instance"
   (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (pt.ppt \<S>) A B");
 \<close>
 end
@@ -548,15 +541,15 @@ context pr
 begin
 ML \<open>
 val ctxt = \<^context>;
-val _ = check "through the import, from pq's assumption"
+val _ = check "through the instance, from pq's assumption"
   (reads ctxt "(A::'a set) \<otimes> B" "pt.pmul (pset (pr.py \<S>)) A B");
-val _ = check "and the element operation through the import"
+val _ = check "and the element operation through the instance"
   (reads ctxt "(x::'a) \<otimes> z" "pt.pmul (pr.py \<S>) x z");
 \<close>
 end
 
-text \<open>A parent that imports an instance of a refinement below it: the refinement gets that entry
-  through the parent's table and cannot bind its key to another term (rule 1: whatever the way).\<close>
+text \<open>A parent with an instance of a refinement below it: the refinement gets that entry through
+  the parent's table and cannot bind its key to another term (rule 1: whatever the way).\<close>
 
 concept 'a rq = "'a pt" + assumes rq_triv: "True"
 
@@ -569,18 +562,16 @@ concept_instance (in pt) prq: rq
   where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<inter> B"
   by -
 
-import_concept (in pt) prq
-
 ML \<open>
-val _ = check "a refinement rebinding a key that its parent's import brings"
+val _ = check "a refinement rebinding a key that its parent's instance brings"
   (case refusal \<^theory>
       "context rq begin definition rqs :: \"'a set \<Rightarrow> 'a set \<Rightarrow> 'a set\" (infixl \"\<star>\" 70) where \"rqs A B = A \<union> B\" end" of
     SOME m => String.isPrefix "The notation" m
   | NONE => false);
 \<close>
 
-text \<open>A refinement that gets, by an import of an instance of itself, a term on a key of its own
-  declarations cannot bind that key to another term (6.16, rule 1: whatever the way).\<close>
+text \<open>A refinement that gets, by an instance of itself, a term on a key of its own declarations
+  cannot bind that key to another term (6.16, rule 1: whatever the way).\<close>
 
 concept 'a rp = "'a pt" + assumes rp_triv: "True"
 
@@ -593,18 +584,16 @@ concept_instance (in rp) prp: rp
   where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
   by -
 
-import_concept (in rp) prp
-
 ML \<open>
-val _ = check "a refinement rebinding a key that its own import brings"
+val _ = check "a refinement rebinding a key that its own instance brings"
   (case refusal \<^theory>
       "context rp begin definition rsop :: \"'a set \<Rightarrow> 'a set \<Rightarrow> 'a set\" (infixl \"\<odot>\" 70) where \"rsop A B = A \<inter> B\" end" of
     SOME m => String.isPrefix "The notation" m
   | NONE => false);
 \<close>
 
-text \<open>A key that the refinement has declared itself is there already: its own import does not
-  fill it, in either order of the declarations (3.3 item 3; 3.7).\<close>
+text \<open>A key that the refinement has declared itself is there already: its own instance, declared
+  after it, does not fill it (3.3 item 3; 3.7).\<close>
 
 concept 'a rs = "'a pt" + assumes rs_triv: "True"
 
@@ -617,8 +606,6 @@ end
 concept_instance (in rs) prs: rs
   where pt_carrier = "Pow (pt.pt_carrier \<S>)"  pmul = "\<lambda>A B. A \<union> B"
   by -
-
-import_concept (in rs) prs
 
 context rs
 begin
@@ -648,7 +635,7 @@ val _ =
 end
 
 text \<open>Another concept's declaration that reaches a key a refinement has declared, only through the
-  refinement's own import, is not refused.\<close>
+  refinement's own instance, is not refused.\<close>
 
 concept 'a rg = "'a group" + assumes rg_triv: "True"
 
@@ -661,8 +648,6 @@ concept_instance (in rg) prg: pt
   where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
   by -
 
-import_concept (in rg) prg
-
 ML \<open>
 val _ = check "the instance's concept declares the key afterwards: accepted"
   (is_none (refusal \<^theory>
@@ -671,8 +656,8 @@ val _ = check "the instance's concept declares the key afterwards: accepted"
 
 text \<open>Nor does an assumption of a refinement's header on another structure fill a key the
   refinement has declared: another concept's declaration that would reach the key only that way
-  is not refused either (3.3 item 3; 3.7).  pu has no imports, so its declaration reaches pv on
-  sets only through pv's assumption.\<close>
+  is not refused either (3.3 item 3; 3.7).  pu has no nested concept instance, so its declaration
+  reaches pv on sets only through pv's assumption.\<close>
 
 concept 'a pu = pu_carrier :: "'a set" + pumul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes pu_triv: "True"
 
@@ -719,18 +704,61 @@ concept_instance (in qgroup) qpt: pt
   where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"
   by -
 
-import_concept (in qgroup) qpt
-
 context qgroup
 begin
 
 ML \<open>
 val ctxt = \<^context>;
-val _ = check "the assumption before the import"
+val _ = check "the assumption before the instance"
   (reads ctxt "(A::'a set) \<otimes> B" "monoid.mult (group.monoid (quot \<S> (qgroup.qn \<S>))) A B");
 \<close>
 
 end
+
+text \<open>An instance declared in the block: its symbols read right after its declaration, not in its
+  own proof; a condition does not matter (6.3.2 class 5, design D 3.2 item 5).\<close>
+
+concept 'a hb = "'a group" + assumes hb_triv: "True"
+
+context hb
+begin
+
+concept_instance pwb: pt
+  where pt_carrier = "Pow (monoid.carrier (group.monoid \<S>))"  pmul = "\<lambda>A B. A \<union> B"
+  if c: "finite (monoid.carrier (group.monoid \<S>))"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "in its own proof, the block's symbols"
+      (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
+    val _ = check "in its own proof, not the instance's"
+      (is_some (message (fn () => Syntax.read_term ctxt "(A::'a set) \<otimes> B")));
+  \<close>
+qed
+
+ML \<open>
+val _ = check "in the block right after the declaration, with a condition"
+  (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hb.pwb \<S>) A B");
+\<close>
+
+end
+
+text \<open>An instance with parameters brings no symbol (3.6).\<close>
+
+concept 'a hpp = "'a group" + assumes hpp_triv: "True"
+
+concept_instance (in hpp) pwh: pt
+  where pt_carrier = "Pow H"  pmul = "\<lambda>A B. A \<union> B"
+  for H :: "'a set"
+  by -
+
+ML \<open>
+val _ =
+  let val n = length (entry_terms \<^theory> \<^const_name>\<open>group\<close> "_infix_otimes") in
+    check "an instance with parameters: no symbol"
+      (n > 0 andalso length (entry_terms \<^theory> \<^const_name>\<open>hpp\<close> "_infix_otimes") = n)
+  end;
+\<close>
 
 text \<open>Assumptions of the header that are no concept fact as a whole give nothing: under a premise,
   closed by \<open>\<And>\<close>; an equation of the meta-logic is read and printed with no exception.\<close>
