@@ -74,6 +74,12 @@ val _ = prints "show_abbrevs off" (Config.put Proof_Context.show_abbrevs false s
   "ct2.ct1 (ct4.ct3 (ct5.ct4 S))";
 val _ = prints "abbreviation mode" (Proof_Context.set_mode Proof_Context.mode_abbrev show_all) chain
   "ct2.ct1 (ct4.ct3 (ct5.ct4 S))";
+(*a composite name alone, with no view and no head of a row: printing's own output, printed as it
+  is*)
+val _ = prints "a composite name alone" ctxt
+  (Const (Sign.full_name \<^theory> (Binding.name "ct5") ^ ".ct1", \<^typ>\<open>'a ct5 \<Rightarrow> 'a ct1\<close>) $
+    Free ("S", \<^typ>\<open>'a ct5\<close>))
+  "ct5.ct1 S";
 \<close>
 
 

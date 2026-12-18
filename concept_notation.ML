@@ -30,7 +30,7 @@ sig
     originals: string list, indexed: string list}
   val registration: theory -> string -> registration option
   val merge_warning_text: (string * registration * registration) list -> string option
-  val indexed_warning_text: theory -> (key * registration) list -> Syntax_Ext.xprod list ->
+  val displaced_warning_text: theory -> (key * registration) list -> Syntax_Ext.xprod list ->
     string option
   val concept_of_written_type: Proof.context -> typ -> string option
   val alias_error_text: local_theory -> {kind: string, binding: binding, name: string} -> string option
@@ -473,18 +473,25 @@ fun merge_registration (r1: registration, r2: registration) : registration =
   originals = Library.union (op =) (#originals r1) (#originals r2),
   indexed = Library.union (op =) (#indexed r1) (#indexed r2)};
 
-(*keys: the registry; tidied: the theory whose grammar has been put right after the merge of
-  its imports (6.12 (1))*)
+(*the registry: each key name with its registration*)
 structure Templates = Theory_Data
 (
-  type T = {keys: registration Symtab.table, tidied: string};
-  val empty = {keys = Symtab.empty, tidied = ""};
-  fun merge ({keys = keys1, ...}: T, {keys = keys2, ...}: T) =
-    {keys = Symtab.join (K merge_registration) (keys1, keys2), tidied = ""};
+  type T = registration Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.join (K merge_registration);
 );
 
-fun registry thy = #keys (Templates.get thy);
-fun map_registry f = Templates.map (fn {keys, tidied} => {keys = f keys, tidied = tidied});
+(*the theory whose grammar has been put right at its beginning (2.7); a slot of its own, so that
+  marking a theory leaves the registry as it is*)
+structure Tidied = Theory_Data
+(
+  type T = string;
+  val empty = "";
+  fun merge _ = "";
+);
+
+val registry = Templates.get;
+val map_registry = Templates.map;
 
 val registration = Symtab.lookup o registry;
 val is_template = Symtab.defined o registry;
@@ -513,20 +520,19 @@ fun target_const xprod =
     SOME c => SOME c
   | NONE => dest_indexed (target xprod));
 
-(*the productions of the grammar with this key*)
-fun existing_productions thy (key: key) =
-  #1 (Syntax.remove_xprods (fn xprod => term_level xprod andalso key_of_xprod xprod = key)
-    (Sign.syntax_of thy));
+(*the productions of the grammar at the level of terms that satisfy pred*)
+fun existing_productions thy pred =
+  #1 (Syntax.remove_xprods (fn xprod => term_level xprod andalso pred xprod) (Sign.syntax_of thy));
 
-(*a section of an infix key, as a constant has it in a declaration of its own: (d) as one
-  delimiter; or, for an indexed infix, "(d" and ")" around its index*)
-fun section_of (key: key) xprod =
+(*the infix key of which a production with this key is a section, as a constant has it in a
+  declaration of its own: (d) as one delimiter; or, for an indexed infix, "(d" and ")" around
+  its index*)
+fun section_infix (key: key) =
   (case key of
-    [Term_Slot, Delimiter d, Term_Slot] =>
-      member (op =) [[Delimiter ("(" ^ d ^ ")")], [Delimiter ("(" ^ d), Delimiter ")"]] (key_of_xprod xprod)
-  | _ => false);
-
-fun of_key key xprod = term_level xprod andalso (key_of_xprod xprod = key orelse section_of key xprod);
+    [Delimiter s] => try (unsuffix ")" o unprefix "(") s
+  | [Delimiter s, Delimiter ")"] => try (unprefix "(") s
+  | _ => NONE)
+  |> Option.map (fn d => [Term_Slot, Delimiter d, Term_Slot]);
 
 (*the productions of a template as the grammar has them*)
 fun productions thy template =
@@ -534,22 +540,40 @@ fun productions thy template =
     Mixfix.syn_ext_consts (Proof_Context.init_global thy) (Sign.logical_types thy) (declarations template)
   in xprods end;
 
-(*Which registrations of templates displace a production of the grammar, by their keys (6.12 (1),
+(*Which registrations of templates displace a production of the grammar, by their keys (2.6, 2.7,
   indexed plan 3.3): one of the key, or a section of it, whose target is an original constant of
-  the key or an indexed logical constant; one whose target is the key's syntax constant but which
-  is not of the template in force.  Registering and tidying after a merge both remove these.*)
-fun displacing thy (regs: (key * registration) list) =
+  the key or an indexed logical constant; for the keys named in changed, one whose target is the
+  key's syntax constant but which is not of the template in force, as a merge with an import
+  whose template of the key differs brings.  The key of each production is looked up, not each
+  key tried.  Registering and the beginning of a theory both remove these.*)
+fun displacing thy (regs: (key * registration) list) changed =
   let
-    val per_key =
-      regs |> map (fn (key, {originals, template, ...}: registration) =>
-        (key, originals, productions thy template));
-    fun displaces xprod (key, originals, in_force) =
+    val by_name = Symtab.make (map (fn reg as (key, _) => (key_name key, reg)) regs);
+    val in_force =
+      Symtab.make (changed |> map (fn name =>
+        let val (key, {template, ...}: registration) = the (Symtab.lookup by_name name)
+        in (name, (key, productions thy template)) end));
+    fun displaces xprod =
       (case target_const xprod of
         SOME c =>
-          of_key key xprod andalso
-            (is_some (dest_indexed (target xprod)) orelse member (op =) originals c)
-      | NONE => target xprod = key_name key andalso not (member (op =) in_force xprod));
-  in fn xprod => map #1 (filter (displaces xprod) per_key) end;
+          if not (term_level xprod) then []
+          else
+            let val key = key_of_xprod xprod in
+              (key :: the_list (section_infix key)) |> filter (fn k =>
+                (case Symtab.lookup by_name (key_name k) of
+                  SOME (_, {originals, ...}) =>
+                    is_some (dest_indexed (target xprod)) orelse member (op =) originals c
+                | NONE => false))
+            end
+      | NONE =>
+          (case Symtab.lookup in_force (target xprod) of
+            SOME (key, xprods) => if member (op =) xprods xprod then [] else [key]
+          | NONE => []));
+  in displaces end;
+
+fun add_original c ({template, theory, owner, pos, originals, indexed}: registration) : registration =
+ {template = template, theory = theory, owner = owner, pos = pos,
+  originals = insert (op =) c originals, indexed = indexed};
 
 fun add_indexed c ({template, theory, owner, pos, originals, indexed}: registration) : registration =
  {template = template, theory = theory, owner = owner, pos = pos, originals = originals,
@@ -568,10 +592,10 @@ fun rule_shape (Ast.Appl (_ :: args), _) =
   displaced indexed productions that no remaining production brings (identical rules are stored
   once); each displaced indexed constant recorded under the key that displaced it.  With the
   productions removed.*)
-fun remove_displaced regs thy =
+fun remove_displaced regs changed thy =
   let
     val syn = Sign.syntax_of thy;
-    val which = displacing thy regs;
+    val which = displacing thy regs changed;
     val (removed, syn') = Syntax.remove_xprods (not o null o which) syn;
     val targets = distinct (op =) (filter (is_some o dest_indexed) (map target removed));
     val staying = #1 (Syntax.remove_xprods (member (op =) targets o target) syn');
@@ -692,7 +716,7 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
       SOME in_force => ({key = name', own = own, in_force = in_force}, thy)
     | NONE =>
         let
-          val found = existing_productions thy key;
+          val found = existing_productions thy (equal key o key_of_xprod);
           val _ = found |> List.app (fn xprod =>
             (case target_const xprod of
               SOME c => if reserved c then reserved_notation key else ()
@@ -715,7 +739,7 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
             originals = originals, indexed = []};
           val thy' = thy
             |> map_registry (Symtab.update (name', in_force))
-            |> remove_displaced [(key, in_force)] |> #2
+            |> remove_displaced [(key, in_force)] [] |> #2
             |> add_productions template
             |> not (null originals) ? add_original_translations originals;
         in ({key = name', own = own, in_force = the (registration thy' name')}, thy') end)
@@ -768,16 +792,17 @@ fun key_annotation thy key on quote_with =
       {key = k, text = insert_after_delimiter index text, priorities = priorities, priority = priority}
   end;
 
-(*an indexed production as its library wrote it, for D16's variant: the template it amounts to,
-  its index written "\<index>"*)
-fun indexed_annotation key (xprod as Syntax_Ext.XProd (_, xsymbs, _, p)) =
+(*a production as its library wrote it, for D16's variant: the template it amounts to, an index
+  written "\<index>"*)
+fun production_annotation key (xprod as Syntax_Ext.XProd (_, xsymbs, _, p)) =
   let
     fun text (Syntax_Ext.Delim d) = Syntax_Ext.escape d
       | text (arg as Syntax_Ext.Argument _) = if is_index_argument arg then "\<index>" else "_"
       | text (Syntax_Ext.Space s) = s
       | text _ = "";
+    val index = if exists is_index_argument xsymbs then "\<index>" else "";
   in
-    annotation_with cartouche "\<index>"
+    annotation_with cartouche index
       {key = key, text = implode (map text xsymbs), priorities = argument_priorities xprod, priority = p}
   end;
 
@@ -822,20 +847,22 @@ fun merge_warning_rows (diffs: (string * registration * registration) list) =
 
 val merge_warning_text = ignored_mixfix_text o merge_warning_rows;
 
-(*D16's variant, for an indexed production that a merge brought back, with priorities other than
-  those of the template in force (indexed plan 3.3): written by the theory of its constant*)
-fun indexed_warning_rows thy (regs: (key * registration) list) removed =
+(*D16's variant, for a displaced production of a logical constant, plain or indexed, with
+  priorities other than those of the template in force (2.7, indexed plan 3.3): the library's
+  annotation as written, by the theory of its constant*)
+fun displaced_warning_rows thy (regs: (key * registration) list) removed =
   regs |> maps (fn (key, {template, ...}: registration) =>
-    removed |> filter (fn xprod => key_of_xprod xprod = key andalso is_some (dest_indexed (target xprod)))
+    removed |> filter (fn xprod => key_of_xprod xprod = key andalso is_some (target_const xprod))
     |> filter_out (fn xprod =>
         argument_priorities xprod = #priorities template andalso
         (case xprod of Syntax_Ext.XProd (_, _, _, p) => p = #priority template))
     |> map (fn xprod =>
-      (quote (written key), annotation template, indexed_annotation key xprod,
+      (quote (written key), annotation template, production_annotation key xprod,
        "of theory " ^
         quote (Name_Space.theory_name {long = true} (Sign.const_space thy) (the (target_const xprod))))));
 
-fun indexed_warning_text thy regs removed = ignored_mixfix_text (indexed_warning_rows thy regs removed);
+fun displaced_warning_text thy regs removed =
+  ignored_mixfix_text (displaced_warning_rows thy regs removed);
 
 (*a registration whose annotation is ignored, with other priorities than the template in force*)
 fun ignored_registration
@@ -855,18 +882,22 @@ fun declaration_warning_text items =
   |> ignored_mixfix_text;
 
 
-(*At the beginning of a theory: the productions that a merge of imports brought back, of a
-  template not in force or of a displaced constant, plain or indexed, leave the grammar again,
-  by the function that registering uses.*)
+(*At the beginning of a theory (2.7), after the merge of its imports: every production of the
+  grammar whose key is registered and whose target is a logical constant outside the reserved set
+  leaves it, wherever it came from.  A plain one's constant joins the original constants of the
+  key, with its print translation (8.4), as registering does with the notation it finds; an
+  indexed one is recorded.  Where a parent's registration of a key differs from the merged one,
+  the productions of a template not in force leave too.  By the function that registering uses.*)
 fun tidy thy =
   let
-    val {keys, tidied} = Templates.get thy;
+    val keys = registry thy;
     val name = Context.theory_long_name thy;
-    val parent_keys = map registry (Theory.parents_of thy);
   in
-    if tidied = name orelse forall (fn pk => pointer_eq (pk, keys)) parent_keys then NONE
+    if Tidied.get thy = name orelse Symtab.is_empty keys then NONE
     else
       let
+        val parent_keys =
+          Theory.parents_of thy |> map registry |> filter_out (fn pk => pointer_eq (pk, keys));
         val diffs =
           Symtab.dest keys |> maps (fn (key, merged) =>
             parent_keys |> map_filter (fn pk =>
@@ -875,16 +906,32 @@ fun tidy thy =
               | SOME r => if same_registration (r, merged) then NONE else SOME (SOME r)))
             |> map (pair key) |> map (fn (k, r) => (k, r, merged)));
         val changed = distinct (op =) (map #1 diffs);
-        val regs = changed |> map (fn key => let val r = the (Symtab.lookup keys key) in (#key (#template r), r) end);
-        val (removed, thy') = remove_displaced regs thy;
+        (*the stock notation of registered keys whose constants are no original constants yet:
+          plain logical constants outside the reserved set*)
+        fun joining xprod =
+          (case try Lexicon.unmark_const (target xprod) of
+            SOME c =>
+              not (reserved c) andalso
+                (case Symtab.lookup keys (key_name (key_of_xprod xprod)) of
+                  SOME r => not (member (op =) (#originals r) c)
+                | NONE => false)
+          | NONE => false);
+        val added =
+          existing_productions thy joining
+          |> map (fn xprod => (key_name (key_of_xprod xprod), Lexicon.unmark_const (target xprod)))
+          |> distinct (op =);
+        val thy' = thy |> map_registry (fold (fn (key, c) => Symtab.map_entry key (add_original c)) added);
+        val regs = Symtab.dest (registry thy') |> map (fn (_, r) => (#key (#template r), r));
+        val (removed, thy'') = remove_displaced regs changed thy';
         val _ =
           ignored_mixfix_text
             (merge_warning_rows (map_filter (fn (k, SOME r, m) => SOME (k, r, m) | _ => NONE) diffs) @
-             indexed_warning_rows thy regs removed)
+             displaced_warning_rows thy regs removed)
           |> Option.app warning;
       in
-        thy'
-        |> Templates.map (fn {keys, ...} => {keys = keys, tidied = name})
+        thy''
+        |> not (null added) ? add_original_translations (distinct (op =) (map #2 added))
+        |> Tidied.put name
         |> SOME
       end
   end;
@@ -5093,20 +5140,19 @@ fun printing_sources ctxt t =
 
 (* the uncheck *)
 
+(*the rows that printing folds by: those of the header being read, else the theory's*)
+fun printing_rows ctxt =
+  (case Reading_Header.get ctxt of
+    SOME {rows, ...} => Lazy.force rows
+  | NONE => printing_table (Proof_Context.theory_of ctxt));
+
 (*Each operation that reads back as itself in some written form takes the head of the best form
   (forms_of); one with none stays as it is, an original constant of one key by its name (8.4).
   Bound variables are opened while walking, so that patterns match.*)
-fun fold_notation ctxt t =
-  let
-    val rows =
-      (case Reading_Header.get ctxt of
-        SOME {rows, ...} => Lazy.force rows
-      | NONE => printing_table (Proof_Context.theory_of ctxt));
-  in
-    (*no head constant of any row in t: nothing to fold (P1.1)*)
-    if not (Term.exists_Const (fn (c, _) => Symtab.defined rows c) t) then t
-    else fold_rows ctxt rows t
-  end
+fun fold_notation ctxt rows t =
+  (*no head constant of any row in t: nothing to fold (P1.1)*)
+  if not (Term.exists_Const (fn (c, _) => Symtab.defined rows c) t) then t
+  else fold_rows ctxt rows t
 and fold_rows ctxt rows t =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -5177,6 +5223,8 @@ fun uncheck ctxt ts =
   let
     val thy = Proof_Context.theory_of ctxt;
     val table = Placeholders.get ctxt;
+    val folds = Config.get ctxt folding;
+    val rows = if folds then printing_rows ctxt else Symtab.empty;
     val ts' =
       if Vartab.is_empty table then ts
       else
@@ -5204,16 +5252,23 @@ fun uncheck ctxt ts =
       exists (Term.exists_Const (fn (c, _) =>
         c = trigger_head orelse c = \<^const_name>\<open>hidden_view\<close> orelse
           Concept_Type.is_composite_name thy c));
+    (*what the steps below look for: the head of a row, where folding is on (fold_notation), and
+      the view of a major parent (hide, fold_composite_names).  Without them and without
+      placeholders nothing changes: the steps leave the terms as they are, and own output stays
+      as it is; one walk decides*)
+    val looked_for =
+      exists (Term.exists_Const (fn (c, _) =>
+        Symtab.defined rows c orelse is_some (Concept_Type.major_view thy c)));
   in
+    if Vartab.is_empty table andalso not (looked_for ts) then ts
     (*own output stays as it is; where it comes only from placeholders, which print as written,
       nothing folds, and an original constant prints by its name (8.4), so a library's print
       translation on it (\<forall>x\<le>y. P) does not apply there*)
-    if own_output ts' then
-      ts' |> (Config.get ctxt folding andalso not (own_output ts)) ?
-        map (Term.map_aterms (by_name thy))
+    else if own_output ts' then
+      ts' |> (folds andalso not (own_output ts)) ? map (Term.map_aterms (by_name thy))
     else
       ts'
-      |> Config.get ctxt folding ? map (fold_notation ctxt)
+      |> folds ? map (fold_notation ctxt rows)
       |> map (Concept_View_Step.hide ctxt)
       |> map (fold_composite_names ctxt)
   end;

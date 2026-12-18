@@ -506,6 +506,10 @@ session Concept_Notation_Test in "Notation" = Concept +
     Merge_Lib1
     Merge_Lib2
     Merge_Test
+    Stock_Lib
+    Stock_Concept_Lib
+    Stock_Merge_Test
+    Stock_Below_Test
     Instance_Test
     Indexed_Lib
     Indexed_Test

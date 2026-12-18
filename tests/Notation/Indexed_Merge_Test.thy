@@ -34,7 +34,7 @@ val lib = the (find_first (fn t => Context.theory_long_name t = "Concept_Notatio
 val removed =
   #1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target) (Sign.syntax_of lib));
 val reg = the (Concept_Notation.registration thy "_infix_odot");
-val text = Concept_Notation.indexed_warning_text thy [(#key (#template reg), reg)] removed;
+val text = Concept_Notation.displaced_warning_text thy [(#key (#template reg), reg)] removed;
 val _ = check ("D16's variant: " ^ the_default "(none)" text)
   (text = SOME
     "The mixfix syntax of \"\<odot>\" is already specified as infixl \<open>\<odot>\<close> 65, and the incompatible specification \"infixl \<open>\<odot>\<index>\<close> 70\" of theory \"Concept_Notation_Test.Indexed_Lib\" is ignored");

@@ -21,7 +21,7 @@ val _ = check "the shared rules stay" (length (Syntax.parse_rules (Sign.syntax_o
 val reg = the (Concept_Notation.registration thy "_infix_oplus");
 val lib = the (find_first (fn t => Context.theory_long_name t = "Concept_Notation_Test.Indexed_Two_Lib") (Theory.ancestors_of thy));
 val _ = check "no D16 variant at equal priorities"
-  (is_none (Concept_Notation.indexed_warning_text thy [(#key (#template reg), reg)] (productions_of lib)));
+  (is_none (Concept_Notation.displaced_warning_text thy [(#key (#template reg), reg)] (productions_of lib)));
 \<close>
 
 end
