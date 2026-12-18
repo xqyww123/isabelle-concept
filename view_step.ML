@@ -570,7 +570,12 @@ fun alone ctxt env site bs a =
 
 (* 3.3.5: the concept of an argument *)
 
-(*clause: the answer where only the clause decides*)
+(*zone D's trigger: its payload, the first argument, is opaque at printing*)
+fun is_trigger (Const (c, _)) = c = \<^const_name>\<open>Pure.concept_notation\<close>
+  | is_trigger _ = false;
+
+(*clause: the answer where only the clause decides.  A trigger shape, which the hiding meets,
+  has no concept, the only answer that inference could give (D 8.5)*)
 fun concept_by clause ctxt env bs a =
   let
     val (h, args) = spine a;
@@ -592,13 +597,15 @@ fun concept_by clause ctxt env bs a =
             else if slot = dummyT then clause () else from_type slot
         | NONE => NONE)
     | c $ _ => (case written c of SOME T => from_type T | NONE => clause ())
-    | Const (c, _) =>
-        (case const_info ctxt c of
-          SOME (_, results) =>
-            (case try (nth results) n of
-              SOME (Res r) => r
-            | _ => clause ())
-        | NONE => NONE)
+    | h' as Const (c, _) =>
+        if is_trigger h' then NONE
+        else
+          (case const_info ctxt c of
+            SOME (_, results) =>
+              (case try (nth results) n of
+                SOME (Res r) => r
+              | _ => clause ())
+          | NONE => NONE)
     | t as Free _ => var t
     | t as Var _ => var t
     | _ => clause ())
@@ -637,8 +644,10 @@ fun ins ctxt env (site: site) bs t =
               val (h, args) = spine t;
               val n = length args;
               fun at i = down 1 (funpow (n - 1 - i) (down 0) site);
+              (*a trigger's payload is opaque (hidden_all, hide)*)
               fun arg (i, a) =
-                fix_arg ctxt env (at i) bs (asked ctxt bs h i) (ins ctxt env (at i) bs a);
+                if i = 0 andalso is_trigger h then a
+                else fix_arg ctxt env (at i) bs (asked ctxt bs h i) (ins ctxt env (at i) bs a);
             in list_comb (ins ctxt env (funpow n (down 0) site) bs h, map_index arg args) end)
   | _ => t);
 
@@ -703,10 +712,6 @@ fun erase t = Term.map_types (K dummyT) t;
 
 (*the head as the printed text shows it*)
 fun print_asked ctxt h i = asked ctxt [] (erase h) i;
-
-(*zone D's trigger: its payload, the first argument, is opaque at printing*)
-fun is_trigger (Const (c, _)) = c = \<^const_name>\<open>Pure.concept_notation\<close>
-  | is_trigger _ = false;
 
 (*P0: the printed text with every candidate stack hidden whole, types erased*)
 fun hidden_all ctxt t =

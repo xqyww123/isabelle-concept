@@ -218,4 +218,61 @@ val _ = check "the same, only one fits"
   (reads ctxt "foo\<^bsub>G\<^esub> (x::'a) = y" "Explicit_Lib1.grp.foo G (x::'a) = y");
 \<close>
 
+text \<open>One concept binds a key in three theories that do not import each other (12.2): the first
+  line names them all, in the order of the candidate lines; two of them, "both"; only those
+  that give a candidate line, which the table alone does not tell.  The theories are made here,
+  each beside the others on this one; each binds \<open>\<bowtie>\<close> and the name trio again.\<close>
+
+ML \<open>
+(*a theory with parents, made here and ended (Item_Rules/Items_Base.thy)*)
+fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
+fun entry_of c =
+  the (find_first (fn e => (case head_of (#term e) of Const (c', _) => c' = c | _ => false))
+    (Concept_Notation.table \<^theory> \<^const_name>\<open>grp\<close>));
+val bowtie = #key (entry_of \<^const_name>\<open>grp.gm1\<close>);
+val gm1 = #term (entry_of \<^const_name>\<open>grp.gm1\<close>);
+val gm2 = #term (entry_of \<^const_name>\<open>grp.gm2\<close>);
+fun undefined_at T = Const (\<^const_name>\<open>undefined\<close>, T);
+fun again key term = Concept_Notation.declare_own {concept = \<^const_name>\<open>grp\<close>, key = key, term = term};
+(*trio in Mine at a type that the reading of trio below excludes*)
+val [mine, other, third] =
+  [("Mine", gm1, undefined_at \<^typ>\<open>nat \<Rightarrow> nat\<close>),
+   ("Other", gm2, gm1),
+   ("Third", undefined_at (fastype_of gm1), gm2)]
+  |> map (fn (name, t, u) => child name [\<^theory>] (again bowtie t #> again "trio" u));
+fun message_in thy s =
+  let
+    val ([_], ctxt) =
+      Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn)]
+        (Proof_Context.init_global thy);
+  in message (fn () => Syntax.read_term ctxt s) end;
+val three = child "Three" [mine, other, third] I;
+val three_bowtie = message_in three "x \<bowtie>\<^bsub>G\<^esub> y";
+val _ = check ("one concept binds it in three theories, got " ^ the_default "(none)" three_bowtie)
+  (three_bowtie = SOME (cat_lines
+    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in \"Mine\", \"Other\" and \"Third\"",
+     "Candidates:",
+     "  grp.gm1    : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  grp.gm2    : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  undefined  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+(*Mine binds trio too, but gives no candidate line*)
+val three_trio = message_in three "trio\<^bsub>G\<^esub> (x::'a) (y::'a) = (z::'a)";
+val _ = check ("the theories of the candidate lines alone, got " ^ the_default "(none)" three_trio)
+  (three_trio = SOME (cat_lines
+    ["Ambiguous name \"trio\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Other\" and \"Third\"",
+     "Candidates:",
+     "  grp.gm1  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  grp.gm2  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+val two_bowtie = message_in (child "Two" [mine, other] I) "x \<bowtie>\<^bsub>G\<^esub> y";
+val _ = check ("one concept binds it in two of them, got " ^ the_default "(none)" two_bowtie)
+  (two_bowtie = SOME (cat_lines
+    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Mine\" and \"Other\"",
+     "Candidates:",
+     "  grp.gm1  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "  grp.gm2  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
+     "Please write one of the above terms"]));
+\<close>
+
 end

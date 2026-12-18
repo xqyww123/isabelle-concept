@@ -23,6 +23,7 @@ sig
     Binder of {var: string, used_in: string, used_in_pos: Position.T}
   val late_name_check: Proof.context -> provider list -> provider list -> (unit -> written_at) ->
     typ -> unit
+  val bound_in_theories: string -> string list -> string
   val read: Proof.context -> provider list -> Position.report list * typ ->
     Position.report list * typ
   val without_stand_ins: Proof.context -> (typ -> Position.report list * typ) -> typ -> typ
@@ -81,13 +82,18 @@ fun register concept (b, params, mx, rhs) lthy =
         type_variables "type parameter" (fixed_of params rhs) ^ " of concept " ^
         quote (Long_Name.base_name concept) ^ "\nPlease remove the mixfix annotation");
     val global = global_type params rhs;
+    (*a declaration that gives the theory a type registers that type, by the name declared; a
+      type abbreviation gives it none (Typedecl.abbrev; Typedecl.Local_Type_Names)*)
+    val abbreviation =
+      (case rhs of Type (name, _) => name <> Local_Theory.full_name lthy b | _ => true);
   in
     if exists (Name_Space.is_concealed (Proof_Context.type_space lthy)) (the_list global)
     then lthy
     else
       lthy
       |> Local_Theory.background_theory_result
-        (Table.register_type_key {concept = concept, key = b, params = params, rhs = rhs})
+        (Table.register_type_key
+          {concept = concept, key = b, params = params, rhs = rhs, abbreviation = abbreviation})
       |-> (fn {concept, key, pos, id = (_, serial), ...} => fn lthy' =>
         (if is_none global then
           Context_Position.report lthy' pos
@@ -214,33 +220,34 @@ fun bad_arguments (key, pos) arguments ({params, ...}: Table.entry) =
   error ("Bad number of arguments for the type " ^ quote key ^ Position.here pos ^ ": " ^
     string_of_int (length arguments) ^ " given, " ^ string_of_int (length params) ^ " expected");
 
+(*the end of the first line of an ambiguity where a concept binds the key in two or more
+  theories (12.2, 12.8), the theories in the order of the candidate lines*)
+fun bound_in_theories concept theories =
+  ": concept " ^ quote (Long_Name.base_name concept) ^ " binds it in " ^
+  (case theories of
+    [th1, th2] => "both " ^ quote th1 ^ " and " ^ quote th2
+  | _ => Concept_Type.commas_and (map quote theories));
+
 (*the approved texts for a short name that the structures of a context read as different types.
-  Where they all read it through one concept, in whose table a concept binds the key in two
-  theories with different meanings, the first line names that concept and the two theories, and
+  Where they all read it through one concept, and the candidates come from entries of one
+  concept in two or more theories, the first line names that concept and those theories, and
   the candidates come alone (as concept_notation.ML does for terms).  Otherwise each candidate
   comes with the concept of its provider, or with the concept that declares its entry where one
   provider has several.  A candidate comes with the index of its provider*)
 fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.entry) list) =
   let
-    val thy = Proof_Context.theory_of ctxt;
     val types = candidates |> map (fn (_, e) => Table.string_of_meaning ctxt e arguments);
-    (*two entries of one declaring concept from two theories: they both count only after a
+    (*entries of one declaring concept from several theories: they all count only after a
       merge*)
-    val both =
+    val bound_in =
       (case distinct (op =) (map (fn ((_, p: provider), _) => #concept p) candidates) of
-        [c] =>
-          let
-            fun theory_of (e: Table.entry) = Long_Name.base_name (#1 (#id e));
-            fun other entries e1 =
-              entries
-              |> find_first (fn e2 =>
-                  theory_of e1 <> theory_of e2 andalso not (Table.same_meaning thy (e1, e2)))
-              |> Option.map (fn e2 => (#concept e1, theory_of e1, theory_of e2));
-          in
-            Table.lookup thy c key
-            |> partition_eq (op = o apply2 #concept)
-            |> get_first (fn entries => get_first (other entries) entries)
-          end
+        [_] =>
+          map #2 candidates
+          |> partition_eq (op = o apply2 #concept)
+          |> get_first (fn entries =>
+              (case distinct (op =) (map (Long_Name.base_name o #1 o #id) entries) of
+                theories as _ :: _ :: _ => SOME (#concept (hd entries), theories)
+              | _ => NONE))
       | _ => NONE);
     fun width s = Symbol.length (Symbol.explode (Protocol_Message.clean_output s));
     val column = fold (Integer.max o width) types 0 + 4;
@@ -251,10 +258,8 @@ fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.e
           then #concept e else #concept p;
       in quote (#mark p concept) ^ Position.here (#pos p) end;
     val (cause, rows) =
-      (case both of
-        SOME (d, th1, th2) =>
-          (": concept " ^ quote (Long_Name.base_name d) ^ " binds it in both " ^ quote th1 ^
-            " and " ^ quote th2, map (prefix "  ") types)
+      (case bound_in of
+        SOME (d, theories) => (bound_in_theories d theories, map (prefix "  ") types)
       | NONE =>
           ("", map2 (fn s => fn candidate =>
               "  " ^ s ^ Symbol.spaces (column - width s) ^ "(from " ^ from candidate ^ ")")
@@ -265,13 +270,24 @@ fun ambiguous ctxt (key, pos) arguments (candidates: ((int * provider) * Table.e
        ["Please write one of the above candidate types"]))
   end;
 
-(*the approved text for a short name whose meaning depends on the type of a structure that is
-  not known yet*)
-fun unknown_type (key, pos) ({written, pos = mark_pos, ...}: provider) =
-  error ("The type abbreviation " ^ quote key ^ Position.here pos ^
-    " depends on the type of the structure " ^ quote (written ()) ^ Position.here mark_pos ^
-    ", which is not known yet\nPlease declare the type of " ^ quote (written ()) ^
-    " before this place, or write the unfolded type instead of the abbreviation");
+(*the approved texts for a short name whose meaning depends on the type of a structure that is
+  not known yet: one for a type abbreviation, one for a type of the theory, which hides
+  parameters, printed by its name here (12.8)*)
+fun unknown_type ctxt (key, pos) ({written, pos = mark_pos, ...}: provider) (e: Table.entry) =
+  let
+    val (what, instead) =
+      (case (#abbreviation e, #rhs e) of
+        (false, Type (name, Ts)) =>
+          ("The type ",
+           "write " ^ quote (Proof_Context.extern_type ctxt name) ^ " with its " ^
+            Concept_Type.plural Ts "type argument" ^ " instead")
+      | _ => ("The type abbreviation ", "write the unfolded type instead of the abbreviation"));
+  in
+    error (what ^ quote key ^ Position.here pos ^
+      " depends on the type of the structure " ^ quote (written ()) ^ Position.here mark_pos ^
+      ", which is not known yet\nPlease declare the type of " ^ quote (written ()) ^
+      " before this place, or " ^ instead)
+  end;
 
 (*whether an expanded entry depends on the type of the structure: the type parameters of the
   concept are its only fixed type variables*)
@@ -363,7 +379,7 @@ fun read ctxt (providers: provider list) (reports, T) =
             (case Lazy.force structure_type of
               SOME U => Table.at (parameters thy concept U) e
             | NONE =>
-                if depends_on_structure (Table.expanded thy e) then unknown_type name p
+                if depends_on_structure (Table.expanded thy e) then unknown_type ctxt name p e
                 else e);
       in map (pair (i, p) o at) (Table.lookup thy concept key) end
       handle Type.TYPE_MATCH => [];

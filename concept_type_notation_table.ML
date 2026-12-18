@@ -73,8 +73,8 @@ sig
   val part_with: theory -> string -> (string * string list) list -> part
   val part_of: theory -> string -> part
   type entry =
-   {concept: string, key: string, params: string list, rhs: typ, pos: Position.T,
-    id: Superseding.id}
+   {concept: string, key: string, params: string list, rhs: typ, abbreviation: bool,
+    pos: Position.T, id: Superseding.id}
   val param: int -> typ
   val type_constructor: entry -> string option
   val at: (typ * typ) list -> entry -> entry
@@ -82,7 +82,8 @@ sig
   val expanded: theory -> entry -> entry
   val same_meaning: theory -> entry * entry -> bool
   val string_of_meaning: Proof.context -> entry -> typ list -> string
-  val register_type_key: {concept: string, key: binding, params: string list, rhs: typ} ->
+  val register_type_key:
+    {concept: string, key: binding, params: string list, rhs: typ, abbreviation: bool} ->
     theory -> entry * theory
   val no_keys: theory -> bool
   val is_key: theory -> string -> bool
@@ -158,16 +159,19 @@ val _ =
   written; rhs: the type that the key stands for, in which the user's parameters are the
   schematic type variables param 0, param 1, ... and the type parameters of a concept are fixed
   type variables with the sorts of its declaration: those of the declaring concept as the entry
-  is stored, those of the concept whose table is read as lookup hands it out*)
+  is stored, those of the concept whose table is read as lookup hands it out; abbreviation: the
+  short name comes from a type abbreviation, which gives the theory no type, not from a type of
+  the theory (10.2)*)
 type entry =
- {concept: string, key: string, params: string list, rhs: typ, pos: Position.T,
-  id: Superseding.id};
+ {concept: string, key: string, params: string list, rhs: typ, abbreviation: bool,
+  pos: Position.T, id: Superseding.id};
 
 (*no type variable that a user writes has this name*)
 fun param i = TVar (("'", i), []);
 
-fun map_rhs f ({concept, key, params, rhs, pos, id}: entry) : entry =
-  {concept = concept, key = key, params = params, rhs = f rhs, pos = pos, id = id};
+fun map_rhs f ({concept, key, params, rhs, abbreviation, pos, id}: entry) : entry =
+  {concept = concept, key = key, params = params, rhs = f rhs, abbreviation = abbreviation,
+   pos = pos, id = id};
 
 (*the type constructor that an entry stands for, applied to its parameters: the short name of a
   type that the theory has*)
@@ -296,7 +300,7 @@ fun already_bound thy data (new: entry) (old: entry) more lines =
   own; where another concept on the same type has declared it with another meaning for
   structures that both concepts can have.  In a later theory it supersedes what the concept has
   declared before.  What only the headers of concepts bring together is left to the reading*)
-fun register_type_key {concept = name, key = b, params, rhs} thy =
+fun register_type_key {concept = name, key = b, params, rhs, abbreviation} thy =
   let
     val key = Binding.name_of b;
     val pos = Binding.pos_of b;
@@ -325,7 +329,8 @@ fun register_type_key {concept = name, key = b, params, rhs} thy =
         | i => param i)
       | T => T);
     fun make id : entry =
-      {concept = name, key = key, params = params, rhs = rhs', pos = pos, id = id};
+      {concept = name, key = key, params = params, rhs = rhs', abbreviation = abbreviation,
+       pos = pos, id = id};
 
     val old_versions = versions data name key;
     val (new, new_versions) = Superseding.declare thy make old_versions;

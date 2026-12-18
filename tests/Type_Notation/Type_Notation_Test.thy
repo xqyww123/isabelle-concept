@@ -453,6 +453,41 @@ ML \<open>
   val _ = \<^assert> (not (Concept_Type_Notation_Table.is_key \<^theory> "na"));
 \<close>
 
+text \<open>types with hidden parameters, as a package downstream declares them (10.2, 10.3): the theory
+  gets each type, with the type parameter of the concept as its last argument, and the block
+  gets its short name through Typedecl.Local_Type_Names, asked with that parameter, as those
+  packages ask it (localized_record, local_datatype; neither is in this build)\<close>
+
+local_setup \<open>fn lthy =>
+  let
+    val a = TFree ("'a", \<^sort>\<open>type\<close>);
+    fun hiding (b, params) lthy =
+      let
+        val (name, lthy') =
+          lthy
+          |> Config.put Typedecl.local_alias false
+          |> Typedecl.basic_typedecl {final = true} (b, length params + 1, NoSyn)
+          ||> Config.put Typedecl.local_alias true;
+        val register =
+          the (Typedecl.Local_Type_Names.invoke (Context.Proof lthy') (lthy', ["'a"]) NONE);
+      in
+        register (b, params, NoSyn, Type (name, map (fn p => TFree (p, \<^sort>\<open>type\<close>)) params @ [a]))
+          lthy'
+      end;
+  in lthy |> hiding (\<^binding>\<open>ht\<close>, []) |> hiding (\<^binding>\<open>ht2\<close>, ["'b"]) end\<close>
+
+ML \<open>
+  val _ = \<^assert> (Syntax.read_typ \<^context> "ht" = Type (\<^type_name>\<open>monoid.ht\<close>, [\<^typ>\<open>'a\<close>]));
+  val _ = \<^assert> (Syntax.read_typ \<^context> "nat ht2" =
+    Type (\<^type_name>\<open>monoid.ht2\<close>, [\<^typ>\<open>nat\<close>, \<^typ>\<open>'a\<close>]));
+  (*where each short name comes from, recorded as it is registered: a type abbreviation (q, and
+    sq, whose right-hand side is a type constructor applied to the type parameter), a type of
+    the theory declared the stock way (u), one with hidden parameters (ht, ht2)*)
+  val _ = \<^assert>
+    (map (map #abbreviation o Concept_Type_Notation_Table.lookup \<^theory> \<^type_name>\<open>monoid\<close>)
+      ["q", "sq", "u", "ht", "ht2"] = [[true], [true], [false], [false], [false]]);
+\<close>
+
 text \<open>a type of the theory with a mixfix annotation: the notation is that of the theory\<close>
 
 typedecl ('b, 'c) v (infixr "\<odot>" 20)
@@ -531,6 +566,22 @@ ML \<open>
   val _ = check (error_text (read_by [G, provider_at (Position.line 2) monoid NONE now "M"]) (stand_in_at (Position.line 1) "q" []))
     (cat_lines
      ["The type abbreviation \"q\" (line 1) depends on the type of the structure \"M\" (line 2), which is not known yet",
+      "Please declare the type of \"M\" before this place, or write the unfolded type instead of the abbreviation"]);
+  (*a type with hidden parameters: the sentence for a type, which names it as it
+    prints here, the argument counted over all its parameters (12.8)*)
+  val _ = check (error_text (read_by [G, provider_at (Position.line 2) monoid NONE now "M"]) (stand_in_at (Position.line 1) "ht" []))
+    (cat_lines
+     ["The type \"ht\" (line 1) depends on the type of the structure \"M\" (line 2), which is not known yet",
+      "Please declare the type of \"M\" before this place, or write \"monoid.ht\" with its type argument instead"]);
+  val _ = check (error_text (read_by [M]) (stand_in "ht2" [\<^typ>\<open>nat\<close>]))
+    (cat_lines
+     ["The type \"ht2\" depends on the type of the structure \"M\", which is not known yet",
+      "Please declare the type of \"M\" before this place, or write \"monoid.ht2\" with its type arguments instead"]);
+  (*a type abbreviation whose right-hand side is a type constructor applied to the
+    type parameter: the sentence for an abbreviation, by where the short name comes from (12.8)*)
+  val _ = check (error_text (read_by [M]) (stand_in "sq" []))
+    (cat_lines
+     ["The type abbreviation \"sq\" depends on the type of the structure \"M\", which is not known yet",
       "Please declare the type of \"M\" before this place, or write the unfolded type instead of the abbreviation"]);
   (*whether the meaning depends on the structure is asked of it expanded*)
   val _ = \<^assert> (Sign.certify_typ \<^theory> (read_by [M] (stand_in "iq" [])) = \<^typ>\<open>nat\<close>);

@@ -43,4 +43,37 @@ ML \<open>
     Type (\<^type_name>\<open>Type_Notation_Later_Test.oq\<close>, []));
 \<close>
 
+text \<open>one concept binds a short name in three theories that do not import each other: the first
+  line names them all, in the order of the candidate lines; two of them, "both" (12.8, as 12.2).
+  The theories are made here, each beside the others on this one\<close>
+
+ML \<open>
+  (*a theory with parents, made here and ended (Item_Rules/Items_Base.thy)*)
+  fun child name parents f = Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
+  val a = TFree ("'a", \<^sort>\<open>type\<close>);
+  fun short_name T thy =
+    #2 (Concept_Type_Notation_Table.register_type_key
+      {concept = monoid, key = \<^binding>\<open>tq\<close>, params = [], rhs = T, abbreviation = true} thy);
+  val [mine, other, third] =
+    [("Mine", \<^type_name>\<open>set\<close>), ("Other", \<^type_name>\<open>option\<close>), ("Third", \<^type_name>\<open>list\<close>)]
+    |> map (fn (name, c) => child name [\<^theory>] (short_name (Type (c, [a]))));
+  (*tq read by G, a structure of the type nat monoid*)
+  fun tq_in thy = #2 (Concept_Type_Notation.read (Proof_Context.init_global thy) [G] ([], stand_in "tq" []));
+  val _ = check (error_text tq_in (child "Three" [mine, other, third] I))
+    (cat_lines
+     ["Ambiguous type name \"tq\": concept \"monoid\" binds it in \"Mine\", \"Other\" and \"Third\"",
+      "Candidates:",
+      "  nat set",
+      "  nat option",
+      "  nat list",
+      "Please write one of the above candidate types"]);
+  val _ = check (error_text tq_in (child "Two" [mine, other] I))
+    (cat_lines
+     ["Ambiguous type name \"tq\": concept \"monoid\" binds it in both \"Mine\" and \"Other\"",
+      "Candidates:",
+      "  nat set",
+      "  nat option",
+      "Please write one of the above candidate types"]);
+\<close>
+
 end

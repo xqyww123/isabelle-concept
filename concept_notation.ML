@@ -63,8 +63,8 @@ sig
   type source = {structure_term: structure_term, concepts: string list, origin: origin}
   val sources: Proof.context -> source list
   type candidate =
-   {term: term, source: int option, concept: string option, from: unit -> string,
-    wrapped: (term * string) option}
+   {term: term, source: int option, concept: string option, entry: entry option,
+    from: unit -> string, wrapped: (term * string) option}
   val pattern_of: candidate -> typ
   val candidates: Proof.context -> bool -> candidate list -> source list -> string ->
     candidate list * term list
@@ -1577,14 +1577,15 @@ fun concept_entries ctxt key cs K =
 (*The entries with the key on the structure K, typed, read by the concepts cs (11.2 item 11):
   theirs (R1), and added to them those of the tables of instances whose instance term K is,
   never put first and never left out (6.4 (c)).  With the concept or the instance whose table
-  gives each, and the instantiation of the types of K in it (the identity for an instance's
-  entry, which holds only the parameters matched in K).*)
+  gives each, the entry of a concept's table (none for an instance's), and the instantiation of
+  the types of K in it (the identity for an instance's entry, which holds only the parameters
+  matched in K).*)
 fun structure_entries ctxt key cs K =
-  map (fn (t, c, _, inst) => (t, c, inst)) (concept_entries ctxt key cs K) @
-  map (fn (t, i) => (t, i, I)) (instance_entries ctxt key K);
+  map (fn (t, c, e, inst) => (t, c, SOME e, inst)) (concept_entries ctxt key cs K) @
+  map (fn (t, i) => (t, i, NONE, I)) (instance_entries ctxt key K);
 
 (*the displaced indexed constants of the key applied to K, where K has the type of their
-  structure (2.11): each with its name and the instantiation of the types of K*)
+  structure (2.11): each with its name, no entry, and the instantiation of the types of K*)
 fun indexed_on ctxt key K =
   let val thy = Proof_Context.theory_of ctxt in
     (case registration thy key of
@@ -1597,7 +1598,7 @@ fun indexed_on ctxt key K =
             (case try (Sign.typ_unify thy (domain_type T, fastype_of K)) (Vartab.empty, maxidx) of
               SOME (tyenv, _) =>
                 let val inst = Envir.norm_type tyenv
-                in SOME (Const (c, inst T) $ Term.map_types inst K, c, inst) end
+                in SOME (Const (c, inst T) $ Term.map_types inst K, c, NONE, inst) end
             | NONE => NONE)
           end)
     | NONE => [])
@@ -1810,11 +1811,13 @@ fun printed_concept_fact ctxt C K =
   Isabelle's own reading of a name here), which comes after every source, unless the exception
   of marks plan 4.1 gives Isabelle's reading of a name a rank.  concept: the concept or the
   instance by whose table the structure is read, or the displaced indexed constant (2.11); none
-  exactly for what the type has of its own.  from: where the line of a message says it comes from; made only for a message,
+  exactly for what the type has of its own.  entry: the entry of that concept's table that gives
+  it; none for an instance's entry, a displaced indexed constant and what the type has of its
+  own.  from: where the line of a message says it comes from; made only for a message,
   because printing asks for candidates.*)
 type candidate =
- {term: term, source: int option, concept: string option, from: unit -> string,
-  wrapped: (term * string) option};
+ {term: term, source: int option, concept: string option, entry: entry option,
+  from: unit -> string, wrapped: (term * string) option};
 
 (*the type pattern of a candidate at its position (E2): the type of its term*)
 fun pattern_of (g: candidate) = fastype_of (#term g);
@@ -1861,9 +1864,9 @@ fun source_candidates ctxt (sources: source list) key : candidate list =
           from_source (written_structure S) origin
             (if is_some (Concept_Type.get_info thy name) then name else hd concepts);
       in
-        structure_entries ctxt key concepts K' |> map (fn (t, name, inst) =>
+        structure_entries ctxt key concepts K' |> map (fn (t, name, e, inst) =>
           let val t' = close_over inst S t in
-            {term = t', source = SOME i, concept = SOME name,
+            {term = t', source = SOME i, concept = SOME name, entry = e,
              from = from name, wrapped = NONE}
           end)
       end;
@@ -1877,8 +1880,8 @@ fun reads_as_variable ctxt key = is_some (Proof_Context.lookup_free ctxt key);
 fun own_constant ctxt c : candidate list =
   (case Type_Infer_Context.const_type ctxt c of
     SOME T =>
-      [{term = Const (c, T), source = NONE, concept = NONE, from = K "without a structure",
-        wrapped = NONE}]
+      [{term = Const (c, T), source = NONE, concept = NONE, entry = NONE,
+        from = K "without a structure", wrapped = NONE}]
   | NONE => []);
 
 (*what the type of a symbol has of its own (6.1): its original constants*)
@@ -1905,8 +1908,8 @@ fun default_candidates ctxt key rank : candidate list =
       (case Variable.default_type ctxt x of
         SOME T =>
           let val X = Free (x, T) in
-            indexed_on ctxt key X |> map (fn (t, c, _) =>
-              {term = t, source = SOME rank, concept = SOME c,
+            indexed_on ctxt key X |> map (fn (t, c, _, _) =>
+              {term = t, source = SOME rank, concept = SOME c, entry = NONE,
                from = fn () => "from the structure " ^ quote (line_of_term ctxt X),
                wrapped = NONE})
           end
@@ -1956,7 +1959,7 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
                   if j = own then nth own_types k else Logic.incr_tvar (base + j * step) (fastype_of v))));
           val body = if own >= 0 then Term.betapplys (term, nth xss own) else term;
           val term' = fold_rev Term.lambda (flat xss) body;
-        in {term = term', source = source, concept = #concept cand,
+        in {term = term', source = source, concept = #concept cand, entry = #entry cand,
               from = #from cand, wrapped = NONE} end;
     (*The exception of marks plan 4.1, level 6 (6.1 consequence 3), for names: Isabelle's own
       reading of the name comes before the first source where a mark took effect while the name
@@ -1976,8 +1979,8 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
               | later_constant _ = false;
           in (case find_index later_constant sources of ~1 => NONE | k => SOME k) end
       | _ => NONE);
-    fun rank ({term, source, concept, from, wrapped}: candidate) : candidate =
-      {term = term, concept = concept, from = from, wrapped = wrapped,
+    fun rank ({term, source, concept, entry, from, wrapped}: candidate) : candidate =
+      {term = term, concept = concept, entry = entry, from = from, wrapped = wrapped,
        source =
         (case (source, cut) of
           (SOME i, SOME k) => SOME (if i < k then i else i + 1)
@@ -2399,22 +2402,22 @@ fun final_message ctxt
       | SOME _ => true
       | NONE => false);
     (*6.12 (6): the matching meanings are read by one concept, in whose table a concept binds the
-      key in two theories that do not import each other; the declaring concept and the theories
-      by their names*)
-    fun both () =
+      key in two or more theories that do not import each other; the declaring concept and the
+      theories of its entries that the matching meanings come from, by their names, in the order
+      of the candidate lines (12.2)*)
+    fun bound_in () =
       (case distinct (op =) (map #concept matching) of
         [SOME c] =>
           if is_none (Concept_Type.get_info thy c) then NONE
           else
-            (*one key of a concept with entries from two theories: they both count only after a
-              merge*)
-            table_in ctxt c
-            |> filter (fn e => #key e = key)
+            (*one key of a concept with entries from several theories: they all count only after
+              a merge*)
+            map_filter #entry matching
             |> partition_eq (fn (e1, e2) =>
                 #concept e1 = #concept e2 andalso key_of (entry_key e1) = key_of (entry_key e2))
             |> get_first (fn entries =>
                 (case distinct (op =) (map_filter (Option.map (Long_Name.base_name o #theory) o #id) entries) of
-                  th1 :: th2 :: _ => SOME (#concept (hd entries), th1, th2)
+                  theories as _ :: _ :: _ => SOME (#concept (hd entries), theories)
                 | _ => NONE))
       | _ => NONE);
   in
@@ -2450,10 +2453,10 @@ fun final_message ctxt
       end
     else if unordered_pair andalso
       (not symbol orelse not (forall (fn g => #concept g = #concept (hd matching)) matching) orelse
-        two_terms orelse is_some (both ()))
+        two_terms)
     then
       (*two meanings: of different concepts, by type (R2.2, 6.3.9) or on one structure (R1); or
-        of one concept bound in two theories (6.12 (6)); of a name, always, and of one symbol
+        of one concept bound in several theories (6.12 (6)); of a name, always, and of one symbol
         key of one table, as two entries of one key in one table are a conflict that no command
         wrote; printed by zone D's printing*)
       let
@@ -2478,10 +2481,9 @@ fun final_message ctxt
         (*B10: the marks on the structure that do not provide the key; no hint, as there is more
           than one way out*)
         val header =
-          (case both () of
-            SOME (c, th1, th2) =>
-              what ^ quote written ^ here ^ ": concept " ^ quote (Long_Name.base_name c) ^
-                " binds it in both " ^ quote th1 ^ " and " ^ quote th2
+          (case bound_in () of
+            SOME (c, theories) =>
+              what ^ quote written ^ here ^ Concept_Type_Notation.bound_in_theories c theories
           | NONE =>
           if null unprovided then what ^ quote written ^ here
           else
@@ -2718,7 +2720,7 @@ fun concept_of_application thy u =
 (*A candidate at the whole e of Trueprop e, with m arguments: where it gives an instance or a
   view applied to all its arguments, it reads as the concept C of that structure, C (t as)
   (6.11 step 2); it keeps what it was, to be placed as without this step and wrapped in C.*)
-fun prop_candidate thy n m (cand as {term, source, concept, from, ...}: candidate) =
+fun prop_candidate thy n m (cand as {term, source, concept, entry, from, ...}: candidate) =
   let
     val copyTs = take n (binder_types (fastype_of term));
     val argTs = take m (drop n (binder_types (fastype_of term)));
@@ -2729,7 +2731,8 @@ fun prop_candidate thy n m (cand as {term, source, concept, from, ...}: candidat
     (case if length argTs = m then concept_of_application thy u else NONE of
       SOME C =>
         {term = fold_rev Term.lambda (ys @ xs) (Const (C, fastype_of u --> HOLogic.boolT) $ u),
-         source = source, concept = concept, from = from, wrapped = SOME (term, C)}
+         source = source, concept = concept, entry = entry, from = from,
+         wrapped = SOME (term, C)}
     | NONE => cand)
   end;
 
@@ -3805,17 +3808,17 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         fun recorded S = Explicit_Form (as_written_here r, S);
         (*the type of a written structure before reading: nothing is known of it*)
         val unknown = TVar (("'a", 0), []);
-        fun typed_candidate (term, c, _) =
-          {term = term, source = NONE, concept = SOME c, from = K "",
+        fun typed_candidate (term, c, e, _) =
+          {term = term, source = NONE, concept = SOME c, entry = e, from = K "",
            wrapped = NONE};
         (*the occurrence of the structure written as w, of the structure S without copies, whose
           term stands for it in the candidates; form: what a placeholder records; unprovided:
           the marks on it, where it is read by type as none of them provides the key*)
         fun result_for form unprovided w (S as {term = atom, ...}: structure_term)
-            (found: (term * string * (typ -> typ)) list) =
+            (found: (term * string * entry option * (typ -> typ)) list) =
           (case distinct (op aconv o apply2 #1) found of
             [] => NONE
-          | [entry as (term, _, inst)] =>
+          | [entry as (term, _, _, inst)] =>
               (*w goes in as written, in place of the structure as it occurs in the entry (not
                 into an instance's entry, which does not contain the structure): abstracted
                 before the types become parameters, which would shift the position parameters
@@ -3833,10 +3836,10 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         (*R6.2: the entries as closures over the copies of the structure S; the copies, w's
           subterms as written here, go in once one is chosen, or stay as the placeholder's
           leading arguments*)
-        fun closures (found: (term * string * (typ -> typ)) list) S =
-          found |> map (fn (term, c, inst) =>
+        fun closures (found: (term * string * entry option * (typ -> typ)) list) S =
+          found |> map (fn (term, c, e, inst) =>
             let val closure = close_over inst S term in
-              {term = closure, source = NONE, concept = SOME c,
+              {term = closure, source = NONE, concept = SOME c, entry = e,
                from = K "", wrapped = NONE}: candidate
             end);
         fun with_copy form unprovided (S: structure_term) (cands: candidate list) =
@@ -5027,8 +5030,8 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                     Term.exists_subterm (fn Const (c, _) $ x =>
                         x aconv the structure_var andalso is_some (Concept_Type.major_view thy c)
                       | _ => false) pattern;
-                  fun typed (term, concept) =
-                    {term = term, source = NONE, concept = concept, from = K "",
+                  fun typed (term, c, e, _) =
+                    {term = term, source = NONE, concept = SOME c, entry = e, from = K "",
                      wrapped = NONE}: candidate;
                   (*an original constant in the written structure prints by its name (8.4)*)
                   fun explicit_trigger w =
@@ -5044,7 +5047,7 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                         offers k\<^bsub>C K\<^esub> only, the form of B10's candidate lines; where
                         only an instance's table has it, the candidates are those of reading by
                         type*)
-                      fun by_type () = map (fn (t, c, _) => typed (t, SOME c)) (entries_by_type ctxt key K);
+                      fun by_type () = map typed (entries_by_type ctxt key K);
                       val cands =
                         if null srcs then by_type ()
                         else
@@ -5073,7 +5076,7 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                             (*as reading takes C K: K under the views up to the owner of C*)
                             the_default K (Concept_Type.under_views_to thy (owner_of thy C) K)
                             |> structure_entries ctxt key [C]
-                            |> map (fn (t, c, _) => typed (t, SOME c))
+                            |> map typed
                             |> reads_back
                             |> Option.map (fn g =>
                               (([1, 1, size_of_term K * 2 + 1, symbol_rank], (name_of K, place_of g)),
