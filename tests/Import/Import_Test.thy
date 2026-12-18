@@ -193,6 +193,13 @@ fun copies_of ctxt text =
 (*the table has the proposition as such an entry*)
 val has_copy = not o null oo copies_of;
 
+(*the entries of the intro table with this conclusion*)
+fun entries_concluding ctxt text =
+  let val goal = Syntax.read_prop ctxt text in
+    Concept_Reasoner.entries_for ctxt goal
+    |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal)
+  end;
+
 (*simp proves the proposition*)
 fun by_simp ctxt text =
   let val prop = Syntax.read_prop ctxt text in
@@ -2333,14 +2340,38 @@ lemma True
 proof -
   use_concept "gq4 (cq4 True)" sorry
   ML_val \<open>
-    fun entries text =
-      let val goal = Syntax.read_prop \<^context> text in
-        Concept_Reasoner.entries_for \<^context> goal
-        |> filter (fn {rule, ...} => Thm.concl_of rule aconv goal)
-      end;
     val _ = Test.check "use_concept, concept_intro: the copy is an entry, the rule unrewritten is none"
       (Test.has_copy \<^context> "tq (wrapq (UNIV :: int set))" andalso
-        null (entries "tq (wrapq (sq4.carrier (gq4.sq4 (cq4 True))))"));
+        null (Test.entries_concluding \<^context> "tq (wrapq (sq4.carrier (gq4.sq4 (cq4 True))))"));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>the completion of d_intro with the value of the carrier of zq4,
+  sq4 (zq4 ?n) \<Longrightarrow> tq (wrapq UNIV), is not stored: its concept premise alone has ?n
+  (33.1 of CONCEPT_DESIGN_B_REASONING.md).  So concept_fact does not prove tq (wrapq UNIV),
+  though zq4 n holds for every n (item 42 of the costs there); use_concept at a value does.
+  That of d_one, sq4 (zq4 ?n) \<Longrightarrow> tq (wrapq {?n}), keeps ?n: it is stored (control)\<close>
+
+lemma (in sq4) d_one [concept_intro]: "tq (wrapq {sq4.one \<S>})"
+  sorry
+
+ML \<open>
+val _ =
+  let val goal = "tq (wrapq (UNIV :: int set))" in
+    Test.check "zq4: no entry concludes tq (wrapq UNIV), and concept_fact does not prove it"
+      (null (Test.entries_concluding \<^context> goal) andalso not (Test.provable \<^context> goal))
+  end;
+val _ = Test.check "zq4: the completion of d_one proves tq (wrapq {5}) (control)"
+  (Test.provable \<^context> "tq (wrapq {5::int})");
+\<close>
+
+lemma True
+proof -
+  use_concept "sq4 (zq4 0)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "zq4: use_concept at a value proves tq (wrapq UNIV)"
+      (Test.provable \<^context> "tq (wrapq (UNIV :: int set))");
   \<close>
   show ?thesis ..
 qed

@@ -2,7 +2,8 @@
   left sides are those of the rewrite rules that the simplifier makes of a rule, so a rule that
   is no equation and a conditional one are followed too; a rule on a structure position, whose
   completion is at another key; one whose right side is a bare structure variable, of which
-  nothing is stored; a place under a binder; and a rule added in an open block*)
+  nothing is stored; a place under a binder; a rule added in an open block; and one whose right
+  side lacks a variable that a concept premise of the entry has, of which nothing is stored*)
 theory Selector_Rule_Shapes
   imports Selector_Rule_World
 begin
@@ -127,6 +128,27 @@ ML \<open>
     Selector_Rule.expect_added \<^theory> (before_sfw_eq, \<^theory>)
       "a bare structure variable on the right" [];
   val _ = Selector_Rule.expect_index \<^theory> \<^theory> "the shapes";
+\<close>
+
+text \<open>a right side without a variable that a concept premise of the entry has: the form of v1
+  would leave it without value (33.1 of CONCEPT_DESIGN_B_REASONING.md), so nothing is stored\<close>
+
+consts sfy :: "'b set \<Rightarrow> 'a set \<Rightarrow> 'a set"
+lemma sfy_eq: "sfy B A = A" sorry
+lemma v1 [concept_intro]: "sfg (sgq B) \<Longrightarrow> sfm (sfp {x. x \<in> Pow (sfy B A)})" sorry
+
+ML \<open>val before_sfy_eq = \<^theory>\<close>
+
+declare sfy_eq [concept_import_simp]
+
+ML \<open>
+  val _ =
+    Selector_Rule.expect_added \<^theory> (before_sfy_eq, \<^theory>)
+      "a right side without the variable of a concept premise" [];
+  val _ =
+    Selector_Rule.expect_entry \<^theory> \<^theory>
+      "a right side without the variable of a concept premise, the entry as it was"
+      "sfg (sgq ?B) \<Longrightarrow> sfm (sfp {x. x \<in> Pow (sfy ?B ?A)})" true;
 \<close>
 
 ML \<open>S1.finish \<^theory>\<close>

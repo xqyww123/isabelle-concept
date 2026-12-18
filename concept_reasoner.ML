@@ -61,6 +61,10 @@ sig
    {concept: string, rule: thm, user: bool, safety: safety, pos: Position.T, name: Thm_Name.T}
   val dest_fact: theory -> term -> (string * string * term) option
   val is_concept_premise: theory -> term -> bool
+  (*whether a concept premise of the theorem has a variable of a term or a type that neither its
+    conclusion nor a condition has, which the search gives no value (8.1 of
+    CONCEPT_DESIGN_B_REASONING.md): the system makes no rule of such a theorem (3.6, 33.1)*)
+  val leaves_variable_without_value: theory -> thm -> bool
   val canonical: term -> term
   type form
   val form_of_goal: Proof.context -> term -> form option
@@ -320,6 +324,20 @@ fun is_concept_premise thy prem =
   let val concludes_fact = is_some o dest_fact thy o Logic.strip_assums_concl in
     concludes_fact prem andalso not (exists concludes_fact (Logic.strip_assums_hyp prem))
   end;
+
+(*Whether a concept premise of th has a variable, of a term or a type, that neither the
+  conclusion nor a condition has.  The search gives such a variable no value (8.1 of
+  CONCEPT_DESIGN_B_REASONING.md): it is fixed in the goal of that premise, which a fact in hand
+  about one value does not close.  The system makes no rule of such a theorem (3.6, 33.1)*)
+fun leaves_variable_without_value thy th =
+  let
+    val (concept_prems, conditions) = List.partition (is_concept_premise thy) (Thm.prems_of th);
+    val others = Thm.concl_of th :: conditions;
+    val (vars, tvars) = (fold Term.add_vars others [], fold Term.add_tvars others []);
+    fun leaves prem =
+      exists (not o member (op =) vars) (Term.add_vars prem []) orelse
+      exists (not o member (op =) tvars) (Term.add_tvars prem []);
+  in exists leaves concept_prems end;
 
 
 
@@ -1663,11 +1681,12 @@ fun put_rows (rows: row list) = fold (fn (place, (_, s)) => insert place s) rows
   of this registration is in it; what it gives goes in at once, so no entry of a registration
   can hide the activation of another.  Each row goes in as the entry of its one source, joined
   with the entry that is there and its sources; an unmasked row at the key of a structure brings
-  the row of its simplified shape, of the same source, where the rule has one, without a name
-  and with the depth moved onto the shape's proposition.  The shape comes after what made
-  gives, so this writing does not complete it; from then on it is an entry as any other, which
-  later declarations, late passes and the put-back after a deletion take.  Then what the
-  traversals of the writing left of the work that the limit stopped goes into the work*)
+  the row of its simplified shape, of the same source, where the rule has one and, for a
+  completion, the shape leaves no variable without value (33.1), without a name and with the
+  depth moved onto the shape's proposition.  The shape comes after what made gives, so this
+  writing does not complete it; from then on it is an entry as any other, which later
+  declarations, late passes and the put-back after a deletion take.  Then what the traversals of
+  the writing left of the work that the limit stopped goes into the work*)
 fun write_theory (made: theory -> row list * work_delta list) thy =
   let
     val (rows0, deltas) = made thy;
@@ -1681,12 +1700,15 @@ fun write_theory (made: theory -> row list * work_delta list) thy =
             let val r = simplified_shape_of thy ctxt (Thm.transfer thy th)
             in Unsynchronized.change shapes (Termtab.update (prop, r)); r end)
       end;
+    (*no shape of a completion that leaves a variable without value (33.1)*)
+    fun kept_shape (Completion _) th' = not (leaves_variable_without_value thy th')
+      | kept_shape _ _ = true;
     fun shape_row (((key, _), (source, s)): row) =
       if key = schematic_key orelse no_structure_key key then []
       else
         (case #rules s of
           Unmasked th =>
-            (case shape th of
+            (case shape th |> Option.mapPartial (Option.filter (kept_shape source)) of
               SOME th' =>
                 [(((key, canonical (Thm.prop_of th')),
                   (source,
@@ -7567,12 +7589,13 @@ val rule_entries = entries_of_rule (Rule o rule_prop);
   an entry against the equations of a declaration is the entry instantiated so that its
   structure term has instances of their left sides, with the conditions of the equations in
   front, brought into its form with all its premises held.  It is stored where the equations
-  have rewritten its conclusion, as a rule of the system is stored; one made by a step that uses
-  a rewrite of an instance is also taken apart (32.4 of CONCEPT_DESIGN_B_REASONING.md).  Each
-  occurrence of a left side has an instance of its own, as where the simplifier rewrites it;
-  under binders that instance may vary with the bound variables: there the variables of the
-  equation are lifted over the binders, and the conditions go in front closed over the binders
-  that they mention.  The contextual part is not completed (2.5 of the plan of fact entries).
+  have rewritten its conclusion and it leaves no variable without value (form_to_store, 33.1),
+  as a rule of the system is stored; one made by a step that uses a rewrite of an instance is
+  also taken apart (32.4 of CONCEPT_DESIGN_B_REASONING.md).  Each occurrence of a left side has
+  an instance of its own, as where the simplifier rewrites it; under binders that instance may
+  vary with the bound variables: there the variables of the equation are lifted over the
+  binders, and the conditions go in front closed over the binders that they mention.  The
+  contextual part is not completed (2.5 of the plan of fact entries).
 
   How completion goes on from an entry (32.3 of CONCEPT_DESIGN_B_REASONING.md): a step takes
   the equations of one declaration, at a set of occurrences; sets that give the variables of the
@@ -7698,14 +7721,16 @@ type completion =
  {fact: Form.fact, safety: safety, walked: string list, record: depth_record option,
   through_body: bool, taken_apart: bool};
 
-(*The form of a theorem, made with the selector Simpset as it is now, where that is to be stored
-  beside the theorem: none where the conclusion stays as it is, and none where it comes to be
-  about a bare structure variable, for which the table has no key*)
-fun reformed ctxt th =
+(*The form of a theorem, made with the selector Simpset as it is now, where completion stores it
+  beside the theorem: none where the conclusion stays as it is; none where it comes to be about
+  a bare structure variable, for which the table has no key; none where it leaves a variable
+  without value (33.1), and so nothing made of it is stored either*)
+fun form_to_store ctxt th =
   let val fact = the (Form.of_thm ctxt th) in
     if canonical (Thm.concl_of (Form.thm_of fact)) aconv
         canonical (Envir.beta_eta_contract (Thm.concl_of th)) orelse
-      is_some (schematic_head (Form.conclusion fact))
+      is_some (schematic_head (Form.conclusion fact)) orelse
+      leaves_variable_without_value (Proof_Context.theory_of ctxt) (Form.thm_of fact)
     then NONE else SOME fact
   end;
 
@@ -7720,10 +7745,10 @@ fun reformed ctxt th =
   indexes of their own for the occurrence; so the instances of two occurrences are independent,
   and one under binders may vary with the bound variables.  The conditions of its equation go
   in front for each occurrence, closed over the binders that they mention; equal ones once.
-  None where the conclusion stays as the instance has it: no equation has rewritten it, a
-  premise of an equation being none of those held.  The mark is that of the entry; with a
-  condition in front, the judgment at a declaration, but unsafe where the entry is (32.4 of
-  CONCEPT_DESIGN_B_REASONING.md).  ctxt: the context of the theory*)
+  None where form_to_store gives none, as where the conclusion stays as the instance has it: no
+  equation has rewritten it, a premise of an equation being none of those held.  The mark is
+  that of the entry; with a condition in front, the judgment at a declaration, but unsafe where
+  the entry is (32.4 of CONCEPT_DESIGN_B_REASONING.md).  ctxt: the context of the theory*)
 fun completions ctxt (name, {instance, in_body, rewrites}: equations)
     (th0, safety, depth: depth option, through_body) : completion list =
   let
@@ -7842,7 +7867,7 @@ fun completions ctxt (name, {instance, in_body, rewrites}: equations)
         val (bs, bTs) = brought_in env valued;
         val gives = not (null (#1 valued) andalso null (#2 valued));
       in
-        reformed ctxt (Drule.zero_var_indexes instantiated) |> Option.map (fn fact =>
+        form_to_store ctxt (Drule.zero_var_indexes instantiated) |> Option.map (fn fact =>
           let
             val rule = Form.thm_of fact;
             val (names', tnames') = canonical_variables (Thm.prop_of rule);
@@ -7907,7 +7932,7 @@ fun selector_completion ctxt lefts ((_, prop), s: stored) =
   in
     if not (matches_within thy lefts t) then NONE
     else
-      reformed ctxt th |> Option.map (fn fact =>
+      form_to_store ctxt th |> Option.map (fn fact =>
         (prop,
          {fact = fact, safety = #safety s, walked = walked_by (#depth s),
           record =
@@ -8216,8 +8241,7 @@ fun variable_below_views thy l =
   nothing on u either: V empty, u a variable or under one at its head (variable_below_views),
   a view of a field at the head of u, the hidden field of u literally True.  None where it adds
   nothing: a concept premise is about u below views, and gives concept u by itself.  None that
-  the search cannot use: a concept premise with a variable that neither the conclusion nor a
-  condition has, which stays schematic (B 8.1)*)
+  leaves a variable without value*)
 fun rewrite_concept_rule thy e =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -8246,17 +8270,15 @@ fun rewrite_concept_rule thy e =
             (Thm.incr_indexes i @{thm ssubst});
         (*u as the rule has it, its variables renamed by the resolution*)
         val u' = Concept_Type.below_major_views thy (#3 (the (dest_fact thy (Thm.concl_of rule))));
-        val (concept_prems, conditions) =
-          List.partition (is_concept_premise thy) (Thm.prems_of rule);
-        val others = Thm.concl_of rule :: conditions;
-        val (vars, tvars) = (fold Term.add_vars others [], fold Term.add_tvars others []);
-        fun useless prem =
+        fun on_u prem =
+          is_concept_premise thy prem andalso
           (case dest_fact thy (Logic.strip_assums_concl prem) of
             SOME (_, _, w) => Concept_Type.below_major_views thy w aconv u'
-          | NONE => false) orelse
-          exists (not o member (op =) vars) (Term.add_vars prem []) orelse
-          exists (not o member (op =) tvars) (Term.add_tvars prem []);
-      in if exists useless concept_prems then NONE else SOME rule end
+          | NONE => false);
+      in
+        if exists on_u (Thm.prems_of rule) orelse leaves_variable_without_value thy rule
+        then NONE else SOME rule
+      end
   end;
 
 (*the rules about concept that equations of the selector Simpset prove (rewrite_concept_rule),
