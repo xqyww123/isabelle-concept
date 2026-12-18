@@ -402,8 +402,8 @@ fun check_conjoined ctxt a props =
       end);
 
 (*the variables of a for as written, with the keyword as written, before they are fixed: zone D,
-  whose file is loaded after this one, refuses (structure) on them (CONCEPT_DESIGN_A_DECLARATION.md
-  1.4)*)
+  whose file is loaded after this one, refuses (structure) and \<index> on them
+  (CONCEPT_DESIGN_A_DECLARATION.md 1.4; CONCEPT_DESIGN_D_NOTATION.md 2.11)*)
 structure For_Variables =
   Hooks(type arg = Proof.context * string * (binding * string option * mixfix) list
     type state = unit);

@@ -690,6 +690,37 @@ fun add_original_translations cs thy =
       (Lexicon.mark_const c, original_tr' c)) cs, []));
 
 
+(* obsolete usage: Isabelle's indexed syntax (2.11, 12.4) *)
+
+(*a production of an annotation that writes \<index>*)
+fun is_indexed xprod = String.isPrefix indexed_prefix (target xprod);
+
+(*whether the annotation mx of x writes \<index>: its productions on the type with one argument
+  for each "_" and for \<index> (Mixfix.default_constraint), so that no declared type decides*)
+fun writes_index ctxt x mx =
+  let val ctxt' = Context_Position.set_visible false ctxt in
+    (case try (Mixfix.syn_ext_consts ctxt' []) [(x, Mixfix.default_constraint ctxt' mx, mx)] of
+      SOME (Syntax_Ext.Syn_Ext {xprods, ...}) => exists is_indexed xprods
+    | NONE => false)
+  end;
+
+(*a sentence of 12.4 on an obsolete usage: the error, else the warning; subject: without its
+  article*)
+fun obsolete_text is_error subject rest =
+  (if is_error then "The " else "Obsolete usage: the ") ^ subject ^
+    (if is_error then " must " else " should ") ^ rest;
+
+(*\<index> in the annotation mx of x*)
+fun index_annotation_text is_error x mx =
+  obsolete_text is_error ("mixfix annotation of " ^ quote x ^ Position.here (Mixfix.pos_of mx))
+    ("not contain " ^ quote "\<index>");
+
+(*an argument of type index in the syntax declaration of c with the annotation mx*)
+fun index_argument_text is_error c mx =
+  obsolete_text is_error ("syntax declaration of " ^ quote c ^ Position.here (Mixfix.pos_of mx))
+    ("not have an argument of type " ^ quote "index");
+
+
 (* registration *)
 
 (*Registers the template of an annotation and gives the key name.  Where the key has a
@@ -702,6 +733,8 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
       (case mx of
         NoSyn => raise Fail "register_template: no mixfix annotation"
       | _ => ());
+    (*a template writes no \<index> (2.11): before Pure's checks on the declared type*)
+    val _ = if writes_index ctxt name mx then error (index_annotation_text true name mx) else ();
     (*Pure's own checks and reports of the annotation as written, (structure) refused among them*)
     val Syntax_Ext.Syn_Ext {xprods, ...} =
       Mixfix.syn_ext_consts ctxt (Sign.logical_types thy) [(name, typ, mx)];
@@ -2897,29 +2930,96 @@ fun structure_concept ctxt named ps a =
 fun marked_in structure_text keyword =
   structure_text ^ " is marked in " ^ quote keyword ^ ", which is not allowed";
 
+(*(structure) on the variable x at pos (12.4): without a type; on the type T, which is no
+  concept type, an obsolete usage (2.11)*)
+fun marked_variable x pos =
+  "variable " ^ quote x ^ " marked with " ^ quote "(structure)" ^ Position.here pos;
+
+fun unannotated_text x pos = "The " ^ marked_variable x pos ^ " must be annotated with its type";
+
+fun structure_type_text ctxt is_error x pos T =
+  obsolete_text is_error (marked_variable x pos)
+    ("have a concept type, but its type is " ^ quote (Syntax.string_of_typ ctxt T));
+
 (*(structure) on a variable of a "for" of the header, read as in a block (12.4), refused before
   the variables are fixed; keyword: as the user wrote it*)
 fun refuse_structure_in_for ctxt keyword =
   List.app (fn (b, raw_T, mx as Structure _) =>
       let
-        val x = quote (Binding.name_of b);
-        val here = Position.here (Mixfix.pos_of mx);
-        val marked = "The variable " ^ x ^ " marked with " ^ quote "(structure)" ^ here;
+        val x = Binding.name_of b;
+        val pos = Mixfix.pos_of mx;
         (*"_" is no written type*)
         val written =
           Option.map (Syntax.read_typ ctxt) raw_T
           |> Option.mapPartial (fn T => if T = dummyT then NONE else SOME T);
       in
         (case written of
-          NONE => error (marked ^ " must be annotated with its type")
+          NONE => error (unannotated_text x pos)
         | SOME T =>
             if is_some (concept_of_written_type ctxt T) then
-              error (marked_in ("The structure " ^ x ^ here) keyword)
-            else
-              error (marked ^ " must have a concept type, but its type is " ^
-                quote (Syntax.string_of_typ ctxt T)))
+              error (marked_in ("The structure " ^ quote x ^ Position.here pos) keyword)
+            else error (structure_type_text ctxt true x pos T))
       end
     | _ => ());
+
+(*\<index> on a variable of a "for" of the header, refused as in a block (2.11) before the
+  variables are fixed*)
+fun refuse_index_in_for ctxt =
+  List.app (fn (b, _, mx) =>
+    let val x = Binding.name_of b
+    in if writes_index ctxt x mx then error (index_annotation_text true x mx) else () end);
+
+(*where a block's structure is (section 1): in the block of a concept, in the context of an
+  instance, in a header being read*)
+fun in_block ctxt =
+  is_some (Reading_Header.get ctxt) orelse Concept_Package.place_of ctxt <> Concept_Package.Outside;
+
+(*the name that a new annotation is written for: a constant by its base name*)
+fun annotated_name x =
+  (case try Lexicon.unmark_const x of
+    SOME c => Long_Name.base_name c
+  | NONE => x);
+
+fun has_index_argument (Syntax_Ext.XProd (_, xsymbs, _, _)) =
+  exists (fn Syntax_Ext.Argument ("index", _) => true | _ => false) xsymbs;
+
+(*The answer to Pure's New_Mixfix (2.11): (structure) on a variable of no concept type, \<index>
+  in an annotation, an argument of type index in a syntax declaration.  Outside a block in flex
+  mode the warning, whatever the context's visibility; else the error.  (structure) without a type
+  is an error everywhere; on a concept type it comes here only where marks are refused, and is
+  not reported here.  An annotation without a position is not reported: Isabelle has read it
+  once and removed its position, or ML made it.*)
+fun check_obsolete_usage ctxt decls =
+  let
+    val is_error = in_block ctxt orelse Config.get ctxt Concept_Package.strict_mode;
+    fun report text = if is_error then error (text true) else warning (text false);
+    (*an argument of type index needs the declared type; its productions without Pure's reports,
+      none where they fail, which Pure itself reports*)
+    fun index_argument decl =
+      (case try (Mixfix.syn_ext_consts (Context_Position.set_visible false ctxt) []) [decl] of
+        SOME (Syntax_Ext.Syn_Ext {xprods, ...}) => exists has_index_argument xprods
+      | NONE => false);
+    fun check (decl as (x, T, mx)) =
+      let val pos = Mixfix.pos_of mx in
+        if pos = Position.none then ()
+        else
+          (case mx of
+            Structure _ =>
+              (*a constant comes marked (consts, notation), and Pure refuses (structure) on it; a
+                specification's head and a syntax constant come unmarked, are taken as variables
+                here, and Pure refuses them after this report*)
+              if Lexicon.is_marked_entity x then ()
+              else if T = dummyT then error (unannotated_text x pos)
+              else if is_some (concept_of_written_type ctxt T) then ()
+              else report (fn e => structure_type_text ctxt e x pos T)
+          | _ =>
+              if writes_index ctxt x mx then
+                report (fn e => index_annotation_text e (annotated_name x) mx)
+              else if index_argument decl then
+                report (fn e => index_argument_text e (annotated_name x) mx)
+              else ())
+      end;
+  in List.app check decls end;
 
 (*a marked term C K, and the term t of t \<lbrakk>structure: C K\<rbrakk>: the concept fact, else the error*)
 fun marked_fact ctxt named ps a =
@@ -6048,7 +6148,7 @@ val setup =
     Concept_Package.Header_Checked.add 0 header_checked #>
     Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>
     Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
-      refuse_structure_in_for ctxt keyword vars) #>
+      (refuse_structure_in_for ctxt keyword vars; refuse_index_in_for ctxt vars)) #>
     Concept_Import.Body_Opened.add 0 body_opened #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
       (case (declare, Concept_Package.place_of lthy) of
@@ -6066,6 +6166,7 @@ val setup =
       ok andalso Concept_Type_Notation.printable ctxt (fn () => type_providers ctxt) x) #>
     Proof_Context.Implicit_Structure_Type.add 0 (fn (ctxt, T) => fn b =>
       b orelse is_some (concept_of_written_type ctxt T)) #>
+    Syntax.New_Mixfix.add 0 (fn (ctxt, decls) => fn () => check_obsolete_usage ctxt decls) #>
     Proof_Context.Printable_Const.add 0 printable_const #>
     Proof_Context.Short_Name_Consts.add 0 short_name_consts #>
     Syntax_Phases.marks_term_check ~200 "concept_notation" check #>
