@@ -5,7 +5,7 @@ variable structure, is copied to a site, an instance, and rewritten to what is w
 so that its declarations take effect on that writing.  Here: the notes of the concepts, the
 handlers by which the declarations of a note are judged and declared at a site, the attribute
 concept_import_simp, which changes the selector Simpset, the copy of a rule, the sites with what
-they hold, and the calls that keep every open site complete.
+they hold, and the calls that keep every site complete.
 
 First version (11.5 of the plan): no case split.
 *)
@@ -23,7 +23,7 @@ sig
     part: Proof.context -> thm -> term list,
     rules: Proof.context -> thm -> {prems: term list, bound: term list} list,
     known_by: Proof.context -> thm -> term list,
-    at_own: at_own, at_view_or_global_instance: bool, deletion_where_added: bool}
+    at_own: at_own, at_sites: bool, deletion_where_added: bool}
   val is_deletion: Token.src -> bool
   val apply_attribute: declaration list -> Context.generic -> Context.generic
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
@@ -37,13 +37,8 @@ sig
   val notes_of: theory -> string -> note list  (*for tests*)
   type copy = {copy: thm, held: thm list, sources: Token.src list}
   val site_names: theory -> string list  (*for tests*)
-  val is_open: theory -> string -> bool  (*for tests*)
   val copies_at: theory -> string -> copy list  (*for tests*)
   val copies_at_own: theory -> string -> copy list  (*for tests*)
-  val import_cmd: (string * Position.T) list -> local_theory -> local_theory
-  (*import_concept opened, in the block of the concept, the site of an instance in it*)
-  type body_opened = {concept: string, theorem: thm}
-  structure Body_Opened: HOOKS where type arg = body_opened and type state = local_theory
   val concept_premise: theory -> thm -> int
   val name_of_copy: theory -> int -> thm -> term -> Thm_Name.T option
   val copy_at: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> thm option
@@ -103,9 +98,9 @@ type judged =
   does at the concept's own structure variable (5.3, "the block imports into its own structure
   variable"): nothing; Itself, as at a site, the value for a handler of another tool; what
   another handler does, of which only needed, declare, gathered and deletion_where_added
-  are read.  at_view_or_global_instance: it declares its additions at a view and at a global
-  instance; else there only a note marked concept_export gets them, and a global instance makes
-  no copy for them (4.1, 4.3 of CONCEPT_DESIGN_E_IMPORT.md).
+  are read.  at_sites: it declares its additions at every import site; else there only a note
+  marked concept_export gets them, and a site other than a view makes no copy for them (4.1,
+  4.3 of CONCEPT_DESIGN_E_IMPORT.md).
   deletion_where_added: a site hands a deletion the copies held under a key only where it has
   declared an addition of the same attribute under the key, not those held for other
   declarations (4.6 of CONCEPT_DESIGN_E_IMPORT.md); else every copy held under the key*)
@@ -117,7 +112,7 @@ withtype handler =
   part: Proof.context -> thm -> term list,
   rules: Proof.context -> thm -> {prems: term list, bound: term list} list,
   known_by: Proof.context -> thm -> term list,
-  at_own: at_own, at_view_or_global_instance: bool, deletion_where_added: bool};
+  at_own: at_own, at_sites: bool, deletion_where_added: bool};
 
 
 (* sites *)
@@ -131,31 +126,25 @@ type site_copy = {copy: thm, held: thm list, declarations: (id * Token.src list)
 type copy = {copy: thm, held: thm list, sources: Token.src list};
 
 (*Where the copies of a site go as notes.  Global_Instance: nowhere.  View: a view of the
-  concept; every copy is a note of the concept.  Body: an instance in the concept, opened in
-  its block; what it declares is a note of the concept, under the premise of the concept,
-  which is the term, in the variables of the theorem of the site.  In_Context: an
-  instance in a concept on the term of the instance x, opened in the context of x; nowhere, as
-  x itself where x is global, and it shares the record of the groups taken of x (5.3, "kept
-  complete").  No_Site: a call with no site, in a proof or at the concept's own structure
-  variable; nowhere*)
-datatype kind =
-  Global_Instance | View of string | Body of string * term | In_Context of string | No_Site;
+  concept; every copy is a note of the concept.  Body: an instance in the concept; what it
+  declares is a note of the concept, under the premise of the concept, which is the term, in
+  the variables of the theorem of the site.  No_Site: a call with no site, in a proof or at the
+  concept's own structure variable; nowhere*)
+datatype kind = Global_Instance | View of string | Body of string * term | No_Site;
 
 fun host_of (View C) = SOME C
   | host_of (Body (C, _)) = SOME C
   | host_of Global_Instance = NONE
-  | host_of (In_Context _) = NONE
   | host_of No_Site = NONE;
 
 (*a site at an instance in a concept, which takes no note that has been through such an instance*)
 fun at_body_instance (Body _) = true
-  | at_body_instance (In_Context _) = true
   | at_body_instance _ = false;
 
-(*a site.  theorem: [q ==>] D t, what gives its concept fact, its parameters schematic;
-  prefix: the name of the site by its segments, under which its named copies are bound, each
-  with whether it must be written; opened: the rules of its concept are imported there and
-  kept complete; processed: the notes of its groups that it has been through and not passed,
+(*A site: the rules of its concept are imported there from its declaration and kept complete.
+  theorem: [q ==>] D t, what gives its concept fact, its parameters schematic; prefix: the name
+  of the site by its segments, under which its named copies are bound, each with whether it
+  must be written; processed: the notes of its groups that it has been through and not passed,
   taken or left out by a fixed judgement; passed: the notes that it has not taken because of
   what is recorded of their groups, see by_one_way; copies: what it holds, not what it only
   binds by a name, by the structure term and the proposition of the rule of the concept; made:
@@ -163,7 +152,7 @@ fun at_body_instance (Body _) = true
   origin; named: the names by which it has bound copies, each with the concept of the table of
   their rules and their keys*)
 type site =
- {name: string, theorem: thm, kind: kind, prefix: (string * bool) list, opened: bool,
+ {name: string, theorem: thm, kind: kind, prefix: (string * bool) list,
   processed: unit Idtab.table, passed: unit Idtab.table, copies: site_copy Termtab.table,
   made: (thm * term) Termtab.table, named: (string * term list) Symtab.table};
 
@@ -199,32 +188,28 @@ fun merge_notes (notes1: note list, notes2: note list) =
   let val known = Idtab.make_set (map #id notes1)
   in notes1 @ filter_out (Idtab.defined known o #id) notes2 end;
 
-(*The theorem, kind and prefix of a site are those of a theory that has it opened; what either
-  theory has taken, declared, made or named stays.  A note that only one theory has passed is
-  judged again, by what the merged theory has recorded: a theory that has the site closed, or
-  has it not, see merge_site_tables, has passed nothing*)
+(*What either theory has taken, declared, made or named stays.  A note that only one theory
+  has passed is judged again, by what the merged theory has recorded: a theory that has not the
+  site, see merge_site_tables, has passed nothing*)
 fun merge_sites (s1: site, s2: site) : site =
-  let val s = if #opened s1 orelse not (#opened s2) then s1 else s2 in
-  {name = #name s, theorem = #theorem s, kind = #kind s, prefix = #prefix s,
-   opened = #opened s1 orelse #opened s2,
+  {name = #name s1, theorem = #theorem s1, kind = #kind s1, prefix = #prefix s1,
    processed = Idtab.merge (K true) (#processed s1, #processed s2),
    passed =
     Idtab.fold (fn (id, ()) => Idtab.defined (#passed s2) id ? Idtab.update (id, ()))
       (#passed s1) Idtab.empty,
    copies = Termtab.join (K merge_copies) (#copies s1, #copies s2),
    made = Termtab.merge (K true) (#made s1, #made s2),
-   named = Symtab.merge (K true) (#named s1, #named s2)}
-  end;
+   named = Symtab.merge (K true) (#named s1, #named s2)};
 
 (*a site that one theory lacks has passed nothing there*)
 fun merge_site_tables (sites1: site Symtab.table, sites2: site Symtab.table) =
   let
     fun alone other =
-      Symtab.map (fn name => fn site as {theorem, kind, prefix, opened, processed, copies,
-          made, named, ...}: site =>
+      Symtab.map (fn name => fn site as {theorem, kind, prefix, processed, copies, made,
+          named, ...}: site =>
         if Symtab.defined other name then site
         else
-          {name = name, theorem = theorem, kind = kind, prefix = prefix, opened = opened,
+          {name = name, theorem = theorem, kind = kind, prefix = prefix,
            processed = processed, passed = Idtab.empty, copies = copies, made = made,
            named = named});
   in
@@ -263,7 +248,7 @@ type way = string * string;
   recorded): a group is the concept of the rules and the term on which they stand.  The
   destination is the concept to which the notes of a site go, shared by its views and the
   instances in it, or a global instance by itself.  A group is recorded when it first comes;
-  every open site records its groups when it opens, also while there is no rule yet; later
+  every site records its groups at its declaration, also while there is no rule yet; later
   rules of the group come by the way recorded.  Where theories are merged the way of the first
   stays.  A note that a site has made into the table of a concept is valid where every step of
   its identity is the way recorded for its group at the concept of the table of that step, see
@@ -329,7 +314,6 @@ fun the_site thy name : site =
   | NONE => error ("Unknown import site " ^ quote name));
 
 val site_names = rev o #order o Data.get;
-fun is_open thy = #opened o the_site thy;
 
 fun held_copies thy (copies: site_copy Termtab.table) : copy list =
   Termtab.dest copies |> map (fn (_, {copy, held, declarations}) =>
@@ -415,7 +399,14 @@ fun matching_position ctxt th =
 
 fun first_premise ctxt th = take 1 (own_prems (Proof_Context.theory_of ctxt) th);
 
-fun conclusion (_: Proof.context) th = [Thm.concl_of th];
+(*the form of the conclusion, the conclusion itself where it has none: the intro table brings an
+  entry into form (Form.of_thm).  It is made with nothing held, the entry with the premises of
+  the rule held: the two differ only where a step of the form needs a premise*)
+fun conclusion_form ctxt th =
+  let val concl = Thm.concl_of th in
+    [the_default concl
+      (Option.map Concept_Reasoner.form_prop (Concept_Reasoner.form_of_goal ctxt concl))]
+  end;
 
 (*the rewrite rules that the simplifier makes of a theorem: an equation, or a statement of a
   registered relation, read as the simplifier reads it (Simplifier.mksimps leaves out the
@@ -512,6 +503,49 @@ fun without_concept_premises thy prop =
 fun is_changed thy {general, copy} =
   not (Pattern.matches thy (apply2 (without_concept_premises thy) (general, copy)));
 
+(*A view replaces the host premise. A Body puts it before the premise of its instance,
+  if any. Only one Body can occur on the way to a note.*)
+fun body_premise thy (Made (name, id)) =
+      let val {kind, theorem, ...} = the_site thy name in
+        if at_body_instance kind then try hd (Thm.prems_of theorem) else body_premise thy id
+      end
+  | body_premise _ (Own _) = NONE;
+
+(*The original rule, less its first premise, must match the whole remaining statement at
+  one structure where its concept holds. With further concept premises, take off only the
+  concept facts put in front by the place and the instance in a concept. Never infer that
+  prefix from the number of premises left after pruning.*)
+fun restates_original ctxt original (note: note) in_front fixed holds =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val (generals, C) =
+      marked_parts (fn _ => fn th => [#2 (Logic.dest_implies (Thm.prop_of th))]) ctxt original;
+    val general = the_single generals;
+    val copy = Thm.prop_of (fixed ());
+    fun matches prop =
+      (case try (Pattern.match thy (general, prop)) (Vartab.empty, Vartab.empty) of
+        SOME (_, tenv) =>
+          (case Vartab.lookup tenv (structure_marker, 0) of
+            SOME (_, w) => holds (HOLogic.mk_Trueprop (Concept_Type.holds C w))
+          | NONE => true)
+      | NONE => false);
+  in
+    if exists (Concept_Reasoner.is_concept_premise thy) (Logic.strip_imp_prems general) then
+      let
+        val (front, rest) = Logic.strip_prems (in_front, [], copy);
+        val nested = if #through_body note then body_premise thy (#id note) else NONE;
+      in
+        forall (is_some o dest_fact thy) front andalso
+        Logic.count_prems rest = Logic.count_prems general + length (the_list nested) andalso
+        (case nested of
+          NONE => matches rest
+        | SOME prem =>
+            let val (p, tail) = Logic.dest_implies rest
+            in Pattern.matches thy (prem, p) andalso matches tail end)
+      end
+    else matches (without_concept_premises thy copy)
+  end;
+
 (*Whether a copy may get an addition (5 of CONCEPT_DESIGN_E_IMPORT.md): where the concept
   premises of a rule that the tool makes of it have a variable, a match of the rule binds all
   their variables and shows a structure.  Else the tool would look for a structure, or try any
@@ -575,7 +609,7 @@ fun addition at_own part rules known_by needed : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part part ctxt arg andalso needed ctxt arg,
    declare = apply_attribute, gathered = false, part = part, rules = rules,
-   known_by = known_by, at_own = at_own, at_view_or_global_instance = true,
+   known_by = known_by, at_own = at_own, at_sites = true,
    deletion_where_added = false};
 
 fun simp_needed ctxt ({copy, ...}: judged) = sound_rewrite_rules ctxt copy;
@@ -605,7 +639,7 @@ val iff_classical_handler : handler =
       Thm.attribute_declaration (Attrib.attribute_syntax Clasimp.iff_classical source) copy),
    gathered = false, part = iff_left, rules = as_it_is iff_left, known_by = as_stated,
    at_own = Itself,
-   at_view_or_global_instance = true, deletion_where_added = false};
+   at_sites = true, deletion_where_added = false};
 
 (*iff del removes the rule from the claset and from the simpset*)
 val iff_handler =
@@ -628,7 +662,7 @@ val dest_handler =
 val none_handler : handler =
   {needed = K (K false), declare = apply_attribute, gathered = false,
    part = K (K []), rules = K (K []), known_by = as_stated, at_own = Itself,
-   at_view_or_global_instance = true,
+   at_sites = true,
    deletion_where_added = false};
 
 (*the relation of a theorem shaped as an extended cong rule, registered or not: it is read as
@@ -668,18 +702,16 @@ val cong_handler : handler =
       end),
    gathered = false, part = cong_left, rules = cong_rules, known_by = as_stated,
    at_own = Itself,
-   at_view_or_global_instance = true, deletion_where_added = false};
+   at_sites = true, deletion_where_added = false};
 
-(*the rules of an import go into the theory by the one writing of the reasoner, at the
-  position of the command; in a proof the attribute puts them.  At a view and at a global
-  instance it declares additions only for a note marked concept_export: the completion of the
-  intro table gives what a copy there would (4.3 of CONCEPT_DESIGN_E_IMPORT.md).  At the
-  concept's own structure variable none: there the intro table puts the entries in form.  No
-  rules for shows_structure: the reasoner has its own way with a variable that a match leaves
-  open (8.1 of CONCEPT_DESIGN_B_REASONING.md)*)
+(*At sites only a note marked concept_export gets its concept_intro: deeper combinations
+  than the completion of the intro table gives are made on request only.  In use_concept
+  the handler judges on the form of the conclusion.  No rules for shows_structure: instead
+  the reasoner's variable test applies at sites, marked notes included (B 33.1, E 4.3).*)
+val concept_intro_name = Sign.full_name \<^theory> \<^binding>\<open>concept_intro\<close>;
 val concept_intro_handler : handler =
   {needed = fn ctxt => fn arg =>
-    not (is_deletion (#source arg)) andalso needed_by_part conclusion ctxt arg,
+    not (is_deletion (#source arg)) andalso needed_by_part conclusion_form ctxt arg,
    declare = fn declarations => fn context =>
     let
       val (deletions, additions) = List.partition (is_deletion o #source) declarations;
@@ -702,9 +734,9 @@ val concept_intro_handler : handler =
             if Concept_Reasoner.on_level context then I
             else apply_attribute (map unnamed additions));
     in context |> not (null additions) ? put |> apply_attribute deletions end,
-   gathered = true, part = conclusion, rules = K (K []),
+   gathered = true, part = conclusion_form, rules = K (K []),
    known_by = fn _ => fn th => [Concept_Reasoner.rule_prop th], at_own = Nothing,
-   at_view_or_global_instance = false, deletion_where_added = true};
+   at_sites = false, deletion_where_added = true};
 
 val _ =
   Theory.setup (Context.theory_map
@@ -1162,9 +1194,8 @@ datatype step =
   it would be tried on every goal or fact.  The site holds the copy all the same; a view
   passes no such declaration to the host, as the premises are lost at every instance (5 of
   CONCEPT_DESIGN_E_IMPORT.md).  Unshown: an addition that the handler needs, not declared because
-  a match of the copy shows no structure (shows_structure); a host gets it all the same, as the
-  copy at an instance of the host may have no variable left in its concept premises, and
-  compares its copies with the rule of the concept*)
+  a match shows no structure or an intro rule leaves a variable without value.  A host gets
+  it all the same: its own instances may have no variable left in those premises*)
 datatype action = Add | Delete | Attribute | Hold | Unshown | Skip;
 
 fun written_name b = Long_Name.implode (map #1 (Binding.path_of b) @ [Binding.name_of b]);
@@ -1209,11 +1240,11 @@ fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
   or not.  prefixes: see site_prefixes.
   kind: that of the site, No_Site for a call with none.  At a view every copy becomes a note
   of the host, whether declared there or not, without the declarations on hold, where an
-  addition is left or it is marked; at an instance in a concept opened in a block, what is
-  declared there or only Unshown, with those declarations, or marked; at both a deletion becomes
-  a note of the host where a note has been made under its key; a site of another kind makes no
-  note.  It gives the steps, the facts to bind, what is held and made and named afterwards, the
-  notes for the host, and the keys of the copies held or named since this call.
+  addition is left or it is marked; at an instance in a concept, what is declared there or only
+  Unshown, with those declarations, or marked; at both a deletion becomes a note of the host
+  where a note has been made under its key; a site of another kind makes no note.  It gives
+  the steps, the facts to bind, what is held and made and named afterwards, the notes for the
+  host, and the keys of the copies held or named since this call.
   make: how a copy is made, as make_copy at the place, given the number of the premise, the
   term with whether it is that of a note, and the fact.  holds: whether a concept fact holds at
   the place, for the handlers.  handler: that of a declaration at the place*)
@@ -1227,12 +1258,11 @@ fun import_notes thy
   let
     val ctxt = Proof_Context.init_global thy;
     val at_view = (case kind of View _ => true | _ => false);
-    val at_view_or_global_instance =
-      (case kind of View _ => true | Global_Instance => true | _ => false);
+    val at_site = (case kind of No_Site => false | _ => true);
     (*whether the handler of a declaration declares at this place*)
     fun declares_here source =
       (case handler source of
-        SOME h => not at_view_or_global_instance orelse #at_view_or_global_instance h
+        SOME h => not at_site orelse #at_sites h
       | NONE => false);
     (*whether one of these declarations is an addition that gets a copy here: at a view any
       with a handler, as the view makes a note of the host from every copy*)
@@ -1281,6 +1311,14 @@ fun import_notes thy
                 (case (handler source, copy) of
                   (SOME h, SOME {copy, ...}) => shows_structure ctxt h copy
                 | _ => false)));
+          (*a note made at a site whose copy says only what the rule of the concept says: it gets
+            no declaration and no name but where it is marked*)
+          val restates =
+            Lazy.lazy (fn () =>
+              (case (origin, copy) of
+                (SOME _, SOME {fixed, ...}) =>
+                  restates_original ctxt original note (#in_front prepared) fixed holds
+              | _ => false));
           (*the rule that the tool of a declaration has, with which its copy is compared: that of
             the note; or that of the concept, where the site that made the note has not declared
             the rule of the note, as a match of it shows no structure*)
@@ -1296,7 +1334,11 @@ fun import_notes thy
             | (SOME (h as {needed, ...}), false, SOME {copy, fixed, pruned, ...}) =>
                 if not (marked orelse declares_here source) then Skip
                 else if not (null pruned) andalso matched_pruned h rule pruned then Hold
+                else if at_site andalso #1 (Token.name_of_src source) = concept_intro_name andalso
+                  Concept_Reasoner.leaves_variable_without_value thy copy
+                then Unshown
                 else if marked then Add
+                else if Lazy.force restates then Skip
                 else if
                   needed ctxt
                     {general = Lazy.force general, copy = copy, source = source, fixed = fixed,
@@ -1309,6 +1351,7 @@ fun import_notes thy
             (case (binding, copy) of
               (SOME _, SOME {copy, ...}) =>
                 marked orelse
+                not (Lazy.force restates) andalso
                 exists (fn (source, (general, shown)) =>
                     not (is_deletion source) andalso declares_here source andalso
                     is_changed thy
@@ -1642,8 +1685,7 @@ fun bare_instance thy t =
     t' as Const (c, _) => if is_some (Concept_Type.get_instance thy c) then SOME t' else NONE
   | _ => NONE);
 
-(*whether that instance has a hidden field that is True: its site is opened at its declaration,
-  and its copies have no premise*)
+(*whether that instance has a hidden field that is True: its copies have no premise*)
 fun unconditional_instance thy t =
   (case bare_instance thy t of
     SOME t' => is_some (Concept_Type.concept_holds (Proof_Context.init_global thy) t')
@@ -1654,9 +1696,12 @@ fun unconditional_instance thy t =
   gives at the constant at the head of t: where its path has views of major parents only, the
   notes read from a table of the lookup chain of its concept; where the path passes through
   views with a qualifier, the notes made at the sites of those views in turn, from a note of such
-  a table.  A node that a clause walking the major chain alone gives counts only where its
-  source is an unconditional instance: only its rules are declared, now and later, without a
-  premise.  The node equations of a view have no premise*)
+  a table.  A node that a clause walking the major chain alone gives counts only where the
+  user's simp uses its source and that is an unconditional instance: there the notes are
+  covered, by its own copies, without a premise and kept complete, where it is an import site,
+  else by the rules as they are, as the user's simp changes nothing on it.  Where the user's
+  simp does not use the source, the copies stay that the equations of the rewrites of the
+  instance need.  The node equations of a view have no premise*)
 fun provided_elsewhere thy t =
   let
     val sites = #sites (Data.get thy);
@@ -1670,7 +1715,7 @@ fun provided_elsewhere thy t =
               (case origin of Concept_Type.From_Major_Clause _ => path = views | _ => false))
               sources
            of
-            SOME {term = s, ...} => unconditional_instance thy s
+            SOME {term = s, in_simp, ...} => in_simp andalso unconditional_instance thy s
           | NONE => false));
     (*each node: the concepts of the lookup chain of its concept on it, and the views with a
       qualifier on its path, the one nearest the structure first*)
@@ -1692,32 +1737,24 @@ fun provided_elsewhere thy t =
 
 (*The concepts and instances in whose blocks the names of the copies of a site are read, each
   with the path of its block, with which the prefix of the site begins: the concept of a view or
-  of an instance in a concept; the instance in that concept with which the path begins, by its
-  constant, which another theory may declare; the instance in whose context import_concept has
-  opened the site; a global instance itself*)
-fun blocks_of_site thy ({name, theorem, kind, prefix, ...}: site) =
+  of an instance in a concept; the instance in that concept, by its constant, which another
+  theory may declare; a global instance itself*)
+fun blocks_of_site ({name, kind, prefix, ...}: site) =
   let val path = map #1 prefix in
     (case kind of
       View C => [(C, [hd path])]
-    | Body (C, _) =>
-        (C, [hd path]) ::
-          (Term.add_const_names (structure_of thy (Thm.concl_of theorem)) []
-            |> filter (fn c =>
-                Concept_Instance.host_concept thy c = SOME C andalso
-                  Long_Name.base_name c = nth path 1)
-            |> map (rpair (take 2 path)))
-    | In_Context x => [(x, #segments (Concept_Instance.instance_elements thy x))]
+    | Body (C, _) => [(C, [hd path]), (name, path)]
     | _ => [(name, path)])
   end;
 
 (*for the lookup chain of those blocks: copies by a name are bound in this theory (7.4 of
   CONCEPT_DESIGN_A_DECLARATION.md)*)
 fun record_prefixes site thy =
-  fold (uncurry Concept_Package.record_prefix) (blocks_of_site thy site) thy;
+  fold (uncurry Concept_Package.record_prefix) (blocks_of_site site) thy;
 
 (*the prefix of the site as those blocks read it, in each theory that has stored under it*)
 fun site_prefixes thy (site as {prefix, ...}: site) =
-  blocks_of_site thy site |> maps (fn (x, path) =>
+  blocks_of_site site |> maps (fn (x, path) =>
     Concept_Package.recorded_prefixes thy x |> map (fn q =>
       Long_Name.implode (q :: drop (length path) (map #1 prefix))));
 
@@ -1737,12 +1774,10 @@ fun process thy valid (site: site) taken =
         Body (C, prem) => Option.map (pair C o #2) (dest_fact thy prem)
       | View C => Option.map (pair C o #2) (dest_fact thy (Thm.major_prem_of (#theorem site)))
       | _ => NONE);
-    (*a site in the context of an instance has the record of the instance*)
     val destination =
-      (case (host, #kind site) of
-        (SOME (C, _), _) => "concept " ^ C
-      | (NONE, In_Context x) => "site " ^ x
-      | (NONE, _) => "site " ^ #name site);
+      (case host of
+        SOME (C, _) => "concept " ^ C
+      | NONE => "site " ^ #name site);
     val held = recorded_at thy taken destination (Option.map #2 host);
     val blocked =
       (case host of
@@ -1755,7 +1790,7 @@ fun process thy valid (site: site) taken =
       else
         Symtab.map_default (destination, []) (fn old =>
           old @ map (fn (A, u, way) => (A, mk_group (Option.map #2 host, u), way)) new);
-    (*An open site has its groups from the beginning, also while there is no rule: those of its
+    (*A site has its groups from its declaration, also while there is no rule: those of its
       lookup chain on its structure term, each through its table, and those that the tables of
       the chain have from their own sites; at an instance in a concept not those whose notes have
       been through such an instance.  So of two commands that reach one group the first holds
@@ -1816,8 +1851,8 @@ fun process thy valid (site: site) taken =
               (notes_new A));
         val site' : site =
           {name = #name site, theorem = #theorem site, kind = #kind site,
-           prefix = #prefix site, opened = #opened site, processed = processed,
-           passed = passed, copies = copies, made = made, named = named};
+           prefix = #prefix site, processed = processed, passed = passed, copies = copies,
+           made = made, named = named};
       in
         ({steps = steps, bound = bound, site = site', notes = notes, keys = keys},
           record (new @ own (new @ held @ blocked)) taken)
@@ -1842,9 +1877,8 @@ fun rule_text ctxt th =
   else quote (one_line ctxt (Thm.prop_of th));
 
 (*a site: a view as a component of its concept; any other as an instance, by the name under
-  which its named copies are bound, with the position of its declaration: an instance in a
-  concept is the constant at the head of the structure term*)
-fun site_text thy ({name, theorem, kind, prefix, ...}: site) ctxt =
+  which its named copies are bound, with the position of its declaration*)
+fun site_text thy ({name, kind, prefix, ...}: site) ctxt =
   (case kind of
     View C =>
       "the component " ^ Long_Name.base_name name ^ ": " ^
@@ -1854,12 +1888,8 @@ fun site_text thy ({name, theorem, kind, prefix, ...}: site) ctxt =
         " of concept " ^ quote (Proof_Context.extern_type ctxt C)
   | _ =>
       let
-        val instance =
-          (case kind of
-            Global_Instance => name
-          | _ => dest_Const_name (Term.head_of (structure_of thy (Thm.concl_of theorem))));
         val {pos, ...} =
-          the (find_first (fn declared => #name declared = instance)
+          the (find_first (fn declared => #name declared = name)
             (Concept_Instance.declared_instances thy));
       in "the instance " ^ quote (space_implode "." (map #1 prefix)) ^ Position.here pos end);
 
@@ -1897,17 +1927,17 @@ fun apply_steps (calls: ((Proof.context -> string) * step list) list) context =
 
 fun number_of_groups taken = Symtab.fold (fn (_, groups) => fn n => n + length groups) taken 0;
 
-(*Every open site is taken through the notes that it has not been through, in the theory as it
-  is, and what that declares is declared in the theory; the notes that the views have made go
-  into the tables of their hosts, and the sites are taken through those in turn, until none is
-  made and no group is recorded (5.3, "kept complete").  It gives the steps of the calls, for
+(*Every site is taken through the notes that it has not been through, in the theory as it is,
+  and what that declares is declared in the theory; the notes that the views have made go into
+  the tables of their hosts, and the sites are taken through those in turn, until none is made
+  and no group is recorded (5.3, "kept complete").  It gives the steps of the calls, for
   the levels of an open block*)
 fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
   let
     (*the copies of a call are all made from the theory as it is; the groups taken go from
       site to site in the order of the sites*)
     val (results0, taken) =
-      (site_names thy |> map (the_site thy) |> filter #opened, Groups.get thy)
+      (map (the_site thy) (site_names thy), Groups.get thy)
       |-> fold_map (process thy (valid_notes thy (Groups.get thy)));
     (*A name that several sites would bind, as two instances by one name do, is bound by the
       newest of them; the copies of the others have no name (7.4).  Where the name without the
@@ -1933,10 +1963,9 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
               bound |> List.partition (fn b =>
                 Symtab.defined claimed (name_of b) orelse
                   bound_before (#named site) (name_of b));
-            val {name, theorem, kind, prefix, opened, processed, passed, copies, made, named} =
-              site;
+            val {name, theorem, kind, prefix, processed, passed, copies, made, named} = site;
             val site' =
-              {name = name, theorem = theorem, kind = kind, prefix = prefix, opened = opened,
+              {name = name, theorem = theorem, kind = kind, prefix = prefix,
                processed = processed, passed = passed, copies = copies, made = made,
                named = fold (Symtab.delete_safe o name_of) dropped named};
           in
@@ -1981,13 +2010,12 @@ fun complete_theory thy = complete_sites (Sign.local_path thy) ||> Sign.restore_
 
 (*Where a theory begins on several parents, one may have notes that a site of another has not
   been through: they are caught up there (5.3, "kept complete"); stock locales do nothing
-  here.  A theory on one parent has every open site complete*)
+  here.  A theory on one parent has every site complete*)
 val _ =
   Theory.setup (Theory.at_begin (fn thy =>
     if length (Theory.parents_of thy) < 2 then NONE
     else if
-      site_names thy |> exists (fn name =>
-        let val site = the_site thy name in #opened site andalso #waits (waiting thy site) end)
+      site_names thy |> exists (fn name => #waits (waiting thy (the_site thy name)))
     then SOME (#2 (complete_theory thy))
     else NONE));
 
@@ -2060,7 +2088,7 @@ fun import_at_own (notes: (string * note) list) thy =
   end;
 
 (*after a command has recorded notes: their copies at the concept's own structure variable,
-  then every open site completed; what both declare reaches the levels of an open block*)
+  then every site completed; what both declare reaches the levels of an open block*)
 fun complete_recorded notes lthy =
   let
     val (calls, lthy') =
@@ -2079,10 +2107,10 @@ fun add_site (site: site) =
     (handlers, tables, Symtab.update (#name site, site) sites,
       insert (op =) (#name site) order));
 
-fun new_site name kind prefix theorem opened : site =
+fun new_site name kind prefix theorem : site =
   {name = name, theorem = Thm.trim_context theorem, kind = kind, prefix = prefix,
-   opened = opened, processed = Idtab.empty, passed = Idtab.empty, copies = Termtab.empty,
-   made = Termtab.empty, named = Symtab.empty};
+   processed = Idtab.empty, passed = Idtab.empty, copies = Termtab.empty, made = Termtab.empty,
+   named = Symtab.empty};
 
 
 
@@ -2090,231 +2118,56 @@ fun new_site name kind prefix theorem opened : site =
 
 (* an instance is declared *)
 
-(*An instance is opened at its declaration where its structure term has no parameter, and
-  its copies have no premise or its constant has one type only (5.3, "sites"): the constant at
-  the head of the structure term decides, so a member that defines none goes with the member
-  that it continues*)
-fun automatic thy theorem =
-  (case dest_fact thy (Thm.concl_of theorem) of
-    SOME (_, t) =>
-      unconditional_instance thy t orelse
-      (case bare_instance thy t of
-        SOME (Const (_, T)) => not (Term.exists_subtype Term.is_TVar T)
-      | _ => false)
-  | NONE => false);
+(*The user's simp rewrites a leaf or a source, or the declaration kept an equation of
+  rewrites. A member without a constant follows the member it continues.*)
+fun is_site thy ({name, has_rewrites, ...}: Concept_Instance.declared) =
+  has_rewrites orelse
+  (case Concept_Type.get_member thy name of
+    SOME {head = Concept_Type.Continued c, ...} => is_some (get_site thy c)
+  | _ => Concept_Type.rewritten_by_simp thy name);
 
-(*A global instance is a site from its declaration; an instance in a concept, once
-  import_concept opens it.  The theorem of the site is the rule of the context of the instance,
-  without the premise concept t where the hidden field of t is True (zone C), its variables
-  schematic again*)
-fun instance_declared ({name, binding, theorem}: Concept_Instance.declared) lthy =
-  if is_some (Concept_Package.block_of lthy) then lthy
-  else
-    let
-      val thy = Proof_Context.theory_of lthy;
-      val rule =
-        Drule.export_without_context_open (#rule (Concept_Instance.instance_elements thy name));
-    in
-      lthy
-      |> Local_Theory.background_theory
-          (add_site
-            (new_site name Global_Instance
-              (Binding.path_of binding @ [(Binding.name_of binding, true)]) rule
-              (automatic thy theorem)))
-      |> complete
-    end;
+(*The theorem of the site of an instance in the concept C, concept t ==> D t, and the premise of
+  C on the first argument of t, the structure of the block, in the variables of the theorem.
+  That variable is named S, as the copies show it*)
+fun body_theorem thy C rule =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val (xi, T) = dest_Var (hd (#2 (strip_comb (structure_of thy (Thm.concl_of rule)))));
+    val S = Var (("S", Thm.maxidx_of rule + 1), T);
+    val rule' = Thm.instantiate (TVars.empty, Vars.make [((xi, T), Thm.cterm_of ctxt S)]) rule;
+  in
+    Conjunction.intr rule'
+      (Drule.mk_term (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds C S))))
+    |> Drule.zero_var_indexes
+    |> Conjunction.elim
+    ||> (Thm.term_of o Drule.dest_term)
+  end;
+
+(*An instance that is an import site is one from its declaration on, every kind alike (with or
+  without parameters, conditions, polymorphic, in a concept), and is completed in the same
+  command.  The theorem of the site is the rule of the context of the instance, without the
+  premise concept t where the hidden field of t is True (zone C), its variables schematic
+  again.  An instance in a concept is a site of the kind Body: what it declares goes into the
+  notes of its concept*)
+fun instance_declared (declared as {name, binding, ...}: Concept_Instance.declared) lthy =
+  let val thy = Proof_Context.theory_of lthy in
+    if not (is_site thy declared) then lthy
+    else
+      let
+        val rule =
+          Drule.export_without_context_open (#rule (Concept_Instance.instance_elements thy name));
+        val prefix = Binding.path_of binding @ [(Binding.name_of binding, true)];
+        val site =
+          (case Concept_Instance.host_concept thy name of
+            NONE => new_site name Global_Instance prefix rule
+          | SOME C =>
+              let val (theorem, ambient) = body_theorem thy C rule
+              in new_site name (Body (C, ambient)) prefix theorem end);
+      in lthy |> Local_Theory.background_theory (add_site site) |> complete end
+  end;
 
 val _ =
   Theory.setup (Context.theory_map (Concept_Instance.Declared.add 0 instance_declared));
-
-
-(* import_concept *)
-
-(*the approved text*)
-val import_syntax = Concept_Package.bad_syntax "import_concept" ["  import_concept sub"];
-
-fun written (path: (string * Position.T) list) = space_implode "." (map #1 path);
-
-(*the approved text*)
-fun unknown_instance path =
-  error ("Unknown instance " ^ quote (written path) ^ Position.here (#2 (List.last path)));
-
-(*a theorem with its variable, as host finds it, become the structure term u; its other
-  variables are apart from those of u*)
-fun on_structure ctxt host th u =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val th' = Thm.incr_indexes (Term.maxidx_of_term u + 1) th;
-    val env = Pattern.match thy (host th', u) (Vartab.empty, Vartab.empty);
-  in Thm.instantiate (Concept_Type.certify ctxt (Concept_Type.instantiation env)) th' end;
-
-
-(*A global instance by its name as it is written: its constant, or the name of a member that
-  defines none*)
-fun global_site thy path =
-  (case
-    [Sign.intern_const thy (written path), written path]
-    |> find_first (fn name =>
-        (case get_site thy name of SOME {kind = Global_Instance, ...} => true | _ => false))
-   of
-    SOME name => name
-  | NONE => unknown_instance path);
-
-(*An instance in a concept by a path from a structure S of the concept C: each segment names a
-  view or an instance in the concept of what is before it, looked up along the lookup chain of
-  that concept, the nearest first, under the prefixes recorded for each concept, as the short
-  name of a fact is; the last names an instance.  lead: an instance in C already known, on S,
-  from which the path goes.  It gives concept t ==> D t, the variables of S kept apart from the
-  others, with the constants that the segments name*)
-fun path_theorem ctxt lead path (C, S) =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    fun chain (A, u) =
-      let val below = Concept_Type.below_major_views thy u in
-        Concept_Package.along_parent_edges
-          (fn w => Concept_Type.below_major_views thy w aconv below) thy (A, u)
-      end;
-    (*the view A.x, as its rule on u; the instance A.x in the concept A, as its of_concept
-      on u*)
-    fun view_at (A, u) c =
-      Concept_Package.view_rules thy A
-      |> get_first (fn {rule, concept = E, views} =>
-          if views = [c] andalso is_none (Concept_Type.major_view thy c) then
-            SOME (E, on_structure ctxt (note_structure thy) rule u)
-          else NONE);
-    fun instance_at (A, u) c =
-      (case
-        (Concept_Type.get_instance thy c, Concept_Package.ambient_of thy c,
-          Concept_Package.instance_facts thy c)
-       of
-        (SOME {concept = (_, D), ...}, SOME ambient, SOME {of_concept, ...}) =>
-          if Option.map #1 (dest_fact thy (Thm.concl_of ambient)) = SOME A then
-            SOME (D,
-              on_structure ctxt
-                (hd o #2 o strip_comb o note_structure thy) of_concept u)
-          else NONE
-      | _ => NONE);
-    fun segment (x, _) (A, u) =
-      chain (A, u) |> get_first (fn (A', u', _) =>
-        Concept_Package.recorded_prefixes thy A' |> get_first (fn q =>
-          let val c = Long_Name.append q x in
-            (case instance_at (A', u') c of
-              SOME (D, th) => SOME (D, th, c, true)
-            | NONE => Option.map (fn (E, th) => (E, th, c, false)) (view_at (A', u') c))
-          end));
-    fun walk [] _ = unknown_instance path
-      | walk [seg] at =
-          (case segment seg at of
-            SOME (_, th, c, true) => (th, [c])
-          | _ => unknown_instance path)
-      | walk (seg :: segs) at =
-          (case segment seg at of
-            SOME (D, th, c, _) => walk segs (D, structure_of thy (Thm.concl_of th)) ||> cons c
-          | NONE => unknown_instance path);
-    val start =
-      (case lead of
-        NONE => (C, S)
-      | SOME x =>
-          (case instance_at (C, S) x of
-            SOME (D, th) => (D, structure_of thy (Thm.concl_of th))
-          | NONE => raise Fail ("path_theorem: no instance " ^ x ^ " in " ^ C)));
-  in walk path start end;
-
-(*The name of a site by a path: base, by the path as written, with the constants that the
-  segments name, so that a path that comes to name another instance names another site (2.5)*)
-fun path_site_name base consts = space_implode " " (base :: consts);
-
-(*The site of an instance in a concept by a path from the structure of the block of C, see
-  path_theorem.  It gives the constants that the segments name; the prefix of the site, with
-  lead; its theorem concept t ==> D t; and the premise of C on the structure of the block, in
-  the variables of the theorem*)
-fun body_site ctxt C lead path =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val S =
-      Var (("S", 0),
-        Concept_Type.value_type thy
-          (map (fn (a, sort) => TVar ((a, 0), sort)) (#args (Concept_Type.the_info thy C)), C));
-    val (th, consts) = path_theorem ctxt lead path (C, S);
-    val (theorem, ambient) =
-      Conjunction.intr th
-        (Drule.mk_term (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds C S))))
-      |> Drule.zero_var_indexes
-      |> Conjunction.elim
-      ||> (Thm.term_of o Drule.dest_term);
-  in
-    (consts,
-      map (rpair true)
-        (Long_Name.base_name C :: map Long_Name.base_name (the_list lead) @ map #1 path),
-      theorem, ambient)
-  end;
-
-(*The site that import_concept opens in the context of an instance x: the instance in a concept
-  on the term of x by the path, as at the site of x (5.3, "sites and triggers").  For x an
-  instance in a concept C it is made as the block of C makes it by the path from x, so that
-  both give the same copies; its name is its own, apart from the name of that site*)
-fun context_site ctxt x path =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val name = path_site_name (x ^ "|" ^ written path);
-  in
-    (case Concept_Instance.host_concept thy x of
-      SOME C =>
-        let
-          val (consts, prefix, theorem, _) = body_site ctxt C (SOME x) path;
-        in new_site (name consts) (In_Context x) prefix theorem true end
-    | NONE =>
-        let
-          val {theorem = th, prefix, ...} = the_site thy x;
-          val fact = the (dest_fact thy (Thm.concl_of (Thm.transfer thy th)));
-          val (theorem, consts) = path_theorem ctxt NONE path fact;
-        in
-          new_site (name consts) (In_Context x) (prefix @ map (rpair true o #1) path)
-            (Drule.zero_var_indexes theorem) true
-        end)
-  end;
-
-(*import_concept opened, in the block of the concept, the site of an instance in it.  theorem:
-  that of the site, concept t ==> D t*)
-type body_opened = {concept: string, theorem: thm};
-structure Body_Opened = Hooks(type arg = body_opened type state = local_theory);
-
-(*the site is opened, and completed in the same command; nothing for a site that is open*)
-fun import_cmd path lthy =
-  let
-    val thy = Proof_Context.theory_of lthy;
-    fun opened name = (case get_site thy name of SOME {opened, ...} => opened | NONE => false);
-    fun open_site (site: site) =
-      if opened (#name site) then lthy
-      else lthy |> Local_Theory.background_theory (add_site site) |> complete;
-  in
-    (case (Local_Theory.level lthy, Concept_Package.place_of lthy) of
-      (1, Concept_Package.In_Instance x) => open_site (context_site lthy x path)
-    | _ =>
-        (case Concept_Instance.host_of "import_concept" lthy of
-          NONE =>
-            let val {name, theorem, kind, prefix, ...} = the_site thy (global_site thy path)
-            in open_site (new_site name kind prefix (Thm.transfer thy theorem) true) end
-        | SOME (C, _) =>
-            let
-              val (consts, prefix, theorem, ambient) = body_site lthy C NONE path;
-              val name = path_site_name (Long_Name.append C (written path)) consts;
-            in
-              if opened name then lthy
-              else
-                open_site (new_site name (Body (C, ambient)) prefix theorem true)
-                |> (fn lthy' =>
-                    Body_Opened.invoke (Context.Proof lthy') {concept = C, theorem = theorem} lthy')
-            end))
-  end;
-
-val _ =
-  let fun cut parser = Concept_Package.cut_with import_syntax parser in
-    Outer_Syntax.local_theory \<^command_keyword>\<open>import_concept\<close>
-      "import the rules of a concept at an instance with parameters"
-      (((cut Concept_Package.path ::: Scan.repeat Concept_Package.path) --|
-        cut (Scan.ahead Parse.eof)) >> fold import_cmd)
-  end;
 
 
 (* the notes that a concept gets *)
@@ -2391,7 +2244,7 @@ fun notes_of_facts thy facts = map_filter #4 (theorems_of_facts thy facts);
 
 (* a concept is declared *)
 
-(*Its views with a qualifier are sites, opened at once; that of the major parent is none.
+(*Its views with a qualifier are sites; that of the major parent is none.
   The assumptions of its header that have a declaration are notes of it, by the names written in
   the header, without the segment of the concept that their facts have, and so are the simp
   rules that the package has added for assumptions of the header: those the package has
@@ -2419,7 +2272,7 @@ fun concept_declared C thy =
             else
               add_site
                 (new_site v (View C)
-                  [(Long_Name.base_name C, true), (Long_Name.base_name v, true)] rule true)
+                  [(Long_Name.base_name C, true), (Long_Name.base_name v, true)] rule)
         | _ => I)) (#components (Concept_Package.the_concept thy C))
     |> complete_theory |> #2
   end;
@@ -2581,7 +2434,7 @@ fun theorem_notes fact sources th thy =
 (*At the hook of the theory target: the notes of the theorems that a theory states, as it stores
   them, for their declarations that have a handler and for the mark concept_export (5.3, "the
   rules written in a theory"); then their copies at the concept's own structure variable, and
-  every open site is completed, in the same command*)
+  every site is completed, in the same command*)
 fun theory_noted {kind = _, facts, stored} lthy =
   let
     val thy = Proof_Context.theory_of lthy;
@@ -2616,7 +2469,7 @@ val _ = Theory.setup (Context.theory_map (Generic_Target.Theory_Noted.add 0 theo
   note of its own proposition; the notes taken back come before it, so that at a site it acts
   last on what they share, as in the theory.  A theorem that is no note, stored as it is: the
   notes of a theorem written in a theory (theorem_notes, 3.3).  Then their copies at the
-  concept's own structure variable, and every open site is completed, in the same command*)
+  concept's own structure variable, and every site is completed, in the same command*)
 fun noted ({facts, ...}: Concept_Package.noted) lthy =
   let
     fun theorem_notes' (fact, sources, th, note) thy =
@@ -2853,8 +2706,8 @@ structure Taken = Proof_Data
 
 fun same_group ((A, u), (A', u')) = A = A' andalso u aconv u';
 
-(*the open sites of the theory that reach a group: each has the concept on the structure term
-  of the group, or, where its copies are without a premise, on a term of which that one is an
+(*the sites of the theory that reach a group: each has the concept on the structure term of
+  the group, or, where its copies are without a premise, on a term of which that one is an
   instance; with that term and whether it is the term of the group itself*)
 fun sites_of_group thy (A, u) =
   let
@@ -2869,8 +2722,8 @@ fun sites_of_group thy (A, u) =
           val site = the_site thy name;
           val theorem = Thm.transfer thy (#theorem site);
         in
-          (case (#opened site, dest_fact thy (Thm.concl_of theorem)) of
-            (true, SOME (D', t')) =>
+          (case dest_fact thy (Thm.concl_of theorem) of
+            SOME (D', t') =>
               if head t' <> c then []
               else
                 group_terms thy (D', t') |> map_filter (fn (A', u', _) =>

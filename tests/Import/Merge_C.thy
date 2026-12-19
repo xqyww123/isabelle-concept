@@ -59,6 +59,9 @@ val _ =
       (Concept_Import.copies_at thy name)));
 val _ = Merge.check "the instance of one side has the rule of the other"
   (has "Merge_B.mi" "max (max ?x ?x) ?x = ?x");
+val _ = Merge.check "an opaque instance gets no name when the other theory marks the rule"
+  (not (member (op =) (Concept_Import.site_names thy) \<^const_name>\<open>opaque\<close>) andalso
+    not (can (Proof_Context.get_thms ctxt) "opaque.idem"));
 val _ = Merge.check "the view of one side has the rule of the other"
   (has "Merge_B.two.p" "two.plus ?\<S> (two.plus ?\<S> ?x ?x) ?x = ?x");
 val _ = Merge.check "through the view, the instance of the concept that has the view"

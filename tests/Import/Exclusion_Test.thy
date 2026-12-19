@@ -64,7 +64,7 @@ lemma (in r8) r_rule [simp, concept_export]: "tag_r (r8.zero \<S>) = True"
 lemma (in c8) c_rule [simp, concept_export]: "tag_c (c8.flag \<S>) = True"
   sorry
 
-text \<open>an instance in r8, opened in its block: its notes are notes of r8\<close>
+text \<open>an instance in r8: its notes are notes of r8\<close>
 
 concept_instance (in r8) rs: r8
   where carrier = H (transparent)  one = "m8.one (r8.m8 \<S>)" (transparent)  zero = "r8.zero \<S>" (transparent)  rv.one = "m8.one (r8.rv \<S>)" (transparent)
@@ -72,9 +72,7 @@ concept_instance (in r8) rs: r8
   for H :: "'a set"
   sorry
 
-import_concept (in r8) rs
-
-text \<open>another instance in r8, which the block of r8 does not open\<close>
+text \<open>another instance in r8\<close>
 
 concept_instance (in r8) rs2: r8
   where carrier = H (transparent)  one = "m8.one (r8.m8 \<S>)" (transparent)  zero = "r8.zero \<S>" (transparent)  rv.one = "m8.one (r8.rv \<S>)" (transparent)
@@ -83,7 +81,7 @@ concept_instance (in r8) rs2: r8
   sorry
 
 text \<open>three sources of the ring node: without parameters and conditions; with a parameter,
-  not opened; with a condition, opened at its declaration with copies under its premise\<close>
+  with a condition, with copies under its premise\<close>
 
 concept_instance zm8: m8 where carrier = "UNIV :: int set" (transparent)  one = "1" (transparent) by -
 concept_instance zr8: r8 where m8 = zm8 (transparent)  zero = "0" (transparent)  rv.one = "1" (transparent) by -
@@ -169,9 +167,7 @@ ML_val \<open>
 \<close>
 
 text \<open>the notes of r8 that its view rv and its instance rs make come to zr8 and not to cA (2026-12-07,
-  review BC7); then the block of c8 opens rs2, an instance of r8 that the block of r8 has not
-  opened, through the node: those notes are notes of c8, which zr8 does not read, so cA takes
-  them\<close>
+  review BC7)\<close>
 
 ML_val \<open>
   val thy = \<^theory>;
@@ -187,19 +183,6 @@ ML_val \<open>
   val _ = XTest.check "the notes of r8 made at its view rv: at zr8, not at cA"
     (exists (String.isPrefix "r8.rv.") names_zr8 andalso
       not (exists (String.isSubstring "rv") names_cA));
-\<close>
-
-import_concept (in c8) rs2
-
-ML_val \<open>
-  val thy = \<^theory>;
-  val at_cA =
-    map (fn {copy, ...} => XTest.shown \<^context> copy)
-      (Concept_Import.copies_at thy (Sign.intern_const thy "cA"));
-  val _ = List.app (fn c => XTest.out ("  copy at cA: " ^ c)) at_cA;
-  val _ = XTest.check "the block of c8 opens rs2 through the node: cA takes those notes"
-    (exists (String.isSubstring "r8.rs2") at_cA andalso
-      not (exists (String.isSubstring "rs2") (XTest.named thy "zr8")));
 \<close>
 
 text \<open>a node whose path passes through a view with a qualifier: the view x of vq has the node of

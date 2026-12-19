@@ -46,10 +46,8 @@ fun copies ctxt name =
 (*the site has a copy with this text in it*)
 fun has ctxt name part = exists (String.isSubstring part) (copies ctxt name);
 
-fun is_open ctxt name =
-  (case site ctxt name of
-    SOME full => Concept_Import.is_open (Proof_Context.theory_of ctxt) full
-  | NONE => false);
+(*an instance is a site from its declaration, or never*)
+fun is_open ctxt name = is_some (site ctxt name);
 
 fun notes ctxt concept =
   let val thy = Proof_Context.theory_of ctxt in
@@ -106,7 +104,7 @@ fun dump ctxt concepts =
   let val thy = Proof_Context.theory_of ctxt in
     out ("sites: " ^ commas (Concept_Import.site_names thy));
     Concept_Import.site_names thy |> List.app (fn name =>
-      (out ("site " ^ name ^ (if Concept_Import.is_open thy name then " (open)" else " (closed)"));
+      (out ("site " ^ name);
        Concept_Import.copies_at thy name |> List.app (fn {copy, held, sources} =>
          out ("  copy: " ^ shown ctxt copy ^ "   [" ^
            commas (map (#1 o Token.name_of_src) sources) ^ "]" ^
@@ -349,11 +347,30 @@ val _ = Test.check "a declaration without a handler of a rule hosted before: no 
     length (Test.notes \<^context> "order") = 5);
 \<close>
 
+text \<open>an instance declared after the deletion: its site takes the addition and its deletion in
+  one call, and the deletion stays; its condition puts its copies under a premise of their
+  own\<close>
+
+concept_instance natc: preorder
+  where carrier = "UNIV :: nat set" (transparent)  rel = "(\<le>)" (transparent)
+  if p: "(2::nat) < 3"
+  by simp
+
+ML \<open>
+val _ = Test.check "natc: of an addition and its deletion in one call the deletion stays"
+  (case Test.simp_rules \<^context> "concept natc" of
+    [rule] => not (String.isSubstring "\<and>" rule)
+  | _ => false);
+val _ = Test.check "natc: the addition came in that call"
+  (Test.holds \<^context> "natc" "concept natc \<Longrightarrow> (?x \<le> ?y \<and> ?y \<le> ?x) = (?x = ?y)");
+val _ = Test.check "natc: le_refl"
+  (Test.holds \<^context> "natc" "concept natc \<Longrightarrow> ?x \<le> ?x");
+\<close>
+
 
 section \<open>Instances with parameters and with conditions\<close>
 
-text \<open>an instance with a parameter is a site once import_concept opens it; a second
-  import_concept does nothing\<close>
+text \<open>an instance with a parameter is a site from its declaration\<close>
 
 concept_instance shifted: monoid
   where carrier = "UNIV :: int set" (transparent)  mult = "\<lambda>x y. x + y - n" (transparent)  one = "n" (transparent)
@@ -361,32 +378,8 @@ concept_instance shifted: monoid
   by auto
 
 ML \<open>
-val _ = Test.check "shifted: not opened at its declaration" (not (Test.is_open \<^context> "shifted"));
-\<close>
-
-import_concept shifted
-
-ML \<open>
 val _ = Test.check "shifted: opened" (Test.is_open \<^context> "shifted");
 val _ = Test.check "shifted: r_one" (Test.has \<^context> "shifted" "?x + ?n - ?n = ?x");
-val shifted_copies = length (Test.copies \<^context> "shifted");
-\<close>
-
-ML \<open>
-fun shifted_rules ctxt =
-  length (filter (String.isSubstring " + ") (Test.simp_rules ctxt " - "));
-val shifted_before = shifted_rules \<^context>;
-\<close>
-
-declare monoid.l_one'[of_concept "monoid (shifted 5)", simp del]
-
-import_concept shifted
-
-ML \<open>
-val _ = Test.check "shifted: the second import_concept does nothing"
-  (length (Test.copies \<^context> "shifted") = shifted_copies);
-val _ = Test.check "shifted: a copy deleted through of_concept stays deleted after it"
-  (shifted_rules \<^context> = shifted_before - 1);
 \<close>
 
 text \<open>a condition and no parameter, the constant of one type: opened at the declaration, the
@@ -403,7 +396,7 @@ val _ = Test.check "cnd: r_one under its premise"
   (Test.holds \<^context> "cnd" "concept cnd \<Longrightarrow> ?x + 0 = ?x");
 \<close>
 
-text \<open>a condition, the constant of every type: not opened at the declaration\<close>
+text \<open>a condition, the constant of every type: opened at the declaration too\<close>
 
 concept_instance fin: "'a set monoid"
   where carrier = "UNIV" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
@@ -411,13 +404,13 @@ concept_instance fin: "'a set monoid"
   by auto
 
 ML \<open>
-val _ = Test.check "fin: not opened at its declaration" (not (Test.is_open \<^context> "fin"));
+val _ = Test.check "fin: opened at its declaration" (Test.is_open \<^context> "fin");
 \<close>
 
 
 section \<open>An instance in a concept\<close>
 
-text \<open>opened in the block: what it declares is a note of the concept, under the premise of
+text \<open>opened at its declaration: what it declares is a note of the concept, under the premise of
   the concept, and reaches the instances of the concept; such a note is not imported at an
   instance in a concept\<close>
 
@@ -427,13 +420,6 @@ concept_instance (in monoid) sub: monoid
     and one_in: "monoid.one \<S> \<in> H" and sub: "H \<subseteq> monoid.carrier \<S>"
   for H :: "'a set"
   sorry
-
-ML \<open>
-val _ = Test.check "monoid.sub: no site before import_concept"
-  (not (Test.is_open \<^context> "monoid.sub"));
-\<close>
-
-import_concept (in monoid) sub
 
 ML \<open>
 val _ = Test.check "monoid.sub: opened" (Test.is_open \<^context> "monoid.sub");
@@ -450,26 +436,18 @@ val _ = Test.check "monoid.sub: the note made there is not imported there"
   (not (Test.has \<^context> "monoid.sub" "monoid.sub (monoid.sub"));
 \<close>
 
-text \<open>a path through a view\<close>
+text \<open>an instance in a concept whose copies say only what the rules of the concept say on the
+  structure of the block, where the concept holds: it holds no copy and makes no note\<close>
 
 concept_instance (in order) dual: order
   where carrier = "order.carrier \<S>" (transparent)  le = "\<lambda>x y. order.le \<S> y x" (transparent)
   sorry
 
-import_concept (in preorder) a.dual
-
 ML \<open>
-val _ = Test.check "preorder.a.dual: opened" (Test.is_open \<^context> "preorder.a.dual");
-val _ = Test.check "preorder.a.dual: le_refl"
-  (Test.has \<^context> "preorder.a.dual" "preorder.rel ?S ?x ?x");
-val _ = Test.check "natle: of an addition and its deletion in one call the deletion stays"
-  (case Test.simp_rules \<^context> "concept (order.dual (preorder.a natle))" of
-    [rule] => not (String.isSubstring "\<and>" rule)
-  | _ => false);
-val _ = Test.check "natle: the addition came in that call"
-  (Test.holds \<^context> "natle" "concept (order.dual (preorder.a natle)) \<Longrightarrow> (?y \<le> ?x \<and> ?x \<le> ?y) = (?x = ?y)");
-val _ = Test.check "natle: le_refl at the dual of the view"
-  (Test.holds \<^context> "natle" "concept (order.dual (preorder.a natle)) \<Longrightarrow> ?x \<le> ?x");
+val _ = Test.check "order.dual: no copy and no note"
+  (Test.is_open \<^context> "order.dual" andalso null (Test.copies \<^context> "order.dual") andalso
+    not (exists (fn {rule, ...} => String.isSubstring "order.dual" (Test.shown \<^context> rule))
+      (Test.notes \<^context> "order")));
 \<close>
 
 
@@ -615,8 +593,6 @@ concept_instance pc: pointed
   if c: "n < 100"
   for n :: nat
   by auto
-
-import_concept pc
 
 ML \<open>
 val _ = Test.check "pointed: two notes for its header"
@@ -915,8 +891,8 @@ end
 \<close>
 end
 
-text \<open>declarations under a path of the theory: import_concept finds an instance in a concept and
-  a view; the own fact of an instance keeps the short name (7.4)\<close>
+text \<open>declarations under a path of the theory: an instance in a concept is a site there too;
+  the own fact of an instance keeps the short name (7.4)\<close>
 
 concept 'a np = carrier :: "'a set" + one :: 'a
   + assumes one_in: "one \<in> carrier"
@@ -929,17 +905,10 @@ concept_instance (in np) sub: np
   for H :: "'a set"
   sorry
 
-import_concept (in np) sub
-
 context alg.np.sub begin
 lemma np_own: "np.one \<S> \<in> H \<or> False"
   sorry
 end
-
-concept 'a npw = carrier :: "'a set" + one :: 'a
-  + v: "'a np" where carrier = carrier  one = one
-
-import_concept (in alg.npw) v.sub
 
 concept_instance npi: np
   where carrier = "{3::nat}" (transparent)  one = 3 (transparent)
@@ -956,8 +925,7 @@ lemma (in np) np_own [concept_export]: "np.one \<S> \<in> np.carrier \<S> \<or> 
   sorry
 
 ML \<open>
-val _ = Test.check "under a path: import_concept has opened np.sub, and npw.v.sub through the view"
-  (Test.is_open \<^context> "np.sub" andalso Test.is_open \<^context> "alg.npw.v.sub");
+val _ = Test.check "under a path: np.sub is opened" (Test.is_open \<^context> "alg.np.sub");
 \<close>
 
 context alg.np.sub begin
@@ -976,180 +944,21 @@ val _ = Test.check "context alg.npi: np_own is the fact of the instance, np.np_o
 \<close>
 end
 
-text \<open>import_concept in the context of an instance (5.3, "sites and triggers"): the instance in
-  the concept of the instance on its term, a site that shares the record of the instance; the
-  block of the concept opens the same instance in the concept only afterwards\<close>
-
-consts qpk :: "bool \<Rightarrow> bool"
-
-concept 'a pk = carrier :: "'a set" + one :: 'a
-
-concept_instance (in pk) ksub: pk
-  where carrier = H (transparent)  one = "pk.one \<S>" (transparent)
-  if one_h: "pk.one \<S> \<in> H"
-  for H :: "'a set"
-  sorry
-
-lemma (in pk) pk_one [simp, concept_export]: "pk.one \<S> \<in> pk.carrier \<S> \<or> False"
-  sorry
-
-concept_instance zpk: pk where carrier = "UNIV :: int set" (transparent)  one = "0" (transparent) by -
-concept_instance ppk: pk where carrier = "UNIV :: int set" (transparent)  one = "n" (transparent) for n :: int by -
-concept_instance cpk: pk where carrier = "UNIV :: nat set" (transparent)  one = "0" (transparent) if q: "qpk True" sorry
-
-ML \<open>val pk_notes_before = length (Test.notes \<^context> "pk")\<close>
-
-context zpk begin import_concept ksub end
-context ppk begin import_concept ksub end
-context cpk begin import_concept ksub end
-context pk.ksub begin import_concept ksub end
-
-ML \<open>
-val _ = Test.check "in the context of zpk: the copy under the premise of the instance in the concept"
-  (Test.has \<^context> "zpk|ksub" "concept (pk.ksub zpk ?H) \<Longrightarrow>");
-val _ = Test.check "in the context of ppk, with a parameter: the copy on ppk ?n"
-  (Test.has \<^context> "ppk|ksub" "concept (pk.ksub (ppk ?n) ?H) \<Longrightarrow>");
-val _ = Test.check "in the context of cpk, with a condition: one premise, not concept cpk"
-  (Test.has \<^context> "cpk|ksub" "concept (pk.ksub cpk ?H) \<Longrightarrow>" andalso
-    not (Test.has \<^context> "cpk|ksub" "concept cpk"));
-val _ = Test.check "in the context of pk.ksub: the instance in the instance, and no note of pk"
-  (Test.has \<^context> "pk.ksub|ksub" "concept (pk.ksub (pk.ksub" andalso
-    length (Test.notes \<^context> "pk") = pk_notes_before);
-val zpk_copies = length (Test.copies \<^context> "zpk|ksub");
-val sites = length (Concept_Import.site_names \<^theory>);
-\<close>
-
-context zpk begin import_concept ksub end
-
-ML \<open>
-val _ = Test.check "import_concept in the context again: nothing"
-  (length (Concept_Import.site_names \<^theory>) = sites andalso
-    length (Test.copies \<^context> "zpk|ksub") = zpk_copies);
-\<close>
-
-context zpk begin
-ML \<open>
-val _ = Test.check "in the context of zpk, opened again: simp has the copy"
-  (not (null (Test.simp_rules \<^context> "pk.ksub zpk")));
-\<close>
-end
-
-text \<open>the block opens the instance in the concept afterwards: its notes go into the table of pk,
-  and zpk does not take them again, the group being taken in its context already\<close>
-
-import_concept (in pk) ksub
-
-ML \<open>
-val _ = Test.check "the block afterwards: notes of pk, the site of zpk takes none of them"
-  (length (Test.notes \<^context> "pk") > pk_notes_before andalso
-    not (Test.has \<^context> "zpk" "pk.ksub") andalso
-    length (Test.copies \<^context> "zpk|ksub") = zpk_copies);
-\<close>
-
-text \<open>the record of the context of an instance in a concept is its own: the block opens the
-  same instance in the instance afterwards, and its notes go into the table of pk (2026-12-07)\<close>
-
-ML \<open>val pk_notes_mid = length (Test.notes \<^context> "pk")\<close>
-
-import_concept (in pk) ksub.ksub
-
-ML \<open>
-val _ = Test.check "the block opens ksub.ksub after the context of pk.ksub: notes of pk, copies there"
-  (length (Test.notes \<^context> "pk") > pk_notes_mid andalso
-    not (null (Test.copies \<^context> "pk.ksub.ksub")));
-val _ = Test.check "the named copy in the context of zpk: by the name of the instance and the path"
-  (can (Proof_Context.get_thms \<^context>) "zpk.ksub.pk.pk_one");
-val _ = Test.check "an unknown instance in the context of an instance in a concept: the path as written"
-  (String.isSubstring "Unknown instance \"nosuch\""
-    (Test.error_of \<^theory> "context pk.ksub begin import_concept nosuch end"));
-\<close>
-
-text \<open>pk.ksub.ksub and pk.ksub|ksub are two sites with one prefix: the newer binds a name that
-  both would bind (7.4)\<close>
-
-lemma (in pk) pk_two [concept_export]: "pk.one \<S> \<in> pk.carrier \<S> \<or> False \<or> False"
-  sorry
-
-ML \<open>
-val _ = Test.check "two sites with one prefix: one name"
-  (length (Proof_Context.get_thms \<^context> "pk.ksub.ksub.pk.pk_two") = 1);
-\<close>
-
-text \<open>the block first while the table of pk2 is empty: every open site records its groups at
-  once, so the command in the context of zpk2 takes nothing, and the rule that comes later
-  reaches zpk2 by the block; at an instance with a parameter, not opened, the command in its
-  context takes the notes\<close>
-
-concept 'a pk2 = carrier :: "'a set" + one :: 'a
-
-concept_instance (in pk2) ksub2: pk2
-  where carrier = H (transparent)  one = "pk2.one \<S>" (transparent)
-  if one_h: "pk2.one \<S> \<in> H"
-  for H :: "'a set"
-  sorry
-
-concept_instance zpk2: pk2 where carrier = "UNIV :: int set" (transparent)  one = "0" (transparent) by -
-concept_instance ppk2: pk2 where carrier = "UNIV :: int set" (transparent)  one = "n" (transparent) for n :: int by -
-
-import_concept (in pk2) ksub2
-
-context zpk2 begin import_concept ksub2 end
-context ppk2 begin import_concept ksub2 end
-
-lemma (in pk2) pk2_one [simp, concept_export]: "pk2.one \<S> \<in> pk2.carrier \<S> \<or> False"
-  sorry
-
-ML \<open>
-val _ = Test.check "the block first, the table empty: the context of zpk2 takes nothing, zpk2 has it"
-  (null (Test.copies \<^context> "zpk2|ksub2") andalso Test.has \<^context> "zpk2" "pk2.ksub2 zpk2");
-val _ = Test.check "at ppk2, not opened: the command in its context takes the notes"
-  (Test.has \<^context> "ppk2|ksub2" "pk2.ksub2 (ppk2 ?n)");
-\<close>
-
-text \<open>the other order: the block of monoid has opened sub already, so the command in the context
-  of zint takes nothing\<close>
-
-context zint begin import_concept sub end
-
-ML \<open>
-val _ = Test.check "the block first: import_concept in the context of zint takes nothing"
-  (Test.is_open \<^context> "zint|sub" andalso null (Test.copies \<^context> "zint|sub"));
-\<close>
-
-
 
 section \<open>Not done twice\<close>
 
-text \<open>the rules of a concept on one structure term are imported by one way only: an
-  instance in a concept that a parent has opened already, and one that a view has brought
-  already, take nothing\<close>
-
-ML \<open>val notes_before = length (Test.notes \<^context> "comm_monoid")\<close>
-
-import_concept (in comm_monoid) sub
+text \<open>the rules of a concept on one structure term are imported by one way only: a view
+  brings those of an instance in the concept of its type\<close>
 
 concept 'a wrap = carrier :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + unit :: 'a
   + m: "'a monoid" where carrier = carrier  mult = op  one = unit
 
 ML \<open>
-val _ = Test.check "comm_monoid.sub: opened, and it takes nothing"
-  (Test.is_open \<^context> "comm_monoid.sub" andalso null (Test.copies \<^context> "comm_monoid.sub") andalso
-    length (Test.notes \<^context> "comm_monoid") = notes_before);
 val _ = Test.check "wrap.m: the view brings the rules at sub"
   (Test.has \<^context> "wrap.m" "concept (monoid.sub (wrap.m ?\<S>) ?H)");
-val notes_before = length (Test.notes \<^context> "wrap");
 \<close>
 
-import_concept (in wrap) m.sub
-
-ML \<open>
-val _ = Test.check "wrap.m.sub: opened, and it takes nothing"
-  (Test.is_open \<^context> "wrap.m.sub" andalso null (Test.copies \<^context> "wrap.m.sub") andalso
-    length (Test.notes \<^context> "wrap") = notes_before);
-\<close>
-
-text \<open>also while the concept has no rule yet: the way that came first takes the rules that
-  come later\<close>
+text \<open>also while the concept has no rule yet: the site takes the rules that come later\<close>
 
 concept 'a b0 = carrier :: "'a set"
   + assumes z: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
@@ -1163,18 +972,14 @@ concept_instance (in b0) part: b0
 concept 'a b1 = "'a b0"
   + assumes z1: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
-import_concept (in b0) part
-import_concept (in b1) part
-
 lemma (in b0) in_self [concept_export]: "x \<in> b0.carrier \<S> \<Longrightarrow> x \<in> b0.carrier \<S> \<or> False"
   sorry
 
 ML \<open>
-val _ = Test.check "b0.part: the first way takes the rule that comes later"
+val _ = Test.check "b0.part: the site takes the rule that comes later"
   (Test.has \<^context> "b0.part" "?x \<in> ?A\<rbrakk> \<Longrightarrow> ?x \<in> ?A");
-val _ = Test.check "b1.part: the second way takes nothing"
-  (Test.is_open \<^context> "b1.part" andalso null (Test.copies \<^context> "b1.part") andalso
-    null (Test.notes \<^context> "b1"));
+val _ = Test.check "b1: no note, as no instance is in it"
+  (null (Test.notes \<^context> "b1"));
 \<close>
 
 
@@ -1746,11 +1551,11 @@ val _ = Test.check "rf_refl [simp del]: the rule of the package and its copy at 
 \<close>
 
 
-section \<open>Not done twice, the other order\<close>
+section \<open>Not done twice, through a refinement\<close>
 
-text \<open>the block of a refinement opens the instance in the concept first, the block of the
-  concept later: a site that reads both tables takes the rules of the group by one way, the
-  one through the table of the ancestor where both are there; a deletion holds\<close>
+text \<open>an instance in a concept is a site from its declaration: a site that reads the tables
+  of the concept and of a refinement of it takes the rules of the group by one way, through the
+  table of the ancestor; a deletion holds\<close>
 
 concept 'a r0 = carrier :: "'a set" + f :: "'a \<Rightarrow> 'a"
   + assumes z: "x \<in> carrier \<Longrightarrow> f x = f x"
@@ -1772,11 +1577,8 @@ consts tagr :: "'a r0 \<Rightarrow> 'a set \<Rightarrow> 'a \<Rightarrow> bool"
 lemma (in r0) early [simp]: "tagr \<S> (r0.carrier \<S>) (r0.f \<S> x) = True"
   sorry
 
-import_concept (in r1) part
-import_concept (in r0) part
-
-text \<open>a rule taken by both ways, deleted afterwards: a site declared later takes the addition
-  and the deletion by one way\<close>
+text \<open>a rule deleted afterwards: a site declared later takes the addition and the deletion
+  by one way\<close>
 
 declare (in r0) early [simp del]
 
@@ -1785,7 +1587,7 @@ concept_instance rj: r1
   sorry
 
 ML \<open>
-val _ = Test.check "rj: the rule deleted after it came by both ways is no simp rule"
+val _ = Test.check "rj: the deleted rule is no simp rule"
   (null (Test.simp_rules \<^context> "concept (r0.part rj"));
 val _ = Test.check "rj: its copy has the declaration of one note, so it came by one way"
   (case
@@ -1842,7 +1644,7 @@ val _ = Test.check "r2.v1: one note of its host for each rule at part"
     | _ => false));
 \<close>
 
-text \<open>use_concept on an instance that no site has: on the ancestor first, then on the
+text \<open>use_concept at a fixed parameter: on the ancestor first, then on the
   refinement; the second call takes the group at part no more\<close>
 
 concept_instance rk: r1
@@ -1864,13 +1666,8 @@ proof -
   show ?thesis ..
 qed
 
-text \<open>a call above an opened site, a group reached through two tables: the way is chosen
-  first, by the table of the ancestor, and its note is one that the site has declared, so
-  nothing is declared.  Were that note left out before the way is chosen, the note of the other
-  table would open the group and be declared.  The concepts here have this one rule, since a
-  note that the site has not declared, or one with a deletion, would keep the way of the
-  ancestor whatever the order.  No older code fails this check: it is pinned by the mutation
-  that leaves the notes out before by_one_way\<close>
+text \<open>a call above a site, at a refinement of the concept of an instance in it: the note is
+  one that the site has declared, so nothing is declared\<close>
 
 concept 'a s0 = carrier :: "'a set" + f :: "'a \<Rightarrow> 'a"
   + assumes z: "x \<in> carrier \<Longrightarrow> f x = f x"
@@ -1884,9 +1681,6 @@ concept_instance (in s0) part: s0
 concept 'a s1 = "'a s0"
   + assumes z1: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
 
-import_concept (in s1) part
-import_concept (in s0) part
-
 consts tagq :: "'a s0 \<Rightarrow> 'a \<Rightarrow> bool"
 
 lemma (in s0) ss [intro]: "x \<in> s0.carrier \<S> \<Longrightarrow> tagq \<S> (s0.f \<S> x)"
@@ -1897,8 +1691,6 @@ concept_instance sk: s1
   for k :: nat
   sorry
 
-import_concept sk
-
 ML \<open>
 val _ = Test.check "sk: the site has declared the rule at part"
   (length (Test.classical_rules \<^context> "concept (s0.part (sk ?k)") = 1);
@@ -1908,7 +1700,7 @@ lemma True
 proof -
   use_concept "s1 (sk 3)" by concept_fact
   ML_val \<open>
-    val _ = Test.check "use_concept above an opened site, a group that two tables reach: nothing by the other way"
+    val _ = Test.check "use_concept above a site, at a refinement: nothing"
       (null (Test.classical_rules \<^context> "concept (s0.part (sk 3)"));
   \<close>
   show ?thesis ..
@@ -1921,11 +1713,10 @@ val _ = Test.check "ri: the deletion holds" (null (Test.classical_rules \<^conte
 \<close>
 
 
-section \<open>A view declared after an instance in its concept is opened, while there is no rule\<close>
+section \<open>A view declared after an instance in its concept, while there is no rule\<close>
 
 text \<open>the view has the group from its declaration (5.3, "kept complete", what is recorded):
-  the way through the view stays, also when the block of w4 opens the same group through v.p
-  before any rule comes\<close>
+  the rule that comes later reaches w4 by the view\<close>
 
 concept 'a m4 = carrier :: "'a set"
   + assumes z: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
@@ -1936,11 +1727,7 @@ concept_instance (in m4) p: m4
   for A :: "'a set"
   sorry
 
-import_concept (in m4) p
-
 concept 'a w4 = carrier :: "'a set" + v: "'a m4" where carrier = carrier
-
-import_concept (in w4) v.p
 
 lemma (in m4) r4 [concept_export]: "x \<in> m4.carrier \<S> \<Longrightarrow> x \<in> m4.carrier \<S> \<or> False"
   sorry
@@ -1977,16 +1764,6 @@ val _ = Test.check "zh.twice is one theorem" (Test.fact \<^context> "zh.twice" "
 section \<open>The texts of the commands\<close>
 
 ML \<open>
-val _ = Test.check "import_concept: an unknown instance"
-  (String.isSubstring "Unknown instance \"nosuch\"" (Test.error_of \<^theory> "import_concept nosuch"));
-val _ = Test.check "import_concept: an unknown instance in a concept"
-  (String.isSubstring "Unknown instance \"nosuch\""
-    (Test.error_of \<^theory> "import_concept (in monoid) nosuch"));
-val _ = Test.check "import_concept: a view is no instance"
-  (String.isSubstring "Unknown instance \"a\"" (Test.error_of \<^theory> "import_concept (in preorder) a"));
-val _ = Test.check "import_concept: bad syntax"
-  (String.isSubstring "The correct syntax of import_concept is:\n  import_concept sub"
-    (Test.error_of \<^theory> "import_concept \"x\""));
 val _ = Test.check "use_concept: a name with two propositions"
   (String.isSubstring "Every name is followed by exactly one proposition"
     (Test.error_of \<^theory>
@@ -1996,19 +1773,10 @@ val _ = Test.check "use_concept: a name with two propositions"
 text \<open>where the position in a text points: each part of the input on a line of its own\<close>
 
 ML \<open>
-val _ = Test.check "the position of an unknown instance: its name"
-  (String.isSubstring "Unknown instance \"nosuch\" (line 2)"
-    (Test.error_of \<^theory> "import_concept\n  nosuch"));
-val _ = Test.check "the position of an unknown instance in a concept: its name"
-  (String.isSubstring "Unknown instance \"nosuch\" (line 2)"
-    (Test.error_of \<^theory> "import_concept (in monoid)\n  nosuch"));
 val _ = Test.check "the position of a second proposition after a name: that proposition"
   (String.isSubstring "Bad syntax (line 4)"
     (Test.error_of \<^theory>
       "lemma True\nproof -\n  use_concept K: \"monoid zint\"\n    \"monoid zint\""));
-val _ = Test.check "the position of import_concept in a locale: the command"
-  (String.isSubstring "import_concept (line 4) cannot be used inside the locale \"tloc\""
-    (Test.error_of \<^theory> "locale tloc = fixes tx :: nat\nbegin\n\nimport_concept\n  zint"));
 \<close>
 
 
@@ -2016,7 +1784,8 @@ section \<open>use_concept\<close>
 
 text \<open>in a proof: the fact is proved and extracted, then the rules of its concept are
   imported at its structure term, to the end of the block; nothing for a structure that a
-  site of the theory has\<close>
+  site of the theory has.  scaled is a site with a parameter: the call leaves out what it has
+  declared, and binds the marked rules by their names\<close>
 
 concept_instance scaled: monoid
   where carrier = "UNIV :: int set" (transparent)  mult = "\<lambda>x y. x + y - 2 * k" (transparent)  one = "2 * k" (transparent)
@@ -2034,8 +1803,8 @@ proof -
   ML_val \<open>
     val _ = Test.check "use_concept: the fact by its name"
       (Test.fact \<^context> "K" "monoid (scaled 3)");
-    val _ = Test.check "use_concept: the copy of a simp rule is a simp rule of the proof"
-      (length (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>") = 1);
+    val _ = Test.check "use_concept: no copy of a simp rule that the site above declares"
+      (null (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>"));
     val _ = Test.check "use_concept: the copy of a marked rule by the name of the fact"
       (Test.fact \<^context> "K.twice" "2 * 3 + (2 * 3 + ?x - 2 * 3) - 2 * 3 = ?x");
   \<close>
@@ -2176,8 +1945,6 @@ concept_instance pu: monoid
   for A :: "nat set"
   sorry
 
-import_concept pu
-
 ML \<open>
 val _ = Test.check "pu: the site declares no copy of the simp rule of the left unit"
   (null (Test.simp_rules \<^context> "\<in> Pow ?A \<Longrightarrow> {} \<union>"));
@@ -2227,8 +1994,6 @@ concept_instance wp: wrap
   where carrier = "Pow A" (transparent)  op = "(\<union>)" (transparent)  unit = "{}" (transparent)
   for A :: "nat set"
   sorry
-
-import_concept wp
 
 lemma True
 proof -
@@ -2496,8 +2261,6 @@ concept_instance xl_zi: xl_i
   where carrier = "{10::nat}" (transparent)  one = "10" (transparent)
   sorry
 
-import_concept xl_zi
-
 text \<open>several rules: the attribute xl_all_boom fails, and its handler gets the copies of a call
   together\<close>
 
@@ -2510,7 +2273,7 @@ val _ =
       (Concept_Import.add_handler "xl_all_boom"
         {needed = K (K true), declare = fn _ => fn _ => error "boom", gathered = true,
          part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
-         at_own = Concept_Import.Nothing, at_view_or_global_instance = true,
+         at_own = Concept_Import.Nothing, at_sites = true,
          deletion_where_added = false}))
 \<close>
 
@@ -2535,7 +2298,7 @@ concept_instance xl_fa: xl_n
 concept_instance xl_fa: xl_nc
   by auto
 
-text \<open>into a fact in a proof: xl_zq is no site, so use_concept imports there\<close>
+text \<open>into a fact in a proof: use_concept at a fixed parameter of xl_zq\<close>
 
 concept 'a xl_p = carrier :: "'a set" + one :: 'a
   + assumes one_in: "one \<in> carrier"
@@ -2561,7 +2324,7 @@ lemma (in xl_v) d: "xl_v.one \<S> \<in> xl_v.carrier \<S>"
 
 concept 'a xl_vh = carrier :: "'a set" + add: "'a xl_v" where carrier = carrier
 
-text \<open>into an instance in a concept, opened in its block\<close>
+text \<open>into an instance in a concept\<close>
 
 concept 'a xl_b = carrier :: "'a set" + one :: 'a
   + assumes one_in: "one \<in> carrier"
@@ -2574,28 +2337,6 @@ concept_instance (in xl_b) sub: xl_b
   if one_in: "xl_b.one \<S> \<in> H"
   for H :: "'a set"
   sorry
-
-import_concept (in xl_b) sub
-
-text \<open>into an instance in a concept that a path through a view names; at the view itself the
-  attribute does not fail\<close>
-
-concept 'a xl_w = carrier :: "'a set" + one :: 'a
-  + assumes one_in: "one \<in> carrier"
-
-lemma (in xl_w) d: "xl_w.one \<S> \<in> xl_w.carrier \<S>"
-  sorry
-
-concept_instance (in xl_w) sub: xl_w
-  where carrier = H (transparent)  one = "xl_w.one \<S>" (transparent)
-  if one_in: "xl_w.one \<S> \<in> H"
-  for H :: "'a set"
-  sorry
-
-concept 'a xl_wv = carrier :: "'a set" + one :: 'a
-  + m: "'a xl_w" where carrier = carrier  one = one
-
-import_concept (in xl_wv) m.sub
 
 text \<open>into the concept itself (the block imports into its own structure variable): a
   declaration whose handler acts there, on a rule that a node equation rewrites.  The attribute
@@ -2627,7 +2368,7 @@ val _ =
          part = fn _ => fn th => [Thm.concl_of th],
          rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
          known_by = fn _ => fn th => [Thm.full_prop_of th],
-         at_own = Concept_Import.Itself, at_view_or_global_instance = true,
+         at_own = Concept_Import.Itself, at_sites = true,
          deletion_where_added = false}))
 \<close>
 
@@ -2675,12 +2416,6 @@ in
       ["boom",
        "The above error occurred while importing the rule \"xl_b.d\" (line ",
        ") into the instance \"xl_b.sub\" (line "];
-  val _ =
-    line_under "the line under an error: into an instance in a concept by a path through a view"
-      "declare (in xl_w) d [xl_boom, concept_export]"
-      ["boom",
-       "The above error occurred while importing the rule \"xl_w.d\" (line ",
-       ") into the instance \"xl_wv.m.sub\" (line "];
   val own_text = "declare (in xl_gh) d [xl_own_boom]";
   val _ = Test.out ("  the error into the concept itself: " ^ Test.error_of \<^theory> own_text);
   val _ =
@@ -2736,8 +2471,6 @@ concept_instance xc_zp: xc_m
 concept_instance xc_zn: xc_n
   where carrier = "{3::nat}" (transparent)
   sorry
-
-import_concept xc_zi
 
 lemmas xc_g' = xc_g[of_concept "xc_m xc_zi"]
 lemmas xc_h' = xc_h[of_concept "xc_m xc_zi"]
@@ -2952,8 +2685,6 @@ concept_instance (in gr2) gk: gc
   where carrier = "gm.carrier (gr2.gm \<S>)" (transparent)  one = "gm.one (gr2.gm \<S>)" (transparent)
   sorry
 
-import_concept (in gr2) gk
-
 consts gfu :: "'a set \<Rightarrow> 'a"
 
 lemma (in gc) gu [simp]: "gfu (gm.carrier \<S>) = gm.one \<S>"
@@ -3021,8 +2752,6 @@ concept_instance (in xc) xs: xc
   for A :: "'a set"
   sorry
 
-import_concept (in xc) xs
-
 ML \<open>
 fun extended_congs ctxt =
   maps #2 (#extended_congs (Raw_Simplifier.dest_extended (simpset_of ctxt)))
@@ -3056,8 +2785,6 @@ concept_instance xw: xc
   where carrier = "{j}" (transparent)  op = "opw k" (transparent)
   for k j :: nat
   sorry
-
-import_concept xw
 
 ML \<open>
 fun copy_with ctxt site part =
@@ -3140,8 +2867,6 @@ concept_instance (in xc) xk: xc
   where carrier = "xf (xc.carrier \<S>)" (transparent)  op = "xc.op \<S>" (transparent)
   sorry
 
-import_concept (in xc) xk
-
 lemma (in xc) hyp_cong [cong "ueqx"]:
   "(x \<in> xc.carrier \<S> \<Longrightarrow> ueqx y y') \<Longrightarrow> ueqx (xc.op \<S> x y) (xc.op \<S> x y')"
   sorry
@@ -3169,8 +2894,6 @@ concept_instance xl: xc
   for n :: nat
   sorry
 
-import_concept xl
-
 lemma (in gc) gk3_cong [cong "ueqx"]:
   "gm.carrier \<S> = A' \<Longrightarrow> ueqx x x' \<Longrightarrow> ueqx (gk3 (gm.carrier \<S>) x) (gk3 A' x')"
   sorry
@@ -3185,8 +2908,6 @@ concept_instance yw: yc
   where carrier = UNIV (transparent)  op = "opw (Suc k)" (transparent)
   for k :: nat
   sorry
-
-import_concept yw
 
 ML \<open>
 val _ = Test.check "xl: the rule as filled, the premise on the carrier kept"
@@ -3297,43 +3018,6 @@ ML \<open>
 val _ = Test.check "xn: once the relation is registered, the copy rewrites under it"
   (can (Goal.prove \<^context> ["a1", "b"] []
     \<^prop>\<open>ueqy (opx (opx a1 a1) b) (opx a1 b)\<close>) (fn {context, ...} => simp_tac context 1));
-\<close>
-
-text \<open>a path that names an instance of a concept further on the lookup chain, until a concept
-  that has its own type declares its own by that name (2.5): import_concept then opens that one
-  too, and the site of the other stays open\<close>
-
-concept 'a rp = carrier :: "'a set"
-  + assumes rp_ax: "x \<in> carrier \<Longrightarrow> x \<in> carrier"
-concept 'a rq = "'a rp" + pt :: 'a
-
-concept_instance (in rp) rs: rp
-  where carrier = A (transparent)
-  for A :: "'a set"
-  sorry
-
-import_concept (in rq) rs
-
-concept_instance (in rq) rs: rp
-  where carrier = "A \<union> A" (transparent)
-  for A :: "'a set"
-  sorry
-
-ML \<open>val rq_sites = length (Concept_Import.site_names \<^theory>)\<close>
-
-import_concept (in rq) rs
-
-lemma (in rp) rt [concept_export]: "rp.carrier \<S> \<union> {} = rp.carrier \<S>"
-  sorry
-
-ML \<open>
-val _ = Test.check "a nearer concept declares the instance by the name of the path: a second site"
-  (length (Concept_Import.site_names \<^theory>) = rq_sites + 1 andalso
-    length (Concept_Import.site_names \<^theory> |> filter (fn name =>
-      hd (space_explode " " name) = "Import_Test.rq.rs" andalso
-        Concept_Import.is_open \<^theory> name)) = 2);
-val _ = Test.check "the two sites by that path: the named copy is that of the newer"
-  (Test.fact \<^context> "rq.rs.rp.rt" "?A \<union> ?A \<union> {}");
 \<close>
 
 section \<open>Equations that rewrite in a cycle\<close>
@@ -3631,11 +3315,9 @@ val _ = Test.check "pth.vp: no note of the host from a header note whose copy is
     (Test.notes \<^context> "pth")));
 \<close>
 
-text \<open>an instance in tu whose carrier is UNIV, opened in the block: the notes of tu that it makes\<close>
+text \<open>an instance in tu whose carrier is UNIV: the notes of tu that it makes\<close>
 
 concept_instance (in tu) whole: tu where carrier = "UNIV" (transparent) by -
-
-import_concept (in tu) whole
 
 ML \<open>
 val _ = Test.check "tu.whole: the note of the host from the marked tuDm carries no dest"
@@ -3680,7 +3362,7 @@ setup \<open>
        part = fn _ => fn th => [Thm.concl_of th],
        rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
        known_by = fn _ => fn th => [Thm.full_prop_of th],
-       at_own = Concept_Import.Nothing, at_view_or_global_instance = true,
+       at_own = Concept_Import.Nothing, at_sites = true,
        deletion_where_added = false})
 \<close>
 
@@ -3713,8 +3395,6 @@ concept_instance (in ngm) nsub: ngm
   if h: "H \<subseteq> ngm.carrier \<S>"
   for H :: "'a set"
   sorry
-
-import_concept (in ngm) nsub
 
 concept_instance nzi: ngm
   where carrier = "{0::int..9}" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
@@ -3758,8 +3438,6 @@ concept_instance (in ngm) nall: ngm
   where carrier = UNIV (transparent)  mult = "ngm.mult \<S>" (transparent)  one = "ngm.one \<S>" (transparent)
   if h: "ngv (ngm.carrier \<S>)"
   sorry
-
-import_concept (in ngm) nall
 
 lemma (in ngm) ng_all [intro, simp]: "ngv (ngm.carrier \<S>)"
   sorry
@@ -3954,8 +3632,6 @@ concept_instance npc: ngm
   for n :: nat
   sorry
 
-import_concept npc
-
 concept_instance ncn: ngm
   where carrier = "{0::nat..6}" (transparent)  mult = "min" (transparent)  one = "0" (transparent)
   if c: "(2::nat) < 3"
@@ -4006,8 +3682,6 @@ concept_instance (in nqm) quot: nqm
   if h: "N \<subseteq> nqm.qc \<S>"
   for N :: "'a set"
   sorry
-
-import_concept (in nqm) quot
 
 ML \<open>
 val _ = Test.check "nqm.quot: the cong rule of the relation with the parameter"
@@ -4081,6 +3755,91 @@ val _ = Test.check "name_of_copy: none for an unchanged copy"
 val _ = Test.check "name_of_copy: none where no tool is shown the structure"
   (is_none (name_of @{thm ngm.ng_ne} (Thm.prop_of @{thm ngm.nsub.of_concept})));
 \<close>
+text \<open>a copy that says only what the rule of the concept that its note is made of says, at a
+  structure where that concept holds, is not changed (5 of CONCEPT_DESIGN_E_IMPORT.md).  At rzr,
+  whose parts rzm and rza do not unfold, the note of the view add of a rule that does not
+  mention the shared carrier says at rza what the rule says there: no declaration and no name.
+  The note of a rule that does mention it bridges the two writings of the carrier: declared and
+  named, so that simp proves the goal\<close>
+
+concept 'a rm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+concept 'a rgp = "'a rm" + inv :: "'a \<Rightarrow> 'a"
+concept 'a rr = "'a rm" + add: "'a rgp" where carrier = carrier
+
+lemma (in rgp) rgp_r_zero [simp]:
+  "x \<in> rm.carrier (rgp.rm \<S>) \<Longrightarrow> rm.mult (rgp.rm \<S>) x (rm.one (rgp.rm \<S>)) = x"
+  sorry
+lemma (in rgp) rgp_inv_one [simp]: "rgp.inv \<S> (rm.one (rgp.rm \<S>)) = rm.one (rgp.rm \<S>)"
+  sorry
+
+concept_instance rzm: rm where carrier = "UNIV :: int set"  mult = "(*)"  one = "1"
+  by -
+concept_instance rza: rgp where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by -
+concept_instance rzr: rr where rm = rzm  add = rza
+  sorry
+
+ML \<open>
+(*the facts below rzr whose names have this part*)
+fun named_at_rzr thy part =
+  let
+    val prefix = Sign.full_name thy \<^binding>\<open>rzr\<close> ^ ".";
+    val found =
+      Facts.dest_static false [] (Global_Theory.facts_of thy) |> map #1
+      |> filter (fn name => String.isPrefix prefix name andalso String.isSubstring part name);
+  in Test.out ("  names at rzr with " ^ part ^ ": " ^ commas found); found end;
+val _ = Test.check "rzr: a site, by its parts" (Test.is_open \<^context> "rzr");
+val _ = Test.check "rzr: the bridge of rgp_r_zero is declared and named"
+  (not (null (Test.simp_rules \<^context> "\<in> rm.carrier rzm \<Longrightarrow> rm.mult (rgp.rm rza)")) andalso
+    not (null (named_at_rzr \<^theory> "rgp_r_zero")));
+val _ = Test.check "rzr: simp proves the right unit of add on the carrier of the ring"
+  (Test.by_simp \<^context>
+    "x \<in> rm.carrier (rr.rm rzr) \<Longrightarrow> rm.mult (rgp.rm (rr.add rzr)) x (rm.one (rgp.rm (rr.add rzr))) = x");
+val _ = Test.check "rzr: the copy of rgp_inv_one restates it at rza: not declared, not named"
+  (null (Test.simp_rules \<^context> "rgp.inv rza") andalso null (named_at_rzr \<^theory> "rgp_inv_one"));
+\<close>
+
+
+text \<open>A further concept premise can be the only mention of the shared carrier. Both
+  rules use a variable as the argument of inv, so rgp_inv_one does not apply.\<close>
+
+concept 'a dd = valD :: "'a set"
+consts wrapD :: "'a set \<Rightarrow> 'a dd"  fresh :: "'a \<Rightarrow> 'a"  unrelated :: "'a \<Rightarrow> 'a"
+
+lemma (in rgp) shared [simp]:
+  "dd (wrapD (rm.carrier (rgp.rm \<S>))) \<Longrightarrow> fresh (rgp.inv \<S> x) = rm.one (rgp.rm \<S>)"
+  sorry
+lemma (in rgp) unshared [simp]:
+  "dd (wrapD {rm.one (rgp.rm \<S>)}) \<Longrightarrow> unrelated (rgp.inv \<S> x) = rm.one (rgp.rm \<S>)"
+  sorry
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  val bridge = "dd (wrapD (rm.carrier rzm)) \<Longrightarrow> fresh (rgp.inv rza ?x) = rm.one (rgp.rm rza)";
+in
+val _ = Test.check "rzr: the extra concept premise on the shared carrier needs a declared, named copy"
+  (Test.simp_copy ctxt "rzr" bridge andalso not (null (named_at_rzr \<^theory> ".shared")));
+val _ = Test.check "rzr: simp uses the extra concept premise on the other carrier"
+  (Test.by_simp ctxt "dd (wrapD (rm.carrier rzm)) \<Longrightarrow> fresh (rgp.inv rza x) = rm.one (rgp.rm rza)");
+val _ = Test.check "rzr: the extra concept premise on one is unchanged: no declaration or name"
+  (null (Test.simp_rules ctxt "unrelated (rgp.inv rza") andalso null (named_at_rzr \<^theory> ".unshared"));
+val _ = Test.check "rzr: the original suffices on the unshared unit"
+  (Test.by_simp ctxt "dd (wrapD {rm.one (rgp.rm rza)}) \<Longrightarrow> unrelated (rgp.inv rza x) = rm.one (rgp.rm rza)");
+end
+\<close>
+
+text \<open>Distributivity on the two parts still applies once simp has rewritten them.\<close>
+
+lemma (in rr) dist [simp]:
+  "rm.mult (rr.rm \<S>) x (rm.mult (rgp.rm (rr.add \<S>)) y z) =
+   rm.mult (rgp.rm (rr.add \<S>)) (rm.mult (rr.rm \<S>) x y) (rm.mult (rr.rm \<S>) x z)"
+  sorry
+
+lemma "rm.mult rzm x (rm.mult (rgp.rm rza) y z) =
+       rm.mult (rgp.rm rza) (rm.mult rzm x y) (rm.mult rzm x z)"
+  by simp
+
 
 section \<open>concept_import_simp in a block\<close>
 

@@ -39,7 +39,7 @@ sig
     concept: Concept_Type.parent, named: (string * term) list, if_: (string * if_clause) list,
     for_: term list}
   val declared_instances: theory -> declared_instance list
-  type declared = {name: string, binding: binding, theorem: thm}
+  type declared = {name: string, binding: binding, theorem: thm, has_rewrites: bool}
   structure Declared: HOOKS where type arg = declared and type state = local_theory
   structure Link_Reading: HOOKS where type arg = unit and type state = Proof.context
   structure Value_Reading: HOOKS where type arg = int list and type state = Proof.context
@@ -215,8 +215,9 @@ fun keep_for_context name b theorem ({host, concept, named, if_, for_}: written)
 
 (*an instance declared, for the import (zone E), whose file is loaded after this one.  name: the
   constant, or a.D for a member that defines no constant; binding: that of its facts, at the
-  declaration; theorem: what gives its concept fact*)
-type declared = {name: string, binding: binding, theorem: thm};
+  declaration; theorem: what gives its concept fact; has_rewrites: at least one equation of
+  rewrites was kept*)
+type declared = {name: string, binding: binding, theorem: thm, has_rewrites: bool};
 structure Declared = Hooks(type arg = declared type state = local_theory);
 
 (*the context in which the batch of the declaration is read with its links, until the last
@@ -238,7 +239,7 @@ structure Defined = Hooks(type arg = string type state = local_theory);
   its context is opened from is kept, with the declaration as it is written, its rule goes into
   the intro table and its theorem is activated, then the hooks run; the copies of the import
   need all of these*)
-fun declared rule written (arg as {name, binding = b, theorem}: declared) =
+fun declared rule written (arg as {name, binding = b, theorem, ...}: declared) =
   Local_Theory.raw_theory
     (keep_for_context name b theorem written #>
      Concept_Reasoner.add_instance_entries (Binding.pos_of b) {rule = rule, theorem = theorem}) #>
@@ -1531,7 +1532,8 @@ fun finish lthy
            assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises),
            leave = leave}
       (*the rule goes into the intro table, and the fact is activated*)
-      |> declared noted_rule written {name = c, binding = b, theorem = of_concept};
+      |> declared noted_rule written
+          {name = c, binding = b, theorem = of_concept, has_rewrites = not (null bindings)};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results
@@ -1579,7 +1581,8 @@ fun finish_member lthy
           {context = ctxt, premise = ds, proved = proved_equations, assumption = NONE,
            leave = leave}
       (*the fact is the rule of the member, and it is what is activated*)
-      |> declared noted_fact written {name = name, binding = b, theorem = fact};
+      |> declared noted_fact written
+          {name = name, binding = b, theorem = fact, has_rewrites = not (null bindings)};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
       if Config.get_global thy' Proof_Display.show_results then

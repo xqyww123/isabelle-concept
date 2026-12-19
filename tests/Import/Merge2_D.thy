@@ -1,5 +1,4 @@
-(*the two sides merged in the other order: the way of the theory that comes first, now the one
-  through the block of w, stays*)
+(*the two sides merged in the other order, part coming from the later theory: the same*)
 theory Merge2_D
   imports Merge2_B Merge2_A
 begin
@@ -52,47 +51,22 @@ fun names site parts =
 in
 
 val _ = List.app (fn {rule, ...} => out ("  note of w: " ^ shown rule)) notes;
-val _ = check "the rule after the merge comes by one way, that of the theory that comes first"
+val _ = check "the rule after the merge comes through the view and part"
   (case at_part "\<or> ?x = ?x \<or> ?x = ?x" of
-    [{id = Concept_Import.Made (n1, Concept_Import.Own _), ...}] => ends "w.v.part" n1
+    [{id = Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)), ...}] =>
+      ends "w.v" n1 andalso ends "m0.part" n2
   | _ => false);
 val _ = check "a global instance of the first theory has it"
   (has "Merge2_B.wj" ["concept (m0.part (w.v wj) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
 val _ = check "a site declared after the merge has it"
   (has "Merge2_D.wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
-(*the note that the view has made by the other way is not valid: its record is found*)
-val _ = check "a site declared after the merge has one name for a rule from before it, by the way that stays"
+val _ = check "a site declared after the merge has one name for a rule from before it"
   (case names "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x \<noteq> ?x"] of
-    [name] => (out ("  name at wn3: " ^ name); String.isSubstring ".w.v.part." name)
+    [name] => (out ("  name at wn3: " ^ name); String.isSubstring ".w.v.m0.part." name)
   | found => (out ("  names at wn3: " ^ commas found); false));
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge2d_test: " ^ commas (rev (! failures)));
 
-end
-\<close>
-
-text \<open>both theories that declare rd again: the sites of all three stay open, each with the rules
-  of the other theory; import_concept opens nothing more (2.5)\<close>
-
-ML \<open>
-fun open_sites base =
-  Concept_Import.site_names \<^theory> |> filter (fn name =>
-    hd (space_explode " " name) = base andalso Concept_Import.is_open \<^theory> name);
-fun held_at site part =
-  Concept_Import.copies_at \<^theory> site |> exists (fn {copy, ...} =>
-    String.isSubstring part
-      (XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
-\<close>
-
-ML \<open>val m5_sites = Concept_Import.site_names \<^theory>\<close>
-
-import_concept (in m5) rd
-
-ML \<open>
-local val sites = open_sites "Merge2_Base.m5.rd" in
-  val _ = \<^assert> (length sites = 3 andalso Concept_Import.site_names \<^theory> = m5_sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A))") sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A)") sites);
 end
 \<close>
 

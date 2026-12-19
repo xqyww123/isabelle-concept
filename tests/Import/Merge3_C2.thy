@@ -1,5 +1,5 @@
-(*merged with the side that opens the way through the block of w3, this side first: its way
-  stays*)
+(*merged with the side without part, the side with part and no rule first: a rule after the
+  merge comes through the view and part*)
 theory Merge3_C2
   imports Merge3_A2 Merge3_B
 begin
@@ -38,7 +38,7 @@ fun has name parts =
 in
 
 val _ = List.app (fn {rule, ...} => out ("  note of w3: " ^ shown rule)) notes;
-val _ = check "the rule comes by the view, the way of the theory that ended after the opening"
+val _ = check "the rule comes through the view and part"
   (case at_part "\<or> ?x = ?x" of
     [{id = Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)), ...}] =>
       ends "w3.v" n1 andalso ends "m3.part" n2

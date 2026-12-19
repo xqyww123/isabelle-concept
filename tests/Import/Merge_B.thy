@@ -7,6 +7,10 @@ concept_instance mi: mag
   where carrier = "UNIV :: int set" (transparent)  op = "max" (transparent)
   by -
 
+concept_instance opaque: mag
+  where carrier = "UNIV :: int set"  op = "max"
+  by -
+
 concept 'a two = carrier :: "'a set" + plus :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
   + p: "'a mag" where carrier = carrier  op = plus
 

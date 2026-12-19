@@ -1,5 +1,4 @@
-(*the two merges merged: the way of the first stays, and the rule that the second has added
-  comes by it*)
+(*the two merges merged: the rule that the second has added comes through the view and part*)
 theory Merge2_E
   imports Merge2_C Merge2_D
 begin
@@ -39,7 +38,7 @@ fun has name parts =
 in
 
 val _ = List.app (fn {rule, ...} => out ("  note of w: " ^ shown rule)) notes;
-val _ = check "the rule of the second merge comes by the way of the first"
+val _ = check "the rule of the second merge comes through the view and part"
   (at_part "\<or> ?x = ?x \<or> ?x = ?x" |> exists (fn {id, ...} =>
     (case id of
       Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)) =>
@@ -58,7 +57,7 @@ end
 text \<open>the lookup chain of a block has the prefixes of the theories whose copies by a name are
   under it, also of one that has opened no block of it: Merge2_C has the rule r_b, but no block
   of the instance mb, of w, of m0.part or of m0.part_b, which another theory than that of m0
-  declares, nor of mp, in whose context part is a site (7.4)\<close>
+  declares, nor of mp, a site with a parameter (7.4)\<close>
 
 ML \<open>fun meant ctxt name = #1 (Thm.get_name_hint (Proof_Context.get_thm ctxt name))\<close>
 
@@ -79,7 +78,7 @@ ML \<open>\<^assert> (meant \<^context> "r_b" = "Merge2_C.m0.part_b.m0.r_b")\<cl
 end
 
 context mp begin
-ML \<open>\<^assert> (meant \<^context> "part.r_b" = "Merge2_C.mp.part.m0.r_b")\<close>
+ML \<open>\<^assert> (meant \<^context> "part.r_b" = "Merge2_C.mp.m0.part.m0.r_b")\<close>
 end
 
 text \<open>what a block has stored under a path of the theory comes before the copies of that

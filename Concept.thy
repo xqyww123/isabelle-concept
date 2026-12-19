@@ -5,7 +5,6 @@ theory Concept
     and "concept_family" :: thy_decl
     and "print_instances_of_concept" "print_instances_of_family" "print_concept_notations"
       "print_concept" :: diag
-    and "import_concept" :: thy_decl
     and "use_concept" :: prf_goal % "proof"
   abbrevs "=_{}" = "\<^sub>\<emptyset>"
 begin

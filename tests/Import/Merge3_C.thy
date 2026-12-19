@@ -1,5 +1,5 @@
-(*the two sides merged, the side without a rule first: its way stays; a site declared after
-  the merge and use_concept get the later rules by it (marked rules, so that every reader
+(*the two sides merged, the side without part first: a site declared after the merge and
+  use_concept get the rules through part and the view (marked rules, so that every reader
   declares its copy); a marked rule keeps its name when an unrelated fact has the same name*)
 theory Merge3_C
   imports Merge3_B Merge3_A

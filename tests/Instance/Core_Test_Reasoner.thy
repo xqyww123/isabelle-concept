@@ -582,9 +582,9 @@ ML \<open>
 section \<open>The hook Concept_Instance.Declared: called for each instance, a member too\<close>
 
 text \<open>The hook gets the whole name of the instance (a.D for a member that defines no
-  constant), the binding of its facts, and the theorem that gives its concept fact.  It runs
-  after the equations of the rewrites of the instance are stored: the copies of the import use
-  them.\<close>
+  constant), the binding of its facts, the theorem that gives its concept fact, and whether
+  an equation of rewrites was kept. It runs after the equations are stored: the copies of the
+  import use them.\<close>
 
 ML \<open>
 structure Declared_Log = Theory_Data
@@ -592,16 +592,16 @@ structure Declared_Log = Theory_Data
 \<close>
 
 setup \<open>
-  Context.theory_map (Concept_Instance.Declared.add 0 (fn {name, binding, theorem} => fn lthy =>
-    let
-      val thy = Proof_Context.theory_of lthy;
-      val rewrites =
-        Global_Theory.defined_fact thy
-          (Sign.full_name thy (Binding.qualify_name true binding "rewrites"));
-    in
-      lthy |> Local_Theory.raw_theory
-        (Declared_Log.map (cons (name, Binding.long_name_of binding, rewrites, theorem)))
-    end))
+  Context.theory_map (Concept_Instance.Declared.add 0
+    (fn {name, binding, theorem, has_rewrites} => fn lthy =>
+      let
+        val thy = Proof_Context.theory_of lthy;
+        val _ = \<^assert> (not has_rewrites orelse Global_Theory.defined_fact thy
+          (Sign.full_name thy (Binding.qualify_name true binding "rewrites")));
+      in
+        lthy |> Local_Theory.raw_theory
+          (Declared_Log.map (cons (name, Binding.long_name_of binding, has_rewrites, theorem)))
+      end))
 \<close>
 
 concept_family wc

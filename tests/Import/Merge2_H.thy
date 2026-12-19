@@ -1,7 +1,6 @@
-(*A view that only the later theory of a merge has: under the record of its own theory it has
-  passed the notes of the way that the merge keeps.  A theory that lacks a site has passed
-  nothing there, so the view is taken through them, and a site of its concept declared after
-  the merge has the rule by the way that stays*)
+(*A view that only the later theory of a merge has (q0.q of Merge2_B): a theory that lacks a
+  site has passed nothing there, so the view is taken through the notes of the other theory,
+  and a site of its concept declared after the merge has the rule from before it once*)
 theory Merge2_H
   imports Merge2_U Merge2_D
 begin
@@ -44,7 +43,7 @@ in
 val _ =
   List.app (fn {rule, ...} => out ("  note of q0: " ^ shown rule))
     (Concept_Import.notes_of thy (Sign.intern_const thy "q0"));
-val _ = check "a site of the concept of a view that only the later theory has: one name for a rule from before the merge, by the way that stays"
+val _ = check "a site of the concept of a view that only the later theory has: one name for a rule from before the merge"
   (case names "qh" ["concept (m0.part (w.v (q0.q qh)) ?A)", "\<or> ?x \<noteq> ?x"] of
     [name] => (out ("  name at qh: " ^ name); String.isSubstring ".w.v.m0.part." name)
   | found => (out ("  names at qh: " ^ commas found); false));

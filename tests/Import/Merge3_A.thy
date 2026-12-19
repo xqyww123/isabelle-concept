@@ -1,10 +1,13 @@
-(*one side: the instance in the concept is opened in the block of its concept, then a rule
-  comes; a marked rule*)
+(*one side: the instance part in m3, then a rule comes; a marked rule*)
 theory Merge3_A
   imports Merge3_Base
 begin
 
-import_concept (in m3) part
+concept_instance (in m3) part: m3
+  where carrier = A (transparent)
+  if s: "A \<subseteq> m3.carrier \<S>"
+  for A :: "'a set"
+  sorry
 
 lemma (in m3) r [intro, concept_export]: "x \<in> m3.carrier \<S> \<Longrightarrow> t3 (m3.carrier \<S>) x"
   sorry

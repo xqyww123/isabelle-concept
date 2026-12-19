@@ -1,6 +1,6 @@
-(*the two sides merged: the group has one way, that of the theory that comes first, and a rule
-  that comes later reaches the concept w once, and every site that reads the table of w; not
-  committed*)
+(*the two sides merged: part takes the rules of the other side, and a rule that comes later
+  reaches the concept w once, through part and the view, and every site that reads the table of
+  w; not committed*)
 theory Merge2_C
   imports Merge2_A Merge2_B
 begin
@@ -25,8 +25,7 @@ concept_instance wn2: w
   by -
 
 text \<open>an instance of the concept of the other side that has a view onto w, declared after the
-  merge: of the two notes that the view has made of one rule, one before the merge by the
-  other way and one after it by the way that stays, it takes the latter\<close>
+  merge: the view has taken the notes of part at the merge\<close>
 
 concept_instance qn: q0
   where carrier = "{3::nat}" (transparent)
@@ -87,11 +86,9 @@ val _ =
      List.app (fn {copy, sources, ...} =>
        out ("  copy: " ^ shown copy ^ "   [" ^ commas (map (#1 o Token.name_of_src) sources) ^ "]"))
        (Concept_Import.copies_at thy name)));
-val _ = check "the rule from before the merge came by both ways, one on each side"
-  (length (at_part "\<or> ?x \<noteq> ?x") = 2);
-(*the checks see which way stays; the form in which a group is recorded (mk_group) shows in
-  none of them*)
-val _ = check "the rule after the merge comes by one way, that of the theory that comes first"
+val _ = check "the rule from before the merge came once"
+  (length (at_part "\<or> ?x \<noteq> ?x") = 1);
+val _ = check "the rule after the merge comes through the view and part"
   (case at_part "\<or> ?x = ?x" of
     [{id = Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)), ...}] =>
       ends "w.v" n1 andalso ends "m0.part" n2
@@ -126,31 +123,6 @@ text \<open>an instance of m2 by the name of the instance of m1 in Merge2_A\<clo
 concept_instance gz: m2
   where carrier = "{16::nat}" (transparent)
   by -
-
-text \<open>both theories that declare rd again: the sites of all three stay open, each with the rules
-  of the other theory; import_concept opens nothing more (2.5)\<close>
-
-ML \<open>
-fun open_sites base =
-  Concept_Import.site_names \<^theory> |> filter (fn name =>
-    hd (space_explode " " name) = base andalso Concept_Import.is_open \<^theory> name);
-fun held_at site part =
-  Concept_Import.copies_at \<^theory> site |> exists (fn {copy, ...} =>
-    String.isSubstring part
-      (XML.content_of (YXML.parse_body (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
-\<close>
-
-ML \<open>val m5_sites = Concept_Import.site_names \<^theory>\<close>
-
-import_concept (in m5) rd
-
-ML \<open>
-local val sites = open_sites "Merge2_Base.m5.rd" in
-  val _ = \<^assert> (length sites = 3 andalso Concept_Import.site_names \<^theory> = m5_sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (- (?A \<union> ?A))") sites);
-  val _ = \<^assert> (exists (fn site => held_at site "t5 (?A \<inter> ?A)") sites);
-end
-\<close>
 
 
 text \<open>an instance declared under a path of the theory, with a lemma of its own by the name of a

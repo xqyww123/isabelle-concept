@@ -424,6 +424,55 @@ ML_val \<open>
     (h9_each_note_once \<^context>);
 \<close>
 
+section \<open>A variable occurring only in a concept premise\<close>
+
+text \<open>At a site both marked copies have names but only the rule keeping Y in the conclusion
+  is registered (B 33.1). A proof still registers both. Count exact entries, not more general
+  rules or the entries of completion, which have an extra premise.\<close>
+
+concept 'a tm = carrier :: "'a set"
+concept 'a tq = q :: "'a set"
+consts twp :: "'a set \<Rightarrow> 'a tq"  twk :: "'a set \<Rightarrow> 'a tm \<Rightarrow> 'a tq"
+lemma (in tm) tlose [concept_intro, concept_export]:
+  "tm (Y :: 'a tm) \<Longrightarrow> tq (twp (tm.carrier \<S>))" sorry
+lemma (in tm) tkeep [concept_intro, concept_export]:
+  "tm (Y :: 'a tm) \<Longrightarrow> tq (twk (tm.carrier \<S>) Y)" sorry
+
+concept_instance tl_fixed: tm where carrier = "{7::int}" (transparent) by -
+concept_instance tl_varying: tm where carrier = "{n}" (transparent) for n :: int by -
+
+ML \<open>
+fun exact ctxt entries text =
+  let val prop = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt) text
+  in exists (fn p => Pattern.equiv (Proof_Context.theory_of ctxt) (prop, p)) entries end;
+fun at_five ctxt entries =
+  (exact ctxt entries "tm (?Y :: int tm) \<Longrightarrow> tq (twp {5::int})",
+   exact ctxt entries "tm (?Y :: int tm) \<Longrightarrow> tq (twk {5} ?Y)");
+fun in_proof ctxt = at_five ctxt (#entries (Concept_Reasoner.contextual_contents ctxt));
+val _ =
+  let val entries = Concept_Reasoner.theory_propositions \<^theory> in
+    ITest.check "tl_fixed: both named, only the rule keeping Y is registered"
+      (Concept_Reasoner.leaves_variable_without_value \<^theory> @{thm tl_fixed.tlose} andalso
+       not (Concept_Reasoner.leaves_variable_without_value \<^theory> @{thm tl_fixed.tkeep}) andalso
+       not (exact \<^context> entries "tm (?Y :: int tm) \<Longrightarrow> tq (twp {7::int})") andalso
+       exact \<^context> entries "tm (?Y :: int tm) \<Longrightarrow> tq (twk {7} ?Y)");
+    ITest.check "tl_varying: no concrete theory entry at 5"
+      (at_five \<^context> entries = (false, false))
+  end;
+\<close>
+
+lemma True
+proof -
+  ML_val \<open>ITest.check "before use_concept: neither concrete entry in the proof"
+    (in_proof \<^context> = (false, false))\<close>
+  use_concept K: "tm (tl_varying 5)" by concept_fact
+  ML_val \<open>ITest.check "use_concept: both marked copies registered in the proof"
+    (Concept_Reasoner.leaves_variable_without_value \<^theory> @{thm K.tlose} andalso
+     not (Concept_Reasoner.leaves_variable_without_value \<^theory> @{thm K.tkeep}) andalso
+     in_proof \<^context> = (true, true))\<close>
+  show ?thesis ..
+qed
+
 ML_val \<open>ITest.finish ()\<close>
 
 end

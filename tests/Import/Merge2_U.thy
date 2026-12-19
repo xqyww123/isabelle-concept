@@ -1,6 +1,5 @@
-(*merged after a theory whose way is the other one: the way of the first stays, and the note
-  that the view has passed under the record of its own theory is judged again, so the rule
-  comes by the way that stays*)
+(*merged with a theory without part: part takes the rule of that theory at the merge, and the
+  view brings it to w*)
 theory Merge2_U
   imports Merge2_A Merge2_T
 begin
@@ -40,7 +39,7 @@ fun has name parts =
 in
 
 val _ = List.app (fn {rule, ...} => out ("  note of w: " ^ shown rule)) notes;
-val _ = check "the rule that the view passed in its theory comes by the way that stays"
+val _ = check "the rule of the theory without part comes through the view and part"
   (at_part "\<or> ?x = id ?x" |> exists (fn {id, ...} =>
     (case id of
       Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)) =>

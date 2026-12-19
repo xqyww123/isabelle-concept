@@ -25,13 +25,15 @@ concept_instance (in group) sub2: group
     monoid.assoc[OF group.monoid[OF group_axiom]] group.monoid[OF group_axiom]
     group.l_inv[OF group_axiom])
 
-text \<open>The prefix that its declaration records for the lookup chain is that of its facts.\<close>
+text \<open>The prefix that its declaration records for the lookup chain is that of its facts.  The
+  instance is an import site; it binds its named copies without the path of the naming and
+  records that prefix after it (CONCEPT_DESIGN_E_IMPORT.md 7.4).\<close>
 
 ML \<open>
   val _ = \<^assert> (\<^const_name>\<open>alg.group.sub2\<close> = "Core_Test_Path.alg.group.sub2");
   val _ =
     \<^assert> (Concept_Package.recorded_prefixes \<^theory> \<^const_name>\<open>alg.group.sub2\<close> =
-      ["Core_Test_Path.alg.group.sub2"]);
+      ["Core_Test_Path.alg.group.sub2", "Core_Test_Path.group.sub2"]);
 \<close>
 
 context alg.group.sub2 begin
