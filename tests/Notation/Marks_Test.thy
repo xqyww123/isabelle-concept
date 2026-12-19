@@ -7,14 +7,15 @@ text \<open>Zone D's reading of marks of implicit structures at stage -200 (mark
 
 ML \<open>
 fun check name b = if b then () else error ("Marks_Test: failed: " ^ name);
-(*the commands of a text run on a theory: the error, if any*)
-fun run thy text =
+(*the commands of a text run on a theory, its positions from pos: the error, if any*)
+fun run_from pos thy text =
   (case Exn.result (fn () =>
       fold Toplevel.command_exception
-        (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.none text)
+        (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) pos text)
         (Toplevel.make_state (SOME (Context.Theory thy)))) () of
     Exn.Res _ => NONE
   | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+val run = run_from Position.none;
 \<close>
 
 concept 'a mon = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes triv: "True"
@@ -457,6 +458,105 @@ val _ = check "context: the variables fixed"
   (is_none (error_of "context fixes G :: \"'a grp\" assumes \"grp G \<lbrakk>structure\<rbrakk>\" begin end"));
 val _ = check "context: a structure clause on a fixed variable"
   (is_none (error_of "context fixes G structure \"G\" :: \"_ grp\" begin end"));
+\<close>
+
+text \<open>(structure) on a variable of a concept type that no command takes as a mark (4.6, 12.4):
+  where the reading refuses marks, the command's name; elsewhere the sentence without a keyword.
+  Only an annotation with a position is refused, so these texts run from line 1; two rows put
+  (structure) on line 2, as the message points at it, not at the command.\<close>
+
+locale grp_loc = fixes G :: "'a grp"
+
+ML \<open>
+val thy = \<^theory>;
+fun check_run name text expected = check_text name (run_from Position.start thy text) expected;
+fun marked x command =
+  SOME ("The structure " ^ quote x ^ " (line 1) is marked in " ^ quote command ^
+    ", which is not allowed\nAt command " ^ quote command ^ " (line 1)");
+fun unsupported x command =
+  SOME ("The structure mark on " ^ quote x ^ " (line 1) is unsupported here\nAt command " ^
+    quote command ^ " (line 1)");
+
+val _ = check_run "locale: fixes"
+  "locale L = fixes G :: \"'a grp\" (structure)" (marked "G" "locale");
+val _ = check_run "experiment: fixes"
+  "experiment fixes G :: \"'a grp\" (structure) begin end" (marked "G" "experiment");
+val _ = check_run "class: fixes"
+  "class cl = fixes G :: \"'a grp\" (structure)" (marked "G" "class");
+val _ = check_run "locale: the for of its expression"
+  "locale L = grp_loc H for H :: \"'a grp\" (structure)" (marked "H" "locale");
+val _ = check_run "interpretation: for"
+  "interpretation grp_loc H for H :: \"'a grp\" (structure) ." (marked "H" "interpretation");
+val _ = check_run "global_interpretation: for"
+  "global_interpretation grp_loc H for H :: \"'a grp\" (structure) ." (marked "H" "global_interpretation");
+val _ = check_run "sublocale: for"
+  "sublocale grp_loc \<subseteq> grp_loc H for H :: \"'a grp\" (structure) ." (marked "H" "sublocale");
+val _ = check_run "interpret: for"
+  "notepad begin interpret grp_loc H for H :: \"'a grp\" (structure) . end" (marked "H" "interpret");
+
+val _ = check_run "a variable of obtains"
+  "lemma obtains H :: \"'a grp\" (structure) where \"True\" by (rule that) simp" (unsupported "H" "lemma");
+val _ = check_run "a variable of consider"
+  "notepad begin consider H :: \"'a grp\" (structure) where \"True\" by (rule that) simp end"
+  (unsupported "H" "consider");
+val _ = check_run "have: for"
+  "notepad begin have \"True\" for G :: \"'a grp\" (structure) by simp end" (unsupported "G" "have");
+val _ = check_run "assume: for"
+  "notepad begin assume \"True\" for G :: \"'a grp\" (structure) end" (unsupported "G" "assume");
+val _ = check_run "obtain: for"
+  "notepad begin obtain H :: \"'a grp\" where \"True\" for G :: \"'a grp\" (structure) by (rule that) simp end"
+  (unsupported "G" "obtain");
+val _ = check_run "fun: the for of an equation"
+  "fun fs :: \"'a grp \<Rightarrow> nat\" where \"fs G = 0\" for G :: \"'a grp\" (structure)" (unsupported "G" "fun");
+val _ = check_run "definition: for"
+  "definition dg :: \"'a grp \<Rightarrow> bool\" where \"dg G = True\" for G :: \"'a grp\" (structure)"
+  (unsupported "G" "definition");
+val _ = check_run "inductive: for"
+  "inductive ig :: \"'a grp \<Rightarrow> bool\" for G :: \"'a grp\" (structure) where \"ig G\"" (unsupported "G" "inductive");
+val _ = check_run "the head of a definition"
+  "definition G :: \"nat grp\" (structure) where \"G = undefined\"" (unsupported "G" "definition");
+(*inside an attribute no command is read: the label is the attribute's*)
+val _ = check_run "the for of where in a note of a locale"
+  "locale L = fixes x :: 'a notes foo = refl[where t = x for G :: \"'a grp\" (structure)]"
+  (unsupported "G" "locale");
+local
+  val note = "fixes G :: \"'a grp\" and x :: 'a " ^
+    "notes foo = refl[where t = \"grp G \<lbrakk>structure\<rbrakk> \<and> x \<otimes> x = x\"]";
+in
+  val _ = check_run "locale: a mark in the term of where" ("locale L = " ^ note) NONE;
+  val _ = check_run "experiment: a mark in the term of where"
+    ("experiment " ^ note ^ " begin end") NONE;
+  val _ = check_text "the mark does not reach the next attribute"
+    (run_from (Position.put_id "0" Position.start) thy
+      ("locale L = " ^ note ^ "\nnotes bar = refl[where t = \"x \<otimes> x\"]"))
+    (SOME (cat_lines
+      ["Notation \"\<otimes>\" (line 2) cannot be resolved: no structure here provides it",
+       "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant",
+       "At command \"locale\" (line 1)"]));
+end;
+(*notation on a fixed variable; in a proof its name is quoted as written, not as fixed*)
+val _ = check_run "notation"
+  "context grp_loc begin notation G (structure) end" (unsupported "G" "notation");
+val _ = check_run "write"
+  "notepad begin fix G :: \"'a grp\" write G (structure) end" (unsupported "G" "write");
+
+val _ = check_run "locale: (structure) on line 2"
+  "locale L = fixes G :: \"'a grp\"\n (structure)"
+  (SOME "The structure \"G\" (line 2) is marked in \"locale\", which is not allowed\nAt command \"locale\" (line 1)");
+val _ = check_run "have: (structure) on line 2"
+  "notepad begin have \"True\" for G :: \"'a grp\"\n (structure) by simp end"
+  (SOME "The structure mark on \"G\" (line 2) is unsupported here\nAt command \"have\" (line 1)");
+
+val _ = check "without a position: Isabelle's structure"
+  (message (fn () =>
+    Proof_Context.read_var (\<^binding>\<open>H\<close>, SOME "'a grp", Structure Position.no_range) \<^context>) =
+    "(none)");
+val _ = check_run "taken as a mark: the for of a short lemma"
+  "lemma \"True\" for G :: \"'a grp\" (structure) by simp" NONE;
+val _ = check_run "taken as a mark: obtain"
+  "notepad begin obtain G :: \"'a grp\" (structure) where \"True\" by (rule that) simp end" NONE;
+val _ = check_run "taken as a mark: define"
+  "notepad begin define G :: \"'a grp\" (structure) where \"G = undefined\" end" NONE;
 \<close>
 
 section \<open>Step 6: a name defined where a mark is in effect (marks plan 4.1, level 6)\<close>

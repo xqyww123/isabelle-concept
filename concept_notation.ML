@@ -2952,6 +2952,11 @@ fun structure_concept ctxt named ps a =
 fun marked_in structure_text keyword =
   structure_text ^ " is marked in " ^ quote keyword ^ ", which is not allowed";
 
+(*the command whose text is being read: its keyword; none inside an attribute*)
+fun command_name () =
+  Position.label_of (Position.thread_data ())
+  |> Option.mapPartial (try (unprefix (Markup.commandN ^ ".")));
+
 (*(structure) on the variable x at pos (12.4): without a type; on the type T, which is no
   concept type, an obsolete usage (2.11)*)
 fun marked_variable x pos =
@@ -2996,11 +3001,12 @@ fun refuse_index_in_for ctxt =
 fun in_block ctxt =
   is_some (Reading_Header.get ctxt) orelse Concept_Package.place_of ctxt <> Concept_Package.Outside;
 
-(*the name that a new annotation is written for: a constant by its base name*)
-fun annotated_name x =
+(*the name that a new annotation is written for: a constant by its base name, a fixed variable
+  by its external name*)
+fun annotated_name ctxt x =
   (case try Lexicon.unmark_const x of
     SOME c => Long_Name.base_name c
-  | NONE => x);
+  | NONE => Proof_Context.extern_fixed ctxt x);
 
 fun has_index_argument (Syntax_Ext.XProd (_, xsymbs, _, _)) =
   exists (fn Syntax_Ext.Argument ("index", _) => true | _ => false) xsymbs;
@@ -3008,9 +3014,10 @@ fun has_index_argument (Syntax_Ext.XProd (_, xsymbs, _, _)) =
 (*The answer to Pure's New_Mixfix (2.11): (structure) on a variable of no concept type, \<index>
   in an annotation, an argument of type index in a syntax declaration.  Outside a block in flex
   mode the warning, whatever the context's visibility; else the error.  (structure) without a type
-  is an error everywhere; on a concept type it comes here only where marks are refused, and is
-  not reported here.  An annotation without a position is not reported: Isabelle has read it
-  once and removed its position, or ML made it.*)
+  is an error everywhere; on a concept type it comes here only where no command took it as a mark,
+  and is refused (4.6, 12.4), with the command's name where a command's reading refuses marks.
+  An annotation without a position is not reported: Isabelle has read it once and removed its
+  position, or ML made it.*)
 fun check_obsolete_usage ctxt decls =
   let
     val is_error = in_block ctxt orelse Config.get ctxt Concept_Package.strict_mode;
@@ -3022,7 +3029,11 @@ fun check_obsolete_usage ctxt decls =
         SOME (Syntax_Ext.Syn_Ext {xprods, ...}) => exists has_index_argument xprods
       | NONE => false);
     fun check (decl as (x, T, mx)) =
-      let val pos = Mixfix.pos_of mx in
+      let
+        val pos = Mixfix.pos_of mx;
+        (*the texts quote the name as the user wrote it; x serves the logic*)
+        val name = annotated_name ctxt x;
+      in
         if pos = Position.none then ()
         else
           (case mx of
@@ -3031,14 +3042,20 @@ fun check_obsolete_usage ctxt decls =
                 specification's head and a syntax constant come unmarked, are taken as variables
                 here, and Pure refuses them after this report*)
               if Lexicon.is_marked_entity x then ()
-              else if T = dummyT then error (unannotated_text x pos)
-              else if is_some (concept_of_written_type ctxt T) then ()
-              else report (fn e => structure_type_text ctxt e x pos T)
+              else if T = dummyT then error (unannotated_text name pos)
+              else if is_some (concept_of_written_type ctxt T) then
+                (case (Proof_Context.marks_refused ctxt, command_name ()) of
+                  (true, SOME command) =>
+                    error (marked_in ("The structure " ^ quote name ^ Position.here pos) command)
+                | _ =>
+                    error ("The structure mark on " ^ quote name ^ Position.here pos ^
+                      " is unsupported here"))
+              else report (fn e => structure_type_text ctxt e name pos T)
           | _ =>
               if writes_index ctxt x mx then
-                report (fn e => index_annotation_text e (annotated_name x) mx)
+                report (fn e => index_annotation_text e name mx)
               else if index_argument decl then
-                report (fn e => index_argument_text e (annotated_name x) mx)
+                report (fn e => index_argument_text e name mx)
               else ())
       end;
   in List.app check decls end;
@@ -3835,10 +3852,6 @@ type inside =
   holds it*)
 fun resolved_later_error ctxt ({key, positions = ps, meaning, pos, ...}: pending_key) K =
   error (resolved_later_text ctxt ps key meaning pos K);
-
-(*the command whose text is being read: its keyword*)
-fun command_name () =
-  Option.map Long_Name.base_name (Position.label_of (Position.thread_data ()));
 
 (*A mark for the whole statement, the read structure K' of the written K (marks plan 3.5): refused
   where the reading refuses such marks; in "context ... begin", every variable of its structure
