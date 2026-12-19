@@ -447,6 +447,12 @@ ML \<open>
       run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text)
         (Toplevel.make_state (SOME (Context.Theory thy)))
     end;
+  (*A quoted keyword is a binding too.  The name x.rewrites belongs to the instance's equations.*)
+  val _ =
+    List.app (fn T =>
+      \<^assert> (run_in thy ("concept 'a cw = \"rewrites\" :: " ^ T) =
+        "Illegal component name \"rewrites\" in concept \"cw\": this name is reserved"))
+      ["'a", "\"'a monoid\""];
   (*the warnings of a text that runs without an error*)
   fun warnings_of thy text =
     (case with_warnings (fn () => run_in thy text) of

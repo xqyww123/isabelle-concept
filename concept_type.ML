@@ -4414,7 +4414,7 @@ fun check_declaration thy b args parent items =
         val n = Binding.name_of x;
         val at = quote n ^ Position.here (Binding.pos_of x);
       in
-        if member (op =) ["others", "\<S>", "ambient", "of_concept"] n then
+        if member (op =) ["others", "\<S>", "ambient", "of_concept", "rewrites"] n then
           error ("Illegal component name " ^ quote n ^ " in concept " ^ quote cname ^
             ": this name is reserved")
         else if n = cname then
