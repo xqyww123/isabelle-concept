@@ -127,6 +127,7 @@ sig
   val may_depend_on_context: Proof.context -> term -> bool
   val other_rule_within: Proof.context -> (string * typ) list -> bool
   val skeleton_is_variable: theory -> term -> bool
+  val schematic_params: Proof.context -> int -> term -> term
   val fold_goal_subterms: Proof.context -> (term -> bool) -> (term -> 'a -> 'a) ->
     term list -> 'a -> 'a
   type closing_simpset
@@ -3906,18 +3907,21 @@ fun skeleton_is_variable thy t = is_none (dest_head thy t);
 
 fun is_instance ctxt = is_some o get_instance_entry (Proof_Context.theory_of ctxt);
 
-(*f folded over the subterms, but abstractions, of the terms of a goal that pred holds of.  Their
-  bound variables and the variables that the context does not fix are made schematic, above the
-  indexes of all the terms and the same in each of them: Sledgehammer puts such variables in for
-  the parameters of a subgoal, and a text with one would be read as about another variable*)
+(*Sledgehammer uses free variables for subgoal parameters.  Make those not fixed by the
+  context schematic at the same fresh index i throughout the goal.*)
+fun schematic_params ctxt i =
+  Term.map_aterms
+    (fn a as Free (x, T) => if Variable.is_fixed ctxt x then a else Var ((x, i), T) | a => a);
+
+(*Fold over the subterms other than abstractions that satisfy pred, making their loose
+  bound variables schematic above the index of the subgoal parameters.*)
 fun fold_goal_subterms ctxt pred f ts =
   let
     val i = fold Term.maxidx_term ts ~1 + 1;
+    val params = schematic_params ctxt i;
     fun schematic Ts =
-      Term.map_aterms
-        (fn a as Free (x, T) => if Variable.is_fixed ctxt x then a else Var ((x, i), T) | a => a)
-      #> curry subst_bounds (map_index (fn (k, (x, T)) => Var ((x, i + k + 1), T)) Ts);
-    fun at Ts u = pred u ? f (schematic Ts u);
+      params #> curry subst_bounds (map_index (fn (k, (x, T)) => Var ((x, i + k + 1), T)) Ts);
+    fun at Ts u = if pred u then f (schematic Ts u) else I;
     fun walk Ts (u as t $ a) = at Ts u #> walk Ts t #> walk Ts a
       | walk Ts (Abs (x, T, b)) = walk ((x, T) :: Ts) b
       | walk Ts u = at Ts u;

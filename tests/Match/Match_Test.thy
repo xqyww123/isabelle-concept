@@ -142,6 +142,21 @@ val _ =
       (eq_list (op aconv) (found, [Test.term \<^context> "ge ?k1"]))
   end;
 
+val _ =
+  let
+    val ctxt = Variable.add_fixes_direct ["x"] \<^context>;
+    val premise = Test.prop ctxt "gp k x ?k = x";
+    val ts = [Test.prop ctxt "ge k = ?k5", premise];
+    val i = fold Term.maxidx_term ts ~1 + 1;
+    val k = Test.term ctxt "k :: nat";
+    fun collect t = (Test.check "only selected subterms" (is_Var t); cons t);
+    val found = Concept_Type.fold_goal_subterms ctxt (fn t => t aconv k) collect ts [];
+  in
+    Test.check "the same parameters in a premise and in the goal"
+      (Concept_Type.schematic_params ctxt i premise aconv Test.prop ctxt "gp ?k6 x ?k = x" andalso
+       eq_list (op aconv) (found, replicate 2 (Test.term ctxt "?k6 :: nat")))
+  end;
+
 val lists = (["xs @ [] = (xs :: 'c list)", "n # ms = ms @ (ms :: nat list)"], []);
 val _ =
   structures "an instance at two types" lists
