@@ -1718,13 +1718,16 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at
     end
   else ();
 
-(*a term as the user is shown it: the parameters of wrappers in it, which open_premise gives
-  internal names, named as their binders*)
-fun with_binder_names (params: (string * (string * typ)) list) t =
-  let
-    val others = subtract (op =) (map (#1 o #2) params) (Term.add_free_names t []);
-    val xs = Name.variant_list others (map #1 params);
-  in Term.subst_free (map2 (fn (_, v) => fn x => (Free v, Free (x, #2 v))) params xs) t end;
+(*Name the parameters of wrappers as their binders, consistently across the terms of a line.*)
+fun binder_names (params: (string * (string * typ)) list) ts =
+  if null params then I
+  else
+    let
+      val others = subtract (op =) (map (#1 o #2) params) (fold Term.add_free_names ts []);
+      val xs = Name.variant_list others (map #1 params);
+    in Term.subst_free (map2 (fn (_, v) => fn x => (Free v, Free (x, #2 v))) params xs) end;
+
+fun with_binder_names params t = binder_names params [t] t;
 
 (*where a search traces (trace): a line on the goal prop, such as how it stands to its form
   (section 6 of the search plan), under the parameters in force at it; text makes what follows
@@ -3869,6 +3872,38 @@ fun uses hyps (solutions: (goal, rule, cond) Kernel.solution list) =
   |> filter (member (op aconv) hyps)
   |> distinct (op aconv);
 
+(*The rules of the returned derivation, in premise order within each alternative.  Steps
+  through a form or value arguments have no entry.  Each rule reports its own conditions.*)
+fun trace_applied ctxt derivation thaw =
+  let
+    fun line params goal premises ({rule, pos, ...}: Intro.entry) =
+      let
+        val prop = Thm.prop_of rule;
+        val conditions = map_filter remaining premises;
+        (*Substitute before thawing changes the types of the parameters.*)
+        val rename = binder_names params (prop :: goal :: conditions);
+        val show = quote o Syntax.string_of_term ctxt o thaw o rename;
+        val left =
+          (case conditions of
+            [] => "no conditions"
+          | [c] => "one condition: " ^ show c
+          | cs => string_of_int (length cs) ^ " conditions: " ^ commas (map show cs));
+      in
+        tracing ("concept_fact: applied the rule " ^ show prop ^ Position.here pos ^
+          " to " ^ show goal ^ "; this step leaves " ^ left)
+      end
+    and remaining (Intro.Remaining c) =
+          if holds (of_intro c) then NONE else SOME (Intro.shown_condition c)
+      | remaining (Intro.Concept _) = NONE;
+    fun visit params (Intro.Goal {goal, solutions}) = List.app (solution params goal) solutions
+    and solution params goal (Intro.Solution {entry, premises, ...}) =
+      (Option.app (line params goal premises) entry;
+       List.app (premise params) premises)
+    and premise params (Intro.Concept {params = more, derivation, ...}) =
+          visit (params @ more) derivation
+      | premise _ (Intro.Remaining _) = ();
+  in visit [] derivation end;
+
 (*Where a search traces (trace) and finds no plan: the nearest branch that the limit of distance
   cut, where one was, else that the goal has no solution; then each premise that a rule on an
   entry that the kernel reached proposed and that stayed unproved, in the kernel's order, each
@@ -3940,8 +3975,8 @@ fun count_closings_for_tests counters = Closings_Counter.put (SOME counters);
   (5.7): its depth is judged at the entrance.  With the result: the keys that the search has
   made, the goals that it and the searches inside it have told, and, where a counter of goals
   has stopped it, the way of what the call counted last, where the counter stopped it; and
-  what it has to say of finding no plan (trace_unproved), which does nothing where it found
-  one, was stopped or does not trace; and its book*)
+  the trace of the result (trace_applied or trace_unproved), silent where the search was
+  stopped or does not trace; and its book*)
 fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (call: around) ctxt0
     prop =
     let
@@ -4538,7 +4573,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         whether a search gives up may depend on the order of the steps of a goal*)
       fun unless_untold result =
         (case outer_marks () of [] => result | marks => raise GIVE_UP marks);
-      val (result, no_plan) =
+      val (result, report) =
         (case unless_stopped found of
           Kernel.Found {derivation, conditions, ...} =>
             let
@@ -4558,7 +4593,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
                 cut_short =
                   out_of_goals () andalso not (null conditions) andalso max_solutions > 1}
               |> exists (is_none o #1) at_end ? unless_untold
-              |> rpair (K ())
+              |> rpair (if trace then trace_applied ctxt shown else K ())
             end
         | Kernel.Failed failure =>
             if out_of_goals () then (Intro.Failed Intro.Stopped, K ())
@@ -4572,7 +4607,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (result,
         {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
          way = if out_of_goals () then ! counted else []},
-        no_plan, ! book)
+        report, ! book)
     end;
 
 
@@ -4716,7 +4751,7 @@ val cache_for_tests = Config.declare_bool ("concept_fact_cache", \<^here>) (K tr
   gives its result, no form of its book is under way around, and no counter of simplifier
   steps open at its entrance has reached its bound*)
 fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
-  let fun without_book (found, counts, no_plan, _: book) = (found, counts, no_plan) in
+  let fun without_book (found, counts, report, _: book) = (found, counts, report) in
     (case Cache.get ctxt0 of
       NONE => without_book (searched args call ctxt0 prop)
     | SOME table =>
@@ -4752,7 +4787,7 @@ fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
                 let
                   val _ = Option.app (ignore o Unsynchronized.inc) (Made_Counter.get ctxt0);
                   val (ctxt1, read_steps) = Simp_Steps.meter ctxt0;
-                  val (found, counts, no_plan, {deepest, conditional, counted = wrote, forms}) =
+                  val (found, counts, report, {deepest, conditional, counted = wrote, forms}) =
                     searched args call ctxt1 prop;
                   val result = (found, counts);
                   val record: record =
@@ -4773,7 +4808,7 @@ fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
                     Synchronized.change table
                       (Termtab.map_default (prop, []) (fn records => records @ [record]))
                   else ();
-                  (found, counts, no_plan)
+                  (found, counts, report)
                 end)
           end)
   end;
@@ -4811,19 +4846,19 @@ fun with_conditions {max_distance, closing} ctxt prop =
    {max_leaps = (case max_distance of SOME n => n + 1 | NONE => Config.get ctxt max_leaps),
     unconditional = false, closing = closing} ctxt prop;
 
-(*the search itself is the call: what it has to say of finding no plan is said at once*)
+(*the search itself is the call: report its result at once*)
 fun search_with_counts args ctxt prop =
-  let val (result, counts, no_plan) = with_conditions args ctxt prop
-  in no_plan I; (result, counts) end;
+  let val (result, counts, report) = with_conditions args ctxt prop
+  in report I; (result, counts) end;
 
 fun search args ctxt prop = #1 (search_with_counts args ctxt prop);
 
 (*The result; where a counter of goals has stopped the search, the way of what the call counted
-  last, else none; and what the search has to say of finding no plan, for a caller that goes on
-  after it: said by applying it to how a term is shown, where the call as a whole has failed*)
+  last, else none; and the trace of the result.  The caller supplies how a term is shown when
+  it takes the solution or when the call as a whole has failed*)
 fun search_with_way args ctxt prop =
-  let val (result, {way, ...}, no_plan) = with_conditions args ctxt prop
-  in (result, way, no_plan) end;
+  let val (result, {way, ...}, report) = with_conditions args ctxt prop
+  in (result, way, report) end;
 
 (*The lines that follow what a user is told where the counter of goals has stopped a search:
   they name the rules that may loop.  way: as search_with_way gives it.  Named are the rules

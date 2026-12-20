@@ -233,8 +233,8 @@ axiomatization twd :: "'a grp \<Rightarrow> 'a grp" and tpd :: "'a grp \<Rightar
 
 declare twd_a [concept_intro!] and twd_b [concept_intro] and tpd_q [concept_intro!]
 
-text \<open>A goal proved, with grp G a rule of the context: no line.  The other cases that need
-  that fact.\<close>
+text \<open>A goal proved, with grp G a rule of the context: the rule applied and no failure line.
+  The other cases that need that fact.\<close>
 
 lemma
   fixes G :: "'a grp"
@@ -249,6 +249,27 @@ proof -
           ctxt (S.goal ctxt "cgrp (center G)")));
     val _ = write "a goal proved" proved;
     val _ = \<^assert> (null (unproved_lines proved));
+    fun applied lines = filter (String.isPrefix "concept_fact: applied the rule ") lines;
+    val center = the_single (applied proved);
+    val _ = \<^assert> (String.isPrefix
+      "concept_fact: applied the rule \"grp ?G \<Longrightarrow> cgrp (center ?G)\"" center);
+    val _ = \<^assert> (String.isSuffix
+      " to \"cgrp (center G)\"; this step leaves no conditions" center);
+
+    (*The parent does not repeat its child's condition.  The caller chooses when to report.*)
+    val goal = S.goal ctxt "cgrp (center (sub G H))";
+    val ((_, _, report), pending) = S.captured (fn () =>
+      Concept_Search.search_with_way S.options ctxt goal);
+    val _ = \<^assert> (null (applied pending));
+    val taken = applied (S.traced (fn () => report I));
+    val _ = write "a rule and the rule of its premise" taken;
+    val _ = \<^assert> (length taken = 2 andalso
+      String.isSuffix " to \"cgrp (center (sub G H))\"; this step leaves no conditions" (hd taken) andalso
+      String.isSuffix (" to \"grp (sub G H)\"; this step leaves one condition: " ^
+        "\"H \<subseteq> carrier\<^bsub>G\<^esub>\"") (nth taken 1));
+    val _ = \<^assert> (null (applied (S.traced (fn () =>
+      Concept_Search.search_unconditional Concept_Search.lookup_only ctxt
+        (S.goal ctxt "cgrp (center G)")))));
 
     (*the line of a goal tried in its form: the outermost search prints it, a search without
       conditions does not*)
@@ -274,6 +295,13 @@ proof -
         ignore (Concept_Search.search {max_distance = NONE, closing = Concept_Search.lookup_only}
           ctxt (S.goal ctxt "grp (twd G)")));
     val _ = write "a goal at two distances" twice;
+    val _ = \<^assert> (null (applied twice));
+    val alternatives = applied (S.traced (fn () =>
+      Concept_Search.search S.options ctxt (S.goal ctxt "cgrp (quo G H)")));
+    val _ = write "two alternatives" alternatives;
+    val _ = \<^assert> (length alternatives = 2 andalso
+      forall (fn c => exists (String.isSuffix ("this step leaves one condition: " ^ quote c))
+        alternatives) ["cyclic H", "central G H"]);
     val _ = \<^assert>
       (length (filter (String.isSubstring " for \"grp (tpd G)\" needs \"grp (tqd G)\"") twice) = 1);
     val _ = \<^assert>
@@ -281,5 +309,53 @@ proof -
   \<close>
   show ?thesis ..
 qed
+
+section \<open>The trace of the method and the attribute\<close>
+
+axiomatization twr :: "nat \<Rightarrow> nat grp" and twp :: "nat \<Rightarrow> bool"
+  where twr_rule: "twp n \<Longrightarrow> twp 0 \<Longrightarrow> grp (twr n)"
+declare twr_rule [concept_intro]
+
+ML_val \<open>
+local
+  val ctxt = Config.put Concept_Type.trace true \<^context>;
+  fun method c s =
+    Concept_Fact.concept_fact_tac
+      {instantiate = true, conditions = true, max_distance = NONE, warn_goal_limit = true}
+      c 1 (Goal.init (Thm.cterm_of c (S.goal c s))) |> Seq.pull;
+  val suffix = " to \"grp (twr ?n)\"; this step leaves 2 conditions: \"twp ?n\", \"twp 0\"";
+  fun applied lines = filter (String.isPrefix "concept_fact: applied the rule ") lines;
+  (*The first result instantiates the goal. Only the next uses twr_rule.*)
+  val (first, lines) = S.captured (fn () => method ctxt "grp (twr 3) \<Longrightarrow> grp (twr ?n)");
+  val (st, rest) = the first;
+  val (second, fallback) = S.captured (fn () => Seq.pull rest);
+  val attr = S.traced (fn () =>
+    Concept_Fact.prove_proposition ctxt ("grp (twr ?n)", Position.none));
+  val (failed, reason) = S.captured (fn () => method ctxt "twp 7");
+  val local_rule = applied (S.traced (fn () =>
+    method ctxt "grp (twr ?n) \<Longrightarrow> grp (twr ?n)"));
+  val wrapped = applied (S.traced (fn () => Concept_Search.search S.options ctxt
+    (S.goal ctxt "cgrp (prod (\<lambda>j. dir (A (i::nat)) (K j)))")));
+in
+  val _ = write "the result after instantiation" (applied fallback);
+  val _ = write "not a concept fact" reason;
+  val _ = write "a premise with a schematic variable" local_rule;
+  val _ = write "a binder beside a free of the same name" wrapped;
+  val _ = \<^assert> (local_rule = ["concept_fact: applied the rule \"grp (twr ?n)\" to " ^
+    "\"grp (twr ?n)\"; this step leaves no conditions"]);
+  val _ = \<^assert> (length wrapped = 2 andalso String.isSuffix
+    (" to \"cgrp (dir (A i) (K ia))\"; this step leaves one condition: \"cyclic (K ia)\"")
+    (nth wrapped 1));
+  val _ = \<^assert> (Thm.no_prems st andalso null (applied lines));
+  val _ = \<^assert> (Thm.nprems_of (#1 (the second)) = 2);
+  val _ = \<^assert> (String.isSuffix suffix (the_single (applied fallback)));
+  val _ = \<^assert> (String.isSuffix suffix (the_single (applied attr)));
+  val _ = \<^assert> (is_none failed andalso
+    reason = ["concept_fact: the goal \"twp 7\" is not a concept fact"]);
+  val _ = \<^assert> (null (S.traced (fn () => method \<^context> "twp 7")));
+  val _ = \<^assert> (null (S.traced (fn () =>
+    try (Concept_Fact.prove_proposition ctxt) ("twp 7", Position.none))));
+end
+\<close>
 
 end

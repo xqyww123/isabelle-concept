@@ -235,13 +235,12 @@ fun lift_to_subgoal maxidx
 
 (*the rule of a search in the context of a subgoal, lifted to the subgoal; closing: of the
   conditions, in that context.  With the way that Concept_Search.search_with_way gives, and
-  report, which says what the search has to say of finding no plan, the subgoal as it was
-  written: the caller says it where the call as a whole has failed*)
+  report, which traces the result when taken, showing the schematic variables as written*)
 fun proved_in {max_distance, maxidx} closing
     (sc as {context = ctxt3, concl, thaw, ...}: subgoal_context)
     : thm Intro.result * Intro.entry list * (unit -> unit) =
   let
-    val (result, way, no_plan) =
+    val (result, way, report) =
       Concept_Search.search_with_way {max_distance = max_distance, closing = closing ctxt3}
         ctxt3 concl;
   in
@@ -250,7 +249,7 @@ fun proved_in {max_distance, maxidx} closing
     | Intro.Found {value = found, cut_short} =>
         Intro.Found
          {value = lift_to_subgoal maxidx sc (prove ctxt3 found), cut_short = cut_short}),
-      way, fn () => no_plan thaw)
+      way, fn () => report thaw)
   end;
 
 (*the conditions closed by the simplifier within its bound, the premises assumed as the method
@@ -491,16 +490,24 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
         fun told' () = told {warn_goal_limit = warn_goal_limit} ctxt (result, way);
         fun instantiated () = if instantiate then instantiations ctxt i st sc else Seq.empty;
         fun composed rule =
-          Seq.make (fn () => (ignore (told' ()); Seq.pull (compose ctxt true subgoal rule i st)));
+          Seq.make (fn () =>
+            (ignore (told' ());
+             Seq.pull (compose ctxt true subgoal rule i st) |> tap (Option.app (fn _ => report ()))));
       in
         (case result of
           Intro.Found {value = rule, ...} =>
             if Thm.nprems_of rule = Logic.count_prems subgoal then composed rule
             else Seq.append (instantiated ()) (composed rule)
-        | Intro.Failed _ =>
+        | Intro.Failed failure =>
             Seq.make (fn () =>
               (case Seq.pull (instantiated ()) of
-                NONE => (ignore (told' ()); report (); NONE)
+                NONE =>
+                  (ignore (told' ());
+                   if conditions andalso failure = Intro.Not_Concept_Goal andalso Config.get ctxt trace
+                   then tracing ("concept_fact: the goal " ^
+                     quote (Syntax.string_of_term ctxt' (#thaw sc concl)) ^ " is not a concept fact")
+                   else report ();
+                   NONE)
               | some => some)))
       end
   end;
@@ -637,7 +644,7 @@ fun prove_prop ctxt (prop, pos) =
          (*behind the conditions that are left, P as it was written*)
          Conv.fconv_rule
            (Conv.concl_conv (Thm.nprems_of value - Logic.count_prems subgoal)
-             (K (Thm.symmetric hhf))) value)
+             (K (Thm.symmetric hhf))) value |> tap (fn _ => report ()))
     | Intro.Failed Intro.No_Plan => (report (); fail "")
     | Intro.Failed Intro.Stopped => fail (": it " ^ gave_up ctxt ^ may_loop ())
     | Intro.Failed Intro.Not_Concept_Goal =>
