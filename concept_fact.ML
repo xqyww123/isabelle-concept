@@ -7,8 +7,8 @@ the proof has, with the solver concept_fact of the simpset of the theory, and th
 concept_fact on it; the attribute [[concept_fact "P"]], and name_of, which prints it for a
 proposition; the decision on the host premise of an instance; whether the rules of a context
 cover a lemma.  This attribute and of_concept have the same entrance, prove_proposition.  It
-reads the text of the proposition and proves that by prove_prop.  Not yet: the trigger of
-Sledgehammer.
+reads the text of the proposition and proves that by prove_prop.  The fact trigger of
+Sledgehammer offers the results of the same search to MePo.
 *)
 
 signature CONCEPT_FACT =
@@ -28,6 +28,7 @@ sig
   val prove_prop: Proof.context -> term * Position.T -> thm
   val prove_proposition: Proof.context -> string * Position.T -> thm
   val name_of: Proof.context -> term -> string
+  val trigger: Sledgehammer_MePo.trigger
   val host_premise: theory -> {host: term, conditions: term list} -> thm option
   type rule = Concept_Search.rule
   datatype covering = Not_Covered | No_Rule | By_Rules of rule list
@@ -665,6 +666,241 @@ val _ =
             (Syntax.implode_input source, Input.pos_of source))))
       "the theorem of a proposition that concept_fact proves");
 
+
+
+(** the fact trigger of Sledgehammer **)
+
+local
+
+structure MePo = Sledgehammer_MePo;
+
+(*Only a new predicate or view can make a structure with an old head interesting again.*)
+fun structure_terms ctxt initial news new rels ts =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val reconsider = exists (fn c => is_some (Concept.concept_of_predicate thy c) orelse
+      is_some (Concept_Type.view_concept thy c)) news;
+    fun needed c = new c orelse reconsider andalso Symtab.defined rels c;
+    fun structure_term t =
+      let
+        fun structure_type () = Sign.of_sort thy (fastype_of t, \<^sort>\<open>concept\<close>);
+        fun named c = needed c andalso structure_type () andalso not (Term.is_open t);
+      in
+        (case Term.head_of t of
+          Const (c, _) => named c
+        | Free (x, _) => named x
+        | Bound _ => false
+        | _ => (initial orelse reconsider) andalso not (Term.is_open t) andalso structure_type ())
+      end;
+    fun take_term t = structure_term t ? Termset.insert t;
+    fun extra (c, ps) =
+      let
+        fun instance p = Const (c, Sign.const_instance thy (c, MePo.typargs_of_ptype p));
+        val constants =
+          (case Concept_Type.get_instance thy c of
+            SOME {params = [], ...} => map_filter (try instance) ps
+          | _ => []);
+        val fixed = if Variable.is_fixed ctxt c then
+            the_list (Option.map (pair c #> Free) (Variable.default_type ctxt c))
+          else [];
+      in fold take_term (constants @ fixed) end;
+  in
+    Termset.build (Concept_Type.fold_goal_subterms ctxt structure_term Termset.insert ts #>
+      (if reconsider then Symtab.fold extra rels
+       else fold (fn c => extra (c, Symtab.lookup_list rels c)) news))
+    |> Termset.dest
+  end;
+
+fun proposition C t = HOLogic.mk_Trueprop (Concept_Type.holds C t);
+
+fun fits thy T c = Sign.typ_instance thy (T, domain_type (Sign.the_const_type thy c));
+
+(*A refinement can declare a view without owning a type.  Start at the relevant views
+  of each major projection, then follow just the declared paths, never restarting at
+  the same type.  A projected term is new if any path to it is new.*)
+fun projections thy initial param_index new rels fix ts =
+  let
+    val relevant = Symtab.defined rels;
+    val declared = Symtab.keys rels |> map_filter (Concept_Type.view_concept thy)
+      |> distinct (op =);
+    fun follows (Const (c, _) $ _) = relevant c orelse is_some (Concept_Type.major_view thy c)
+      | follows _ = false;
+    fun put fresh u = Termtab.map_default (u, false) (fn b => b orelse fresh);
+    fun visit fresh (_, u, steps: Concept_Package.step list) =
+      put (fresh orelse exists (exists new o #3) steps) u;
+    fun major fresh u =
+      let
+        val T = fastype_of u;
+        fun paths C = fold (visit fresh) (Concept_Package.along_parent_edges follows thy (C, u));
+        fun parent C =
+          (case Concept_Package.major_kind thy C of
+            Concept_Package.View (v, _) =>
+              major (fresh orelse new v) (Concept_Type.apply_views thy [v] u)
+          | _ => I);
+      in
+        put fresh u #> fold paths (filter (fits thy T) declared) #>
+        fold (parent o #1) (the_list (Concept_Type.owner_of_type thy T))
+      end;
+    fun start t =
+      let fun named c = if relevant c then major (new c) (fix t) else I in
+        (case Term.head_of t of
+          Const (c, _) => named c
+        | Free (x, _) => named x
+        | Var ((x, i), _) => if i = param_index then named x else major initial (fix t)
+        | _ => major initial (fix t))
+      end;
+  in Termtab.build (fold start ts) end;
+
+fun trigger_goals ctxt new rels structures =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val base = Concept_Type.base_name thy;
+    fun concepts es = distinct (op =) (map #concept (es: Intro.entry list));
+    val arbitrary = concepts (Intro.arbitrary_structure_rules ctxt);
+    fun parents C =
+      if C = base then [C]
+      else (case Concept_Package.major_kind thy C of
+        Concept_Package.Major P => C :: parents P | _ => [C, base]);
+    fun possible C = C :: Concept_Package.rows_in_search thy C;
+    fun targets (u, fresh) =
+      let
+        val matches = fits thy (fastype_of u);
+        fun entries v = Intro.structure_entry_seq ctxt (proposition base v) |> Seq.list_of;
+        val form = Concept_Type.selector_form ctxt u;
+        val keyed =
+          concepts (entries u @ (if u aconv form then [] else entries form)) |> filter matches;
+        (*Every direct target was already tried when the head became relevant.*)
+        val direct = maps parents keyed;
+        fun wanted C = Symtab.defined rels C andalso (fresh orelse new C) andalso
+          not (member (op =) direct C);
+        val goals = (if fresh then direct else []) @
+          filter wanted (maps possible (keyed @ filter matches arbitrary));
+      in fold (fn C => Termset.insert (proposition C u)) goals end;
+  in Termset.dest (Termset.build (Termtab.fold targets structures)) end;
+
+(*Rule and equation hypotheses, and premises explicitly consumed by a closing.  The
+  final theorem of the derivation is only made for an accepted candidate.*)
+fun dependencies ({derivation, closed}: found) =
+  let
+    fun theorem th = fold Termset.insert (Thm.hyps_of th);
+    fun equation eq = fold (theorem o Lazy.force) (the_list eq);
+    fun closing th = theorem th #> fold Termset.insert (Thm.prems_of th);
+    fun goal (Intro.Goal {solutions, ...}) = fold solution solutions
+    and solution (Intro.Solution {rule, premises, ...}) =
+          theorem (Lazy.force rule) #> fold premise premises
+    and premise (Intro.Concept {hyps, derivation, ...}) =
+          fold (fn {simp, ...} => equation simp) hyps #> goal derivation
+      | premise (Intro.Remaining {simp, closed, ...}) =
+          equation simp #> fold closing (the_list closed);
+  in Termset.build (goal derivation #> fold closing closed) end;
+
+(*Search under the same normal forms as prove_prop.  The query retains the premises
+  as written; only the conditions that the attribute lifts see the normal forms.*)
+fun premise_form ctxt t =
+  let val ct = Thm.cterm_of ctxt t in
+    if Drule.is_norm_hhf {protect = false} t then Thm.reflexive ct
+    else Raw_Simplifier.rewrite_wrt ctxt true Drule.norm_hhf_eqs ct
+  end;
+
+fun assuming_goal ctxt forms =
+  #2 (with_assumed (map Thm.rhs_of forms) ctxt) |> Concept.tactic_entry;
+
+fun result ctxt goal =
+  (case search {max_distance = NONE, closing = bounded_simplifier ctxt} ctxt goal of
+    Intro.Failed _ => NONE
+  | Intro.Found {value, ...} => SOME (value, #conditions (Concept_Search.tidy ctxt value)));
+
+(*A rule variable printed in a premise would be fixed on replay.  Let the attribute
+  recover the conditions instead, under the premises of its query as in lift_to_subgoal.*)
+fun offer original fixed ctxt prems offset thaw thaw_thm goal =
+  let
+    fun candidate used context (value, conditions) =
+      let
+        val recover = exists Term.is_schematic conditions;
+        val written = map (Thm.term_of o Thm.lhs_of) used;
+        val asms = map Thm.rhs_of used;
+        val query = Logic.list_implies (written, goal);
+        fun lift c = Logic.list_implies (map Thm.term_of asms,
+          Drule.norm_hhf (Proof_Context.theory_of context) c);
+        val prop =
+          if recover then
+            Logic.list_implies (map lift conditions, query) |> Term_Subst.zero_var_indexes
+            |> Logic.incr_indexes ([], offset) |> thaw
+          else thaw (Logic.list_implies (written @ conditions, goal));
+        fun proof () =
+          let
+            fun restore eq th =
+              let val ct = Thm.lhs_of eq in
+                if Thm.is_reflexive eq then Thm.implies_intr ct th
+                else Thm.implies_intr (Thm.rhs_of eq) th
+                  |> Thm.elim_implies (Thm.equal_elim eq (Thm.assume ct))
+                  |> Thm.implies_intr ct
+              end;
+            val th = prove context value;
+          in
+            if recover then
+              Concept_Type.fixing context [Thm.prop_of th] (fn context' => fn freeze => fn _ =>
+                let val (cs, th') = Subgoal.lift_subgoals context' [] asms
+                  (freeze (Raw_Simplifier.norm_hhf context th))
+                in th' |> fold_rev restore used |> Drule.implies_intr_list cs end)
+              |> Drule.zero_var_indexes |> Thm.incr_indexes offset |> thaw_thm
+            else th |> fold_rev restore used |> thaw_thm
+          end;
+        val name = Lazy.lazy (fn () => name_of original (if recover then thaw query else prop));
+      in
+        {prop = prop, thm = Lazy.lazy proof, name = fn () => Lazy.force name,
+          stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.General)}
+      end;
+    fun found (pair as (value, conditions)) =
+      let
+        val used = if null prems then []
+          else filter (Termset.member (dependencies value) o Thm.term_of o Thm.rhs_of) prems;
+      in
+        if exists (fn eq => Thm.term_of (Thm.rhs_of eq) aconv goal) used then NONE
+        else if length used < length prems andalso exists Term.is_schematic conditions then
+          (*Replay is a search under fewer premises.  Its choice of rules can differ.*)
+          let val ctxt' = assuming_goal fixed used
+          in Option.map (candidate used ctxt') (result ctxt' goal) end
+        else SOME (candidate used ctxt pair)
+      end;
+  in Option.mapPartial found (result ctxt goal) end;
+
+fun generate ({ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted, ...}: MePo.trigger_input) =
+  let
+    val ts = concl_t :: hyp_ts;
+    val initial = null accepted;
+    val new = Symtab.defined (Symtab.make_set new_consts);
+    val terms =
+      if null new_consts then [] else structure_terms ctxt initial new_consts new rel_consts ts;
+    fun candidates ctxt0 () =
+      let
+        val i = fold Term.maxidx_term ts ~1 + 1;
+        val prems = filter_out Term.is_open hyp_ts |> distinct (op aconv)
+          |> map (Concept_Type.schematic_params ctxt i);
+        val all = prems @ terms;
+        val offset = fold Term.maxidx_term all ~1 + 1;
+        val {fix, thaw, thaw_thm, context, ...} = Concept_Type.fix_schematics ctxt0 all;
+        val assumed = map (premise_form context o fix) prems;
+        val ctxt' = assuming_goal context assumed;
+        val candidate = offer ctxt context ctxt' assumed offset thaw thaw_thm;
+      in
+        projections (Proof_Context.theory_of ctxt) initial i new rel_consts fix terms
+        |> trigger_goals ctxt' new rel_consts
+        |> map_filter (Option.join o try candidate)
+      end;
+  in
+    if null terms then []
+    else Intro.without_cache_where true candidates
+      (ctxt |> Context_Position.set_visible false |> Config.put trace false
+        |> Config.put Intro.extraction_trace false) ()
+  end;
+
+in
+
+val trigger = these o try generate;
+val _ = Theory.setup (Context.theory_map (MePo.add_trigger "concept_fact" trigger));
+
+end;
 
 
 (** the host premise of an instance **)

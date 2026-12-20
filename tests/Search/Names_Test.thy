@@ -138,4 +138,183 @@ val _ =
   end;
 \<close>
 
+section \<open>The names and theorems of the fact trigger\<close>
+
+concept 'a nm_more = "'a nm" + extra :: 'a
+concept 'a nm_pair = side: "'a nm" + extra :: 'a
+concept 'a nm_other = "'a nm" + assumes full: "carrier = UNIV"
+
+axiomatization nm_base :: "nat nm" and nm_unknown :: "nat nm"
+  and nm_wrap :: "nat \<Rightarrow> nat nm" and nm_child :: "'a nm \<Rightarrow> 'a nm"
+  and nm_alt :: "nat nm" and nm_test :: "nat \<Rightarrow> bool"
+  and nm_big :: "nat nm_more" and nm_pair0 :: "nat nm_pair"
+where nm_given: "nm nm_base"
+  and nm_wrapped: "nm_test n \<Longrightarrow> nm (nm_wrap n)"
+  and nm_down: "nm G \<Longrightarrow> nm (nm_child G)"
+  and nm_a: "nm_test 1 \<Longrightarrow> nm nm_alt"
+  and nm_b: "nm_test 2 \<Longrightarrow> nm nm_alt"
+  and nm_up: "nm_more nm_big" and nm_side: "nm_pair nm_pair0"
+
+declare nm_given [concept_intro] nm_wrapped [concept_intro] nm_down [concept_intro]
+  nm_a [concept_intro] nm_b [concept_intro] nm_up [concept_intro] nm_side [concept_intro]
+
+axiomatization nm_choice :: "nat nm" and nm_left :: "nat nm \<Rightarrow> nat nm"
+  and nm_q :: "nat \<Rightarrow> bool" and nm_hhf :: "nat nm"
+where nm_i: "nm_test i \<Longrightarrow> nm nm_choice" and nm_j: "nm_q j \<Longrightarrow> nm nm_choice"
+  and nm_cond: "nm G \<Longrightarrow> nm_test i \<Longrightarrow> nm (nm_left G)"
+  and nm_rule: "nm_q 1 \<Longrightarrow> nm_test i \<Longrightarrow> nm nm_hhf"
+declare nm_i [concept_intro] nm_j [concept_intro] nm_cond [concept_intro] nm_rule [concept_intro]
+
+ML \<open>
+structure Trigger_Test =
+struct
+  val ctxt = \<^context>;
+  val thy = \<^theory>;
+  val read = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
+  fun states expected = exists (fn prop => Pattern.equiv thy (prop, read expected));
+  fun check_name c name th =
+    let val named = the_single (Sledgehammer_Util.thms_of_name c name) in
+      if Pattern.equiv (Proof_Context.theory_of c) (Thm.prop_of th, Thm.prop_of named) then ()
+      else error (cat_lines [name, Thm.string_of_thm c th, Thm.string_of_thm c named]);
+      \<^assert> (null (Thm.hyps_of th) andalso null (Thm.hyps_of named))
+    end;
+  fun check c ({prop, thm, name, ...}: Sledgehammer_MePo.candidate) =
+    let
+      val _ = \<^assert> (not (Lazy.is_finished thm));
+      val text = name ();
+      val _ = \<^assert> (not (Lazy.is_finished thm));
+      val th = Lazy.force thm;
+    in \<^assert> (prop aconv Thm.prop_of th); check_name c text th; prop end;
+  fun offered c news rels hs goal =
+    let
+      val accepted =
+        if news = rels then []
+        else [((K "nm_given", (ATP_Problem_Generate.Global, ATP_Problem_Generate.General)),
+          @{thm nm_given})];
+    in
+      Concept_Fact.trigger {ctxt = c, hyp_ts = hs, concl_t = goal, new_consts = news,
+        rel_consts = Symtab.map (K (K [])) (Symtab.make_set rels), accepted = accepted}
+      |> map (check c)
+    end;
+  fun initial hs goal =
+    let val names = fold Term.add_const_names (goal :: hs) [] @ fold Term.add_free_names (goal :: hs) []
+    in offered ctxt names names hs goal end;
+  fun selected s =
+    let
+      val st = Goal.init (Thm.cterm_of ctxt (read s));
+      val (_, hs, goal) = ATP_Util.strip_subgoal st 1 ctxt;
+      fun from_trigger (((name, _), th), Sledgehammer_MePo.From_Trigger) =
+            (check_name ctxt name th; Thm.prop_of th)
+        | from_trigger _ = error "unexpected fact in an empty pool";
+    in
+      Sledgehammer_MePo.mepo_suggested_facts_with_origin ctxt
+        (Sledgehammer_Commands.default_params thy []) 32 NONE hs goal [] |> map from_trigger
+    end;
+end;
+
+local
+  open Trigger_Test;
+  val loose = read "\<And>x. nm_test x \<Longrightarrow> nm nm_base \<and> nm_test x";
+  val view = \<^const_name>\<open>nm_pair.side\<close> and head = \<^const_name>\<open>nm_pair0\<close>;
+  fun under_view news rels = offered ctxt news rels [] (read "nm_pair nm_pair0");
+  val side = states "nm (nm_pair.side nm_pair0)";
+in
+  val _ = \<^assert> (null (selected "nm nm_unknown"));
+  val _ = \<^assert> (states "nm nm_base" (selected "nm nm_base"));
+  val _ = \<^assert> (states "nm_test ?x \<Longrightarrow> nm (nm_wrap ?x)"
+    (selected "\<And>x. nm_test x \<Longrightarrow> nm (nm_wrap x)"));
+  val _ = \<^assert> (states "nm_test ?n \<Longrightarrow> nm (nm_wrap ?n)"
+    (selected "nm_test ?n \<Longrightarrow> nm (nm_wrap ?n)"));
+  val _ = \<^assert> (states "nm nm_base"
+    (initial (Logic.strip_assums_hyp loose) (Logic.strip_assums_concl loose)));
+  val _ = \<^assert> (states "nm_test 1 \<or> nm_test 2 \<Longrightarrow> nm nm_alt"
+    (initial [] (read "nm nm_alt")));
+  val _ = \<^assert> (states "nm (?G :: ?'a nm) \<Longrightarrow> nm (nm_child ?G)"
+    (initial [read "nm_test 9", read "nm (?G :: ?'a nm)"] (read "nm (nm_child (?G :: ?'a nm))")));
+  val _ = \<^assert> (states "nm (nm_more.nm nm_big)" (initial [] (read "nm_more nm_big")));
+  val _ = \<^assert> (not (side (under_view [head] [head])));
+  val _ = \<^assert> (side (under_view [view] [head, view]));
+end;
+\<close>
+
+text \<open>When the rules leave variables, replay must recover them, not fix them as inputs.\<close>
+ML_val \<open>
+local
+  open Trigger_Test;
+  val off = Config.put Concept_Search.instantiate_rule_variables false \<^context>;
+  fun run c hs goal =
+    let val names = fold Term.add_const_names (goal :: hs) []
+    in offered c names names hs goal end;
+  val ps = run \<^context> [] \<^prop>\<open>nm nm_choice\<close>;
+  val hs = [\<^prop>\<open>nm_test 0\<close>, \<^prop>\<open>nm nm_unknown\<close>];
+in
+  val _ = \<^assert> (states "nm_q ?j \<or> nm_test ?i \<Longrightarrow> nm nm_choice" ps orelse
+    states "nm_test ?i \<or> nm_q ?j \<Longrightarrow> nm nm_choice" ps);
+  val _ = \<^assert> (states ("(nm nm_unknown \<Longrightarrow> nm_test ?i) \<Longrightarrow> " ^
+    "nm nm_unknown \<Longrightarrow> nm (nm_left nm_unknown)")
+    (run off hs \<^prop>\<open>nm (nm_left nm_unknown)\<close>));
+  val _ = \<^assert> (not (null (run off
+    [\<^prop>\<open>nm_q 0 \<Longrightarrow> (\<And>x. nm_q x)\<close>, \<^prop>\<open>nm_q 1\<close>] \<^prop>\<open>nm nm_hhf\<close>)));
+end
+\<close>
+
+concept 'a nm_src = elems :: "'a set"
+concept 'a nm_ref = "'a nm_src" + copy: "'a nm" where carrier = elems
+axiomatization nm_r :: "nat nm_src" where nm_refined: "nm_ref nm_r"
+declare nm_refined [concept_intro]
+
+ML_val \<open>
+local
+  open Trigger_Test;
+  val view = \<^const_name>\<open>nm_ref.copy\<close> and head = \<^const_name>\<open>nm_r\<close>;
+  fun projected news rels = offered \<^context> news rels [] \<^prop>\<open>nm_ref nm_r\<close>
+    |> member (op aconv);
+in
+  val _ = \<^assert> (not (projected [head] [head] \<^prop>\<open>nm (nm_ref.copy nm_r)\<close>));
+  val _ = \<^assert> (projected [view] [head, view] \<^prop>\<open>nm (nm_ref.copy nm_r)\<close>);
+end
+\<close>
+
+concept_instance nm_all: "'a nm" where carrier = "UNIV" by -
+
+text \<open>Take the actual type arguments from MePo, without an occurrence of the instance
+  among the terms scanned by the trigger.\<close>
+ML_val \<open>
+local
+  open Trigger_Test;
+  val props = Unsynchronized.ref [] : term list Unsynchronized.ref;
+  fun collect ({new_consts, rel_consts, accepted, ...}: Sledgehammer_MePo.trigger_input) =
+    let
+      val offered = Concept_Fact.trigger {ctxt = \<^context>, new_consts = new_consts,
+        rel_consts = rel_consts, accepted = accepted, hyp_ts = [], concl_t = \<^prop>\<open>True\<close>};
+    in Unsynchronized.change props (append (map (check \<^context>) offered)); [] end;
+  val c = Context.proof_map (Sledgehammer_MePo.add_trigger "concept_fact" collect) \<^context>;
+  val _ = Sledgehammer_MePo.mepo_suggested_facts_with_origin c
+    (Sledgehammer_Commands.default_params \<^theory> []) 12 NONE []
+    \<^prop>\<open>nm (nm_all :: nat nm) \<and> nm (nm_all :: bool nm)\<close> [];
+in
+  val _ = \<^assert> (member (op aconv) (!props) \<^prop>\<open>nm (nm_all :: nat nm)\<close>);
+  val _ = \<^assert> (member (op aconv) (!props) \<^prop>\<open>nm (nm_all :: bool nm)\<close>);
+end
+\<close>
+
+axiomatization where nm_entails: "nm G \<Longrightarrow> nm_other G"
+declare nm_entails [concept_intro]
+
+ML_val \<open>
+local
+  open Trigger_Test;
+  val head = \<^const_name>\<open>nm_base\<close> and pred = \<^const_name>\<open>nm_other\<close>;
+  fun test news rels = offered \<^context> news rels [] (read "nm nm_base");
+  val ancestor = states "nm_other nm_base";
+in
+  val _ = \<^assert> (not (ancestor (test [head] [head])));
+  val _ = \<^assert> (ancestor (test [pred] [head, pred]));
+  val _ = \<^assert> (null (test [\<^const_name>\<open>nm_test\<close>] [head, pred, \<^const_name>\<open>nm_test\<close>]));
+  (*The head already gave the concept and its major parent.*)
+  val _ = \<^assert> (null (test [\<^const_name>\<open>nm\<close>] [head, \<^const_name>\<open>nm\<close>]));
+  val _ = \<^assert> (null (test [\<^const_name>\<open>concept\<close>] [head, \<^const_name>\<open>concept\<close>]));
+end
+\<close>
+
 end
