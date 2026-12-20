@@ -2862,7 +2862,9 @@ val use_syntax =
     "  use_concept K1: \"group (G.sub H)\" and K2: \"group (G.sub J)\"",
     "Every name is followed by exactly one proposition"];
 
-(*have with the attribute extract_concepts, then the import at each fact that is proved*)
+(*have with the attribute extract_concepts, then the import at each fact that is proved.  The marks
+  of the statement, which the context of its goal has between those of the block and those outside,
+  also govern the text after it, to the end of the block*)
 fun gen_use_concept have prep_att pos_of items state =
   let
     val extract =
@@ -2874,10 +2876,15 @@ fun gen_use_concept have prep_att pos_of items state =
         val facts =
           burrow (Proof_Context.export result_ctxt (Proof.context_of state')) results
           |> map the_single;
+        val {block, outer, ...} = Proof_Context.marks_of (Proof.context_of state');
+        val {outer = goal_marks, ...} = Proof_Context.marks_of result_ctxt;
+        val marks = goal_marks |> take (length goal_marks - length outer) |> drop (length block);
       in
         state' |> Proof.map_context
           (import_facts
-            (map2 (fn (b, prop) => fn fact => (b, pos_of prop, fact)) items facts) #> #2)
+            (map2 (fn (b, prop) => fn fact => (b, pos_of prop, fact)) items facts) #> #2 #>
+            fold (Variable.declare_term o #term) marks #>
+            Proof_Context.store_marks (map (fn {term, pos, ...} => (term, pos)) marks))
       end;
     val (_, state') = have false NONE after_qed [] [] shows state;
   in state' end;

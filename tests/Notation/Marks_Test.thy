@@ -137,6 +137,68 @@ proof -
   show ?thesis ..
 qed
 
+text \<open>A mark in the statement of use_concept governs its proof and the text after it, to the end of
+  the proof block (3.6).\<close>
+
+ML \<open>
+(*the variables of the marks of the block and of those outside*)
+fun marked ctxt =
+  let
+    val {block, outer, ...} = Proof_Context.marks_of ctxt;
+    val variables = maps (fn {term, ...}: Proof_Context.mark => map #1 (Term.add_frees term []));
+  in (variables block, variables outer) end;
+\<close>
+
+lemma fixes G H K :: "'a grp" assumes G: "grp G" and H: "grp H" and K: "grp K"
+  shows "mon.mult (grp.mon G) x (y::'a) = x \<otimes>\<^bsub>G\<^esub> y"
+proof -
+  {
+    use_concept "grp G \<lbrakk>structure\<rbrakk>" by (rule G)
+    have "(x::'a) \<otimes> y = mon.mult (grp.mon G) x y" by (rule refl)
+    use_concept h: "grp H \<lbrakk>structure\<rbrakk>" and k: "grp K \<lbrakk>structure\<rbrakk>"
+    proof -
+      ML_val \<open>
+        val _ = check "in the proof of use_concept, as in that of have: the marks of the block, then its own"
+          (marked \<^context> = ([], ["G", "H", "K"]));
+      \<close>
+      show "grp H" by (rule H)
+      show "grp K" by (rule K)
+    qed
+    ML_val \<open>
+      val _ = check "after several use_concept: the first written wins"
+        (reads \<^context> "(x::'a) \<otimes> y" "mon.mult (grp.mon G) (x::'a) y");
+      val _ = check "each mark once, in writing order" (marked \<^context> = (["G", "H", "K"], []));
+    \<close>
+    {
+      ML_val \<open>
+        val _ = check "in a block inside"
+          (reads \<^context> "(x::'a) \<otimes> y" "mon.mult (grp.mon G) (x::'a) y");
+      \<close>
+    }
+  }
+  ML_val \<open>
+    val _ = check "not after the end of the block" (marked \<^context> = ([], []));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>A type variable that only the statement has, with its sort, is fixed in the text after it.\<close>
+
+concept_instance zgrp: "'a::zero grp"
+  where carrier = "{0}" mult = "\<lambda>x y. 0" inv = "\<lambda>x. 0" by -
+
+lemma True
+proof -
+  use_concept z: "grp (zgrp :: 'a::zero grp) \<lbrakk>structure\<rbrakk>"
+  proof -
+    have "(x::'a) \<otimes> y = mon.mult (grp.mon zgrp) x y" by (rule refl)
+    show "grp (zgrp :: 'a grp)" by (rule zgrp)
+  qed
+  have "(x::'a) \<otimes> y = mon.mult (grp.mon zgrp) x y" by (rule refl)
+  have "grp (zgrp :: 'b::zero grp)" by (rule z)
+  show ?thesis ..
+qed
+
 context grp
 begin
 lemma fixes H :: "'a grp" assumes "grp H" (structure) shows True
