@@ -2402,44 +2402,48 @@ fun steps
       {dist = #dist situation, steps = #steps situation, under_way = #under_way situation,
        register = K (K true)}: goal Kernel.situation;
 
-    (*the premises of a step of a rule as it is matched, numbered as the rule has them: a
-      concept premise is a goal; a condition is as a run for values at the match closed it,
-      else as it is written.  at_value: whether the premise of a number has a variable of a set
-      with values*)
+    (*the premises of a step of a rule as it is matched, numbered as the rule has them: one that
+      a run for values at the match closed is that condition, also where the value makes a
+      concept fact of it; of the others, a concept premise is a goal, and a condition is as it is
+      written.  at_value: whether the premise of a number has a variable of a set with values*)
     fun premises way closed at_value prems =
       prems |> map_index (fn (i, prem) =>
-        if is_concept prem then
-          let
-            val (wrapper, fact) = open_premise names prem;
-            val (C', _, t') = the (Intro.dest_fact thy fact);
-            val keeps =
-              given |> exists (fn fact =>
-                member (op =) (Concept_Package.given_in_search thy fact t') C');
-          in
-            Kernel.Subgoal
-              (goal_of way (unconditional orelse at_value i) around wrapper fact, keeps)
-          end
-        else Kernel.Condition (the_default (written around prem) (closed i)));
+        (case closed i of
+          SOME c => Kernel.Condition c
+        | NONE =>
+            if is_concept prem then
+              let
+                val (wrapper, fact) = open_premise names prem;
+                val (C', _, t') = the (Intro.dest_fact thy fact);
+                val keeps =
+                  given |> exists (fn fact =>
+                    member (op =) (Concept_Package.given_in_search thy fact t') C');
+              in
+                Kernel.Subgoal
+                  (goal_of way (unconditional orelse at_value i) around wrapper fact, keeps)
+              end
+            else Kernel.Condition (written around prem)));
 
     (*The conditions of a step as its trying closes them, by close', in the situation of the
       trying, in their order, up to the first that stays open; closed: of a number, the
-      condition as a run for values closed it; stopped: what the run of the set of a condition
-      says of it where it stays open*)
+      condition as a run for values closed it, at its position also where the value makes a
+      concept fact of it; stopped: what the run of the set of a condition says of it where it
+      stays open*)
     fun tried_conditions close' way closed stopped prems =
       let
         fun make [] _ = []
           | make ((i, prem) :: prems) trying =
-              if is_concept prem then make prems trying
-              else
-                let
-                  val c =
-                    (case closed i of
-                      SOME c => c
-                    | NONE =>
+              (case closed i of
+                SOME c => c :: make prems trying
+              | NONE =>
+                  if is_concept prem then make prems trying
+                  else
+                    let
+                      val c =
                         stopped i
                           (if trying then close' trying_situation way around prem
-                           else written around prem));
-                in c :: make prems (trying andalso holds c) end;
+                           else written around prem);
+                    in c :: make prems (trying andalso holds c) end);
       in make (map_index I prems) true end;
 
     (*the numeral writings of the goal's value arguments, each made once for the goal*)
@@ -2682,8 +2686,8 @@ fun steps
 
     val at_once = Option.map single o find_first closes_at_once;
     (*the steps of the rules in their order, up to the first that closes the goal at once: that
-      one alone, as at_once gives of all of them, or all of them where none does; the entries
-      after its entry are not matched*)
+      one alone, as at_once gives of all of them, or all of them where none does; the rules
+      after its rule are not read*)
     fun until_at_once steps_of rules steps =
       (case Seq.pull rules of
         NONE => (NONE, rev steps)
@@ -2693,15 +2697,6 @@ fun steps
               SOME only => (SOME only, [])
             | NONE => until_at_once steps_of rules' (rev steps' @ steps))
           end);
-    (*under trace all of them, the key having been read in full (15.2)*)
-    fun first_of steps_of rules =
-      if trace then
-        let val steps = maps steps_of (Seq.list_of rules) in (at_once steps, steps) end
-      else until_at_once steps_of rules [];
-    (*under trace the key is read in full, so that each rule that does not apply says why
-      (15.2); else the entries that entries gives*)
-    fun key_read entries =
-      if trace then Seq.of_list (Intro.entries_for ctxt prop) else entries ();
     fun in_order steps =
       let val (without_goals, with_goals) = List.partition (null o goals_of) steps
       in without_goals @ with_goals end;
@@ -2729,10 +2724,9 @@ fun steps
             |> filter (is_some o Intro.match_rule ctxt {trace = false} prop) |> map #rule);
       in
         (case
-          first_of value_rule_steps
+          until_at_once value_rule_steps
             (Seq.filter (fn (entry: Intro.entry, _, forms) => tried (#rule entry, forms))
-              (Seq.map_filter by_values
-                (key_read (fn () => Intro.structure_entry_seq ctxt prop))))
+              (Seq.map_filter by_values (Intro.structure_entry_seq ctxt prop))) []
          of
           (SOME only, _) => only
         | (NONE, of_entries) => in_order of_entries)
@@ -2742,9 +2736,10 @@ fun steps
         SOME {only = true, ...} => through_form
       | _ =>
           let
-            (*under trace each rule that does not apply says why.  literal_failed: whether an
-              entry at the key of the literal read failed its literal match; under trace the
-              key is read in full, and only the entries of the literal read count*)
+            (*Under trace the key is read in full and matched before any step is made, so that
+              each rule that does not apply says why (15.2); steps are made of the same rules as
+              without it.  literal_failed: whether an entry at the key of the literal read
+              failed its literal match; under trace only the entries of the literal read count*)
             val matching =
               Intro.match_entry ctxt
                 {trace = trace, in_form = NONE, goal_side = NONE, may_close = K true} prop;
@@ -2763,9 +2758,12 @@ fun steps
                    NONE)
               | _ => NONE);
             val (at_key, about_any_structure) =
-              rules_on ctxt literal (key_read (fn () => Intro.candidate_entry_seq ctxt prop));
+              if trace then
+                rules_on ctxt literal (Seq.of_list (Intro.entries_for ctxt prop))
+                |>> (Seq.of_list o Seq.list_of)
+              else rules_on ctxt literal (Intro.candidate_entry_seq ctxt prop);
           in
-            (case first_of rule_steps at_key of
+            (case until_at_once rule_steps at_key [] of
               (SOME only, _) => only
             | (NONE, of_entries) =>
                 let val all = of_entries @ maps rule_steps (about_any_structure ()) in

@@ -37,13 +37,6 @@ struct
       String.isSubstring (" by " ^ name) r
     then "true" else r;
   fun no_plan r = if r = "no plan" then "true" else r;
-  (*the result where the call traces is the one where it does not*)
-  fun traced_alike closing ctxt s =
-    let
-      val r = C.search closing ctxt s;
-      val (r', _) =
-        S.captured (fn () => C.search closing (Config.put Concept_Type.trace true ctxt) s);
-    in if r = r' then "true" else r ^ " | traced: " ^ r' end;
   (*the result with the number of the goals that the call has told*)
   fun counted closing ctxt s =
     let
@@ -51,6 +44,13 @@ struct
         Concept_Search.search_with_counts {max_distance = NONE, closing = closing} ctxt
           (S.goal ctxt s);
     in string_of_int goals ^ " goals, " ^ S.result ctxt r end;
+  (*the result and the number of goals where the call traces are those where it does not*)
+  fun traced_alike closing ctxt s =
+    let
+      val r = counted closing ctxt s;
+      val (r', _) =
+        S.captured (fn () => counted closing (Config.put Concept_Type.trace true ctxt) s);
+    in if r = r' then "true" else r ^ " | traced: " ^ r' end;
 end
 \<close>
 

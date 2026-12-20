@@ -109,6 +109,24 @@ declare pv_sb [concept_intro] and wa3 [concept_intro]
 declare vb3 [concept_intro] and kd3_r [concept_intro] and kc3_r [concept_intro]
 declare ku_eq [simp]
 
+text \<open>Rules with a variable P for a premise: a value may make a concept fact of the condition P,
+  which stays a condition, closed by the run that gave the value, or of a hypothesis of a concept
+  premise, which is then a condition.\<close>
+
+axiomatization wtn :: "bool \<Rightarrow> bool" and wtk :: "bool \<Rightarrow> 'a grp \<Rightarrow> bool"
+    and kn :: "'a grp \<Rightarrow> 'a grp"
+    and kno :: "'a grp \<Rightarrow> 'a grp"
+    and knm :: "'a grp \<Rightarrow> 'a grp"
+    and knh :: "'a grp \<Rightarrow> 'a grp"
+  where kn_r: "wtn P \<Longrightarrow> P \<Longrightarrow> grp (kn h)"
+    and kno_r: "wtn P \<Longrightarrow> P \<Longrightarrow> pv h \<Longrightarrow> grp (kno h)"
+    and kno_b: "lq h \<Longrightarrow> grp (kno h)"
+    and knm_r: "wtk P g \<Longrightarrow> P \<Longrightarrow> cgrp g \<Longrightarrow> pv h \<Longrightarrow> grp (knm h)"
+    and knh_r: "wtk P g \<Longrightarrow> (P \<Longrightarrow> cgrp g) \<Longrightarrow> pv h \<Longrightarrow> grp (knh h)"
+
+declare kn_r [concept_intro] and kno_r [concept_intro] and kno_b [concept_intro]
+declare knm_r [concept_intro] and knh_r [concept_intro]
+
 text \<open>A procedure on lq (bad _) that rewrites by lq_loop, without end, and loses what that
   raises: where the steps of a run are bounded, the counter of the run reaches its bound and
   nothing says so.\<close>
@@ -291,6 +309,16 @@ fun run_all ctxt =
     case_of "iso_cg, the lookup alone" lookup in_hand "cgrp (fq G)";
     case_of "iso_cg, the former scheme" former in_hand "cgrp (fq G)";
     traced "iso_cg, the trace" simp in_hand "cgrp (fq G)";
+    (*the conditions that stay open are read at their own positions, after the one that a value
+      has made a concept fact*)
+    counted "a condition made a concept fact" simp
+      (C.assuming ctxt ["wtn (grp tb)", "grp tb"]) "grp (kn ta)";
+    counted "a condition made a concept fact, another left open" simp
+      (C.assuming ctxt ["wtn (grp tb)", "grp tb"]) "grp (kno ta)";
+    counted "a condition made a concept fact, at the match" simp
+      (C.assuming (st ["cgrp tc"] ctxt) ["wtk (grp tb) tc", "grp tb"]) "grp (knm ta)";
+    counted "a hypothesis made a concept fact" simp
+      (C.assuming ctxt ["wtk (cgrp tc) tc"]) "grp (knh ta)";
     (*the first solution is H1, of which nothing is known; a further solution is H2*)
     case_of "iso_cg: a further solution of the solver" simp
       (st ["isom H2 (fq G)", "cgrp H2", "isom H1 (fq G)"] ctxt) "cgrp (fq G)";
@@ -573,6 +601,18 @@ fun check () =
       ("one value by two facts", by_k1 ^ "; goals 5"),
       ("a premise in force, counted", closed_iso ^ "; goals 5"),
       ("a premise that the simplifier has assumed", closed_iso ^ "; goals 5"),
+      ("a condition made a concept fact",
+        "found: grp (kn ta) by kn_r [cond wtn (grp tb) = True, cond grp tb = True]; " ^
+          "conditions []; goals 3"),
+      ("a condition made a concept fact, another left open",
+        "found: grp (kno ta) by kno_b [cond lq ta] | kno_r [cond wtn (grp tb) = True, " ^
+          "cond grp tb = True, cond pv ta]; conditions [lq ta \<or> pv ta]; goals 3"),
+      ("a condition made a concept fact, at the match",
+        "found: grp (knm ta) by knm_r [cond wtk (grp tb) tc = True, cond grp tb = True, " ^
+          "(cgrp tc by {cgrp tc}), cond pv ta]; conditions [pv ta]; goals 6"),
+      ("a hypothesis made a concept fact",
+        "found: grp (knh ta) by knh_r [cond wtk (cgrp tc) tc = True, " ^
+          "cond cgrp tc \<Longrightarrow> cgrp tc = True, cond pv ta]; conditions [pv ta]; goals 4"),
       ("a set of two variables",
         "found: grp (kq ta) by chain_r [cond sb ta tb = True, cond sq tb tc = True]; " ^
           "conditions []"),

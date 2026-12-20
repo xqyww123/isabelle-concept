@@ -45,6 +45,46 @@ val _ = S.expect
 end
 \<close>
 
+text \<open>The steps are those of the search without the trace: after the rule that closes the goal at
+  once, the rules of the key are matched, to say why they do not apply, and give no step.  tv_v
+  comes after tv_0; its step would count the solutions of its condition.\<close>
+
+axiomatization tv :: "nat \<Rightarrow> 'a grp" and tw :: "'a grp \<Rightarrow> nat \<Rightarrow> bool"
+  where tv_0: "cgrp (tv 0)" and tv_1: "cgrp (tv 1)"
+    and tv_v: "tw X n \<Longrightarrow> cgrp X \<Longrightarrow> cgrp (tv n)"
+
+declare tv_0 [concept_intro] and tv_1 [concept_intro] and tv_v [concept_intro]
+
+lemma
+  assumes "tw (tk 5 :: 'a grp) 0" and "tw (tk 6 :: 'a grp) 0"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = Config.put Concept_Search.goal_limit 1 \<^context>;
+    val goal = S.goal ctxt "cgrp (tv 0 :: 'a grp)";
+    fun search trace =
+      S.captured (fn () =>
+        let
+          val ctxt' = Config.put Concept_Type.trace trace ctxt;
+          val (r, {goals, ...}) =
+            Concept_Search.search_with_counts
+              {max_distance = NONE, closing = Concept_Search.simplifier (SOME 400)} ctxt' goal;
+        in string_of_int goals ^ " goals, " ^ S.result ctxt r end);
+    val (traced, lines) = search true;
+    val _ = S.expect
+     [(*the simplified shape of tv_1 comes after tv_0*)
+      ("the key in full", "tv_1, tv_0, {cgrp (tv (Suc 0))}, tv_v",
+        commas (map (S.entry_name ctxt) (S.I.entries_for ctxt goal))),
+      ("without the trace", "1 goals, found: cgrp (tv 0) by tv_0; conditions []", #1 (search false)),
+      ("under the trace", "1 goals, found: cgrp (tv 0) by tv_0; conditions []", traced),
+      ("under the trace, a rule after tv_0 that does not apply", "true",
+        Value.print_bool
+          (exists (fn line => String.isSubstring "cgrp (tv (Suc 0))" line andalso
+              String.isSubstring "its structure does not match that of the goal" line) lines))];
+  \<close>
+  show ?thesis ..
+qed
+
 text \<open>kd A has three entries without premises that give grp (kd A) on their own concepts: those
   of cgrp (kd A), of cgrp2 (kd A), and of grp (kd A), which both give; kd B has entries that are
   no candidates there.  dz_lit has the concept premise grp (kd A) at the goal cgrp (dz (kd A)),
