@@ -42,6 +42,8 @@ sig
   val concept_premise: theory -> thm -> int
   val name_of_copy: theory -> int -> thm -> term -> Thm_Name.T option
   val copy_at: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> thm option
+  val use_concept: (binding option * term) list -> Proof.state -> Proof.state
+  val use_concept_cmd: (binding option * string) list -> Proof.state -> Proof.state
 end;
 
 structure Concept_Import: CONCEPT_IMPORT =
@@ -2854,9 +2856,10 @@ val use_syntax =
 (*have with the attribute extract_concepts, then the import at each fact that is proved; what
   the attribute concept_intro has taken out of the copies is put into the lookup once, at the
   end, since the declarations note no fact*)
-fun use_concept_cmd (items: (binding option * string) list) state =
+fun gen_use_concept have prep_att pos_of items state =
   let
-    val extract = Token.make_src ("extract_concepts", Position.none) [];
+    val extract =
+      prep_att (Proof.context_of state) (Token.make_src ("extract_concepts", Position.none) []);
     val shows =
       items |> map (fn (b, prop) => ((the_default Binding.empty b, [extract]), [(prop, [])]));
     fun after_qed (result_ctxt, results) state' =
@@ -2866,10 +2869,14 @@ fun use_concept_cmd (items: (binding option * string) list) state =
           |> map the_single;
       in
         state' |> Proof.map_context
-          (fold2 (fn (b, prop) => import_at b (Syntax.read_input_pos prop)) items facts
+          (fold2 (fn (b, prop) => import_at b (pos_of prop)) items facts
             #> Concept_Reasoner.extract_concepts [])
       end;
-  in #2 (Proof.have_cmd false NONE after_qed [] [] shows state) end;
+    val (_, state') = have false NONE after_qed [] [] shows state;
+  in state' end;
+
+val use_concept = gen_use_concept Proof.have Attrib.attribute_cmd (K Position.none);
+val use_concept_cmd = gen_use_concept Proof.have_cmd (K I) Syntax.read_input_pos;
 
 val _ =
   let
