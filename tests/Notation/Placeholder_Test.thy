@@ -410,4 +410,134 @@ in
 end;
 \<close>
 
+section \<open>The candidate lines to be copied read back (12.1)\<close>
+
+consts left_magma :: "'a magma"
+consts other_magma :: "'a magma"
+consts magma_at :: "'b \<Rightarrow> 'a magma"
+
+ML \<open>
+local
+  val thy = \<^theory>;
+  val pos = Position.put_id "0" Position.start;
+  fun read ctxt s =
+    Syntax.read_prop ctxt (Syntax.implode_input (Input.source true s (pos, Position.none)));
+  fun reads ctxt s expected = read ctxt s aconv read ctxt expected;
+  (*left_magma prints as other_magma, which is another constant*)
+  val renamed = Proof_Context.init_global
+    (Sign.notation_global true ("", false)
+      [(\<^term>\<open>left_magma :: 'a magma\<close>, Mixfix.mixfix "other'_magma")] thy);
+  val hidden = Proof_Context.init_global (Sign.hide_const true \<^const_name>\<open>magma.mult\<close> thy);
+  val ctxt = Proof_Context.init_global thy;
+
+  fun candidate (text, from) =
+    "  " ^ text ^ "  : nat \<Rightarrow> nat \<Rightarrow> nat    (" ^ from ^ ")";
+  fun message_is name ctxt s {at, lines, request} =
+    let val got = message (fn () => read ctxt s) in
+      keep ("12.1: " ^ name) got;
+      check name (got = SOME (cat_lines
+        (["Ambiguous " ^ at, "Candidates:"] @ map candidate lines @ [request])))
+    end;
+  val copy = "Please write one of the above terms";
+  val by_left = "from \"magma left_magma\" (line 1), if left_magma :: nat magma";
+  val by_S = "from \"magma S\" (line 1), if S :: nat magma";
+  val times = "without a structure";
+  val left = "magma left_magma \<lbrakk>structure\<rbrakk> \<Longrightarrow>\n";
+  val marked = "\<forall>S. magma S \<lbrakk>structure\<rbrakk> \<longrightarrow>\n";
+in
+  val _ = message_is "a line that reads back is printed as before" ctxt (left ^ "(m::nat) * n = k")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines = [("magma.mult left_magma", by_left), ("times                ", times)]};
+
+  (*the line by the notation of left_magma would be the operation of other_magma*)
+  val _ = message_is "a structure that prints as another one" renamed (left ^ "(m::nat) * n = k")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines =
+      [("magma.mult left_magma",
+         "from \"magma other_magma\" (line 1), if other_magma :: nat magma"),
+       ("times                ", times)]};
+  val _ = check "the line reads as the candidate"
+    (reads renamed (left ^ "magma.mult left_magma (m::nat) n = k")
+      "magma left_magma \<Longrightarrow> magma.mult left_magma (m::nat) n = k");
+
+  val _ = message_is "an operation whose name is hidden" hidden (left ^ "(m::nat) * n = k")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines = [("(*\<^bsub>left_magma\<^esub>)", by_left), ("times          ", times)]};
+  val _ = check "its line reads as the candidate"
+    (read hidden (left ^ "(*\<^bsub>left_magma\<^esub>) (m::nat) n = k") aconv
+      read ctxt "magma (left_magma::nat magma) \<Longrightarrow> magma.mult left_magma (m::nat) n = k");
+
+  val _ = message_is "a constant that an inner binder hides" ctxt
+      (left ^ "(\<forall>left_magma. (m::nat) * n = left_magma)")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines =
+      [("magma.mult Placeholder_Test.left_magma", by_left),
+       ("times                                 ", times)]};
+  val _ = check "its qualified name reads"
+    (reads ctxt
+      (left ^ "(\<forall>left_magma. magma.mult Placeholder_Test.left_magma (m::nat) n = left_magma)")
+      "magma left_magma \<Longrightarrow> (\<forall>k. magma.mult left_magma (m::nat) n = k)");
+
+  fun magma_at s = "magma (magma_at (" ^ s ^ ")) \<lbrakk>structure\<rbrakk> \<Longrightarrow>\n(m::nat) * n = k";
+  val _ = message_is "a type written in the structure" ctxt (magma_at "5::int")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines =
+      [("magma.mult (magma_at (5::int))",
+         "from \"magma (magma_at 5)\" (line 1), if magma_at (5::int) :: nat magma"),
+       ("times                         ", times)]};
+  (*stock printing gives a constant no type*)
+  val _ = message_is "a type written on a constant" ctxt (magma_at "0::int")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines =
+      [("magma.mult (magma_at (zero_class.zero::int))",
+         "from \"magma (magma_at 0)\" (line 1), if magma_at 0 :: nat magma"),
+       ("times                                       ", times)]};
+  (*as in the editor, where the types that print as markup are not copied*)
+  val _ = check "the same with types as markup"
+    (message (fn () => read (Config.put show_markup true ctxt) (magma_at "0::int"))
+      |> the |> split_lines |> (fn ls => nth ls 2) |> String.isPrefix
+        "  magma.mult (magma_at (zero_class.zero::int))  : ");
+  val _ = check "the line without the type would be another term"
+    (not (reads ctxt "magma.mult (magma_at 0) (m::nat) n = k"
+      "magma.mult (magma_at (0::int)) (m::nat) n = k"));
+
+  val _ = check "a structure that a later stage of the check rewrites"
+    (message (fn () => read ctxt
+        "magma (case i of 0 \<Rightarrow> left_magma | Suc j \<Rightarrow> other_magma) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (m::nat) * n = k")
+      |> the |> split_lines |> List.last |> equal copy);
+
+  val _ = message_is "a variable that no inner binder hides" ctxt
+      (marked ^ "(\<forall>T. (m::nat) * n = T)")
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines = [("magma.mult S", by_S), ("times       ", times)]};
+
+  (*no text at the occurrence names the structure: the mark is to be annotated*)
+  val annotate = "Please annotate \"S\" (line 1) with its type";
+  val _ = message_is "a variable that an inner binder hides" ctxt
+      (marked ^ "(\<forall>S. (m::nat) * n = S)")
+    {at = "notation \"*\" (line 2)", request = annotate,
+     lines = [("magma.mult S", by_S), ("times       ", times)]};
+  val _ = message_is "two variables of one name" ctxt
+      (marked ^ "(\<forall>S. magma S \<lbrakk>structure\<rbrakk> \<longrightarrow>\n(m::nat) * n = k)")
+    {at = "notation \"*\" (line 3)", request = annotate,
+     lines =
+      [("magma.mult S", "from \"magma S\" (line 2), if S :: nat magma"),
+       ("magma.mult S", by_S), ("times       ", times)]};
+  val _ = check "the same of one type, where the line would read as another structure"
+    (message (fn () => read ctxt (marked ^ "(\<forall>S. magma S \<and> (m::nat) * n = k)"))
+      |> the |> split_lines |> List.last |> equal annotate);
+  val _ = check "an undeclared variable that a binder hides"
+    (message (fn () => read ctxt ("magma S \<lbrakk>structure\<rbrakk> \<Longrightarrow>\n(\<forall>S. (m::nat) * n = S)"))
+      |> the |> split_lines |> List.last |> equal annotate);
+  val _ = check "a name"
+    (message (fn () => read ctxt
+        ("\<forall>S. magma S \<lbrakk>structure\<rbrakk> \<longrightarrow> magma left_magma \<lbrakk>structure\<rbrakk> \<longrightarrow>\n" ^
+          "(\<forall>S. (mult :: nat \<Rightarrow> nat \<Rightarrow> nat) m n = S)"))
+      |> the |> split_lines |> List.last |> equal annotate);
+  val _ = check "annotated, it reads"
+    (reads ctxt "\<forall>S. magma (S::nat magma) \<lbrakk>structure\<rbrakk> \<longrightarrow> (\<forall>S. (m::nat) * n = S)"
+      "\<forall>S. magma S \<longrightarrow> (\<forall>T. magma.mult S (m::nat) n = T)");
+end;
+\<close>
+
 end
