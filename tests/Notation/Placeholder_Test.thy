@@ -284,7 +284,7 @@ val _ = check "one combination fits, the other way round"
   (reads ctxt "z \<circledast> (x \<boxplus> y)" "sx.sop B z (rop x y)");
 fun check_batch c ss = Syntax.check_terms c (map (Syntax.parse_term c) ss);
 (*also where each term is a statement of its own: they share the placeholders and their decision*)
-val _ = [ctxt, Concept_Notation.separate_statements ctxt] |> List.app (fn c =>
+val _ = [ctxt, Proof_Context.separate_statements ctxt] |> List.app (fn c =>
   (check "one combination fits, across a batch"
     (ListPair.allEq (op aconv)
       (check_batch c ["x \<boxplus> y = w", "w \<circledast> z = w"], check_batch ctxt ["rop x y = w", "sx.sop B w z = w"]));

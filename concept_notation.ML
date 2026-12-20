@@ -78,7 +78,6 @@ sig
   val key_lines: Proof.context -> string * candidate list -> string list
   val notation_lines: Proof.context -> {names: bool} -> string list
   val notations_text: Proof.context -> {names: bool} -> string
-  val separate_statements: Proof.context -> Proof.context
   val separate_terms: int list -> Proof.context -> Proof.context
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
@@ -3490,19 +3489,21 @@ fun named_bounds ({binders, ...}: place) t =
 (*A mark of the batch with its scope: the root of the subterm that it governs, and the depth
   there, from which the loose bound variables of its structure count; none for the whole
   statement.  bracket: of a mark of the command's bracket, its number there.  own: it is in a term
-  that is a statement of its own (4.6), and governs only that term.  path: the place of the mark.*)
+  that is a statement of its own (4.6, 4.8), and governs only that term.  path: the place of the
+  mark.*)
 type scope = {root: int list, depth: int};
 type batch_mark =
  {source: source, scope: scope option, bracket: int option, own: bool, path: int list};
 
 (*Whether the term of a batch at an index is a statement of its own: its marks for the whole
   statement govern only it, before those of the other terms; it is read after them and hands on
-  no mark.  separate_statements: each term, a proposition of a header's clause (design 6);
-  separate_terms: those at the indices, the values of an instance (4.6).  All terms share type
-  inference and the placeholders.*)
-structure Separate_Statements = Proof_Data (type T = int -> bool fun init _ = K false);
-val separate_statements = Separate_Statements.put (K true);
-fun separate_terms is = Separate_Statements.put (member (op =) is);
+  no mark.  Proof_Context.separate_statements: each term, a clause of a command (4.8) or a
+  proposition of a header's clause (design 6); separate_terms: those at the indices, the values of
+  an instance (4.6).  All terms share type inference and the placeholders.*)
+structure Separate_Terms = Proof_Data (type T = int list fun init _ = []);
+val separate_terms = Separate_Terms.put;
+fun is_separate ctxt i =
+  Proof_Context.statements_separate ctxt orelse member (op =) (Separate_Terms.get ctxt) i;
 
 (*block: the marks of the current proof block (level 2 of marks plan 4.1); marks: those of the
   batch, in the order read; outer: the marks of the outer statements and blocks (level 4);
@@ -3534,7 +3535,7 @@ fun governs own p0 scope p = holds scope p andalso (not own orelse hd p0 = hd p)
   annotations, the inner scope first, those of one scope in writing order.  Level 3: the marks for
   the whole statement or the whole clause, as the closure of a clause gives no order (4.3): those
   of the bracket in its order; then in writing order, those in a term that is a statement of its
-  own (4.6) first.*)
+  own (4.6, 4.8) first.*)
 fun batch_sources_at ({marks, ...}: env) ({path, depth, closure, ...}: place) =
   let
     fun at_depth ({source, scope = SOME {depth = d, ...}, ...}: batch_mark) =
@@ -3718,15 +3719,19 @@ fun one_type_per_structure thy (sources: source list) =
 
 (*The terms ts of a batch and env after pass 1 of read_marks, with one set of inference
   parameters per structure term (10.6): the marks of the batch on one structure, with the sources
-  that the context carries on it, at one type (structure_types); those with loose bound variables
-  only within one scope.  next: the next free index of the batch.*)
+  that the context carries on it, at one type (structure_types); those that govern only their own
+  term (own) within it, with those for all terms; those with loose bound variables only within one
+  scope.  next: the next free index of the batch.*)
 fun share_parameters thy next (ts, env as {block, marks, outer, structures}: env) =
   let
     val (closed, others) =
       List.partition (fn {source, ...}: batch_mark =>
         not (Term.is_open (written_structure (#structure_term source)))) marks;
+    val (own, common) = List.partition #own closed;
+    val per_term = if null own then [[]] else partition_eq (op = o apply2 (hd o #path)) own;
     val groups =
-      (if null closed then [] else [map #source closed @ block @ outer @ structures]) @
+      (if null closed then []
+       else map (fn ms => map #source (common @ ms) @ block @ outer @ structures) per_term) @
         map (map #source) (partition_eq (op = o apply2 #scope) others);
     val start = fold maxidx_of_sources groups (! next);
     val (tyenv, maxidx) = structure_types thy start groups;
@@ -4331,7 +4336,8 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
   with it, and the type written on a binder that a mark in its body needs is read for its slot
   before its body (R1); the rest, binders included, are read at the end by all the marks whose
   scopes hold their places.  A short name read early that only a later mark provides is an error
-  (R2).  The marks on one structure term share their inference parameters (share_parameters).
+  (R2).  The marks on one structure term that can govern one place share their inference
+  parameters (share_parameters).
   The terms with the structures read, and env with the marks.*)
 fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
   let
@@ -4409,19 +4415,19 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
                   drop (depth - run_depth) (map #typ binders))
               end));
 
-    (*a mark of the kind at the place: whether it governs only its own term; its number in the
-      bracket*)
-    fun own kind (at: place) = kind = Mark andalso Separate_Statements.get ctxt (hd (#path at));
+    (*a mark of the kind at the place: whether it is own (batch_mark), as one of the bracket never
+      is; its number in the bracket*)
+    fun own kind (at: place) = kind <> Bracket andalso is_separate ctxt (hd (#path at));
     val bracket_numbers =
       nodes |> map_filter (fn (m, at, nest) => if #kind m = Bracket then SOME (#path at, nest) else NONE);
     fun bracket_number (at: place) = AList.lookup (op =) bracket_numbers (#path at);
 
     (*whether the mark of the kind at the place, with the scope, counts for what is read at the path
-      (R2, R3): it governs it; or it is on a variable of its clause, and the path is in a copy of a
-      mark of the bracket, as the bracket stands in every clause (5.5)*)
+      (R2, R3): it governs it; or it governs its whole clause, and the path is in a copy of a mark of
+      the bracket, as the bracket stands in every clause (5.5)*)
     fun counts_at path kind (at: place) (scope: scope option) =
       governs (own kind at) (#path at) scope path orelse
-      kind = Mark andalso is_some scope andalso Option.map #root scope = #closure at andalso
+      kind = Mark andalso (is_none scope orelse Option.map #root scope = #closure at) andalso
       exists (fn (m, at', _) =>
           #kind m = Bracket andalso is_prefix (op =) (#path (arg_place at')) path)
         nodes;
@@ -4837,7 +4843,7 @@ fun check written ctxt =
           let
             val next = Unsynchronized.ref (next_index ts0);
             val table = Unsynchronized.ref (Placeholders.get ctxt);
-            val separate = Separate_Statements.get ctxt;
+            val separate = is_separate ctxt;
             val (own, others) = List.partition (separate o #1) (map_index I ts0);
             val its = others @ own;
             val (ts, env) = read_marks ctxt next table (context_env ctxt) its;
@@ -6371,7 +6377,6 @@ val setup =
     Concept_Type.Where_Reading.add 0 where_reading #>
     Concept_Package.Header_Reading.add 0 header_reading #>
     Concept_Package.Header_Checked.add 0 header_checked #>
-    Concept_Package.Clause_Reading.add 0 (fn () => separate_statements) #>
     Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
       (refuse_structure_in_for ctxt keyword vars; refuse_index_in_for ctxt vars)) #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>

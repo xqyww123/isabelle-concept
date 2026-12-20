@@ -131,7 +131,6 @@ sig
   structure For_Variables: HOOKS
     where type arg = Proof.context * string * (binding * string option * mixfix) list
     and type state = unit
-  structure Clause_Reading: HOOKS where type arg = unit and type state = Proof.context
   structure Header_Reading: HOOKS
     where type arg = {concept: string}
     and type state = Proof.context * (binding * term list) list list
@@ -409,10 +408,6 @@ structure For_Variables =
   Hooks(type arg = Proof.context * string * (binding * string option * mixfix) list
     type state = unit);
 
-(*the context in which the propositions of a clause are checked together: zone D's, where each
-  is a statement of its own (CONCEPT_DESIGN_A_DECLARATION.md 2.2)*)
-structure Clause_Reading = Hooks(type arg = unit type state = Proof.context);
-
 (*the context in which the clauses are checked, with the assumptions per clause, each by its
   name with its propositions, parsed and closed, not checked: zone D's, given the concept's full
   name, which hands back the same shape with some propositions in their checked form
@@ -518,8 +513,9 @@ fun read_assumptions thy name
                 SOME x' => Free (x', T)
               | NONE => a)
             | a => a);
+        (*each proposition is a statement of its own (CONCEPT_DESIGN_A_DECLARATION.md 2.2)*)
         val checked =
-          Syntax.check_props (Clause_Reading.invoke (Context.Proof clause_ctxt) () clause_ctxt)
+          Syntax.check_props (Proof_Context.separate_statements clause_ctxt)
             (map rename (maps #2 asms));
         (*the variables of the for with the types that the check gave them, each bound by the
           name that the user wrote (Proof.gen_assume)*)

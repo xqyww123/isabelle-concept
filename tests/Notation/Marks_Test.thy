@@ -449,23 +449,6 @@ val _ = check "a later mark under a binder that does not hold the place: the nam
   (twin_free "grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<And>G. grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True)");
 val _ = check "a later annotation: the name a variable"
   (twin_free "grp twin \<lbrakk>structure\<rbrakk> \<Longrightarrow> P ((x::'a) \<lbrakk>structure: grp (G::'a grp)\<rbrakk>)");
-(*R3 by the scope as read: in clause 2, carrier reads through the mark on M, which governs the
-  whole command, so the mark on mk carrier does too (4.8), as when the structure is written out*)
-fun two_clauses s =
-  error_of ("inductive r3j :: \"'a grp \<Rightarrow> bool\" for M :: \"'a mon\" and mk :: \"'a set \<Rightarrow> 'a grp\" where " ^
-    "\"mon (grp.mon twin) \<lbrakk>structure\<rbrakk> \<Longrightarrow> r3j twin\" | " ^
-    "\"mon M \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp (" ^ s ^ ") \<lbrakk>structure\<rbrakk> \<Longrightarrow> r3j (" ^ s ^ ")\"");
-val _ =
-  let val got = two_clauses "mk carrier" in
-    check ("R3 by the scope as read, from a later clause: " ^ the_default "(none)" got)
-      (got = SOME ("The name \"twin\" cannot be resolved inside \"mon (grp.mon twin)\"\n" ^
-        "Please write its structure: \"twin\<^bsub>mk carrier\<^esub>\"; " ^
-        "or if \"twin\" is meant as a variable, please fix it first\nAt command \"inductive\""))
-  end;
-val _ = check "R3 from a later clause, the structure written out"
-  (case two_clauses "mk (mon.carrier M)" of
-    SOME msg => String.isPrefix "The name \"twin\" cannot be resolved inside \"mon (grp.mon twin)\"" msg
-  | NONE => false);
 val _ = check "R3: a symbol"
   (error_of "lemma \"grp (F (x \<otimes> y)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
     SOME ("Notation \"\<otimes>\" cannot be resolved inside \"grp (F (x \<otimes> y))\"\n" ^
@@ -749,6 +732,31 @@ context smon begin
 notation smult (infixl \<open>*\<close> 70)
 end
 
+text \<open>A borrowed symbol in a clause without a mark is Isabelle's, whatever another clause marks (4.8).\<close>
+
+inductive rsb :: "nat smon \<Rightarrow> nat \<Rightarrow> bool" for G where
+  a: "rsb G (x * y)" if "smon G" (structure) | b: "rsb G (x * y)"
+
+ML \<open>
+val _ =
+  let fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop \<^context> s) in
+    check "a borrowed symbol in the clause with the mark"
+      (same_rule @{thm rsb.a} "smon G \<Longrightarrow> rsb G (smon.smult G x y)");
+    check "and in the other" (same_rule @{thm rsb.b} "rsb G (times x y)")
+  end;
+(*the type that one clause gives a structure term decides nothing in another*)
+val _ = ["", "for n"] |> List.app (fn fixing =>
+  let
+    val msg = the_default "(none)" (run \<^theory>
+      ("consts psmon :: \"nat \<Rightarrow> 'a smon\" " ^
+        "inductive rsc :: \"nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> bool\" " ^ fixing ^ " where " ^
+        "\"rsc n (x * y) c\" if \"smon (psmon n)\" (structure) | \"rsc n m (x * y)\" if \"smon (psmon n)\" (structure)"));
+  in
+    check ("ambiguous in its clause, whatever is fixed: " ^ msg)
+      (String.isPrefix "Ambiguous notation \"*\"" msg)
+  end);
+\<close>
+
 ML \<open>
 (*R3 by the scope as read: the later mark on H carrier reads carrier through the mark on G, so its
   scope is the body of \<And>G, which does not hold the earlier mark (2.4, 5.5)*)
@@ -956,8 +964,8 @@ val _ = check "marks on the variables of the closure in the order written"
 \<close>
 
 text \<open>The closure of a clause gives no order (4.3, 4.4, 4.8): a variable that the command or the
-  context fixes makes no difference, in the bracket and in the clauses; a mark for the whole
-  command written in an earlier clause comes before the clause's own.\<close>
+  context fixes makes no difference, in the bracket and in the clauses; nor does a mark in another
+  clause, before or after.\<close>
 
 inductive ob :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G where (structure "G" :: "'a grp" and "H" :: "'a grp")
   "ob G H (x \<otimes> y)"
@@ -994,14 +1002,216 @@ val _ = check "marks in a clause, the second variable fixed by for"
   (same_rule @{thm oc'.intros} ("grp H \<Longrightarrow> grp G \<Longrightarrow> oc' G H (" ^ H ^ ")"));
 val _ = check "a bracket on a fixed variable, a mark on the clause's"
   (same_rule @{thm od.intros} ("grp (H::'a grp) \<Longrightarrow> od G (" ^ G ^ ")"));
-val _ = check "a mark for the whole command in an earlier clause"
-  (same_rule @{thm oe.e2} ("grp (H::'a grp) \<Longrightarrow> oe G (" ^ G ^ ")"));
-val _ = check "a mark for the whole command in a later clause"
+val _ = check "a mark on a variable of for in an earlier clause"
+  (same_rule @{thm oe.e2} ("grp (H::'a grp) \<Longrightarrow> oe G (" ^ H ^ ")"));
+val _ = check "a mark on a variable of for in a later clause"
   (same_rule @{thm oe'.e2} ("grp (H::'a grp) \<Longrightarrow> oe' G (" ^ H ^ ")"));
 val _ = check "a binder written in the clause comes first"
   (same_rule @{thm of'.intros} ("grp H \<Longrightarrow> of' G H (" ^ H ^ ")"));
 val _ = check "a bracket, the first variable fixed by the context"
   (same_rule @{thm og.intros} ("og G H (" ^ G ^ ")"));
+\<close>
+
+text \<open>A mark written in a clause, in its quotes or after a premise of its if, governs that clause
+  and no other, whoever fixes the variables of its structure (4.8).\<close>
+
+inductive ra1 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G and H where
+  a: "ra1 G H (x \<otimes> y)" if "grp G" (structure) | b: "ra1 G H (x \<otimes> y)" if "grp H" (structure)
+inductive ra2 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" where
+  a: "ra2 G H (x \<otimes> y)" if "grp G" (structure) for G H
+| b: "ra2 G H (x \<otimes> y)" if "grp H" (structure) for G H
+coinductive ra3 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" where
+  a: "ra3 G H (x \<otimes> y)" if "grp G" (structure) | b: "ra3 G H (x \<otimes> y)" if "grp H" (structure)
+inductive ra4 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G and H where
+  a: "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ra4 G H (x \<otimes> y)" | b: "grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> ra4 G H (x \<otimes> y)"
+inductive_set ra5 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a set" for G and H where
+  a: "x \<otimes> y \<in> ra5 G H" if "grp G" (structure) | b: "x \<otimes> y \<in> ra5 G H" if "grp H" (structure)
+context fixes G H :: "'a grp" begin
+inductive ra6 :: "'a \<Rightarrow> bool" where
+  a: "ra6 (x \<otimes> y)" if "grp G" (structure) | b: "ra6 (x \<otimes> y)" if "grp H" (structure)
+fun ra7 :: "nat \<Rightarrow> 'a \<Rightarrow> 'a" where
+  "ra7 0 x = (if grp G \<lbrakk>structure\<rbrakk> then x \<otimes> x else x)"
+| "ra7 (Suc n) x = (if grp H \<lbrakk>structure\<rbrakk> then x \<otimes> x else x)"
+function ra10 :: "'a \<Rightarrow> 'a" where "ra10 x = x \<otimes> x" if "grp G" (structure) | "ra10 x = x" if "\<not> grp G"
+  ML_val \<open>
+    val _ = check "function: a mark after if does not reach the proof"
+      (null (outer_terms \<^context>) andalso no_bracket \<^context>);
+  \<close>
+  by auto
+end
+text \<open>the bracket comes before the clause's own mark, its variable fixed too\<close>
+inductive ra11 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G and H where (structure "G" :: "'a grp")
+  a: "ra11 G H (x \<otimes> y)" | b: "ra11 G H (x \<otimes> y)" if "grp H" (structure)
+text \<open>one structure term marked in two clauses has the type that each clause gives it\<close>
+consts pgrp :: "nat \<Rightarrow> 'a grp"
+inductive ra12 :: "nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> bool" where
+  a: "ra12 n (x \<otimes> y) c" if "grp (pgrp n)" (structure) | b: "ra12 n m (x \<otimes> y)" if "grp (pgrp n)" (structure)
+inductive ra13 :: "nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> bool" for n where
+  a: "ra13 n (x \<otimes> y) c" if "grp (pgrp n)" (structure) | b: "ra13 n m (x \<otimes> y)" if "grp (pgrp n)" (structure)
+text \<open>so has one in annotations\<close>
+inductive ra14 :: "nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> bool" where
+  a: "ra14 n ((x \<otimes> y) \<lbrakk>structure: grp (pgrp n)\<rbrakk>) c" | b: "ra14 n m ((x \<otimes> y) \<lbrakk>structure: grp (pgrp n)\<rbrakk>)"
+inductive ra15 :: "nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> bool" for n where
+  a: "ra15 n ((x \<otimes> y) \<lbrakk>structure: grp (pgrp n)\<rbrakk>) c" | b: "ra15 n m ((x \<otimes> y) \<lbrakk>structure: grp (pgrp n)\<rbrakk>)"
+text \<open>the structures of both clauses, and one that reads by the mark before it in its clause\<close>
+inductive ra8 :: "'a mon \<Rightarrow> ('a set \<Rightarrow> 'a grp) \<Rightarrow> 'a grp \<Rightarrow> bool" for M and mk where
+  a: "ra8 M mk twin" if "mon (grp.mon twin)" (structure)
+| b: "ra8 M mk (mk carrier)" if "mon M" (structure) and "grp (mk carrier)" (structure)
+primrec ra9 :: "nat \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> 'a" where
+  "ra9 0 G x = (if grp G \<lbrakk>structure\<rbrakk> then x \<otimes> x else x)"
+| "ra9 (Suc n) H x = (if grp H \<lbrakk>structure\<rbrakk> then ra9 n H x \<otimes> x else x)"
+
+ML \<open>
+val ctxt = \<^context>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+fun on K = "mon.mult (grp.mon " ^ K ^ ") (x::'a) y";
+val _ =
+  [("ra1", @{thms ra1.a ra1.b}), ("ra2", @{thms ra2.a ra2.b}), ("ra3", @{thms ra3.a ra3.b}),
+    ("ra4", @{thms ra4.a ra4.b})]
+  |> List.app (fn (c, [a, b]) =>
+    (check ("the mark of the first clause: " ^ c)
+      (same_rule a ("grp (G::'a grp) \<Longrightarrow> " ^ c ^ " G H (" ^ on "G" ^ ")"));
+     check ("the mark of the second clause: " ^ c)
+      (same_rule b ("grp (H::'a grp) \<Longrightarrow> " ^ c ^ " G H (" ^ on "H" ^ ")"))));
+val _ = check "inductive_set: the mark of each clause"
+  (same_rule @{thm ra5.a} ("grp (G::'a grp) \<Longrightarrow> " ^ on "G" ^ " \<in> ra5 G H") andalso
+   same_rule @{thm ra5.b} ("grp (H::'a grp) \<Longrightarrow> " ^ on "H" ^ " \<in> ra5 G H"));
+val _ = check "the bracket before the clause's own mark"
+  (same_rule @{thm ra11.a} ("ra11 (G::'a grp) H (" ^ on "G" ^ ")") andalso
+   same_rule @{thm ra11.b} ("grp (H::'a grp) \<Longrightarrow> ra11 G H (" ^ on "G" ^ ")"));
+val _ = [("ra12", @{thm ra12.a}, @{thm ra12.b}), ("ra13", @{thm ra13.a}, @{thm ra13.b})]
+  |> List.app (fn (c, a, b) => check ("one structure term at the type of each clause: " ^ c)
+    (same_rule a ("grp (pgrp n :: nat grp) \<Longrightarrow> " ^ c ^ " n (mon.mult (grp.mon (pgrp n)) x y) c") andalso
+     same_rule b ("grp (pgrp n :: bool grp) \<Longrightarrow> " ^ c ^ " n m (mon.mult (grp.mon (pgrp n)) x y)")));
+val _ = [("ra14", @{thm ra14.a}, @{thm ra14.b}), ("ra15", @{thm ra15.a}, @{thm ra15.b})]
+  |> List.app (fn (c, a, b) => check ("annotated at the type of each clause: " ^ c)
+    (same_rule a (c ^ " n (mon.mult (grp.mon (pgrp n)) x y) c") andalso
+     same_rule b (c ^ " n m (mon.mult (grp.mon (pgrp n)) x y)")));
+val _ = check "variables that the context fixes"
+  (same_rule @{thm ra6.a} ("grp (G::'a grp) \<Longrightarrow> ra6 G H (" ^ on "G" ^ ")") andalso
+   same_rule @{thm ra6.b} ("grp (H::'a grp) \<Longrightarrow> ra6 G H (" ^ on "H" ^ ")"));
+val _ = check "fun: the mark of each equation"
+  (same_rule @{thm ra7.simps(1)} "ra7 G H 0 x = (if grp G then mon.mult (grp.mon G) (x::'a) x else x)" andalso
+   same_rule @{thm ra7.simps(2)} "ra7 G H (Suc n) x = (if grp H then mon.mult (grp.mon H) (x::'a) x else x)");
+val _ = check "primrec: the mark of each equation"
+  (same_rule @{thm ra9.simps(1)} "ra9 0 G x = (if grp G then mon.mult (grp.mon G) (x::'a) x else x)" andalso
+   same_rule @{thm ra9.simps(2)}
+    "ra9 (Suc n) H x = (if grp H then mon.mult (grp.mon H) (ra9 n H x) (x::'a) else x)");
+val _ = check "a name that another clause's mark provides: a variable"
+  (same_rule @{thm ra8.a} "mon (grp.mon (twin::'a grp)) \<Longrightarrow> ra8 M mk twin");
+val _ = check "a mark read by the mark before it in its clause"
+  (same_rule @{thm ra8.b}
+    "mon (M::'a mon) \<Longrightarrow> grp (mk (mon.carrier M)) \<Longrightarrow> ra8 M mk (mk (mon.carrier M))");
+
+(*where no mark governs*)
+fun error_of text = run \<^theory> text;
+val no_structure =
+  "Notation \"\<otimes>\" cannot be resolved: no structure here provides it\n" ^
+  "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant\n";
+val marked_clause = "\"rb G x\" if \"grp G\" (structure)" and plain_clause = "\"rb G (x \<otimes> y)\"";
+val _ = [(marked_clause, plain_clause), (plain_clause, marked_clause)] |> List.app (fn (c1, c2) =>
+  check_text "a clause without a mark"
+    (error_of ("inductive rb :: \"'a grp \<Rightarrow> 'a \<Rightarrow> bool\" for G where " ^ c1 ^ " | " ^ c2))
+    (SOME (no_structure ^ "At command \"inductive\"")));
+
+(*in the other commands with premises after if*)
+val _ = check_text "definition: the whole statement"
+  (error_of ("definition rd :: \"'a grp \<Rightarrow> 'a \<Rightarrow> 'a\" where \"rd G x = x \<otimes> x\" if \"grp G\" (structure) " ^
+    "ML \<open>if Thm.prop_of @{thm rd_def} aconv Logic.varify_global (Syntax.read_prop \<^context> " ^
+    "\"grp G \<Longrightarrow> rd G (x::'a) = mon.mult (grp.mon G) x x\") then () else error \"differs\"\<close>")) NONE;
+val _ = check_text "axiomatization: every conclusion"
+  (error_of ("axiomatization rx :: \"'a grp \<Rightarrow> 'a \<Rightarrow> bool\" where rx1: \"rx G (x \<otimes> x)\" and rx2: \"rx G (x \<otimes> y)\" " ^
+    "if \"grp G\" (structure) for G :: \"'a grp\"")) NONE;
+
+(*where (structure) is no syntax, and a premise that is no concept fact*)
+fun syntax_error text =
+  (case error_of text of SOME msg => String.isPrefix "Outer syntax error" msg | NONE => false);
+val _ = check "after the conclusion of a clause"
+  (syntax_error "inductive rb :: \"'a grp \<Rightarrow> bool\" for G where \"rb G\" (structure)");
+val _ = check "a pattern after a premise of if"
+  (syntax_error "inductive rb :: \"'a grp \<Rightarrow> bool\" for G where \"rb G\" if \"grp G\" (is ?P)");
+val _ = check "a pattern after (structure)"
+  (syntax_error "inductive rb :: \"'a grp \<Rightarrow> bool\" for G where \"rb G\" if \"grp G\" (structure) (is ?P)");
+val _ = check_text "no concept fact after if"
+  (error_of "inductive rb :: \"'a set \<Rightarrow> bool\" where \"rb A\" if \"finite A\" (structure)")
+  (SOME "The marked term \"finite A\" must be a concept fact\nAt command \"inductive\"");
+\<close>
+
+text \<open>A type written on a clause's own for counts in the clause, as one on the command's for (4.8).\<close>
+
+inductive ft1 where "ft1 x" for x :: nat
+inductive ft2 where "ft2 x" if "y = y" for x :: nat and y :: bool
+fun ft3 where "ft3 x = x" for x :: nat
+primrec ft4 where "ft4 d 0 = d" for d :: bool | "ft4 d (Suc n) = ft4 d n" for d
+inductive ft5 where "ft5 x y" for x :: nat | "ft5 x y" for y :: bool
+inductive ft6 where "ft6 x y" for x :: 'a and y :: 'a
+inductive ft7 for a :: nat where "ft7 a x"
+inductive ft8 where "ft8 a x" for a :: nat
+fun ft9 :: "'a::order \<Rightarrow> 'a \<Rightarrow> bool" where "ft9 x y = (x \<le> y)" for x y :: 'a
+inductive ft10 :: "nat \<Rightarrow> bool" where "ft10 (x * y)" if "smon G" (structure) for G :: "nat smon"
+context fixes G :: "nat smon" begin
+inductive ft11 :: "nat \<Rightarrow> bool" where "ft11 (x * y)" if "smon G" (structure)
+end
+
+ML \<open>
+fun same_type (c, T) =
+  let val U = Sign.the_const_type \<^theory> c in
+    check (c ^ " :: " ^ Syntax.string_of_typ \<^context> U) (Type.raw_equiv (U, Logic.varifyT_global T))
+  end;
+val _ =
+  [(\<^const_name>\<open>ft1\<close>, \<^typ>\<open>nat \<Rightarrow> bool\<close>),
+   (\<^const_name>\<open>ft2\<close>, \<^typ>\<open>nat \<Rightarrow> bool\<close>),
+   (\<^const_name>\<open>ft3\<close>, \<^typ>\<open>nat \<Rightarrow> nat\<close>),
+   (\<^const_name>\<open>ft4\<close>, \<^typ>\<open>bool \<Rightarrow> nat \<Rightarrow> bool\<close>),
+   (\<^const_name>\<open>ft5\<close>, \<^typ>\<open>nat \<Rightarrow> bool \<Rightarrow> bool\<close>),
+   (\<^const_name>\<open>ft6\<close>, \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> bool\<close>),
+   (\<^const_name>\<open>ft7\<close>, \<^typ>\<open>nat \<Rightarrow> 'a \<Rightarrow> bool\<close>),
+   (\<^const_name>\<open>ft8\<close>, \<^typ>\<open>nat \<Rightarrow> 'a \<Rightarrow> bool\<close>)] |> List.app same_type;
+val ctxt = \<^context>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+val _ = check "a variable of a premise only" (same_rule @{thm ft2.intros} "(y::bool) = y \<Longrightarrow> ft2 x");
+val _ = check "the structure at the type on the clause's own for"
+  (same_rule @{thm ft10.intros} "smon (G::nat smon) \<Longrightarrow> ft10 (smon.smult G x y)");
+val _ = check "as where the context fixes it"
+  (same_rule @{thm ft11.intros} "smon (G::nat smon) \<Longrightarrow> ft11 G (smon.smult G x y)");
+fun fails_with s text =
+  let val msg = the_default "(none)" (run \<^theory> text)
+  in check ("refused, " ^ s ^ ": " ^ msg) (String.isSubstring s msg) end;
+val _ = fails_with "Clash of types" "inductive bad :: \"bool \<Rightarrow> bool\" where \"bad x\" for x :: nat";
+val _ = fails_with "Inconsistent sort constraints for type variable"
+  "inductive bad where \"bad x\" if \"(y :: 'a::order) = y\" for x :: 'a";
+\<close>
+
+text \<open>Specification.read_multi_specs: the mark in the input of a premise, read alike before and after a
+  common parameter moves from the clauses to the command; the context that comes back treats its
+  statements as usual.\<close>
+
+ML \<open>
+local
+  val structure_premise =
+    Syntax.add_structure_mark Position.none o Syntax.implode_input o Input.string;
+  val G = (Binding.name "G", SOME "'a grp", NoSyn) and H = (Binding.name "H", SOME "'a grp", NoSyn);
+  val rc = (Binding.name "rc", SOME "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool", NoSyn);
+  fun clause K vars =
+    ((Binding.empty_atts, "rc G H (x \<otimes> y)"), [structure_premise ("grp " ^ K)], vars);
+  (*without types, the variables that the clause closes free*)
+  fun plain t =
+    Term.subst_bounds (rev (map Free (Term.strip_qnt_vars "Pure.all" t)), Term.strip_qnt_body "Pure.all" t)
+    |> Term.map_types (K dummyT);
+  fun read vars specs =
+    let val ((_, rules), ctxt') = Specification.read_multi_specs (rc :: vars) specs \<^context>
+    in (map (plain o #2) rules, ctxt') end;
+in
+  val (apart, ctxt1) = read [] [clause "G" [G, H], clause "H" [G, H]];
+  val (moved, ctxt2) = read [G, H] [clause "G" [], clause "H" []];
+  val expected =
+    ["grp G \<Longrightarrow> rc G H (mon.mult (grp.mon G) x y)", "grp H \<Longrightarrow> rc G H (mon.mult (grp.mon H) x y)"]
+    |> map (plain o Syntax.read_prop ctxt1);
+  val _ = check "the parameters in the clauses" (eq_list (op aconv) (apart, expected));
+  val _ = check "the parameters moved to the command" (eq_list (op aconv) (moved, expected));
+  val _ = check "the context that comes back"
+    (not (exists Proof_Context.statements_separate [ctxt1, ctxt2]));
+end;
 \<close>
 
 text \<open>The structure terms of the marks of one bracket: each uses those written before it there, in every
@@ -1024,8 +1234,8 @@ val _ = List.app (fn msg =>
       "Please write its structure: \"\<otimes>\<^bsub>G\<^esub>\"\nAt command \"inductive\""))) (got' :: got);
 \<close>
 
-text \<open>a mark written in a clause, on a variable of the clause, counts as a later one for the bracket,
-  whatever is fixed and whichever clause it is in; one that a written binder limits does not\<close>
+text \<open>a mark written in a clause counts as a later one for the bracket, whatever is fixed and
+  whichever clause it is in; one that a written binder limits does not\<close>
 
 ML \<open>
 fun with_clauses fixing (c1, c2) =
@@ -1033,7 +1243,7 @@ fun with_clauses fixing (c1, c2) =
     " where (structure \"shift (a \<otimes> a) H\" :: \"'a grp\") " ^ c1 ^ " | " ^ c2));
 val plain = "\"ph H a\"" and marked = "\"grp (K :: 'a grp) \<lbrakk>structure\<rbrakk> \<Longrightarrow> ph H a\"";
 val bound = "\"(\<And>K :: 'a grp. grp K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True) \<Longrightarrow> ph H a\"";
-val _ = ["", "for H", "for H and a"] |> List.app (fn fixing =>
+val _ = ["", "for H", "for H and a", "for H and K"] |> List.app (fn fixing =>
   [(plain, marked), (marked, plain)] |> List.app (fn clauses =>
     let val msg = with_clauses fixing clauses in
       check ("a mark in a clause provides the symbol, " ^ quote fixing ^ ": " ^ msg)
@@ -1045,6 +1255,19 @@ val _ = ["", "for H and a"] |> List.app (fn fixing =>
     check ("a mark under a written binder does not count: " ^ msg)
       (String.isPrefix "Notation \"\<otimes>\" cannot be resolved" msg andalso not (String.isSubstring "inside" msg))
   end);
+\<close>
+
+text \<open>so does a mark in a value of an instance (4.6)\<close>
+
+ML \<open>
+val _ =
+  let
+    val msg = the_default "(none)" (error_of ("concept_instance pv: mon where (structure \"shift (a \<otimes> a) H\" :: \"'a grp\") " ^
+      "carrier = \"{x :: 'a. grp K \<lbrakk>structure\<rbrakk>}\" mult = \"\<lambda>x y. x\" for H K :: \"'a grp\" and a by -"));
+  in
+    check ("a mark in a value of an instance provides the symbol: " ^ msg)
+      (String.isPrefix "Notation \"\<otimes>\" cannot be resolved inside \"grp (shift (a \<otimes> a) H)\"" msg)
+  end;
 \<close>
 
 text \<open>the copies of a mark of the bracket in the other clauses, and in the premises after "if", are no
@@ -1452,12 +1675,12 @@ val _ = check "one statement: the mark of one proposition governs the other"
   (map2 (curry (op aconv)) (check_together ctxt batch)
     (check_together ctxt ["grp G", "mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) y x"])
    = [true, true]);
-val got = message (fn () => check_together (Concept_Notation.separate_statements ctxt) batch);
+val got = message (fn () => check_together (Proof_Context.separate_statements ctxt) batch);
 val _ = check ("separate statements: the mark governs only its own proposition: " ^ quote got)
   (String.isPrefix "Notation \"\<otimes>\"" got andalso String.isSubstring "no structure here provides it" got);
 val _ = check "separate statements: a mark in the proposition itself"
   (map2 (curry (op aconv))
-    (check_together (Concept_Notation.separate_statements ctxt)
+    (check_together (Proof_Context.separate_statements ctxt)
       ["grp G", "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = y \<otimes> x"])
     (check_together ctxt
       ["grp G", "grp G \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = mon.mult (grp.mon G) y x"])

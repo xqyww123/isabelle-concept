@@ -847,13 +847,20 @@ ML \<open>
   val with_K = "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H";
   val with_K_H = "monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H";
   val _ =
-    [with_K, with_K_H] |> List.app (fn c => ["", "for H"] |> List.app (fn fixing =>
+    [with_K, with_K_H] |> List.app (fn c => ["", "for H", "for H and K"] |> List.app (fn fixing =>
       [("tc H", c), (c, "tc H")] |> List.app (fn cs =>
         check_late (clauses fixing cs)
           "The type name \"q\" (line 1) in the type of the structure \"H\" cannot be read yet: only the structure \"K\", written after \"H\", provides it"
           "\"K\" before \"H\"")));
   val _ = [("tc H", "monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H"), ("monoid H \<lbrakk>structure\<rbrakk> \<Longrightarrow> tc H", "tc H")]
     |> List.app (fn cs => \<^assert> (String.isSubstring "no structure here provides it" (clauses "" cs)));
+  (*a mark in a clause provides its type names in that clause only, its variable fixed too (4.8)*)
+  val with_q = "\"\<And>y :: q. y = y \<Longrightarrow> td G\"" and marked = " if \"monoid G\" (structure)";
+  fun clauses' cs = run_in \<^theory>
+    ("inductive td :: \"nat monoid \<Rightarrow> bool\" for G where " ^ space_implode " | " cs);
+  val _ = check (clauses' [with_q ^ marked]) "no error";
+  val _ = [[with_q ^ marked, with_q], [with_q, with_q ^ marked]] |> List.app (fn cs =>
+    \<^assert> (String.isSubstring "no structure here provides it" (clauses' cs)));
   (*no later provider of a structure is a mark on that structure: one on a parameter of an
     instance; one of the bracket or of a clause on the structure of an annotation in a mark of the
     bracket, in either clause order*)
@@ -1087,6 +1094,14 @@ text \<open>a mark of the statement on a declared structure: the short names aft
   declared type; a written "_" leaves the type of the structure unknown (12.8)\<close>
 
 lemma fixes G :: "nat monoid" assumes "monoid G \<lbrakk>structure\<rbrakk>" fixes x :: q shows "x = (x :: nat list)"
+  by (rule refl)
+
+(*the type of the structure on the own for of a clause (4.8)*)
+inductive te where "te y" if "monoid G" (structure) and "\<And>z :: q. z = y" for G :: "nat monoid"
+ML \<open>val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>te\<close> = \<^typ>\<open>nat list \<Rightarrow> bool\<close>)\<close>
+
+(*the type of the structure declared after its mark, before the type (10.6)*)
+lemma assumes "monoid G" (structure) constrains G :: "nat monoid" fixes x :: q shows "x = (x :: nat list)"
   by (rule refl)
 
 context fixes G :: "nat monoid"

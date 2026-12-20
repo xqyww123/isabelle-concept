@@ -441,6 +441,8 @@ val _ = prints_lists "term with a mark in its text"
   "term \"monoid (G :: 'a monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = z\"" [];
 val _ = prints_lists "a mark of one clause"
   "inductive Rt :: \"'a \<Rightarrow> bool\" where \"monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> Rt ((x::'a) * y)\"" [];
+val _ = prints_lists "a mark after a premise of if"
+  "inductive Ri :: \"'a monoid \<Rightarrow> 'a \<Rightarrow> bool\" for G where \"Ri G (x * y)\" if \"monoid G\" (structure)" [];
 val _ = prints_lists "an annotation"
   "term \"((x::'a) * y) \<lbrakk>structure: monoid G\<rbrakk>\"" [];
 val _ = prints_lists "a mark under a binder"
