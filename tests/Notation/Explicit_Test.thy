@@ -407,6 +407,19 @@ context grp begin
 definition sq :: "'a \<Rightarrow> 'a" where "sq x = gi x"
 end
 
+ML \<open>
+local
+  fun same src expected =
+    let fun read input = Syntax.read_prop \<^context> (Syntax.implode_input input)
+    in check (Input.string_of src) (read src aconv read expected) end;
+in
+  val _ = same \<open>mon G \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> sq\<^bsub>G\<^esub> (x::nat) = x\<close>
+    \<open>mon (grp.mon G) \<Longrightarrow> grp G \<Longrightarrow> mon.sq (grp.mon G) (x::nat) = x\<close>;
+  val _ = same \<open>grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon G \<lbrakk>structure\<rbrakk> \<Longrightarrow> sq\<^bsub>G\<^esub> (x::nat) = x\<close>
+    \<open>grp G \<Longrightarrow> mon (grp.mon G) \<Longrightarrow> grp.sq G (x::nat) = x\<close>;
+end;
+\<close>
+
 context mon begin
 definition dbl :: "'a \<Rightarrow> 'a" (\<open>_\<sharp>\<close> [1000] 999) where "dbl x = x \<otimes> x"
 end

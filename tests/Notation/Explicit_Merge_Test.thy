@@ -302,9 +302,10 @@ lemma fixes G :: "'a grp" assumes "cg (THE K. G = K)" (structure) shows True
 proof -
   let ?S = "THE K. G = K"
   ML_val \<open>
-    (*as the subscript written out; both place the structure in the operation eta-contracted*)
     val _ = check "a bound term with an eta-redex: as the subscript written out"
       (reads \<^context> "x \<odot>\<^bsub>?S\<^esub> y" "x \<odot>\<^bsub>THE K. G = K\<^esub> y");
+    val _ = check "contract the entry, not the written structure"
+      (reads \<^context> "x \<odot>\<^bsub>?S\<^esub> y" "cg.cmult (THE K. G = K) x y");
   \<close>
   show True ..
 qed

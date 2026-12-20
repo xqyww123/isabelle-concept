@@ -667,6 +667,35 @@ end
 
 ML \<open>
 val ctxt = \<^context>;
+val _ = check "a split subscript types even the ambient structure"
+  (Syntax.read_term ctxt (Syntax.implode_input
+    \<open>hset\<^bsub>group.sub G (H::nat set)\<^esub> = H \<and> G = G\<close>) aconv
+   Syntax.read_term ctxt (Syntax.implode_input
+    \<open>group.sub.hset (H::nat set) = H \<and> (G::nat group) = G\<close>));
+val _ = check "the type on a split subscript is checked"
+  (case Exn.result (Syntax.read_term ctxt) (Syntax.implode_input
+      \<open>hset\<^bsub>(group.sub G H :: nat group)\<^esub> = H \<and> G = (G::bool group)\<close>) of
+    Exn.Exn (ERROR msg) => String.isPrefix "Type unification failed" (Protocol_Message.clean_output msg)
+  | _ => false);
+val _ =
+  let
+    fun observe _ ts =
+      (check "an instance parameter occurs only once before inference"
+        (Term.fold_aterms (fn Free ("H", _) => Integer.add 1 | _ => I) (hd ts) 0 = 1); ts);
+    val ctxt' = Context.proof_map (Syntax_Phases.term_check ~199 "observe" observe) ctxt;
+    val nested = Syntax.implode_input
+      \<open>hset\<^bsub>group.sub G (hset\<^bsub>group.sub G (H::nat set)\<^esub>)\<^esub>\<close>;
+  in check "nested split subscripts"
+    (Syntax.read_term ctxt' nested aconv Syntax.read_term ctxt (Syntax.implode_input
+      \<open>group.sub.hset (group.sub.hset (H::nat set))\<close>)) end;
+val _ = check "a split subscript under a binder"
+  (Syntax.read_term ctxt (Syntax.implode_input \<open>\<lambda>H. hset\<^bsub>group.sub (G::nat group) H\<^esub>\<close>) aconv
+   Syntax.read_term ctxt (Syntax.implode_input \<open>\<lambda>H::nat set. group.sub.hset H\<close>));
+val _ = check "a split subscript keeps an eta-redex in an instance parameter"
+  (Syntax.read_term ctxt (Syntax.implode_input
+     \<open>hset\<^bsub>group.sub (G::nat group) (p (\<lambda>x::nat. (f::nat \<Rightarrow> nat) x))\<^esub>\<close>) aconv
+   Syntax.read_term ctxt (Syntax.implode_input
+     \<open>group.sub.hset ((p (\<lambda>x::nat. (f::nat \<Rightarrow> nat) x))::nat set)\<close>));
 val hset = Syntax.read_term ctxt "group.sub.hset";
 val hset_t =
   list_comb (hset, map_index (fn (i, T) => Free ("v" ^ string_of_int i, T)) (binder_types (fastype_of hset)));

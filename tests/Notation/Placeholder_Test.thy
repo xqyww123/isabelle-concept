@@ -324,4 +324,90 @@ val _ = check "no combination: the trial reading refuses it"
 \<close>
 end
 
+section \<open>A single candidate that drops or repeats an argument (5.3 d)\<close>
+
+concept 'a base_op = elems :: "'a set"
+concept 'a relation_op = compare_op :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>\<lhd>\<close> 50)
+concept 'a first_op = "'a base_op" + r: "'a relation_op"
+  where compare_op = "\<lambda>x y. x \<in> elems"
+concept 'a twice_op = "'a base_op" + r: "'a relation_op"
+  where compare_op = "\<lambda>x y. x = y \<and> y \<in> elems"
+
+context first_op begin
+definition plain_op :: "nat \<Rightarrow> nat" where "plain_op x = x"
+end
+
+consts wrap_op :: "nat \<Rightarrow> nat base_op"
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  fun read src = Syntax.read_term ctxt (Syntax.implode_input src);
+  fun bad src =
+    let val msg = message (fn () => read src) in
+      check (Input.string_of src ^ ": " ^ the_default "accepted" msg)
+        (begins "Type unification failed" msg andalso
+          not (String.isSubstring "_concept_placeholder" (the msg)))
+    end;
+  fun same src expected =
+    check (Input.string_of src) (read src aconv read expected);
+  (*Between notation and inference y still occurs once. Only the non-linear
+    readings have a placeholder.*)
+  fun before_inference src expected =
+    let
+      val seen = Unsynchronized.ref NONE;
+      fun observe _ ts =
+        (seen := SOME (Term.fold_aterms (fn Free ("y", _) => Integer.add 1 | _ => I)
+           (hd ts) 0, not (null (Term.add_vars (hd ts) []))); ts);
+      val ctxt' = Context.proof_map (Syntax_Phases.term_check ~199 "observe" observe) ctxt;
+      val _ = Syntax.read_term ctxt' (Syntax.implode_input src);
+    in check (Input.string_of src) (! seen = SOME (1, expected)) end;
+in
+  val _ = before_inference \<open>x \<lhd>\<^bsub>first_op (G::nat base_op)\<^esub> y\<close> true;
+  val _ = before_inference \<open>x \<lhd>\<^bsub>twice_op (G::nat base_op)\<^esub> y\<close> true;
+  val _ = before_inference \<open>x \<lhd>\<^bsub>relation_op (G::nat relation_op)\<^esub> y\<close> false;
+  val _ = before_inference \<open>plain_op\<^bsub>wrap_op y\<^esub> 0\<close> true;
+  val _ = bad \<open>(0::nat) \<lhd>\<^bsub>first_op (G::nat base_op)\<^esub> True\<close>;
+  val _ = bad \<open>first_op (G::nat base_op) \<lbrakk>structure\<rbrakk> \<and> ((0::nat) \<lhd> Suc True)\<close>;
+  val _ = bad \<open>plain_op\<^bsub>first_op (wrap_op True)\<^esub> 0\<close>;
+  val _ = bad \<open>plain_op\<^bsub>first_op (wrap_op x)\<^esub> 0 = 0 \<and> x\<close>;
+  val _ = bad \<open>plain_op\<^bsub>G\<^esub> 0 = 0 \<and> G\<close>;
+  val _ = bad \<open>first_op (G::nat base_op) \<lbrakk>structure\<rbrakk> \<and> plain_op\<^bsub>(G::bool base_op)\<^esub> 0 = 0\<close>;
+  val _ = same \<open>(0::nat) \<lhd>\<^bsub>first_op (G::nat base_op)\<^esub> y \<and> y = y\<close>
+    \<open>0 \<in> base_op.elems (G::nat base_op) \<and> (y::nat) = y\<close>;
+  val _ = same \<open>plain_op\<^bsub>wrap_op x\<^esub> 0 = 0 \<and> x = x\<close>
+    \<open>first_op.plain_op 0 = 0 \<and> (x::nat) = x\<close>;
+  val _ = same \<open>\<lambda>y. (0::nat) \<lhd>\<^bsub>first_op (G::nat base_op)\<^esub> y\<close>
+    \<open>\<lambda>y::nat. 0 \<in> base_op.elems (G::nat base_op)\<close>;
+  val _ = same \<open>x \<lhd>\<^bsub>twice_op (G::nat base_op)\<^esub> y\<close>
+    \<open>x = y \<and> y \<in> base_op.elems (G::nat base_op)\<close>;
+  val _ = same \<open>first_op (G::nat base_op) \<lbrakk>structure\<rbrakk> \<and> x \<lhd> y \<and> y = y\<close>
+    \<open>first_op (G::nat base_op) \<and> x \<in> base_op.elems G \<and> (y::nat) = y\<close>;
+  val _ = check "a pattern is reduced after checking the unused operand"
+    (Proof_Context.read_term_pattern ctxt (Syntax.implode_input
+       \<open>x \<lhd>\<^bsub>first_op (G::nat base_op)\<^esub> ?y\<close>) aconv
+     read \<open>x \<in> base_op.elems (G::nat base_op)\<close>);
+  val _ = check "ambiguity in a discarded operand is still reported"
+    (begins "Ambiguous notation" (message (fn () => read
+      \<open>x \<lhd>\<^bsub>first_op (G::bool base_op)\<^esub> (p \<lhd>\<^bsub>G\<^esub> q)\<close>)));
+end;
+\<close>
+
+concept 'a child_op = "'a base_op" + witness_op :: 'a
+
+ML \<open>
+local
+  val src = Syntax.implode_input \<open>first_op (G::nat base_op) \<lbrakk>structure\<rbrakk> \<and>
+    plain_op\<^bsub>child_op.base_op G\<^esub> 0 = 0\<close>;
+  val (_, fixed) = Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>nat base_op\<close>, NoSyn)] \<^context>;
+in
+  val _ = check "the view in a discarded subscript types G"
+    (Syntax.read_term \<^context> src aconv Syntax.read_term \<^context> (Syntax.implode_input
+      \<open>first_op (child_op.base_op (G::nat child_op)) \<and> first_op.plain_op 0 = 0\<close>));
+  val _ = check "a mismatching view on a fixed structure is an ordinary type error"
+    (begins "Type unification failed" (message (fn () => Syntax.read_term fixed src)));
+end;
+\<close>
+
 end
