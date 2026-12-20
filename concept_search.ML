@@ -3519,7 +3519,7 @@ type premise_state =
  {rewriting: premise_rewriting, steps: int, goals: int, way: Intro.entry list option,
   at: at option};
 
-(*the premise states of the search in whose situation the solver of a closing runs (inside)*)
+(*the premise states for this closing in this search (inside_closing)*)
 structure Premise_States = Proof_Data
 (
   type T = premise_state list Subgoals.table Unsynchronized.ref option;
@@ -4018,8 +4018,11 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       fun unless_stopped x =
         if is_some around andalso out_of_goals () then raise Kernel.STOP else x;
 
-      (*the premise states of this search (premise_state_of)*)
-      val premise_states = Unsynchronized.ref (Subgoals.empty: premise_state list Subgoals.table);
+      (*A premise context made without a step bound of its own retains the search's open
+        counters.  Reusing it under limited_alone would count on those counters too.*)
+      fun new_states () = Unsynchronized.ref (Subgoals.empty: premise_state list Subgoals.table);
+      val premise_states = new_states ();
+      val bounded_states = if is_some (#bound closing) then premise_states else new_states ();
       (*the context for what the selector Simpset and a closing do in a situation of this
         search, for the goal or the step of this way.  for_closing puts on the context of a
         premise state what this puts for a closing*)
@@ -4035,8 +4038,10 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
             (SOME
               {levels = level :: levels, closing = closing, simpset = simpset,
                call_prems = call_prems, options = options, counted = counted, books = books})
-          |> Premise_States.put (SOME premise_states)
         end;
+      fun inside_closing ({bound, ...}: closing) way situation =
+        inside way situation
+        |> Premise_States.put (SOME (if is_some bound then bounded_states else premise_states));
 
       (*the marks of this search, and those of the searches around*)
       fun split_marks marks = List.partition (fn (id', _) => id' = id) marks;
@@ -4081,7 +4086,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
           (fn ctxt' =>
             run_solver closing' (#condition_solver_goal_limit options) (Lazy.force simpset)
               (gave_up situation) ctxt' (in_force, subgoal))
-          (inside way situation);
+          (inside_closing closing' way situation);
       (*The values of a set of variables that a rule leaves, in a situation of this search
         under the hypotheses in force around: the subgoals of the run are its conditions, each
         under those hypotheses, at the parameters as the step has them; no run is kept.  A
@@ -4099,7 +4104,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
           val _ = count way;
           val {taken, reached} =
             run_for_values closing' (#condition_solver_goal_limit options) (Lazy.force simpset)
-              (gave_up situation) (inside way situation)
+              (gave_up situation) (inside_closing closing' way situation)
               {in_force = length hyps, subgoals = map under_hyps conditions, free = free,
                watched = watched};
           (*a condition of the set that stays open, and of which no run of its own says more*)

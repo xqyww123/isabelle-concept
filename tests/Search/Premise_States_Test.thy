@@ -1,7 +1,7 @@
 (*the premise states of the ready-made solver simplifier (concept_search.ML, premise_state_of):
-  in one search, the premises L of the subgoals of conditions are simplified once for each
-  number of hypotheses in force and L, as asm_full_simp_tac simplifies them, and each condition
-  is then rewritten in the context that they leave; the simplification ends as asm_full_simp_tac
+  in one search, closings with and without a step bound of their own keep separate states
+  for the number of hypotheses in force and the premises L.  Each condition is rewritten in
+  the context left by simplifying L; the simplification ends as asm_full_simp_tac
   ends, on the subgoal L' ==> c'.  Each case states the outcome without premise states too; the
   cases that differ from it do so by design (the rules and procedures on an implication and
   those on the binders of the subgoal's parameters, fewer steps).  Every case is a search at an
@@ -184,6 +184,17 @@ declare pz_top_r [concept_intro] and pz_top0_r [concept_intro] and pz_sp_r [conc
   and pz_sv_r [concept_intro] and pz_sq_r [concept_intro] and pz_sb_r [concept_intro]
   and pz_sr_r [concept_intro]
 
+axiomatization
+  pz_arg :: "nat \<Rightarrow> nat \<Rightarrow> 'a pz"
+  and pz_val :: "nat \<Rightarrow> nat \<Rightarrow> 'a pz"
+  and gz :: "nat \<Rightarrow> nat"
+where
+  pz_arg_try [concept_intro]: "pA (n + 0) \<Longrightarrow> pz (pz_arg n (fz n))"
+  and pz_arg_r [concept_intro]: "pz (pz_arg n (gz n))"
+  and pz_val_try [concept_intro]: "pA (n + 0) \<Longrightarrow> pz (pz_val n (fz n))"
+  and pz_val_r [concept_intro]: "pz (pz_val n (gz a))"
+  and fz_eq: "pB n \<Longrightarrow> fz n = gz n"
+
 ML \<open>
 local
   val out_path =
@@ -319,6 +330,57 @@ local
   val ctxt0 = \<^context>;
   val ctxt = Config.put Concept_Search.instantiate_rule_variables false ctxt0;
 in
+
+(*The literal rule spends one outer step on pA (n + 0) and fails.  Closing the argument
+  equation under the same premise counts only on its own bound, also in a run for values.*)
+local
+  val arg_ctxt = Simplifier.add_simps @{thms fz_eq} ctxt;
+  val solver = Concept_Fact.concept_fact_solver {instantiate = false};
+  fun check_steps goal =
+    let
+      val prop = S.goal arg_ctxt ("pB n \<Longrightarrow> " ^ goal);
+      val st = Goal.init (Thm.cterm_of arg_ctxt prop);
+      fun solve c =
+        (case Seq.pull (Simplifier.solver c solver 1 st) of
+          SOME (st', _) => Thm.no_prems st'
+        | NONE => false);
+      fun check_run c n =
+        let
+          val (result, steps) = Simp_Steps.counting n solve c;
+          val label = goal ^ ", outer bound " ^ string_of_int n ^ ", steps " ^ string_of_int steps;
+        in
+          (case result of
+            Exn.Exn Simp_Steps.EXCEEDED => expect label (n = 0 andalso steps = 1)
+          | _ => expect label (Exn.release result andalso n > 0 andalso steps = 1))
+        end;
+      val made = Unsynchronized.ref 0;
+      val states =
+        {made = Unsynchronized.ref 0, found = Unsynchronized.ref 0,
+          noted = Unsynchronized.ref 0, met = Unsynchronized.ref 0};
+      val cached = arg_ctxt |> Concept_Search.count_made_for_tests made
+        |> Concept_Search.count_premise_states_for_tests states
+        |> Concept.put_slot Concept.New_Table |> Concept.simp_entry;
+      val _ = check_run cached 40;
+      val _ = expect (goal ^ ", separate premise states")
+        (! made > 0 andalso ! (#made states) = 2 andalso ! (#found states) = 0);
+      (*A GC may break the pointer equality of the simpsets.  Retry only a miss.*)
+      fun replay n =
+        let fun hit _ = let val prior = ! made in check_run cached n; ! made = prior end
+        in expect (goal ^ ", replay at " ^ string_of_int n) (exists hit (1 upto 3)) end;
+      val _ = List.app replay [1, 2, 3, 4, 40];
+      val uncached = Config.put Concept_Search.cache_for_tests false cached;
+      val _ = List.app (check_run uncached) [0, 1, 2, 3, 4, 40];
+      val (limited, steps) = Simp_Steps.counting 40 solve
+        (Config.put Concept_Type.condition_solver_step_limit 0 uncached);
+      val _ = expect (goal ^ ", no steps for the equation")
+        (not (Exn.release limited) andalso steps = 1);
+    in out (goal ^ ": one outer step with and without the cache") end;
+in
+val _ = check_steps "pz (pz_arg n (fz n) :: nat pz)";
+val _ = check_steps "pz (pz_val n (fz n) :: nat pz)";
+val _ = run_case "both closings have their own bound" arg_ctxt ["pB n"]
+  "pz (pz_arg n (fz n) :: nat pz)" {outcome = "closed", made = 1, found = 1, noted = 0};
+end;
 
 (*C6: the first condition, pA (n + 0), has no variable; the second has the variables a, b that
   pz_top_r leaves, which its closing fixes, and the binder z of their type.  The context of the
