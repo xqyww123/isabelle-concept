@@ -114,6 +114,7 @@ sig
   val item_rules: string
   val note_fact: string -> binding -> thm list -> theory -> theory
   structure Declared: HOOKS where type arg = string and type state = theory
+  structure Block_Printed: HOOKS where type arg = local_theory and type state = Pretty.T list
   val name_hint: thm -> Thm_Name.T
   val save_hint: thm -> thm -> thm
   val evaluate: Proof.context -> Attrib.fact list -> Attrib.fact list list
@@ -2164,6 +2165,10 @@ val _ =
     fn NONE => Option.map declared_elsewhere (Whose.get lthy)
      | some => some)));
 
+(*what is printed after the lines of a block, where the block is opened and by print_context; at
+  every opening, also in a batch build*)
+structure Block_Printed = Hooks(type arg = local_theory type state = Pretty.T list);
+
 (*the concept in whose block a context lies*)
 fun block_of ctxt = (case place_of ctxt of In_Concept name => SOME name | _ => NONE);
 
@@ -2229,7 +2234,8 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
         [Pretty.block (Pretty.keyword1 keyword :: Pretty.brk 1 :: Pretty.str name ::
           maps (fn elem => [Pretty.fbrk, Pretty.chunks (Element.pretty_ctxt ctxt elem)])
            ((not (null fixes') ? cons (Element.Fixes fixes'))
-             (if null assumes then [] else [Element.Assumes assumes])))]
+             (if null assumes then [] else [Element.Assumes assumes])))] @
+          Block_Printed.invoke (Context.Proof lthy) lthy []
       end;
     fun not_possible message _ = error message;
   in

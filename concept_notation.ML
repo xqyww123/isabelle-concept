@@ -2035,9 +2035,9 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
   in (map (rank o over_copies) (of_sources' @ of_type), maps (map #2 o #2) copied) end;
 
 (*what reading the bare key gives here: the candidates of the sources, then of Isabelle's default
-  structure, then what the type has of its own*)
+  structure, then what the type has of its own; with the copies*)
 fun bare_candidates ctxt sources key =
-  #1 (candidates ctxt true (type_own ctxt (reads_as_variable ctxt key) key) sources key);
+  candidates ctxt true (type_own ctxt (reads_as_variable ctxt key) key) sources key;
 
 (*k\<^bsub>r\<^esub> where r is the structure of the sources srcs (6.4 (c) item 2): their candidates,
   with their copies; never what the type has of its own*)
@@ -5295,7 +5295,7 @@ fun forms_of ctxt sources bound_names known (row: row) u =
             if not (show andalso is_some R') andalso
               (is_symbol_key key orelse bare_name_possible ctxt bound_names key)
             then
-              (case reads_back (bare_candidates ctxt sources key) of
+              (case reads_back (#1 (bare_candidates ctxt sources key)) of
                 SOME g =>
                   [(([0, the_default 1000 (#source g), 0, symbol_rank], ("", place_of g)),
                     (implicit g, args))]
@@ -5656,6 +5656,24 @@ fun notation_tr' ctxt (Abs (x, _, body) :: args) =
 
 (** the list of notations (8.7) **)
 
+(*a candidate with the copies in their places, each at its type there; "_" for one that cannot be
+  typed alone, or has an occurrence that types have not decided*)
+fun place_copies ctxt copies ({term, source, concept, entry, from, wrapped}: candidate) : candidate =
+  let
+    val ctxt' = Proof_Context.set_mode Proof_Context.mode_schematic ctxt;
+    fun typed (u, T) =
+      (case strip_position u of
+        Free (x, _) => Free (x, T)
+      | _ =>
+          (if Term.exists_subterm is_placeholder u then NONE
+           else try (the_single o Type_Infer_Context.infer_types ctxt') [Type.constraint T u])
+          |> the_default (Term.dummy_pattern T));
+    val args = map typed (copies ~~ take (length copies) (binder_types (fastype_of term)));
+  in
+    {term = Term.betapplys (term, args), source = source, concept = concept, entry = entry,
+      from = from, wrapped = wrapped}
+  end;
+
 (*For each key that a source gives here (names only with names), the candidates of reading it
   here in their order; a key whose only candidate is what the type has of its own is left out.
   Symbols first, by the delimiters of their templates, then names in alphabetical order.*)
@@ -5671,8 +5689,10 @@ fun notations ctxt {names} =
             Symtab.keys (Instance_Entries.get thy))
         |> filter (fn key => names orelse is_symbol_key key);
     fun listed key =
-      let val cands = bare_candidates ctxt srcs key
-      in if exists (is_some o #concept) cands then SOME (key, cands) else NONE end;
+      let val (cands, copies) = bare_candidates ctxt srcs key in
+        if exists (is_some o #concept) cands
+        then SOME (key, map (place_copies ctxt copies) cands) else NONE
+      end;
     val (symbols, others) = List.partition (is_symbol_key o #1) (map_filter listed keys);
     fun delimiters key = implode (map_filter (fn Delimiter d => SOME d | _ => NONE) (the_key thy key));
   in sort (string_ord o apply2 (delimiters o #1)) symbols @ sort (string_ord o apply2 #1) others end;
@@ -5711,7 +5731,20 @@ fun notations_text ctxt {names} =
       else "No concept notations in this context"
   | lines => cat_lines lines);
 
-(*with a name, what context <name> begin prints there*)
+(*the list where a context begins with new implicit structures: only in interactive mode, and
+  where the context is visible.  Some commands declare the variables of a mark after they have
+  added it*)
+fun automatic_lines ctxt =
+  if Interactive.enabled () andalso Context_Position.is_visible ctxt then
+    let val {block, ...} = Proof_Context.marks_of ctxt
+    in notation_lines (fold (Variable.declare_term o #term) block ctxt) {names = false} end
+  else [];
+
+fun print_automatic_lines ctxt =
+  (case automatic_lines ctxt of [] => () | lines => writeln (cat_lines lines));
+
+(*with a name, what context <name> begin prints there; nothing where the command's bracket has
+  printed the same lines*)
 val _ =
   Outer_Syntax.command \<^command_keyword>\<open>print_concept_notations\<close>
     "print the notations of concepts in this context"
@@ -5723,7 +5756,10 @@ val _ =
             (case target of
               NONE => ctxt
             | SOME name => Target_Context.context_begin_named_cmd [] name (Proof_Context.theory_of ctxt));
-        in writeln (notations_text ctxt' {names = names}) end)));
+          val printed =
+            not names andalso is_none target andalso
+              not (null (Proof_Context.bracket_of ctxt)) andalso not (null (automatic_lines ctxt));
+        in if printed then () else writeln (notations_text ctxt' {names = names}) end)));
 
 
 (** what the commands hand over **)
@@ -6317,6 +6353,9 @@ val setup =
     Concept_Package.Header_Symbols.add 0 header_symbols #>
     Concept_Package.Declared.add 5 declared #>
     Concept_Package.Defined.add 0 defined #>
+    Concept_Package.Block_Printed.add 0 (fn lthy => fn prts =>
+      prts @ map Pretty.str (automatic_lines lthy)) #>
+    Proof_Context.New_Marks.add 0 (fn ctxt => fn () => print_automatic_lines ctxt) #>
     (*priority: concept_import.ML has 0 in the same theory*)
     Concept_Instance.Declared.add 5 nested_instance_declared #>
     Concept_Instance.Defined.add 0 nested_instance_defined #>

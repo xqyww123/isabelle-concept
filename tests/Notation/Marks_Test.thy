@@ -1307,6 +1307,13 @@ val _ = ["smon S\" (structure) for S", "smon S\" (structure) for S :: \"_ smon\"
     (case run \<^theory> ("lemma \"(m::nat) * n = k\" if \"" ^ s) of
       SOME got => String.isPrefix "Ambiguous notation \"*\"" got
     | NONE => false));
+(*the mark of a variable of fix gives it its whole type, so that the proof after it cannot give
+  the variable another type than the mark has*)
+val _ = check "fix with a part of the type not written"
+  (case run \<^theory>
+      ("lemma True proof - fix S :: \"_ smon\" (structure) assume \"smon.smult S (0::nat) 0 = 0\"") of
+    SOME got => String.isPrefix "Type unification failed" got
+  | NONE => false);
 (*printing: what would be read as the operation of S, or not at all, is not printed bare*)
 val _ =
   let

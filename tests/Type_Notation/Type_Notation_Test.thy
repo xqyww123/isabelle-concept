@@ -1075,6 +1075,12 @@ ML \<open>
       ("lemma \"monoid (G :: nat monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
         "(x :: u) = x \<and> (y :: Type_Notation_Test.u) = y\" by simp");
   val _ = \<^assert> (member (op =) hovers "u" andalso member (op =) hovers "Type_Notation_Test.u");
+  (*a value of an instance, which is also read on trial: its types are reported*)
+  val in_value =
+    typing_reports
+      ("concept_instance hv: monoid where carrier = \"UNIV :: nat set\" " ^
+        "mult = \"\<lambda>v w. hd [v]\" one = \"0 :: nat\" if k: \"monoid K\" (structure) for K by -");
+  val _ = \<^assert> (member (op =) in_value "nat" andalso member (op =) in_value "nat list \<Rightarrow> nat");
 \<close>
 
 text \<open>a mark of the statement on a declared structure: the short names after it read by the

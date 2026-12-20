@@ -711,12 +711,13 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
         | (_, Stated s) => Syntax.parse_prop ctxt2 s);
     (*the context in which a value is read alone: with the marks on the parameters and in the
       if clauses, which every reading of the declaration sees (marks plan 3.5).  Where the if
-      clauses do not read alone, with those on the parameters only: the last reading reports
-      what is wrong*)
+      clauses do not read alone, with those on the parameters only.  It reports nothing: the
+      last reading reads the same terms again, and reports also what is wrong*)
     val value_ctxt =
       let
+        val trial_ctxt = Context_Position.set_visible false ctxt2;
         fun with_marks ts =
-          ctxt2 |> Proof_Context.add_marks (#2 (Syntax.check_terms_marks ctxt2 ts))
+          trial_ctxt |> Proof_Context.add_marks (#2 (Syntax.check_terms_marks trial_ctxt ts))
           |> Proof_Context.merge_marks;
         val marked =
           filter (Term.exists_Const (fn (c, _) => c = Proof_Context.implicit_structureN))

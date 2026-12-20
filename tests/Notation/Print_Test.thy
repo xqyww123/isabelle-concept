@@ -257,6 +257,209 @@ val _ = check "with the name of a concept"
   (listed (Target_Context.context_begin_named_cmd [] ("monoid", Position.none) \<^theory>) false = monoid_list);
 \<close>
 
+text \<open>The same list printed by itself in interactive mode, once for each command after which the
+  context has new implicit structures (8.7); a batch build prints none.\<close>
+
+ML_file "../thread_messages.ML"
+
+ML \<open>
+(*what the commands of a text print*)
+fun outputs interactive thy text =
+  Thread_Messages.writelns (fn () =>
+    Interactive.setmp interactive (fn () =>
+      Print_Mode.setmp [] (fn () =>
+        fold Toplevel.command_exception
+          (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.start text)
+          (Toplevel.make_state (SOME (Context.Theory thy)))) ()) ()) |> #2;
+val lists = filter (String.isSubstring " \<leadsto> ");
+fun list_of K = cat_lines
+  ["infixl \<open>*\<close> 70",
+   "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult " ^ K,
+   "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+   "\<open>\<one>\<close>    'a  \<leadsto>  monoid.one " ^ K];
+(*a structure of type nat monoid before one of type 'a monoid*)
+fun two_lists (H, K) = cat_lines
+  ["infixl \<open>*\<close> 70",
+   "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult " ^ H,
+   "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult " ^ K,
+   "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+   "\<open>\<one>\<close>",
+   "  nat  \<leadsto>  monoid.one " ^ H,
+   "  'a   \<leadsto>  monoid.one " ^ K];
+val thy = \<^theory>;
+fun prints_lists name text expected =
+  let val got = lists (outputs true thy text) in
+    keep_list ("printed: " ^ name) (cat_lines got);
+    check ("printed: " ^ name ^ ":\n" ^ cat_lines got) (got = expected);
+    check ("printed in a batch build: " ^ name)
+      (null (filter_out (String.isPrefix "x * y") (lists (outputs false thy text))))
+  end;
+val G = "G :: \"'a monoid\"";
+val bracket = "(structure \"G\" :: \"'a monoid\")";
+val once = [list_of "G"];
+fun in_proof text = "lemma fixes " ^ G ^ " assumes G: \"monoid G\" shows True proof - { " ^ text ^ " } show True .. qed";
+
+val _ = prints_lists "context with a marked variable" ("context fixes " ^ G ^ " (structure) begin end") once;
+val _ = prints_lists "context with a structure clause"
+  ("context fixes " ^ G ^ " structure \"G\" :: \"'a monoid\" begin end") once;
+val _ = prints_lists "lemma with a marked variable" ("lemma fixes " ^ G ^ " (structure) shows True ..") once;
+val _ = prints_lists "lemma with a mark in its text"
+  ("lemma \"monoid (G :: 'a monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" ..") once;
+val _ = prints_lists "lemma with a mark after a condition"
+  ("lemma True if \"monoid G\" (structure) for " ^ G ^ " ..") once;
+val _ = prints_lists "lemma with a pattern" ("lemma \"monoid (G :: 'a monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = x * y\" (is \"_ \<Longrightarrow> ?P\") by (rule refl)") once;
+val _ = prints_lists "fix" (in_proof ("fix H :: \"'a monoid\" (structure)")) [list_of "H"];
+val _ = prints_lists "assume" (in_proof "assume \"monoid G\" (structure)") once;
+val _ = prints_lists "define" (in_proof "define H :: \"'a monoid\" (structure) where \"H = G\"") [list_of "H"];
+val _ = prints_lists "have" (in_proof "have True if \"monoid G\" (structure) ..") once;
+val _ = prints_lists "have, a pattern" (in_proof "have \"monoid G \<lbrakk>structure\<rbrakk>\" (is ?P) by (rule G)") once;
+val _ = prints_lists "show"
+  ("lemma fixes " ^ G ^ " shows \"monoid G \<Longrightarrow> True\" proof - " ^
+    "show \"monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by (rule TrueI) qed") once;
+val _ = prints_lists "use_concept" (in_proof "use_concept \"monoid G \<lbrakk>structure\<rbrakk>\" by (rule G)") once;
+(*obtain: where its proof is done*)
+val obtain = "obtain H :: \"'a monoid\" (structure) where \"H = G\"";
+val _ = prints_lists "obtain with its proof" 
+  ("lemma fixes " ^ G ^ " shows True proof - " ^ obtain ^ " by blast show True .. qed") [list_of "H"];
+val _ = prints_lists "obtain alone" ("lemma fixes " ^ G ^ " shows True proof - " ^ obtain) [];
+
+val _ = prints_lists "a bracket" ("term " ^ bracket ^ " \"(x::'a) * y = \<one>\"") once;
+val _ = prints_lists "the bracket of a definition"
+  ("definition " ^ bracket ^ " \"sq G (x::'a) = x * x\"") once;
+val _ = prints_lists "the bracket of a command that opens a proof"
+  ("function sqf :: \"'a monoid \<Rightarrow> 'a \<Rightarrow> 'a\" where " ^ bracket ^
+    " \"sqf G x = x * x\" by pat_completeness auto") once;
+val _ = prints_lists "a bracket with a structure that is no variable"
+  ("consts pick :: \"nat \<Rightarrow> 'a monoid\" " ^
+    "term (structure \"pick (if b then 0 else 1)\" :: \"'a monoid\") \"(x::'a) * y\"")
+  [cat_lines
+    ["infixl \<open>*\<close> 70",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  monoid.mult (pick (if b then 0 else 1))",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+     "\<open>\<one>\<close>    ?'a  \<leadsto>  monoid.one (pick (if b then 0 else 1))"]];
+val _ = check "a bracket with a structure that types have not decided"
+  (case lists (outputs true thy
+      ("consts npick :: \"nat \<Rightarrow> 'a monoid\" context monoid begin " ^
+        "term (structure \"npick (a * b)\" :: \"'b monoid\") \"x = x\" end")) of
+    [_, got] => String.isSubstring "monoid.mult _\n" got andalso
+      not (String.isSubstring "placeholder" got)
+  | _ => false);
+(*this command prints the list itself, also in a batch build; not twice in interactive mode*)
+val _ = [true, false] |> List.app (fn interactive =>
+  check "the command that prints the list, with a bracket"
+    (outputs interactive thy ("print_concept_notations " ^ bracket) = once));
+
+(*a block: after the lines of the target*)
+fun block name text =
+  let
+    val shown = outputs true thy text;
+    val expected = outputs false thy text;
+  in
+    keep_list ("shown: " ^ name) (cat_lines shown);
+    check ("shown: " ^ name ^ ":\n" ^ cat_lines shown)
+      (shown = map_index (fn (i, s) =>
+        if i = length expected - 1 then cat_lines [s, list_of "\<S>"] else s) expected)
+  end;
+val _ = block "a concept's block" "context monoid begin end";
+val _ = block "a new concept, its block not opened"
+  "concept 'a monoid_again = \"'a monoid\" + assumes again: True";
+val _ =
+  let
+    val got = outputs true thy
+      ("concept_instance pn: monoid where carrier = UNIV mult = \"(+)\" one = \"0 :: nat\" by - " ^
+        "context pn begin end") |> lists;
+    val expected = cat_lines
+      ["",
+       "infixl \<open>*\<close> 70",
+       "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult pn",
+       "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+       "\<open>\<one>\<close>    nat  \<leadsto>  monoid.one pn"];
+  in
+    keep_list "shown: an instance's block" (cat_lines got);
+    check ("shown: an instance's block:\n" ^ cat_lines got)
+      (length got = 1 andalso String.isSuffix expected (hd got))
+  end;
+(*the views of major parents are hidden, also where the command declares the variable later*)
+val _ =
+  (case map (lists o outputs true thy)
+      ["lemma fixes Z :: \"'a pz\" (structure) shows True ..",
+       "lemma \"pz (Z :: 'a pz) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" .."] of
+    [[a], [b]] =>
+      check ("a refinement, its variable declared later:\n" ^ b)
+        (a = b andalso String.isSubstring "pa.pop Z\n" b)
+  | _ => check "a refinement, its variable declared later" false);
+val _ = check "print_context in a block"
+  (case outputs true thy "context monoid begin print_context end" of
+    [opened, shown] => opened = shown
+  | _ => false);
+val _ = prints_lists "a context with a mark in a block"
+  "context monoid begin context fixes H :: \"nat monoid\" (structure) begin end end"
+  [the_single (lists (outputs true thy "context monoid begin end")),
+   two_lists ("H", "\<S>")];
+
+(*an instance: once, however often its conditions are read; K without a type, so that each value is
+  also read alone; then conditions that do not read alone*)
+fun instance name K one conditions =
+  "concept_instance " ^ name ^ ": monoid where carrier = UNIV mult = \"(+)\" one = \"" ^ one ^ "\" " ^ conditions ^ " for " ^ K;
+val _ = prints_lists "an instance with a marked condition"
+  (instance "pi1" "K :: \"'a monoid\"" "0 :: nat" "if k: \"monoid K\" (structure)") [list_of "K"];
+val _ = prints_lists "an instance with a marked parameter"
+  (instance "pi2" "K :: \"'a monoid\" (structure)" "0 :: nat" "") [list_of "K"];
+val _ = prints_lists "an instance, the parameter without a type"
+  (instance "pi3" "K" "0 :: nat" "if k: \"monoid K\" (structure)") [list_of "K"];
+val _ = prints_lists "an instance, its condition not read alone"
+  (instance "pi4" "K :: \"'a monoid\" and x" "x :: nat"
+    "if k: \"monoid K \<lbrakk>structure\<rbrakk> \<and> x * x = x\"") [list_of "K"];
+(*a bracket and marks of the command's own: the bracket's list, then the whole*)
+val _ = prints_lists "an instance with a bracket and a marked condition"
+  ("concept_instance pi6: monoid where " ^ bracket ^ " carrier = UNIV mult = \"(+)\" one = \"0 :: nat\" " ^
+    "if k: \"monoid K\" (structure) for " ^ G ^ " and K :: \"nat monoid\"")
+  [list_of "G", two_lists ("K", "G")];
+val _ = prints_lists "a mark in a value of an instance"
+  ("concept_instance pi5: monoid where carrier = \"{x. monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<and> x * x = x}\" " ^
+    "mult = \"(+)\" one = \"0 :: nat\" for K") [];
+
+(*marks that end with the check that reads them, and commands without new marks*)
+val _ = prints_lists "term with a mark in its text"
+  "term \"monoid (G :: 'a monoid) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = z\"" [];
+val _ = prints_lists "a mark of one clause"
+  "inductive Rt :: \"'a \<Rightarrow> bool\" where \"monoid G \<lbrakk>structure\<rbrakk> \<Longrightarrow> Rt ((x::'a) * y)\"" [];
+val _ = prints_lists "an annotation"
+  "term \"((x::'a) * y) \<lbrakk>structure: monoid G\<rbrakk>\"" [];
+val _ = prints_lists "a mark under a binder"
+  "lemma \"\<forall>G :: 'a monoid. monoid G \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) * y = x * y\" by blast" [];
+val _ = prints_lists "commands of a proof without marks"
+  ("lemma fixes " ^ G ^ " shows \"True \<and> True\" proof show True .. next { have True .. } show True .. qed") [];
+val _ = prints_lists "a concept without symbols"
+  "concept 'a bare = bop :: \"'a \<Rightarrow> 'a\" lemma fixes B :: \"'a bare\" (structure) shows True .." [];
+
+(*the hook of Pure: a context that has its marks, and no call where none is added*)
+local
+  val ctxt = #2 (Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a monoid\<close>, NoSyn)] \<^context>);
+  val mark = Proof_Context.read_structure_mark ctxt ("G", SOME "'a monoid");
+  fun calls f =
+    let
+      val seen = Unsynchronized.ref [];
+      fun observe c () =
+        let val {block, ...} = Proof_Context.marks_of c
+        in seen := (length block, length (Proof_Context.bracket_of c)) :: ! seen end;
+      val _ = f (Context.proof_map (Proof_Context.New_Marks.add ~1 observe) ctxt);
+    in rev (! seen) end;
+in
+  val _ = check "marks added" (calls (Proof_Context.add_marks [mark]) = [(1, 0)]);
+  val _ = check "no marks added" (null (calls (Proof_Context.add_marks [])));
+  val _ = check "marks only stored" (null (calls (Proof_Context.store_marks [mark])));
+  val _ = check "an empty bracket" (null (calls (Proof_Context.read_bracket [])));
+  val _ = check "a bracket" (calls (Proof_Context.read_bracket [("G", SOME "'a monoid")]) = [(0, 1)]);
+  val _ = check "marks moved"
+    (calls (Proof_Context.add_marks [mark] #> Proof_Context.merge_marks) = [(1, 0)] andalso
+     calls (Proof_Context.read_bracket [("G", SOME "'a monoid")] #> Proof_Context.merge_bracket) = [(0, 1)]);
+  val _ = check "a context that is not visible"
+    (null (lists (#2 (Thread_Messages.writelns (fn () =>
+      Interactive.setmp true (Proof_Context.add_marks [mark]) (Context_Position.set_visible false ctxt))))));
+end;
+\<close>
+
 
 section \<open>Original constants (design D 8.4)\<close>
 
