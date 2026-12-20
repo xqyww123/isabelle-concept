@@ -794,80 +794,58 @@ fun dependencies ({derivation, closed}: found) =
           equation simp #> fold closing (the_list closed);
   in Termset.build (goal derivation #> fold closing closed) end;
 
-(*Search under the same normal forms as prove_prop.  The query retains the premises
-  as written; only the conditions that the attribute lifts see the normal forms.*)
-fun premise_form ctxt t =
-  let val ct = Thm.cterm_of ctxt t in
-    if Drule.is_norm_hhf {protect = false} t then Thm.reflexive ct
-    else Raw_Simplifier.rewrite_wrt ctxt true Drule.norm_hhf_eqs ct
-  end;
-
-fun assuming_goal ctxt forms =
-  #2 (with_assumed (map Thm.rhs_of forms) ctxt) |> Concept.tactic_entry;
+fun assuming_goal ctxt asms = #2 (with_assumed asms ctxt) |> Concept.tactic_entry;
 
 fun result ctxt goal =
   (case search {max_distance = NONE, closing = bounded_simplifier ctxt} ctxt goal of
     Intro.Failed _ => NONE
-  | Intro.Found {value, ...} => SOME (value, #conditions (Concept_Search.tidy ctxt value)));
+  | Intro.Found {value, ...} => SOME value);
 
-(*A rule variable printed in a premise would be fixed on replay.  Let the attribute
-  recover the conditions instead, under the premises of its query as in lift_to_subgoal.*)
-fun offer original fixed ctxt prems offset thaw thaw_thm goal =
+(*The name states the premises that the proof uses and the goal, not the conditions that are
+  left: as a premise, a condition can change which solutions tie.  So the theorem is the one
+  that the attribute gives (lift_to_subgoal), and prop is its proposition up to the indexes of
+  type variables*)
+fun offer original fixed ctxt prems maxidx thaw thaw_thm goal =
   let
-    fun candidate used context (value, conditions) =
+    fun candidate used context value =
       let
-        val recover = exists Term.is_schematic conditions;
-        val written = map (Thm.term_of o Thm.lhs_of) used;
-        val asms = map Thm.rhs_of used;
-        val query = Logic.list_implies (written, goal);
-        fun lift c = Logic.list_implies (map Thm.term_of asms,
-          Drule.norm_hhf (Proof_Context.theory_of context) c);
+        val conditions = #conditions (Concept_Search.tidy context value);
+        val premises = map Thm.term_of used;
+        val query = Logic.list_implies (premises, goal);
+        fun lift c =
+          Logic.list_implies (premises, Drule.norm_hhf (Proof_Context.theory_of context) c);
         val prop =
-          if recover then
-            Logic.list_implies (map lift conditions, query) |> Term_Subst.zero_var_indexes
-            |> Logic.incr_indexes ([], offset) |> thaw
-          else thaw (Logic.list_implies (written @ conditions, goal));
+          Logic.list_implies (map lift conditions, query)
+          |> Term_Subst.zero_var_indexes |> Logic.incr_indexes ([], maxidx + 1) |> thaw;
         fun proof () =
-          let
-            fun restore eq th =
-              let val ct = Thm.lhs_of eq in
-                if Thm.is_reflexive eq then Thm.implies_intr ct th
-                else Thm.implies_intr (Thm.rhs_of eq) th
-                  |> Thm.elim_implies (Thm.equal_elim eq (Thm.assume ct))
-                  |> Thm.implies_intr ct
-              end;
-            val th = prove context value;
-          in
-            if recover then
-              Concept_Type.fixing context [Thm.prop_of th] (fn context' => fn freeze => fn _ =>
-                let val (cs, th') = Subgoal.lift_subgoals context' [] asms
-                  (freeze (Raw_Simplifier.norm_hhf context th))
-                in th' |> fold_rev restore used |> Drule.implies_intr_list cs end)
-              |> Drule.zero_var_indexes |> Thm.incr_indexes offset |> thaw_thm
-            else th |> fold_rev restore used |> thaw_thm
-          end;
-        val name = Lazy.lazy (fn () => name_of original (if recover then thaw query else prop));
+          lift_to_subgoal maxidx
+            {fixed = fixed, context = context, params = [], asms = used, prems = [],
+             concl = goal, thaw = thaw, thaw_thm = thaw_thm}
+            (prove context value);
+        val name = Lazy.lazy (fn () => name_of original (thaw query));
       in
         {prop = prop, thm = Lazy.lazy proof, name = fn () => Lazy.force name,
           stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.General)}
       end;
-    fun found (pair as (value, conditions)) =
+    fun found value =
       let
         val used = if null prems then []
-          else filter (Termset.member (dependencies value) o Thm.term_of o Thm.rhs_of) prems;
+          else filter (Termset.member (dependencies value) o Thm.term_of) prems;
       in
-        if exists (fn eq => Thm.term_of (Thm.rhs_of eq) aconv goal) used then NONE
-        else if length used < length prems andalso exists Term.is_schematic conditions then
-          (*Replay is a search under fewer premises.  Its choice of rules can differ.*)
+        if exists (fn ct => Envir.aeconv (Thm.term_of ct, goal)) used then NONE
+        else if length used = length prems then SOME (candidate used ctxt value)
+        else
+          (*the search of the replay, whose choice of rules can differ under fewer premises*)
           let val ctxt' = assuming_goal fixed used
           in Option.map (candidate used ctxt') (result ctxt' goal) end
-        else SOME (candidate used ctxt pair)
       end;
   in Option.mapPartial found (result ctxt goal) end;
 
 fun generate ({ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted, ...}: MePo.trigger_input) =
   let
-    val ts = concl_t :: hyp_ts;
+    val thy = Proof_Context.theory_of ctxt;
+    (*structure terms in beta-eta normal form, as the theorem of a search states its goal*)
+    val ts = map Envir.beta_eta_contract (concl_t :: hyp_ts);
     val initial = null accepted;
     val new = Symtab.defined (Symtab.make_set new_consts);
     val terms =
@@ -875,16 +853,17 @@ fun generate ({ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted, ...}: Me
     fun candidates ctxt0 () =
       let
         val i = fold Term.maxidx_term ts ~1 + 1;
-        val prems = filter_out Term.is_open hyp_ts |> distinct (op aconv)
-          |> map (Concept_Type.schematic_params ctxt i);
+        (*in HHF, as the attribute assumes them*)
+        val prems = filter_out Term.is_open hyp_ts |> map (Drule.norm_hhf thy)
+          |> distinct (op aconv) |> map (Concept_Type.schematic_params ctxt i);
         val all = prems @ terms;
-        val offset = fold Term.maxidx_term all ~1 + 1;
         val {fix, thaw, thaw_thm, context, ...} = Concept_Type.fix_schematics ctxt0 all;
-        val assumed = map (premise_form context o fix) prems;
+        val assumed = map (Thm.cterm_of context o fix) prems;
         val ctxt' = assuming_goal context assumed;
-        val candidate = offer ctxt context ctxt' assumed offset thaw thaw_thm;
+        val candidate =
+          offer ctxt context ctxt' assumed (fold Term.maxidx_term all ~1) thaw thaw_thm;
       in
-        projections (Proof_Context.theory_of ctxt) initial i new rel_consts fix terms
+        projections thy initial i new rel_consts fix terms
         |> trigger_goals ctxt' new rel_consts
         |> map_filter (Option.join o try candidate)
       end;

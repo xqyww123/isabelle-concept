@@ -58,4 +58,25 @@ proof -
   show ?thesis ..
 qed
 
+text \<open>A Pure conjunction stays as written on its own and becomes a conjunction of HOL
+  inside a disjunction.\<close>
+axiomatization z_pair :: "nat grp" and z_a :: bool and z_b :: bool and z_c :: bool
+  where z_ab: "(z_a &&& z_b) \<Longrightarrow> grp z_pair"
+    and z_other: "z_c \<Longrightarrow> grp z_pair"
+declare z_ab [concept_intro]
+
+ML_val \<open>
+  val th = Concept_Fact.prove_prop \<^context> (\<^prop>\<open>grp z_pair\<close>, Position.none);
+  val _ = \<^assert> (Thm.eq_thm_prop (th, @{thm z_ab}));
+\<close>
+
+declare z_other [concept_intro]
+
+ML_val \<open>
+  val th = Concept_Fact.prove_prop \<^context> (\<^prop>\<open>grp z_pair\<close>, Position.none);
+  val _ = \<^assert> (null (Thm.hyps_of th) andalso member (op aconv)
+    [\<^prop>\<open>z_a \<and> z_b \<or> z_c \<Longrightarrow> grp z_pair\<close>, \<^prop>\<open>z_c \<or> z_a \<and> z_b \<Longrightarrow> grp z_pair\<close>]
+    (Thm.prop_of th));
+\<close>
+
 end

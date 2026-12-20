@@ -148,7 +148,8 @@ axiomatization nm_base :: "nat nm" and nm_unknown :: "nat nm"
   and nm_wrap :: "nat \<Rightarrow> nat nm" and nm_child :: "'a nm \<Rightarrow> 'a nm"
   and nm_alt :: "nat nm" and nm_test :: "nat \<Rightarrow> bool"
   and nm_big :: "nat nm_more" and nm_pair0 :: "nat nm_pair"
-where nm_given: "nm nm_base"
+  and nm_map :: "(nat \<Rightarrow> nat) \<Rightarrow> nat nm" and nm_plain :: "(nat \<Rightarrow> nat) \<Rightarrow> nat nm"
+where nm_given: "nm nm_base" and nm_mapped: "nm (nm_map f)"
   and nm_wrapped: "nm_test n \<Longrightarrow> nm (nm_wrap n)"
   and nm_down: "nm G \<Longrightarrow> nm (nm_child G)"
   and nm_a: "nm_test 1 \<Longrightarrow> nm nm_alt"
@@ -157,6 +158,7 @@ where nm_given: "nm nm_base"
 
 declare nm_given [concept_intro] nm_wrapped [concept_intro] nm_down [concept_intro]
   nm_a [concept_intro] nm_b [concept_intro] nm_up [concept_intro] nm_side [concept_intro]
+  nm_mapped [concept_intro]
 
 axiomatization nm_choice :: "nat nm" and nm_left :: "nat nm \<Rightarrow> nat nm"
   and nm_q :: "nat \<Rightarrow> bool" and nm_hhf :: "nat nm"
@@ -164,6 +166,19 @@ where nm_i: "nm_test i \<Longrightarrow> nm nm_choice" and nm_j: "nm_q j \<Longr
   and nm_cond: "nm G \<Longrightarrow> nm_test i \<Longrightarrow> nm (nm_left G)"
   and nm_rule: "nm_q 1 \<Longrightarrow> nm_test i \<Longrightarrow> nm nm_hhf"
 declare nm_i [concept_intro] nm_j [concept_intro] nm_cond [concept_intro] nm_rule [concept_intro]
+
+text \<open>The name of the fact about nm_target states no condition.  With the first one as a premise,
+  the search would close nm_test 1, so that the two solutions below nm_target tie no more, and
+  leave nm_q 1 in place of the disjunction.\<close>
+axiomatization nm_l :: "nat nm" and nm_r0 :: "nat nm" and nm_tie :: "nat nm"
+  and nm_target :: "nat nm"
+where nm_l_rule: "nm_q 1 \<Longrightarrow> nm nm_l"
+  and nm_r_rule: "nm_q 2 \<Longrightarrow> nm nm_r0"
+  and nm_via_l: "nm_test 1 \<Longrightarrow> nm nm_l \<Longrightarrow> nm nm_tie"
+  and nm_via_r: "nm_q 3 \<Longrightarrow> nm nm_r0 \<Longrightarrow> nm nm_tie"
+  and nm_outer: "(\<forall>k. nm_test k) \<Longrightarrow> nm nm_tie \<Longrightarrow> nm nm_target"
+declare nm_l_rule [concept_intro] nm_r_rule [concept_intro] nm_via_l [concept_intro]
+  nm_via_r [concept_intro] nm_outer [concept_intro]
 
 ML \<open>
 structure Trigger_Test =
@@ -218,9 +233,22 @@ local
   val view = \<^const_name>\<open>nm_pair.side\<close> and head = \<^const_name>\<open>nm_pair0\<close>;
   fun under_view news rels = offered ctxt news rels [] (read "nm_pair nm_pair0");
   val side = states "nm (nm_pair.side nm_pair0)";
+  fun tie ps =
+    let fun gives disj = states ("(\<forall>k. nm_test k) \<Longrightarrow> " ^ disj ^ " \<Longrightarrow> nm nm_target") ps
+    in gives "nm_test 1 \<and> nm_q 1 \<or> nm_q 3 \<and> nm_q 2" orelse
+      gives "nm_q 3 \<and> nm_q 2 \<or> nm_test 1 \<and> nm_q 1" end;
 in
+  val _ = \<^assert> (tie (selected "nm nm_target"));
+  val _ = \<^assert> (tie (initial [] (read "nm nm_target")));
+  val _ = \<^assert> (states "nm_test 1 \<Longrightarrow> nm (nm_child (nm_wrap 1))"
+    (initial [read "nm nm_unknown"] (read "nm (nm_child (nm_wrap 1))")));
   val _ = \<^assert> (null (selected "nm nm_unknown"));
   val _ = \<^assert> (states "nm nm_base" (selected "nm nm_base"));
+  val _ = \<^assert> (states "nm (nm_map Suc)" (initial [] (read "nm (nm_map (\<lambda>x. Suc x))")));
+  val _ = \<^assert> (member (op aconv) (initial [read "\<forall>k. nm_test k"] (read "nm nm_target"))
+    (read "((\<forall>k. nm_test k) \<Longrightarrow> nm_q 1) \<Longrightarrow> (\<forall>k. nm_test k) \<Longrightarrow> nm nm_target"));
+  val _ = \<^assert> (not (states "nm (nm_plain Suc) \<Longrightarrow> nm (nm_plain Suc)"
+    (initial [read "nm (nm_plain (\<lambda>x. Suc x))"] (read "nm (nm_plain Suc)"))));
   val _ = \<^assert> (states "nm_test ?x \<Longrightarrow> nm (nm_wrap ?x)"
     (selected "\<And>x. nm_test x \<Longrightarrow> nm (nm_wrap x)"));
   val _ = \<^assert> (states "nm_test ?n \<Longrightarrow> nm (nm_wrap ?n)"

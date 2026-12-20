@@ -2994,8 +2994,10 @@ fun shown (A, simp: equation option) =
 fun shown_condition {cond, simp, closed = _: thm option} = shown (cond, simp);
 fun shown_hypothesis {hyp, simp} = shown (hyp, simp);
 
-(*a proposition as a formula: !! and ==> become ALL and -->*)
+(*a proposition as a formula of HOL*)
 fun formula_of (\<^Const_>\<open>Trueprop for A\<close>) = A
+  | formula_of (\<^Const_>\<open>Pure.conjunction for A B\<close>) =
+      HOLogic.mk_conj (formula_of A, formula_of B)
   | formula_of (\<^Const_>\<open>Pure.imp for A B\<close>) = HOLogic.mk_imp (formula_of A, formula_of B)
   | formula_of (\<^Const_>\<open>Pure.all T for \<open>Abs (x, _, A)\<close>\<close>) =
       HOLogic.all_const T $ Abs (x, T, formula_of A)
@@ -3006,16 +3008,19 @@ fun formula_of (\<^Const_>\<open>Trueprop for A\<close>) = A
 
 (*A == Trueprop (formula_of A), for A in beta normal form with every !! on an abstraction*)
 fun formula_conv ctxt ct =
-  (case Thm.term_of ct of
-    \<^Const_>\<open>Trueprop for _\<close> => Conv.all_conv ct
-  | \<^Const_>\<open>Pure.imp for _ _\<close> =>
-      (Conv.combination_conv (Conv.arg_conv (formula_conv ctxt)) (formula_conv ctxt) then_conv
-        Conv.rewr_conv @{thm atomize_imp}) ct
-  | \<^Const_>\<open>Pure.all _ for \<open>Abs _\<close>\<close> =>
-      (Conv.arg_conv (Conv.abs_conv (formula_conv o #2) ctxt) then_conv
-        Conv.rewr_conv @{thm atomize_all}) ct
-  | \<^Const_>\<open>Pure.eq _ for _ _\<close> => Conv.rewr_conv @{thm atomize_eq} ct
-  | _ => raise CTERM ("formula_conv", [ct]));
+  let
+    fun binary rule = (Conv.binop_conv (formula_conv ctxt) then_conv Conv.rewr_conv rule) ct;
+  in
+    (case Thm.term_of ct of
+      \<^Const_>\<open>Trueprop for _\<close> => Conv.all_conv ct
+    | \<^Const_>\<open>Pure.conjunction for _ _\<close> => binary @{thm atomize_conj}
+    | \<^Const_>\<open>Pure.imp for _ _\<close> => binary @{thm atomize_imp}
+    | \<^Const_>\<open>Pure.all _ for \<open>Abs _\<close>\<close> =>
+        (Conv.arg_conv (Conv.abs_conv (formula_conv o #2) ctxt) then_conv
+          Conv.rewr_conv @{thm atomize_all}) ct
+    | \<^Const_>\<open>Pure.eq _ for _ _\<close> => Conv.rewr_conv @{thm atomize_eq} ct
+    | _ => raise CTERM ("formula_conv", [ct]))
+  end;
 
 (*the conditions that a derivation leaves, as one formula: the solutions of a goal are
   alternatives, the premises of a solution hold together; a condition is in the shape given to
@@ -8660,17 +8665,19 @@ fun forget_entries rules places ctxt =
       {key = key, step = step, size = size, recorder = recorder,
        names = fold Termset.remove names names'};
     val forget_stopped = filter_out (Termset.is_empty o #names) o map forget_piece;
+    (*the snapshots in the seen of a snapshot stay as they are: while a fact is taken apart
+      again, no other is, so nothing reads them*)
     fun forget_status (Capped {limit, entries, sources, seen, stopped, taken_in}) =
           let val (left, kept, sources') = drop_rule_rows rules sources in
             Capped
              {limit = limit, entries = drop_rule_entries (left, kept) entries, sources = sources',
-              seen = forget_seen seen, stopped = forget_stopped stopped, taken_in = taken_in}
+              seen = seen, stopped = forget_stopped stopped, taken_in = taken_in}
           end
-      | forget_status Not_Capped = Not_Capped
-    and forget_seen seen = Termtab.map (K (map_masked forget_status)) seen;
+      | forget_status Not_Capped = Not_Capped;
   in
     ctxt |> Destruction.map (fn {seen, stopped, taken_in} =>
-      {seen = forget_seen seen, stopped = forget_stopped stopped, taken_in = taken_in})
+      {seen = Termtab.map (K (map_masked forget_status)) seen,
+       stopped = forget_stopped stopped, taken_in = taken_in})
   end;
 
 (*The application of the deletion of th to a level that does not speak, after the one to the
@@ -9068,15 +9075,20 @@ val _ =
 (** for the rules that cover a lemma (Concept_Fact.covering) **)
 
 (*The premises of a lemma, each assumed as it stands (A |- A), taken apart as a condition of a
-  host is (Concept_Fact.host_premise).  Beside the context, for an entry that this has put, the
-  rules on the way to it (node), the latest first; none for another entry, as one of the theory
-  or one that the context had before*)
+  host is (Concept_Fact.host_premise).  Beside the context, for an entry that this has put, or
+  that is the simplified shape of one (add_contextual), the rules on the way to it (node), the
+  latest first; none for another entry, as one of the theory or one that the context had before*)
 fun take_premises_apart prems ctxt =
   let
     val (put, ctxt') = destruct_silently plain Host_Premise prems ctxt;
-    val ways =
-      fold (fn (_, {fact, ...}: registration, way) => Termtab.default (entry_prop fact, way))
-        put Termtab.empty;
+    fun put_by (_, {fact, ...}: registration, way) =
+      let
+        val prop = entry_prop fact;
+        val shape =
+          the_list (simplified_shape ctxt' prop)
+          |> filter_out (fn p => in_table ctxt NONE (name_key p, p));
+      in fold (fn p => Termtab.default (p, way)) (prop :: shape) end;
+    val ways = fold put_by put Termtab.empty;
     fun way_to ({rule, ...}: entry) = Termtab.lookup_list ways (canonical (Thm.prop_of rule));
   in (way_to, ctxt') end;
 

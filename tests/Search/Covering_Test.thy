@@ -100,6 +100,8 @@ lemma fam_agrp: "fam K i \<Longrightarrow> cgrp (K i) \<Longrightarrow> relc (K 
     agrp (K i)" sorry
 lemma fam_grp: "fam K i \<Longrightarrow> cgrp (K i) \<Longrightarrow> grp (K i)" sorry
 lemma fam_fact: "fam K i \<Longrightarrow> agrp (K i)" sorry
+lemma fam_sum: "fam K i \<Longrightarrow> grp (K (0 + 0))" sorry
+lemma fam_zero: "fam K i \<Longrightarrow> grp (K 0)" sorry
 
 lemma normal_grp: "normal N G \<Longrightarrow> grp N" sorry
 lemma normal_grp2: "normal K L \<Longrightarrow> grp K" sorry
@@ -342,7 +344,9 @@ text \<open>In sub_agrp the rule grp_agrp gives the conclusion from what sub_grp
   given.  The conclusions of fam_agrp and fam_grp are about a variable applied to a term, so
   they are declared concept_extraction; with every premise only given, rel_agrp gives the first
   of them and the definitions the second.  The first premise is then not taken apart, although
-  fam_fact would give the conclusion of fam_agrp from it.\<close>
+  fam_fact would give the conclusion of fam_agrp from it.
+  fam_sum puts grp (K (0 + 0)), and beside it its simplified shape, the conclusion of
+  fam_zero.\<close>
 
 ML \<open>
   val _ = CV.note "== a lemma written concept_extraction";
@@ -364,6 +368,8 @@ ML \<open>
     val _ = check "the same, with a rule that acts on the first premise"
       [intro "rel_agrp", extraction "fam_fact"] "fam_agrp" "by rel_agrp";
     val _ = check "a parent of a given premise" [] "fam_grp" "no rule";
+    val _ = check "the simplified shape of what a rule gives" [extraction "fam_sum"] "fam_zero"
+      "by fam_sum";
   end
 \<close>
 

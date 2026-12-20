@@ -497,6 +497,7 @@ concept_instance (in cgu) su: group
 
 axiomatization Hk :: "int set"
 lemma gsu: "group (cgu.su zk Hk)" sorry
+lemma gsu_any: "group (cgu.su zk H)" for H :: "int set" sorry
 
 declare Ecg [concept_intro]
 
@@ -525,6 +526,35 @@ ML \<open>Blocks.check_level \<^context> "a capped fact, the deletion before it 
 context notes [[concept_extraction_limit = 100]] notes su_again = gsu
 begin
 ML \<open>Blocks.check_level \<^context> "a capped fact taken in again after the deletion" (true, true)
+  Blocks.of_Ecg\<close>
+end
+end
+
+text \<open>The snapshot of a capped fact has the notes of the facts capped before it, each with its own
+  snapshot.  The deletion reads the snapshot of each fact once; were those inside a snapshot
+  read too, these thirty facts would take 2^30 steps.  The last fact taken in again puts the
+  entries anew, as above\<close>
+
+declare Ecg [concept_intro]
+
+context notes [[auto_concept_extraction]] notes zk_fact = cg_zk
+  notes [[concept_extraction_limit = 1]] notes su_facts =
+    gsu_any[of "{0}"] gsu_any[of "{1}"] gsu_any[of "{2}"] gsu_any[of "{3}"]
+    gsu_any[of "{4}"] gsu_any[of "{5}"] gsu_any[of "{6}"] gsu_any[of "{7}"]
+    gsu_any[of "{8}"] gsu_any[of "{9}"] gsu_any[of "{10}"] gsu_any[of "{11}"]
+    gsu_any[of "{12}"] gsu_any[of "{13}"] gsu_any[of "{14}"] gsu_any[of "{15}"]
+    gsu_any[of "{16}"] gsu_any[of "{17}"] gsu_any[of "{18}"] gsu_any[of "{19}"]
+    gsu_any[of "{20}"] gsu_any[of "{21}"] gsu_any[of "{22}"] gsu_any[of "{23}"]
+    gsu_any[of "{24}"] gsu_any[of "{25}"] gsu_any[of "{26}"] gsu_any[of "{27}"]
+    gsu_any[of "{28}"] gsu_any[of "{29}"]
+begin
+ML \<open>\<^assert> (length (#capped (Concept_Reasoner.destruction_state \<^context>)) = 30)\<close>
+declare Ecg [concept_intro del]
+ML \<open>Blocks.check_level \<^context> "thirty capped facts, after the deletion" (false, false)
+  Blocks.of_Ecg\<close>
+context notes [[concept_extraction_limit = 100]] notes su_again = gsu_any[of "{29}"]
+begin
+ML \<open>Blocks.check_level \<^context> "the last of thirty capped facts taken in again" (true, true)
   Blocks.of_Ecg\<close>
 end
 end
