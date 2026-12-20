@@ -319,7 +319,7 @@ val _ = prints_lists "show"
 val _ = prints_lists "use_concept" (in_proof "use_concept \"monoid G \<lbrakk>structure\<rbrakk>\" by (rule G)") once;
 (*obtain: where its proof is done*)
 val obtain = "obtain H :: \"'a monoid\" (structure) where \"H = G\"";
-val _ = prints_lists "obtain with its proof" 
+val _ = prints_lists "obtain with its proof"
   ("lemma fixes " ^ G ^ " shows True proof - " ^ obtain ^ " by blast show True .. qed") [list_of "H"];
 val _ = prints_lists "obtain alone" ("lemma fixes " ^ G ^ " shows True proof - " ^ obtain) [];
 
@@ -378,6 +378,23 @@ val _ =
     keep_list "shown: an instance's block" (cat_lines got);
     check ("shown: an instance's block:\n" ^ cat_lines got)
       (length got = 1 andalso String.isSuffix expected (hd got))
+  end;
+(*the symbols of an instance, where a structure is that instance, in its block or outside; not
+  those of another instance*)
+val _ =
+  let
+    fun instance (c, symbol) =
+      "concept_instance " ^ c ^ ": monoid where carrier = UNIV mult = \"(+)\" one = \"0 :: nat\" by - " ^
+      "context " ^ c ^ " begin definition op_" ^ c ^ " :: \"nat \<Rightarrow> nat \<Rightarrow> nat\" (infixl \<open>" ^ symbol ^ "\<close> 65) " ^
+      "where \"op_" ^ c ^ " x y = x\" end ";
+    val two = instance ("pq", "\<oplus>") ^ instance ("pr", "\<ominus>");
+    fun last_list s = List.last (lists (outputs true thy (two ^ s)));
+    fun only (has, has_not) got = String.isSubstring has got andalso not (String.isSubstring has_not got);
+    val pq = (" 65    nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  pq.op_pq", "op_pr");
+  in
+    check "the symbols of an instance in its block" (only pq (last_list "context pq begin end"));
+    check "the symbols of an instance under a mark"
+      (only pq (last_list "context structure \"pq\" :: \"nat monoid\" begin end"))
   end;
 (*the views of major parents are hidden, also where the command declares the variable later*)
 val _ =

@@ -596,6 +596,30 @@ val _ = check "outside the instance contexts: two tables, two terms, an ambiguit
   | NONE => false);
 \<close>
 
+text \<open>fam.cmon defines no constant: the symbols of its table are listed on the constant of fam.monoid
+  (8.7).\<close>
+
+context fam.cmon begin
+definition only_cmon :: "int \<Rightarrow> int \<Rightarrow> int" (infixl \<open>\<boxplus>\<close> 70) where "only_cmon i j = i"
+end
+
+ML \<open>
+fun lists_it ctxt =
+  exists (String.isSubstring "\<boxplus>") (Concept_Notation.notation_lines ctxt {names = false});
+\<close>
+
+context fam.cmon begin
+ML \<open>val _ = check "the symbol of a member without a constant, in its context" (lists_it \<^context>);\<close>
+end
+
+context structure "fam.monoid" :: "int monoid" begin
+ML \<open>val _ = check "the same under a mark on the constant that it continues" (lists_it \<^context>);\<close>
+end
+
+context structure "zint" :: "int monoid" begin
+ML \<open>val _ = check "not under a mark on another instance" (not (lists_it \<^context>));\<close>
+end
+
 text \<open>The lookup chain, not the order of the declarations: a key defined first in fam.cmon, then in
   fam.monoid.\<close>
 

@@ -5681,12 +5681,19 @@ fun notations ctxt {names} =
   let
     val thy = Proof_Context.theory_of ctxt;
     val srcs = sources ctxt;
+    (*an instance gives entries only on a structure in which the head of its instance term occurs:
+      its own constant, or that of the member that it continues*)
+    val consts = fold (Term.add_const_names o #term o #structure_term) srcs [];
+    fun occurs (_, {instance_term, ...}: instance_entry) =
+      (case head_of instance_term of Const (c, _) => member (op =) consts c | _ => true);
+    val instance_keys =
+      Symtab.keys (Instance_Entries.get thy) |> filter (exists occurs o instances_with_key thy);
     val keys =
       if null srcs then []
       else
         distinct (op =)
           (maps (fn {concepts, ...}: source => maps (map #key o table_in ctxt) concepts) srcs @
-            Symtab.keys (Instance_Entries.get thy))
+            instance_keys)
         |> filter (fn key => names orelse is_symbol_key key);
     fun listed key =
       let val (cands, copies) = bare_candidates ctxt srcs key in
