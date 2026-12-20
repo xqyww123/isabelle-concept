@@ -42,6 +42,8 @@ sig
   val concept_premise: theory -> thm -> int
   val name_of_copy: theory -> int -> thm -> term -> Thm_Name.T option
   val copy_at: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> thm option
+  val import_facts: (binding option * Position.T * thm) list ->
+    Proof.context -> (string * thm list) list * Proof.context
   val use_concept: (binding option * term) list -> Proof.state -> Proof.state
   val use_concept_cmd: (binding option * string) list -> Proof.state -> Proof.state
 end;
@@ -2780,8 +2782,9 @@ fun declared_above thy named above ({id, rule, sources, marked, origin, ...}: no
   Of the notes that come by the way of their group, those that a site above the term has
   declared are left out, see declared_above.  Every other note is taken, also one that has
   been through an instance in a concept (owner, 2026-12-06).  prefix: the name of the fact, under
-  which copies are bound, see import_notes; pos: where the proposition is written*)
-fun import_at prefix pos fact ctxt =
+  which copies are bound, see import_notes; pos: where the proposition is written.  It gives the
+  bound copies, as Proof_Context.note_thms gives them*)
+fun import_at (prefix, pos, fact) ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {groups = taken, read} = Taken.get ctxt;
@@ -2800,8 +2803,8 @@ fun import_at prefix pos fact ctxt =
               end));
   in
     (case Option.map waiting (dest_fact thy (Thm.concl_of fact)) of
-      NONE => ctxt
-    | SOME [] => ctxt
+      NONE => ([], ctxt)
+    | SOME [] => ([], ctxt)
     | SOME waiting =>
         let
           val parts = proof_parts ctxt [] fact;
@@ -2839,11 +2842,17 @@ fun import_at prefix pos fact ctxt =
         in
           ctxt
           |> Context.proof_map (apply_steps [(into, steps)])
-          |> fold (fn (binding, copies) =>
-              Proof_Context.note_thms "" ((binding, []), [(copies, [])]) #> #2) bound
-          |> Taken.put {groups = taken @ new, read = read @ map #1 waiting}
+          |> fold_map (fn (binding, copies) =>
+              Proof_Context.note_thms "" ((binding, []), [(copies, [])])) bound
+          ||> Taken.put {groups = taken @ new, read = read @ map #1 waiting}
         end)
   end;
+
+(*The imports at facts that the context has, in their order: each exported to it, noted, and
+  put through concept extraction.  What the attribute concept_intro has taken out of the copies
+  is put into the lookup once, at the end, since the declarations note no fact*)
+fun import_facts facts =
+  fold_map import_at facts #>> flat ##> Concept_Reasoner.extract_concepts [];
 
 (*the approved text*)
 val use_syntax =
@@ -2853,9 +2862,7 @@ val use_syntax =
     "  use_concept K1: \"group (G.sub H)\" and K2: \"group (G.sub J)\"",
     "Every name is followed by exactly one proposition"];
 
-(*have with the attribute extract_concepts, then the import at each fact that is proved; what
-  the attribute concept_intro has taken out of the copies is put into the lookup once, at the
-  end, since the declarations note no fact*)
+(*have with the attribute extract_concepts, then the import at each fact that is proved*)
 fun gen_use_concept have prep_att pos_of items state =
   let
     val extract =
@@ -2869,8 +2876,8 @@ fun gen_use_concept have prep_att pos_of items state =
           |> map the_single;
       in
         state' |> Proof.map_context
-          (fold2 (fn (b, prop) => import_at b (pos_of prop)) items facts
-            #> Concept_Reasoner.extract_concepts [])
+          (import_facts
+            (map2 (fn (b, prop) => fn fact => (b, pos_of prop, fact)) items facts) #> #2)
       end;
     val (_, state') = have false NONE after_qed [] [] shows state;
   in state' end;

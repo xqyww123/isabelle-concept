@@ -2007,6 +2007,121 @@ proof -
   show ?thesis ..
 qed
 
+section \<open>import_facts\<close>
+
+text \<open>the import of use_concept at facts that the proof has already, noted and extracted.  It
+  gives the bound copies as Proof_Context.note_thms does, in the order of the facts\<close>
+
+ML \<open>
+(*what import_facts gives at facts of the context by these names, with the context after it*)
+fun import_facts ctxt items =
+  let
+    val facts = items |> map (fn (b, name) => (b, Position.none, Proof_Context.get_thm ctxt name));
+    val (bound, ctxt') = Concept_Import.import_facts facts ctxt;
+    val _ = bound |> List.app (fn (name, ths) =>
+      Test.out ("  bound " ^ name ^ ": " ^ commas (map (Test.shown ctxt') ths)));
+  in (bound, ctxt') end;
+
+(*the names mean the theorems given with them*)
+fun as_given ctxt' =
+  forall (fn (name, ths) => eq_list Thm.eq_thm_prop (Proof_Context.get_thms ctxt' name, ths));
+
+fun same_bound (bound: (string * thm list) list, bound') =
+  eq_list (eq_pair (op =) (eq_list Thm.eq_thm_prop)) (bound, bound');
+\<close>
+
+lemma True
+proof -
+  have k3 [extract_concepts]: "monoid (scaled 3)" and k4 [extract_concepts]: "monoid (scaled 4)"
+    and z [extract_concepts]: "monoid zint"
+    by concept_fact+
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val K = SOME \<^binding>\<open>K\<close>;
+    val L = SOME \<^binding>\<open>L\<close>;
+
+    val (bound, ctxt') = import_facts ctxt [(K, "k3")];
+    val _ = Test.check "import_facts: the full names given mean the theorems given"
+      (member (op =) (map #1 bound) "local.K.monoid.twice" andalso
+        forall (String.isPrefix "local.K.monoid." o #1) bound andalso as_given ctxt' bound);
+    val _ = Test.check "import_facts: the short name and the name with the concept mean the copy"
+      (forall (fn name => Test.fact ctxt' name "2 * 3 + (2 * 3 + ?x - 2 * 3) - 2 * 3 = ?x")
+        ["K.twice", "K.monoid.twice"]);
+
+    val _ = Test.check "import_facts: nothing for a group that the proof has taken"
+      (null (#1 (import_facts ctxt' [(L, "k3")])));
+
+    val _ = Test.check "import_facts: nothing where a site of the theory has the group"
+      (null (#1 (import_facts ctxt [(K, "z")])));
+    val _ = Test.check "import_facts: nothing at no fact" (null (#1 (import_facts ctxt [])));
+
+    val (unnamed, ctxt') = import_facts ctxt [(NONE, "k3")];
+    val _ = Test.check "import_facts: no bindings without a name, and the group is taken"
+      (null unnamed andalso null (#1 (import_facts ctxt' [(K, "k3")])));
+
+    fun alone item = #1 (import_facts ctxt [item]);
+    val (both, ctxt') = import_facts ctxt [(K, "k3"), (K, "k4")];
+    val _ = Test.check "import_facts: the bindings of two facts by one name, in their order"
+      (same_bound (both, alone (K, "k3") @ alone (K, "k4")));
+    val _ = Test.check "import_facts: the name means the later of the two"
+      (as_given ctxt' (alone (K, "k4")) andalso not (as_given ctxt' (alone (K, "k3"))) andalso
+        Test.fact ctxt' "K.twice" "2 * 4 +");
+
+    val (two, ctxt') = import_facts ctxt [(K, "k3"), (NONE, "z"), (L, "k4")];
+    val _ = Test.check "import_facts: the bindings under two names, a fact without copies between"
+      (same_bound (two, alone (K, "k3") @ alone (L, "k4")) andalso as_given ctxt' two);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma
+  fixes M :: "int monoid" and A :: "int set"
+  assumes sub [extract_concepts]: "concept (monoid.sub M A)"
+  shows True
+proof -
+  have s [extract_concepts]: "monoid (monoid.sub M A)" by concept_fact
+  ML_val \<open>
+    val (bound, ctxt') = import_facts \<^context> [(SOME \<^binding>\<open>S\<close>, "s")];
+    val _ = Test.check "import_facts: a rule through an instance in a concept, by its full name"
+      (member (op =) (map #1 bound) "local.S.monoid.sub.monoid.twice" andalso as_given ctxt' bound);
+    val _ = Test.check "import_facts: the same rule by the names that leave out a concept"
+      (forall (fn name => Test.fact ctxt' name "concept (monoid.sub (monoid.sub M A) ?H)")
+        ["S.sub.twice", "S.sub.monoid.twice"]);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>without a name: the declarations are made, those of concept_intro too, as by use_concept\<close>
+
+lemma
+  fixes M :: "int monoid" and A :: "int set"
+  assumes c [extract_concepts]: "comm_monoid (monoid.sub M A)"
+  shows True
+proof -
+  ML_val \<open>
+    val (bound, ctxt') = import_facts \<^context> [(NONE, "c")];
+    val _ = Test.check "import_facts without a name: the simp rule, no binding"
+      (null bound andalso
+        length (filter (String.isSubstring "\<in> A")
+          (Test.simp_rules ctxt' "monoid.mult M (monoid.mult M (monoid.one M)")) = 1);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma True
+proof -
+  have p [extract_concepts]: "pointed (pp 5)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "import_facts: before it the copy of a concept_intro rule is not in the table"
+      (not (Test.has_copy \<^context> "b0 (wrapc (insert 5 {0::nat..5}))"));
+    val (_, ctxt') = import_facts \<^context> [(NONE, "p")];
+    val _ = Test.check "import_facts: the copy of a concept_intro rule in the intro table"
+      (Test.has_copy ctxt' "b0 (wrapc (insert 5 {0::nat..5}))");
+  \<close>
+  show ?thesis ..
+qed
+
+
 section \<open>use_concept and of_concept where a rule needs a search\<close>
 
 text \<open>(review of 2026-12-07, BD1) cqK b has the source zqK 0 at its major parent: the equation
