@@ -4013,10 +4013,12 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       (*whether a counter of goals open here has reached its bound: that of the call, or that
         of a closing around this search*)
       fun out_of_goals () = not (room_for Goal_Count.room 0 ctxt);
+      (*A simproc may have caught STOP.  Check before using the result of rewriting.*)
+      fun check_goal_limit () = if out_of_goals () then raise Kernel.STOP else ();
       (*a search inside another one gives nothing from then on, whatever became of the STOP
         that the counter raised*)
       fun unless_stopped x =
-        if is_some around andalso out_of_goals () then raise Kernel.STOP else x;
+        if is_some around then (check_goal_limit (); x) else x;
 
       (*A premise context made without a step bound of its own retains the search's open
         counters.  Reusing it under limited_alone would count on those counters too.*)
@@ -4152,7 +4154,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
                   val (eq, started) =
                     Concept_Type.searches_started (fn ctxt' => make ctxt' c)
                       (inside way situation);
-                  val at = if started then SOME (at_of situation) else NONE;
+                  val at = if started then (check_goal_limit (); SOME (at_of situation)) else NONE;
                 in Unsynchronized.change table (Termtab.update (c, (eq, at))); eq end
                 handle GIVE_UP marks => (gave_up situation marks; NONE))
         end;
@@ -4167,7 +4169,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
           (case Exn.result (Intro.simplify_value ctxt') v of
             Exn.Res eq => eq
           | Exn.Exn (exn as GIVE_UP _) => Exn.reraise exn
-          | Exn.Exn exn => if Exn.is_interrupt exn then Exn.reraise exn else NONE));
+          | Exn.Exn (exn as Kernel.STOP) => Exn.reraise exn
+          | Exn.Exn _ => NONE));
       (*the memo of a subgoal with the number of its hypotheses in force, where it holds in a
         situation of this search (memo), in a table of memos*)
       fun memo_in table situation key =
@@ -4352,7 +4355,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
                 (case of_form of
                   SOME form => form
                 | NONE =>
-                    the (Intro.form_of_goal (inside way situation) prop)
+                    (the (Intro.form_of_goal (inside way situation) prop) before check_goal_limit ())
                     handle GIVE_UP marks =>
                       let val (own, outer) = split_marks marks in
                         set_marks situation goal outer;

@@ -73,6 +73,10 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and cb_m: "ccond G \<Longrightarrow> m (cb G)"
     and cc_cond: "m (nb G) \<Longrightarrow> ccond G"
 
+axiomatization gv :: "nat \<Rightarrow> nat m" and gval :: "nat \<Rightarrow> nat"
+  where gv_2 [concept_intro]: "m (gv (gval 2))"
+    and gval_eq: "m (gn (gv 0)) \<Longrightarrow> gval n = 0"
+
 declare gs_h [concept_intro!] and gs_k [concept_intro!]
 declare gl_h [concept_intro] and gl_base [concept_intro]
 declare pc_m2 [concept_intro]
@@ -334,16 +338,34 @@ fun run_all ctxt0 =
       of its search.  In the first case that happens while the condition of the first
       solution, at the distance 1, is read; the run of that condition at its step started no
       search and is taken there, so nothing raises STOP again: the call is cut short all the
-      same, read from the counter.  In the second the top goal is told and has no rule:
-      neither a goal is told nor a solver run after the swallowed STOP, the kernel ends
-      without a plan, and the call is stopped all the same.  (The sweep above pins the same
-      where the counter runs out while a joined condition is closed.)*)
+      same, read from the counter.  In the next two cases the procedure runs while making
+      the form of the top goal.  Even pv_m, which would close it at once, must not be tried.*)
     case_of "a STOP that a procedure swallows while a condition is read" plain
       {goals = 10, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0
       "m (go S)";
     case_of "a STOP that a procedure swallows, then no rule" plain
       {goals = 10, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0
       "m (gn (gx S))";
+    case_of "a swallowed STOP in the form before a literal match" plain
+      {goals = 10, closing_goals = 100, depth = 100} Concept_Search.no_closing ctxt0
+      "m (pv (gx S))";
+    (*The goal through values is the second goal.  Simplifying gval asks a third, which
+      has no proof.  Only a failed search, not a refused goal, lets numeral comparison win.*)
+    let
+      val goal = "m (gv (gval (Suc (Suc 0))))";
+      val ctxt = put_simpset HOL_basic_ss ctxt0;
+      val conditional = Simplifier.add_simp @{thm gval_eq} ctxt;
+      val solver = conditional |> Config.put Concept_Fact.solver_in_simp true
+        |> Simplifier.add_unsafe_solver (Concept_Fact.concept_fact_solver {instantiate = true});
+      fun value label n c =
+        case_of label plain {goals = n, closing_goals = 100, depth = 100} full c goal;
+    in
+      value "numeral comparison alone" 2 ctxt;
+      value "a refused goal in a value argument" 2 solver;
+      value "a failed search in a value argument" 3 solver;
+      value "a swallowed STOP in a value argument" 2
+        (Simplifier.add_proc \<^simproc>\<open>gb_lossy\<close> conditional)
+    end;
     (*the goal is counted before it is given its form: the chain of searches that the form of
       m (gt (gy S)) starts, each for the same goal, ends at the bound of the call, whatever the
       depth bound*)
@@ -501,6 +523,11 @@ val expected =
     "P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: a value each time, stopped or cut short exactly where the goals pass the bound",
     "a STOP that a procedure swallows while a condition is read: found, cut short, conditions [gcond (gx S)]; goals 11",
     "a STOP that a procedure swallows, then no rule: stopped; goals 11",
+    "a swallowed STOP in the form before a literal match: stopped; goals 11",
+    "numeral comparison alone: found, conditions []; goals 2",
+    "a refused goal in a value argument: stopped; goals 3",
+    "a failed search in a value argument: found, conditions []; goals 3",
+    "a swallowed STOP in a value argument: stopped; goals 3",
     "a goal whose form needs the goal itself: stopped; goals 21",
     "  the procedure on m (gt _): greatest nesting 20",
     "a closing that reached its bound on goals after a search inside: found: m (rc S) by rc_m [cond rccond S, (m (nb S) by nb_m)]; conditions [rccond S]",
