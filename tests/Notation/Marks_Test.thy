@@ -1272,6 +1272,61 @@ val _ = check "the same, the operands of type nat: ambiguous"
      "  smon.smult S  : nat \<Rightarrow> nat \<Rightarrow> nat    (from \"smon S\", if S :: nat smon)",
      "  times         : nat \<Rightarrow> nat \<Rightarrow> nat    (without a structure)",
      "Please write one of the above terms"]);
+(*fixed without a type, or with a part of it not written, a variable reads as one not fixed*)
+fun fixing T xs = #2 (Proof_Context.add_fixes (map (fn x => (Binding.name x, T, NoSyn)) xs) ctxt);
+fun partly c = SOME (Type (Proof_Context.intern_type ctxt c, [dummyT]));
+fun msg' ctxt' s = message (fn () => Syntax.read_prop ctxt' s);
+val typed_product = two_marks ^ "(x::'a) \<otimes> y = z";
+val nat_product = "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (m::nat) * n = k";
+val _ = check "two marks, fixed without a type: as not fixed"
+  (msg' (fixing NONE ["G", "H"]) typed_product = msg typed_product);
+val _ = check "one mark, fixed without a type: as not fixed"
+  (msg' (fixing NONE ["S"]) nat_product = msg nat_product);
+val _ = check "one mark, a part of the type not written: as not fixed"
+  (msg' (fixing (partly "smon") ["S"]) nat_product = msg nat_product);
+(*the concept of G and H is known, so the lines hide the views, which reading puts back*)
+val _ = check "two marks, a part of the types not written: ambiguous"
+  (msg' (fixing (partly "grp") ["G", "H"]) typed_product = cat_lines
+    ["Ambiguous notation \"\<otimes>\"",
+     "Candidates:",
+     "  mon.mult G  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp G\", if G :: 'a grp)",
+     "  mon.mult H  : 'a \<Rightarrow> 'a \<Rightarrow> 'a    (from \"grp H\", if H :: 'a grp)",
+     "Please write one of the above terms"]);
+val _ = check "the first of these lines reads as it says"
+  (Syntax.read_prop (fixing (partly "grp") ["G", "H"])
+      (two_marks ^ "mon.mult G (x::'a) y = z") aconv
+    Syntax.read_prop ctxt "grp G \<Longrightarrow> grp H \<Longrightarrow> mon.mult (grp.mon G) (x::'a) y = z");
+val sorted = SOME (Type (Proof_Context.intern_type ctxt "smon", [Type_Infer.anyT \<^sort>\<open>type\<close>]));
+val _ = check "one mark, a part of the type with its sort only: as not fixed"
+  (msg' (fixing sorted ["S"]) nat_product = msg nat_product);
+val _ = check "a structure with a parameter, fixed without a type: as not fixed"
+  (msg' (fixing NONE ["z", "f"]) ("grp (app z f) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = w") =
+    msg ("grp (app z f) \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp H \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = w"));
+val _ = ["smon S\" (structure) for S", "smon S\" (structure) for S :: \"_ smon\""] |> List.app (fn s =>
+  check ("a command: " ^ s)
+    (case run \<^theory> ("lemma \"(m::nat) * n = k\" if \"" ^ s) of
+      SOME got => String.isPrefix "Ambiguous notation \"*\"" got
+    | NONE => false));
+(*printing: what would be read as the operation of S, or not at all, is not printed bare*)
+val _ =
+  let
+    val ctxt1 = fixing (partly "smon") ["S"];
+    val marked =
+      Proof_Context.add_statement_marks
+        (Proof_Context.parsed_marks [Syntax.parse_prop ctxt1 "smon S \<lbrakk>structure\<rbrakk>"]) ctxt1;
+    val printed =
+      Protocol_Message.clean_output (Syntax.string_of_term marked \<^term>\<open>times (m::nat) n\<close>);
+  in check ("times under the mark prints as " ^ quote printed) (printed <> "m * n") end;
+val written_H = "(x::'a) \<otimes>\<^bsub>H\<^esub> y = z";
+val _ = check "a subscript, fixed without a type: as not fixed"
+  (msg' (fixing NONE ["H"]) written_H = msg written_H);
+val _ = check "a subscript, a part of the type not written: by the concept of what is written"
+  (Syntax.read_prop (fixing (partly "grp") ["H"]) written_H aconv
+    Syntax.read_prop ctxt "mon.mult (grp.mon H) (x::'a) y = z");
+val _ = check "fixed with its type: reads"
+  (Syntax.read_prop (fixing (SOME (Syntax.read_typ ctxt "nat smon")) ["S"])
+      "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (m::nat) * n = k" aconv
+    Syntax.read_prop ctxt "smon S \<Longrightarrow> smon.smult S (m::nat) n = k");
 (*a mark by the concept of a major parent: the condition gives the type the mark reads the
   structure by, and writing it there reads*)
 val _ = check "a mark by a parent's concept: ambiguous"

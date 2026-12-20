@@ -870,7 +870,7 @@ val _ = check "a mark in a value and its symbol in the same value"
 concept_instance vi6: vc
   where velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}" (transparent)  vop = "\<lambda>x y. x \<circledast> y" (transparent)
   if k: "vm K" (structure)
-  for K L
+  for K L :: "'a vm"
   by -
 
 lemma "concept (vi6 K L) \<Longrightarrow> vc.velems (vi6 K L) = {x. vm L \<and> vm.vmul L x x \<in> vm.vcar L}"
@@ -883,8 +883,23 @@ text \<open>The command's bracket comes before a value's own mark.\<close>
 concept_instance vi7: vc
   where (structure "K" :: "_ vm")
     velems = "{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}" (transparent)  vop = "vm.vmul L" (transparent)
-  for K L
+  for K L :: "'a vm"
   by -
+
+text \<open>Without the type of K and L the two marks say nothing of which of them is meant.\<close>
+
+ML \<open>
+fun ambiguous name text =
+  let val got = complaint \<^theory> text
+  in check (name ^ ": " ^ quote got) (String.isSubstring "Ambiguous notation \"\<circledast>\"" got) end;
+val own_value = "velems = \"{x. vm L \<lbrakk>structure\<rbrakk> \<and> x \<circledast> x \<in> vcar}\" ";
+val _ = ambiguous "no type written, a mark in a value and one in a condition"
+  ("concept_instance vi9: vc where " ^ own_value ^ "vop = \"vm.vmul K\" if k: \"vm K\" (structure) " ^
+   "for K L by -");
+val _ = ambiguous "no type written, a mark in a value and one in the bracket"
+  ("concept_instance vi10: vc where (structure \"K\" :: \"_ vm\") " ^ own_value ^ "vop = \"vm.vmul L\" " ^
+   "for K L by -");
+\<close>
 
 lemma "concept (vi7 K L) \<Longrightarrow> vc.velems (vi7 K L) = {x. vm L \<and> vm.vmul K x x \<in> vm.vcar K}"
   by simp

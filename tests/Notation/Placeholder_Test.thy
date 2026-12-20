@@ -523,6 +523,20 @@ in
      lines =
       [("magma.mult S", "from \"magma S\" (line 2), if S :: nat magma"),
        ("magma.mult S", by_S), ("times       ", times)]};
+  (*a variable fixed without a type reads as one that is not fixed*)
+  val fixed = Variable.set_body true ctxt
+    |> Proof_Context.add_fixes [(\<^binding>\<open>S\<close>, NONE, NoSyn)] |> #2;
+  val _ = message_is "a variable fixed without a type" fixed
+      "magma S \<lbrakk>structure\<rbrakk> \<Longrightarrow>\n(m::nat) * n = k"
+    {at = "notation \"*\" (line 2)", request = copy,
+     lines = [("magma.mult S", by_S), ("times       ", times)]};
+  val _ = message_is "the same, hidden by an inner binder" fixed
+      "magma S \<lbrakk>structure\<rbrakk> \<Longrightarrow>\n(\<forall>S. (m::nat) * n = S)"
+    {at = "notation \"*\" (line 2)", request = annotate,
+     lines = [("magma.mult S", by_S), ("times       ", times)]};
+  val _ = check "the same, with the type written, reads"
+    (Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>magma.mult\<close>)
+      (read fixed "magma (S::nat magma) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<forall>S. (m::nat) * n = S)"));
   val _ = check "the same of one type, where the line would read as another structure"
     (message (fn () => read ctxt (marked ^ "(\<forall>S. magma S \<and> (m::nat) * n = k)"))
       |> the |> split_lines |> List.last |> equal annotate);

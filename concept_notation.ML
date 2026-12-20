@@ -1680,6 +1680,12 @@ fun checked_type ctxt W =
     SOME [t] => SOME (fastype_of t)
   | _ => NONE);
 
+(*the type that the context has for a variable, with a dummy for each part that is not written,
+  as all of it after "fix x"; a variable with a dummy counts as undeclared.  "_::S" is read as a
+  type variable*)
+fun written_type ctxt x = the_default dummyT (Proof_Context.def_type ctxt (x, ~1));
+val has_dummy = Term.exists_subtype (fn TFree ("'_dummy_", _) => true | T => T = dummyT);
+
 (*The copies of a structure term K (R6.1, R6.2), found on each part without its position
   constraints: an application is entered unless its head is a placeholder, a trigger or a mark; a
   constant or a declared variable stays; anything else, with its position constraints, is a copy,
@@ -1689,7 +1695,7 @@ fun map_copies ctxt copy K =
     val opaque_heads =
       [trigger_head, Proof_Context.implicit_structureN, Proof_Context.implicit_structure_scopeN,
        Proof_Context.implicit_structure_annotationN];
-    fun undeclared x = is_none (Proof_Context.def_type ctxt (x, ~1));
+    val undeclared = has_dummy o written_type ctxt;
     fun opaque_head (Const (c, _)) = member (op =) opaque_heads c
       | opaque_head u = is_placeholder u;
     fun head u = (case strip_position u of f $ _ => head f | h => h);
@@ -1707,14 +1713,19 @@ fun map_copies ctxt copy K =
 (*The structure of a structure term K as read (R6.1, R6.2), typed by Isabelle's type inference
   without coercions: a variable at its declared type, a constant at an instance of its type, a
   written type checked.  Each copy (map_copies) is a new variable in the term; a bound variable at
-  the type in its binder's slot, like a declared one (R6.1).  Where the type of K is no more than
-  a type variable it is unified with T; where inference fails, K is one copy of type T.*)
+  the type in its binder's slot, like a declared one (R6.1), a variable at what is written of its
+  type.  Where the type of K is no more than a type variable it is unified with T; where inference
+  fails, K is one copy of type T.*)
 fun read_structure ctxt bound_types T K : structure_term =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun copy u i copies =
       let
-        val U = (case i of SOME i => nth bound_types i | NONE => dummyT);
+        val U =
+          (case (i, strip_position u) of
+            (SOME i, _) => nth bound_types i
+          | (NONE, Free (x, _)) => written_type ctxt x
+          | _ => dummyT);
         val v = Free ("structure_" ^ string_of_int (length copies + 1) ^ "__", U);
       in (v, copies @ [(v, u)]) end;
     val (K', copies) = map_copies ctxt copy K [];
@@ -2839,7 +2850,7 @@ fun place_applied wrap u args =
       (case strip_position a of
         Const ("_type_constraint_", Type ("fun", [Type ("itself", [T]), _])) $
             Const (\<^const_name>\<open>Pure.type\<close>, _) =>
-          if Term.exists_subtype (fn U => U = dummyT) T then NONE else SOME T
+          if has_dummy T then NONE else SOME T
       | _ => NONE);
     (*the parameters of the leading binders that TYPE arguments give types*)
     fun typed (Abs (_, Type ("itself", [p as TVar (xi, _)]), b)) (a :: args') =
@@ -5418,7 +5429,8 @@ fun printing_sources ctxt t =
                   Free (x, _) =>
                     (case AList.lookup (op =) frees x of
                       SOME T => Free (x, T)
-                    | NONE => Free (x, the_default V (Proof_Context.def_type ctxt (x, ~1))))
+                    | NONE =>
+                        let val T = written_type ctxt x in Free (x, if has_dummy T then V else T) end)
                 | _ => stand_in V);
             in
               (case try (Sign.typ_unify thy (V, fastype_of a)) (tyenv, maxidx) of
