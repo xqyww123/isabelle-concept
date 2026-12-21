@@ -717,7 +717,8 @@ fun fits thy T c = Sign.typ_instance thy (T, domain_type (Sign.the_const_type th
 
 (*A refinement can declare a view without owning a type.  Start at the relevant views
   of each major projection, then follow just the declared paths, never restarting at
-  the same type.  A projected term is new if any path to it is new.*)
+  the same type.  A projected term is new if any path to it is new; a major projection is new
+  with its term, never by its view.*)
 fun projections thy initial param_index new rels fix ts =
   let
     val relevant = Symtab.defined rels;
@@ -726,16 +727,16 @@ fun projections thy initial param_index new rels fix ts =
     fun follows (Const (c, _) $ _) = relevant c orelse is_some (Concept_Type.major_view thy c)
       | follows _ = false;
     fun put fresh u = Termtab.map_default (u, false) (fn b => b orelse fresh);
+    fun new_view v = new v andalso is_none (Concept_Type.major_view thy v);
     fun visit fresh (_, u, steps: Concept_Package.step list) =
-      put (fresh orelse exists (exists new o #3) steps) u;
+      put (fresh orelse exists (exists new_view o #3) steps) u;
     fun major fresh u =
       let
         val T = fastype_of u;
         fun paths C = fold (visit fresh) (Concept_Package.along_parent_edges follows thy (C, u));
         fun parent C =
           (case Concept_Package.major_kind thy C of
-            Concept_Package.View (v, _) =>
-              major (fresh orelse new v) (Concept_Type.apply_views thy [v] u)
+            Concept_Package.View (v, _) => major fresh (Concept_Type.apply_views thy [v] u)
           | _ => I);
       in
         put fresh u #> fold paths (filter (fits thy T) declared) #>

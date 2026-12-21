@@ -260,6 +260,13 @@ in
   val _ = \<^assert> (states "nm (?G :: ?'a nm) \<Longrightarrow> nm (nm_child ?G)"
     (initial [read "nm_test 9", read "nm (?G :: ?'a nm)"] (read "nm (nm_child (?G :: ?'a nm))")));
   val _ = \<^assert> (states "nm (nm_more.nm nm_big)" (initial [] (read "nm_more nm_big")));
+  (*the major projection was tried with its term: its view, relevant later, does not try it again*)
+  val _ =
+    let
+      val goal = read "nm_more nm_big";
+      val major_view = #1 (dest_Const (Term.head_of (Syntax.read_term ctxt "nm_more.nm nm_big")));
+      val names = fold Term.add_const_names [goal] [];
+    in \<^assert> (null (offered ctxt [major_view] (major_view :: names) [] goal)) end;
   val _ = \<^assert> (not (side (under_view [head] [head])));
   val _ = \<^assert> (side (under_view [view] [head, view]));
 end;
