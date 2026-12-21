@@ -232,4 +232,79 @@ ML \<open>
       "forward-use rule";
 \<close>
 
+
+section \<open>A premise that is no formula of HOL (3.5, 28)\<close>
+
+text \<open>Both attributes refuse such a rule and quote the premise: a variable of type prop, one
+  inside a premise, and an equation on propositions.  An equation on a type of HOL is a
+  formula.\<close>
+
+axiomatization gn :: "nat \<Rightarrow> int grp" and g0 :: "int grp"
+  where meta: "PROP P \<Longrightarrow> grp g0"
+    and meta_inside: "(\<And>n. PROP P \<Longrightarrow> grp (gn n)) \<Longrightarrow> grp g0"
+    and meta_eq: "(PROP P \<equiv> PROP Q) \<Longrightarrow> grp g0"
+    and hol_eq: "n \<equiv> Suc m \<Longrightarrow> grp (gn n)"
+    and meta_first: "(PROP P \<Longrightarrow> relc G) \<Longrightarrow> grp G"
+    and meta_later: "grp (gprod G H) \<Longrightarrow> PROP P \<Longrightarrow> grp G"
+    and hol_eq_later: "grp (gprod G H) \<Longrightarrow> n \<equiv> Suc m \<Longrightarrow> grp G"
+
+ML \<open>
+fun meta_text kind prem =
+  "A " ^ kind ^ " rule cannot have a meta premise falling out of HOL: " ^ quote prem;
+local
+  val _ = FR.note "== a premise that is no formula of HOL";
+  fun check text name expected =
+    FR.check_is (text ^ ", " ^ name)
+      (FR.outcome text (Global_Theory.get_thm \<^theory> name) \<^theory>) expected;
+  fun refused text name prem = check text name (meta_text text prem);
+in
+  val _ = refused "concept_intro" "meta" "PROP ?P";
+  val _ = refused "concept_intro" "meta_inside" "\<And>n. PROP ?P \<Longrightarrow> grp (gn n)";
+  val _ = refused "concept_intro" "meta_eq" "PROP ?P \<equiv> PROP ?Q";
+  val _ = check "concept_intro" "hol_eq" "table";
+  val _ = refused "concept_extraction" "meta" "PROP ?P";
+  val _ = refused "concept_extraction" "meta_first" "PROP ?P \<Longrightarrow> relc ?G";
+  val _ = refused "concept_extraction" "meta_later" "PROP ?P";
+  val _ = check "concept_extraction" "hol_eq_later" "forward-use rule";
+end
+\<close>
+
+text \<open>In a proof concept_intro refuses it too.  Without a declaration, a fact with such a premise
+  is no rule and no error, whether it is taken apart by name or as a premise of the goal: the
+  attribute and the method then prove nothing.\<close>
+
+notepad
+begin
+  fix P :: "prop"
+  assume r [extract_concepts]: "PROP P \<Longrightarrow> grp g0"
+  ML_val \<open>
+    val goal = \<^prop>\<open>grp g0\<close>;
+    fun message f =
+      (case FR.said f () of (Exn.Exn (ERROR msg), _) => msg | (res, _) => Exn.release res);
+    val concept_intro =
+      Attrib.attribute \<^context>
+        (Attrib.check_src \<^context> (Token.make_src ("concept_intro", Position.none) []));
+    fun proves hs =
+      let
+        val st = Goal.init (Thm.cterm_of \<^context> (Logic.list_implies (hs, goal)));
+        val tac =
+          Concept_Fact.concept_fact_tac
+            {instantiate = false, conditions = true, max_distance = NONE, warn_goal_limit = false}
+            \<^context> 1;
+      in if is_some (Seq.pull (tac st)) then "proved" else "not proved" end;
+    val _ =
+      FR.check_is "concept_intro in a proof"
+        (message (fn () => (Thm.proof_attributes [concept_intro] @{thm r} \<^context>; "declared")))
+        (meta_text "concept_intro" "PROP P");
+    val _ =
+      FR.check_is "a fact of a proof: the attribute"
+        (message (fn () =>
+          Thm.string_of_thm \<^context> (Concept_Fact.prove_prop \<^context> (goal, Position.none))))
+        "concept_fact could not prove \"grp g0\"";
+    val _ = FR.check_is "a fact of a proof: the method" (proves []) "not proved";
+    val _ =
+      FR.check_is "a premise of the goal: the method" (proves [Thm.prop_of @{thm r}]) "not proved";
+  \<close>
+end
+
 end

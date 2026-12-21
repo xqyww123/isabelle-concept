@@ -3022,6 +3022,22 @@ fun formula_conv ctxt ct =
     | _ => raise CTERM ("formula_conv", [ct]))
   end;
 
+(*the first premise of th of which formula_conv makes no formula of HOL, as PROP P or an
+  equation on propositions: left as a condition, it could not be given to the user*)
+fun meta_premise ctxt th =
+  let
+    fun has_formula (\<^Const_>\<open>Trueprop for _\<close>) = true
+      | has_formula A = can (formula_conv ctxt) (Thm.cterm_of ctxt (Envir.beta_norm A));
+  in find_first (not o has_formula) (Thm.prems_of th) end;
+
+(*what the declaration of such a rule by the attribute kind says*)
+fun refuse_meta_premise kind ctxt th =
+  (case meta_premise ctxt th of
+    SOME prem =>
+      error ("A " ^ kind ^ " rule cannot have a meta premise falling out of HOL: " ^
+        quote (Syntax.string_of_term ctxt prem))
+  | NONE => ());
+
 (*the conditions that a derivation leaves, as one formula: the solutions of a goal are
   alternatives, the premises of a solution hold together; a condition is in the shape given to
   the user, True where it is closed*)
@@ -3616,14 +3632,16 @@ fun relation_predicate prop =
   | _ => NONE);
 
 (*what a part is to the traversal, read off its conclusion; its premises are carried along
-  and never taken apart.  Concept_Fact: the conclusion is C t.  Relation: the conclusion is a
+  and never taken apart.  Concept_Fact: the conclusion is C t, t has no schematic variable at
+  its head, and each premise is a formula of HOL (meta_premise).  Relation: the conclusion is a
   relation that is no concept fact, given without Trueprop*)
 datatype leaf = Concept_Fact of Form.fact | Relation of term | Nothing;
 
 fun leaf_of ctxt th =
   (case Form.of_thm hold_premises ctxt th of
     SOME fact =>
-      if is_some (schematic_head (Form.conclusion fact)) then Nothing else Concept_Fact fact
+      if is_some (schematic_head (Form.conclusion fact)) orelse is_some (meta_premise ctxt th)
+      then Nothing else Concept_Fact fact
   | NONE =>
       (case relation_predicate (Thm.concl_of th) of
         SOME _ => Relation (HOLogic.dest_Trueprop (Thm.concl_of th))
@@ -3776,6 +3794,7 @@ fun check_rule ctxt th =
       | NONE =>
           error ("A concept_intro rule cannot have a conclusion that is not a concept fact. \
             \The conclusion of your rule must have the form \"concept_predicate structure\""));
+    val _ = refuse_meta_premise "concept_intro" ctxt th;
     val form = Form.conclusion fact;
   in
     (case schematic_head form of
@@ -3885,6 +3904,7 @@ fun refuse_extraction ctxt written th =
           refuse "cannot have a conjunction as its conclusion. Split your rule into one rule \
             \for each conjunct"
       | _ => ());
+    val _ = refuse_meta_premise "concept_extraction" ctxt written;
     val _ =
       (case body of
         \<^Const_>\<open>conj for _ _\<close> => split "a conjunction"
@@ -8248,7 +8268,7 @@ fun variable_below_views thy l =
   nothing on u either: V empty, u a variable or under one at its head (variable_below_views),
   a view of a field at the head of u, the hidden field of u literally True.  None where it adds
   nothing: a concept premise is about u below views, and gives concept u by itself.  None that
-  leaves a variable without value*)
+  leaves a variable without value or has a premise that is no formula of HOL*)
 fun rewrite_concept_rule thy e =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -8283,7 +8303,8 @@ fun rewrite_concept_rule thy e =
             SOME (_, _, w) => Concept_Type.below_major_views thy w aconv u'
           | NONE => false);
       in
-        if exists on_u (Thm.prems_of rule) orelse leaves_variable_without_value thy rule
+        if exists on_u (Thm.prems_of rule) orelse leaves_variable_without_value thy rule orelse
+          is_some (meta_premise ctxt rule)
         then NONE else SOME rule
       end
   end;

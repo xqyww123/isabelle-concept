@@ -48,6 +48,23 @@ in
 end
 \<close>
 
+text \<open>a rewrite with a premise that is no formula of HOL proves no such rule: the premise could not
+  be left to the user as a condition\<close>
+
+lemma gc_meta: "PROP P \<Longrightarrow> group.monoid (gc y) = mc y" sorry
+
+ML \<open>
+local
+  open Selector_Rule;
+  val out = \<^theory>;
+  val thy = add "gc_meta" out;
+in
+  val _ =
+    expect_entry out thy "a meta premise"
+      "PROP ?P \<Longrightarrow> concept (mc ?y) \<Longrightarrow> concept (gc ?y)" false;
+end
+\<close>
+
 text \<open>An added rule gives no variable of an entry a value (33.6), so it does not complete the rules
   that the theory has over an arbitrary structure ?S: those of views and of fields, and those of
   the user.  A fact on gc y itself therefore gives its part on mc y only where the rule comes
