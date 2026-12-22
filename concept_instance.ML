@@ -1060,9 +1060,16 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
             SOME a => map #name (instances_of_family thy a)
           | NONE => [c]);
       in Concept_Type.request_values (Concept_Type.Instances names) ctxt end;
-    val source = if own then Concept_Type.source_equation ctxt x else NONE;
-    (*x = s for the source s of the type of x itself, under the premise concept s unless the
-      hidden field of s is True: a rule of one call of the selector Simpset*)
+    (*the source of the type of x itself, else the equation x = V t that the type layer keeps
+      for this obligation (CONCEPT_DESIGN_C_INSTANCE.md 6.1)*)
+    val source =
+      if own then
+        (case Concept_Type.source_equation ctxt x of
+          NONE => Concept_Type.whole_equation ctxt x
+        | source => source)
+      else NONE;
+    (*x = s for that s, under the premise concept s unless the hidden field of s is True: a rule
+      of one call of the selector Simpset*)
     val to_source = Option.map (discharge_some ctxt [concept_x]) source;
     (*x = s with D s, for the source s of the type of x itself*)
     val source_statement =

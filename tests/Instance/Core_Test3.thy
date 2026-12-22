@@ -211,7 +211,9 @@ ML \<open>
 \<close>
 
 text \<open>A member whose term after = an if clause states continues the member of its family all
-  the same: the term gives only what is not inherited, so the axiom of the inverse is left.\<close>
+  the same: the term gives only what is not inherited.  Every value of the member agrees with
+  those of zg, so the type layer keeps k.group = zg for this obligation alone
+  (CONCEPT_DESIGN_C_INSTANCE.md 6.1): the try at the top closes the goal by the condition.\<close>
 
 concept_family k
 
@@ -221,8 +223,8 @@ concept_instance k: monoid
 
 concept_instance k: group = zg (transparent)
   if g: zg
-  apply (tactic \<open>left (1, 0) \<^context>\<close>)
-  by simp
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  .
 
 ML \<open>
   val thy = \<^theory>;
@@ -234,6 +236,78 @@ ML \<open>
 
 lemma "group k.group \<longleftrightarrow> group zg" by (rule k.group)
 lemma "group.inv k.group = uminus" by simp
+
+ML \<open>
+  (*the equation is kept, apart from the sources; simp does not use it*)
+  val _ = \<^assert> (is_some (Concept_Type.whole_equation \<^context> \<^term>\<open>k.group\<close>));
+  val _ =
+    \<^assert> (is_none (try (Goal.prove \<^context> [] [] \<^prop>\<open>k.group = zg\<close>)
+      (fn {context = ctxt, ...} => asm_full_simp_tac ctxt 1)));
+\<close>
+
+text \<open>The same beside another source, outside a family too.  The term may be opaque and the
+  condition left out: the try at the top closes the goal by the fact of the term.\<close>
+
+concept_instance kog: group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+  by (auto simp: algebra_simps)
+
+concept_family kw1
+
+concept_instance kw1: monoid
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance kw1: group = kog
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  .
+
+concept_instance kbes: group = kog
+  where monoid = zint
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  (*zint stays the only source*)
+  val [{path, term, ...}] = sources thy \<^const_name>\<open>kbes\<close>;
+  val _ = \<^assert> (path = [\<^const_name>\<open>group.monoid\<close>] andalso term aconv \<^term>\<open>zint\<close>);
+\<close>
+
+text \<open>A value of the member that differs from that of the term: no equation, and the axiom of
+  the inverse is left.\<close>
+
+concept_family kw2
+
+concept_instance kw2: monoid
+  where carrier = "UNIV :: int set"  mult = "\<lambda>x y. y + x"  one = "0"
+  by (auto simp: algebra_simps)
+
+concept_instance kw2: group = kog
+  if g: kog
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
+text \<open>Members with parameters on a member with conditions: the try at the top closes the goal
+  by the condition g, and of the statement on the member continued the condition closed is
+  left.\<close>
+
+concept_family kpar
+
+concept_instance kpar: monoid
+  where carrier = "H" (transparent)  mult = "monoid.mult G" (transparent)  one = "monoid.one G" (transparent)
+  if G: "'a monoid"
+    and closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult G x y \<in> H"
+    and one_in: "monoid.one G \<in> H"
+    and subset: "H \<subseteq> monoid.carrier G"
+  for H :: "'a set"
+  by (simp_all add: closed one_in subsetD[OF subset] monoid.assoc[OF G] monoid.unit[OF G])
+
+concept_instance kpar: group = "group.sub G H"
+  if g: "group.sub G H"
+  for G H
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
 
 text \<open>A clause on a farther ancestor that gives the constant of the node it names says
   nothing either: the member continues the nearest member.  That member has a condition, so
