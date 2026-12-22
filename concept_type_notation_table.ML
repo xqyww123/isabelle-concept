@@ -69,7 +69,6 @@ sig
    {args: (string * sort) list, scheme: typ, owner: string, above: string option,
     sources: source list}
   val get_part: theory -> string -> part option
-  val parameters_at: theory -> string -> typ -> (typ * typ) list
   val part_with: theory -> string -> (string * string list) list -> part
   val part_of: theory -> string -> part
   type entry =
@@ -118,8 +117,6 @@ structure Parts = Theory_Data
 
 val get_part = Symtab.lookup o Parts.get;
 
-val parameters_at = Concept_Type.parameters_at;
-
 (*the part of a concept with the given parent edges, as Concept_Package.parent_edges has them:
   also before the concept is stored*)
 fun part_with thy name edges : part =
@@ -129,7 +126,7 @@ fun part_with thy name edges : part =
     val major_type = Option.map (Concept_Type.value_type thy) parent;
     fun source (D, views) =
       let val T = fastype_of (Concept_Type.apply_views thy views S) in
-        {concept = D, views = views, inst = parameters_at thy D T,
+        {concept = D, views = views, inst = Concept_Type.parameters_at thy D T,
          level = (major_type = SOME T)}
       end;
   in

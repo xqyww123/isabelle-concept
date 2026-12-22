@@ -1182,7 +1182,7 @@ fun owner_of thy name = #owner (Concept_Type.the_info thy name);
 
 (*the concept d at the type arguments that its structure has in the term u*)
 fun parent_at thy d u : Concept_Type.parent =
-  (map #2 (Concept_Type_Notation_Table.parameters_at thy d (fastype_of u)), d);
+  (map #2 (Concept_Type.parameters_at thy d (fastype_of u)), d);
 
 (*a proposition that says as a whole a concept D of a structure u without schematic variables:
   D and u*)

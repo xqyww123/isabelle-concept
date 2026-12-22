@@ -360,7 +360,7 @@ fun late_name_check ctxt providers later written_at T =
 
 (*the types of the type parameters of a concept at a structure of the type T, where they are
   not those parameters themselves*)
-fun parameters thy concept T = Table.parameters_at thy concept T |> filter_out (op =);
+fun parameters thy concept T = Concept_Type.parameters_at thy concept T |> filter_out (op =);
 
 (*how the structures that provide a key read it: by the entries of their providers, each with the
   index of its provider; or not, by the first entry, in the order of the providers, whose meaning

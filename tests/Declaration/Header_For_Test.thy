@@ -658,11 +658,14 @@ in
 
   (*what is told of an assumption is that of the one in full: a variable that only a
     right-hand side has is closed with the proposition; one that only a binding without a use
-    has does not occur*)
+    has does not occur.  A binding without a use is only parsed: its type error goes unreported*)
   val _ = \<^assert> (told "\"?x = p\" where ?x = \"j + p\"" = [([["j"]], [[]])]);
   val _ = \<^assert> (told "\"?x = y\" where ?x = \"j + y + p\"" = told "\"j + y + p = y\"");
   val _ = \<^assert> (told "\"\<And>j. ?x = j\" where ?x = \"j + p\"" = [([["j"]], [[]])]);
   val _ = \<^assert> (told "\"?x = p\" for y z and w where ?x = \"y + z\" and ?u = w" =
+    [([[]], [["w"]])]);
+  val _ = \<^assert> (told
+    "\"?x = p\" for y z and w where ?x = \"y + z\" and ?u = w and ?v = \"True + (1::nat)\"" =
     [([[]], [["w"]])]);
 end;
 \<close>
