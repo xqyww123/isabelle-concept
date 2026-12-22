@@ -3969,7 +3969,7 @@ fun pairs ctxt news rels =
 (*an equation as a candidate of MePo by a name that reads back to it*)
 fun named_candidate name th =
   {name = K name, thm = Lazy.value th, prop = Thm.prop_of th,
-   stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.Simp)};
+   stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.Simp), apart = NONE};
 
 (*the name x.f of t, the read of a leaf of an instance x that has a name (named_leaves), with
   its theorem, where the context has a fact of that name: the name of x as a fact name with the
@@ -4014,7 +4014,7 @@ fun candidate ctxt t =
 
 val _ =
   Theory.setup (Context.theory_map (Sledgehammer_MePo.add_trigger "concept_selector"
-    (fn {ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted} =>
+    (fn {ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted, ...} =>
       if exists (fn c => has_simproc ctxt c orelse is_instance ctxt c) new_consts then
         (*the terms of the goal before the first round; the pairs in every round*)
         ((if null accepted then maps (redexes ctxt) (concl_t :: hyp_ts) else []) @
