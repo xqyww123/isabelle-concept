@@ -55,6 +55,7 @@ sig
   val named_leaves: theory -> string -> named_leaf list
   val leaf_equation: theory -> string -> int -> thm
   val under_views_to: theory -> string -> term -> term option
+  val up_major_chain: theory -> term -> term list
   val views_to: theory -> typ -> string -> term list option
   val reserved_view_names: theory -> string -> string list
   val is_composite_name: theory -> string -> bool
@@ -196,7 +197,7 @@ sig
     Where_Whole of term
   | Where_Clauses of (string list * term) list
   val instance_where_clauses: theory -> string -> instance_where
-  datatype wheres = Clauses of (bool * ((string * Position.T) list * string)) list
+  type wheres = (bool * ((string * Position.T) list * string)) list
   val value_type: theory -> parent -> typ
   val part_type: theory -> string -> parent -> typ option
   val clause_type: theory -> parent -> (string * Position.T) list -> typ
@@ -5126,7 +5127,7 @@ fun add_implication c th thy =
 (*how the leaves of an instance are given: by clauses, each a path and the source of its
   right-hand side, the clause of the path others standing for others = t.  Each clause with
   whether it is transparent: marked (transparent)*)
-datatype wheres = Clauses of (bool * ((string * Position.T) list * string)) list;
+type wheres = (bool * ((string * Position.T) list * string)) list;
 
 (*the constant x :: params => D, its value built from the where clauses, its hidden field the
   conjunction of the premises.  A node that a clause gives as a whole has the term of the
@@ -5159,9 +5160,8 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val xname = Binding.long_name_of b;
     val dname = Long_Name.base_name (#2 p_D);
     val leaves_D = flat_leaves thy p_D;
-    val Clauses marked_clauses = where_;
     val (marked_others, marked_clauses) =
-      List.partition (fn (_, ([("others", _)], _)) => true | _ => false) marked_clauses;
+      List.partition (fn (_, ([("others", _)], _)) => true | _ => false) where_;
     val clauses = map #2 marked_clauses;
     val others = map #2 marked_others;
     (*whether each clause is transparent, by its number in read, and whether others = t is*)

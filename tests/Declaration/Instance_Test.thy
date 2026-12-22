@@ -12,7 +12,7 @@ struct
   fun def_marks family (q, n) p wh thy =
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = if family then SOME q else NONE, name = qb q n, define = true, concept = p,
-       params = [], where_ = Concept_Type.Clauses (map (apsnd (apfst path)) wh),
+       params = [], where_ = map (apsnd (apfst path)) wh,
        premises = []} thy;
   (*the same, every clause transparent*)
   fun def family qn p wh = def_marks family qn p (map (pair true) wh);
@@ -20,8 +20,8 @@ struct
   val intT = \<^typ>\<open>int\<close>;
   val a = TFree ("'a", \<^sort>\<open>type\<close>);
   (*an instance q.n of a concept at 'a with the parameters G and H of the given types, under the
-    premises*)
-  fun with_params family (q, n) concept (GT, HT) wheres prems thy =
+    premises; each clause with whether it is transparent*)
+  fun def_params_marks family (q, n) concept (GT, HT) wh prems thy =
     let
       val ctxt = Proof_Context.init_global thy |> Variable.declare_typ a;
       val GT = Syntax.read_typ ctxt GT and HT = Syntax.read_typ ctxt HT;
@@ -31,11 +31,8 @@ struct
       Concept_Type.define_instance ctxt
         {family = if family then SOME q else NONE, name = qb q n, define = true,
          concept = ([a], concept), params = [Free (g, GT), Free (h, HT)],
-         where_ = wheres ctxt, premises = map (Syntax.read_term ctxt) prems} thy
+         where_ = map (apsnd (apfst path)) wh, premises = map (Syntax.read_term ctxt) prems} thy
     end;
-  (*by clauses, each with whether it is transparent*)
-  fun def_params_marks family qn concept types wh =
-    with_params family qn concept types (K (Concept_Type.Clauses (map (apsnd (apfst path)) wh)));
   fun def_params family qn concept types wh =
     def_params_marks family qn concept types (map (pair true) wh);
   fun def_sub qn concept GT = def_params false qn concept (GT, "'a set");
@@ -396,12 +393,12 @@ ML \<open>
   val _ = \<^assert> (forall (is_none o whole) ["int.g7", "int.g8", "cg.int"]);
 \<close>
 
-text \<open>others = t of the type of the instance, under a premise: t is the source of the whole
-  instance\<close>
+text \<open>others = t of a concept below that of the instance, under a premise: t under the views
+  to the type of the instance is the source of the whole instance\<close>
 
 setup \<open>
   I.def_params false ("m", "of") \<^type_name>\<open>monoid\<close> ("'a group", "'a set")
-    [("others", "group.monoid (group.sub G H)")] ["concept (group.sub G H)"] #> snd\<close>
+    [("others", "group.sub G H")] ["concept (group.sub G H)"] #> snd\<close>
 
 lemma "monoid.carrier (m.of G H) = H" by simp
 

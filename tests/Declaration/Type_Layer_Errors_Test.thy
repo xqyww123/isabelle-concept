@@ -88,6 +88,11 @@ ML \<open>
     (*instances*)
     ("others, the type of a leaf",
       defined "e14" ([\<^typ>\<open>nat\<close>], \<^type_name>\<open>group\<close>) [("others", "int.group")]),
+    ("a where clause, an undefined name",
+      defined "e17" ([\<^typ>\<open>int\<close>], \<^type_name>\<open>group\<close>) [("inv", "foo")]),
+    ("a where clause, two undetermined types",
+      defined "e19" ([\<^typ>\<open>int\<close>], \<^type_name>\<open>group\<close>)
+        [("carrier", "if finite {} \<and> [] = [] then UNIV else UNIV")]),
     ("concept_selector on a theorem that is no concept fact",
       command "lemmas e15 = refl[concept_selector \"group.inv\"]")];
   (*a leaf that the parent's header gives has no type to read a clause against: the definition

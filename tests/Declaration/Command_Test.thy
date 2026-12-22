@@ -519,9 +519,8 @@ setup \<open>fn thy =>
    {family = NONE, name = Binding.qualify true "int" (Binding.name "rp"), define = true,
     concept = ([\<^typ>\<open>int\<close>], \<^type_name>\<open>rp\<close>), params = [],
     where_ =
-      Concept_Type.Clauses
-        (map (pair true o apfst (fn x => [(x, Position.none)]))
-          [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("sel", "{0}")]),
+      map (pair true o apfst (fn x => [(x, Position.none)]))
+       [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("sel", "{0}")],
     premises = []} thy |> snd\<close>
 
 ML \<open>

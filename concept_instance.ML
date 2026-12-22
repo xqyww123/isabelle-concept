@@ -850,7 +850,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
   in
     {context = context, binding = b', host = host, concept = p_D', params = params,
      conditions = conditions,
-     wheres = Concept_Type.Clauses (map swap marked_kept),
+     wheres = map swap marked_kept,
      written =
       {host = Option.map #1 host, concept = p_D',
        if_ =

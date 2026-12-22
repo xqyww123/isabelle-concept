@@ -21,7 +21,7 @@ struct
     Concept_Type.define_instance (f (Proof_Context.init_global thy))
       {family = if family then SOME q else NONE, name = I.qb q n, define = define,
        concept = ([I.intT], c), params = [],
-       where_ = Concept_Type.Clauses (map #1 wh ~~ clauses (map #2 wh)), premises = []} thy;
+       where_ = map #1 wh ~~ clauses (map #2 wh), premises = []} thy;
   (*the same, every clause transparent*)
   fun def_in f family define qn c wh = def_marks_in f family define qn c (map (pair true) wh);
   fun def family = def_in I family true;

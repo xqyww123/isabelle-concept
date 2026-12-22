@@ -151,7 +151,7 @@ struct
       Concept_Type.define_instance ctxt
         {family = SOME q, name = Binding.qualify true q (Binding.name n), define = true,
          concept = ([a], concept), params = [Free (g, GT), Free (h, HT)],
-         where_ = Concept_Type.Clauses (map (pair true o apfst path) wh),
+         where_ = map (pair true o apfst path) wh,
          premises = map (Syntax.read_term ctxt) prems} thy |> snd
     end;
 end

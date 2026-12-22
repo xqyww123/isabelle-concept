@@ -161,7 +161,7 @@ setup \<open>fn thy =>
     fun def n concept wh thy =
       Concept_Type.define_instance (Proof_Context.init_global thy)
         {family = NONE, name = Binding.name n, define = true, concept = ([\<^typ>\<open>int\<close>], concept),
-         params = [], where_ = Concept_Type.Clauses (map (apsnd (apfst path)) wh), premises = []}
+         params = [], where_ = map (apsnd (apfst path)) wh, premises = []}
         thy
       |> snd;
     val monoid = [("carrier", "UNIV"), ("mult", "um"), ("one", "uo")];

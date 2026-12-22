@@ -539,8 +539,7 @@ setup \<open>fn thy =>
         {family = NONE, name = Binding.name n, define = true,
          concept = ([\<^typ>\<open>int\<close>], \<^type_name>\<open>monoid\<close>), params = [],
          where_ =
-          Concept_Type.Clauses
-            (map (fn (mark, (x, t)) => (mark, ([(x, Position.none)], t))) wh),
+          map (fn (mark, (x, t)) => (mark, ([(x, Position.none)], t))) wh,
          premises = []} thy
       |> snd;
   in

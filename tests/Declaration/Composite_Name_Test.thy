@@ -157,7 +157,7 @@ setup \<open>fn thy =>
         {family = NONE, name = Binding.qualify true q (Binding.name n), define = true,
          concept = ([\<^typ>\<open>int\<close>], Sign.full_name thy (Binding.name c)), params = [],
          where_ =
-          Concept_Type.Clauses (map (pair true o apfst (fn p => [(p, Position.none)])) wh),
+          map (pair true o apfst (fn p => [(p, Position.none)])) wh,
          premises = []} thy
       |> snd;
   in

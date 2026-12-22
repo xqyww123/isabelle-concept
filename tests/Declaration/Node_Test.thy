@@ -79,9 +79,8 @@ setup \<open>fn thy =>
        concept = ([TFree a, TFree b], \<^type_name>\<open>group_hom\<close>),
        params = [Free (g, GT), Free (h, HT)],
        where_ =
-        Concept_Type.Clauses
-          (map (pair true o apfst I.path)
-            [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined")]),
+        map (pair true o apfst I.path)
+         [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined")],
        premises = []} thy |> snd
   end\<close>
 
@@ -203,10 +202,9 @@ setup \<open>fn thy =>
        concept = ([TFree a, TFree b], \<^type_name>\<open>group_hom\<close>),
        params = [Free (g, GT), Free (h, HT)],
        where_ =
-        Concept_Type.Clauses
-          (map (pair true o apfst I.path)
-            [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined"),
-             ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid G) x y")]),
+        map (pair true o apfst I.path)
+         [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined"),
+          ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid G) x y")],
        premises = []} thy |> snd
   end\<close>
 
@@ -239,10 +237,9 @@ setup \<open>fn thy =>
        concept = ([TFree a, TFree b], \<^type_name>\<open>og_hom\<close>),
        params = [Free (g, GT), Free (h, HT)],
        where_ =
-        Concept_Type.Clauses
-          (map (pair true o apfst I.path)
-            [("OA", "G"), ("OB", "H"), ("map", "\<lambda>x. undefined"),
-             ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group G)) x y")]),
+        map (pair true o apfst I.path)
+         [("OA", "G"), ("OB", "H"), ("map", "\<lambda>x. undefined"),
+          ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group G)) x y")],
        premises = []} thy |> snd
   end\<close>
 
@@ -302,11 +299,10 @@ setup \<open>fn thy =>
        concept = ([TFree a, TFree b], \<^type_name>\<open>o3_hom\<close>),
        params = [Free (g, GT), Free (h, HT)],
        where_ =
-        Concept_Type.Clauses
-          (map (pair true o apfst I.path)
-            [("QA", "G"), ("QB", "H"), ("map", "\<lambda>x. undefined"),
-             ("MA.mult",
-              "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group (og3.ordered_group G))) x y")]),
+        map (pair true o apfst I.path)
+         [("QA", "G"), ("QB", "H"), ("map", "\<lambda>x. undefined"),
+          ("MA.mult",
+           "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group (og3.ordered_group G))) x y")],
        premises = []} thy |> snd
   end\<close>
 
@@ -385,7 +381,7 @@ setup \<open>fn thy =>
     Concept_Type.define_instance ctxt
       {family = NONE, name = I.qb "he" "of", define = true,
        concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (k, KT)],
-       where_ = Concept_Type.Clauses [(true, (I.path "v", "K"))], premises = []} thy |> snd
+       where_ = [(true, (I.path "v", "K"))], premises = []} thy |> snd
   end\<close>
 
 lemma "concept K \<Longrightarrow> he.v (he.of K) = K" by simp
@@ -540,9 +536,8 @@ setup \<open>fn thy =>
       {family = NONE, name = I.qb "he" "of3", define = true,
        concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (g, GT), Free (h, HT)],
        where_ =
-        Concept_Type.Clauses
-          (map (pair true o apfst I.path)
-            [("v.h.GA", "G"), ("v.h.GB", "H"), ("v.h.map", "\<lambda>x. undefined")]),
+        map (pair true o apfst I.path)
+         [("v.h.GA", "G"), ("v.h.GB", "H"), ("v.h.map", "\<lambda>x. undefined")],
        premises = []} thy |> snd
   end\<close>
 
@@ -814,7 +809,7 @@ ML \<open>
       Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "gp" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>gp\<close>), params = map Free (xs ~~ Ts),
-         where_ = Concept_Type.Clauses (map (pair true o apfst I.path) clauses),
+         where_ = map (pair true o apfst I.path) clauses,
          premises = []} thy |> snd
     end;
 \<close>
@@ -859,7 +854,7 @@ ML \<open>
       Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "he" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (m, T)],
-         where_ = Concept_Type.Clauses (map (pair true o apfst I.path) clauses),
+         where_ = map (pair true o apfst I.path) clauses,
          premises = []} thy |> snd
     end;
 \<close>
@@ -1264,7 +1259,7 @@ ML \<open>
       {family = SOME "z", name = I.qb "z" "group2", define = false,
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
        where_ =
-        Concept_Type.Clauses (map (pair true o apfst I.path) [("inv", "uminus"), ("one", "0")]),
+        map (pair true o apfst I.path) [("inv", "uminus"), ("one", "0")],
        premises = []} thy;
   val _ = \<^assert> (no_equations thy' (Sign.full_name thy' (I.qb "z" "group2")));
 \<close>

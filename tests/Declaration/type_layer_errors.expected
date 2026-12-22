@@ -33,6 +33,10 @@ an undefined name:
 The assignment of the component "ord.carrier" uses undefined constant "foo"
 others, the type of a leaf:
 The component "carrier" of "int.e14" expects type "nat set", but the assigned value "monoid.carrier int.group" has type "int set"
+a where clause, an undefined name:
+The assignment of the component "inv" uses undefined constant "foo"
+a where clause, two undetermined types:
+The assignment of the component "carrier" needs type annotations on the terms "{}", "[]"
 concept_selector on a theorem that is no concept fact:
 Not a concept fact: "?t = ?t" (line 1)
 The expected form is "C t", such as "group int.group"

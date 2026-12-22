@@ -211,8 +211,7 @@ setup \<open>fn thy =>
       {family = NONE, name = Binding.qualify true "pk" (Binding.name "two"), define = true,
        concept = ([a], \<^type_name>\<open>two\<close>), params = [Free (A, T), Free (B, T)],
        where_ =
-        Concept_Type.Clauses
-          [(true, ([("l", Position.none)], "A")), (true, ([("r", Position.none)], "B"))],
+        [(true, ([("l", Position.none)], "A")), (true, ([("r", Position.none)], "B"))],
        premises = []} thy |> snd
   end\<close>
 
@@ -285,9 +284,8 @@ setup \<open>fn thy =>
         {family = NONE, name = Binding.qualify true q (Binding.name n), define = true,
          concept = ([\<^typ>\<open>nat\<close>], concept), params = [],
          where_ =
-          Concept_Type.Clauses
-            (map (fn (x, t) => (true, ([(x, Position.none)], t)))
-              [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")]),
+          map (fn (x, t) => (true, ([(x, Position.none)], t)))
+           [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")],
          premises = []}
       #> snd;
   in
