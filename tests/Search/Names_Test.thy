@@ -200,17 +200,20 @@ struct
       val _ = \<^assert> (not (Lazy.is_finished thm));
       val th = Lazy.force thm;
     in \<^assert> (prop aconv Thm.prop_of th); check_name c text th; prop end;
+  (*the trigger's offers, checked: in the first call where news = rels, else after nm_given was
+    accepted in an earlier round*)
+  fun offered_from c {facts, new_accepted, accepted} news rels hs goal =
+    Concept_Fact.trigger {ctxt = c, hyp_ts = hs, concl_t = goal, new_consts = news,
+      rel_consts = Symtab.map (K (K [])) (Symtab.make_set rels), accepted = accepted,
+      new_accepted = new_accepted, facts = facts}
+    |> map (check c);
   fun offered c news rels hs goal =
     let
       val accepted =
         if news = rels then []
         else [((K "nm_given", (ATP_Problem_Generate.Global, ATP_Problem_Generate.General)),
           @{thm nm_given})];
-    in
-      Concept_Fact.trigger {ctxt = c, hyp_ts = hs, concl_t = goal, new_consts = news,
-        rel_consts = Symtab.map (K (K [])) (Symtab.make_set rels), accepted = accepted}
-      |> map (check c)
-    end;
+    in offered_from c {facts = [], new_accepted = [], accepted = accepted} news rels hs goal end;
   fun initial hs goal =
     let val names = fold Term.add_const_names (goal :: hs) [] @ fold Term.add_free_names (goal :: hs) []
     in offered ctxt names names hs goal end;
@@ -318,10 +321,12 @@ ML_val \<open>
 local
   open Trigger_Test;
   val props = Unsynchronized.ref [] : term list Unsynchronized.ref;
-  fun collect ({new_consts, rel_consts, accepted, ...}: Sledgehammer_MePo.trigger_input) =
+  fun collect ({new_consts, rel_consts, accepted, new_accepted, ...}:
+      Sledgehammer_MePo.trigger_input) =
     let
       val offered = Concept_Fact.trigger {ctxt = \<^context>, new_consts = new_consts,
-        rel_consts = rel_consts, accepted = accepted, hyp_ts = [], concl_t = \<^prop>\<open>True\<close>};
+        rel_consts = rel_consts, accepted = accepted, new_accepted = new_accepted, facts = [],
+        hyp_ts = [], concl_t = \<^prop>\<open>True\<close>};
     in Unsynchronized.change props (append (map (check \<^context>) offered)); [] end;
   val c = Context.proof_map (Sledgehammer_MePo.add_trigger "concept_fact" collect) \<^context>;
   val _ = Sledgehammer_MePo.mepo_suggested_facts_with_origin c
@@ -330,6 +335,57 @@ local
 in
   val _ = \<^assert> (member (op aconv) (!props) \<^prop>\<open>nm (nm_all :: nat nm)\<close>);
   val _ = \<^assert> (member (op aconv) (!props) \<^prop>\<open>nm (nm_all :: bool nm)\<close>);
+end
+\<close>
+
+text \<open>A chained fact without schematic variables is a premise of the goal, and the name states it
+  where the search uses it.  A closed compound structure term of an accepted fact is tried in the
+  call after the round that accepted the fact, once, unless the goal or an earlier accepted fact
+  has it or the goal's terms reach it along major parents; a term with a schematic variable is
+  not taken from a fact.\<close>
+
+axiomatization nm_prop :: "nat nm \<Rightarrow> bool" and nm_fed :: "nat nm"
+
+ML_val \<open>
+local
+  open Trigger_Test;
+  (*read where nm_prop and nm_fed are declared*)
+  val ctxt = \<^context> and thy = \<^theory>;
+  val read = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
+  fun states expected = exists (fn prop => Pattern.equiv thy (prop, read expected));
+  fun fact stature s =
+    ((K "f", (stature, ATP_Problem_Generate.General)), Skip_Proof.make_thm thy (read s));
+  val chained = fact ATP_Problem_Generate.Chained "nm nm_fed";
+  val schematic = fact ATP_Problem_Generate.Chained "nm (?G :: nat nm) \<Longrightarrow> nm nm_fed";
+  val local_fact = fact ATP_Problem_Generate.Local "nm_prop (nm_child nm_base)";
+  val again = fact ATP_Problem_Generate.Local "nm_test 1 \<and> nm_prop (nm_child nm_base)";
+  val projected = fact ATP_Problem_Generate.Local "nm_prop (nm_more.nm nm_big)";
+  val big = fact ATP_Problem_Generate.Local "nm_more nm_big";
+  val lemma = fact ATP_Problem_Generate.Global "nm_prop (nm_child ?G)";
+  val names = [\<^const_name>\<open>nm_prop\<close>, \<^const_name>\<open>nm_child\<close>, \<^const_name>\<open>nm_fed\<close>,
+    \<^const_name>\<open>nm_base\<close>, \<^const_name>\<open>nm_test\<close>];
+  fun first facts goal =
+    offered_from ctxt {facts = facts, new_accepted = [], accepted = []} names names [] (read goal);
+  (*a later call without new constants, in which the round before accepted new_accepted*)
+  fun later new_accepted earlier goal =
+    offered_from ctxt
+      {facts = [], new_accepted = new_accepted, accepted = rev new_accepted @ earlier}
+      [] names [] (read goal);
+  val child = "nm (nm_child nm_fed)";
+in
+  val _ = \<^assert> (states ("nm nm_fed \<Longrightarrow> " ^ child) (first [chained] "nm_prop (nm_child nm_fed)"));
+  val _ = \<^assert> (not (exists (fn p => Logic.strip_imp_concl p aconv read child)
+    (first [] "nm_prop (nm_child nm_fed)")));
+  val _ = \<^assert> (eq_set (op aconv)
+    (first [schematic] "nm_prop (nm_child nm_fed)", first [] "nm_prop (nm_child nm_fed)"));
+  val _ = \<^assert> (states "nm (nm_child nm_base)" (later [local_fact] [] "nm_test 0"));
+  val _ = \<^assert> (null (later [] [local_fact] "nm_test 0"));
+  val _ = \<^assert> (null (later [local_fact] [] "nm_prop (nm_child nm_base)"));
+  val _ = \<^assert> (null (later [again] [local_fact] "nm_test 0"));
+  val _ = \<^assert> (null (later [projected] [] "nm_more nm_big"));
+  (*an atomic term of an earlier fact was not walked, so it hides nothing*)
+  val _ = \<^assert> (states "nm (nm_more.nm nm_big)" (later [projected] [big] "nm_test 0"));
+  val _ = \<^assert> (null (later [lemma] [] "nm_test 0"));
 end
 \<close>
 
