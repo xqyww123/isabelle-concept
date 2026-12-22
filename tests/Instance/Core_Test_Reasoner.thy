@@ -203,11 +203,12 @@ concept_instance rs2: crgm
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   by (auto simp: algebra_simps)
 
-text \<open>An instance in the commutative ring by a named clause, on the opposite ring of the host, an
-  instance in the ring that stands for the subring of the plan.  The goal at the top is said of
-  the term; the ring is the condition r, which alone gives the condition of the opposite ring;
-  the axioms of its monoid are not proved again.  The opposite ring takes its additive group
-  from the host by its values, so the user proves only the five axioms of its monoid.\<close>
+text \<open>An instance in the commutative ring whose fields come from the opposite ring of the host,
+  an instance in the ring that stands for the subring of the plan, which the condition r
+  states.  The goal at the top is said of the term; r alone gives the condition of the
+  opposite ring; the axioms of its monoid are not proved again.  The opposite ring takes its
+  additive group from the host by its values, so the user proves only the five axioms of its
+  monoid.\<close>
 
 consts qc :: "'a rgm \<Rightarrow> bool"
 
@@ -218,8 +219,8 @@ concept_instance (in rgm) opp: rgm
   using monoid.closed[of_concept _] monoid.assoc[of_concept _] monoid.unit[of_concept _]
   by auto
 
-concept_instance (in crgm) csub: crgm
-  where r: "rgm.opp \<S>" (transparent)
+concept_instance (in crgm) csub: crgm = "rgm.opp \<S>" (transparent)
+  if r: "rgm.opp \<S>"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   oops
 
@@ -932,10 +933,9 @@ concept_instance mg: mgraded where mcomp = "\<lambda>i. capn n i" (transparent) 
 section \<open>The declarations as they are written\<close>
 
 text \<open>What print_concept and the search read of a declaration, by the name of the instance:
-  the host, the concept declared with its type arguments, the named clauses with their terms,
-  the if clauses (a structure clause by the concept as it is written, a proposition as it is
-  read, with its \<open>\<And>\<close>) and the for variables, in the order written, over the parameters
-  of the instance.\<close>
+  the host, the concept declared with its type arguments, the if clauses (a structure clause
+  by the concept as it is written, a proposition as it is read, with its \<open>\<And>\<close>) and
+  the for variables, in the order written, over the parameters of the instance.\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -993,17 +993,22 @@ ML \<open>
   val _ = \<^assert> (host = SOME group andalso #2 concept = monoid);
   val _ = \<^assert> (if_ = [("K", Concept_Instance.Structure_Clause ([\<^typ>\<open>'a\<close>], monoid))]);
 
-  (*a named clause with its term as read, and an if clause after it*)
+  (*a structure in an if clause: the proposition of its concept as read, in the order written*)
   val {named, if_, ...} = declared \<^const_name>\<open>group.part\<close>;
+  val _ = \<^assert> (null named andalso map #1 if_ = ["subgroup", "extra"]);
   val _ =
-    \<^assert> (case named of
-      [("subgroup", t)] =>
-        over \<^const_name>\<open>group.part\<close> t andalso
-          (case t of Const (c, _) $ _ $ _ => c = \<^const_name>\<open>group.sub\<close> | _ => false)
+    \<^assert> (case if_ of
+      ("subgroup", Concept_Instance.Proposition_Clause p) :: _ =>
+        over \<^const_name>\<open>group.part\<close> p andalso
+          (case HOLogic.dest_Trueprop p of
+            Const (_, _) $ (Const (c, _) $ _ $ _) => c = \<^const_name>\<open>group.sub\<close>
+          | _ => false)
     | _ => false);
-  val _ = \<^assert> (map #1 if_ = ["extra"]);
-  val {named, ...} = declared \<^const_name>\<open>twice\<close>;
-  val _ = \<^assert> (named = [("a", \<^term>\<open>zint\<close>), ("b", \<^term>\<open>group.monoid zg\<close>)]);
+  val {if_, ...} = declared \<^const_name>\<open>twice\<close>;
+  val _ =
+    \<^assert> (if_ =
+      [("a", Concept_Instance.Proposition_Clause \<^prop>\<open>monoid zint\<close>),
+       ("b", Concept_Instance.Proposition_Clause \<^prop>\<open>monoid (group.monoid zg)\<close>)]);
 
   (*a refinement as written, not the type it shares*)
   val {concept, if_, for_, ...} = declared \<^const_name>\<open>sq.comm_monoid\<close>;

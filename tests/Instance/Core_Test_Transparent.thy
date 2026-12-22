@@ -166,12 +166,12 @@ ML \<open>
 lemma "group.inv tr4 = uminus" by (simp only: tr4.inv)
 
 
-section \<open>A named clause\<close>
+section \<open>A term that gives the fields and is a condition\<close>
 
-text \<open>Its term is a source of the instance's own type: not marked, the instance stays as it
-  is; marked, it goes to the source, and on by the marks of the source.\<close>
+text \<open>The term after = is a source of the instance's own type: not marked, the instance stays
+  as it is; marked, it goes to the source, and on by the marks of the source.\<close>
 
-concept_instance tra: group where s: "tr4"
+concept_instance tra: group = tr4 if s: tr4
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -182,7 +182,7 @@ ML \<open>
 
 lemma "group.inv tra = group.inv tr4" by (simp only: tra.inv)
 
-concept_instance trb: group where s: "tr4" (transparent)
+concept_instance trb: group = tr4 (transparent) if s: tr4
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
@@ -313,9 +313,12 @@ ML \<open>
     leaves (7.5)*)
   val _ = check (complaint thy ("concept_instance e: monoid" ^ fields ^ " if one: \"True\""))
     "The name \"one\" is reserved and cannot be used as the name of an assumption";
+  (*name: term after where is no clause: the approved text, at the name, first or after a clause*)
   val _ =
-    check (complaint thy ("concept_instance e: group where carrier: \"tr4\""))
-      "The name \"carrier\" is reserved and cannot be used as the name of an assumption";
+    [" where\ng: tr4", fields ^ "\ng: tr4"]
+    |> List.app (fn rest =>
+      let val msg = complaint thy ("concept_instance e: monoid" ^ rest)
+      in check msg instance_syntax; \<^assert> (places_of msg = ["2"]) end);
   val _ = check (complaint thy ("concept_instance e: group = tr4 if inv: \"True\""))
     "The name \"inv\" is reserved and cannot be used as the name of an assumption";
   val _ = check (complaint thy ("concept_instance e: monoid" ^ fields ^ " rewrites mult: \"True\""))

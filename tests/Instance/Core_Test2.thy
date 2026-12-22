@@ -107,15 +107,13 @@ concept_instance cond: "int group"
 lemma "concept (cond p) \<Longrightarrow> group.monoid (cond p) = zint" by simp
 
 
-section \<open>Named clauses\<close>
+section \<open>A term that gives the fields and is a condition\<close>
 
-text \<open>All fields from the term of the clause, whose concept fact is a condition by the name
-  of the clause.  The goal is said of the term, and the context assumes just that: nothing is
-  left.\<close>
+text \<open>All fields from the term after =, whose concept fact is an if clause.  The goal is said
+  of the term, and the context assumes just that: nothing is left.\<close>
 
-concept_instance (in group) part: group
-  where subgroup: "group.sub \<S> H" (transparent)
-  if extra: "H \<noteq> {}"
+concept_instance (in group) part: group = "group.sub \<S> H" (transparent)
+  if subgroup: "group.sub \<S> H" and extra: "H \<noteq> {}"
   for H :: "'a set"
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   .
@@ -136,7 +134,7 @@ ML \<open>
 
 lemma "concept (group.part G H) \<Longrightarrow> group (group.sub G H)" by (rule group.part.subgroup)
 lemma "concept (group.part G H) \<Longrightarrow> H \<noteq> {}" by (rule group.part.extra)
-text \<open>The condition of the named clause gives the predicate of the host, by the fact of
+text \<open>The condition subgroup gives the predicate of the host, by the fact of
   group.sub: the table of premises is without the host, and so are the equivalence and the
   rule.  The destruction lemma ambient is there as ever.\<close>
 lemma "group (group.part G H) \<longleftrightarrow> group (group.sub G H) \<and> H \<noteq> {}"
@@ -146,8 +144,8 @@ lemma "monoid.carrier (group.monoid (group.part G H)) = H" by simp
 
 text \<open>A global instance without parameters, the type argument of the concept from the term.\<close>
 
-concept_instance zalias: group
-  where g: zg (transparent)
+concept_instance zalias: group = zg (transparent)
+  if g: zg
   .
 
 ML \<open>
@@ -162,8 +160,8 @@ lemma "group.inv zalias = uminus" by simp
 text \<open>The condition is read of the head of the term: zadd is declared of comm_group, though
   its type is that of a group.\<close>
 
-concept_instance zc2: comm_group
-  where g: zadd (transparent)
+concept_instance zc2: comm_group = zadd (transparent)
+  if g: zadd
   .
 
 lemma "comm_group zc2 \<longleftrightarrow> comm_group zadd" by (rule zc2)
@@ -172,8 +170,8 @@ text \<open>A term of the type of a concept below: the instance is the term unde
   is said of that has the rule of the view, whose premise is the condition: the second stage
   proves it, and nothing is left.\<close>
 
-concept_instance under: monoid
-  where h: "group.sub G H" (transparent)
+concept_instance under: monoid = "group.sub G H" (transparent)
+  if h: "group.sub G H"
   for G H
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
@@ -190,10 +188,10 @@ ML \<open>
 lemma "monoid (under G H) \<longleftrightarrow> group (group.sub G H)" by (rule under)
 lemma "monoid.carrier (under G H) = H" by simp
 
-text \<open>Two named clauses whose terms have the same fields: each brings its condition.\<close>
+text \<open>Two conditions on structures with the same fields, one of them giving the fields.\<close>
 
-concept_instance twice: monoid
-  where a: zint (transparent)  b: "group.monoid zg" (transparent)
+concept_instance twice: monoid = zint (transparent)
+  if a: zint and b: "group.monoid zg"
   .
 
 ML \<open>
@@ -844,26 +842,16 @@ ML \<open>
       else error ("Unexpected text:\n" ^ text)
     end;
 
-  (*a named clause with a clause path = term: the approved text*)
-  val _ = check (error_of "e: group where g: zg  inv = \"uminus\"")
-    "Cannot specify \"inv\"⌂ because g: \"zg\"⌂ already specifies every component of \"e\"";
-  val _ = check (error_of "e: group where g: zg  inv = \"uminus\"  monoid.one = \"0\"")
-    ("Cannot specify \"inv\"⌂ and \"monoid.one\"⌂ because g: \"zg\"⌂ already specifies every " ^
-      "component of \"e\"");
-  val _ = check (error_of "e: group = zg where g: \"group.sub zg UNIV\"")
-    ("Cannot specify \"others\"⌂ because g: \"group.sub zg UNIV\"⌂ already specifies every " ^
-      "component of \"e\"");
-
-  (*the names of named clauses and of if clauses are distinct, and none is reserved*)
-  val _ = check (error_of "e: group where g: zg if g: \"True\"")
+  (*the names of if clauses are distinct, and none is reserved*)
+  val _ = check (error_of "e: group = zg if g: zg and g: \"True\"")
     "The name \"g\"⌂ is already used by another assumption⌂: \"zg\"";
-  val _ = check (error_of "e: group where ambient: zg")
+  val _ = check (error_of "e: group = zg if ambient: zg")
     "The name \"ambient\" is reserved and cannot be used as the name of an assumption";
 
   (*a term whose head no declaration of an instance defines: the type error of Isabelle*)
   val _ =
     if String.isPrefix "Type unification failed"
-      (error_of "e: group where g: \"x\" for x :: \"int group\"") then ()
+      (error_of "e: group = x if g: x for x :: \"int group\"") then ()
     else error "Unexpected text";
 
   (*a condition that is no formula of HOL; a structure named like a for variable*)
@@ -910,14 +898,6 @@ ML \<open>
   (*each warning is at its equation: the second and the third line of the command*)
   val _ = \<^assert> (maps places_of warnings = ["2", "3"]);
 
-  (*the term of a named clause that is no structure: the type error of Isabelle*)
-  fun type_error s =
-    if String.isPrefix "Type unification failed" (error_of s) then ()
-    else error ("Unexpected text:\n" ^ error_of s);
-  val _ = type_error "e: group where g: \"True\"";
-  val _ = type_error "e: monoid where g: \"group.sub zg\"";
-  (*a constant of an instance without all its arguments: as in an if clause*)
-  val _ = type_error "e: group where g: \"group.sub zg\"";
   (*an attribute that no one has declared, on an equation of rewrites: refused at the declaration*)
   val _ =
     if String.isPrefix "Undefined attribute"

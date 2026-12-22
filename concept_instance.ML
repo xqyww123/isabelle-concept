@@ -7,12 +7,9 @@ and what is printed of the instances.
 
 signature CONCEPT_INSTANCE =
 sig
-  datatype where_clause =
-    Field of Concept_Package.clause * bool
-  | Named of (binding * string) * bool
   type spec =
    {name: binding, concept: string, others: (string * bool) option,
-    where_: where_clause list, rewrites: (Attrib.binding * string) list,
+    where_: (Concept_Package.clause * bool) list, rewrites: (Attrib.binding * string) list,
     if_: (binding * string) list, for_: (binding * string option * mixfix) list}
   val spec: spec parser
   val pretty_result: theory -> string -> thm -> Pretty.T
@@ -76,19 +73,13 @@ val of_family_syntax =
 
 (* concept_instance *)
 
-(*a where clause: path = "term", or name: "term", which stands for all fields and adds an
-  assumption of that name; each with whether it is marked (transparent)*)
-datatype where_clause =
-  Field of Concept_Package.clause * bool
-| Named of (binding * string) * bool;
-
 (*what follows the command and its target.  concept: the type naming it, as written; others:
-  the term after =, short for the clause others = term, with whether it is marked
-  (transparent); if_: one string each, a type or a proposition, which only reading tells
-  apart*)
+  the term after =, short for the clause others = term; where_: each clause path = "term";
+  each with whether it is marked (transparent); if_: one string each, a type or a
+  proposition, which only reading tells apart*)
 type spec =
  {name: binding, concept: string, others: (string * bool) option,
-  where_: where_clause list, rewrites: (Attrib.binding * string) list,
+  where_: (Concept_Package.clause * bool) list, rewrites: (Attrib.binding * string) list,
   if_: (binding * string) list, for_: (binding * string option * mixfix) list};
 
 local
@@ -102,15 +93,9 @@ val transparent =
   Scan.optional (Parse.$$$ "(" |-- Parse.reserved "transparent" --| cut (Parse.$$$ ")") >> K true)
     false;
 
-(*as in a header, a path followed by neither = nor : is no clause*)
+(*as in a header, a path not followed by = is no clause*)
 val where_clause =
-  Concept_Package.path :|-- (fn path =>
-    Parse.$$$ "=" |-- cut Parse.term -- transparent >> (fn (t, mark) => Field ((path, t), mark)) ||
-    (case path of
-      [x] =>
-        Parse.$$$ ":" |-- cut Parse.term -- transparent >>
-          (fn (t, mark) => Named ((Binding.make x, t), mark))
-    | _ => Scan.fail));
+  Concept_Package.path -- (Parse.$$$ "=" |-- cut Parse.term) -- transparent;
 
 val rewrite = Parse_Spec.opt_thm_name ":" -- cut Parse.prop;
 
@@ -140,13 +125,12 @@ end;
 
 (*the names that an instance of concept D binds by itself, among them the names of the
   equations of its leaves, by the leaves of D whose path is one word (6.4, 7.5)*)
-fun check_reserved thy D ({where_, rewrites, if_, ...}: spec) =
+fun check_reserved thy D ({rewrites, if_, ...}: spec) =
   let
     val leaves =
       map_filter (fn {name, parent = NONE, ...}: Concept_Type.component => SOME name | _ => NONE)
         (Concept_Type.components thy D);
-    val assumptions =
-      map_filter (fn Named ((b, _), _) => SOME b | Field _ => NONE) where_ @ map #1 if_;
+    val assumptions = map #1 if_;
     val equations = map (#1 o #1) rewrites;
   in
     List.app (Concept_Package.check_reserved_name "an assumption"
@@ -168,8 +152,8 @@ datatype if_clause = Structure_Clause of Concept_Type.parent | Proposition_Claus
 
 (*What a declaration says as it is written, over its parameters, which are those of the
   instance: host: the concept of an instance in a concept; concept: the concept declared, with
-  its type arguments as read; named: the named clauses, each with its term as it is read; if_:
-  the if clauses, each by its name; for_: the for variables; all in the order written*)
+  its type arguments as read; named: empty, kept until zone A drops it; if_: the if clauses,
+  each by its name; for_: the for variables; all in the order written*)
 type written =
  {host: string option, concept: Concept_Type.parent, named: (string * term) list,
   if_: (string * if_clause) list, for_: term list};
@@ -597,12 +581,11 @@ type membership =
   at their types; binding: the name of the instance, under that of the host, or that of a
   member of a family, by its family and its concept; host: the concept of an instance in a
   concept, with its structure; params: the structure of the host, then the structures of the
-  if clauses in the order written, then the for variables; conditions: those of the named
-  clauses, then the if clauses as propositions, each in the order written; written: the
-  declaration as it is written; clauses: each where clause, by the position under which the
-  type layer records what it gives, a source or the value of a component, as the texts quote
-  it.  The context holds the marks of the declaration: every later reading of it is made from
-  this context*)
+  if clauses in the order written, then the for variables; conditions: the if clauses as
+  propositions, in the order written; written: the declaration as it is written; clauses:
+  each where clause, by the position under which the type layer records what it gives, a
+  source or the value of a component, as the texts quote it.  The context holds the marks of
+  the declaration: every later reading of it is made from this context*)
 type reading =
  {context: Proof.context, binding: binding, host: (string * term) option,
   concept: Concept_Type.parent, params: term list, conditions: (binding * term) list,
@@ -643,26 +626,13 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val marked_clauses =
       the_list (others |> Option.map (fn (t, mark) =>
         (([("others", Input.pos_of (Syntax.read_input t))], t), mark))) @
-      map_filter (fn Field clause => SOME clause | Named _ => NONE) where_;
+      where_;
     val clauses = map #1 marked_clauses;
-    val marked_named = map_filter (fn Named clause => SOME clause | Field _ => NONE) where_;
-    val named = map #1 marked_named;
-    (*a named clause stands with no clause path = term: the approved text*)
-    val _ =
-      (case (named, clauses) of
-        ((a, s) :: _, _ :: _) =>
-          error ("Cannot specify " ^
-            Concept_Type.commas_and (clauses |> map (fn (path, _) =>
-              quote (space_implode "." (map #1 path)) ^ Position.here (#2 (List.last path)))) ^
-            " because " ^ Binding.name_of a ^ ": " ^ quoted s ^
-            " already specifies every component of " ^ quote (Binding.long_name_of b'))
-      | _ => ());
-    (*a clause path = term by the position of the last name of its path, a named clause by that
-      of its name, as the type layer records them*)
+    (*a clause path = term by the position of the last name of its path, as the type layer
+      records it*)
     val clause_texts =
       map (fn (path, t) =>
-        (#2 (List.last path), quote (written_clause (map #1 path) (as_written t)))) clauses @
-      map (fn (a, s) => (Binding.pos_of a, Binding.name_of a ^ ": " ^ quote (as_written s))) named;
+        (#2 (List.last path), quote (written_clause (map #1 path) (as_written t)))) clauses;
 
     (* the parameters *)
 
@@ -671,10 +641,9 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val ifs = map (fn (a, s) => (a, read_if ctxt1 (a, s))) if_;
     val _ =
       Concept_Package.check_assumption_names
-        (map (apsnd (single o as_written)) named @
-          (ifs |> map (fn (a, Structure (_, (_, C))) =>
-              (a, [Long_Name.base_name C ^ " " ^ Binding.name_of a])
-            | (a, Stated s) => (a, [as_written s]))));
+        (ifs |> map (fn (a, Structure (_, (_, C))) =>
+            (a, [Long_Name.base_name C ^ " " ^ Binding.name_of a])
+          | (a, Stated s) => (a, [as_written s])));
     val structures =
       map_filter (fn (a, Structure (T, _)) => SOME (a, Proof_Context.cert_typ ctxt1 T) | _ => NONE)
         ifs;
@@ -741,21 +710,19 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
           let val T = Type_Infer.param i' ("'v", \<^sort>\<open>type\<close>)
           in ((Type.constraint T t, NONE, T), i' + 1) end);
     (*The values of the where clauses are read here only where the declaration leaves a type
-      open: else the type layer alone reads them.  The term of a named clause is always read,
-      as it is written.  In a member that continues another, a clause whose path walks the
-      major chain only says nothing or is an error: see below*)
-    val (clause_values, i) =
+      open: else the type layer alone reads them.  In a member that continues another, a clause
+      whose path walks the major chain only says nothing or is an error: see below*)
+    val (clause_values, _) =
       if open_types then
         (clauses |> is_some continued ? filter_out (major_only o #1), length args_D)
         |-> fold_map (fn (path, rhs) => value (Syntax.parse_term ctxt2 rhs) #>> pair path)
       else ([], length args_D);
-    val (named_values, _) = fold_map (fn (_, s) => value (Syntax.parse_term ctxt2 s)) named i;
     (*what must read together, in the order of reading (marks plan 4.1): the type arguments of
-      D and the for variables, which take part as terms, the marks on the parameters, the terms
-      of the named clauses, the if clauses, and the values*)
+      D and the for variables, which take part as terms, the marks on the parameters, the if
+      clauses, and the values*)
     val base =
       map Logic.mk_type args_D @ map (fn x => Free (x, dummyT)) for_names @ param_marks @
-        map #1 named_values @ raw_conditions @ map (#1 o #2) clause_values;
+        raw_conditions @ map (#1 o #2) clause_values;
     (*What may tell more of the types are links: terms added to the reading, each kept only
       where the declaration still reads with it, in this order.  A link that is dropped leaves
       the fault to the type layer, which reads the clauses again and reports it.
@@ -765,9 +732,9 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
       2. The member that is continued: on the parameters as it takes them, it has the type
          of the node.  The views over a parameter are those from its type as it is inferred
          up to here.  fits: this link is kept.
-      3. For the term of others = t and of each named clause, for each leaf of D that such a
-         structure has at the same path: the type of the leaf is that of what is read of the
-         structure there.  They come after the member, whose leaves others does not give*)
+      3. For the term of others = t, for each leaf of D that such a structure has at the same
+         path: the type of the leaf is that of what is read of the structure there.  They come
+         after the member, whose leaves others does not give*)
     fun same_type (T, U) =
       Const (\<^const_name>\<open>Pure.eq\<close>, dummyT) $ Logic.mk_type T $ Logic.mk_type U;
     (*the values are the last terms of base; the context does not reach the proof*)
@@ -810,7 +777,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val fits = (case member_link of SOME link => reads (kept1 @ link) | NONE => true);
     val kept2 = kept1 @ (if fits then these member_link else []);
     val by_paths =
-      (map #2 others_values @ named_values) |> maps (fn (_, own, T) =>
+      map #2 others_values |> maps (fn (_, own, T) =>
         (case own of
           SOME _ => map (single o single o same_type) (Concept_Type.others_types thy p_D T)
         | NONE => []));
@@ -819,14 +786,8 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val (args_D', checked1) = chop (length args_D) checked |>> map Logic.dest_type;
     val p_D' = (args_D', D);
     val (for_vars, checked2) = chop (length for_names) checked1;
-    val (named_terms, checked3) = chop (length named) (drop (length param_marks) checked2);
-    val if_conditions = take (length ifs) checked3;
-    (*the condition of a named clause: its term as a proposition.  A structure term is checked
-      there as its concept (CONCEPT_DESIGN_C_INSTANCE.md 12), by zone D's check; what is no
-      proposition so gets the type error of Isabelle*)
-    val named_conditions =
-      map (Syntax.check_term ctxt2 o HOLogic.mk_Trueprop) named_terms;
-    val conditions = (map #1 named ~~ named_conditions) @ (map #1 ifs ~~ if_conditions);
+    val if_conditions = take (length ifs) (drop (length param_marks) checked2);
+    val conditions = map #1 ifs ~~ if_conditions;
     val params = the_list (Option.map #2 host) @ Ks @ for_vars;
     (*the list is printed for the context that the command hands on: its marks are outer,
       after the bracket, as in its proof*)
@@ -891,14 +852,9 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
   in
     {context = context, binding = b', host = host, concept = p_D', params = params,
      conditions = conditions,
-     wheres =
-      if null named then Concept_Type.Clauses (map swap marked_kept)
-      else
-        Concept_Type.Named (map2 (fn ((a, _), mark) => fn t =>
-          (mark, ((Binding.name_of a, Binding.pos_of a), t))) marked_named named_terms),
+     wheres = Concept_Type.Clauses (map swap marked_kept),
      written =
-      {host = Option.map #1 host, concept = p_D',
-       named = map (Binding.name_of o #1) named ~~ named_terms,
+      {host = Option.map #1 host, concept = p_D', named = [],
        if_ =
         map2 (fn (a, Structure (_, p)) => K (Binding.name_of a, Structure_Clause p)
             | (a, Stated _) => fn prop => (Binding.name_of a, Proposition_Clause prop))
@@ -1028,17 +984,14 @@ datatype origin = Premise of string | Ancestor;
 type implication = {origin: origin, prop: term};
 
 (*The implications of a declaration: one from each premise that the instance gives which
-  says a concept of a parameter, the host of an instance in a concept among them by ambient,
-  whether the table has it or not; one from the premise of the first named clause; one from
-  the statement on the member that is continued,
-  ancestor being that member on the parameters, where there is such a statement.  u is the
-  structure below the views of major parents.  The type layer keeps those that give the
-  condition of a source of the instance: for a member that continues another, the term of a
-  named clause is none*)
-fun implications thy x (given: premise list) {named, ancestor} : implication list =
+  says a concept of a term, the host of an instance in a concept among them by ambient, whether
+  the table has it or not; one from the statement on the member that is continued, ancestor
+  being that member on the parameters, where there is such a statement; one of each
+  proposition.  u is the term below the views of major parents.  The type layer keeps those
+  that give the condition of a source of the instance*)
+fun implications thy x (given: premise list) {ancestor} : implication list =
   let
     val base = Concept_Type.base_name thy;
-    val params = #2 (strip_comb x);
     fun to u =
       Logic.mk_implies
         (apply2 (HOLogic.mk_Trueprop o Concept_Package.holds base)
@@ -1046,13 +999,13 @@ fun implications thy x (given: premise list) {named, ancestor} : implication lis
     fun from_premise {name, prop, atom = _} =
       (case try HOLogic.dest_Trueprop prop of
         SOME (Const (Q, _) $ u) =>
-          if (Q = base orelse is_some (Concept_Package.get_concept thy Q)) andalso
-            (member (op aconv) params u orelse [name] = take 1 named)
+          if Q = base orelse is_some (Concept_Package.get_concept thy Q)
           then SOME {origin = Premise name, prop = to u} else NONE
       | _ => NONE);
   in
-    map_filter from_premise given @
-      the_list (ancestor |> Option.map (fn s => {origin = Ancestor, prop = to s}))
+    (map_filter from_premise given @
+      the_list (ancestor |> Option.map (fn s => {origin = Ancestor, prop = to s})))
+    |> distinct (op aconv o apply2 #prop)
   end;
 
 (*rewrite the arguments of the constant at the head of a term*)
@@ -1084,20 +1037,17 @@ fun args_conv conv ct =
   concept_fact proves D s without conditions, and else taken apart: for an alias of a
   structure that is known to be a D, the user proves nothing again.
   concept_x: concept x, as the context of the obligation has it.
-  Declared: x is the instance that is declared.  replaced: x == s for a declaration by named
-  clauses, s being the term of the first of them under views: the goal is then said of s, a
-  statement on another structure.
+  Declared: x is the instance that is declared.
   On_Continued: for a member that defines no constant, x is the member that it continues, on
   the parameters: a structure that exists, so the goal is closed where concept_fact proves it
   without conditions; else it is taken apart once, and nothing more is done on x*)
-datatype role = Declared of {replaced: thm option} | On_Continued;
+datatype role = Declared | On_Continued;
 
 fun stage_one ctxt {concept = D, x, concept_x, role} =
   let
     val thy = Proof_Context.theory_of ctxt;
     val base = Concept_Type.base_name thy;
-    val (own, replaced) =
-      (case role of Declared {replaced} => (true, replaced) | On_Continued => (false, NONE));
+    val own = (case role of Declared => true | On_Continued => false);
     fun on_x t =
       own andalso
         (t aconv x orelse
@@ -1186,19 +1136,16 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
           | _ => all_tac)
         end) i;
     val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
-    fun on_source eq =
-      CONVERSION (Conv.concl_conv ~1 (HOLogic.Trueprop_conv (Conv.arg_conv (Conv.rewr_conv eq))));
   in
-    (case (replaced, source_statement) of
-      (SOME eq, _) => on_source eq 1 THEN other [] 1
-    | (NONE, SOME (eq, ds)) =>
+    (case source_statement of
+      SOME (eq, ds) =>
         (*the goal at the top closed from D s; else taken apart, D s being a goal under
           construction with D x where no rule can be used on it*)
         (case from_source eq ds of SOME rule => close_by rule 1 | NONE => no_tac)
           ORELSE (fn st =>
             construct
               (if Concept_Search.has_applicable_rule ctxt [dx] ds then [dx] else [dx, ds]) D 1 st)
-    | (NONE, NONE) => if own then construct [dx] D 1 else (outright ORELSE' construct [dx] D) 1)
+    | NONE => if own then construct [dx] D 1 else (outright ORELSE' construct [dx] D) 1)
   end;
 
 
@@ -1422,11 +1369,11 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
 
 (*An instance whose constant is defined, with what its obligation is stated from (steps 2 and
   3).  binding: the name of the instance, under that of the host; x: the instance on its
-  parameters; conditional: the declaration has a condition, from an if clause or from a named
-  clause; eq: concept x = the hidden field; concept_x: concept x from the premises of the
-  table, which the context of the obligation assumes; bindings: the name and the attributes of
-  each equation of rewrites that is kept, with the equation as it is written; implications: what
-  the type layer gets once the proof is finished; written: the declaration as it is written*)
+  parameters; conditional: the declaration has an if clause; eq: concept x = the hidden field;
+  concept_x: concept x from the premises of the table, which the context of the obligation
+  assumes; bindings: the name and the attributes of each equation of rewrites that is kept, with
+  the equation as it is written; implications: what the type layer gets once the proof is
+  finished; written: the declaration as it is written*)
 type obligation =
  {binding: binding, concept: string, instance: Concept_Type.instance, x: term,
   premises: premises, conditional: bool, eq: thm, concept_x: thm,
@@ -1818,7 +1765,6 @@ fun defined_cmd rewrites
     (reading as {context, binding = b', concept as (_, D), params, conditions, wheres, written,
       clauses, member, ...}: reading) lthy =
   let
-    val named = map #1 (#named written);
     val premises = read_premises reading;
     val table = table_of premises;
 
@@ -1852,21 +1798,6 @@ fun defined_cmd rewrites
     (*concept x is a fact of the context of the obligation: by it the conditions concept x of
       the equations of x are closed, and what is left at the bottom of stage one*)
     val ctxt = ctxt0 |> Concept_Reasoner.extract_concepts [concept_x];
-    (*a declaration by named clauses: x == s, s the term of the first of them under views;
-      concept s by the condition of that clause, which the context assumes*)
-    val replaced =
-      (case (named, Concept_Type.whole_equation ctxt x) of
-        (a :: _, SOME whole) =>
-          let
-            val s = #2 (HOLogic.dest_eq (HOLogic.dest_Trueprop (Thm.concl_of whole)));
-            val {prop, ...} = the (find_first (fn {name, ...}: premise => name = a) table);
-            val concept_u = concept_below ctxt (Thm.assume (Thm.cterm_of ctxt prop));
-            val concept_s = Thm.equal_elim (Thm.symmetric (below_views ctxt s)) concept_u;
-          in
-            discharge ctxt [concept_x, concept_s] whole
-            |> Option.map (fn th => th RS @{thm eq_reflection})
-          end
-      | _ => NONE);
     (*The member s that the instance continues is its source.  Where the hidden field of s is
       not True, the command states A ==> D x and then A, which says the concept of that
       member of s (5.6): the conditions of that member are proved under A, and the
@@ -1889,7 +1820,7 @@ fun defined_cmd rewrites
       continued_source |> Option.map (fn (P, s) => HOLogic.mk_Trueprop (Concept_Package.holds P s));
     val implications =
       implications thy' x (given_of premises)
-       {named = named, ancestor = Option.map #2 continued_source};
+       {ancestor = Option.map #2 continued_source};
 
     (* the equations of rewrites (step 3) *)
 
@@ -1905,7 +1836,7 @@ fun defined_cmd rewrites
       dt = dx, equations = map #2 equations,
       stage =
        {concept = D, x = x, concept_x = concept_x,
-        role = Declared {replaced = replaced}}}
+        role = Declared}}
      (finish lthy'
        {binding = b', concept = D, instance = instance, x = x, premises = premises,
         conditional = not (null conditions), eq = eq, concept_x = concept_x,

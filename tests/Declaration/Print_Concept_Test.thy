@@ -197,8 +197,8 @@ concept_instance (in pg) gsame: pg = "\<S>"
 concept_instance (in pog) osame: pog = "\<S>"
   done
 
-concept_instance (in pm) nm: pm
-  where w: "pm.whole \<S>"
+concept_instance (in pm) nm: pm = "pm.whole \<S>"
+  if w: "pm.whole \<S>"
   done
 
 concept_instance (in pm) psub: pm
@@ -214,8 +214,8 @@ concept_instance (in pm) kc: pm = "K"
   if K: "'a pcm"
   done
 
-concept_instance (in pm) gv: pm
-  where a: "pog.pg G"  b: "pg.pm (pog.pg G)"
+concept_instance (in pm) gv: pm = "pog.pg G"
+  if a: "pog.pg G" and b: "pg.pm (pog.pg G)"
   for G :: "'a pog"
   done
 
@@ -227,12 +227,13 @@ concept_instance (in pm) kg: pm = "\<S>"
   done
 
 ML \<open>
-(*w: how the instance whole of the named clause prints, with the structure written*)
-fun pm_instances w =
+(*w, w': how the instance whole prints, with the structure written and in the block*)
+fun pm_instances (w, w') =
   ["instances",
-   "- gv: \"'a pm\" where",
-   "    a: pog.pg G",
-   "    b: pg.pm G",
+   "- gv: \"'a pm\" = pg.pm G",
+   "  if",
+   "    a: pg G",
+   "    b: pm G",
    "  for G :: \"'a pog\"",
    "- kc: \"'a pm\" = K",
    "  if K: \"'a pcm\"",
@@ -242,7 +243,8 @@ fun pm_instances w =
    "    k_sub: carrier\<^bsub>K\<^esub> \<subseteq> carrier",
    "    z_refl: z = z",
    "  for z :: \"'b\"",
-   "- nm: \"'a pm\" where w: " ^ w,
+   "- nm: \"'a pm\" = " ^ w,
+   "  if w: pm " ^ w',
    "- psub: \"'a pm\" where",
    "    carrier = H",
    "    mult = (*\<^bsub>\<S>\<^esub>)",
@@ -259,7 +261,7 @@ fun pm_instances w =
    "    one = \<one>\<^bsub>\<S>\<^esub>"];
 val _ =
   prints \<^theory> (full "pm")
-    (pm_lines @ pm_instances "whole\<^bsub>\<S>\<^esub>");
+    (pm_lines @ pm_instances ("whole\<^bsub>\<S>\<^esub>", "whole"));
 val _ =
   prints \<^theory> (full "pg")
     (["concept 'a pg = \"'a pm\""] @ pg_components @
@@ -272,18 +274,20 @@ val _ =
      ["instances",
       "- osame: \"'a pog\" = \<S>"]);
 val _ =
-  check "gv's second clause as read"
+  check "gv's second condition as read"
     (case
       find_first (fn {name, ...} => name = \<^const_name>\<open>pm.gv\<close>)
         (Concept_Instance.declared_instances \<^theory>)
      of
-      SOME {named = [_, (_, t)], ...} => t aconv \<^term>\<open>pg.pm (pog.pg (G :: 'a pog))\<close>
+      SOME {if_ = [_, (_, Concept_Instance.Proposition_Clause t)], ...} =>
+        t aconv \<^prop>\<open>pm (pg.pm (pog.pg (G :: 'a pog)))\<close>
     | _ => false);
 val _ = check "the instances of the type layer"
   (Concept_Type.instance_where_clauses \<^theory> \<^const_name>\<open>pm.same\<close> =
     Concept_Type.Where_Whole (Free ("\<S>", \<^typ>\<open>'a pm\<close>)) andalso
-   Concept_Type.instance_where_clauses \<^theory> \<^const_name>\<open>pm.nm\<close> =
-    Concept_Type.Where_Named);
+   (case Concept_Type.instance_where_clauses \<^theory> \<^const_name>\<open>pm.nm\<close> of
+     Concept_Type.Where_Whole _ => true
+   | _ => false));
 \<close>
 
 text \<open>Two clauses that give nodes as a whole and share a leaf, carrier, written in both orders:
@@ -414,7 +418,7 @@ end
 ML \<open>
 val _ =
   prints \<^theory> (full "pm")
-    (pm_lines @ pm_instances "\<W>\<^bsub>\<S>\<^esub>" @
+    (pm_lines @ pm_instances ("\<W>\<^bsub>\<S>\<^esub>", "\<W>") @
      ["other symbols",
       "  \<open>\<W>\<close>    'a pm  \<leadsto>  pm.whole \<S>"]);
 \<close>

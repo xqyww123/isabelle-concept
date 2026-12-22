@@ -210,9 +210,8 @@ ML \<open>
   val _ = \<^assert> (msg = "no error" andalso printed = [cat_lines ["zadd", "zc2"]]);
 \<close>
 
-text \<open>A member by a named clause continues the member of its family all the same: the
-  values of the term are compared with those of that member.  The goal is said of the term,
-  and the condition of the clause closes it.\<close>
+text \<open>A member whose term after = an if clause states continues the member of its family all
+  the same: the term gives only what is not inherited, so the axiom of the inverse is left.\<close>
 
 concept_family k
 
@@ -220,9 +219,10 @@ concept_instance k: monoid
   where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
-concept_instance k: group
-  where g: zg (transparent)
-  .
+concept_instance k: group = zg (transparent)
+  if g: zg
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  by simp
 
 ML \<open>
   val thy = \<^theory>;
@@ -441,13 +441,14 @@ concept_instance s: comm_monoid
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   oops
 
-text \<open>A member by a named clause on a member with a condition: the goal is said of the term
-  under the premise on that member.  No rule gives it, so it is taken apart: what it says of
-  its parent is the condition, which the second stage proves, as it proves the statement on
-  that member; the axiom of the refinement is left, under the premise.\<close>
+text \<open>A member whose condition is the member it continues, on a member with a condition: the
+  goal is said of the instance under the premise on that member.  No rule gives it, so it is
+  taken apart: what it says of its parent is the condition, which the second stage proves, as
+  it proves the statement on that member; the axiom of the refinement is left, under the
+  premise.\<close>
 
 concept_instance s: comm_monoid
-  where m: "s.monoid G H" (transparent)
+  if m: "s.monoid G H"
   for G H
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   apply (tactic \<open>without "Core_Test3.s.comm_monoid"\<close>)
@@ -1115,14 +1116,10 @@ ML \<open>
     check
       (declared "" "holder" " where carrier = \"UNIV :: int set\" (transparent)  part = zint (transparent)" "holder.part e = zr")
       (conflict "holder.part e = zr" "part\<^bsub>e\<^esub> = zint" "\"part = zint\"⌂");
-  (*the term after =, as others = t at the term; a named clause as it is written, at its name*)
+  (*the term after =, as others = t at the term*)
   val msg = declared "" "\"int group\" =\n  zg (transparent)" "" "group.monoid e = zr";
   val _ =
     check msg (conflict "group.monoid e = zr" "group.monoid e = group.monoid zg" "\"others = zg\"⌂");
-  val _ = \<^assert> (places_of msg = ["3", "2"]);
-  val msg = declared "" "group" "\n  where g: zg (transparent)" "group.monoid e = zr";
-  val _ =
-    check msg (conflict "group.monoid e = zr" "group.monoid e = group.monoid zg" "g: \"zg\"⌂");
   val _ = \<^assert> (places_of msg = ["3", "2"]);
   (*others = t as the source of a view with a qualifier alone: the other view has a component of
     its own*)
@@ -1250,7 +1247,7 @@ ML \<open>
         "concept_instance e: monoid where carrier = \"{0..n}\" (transparent)  mult = \"max\" (transparent)  one = \"0\" (transparent)\n\
         \  rewrites \"monoid.one (e n) = 1\"\n  if nonneg: \"0 \<le> n\"  for n :: int")
       (conflict "monoid.one (e n) = 1" "one\<^bsub>e n\<^esub> = 0" "\"one = 0\"⌂");
-  (*the clause whose path has a qualifier, others = t and a named clause give the value*)
+  (*the clause whose path has a qualifier and others = t give the value*)
   val _ =
     check
       (declared "" "holder"
@@ -1261,9 +1258,6 @@ ML \<open>
   val _ =
     check (declared "" "\"int group\" = zg (transparent)" "" "group.inv e = id")
       (conflict "group.inv e = id" "inv\<^bsub>e\<^esub> = uminus" "\"others = zg\"⌂");
-  val _ =
-    check (declared "" "group" " where g: zg (transparent)" "group.inv e = id")
-      (conflict "group.inv e = id" "inv\<^bsub>e\<^esub> = uminus" "g: \"zg\"⌂");
   (*a component of another instance: that instance*)
   val msg = on_ints "monoid.carrier zint = {x. True}";
   val _ =
