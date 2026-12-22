@@ -2372,6 +2372,25 @@ val ((_, [(_, written)]), _) =
     [((Binding.empty_atts, "rq G (x \<otimes> y)"), ["grp G \<lbrakk>structure\<rbrakk>"], [])] ctxt;
 val _ = check "Specification.read_multi_specs_abbrevs" (direct aconv written);
 
+(*the parse step, exported: a clause parsed, its binding substituted, nothing checked, a dummy
+  left as it is; one proposition of a clause, parsed so and then checked, reads as the text
+  written out*)
+val [(parsed_concl, [_, parsed_prem])] =
+  Specification.parse_multi_specs_abbrevs [(Binding.name "rq", SOME "'a grp \<Rightarrow> 'a \<Rightarrow> bool", NoSyn)]
+    [((Binding.empty_atts, "rq G ?p"), ["grp G \<lbrakk>structure\<rbrakk>", "_ = x"], [])]
+    [[(("p", 0), "x \<otimes> y")]] ctxt;
+val _ = check "Specification.parse_multi_specs_abbrevs"
+  (not (Term.exists_subterm is_Var parsed_concl) andalso
+   Term.exists_subterm (fn Free ("x", _) => true | _ => false) parsed_concl andalso
+   Term.exists_type (Term.exists_subtype (fn T => T = dummyT)) parsed_concl andalso
+   Term.exists_subterm Term.is_dummy_pattern parsed_prem);
+val g_ctxt = #2 (Proof_Context.add_fixes [(Binding.name "G", SOME \<^typ>\<open>'a grp\<close>, NoSyn)] ctxt);
+val _ = check "Specification.parse_prop_abbrevs"
+  (Syntax.check_prop g_ctxt
+      (Specification.parse_prop_abbrevs g_ctxt [(("p", 0), "x \<otimes> y")]
+        "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ?p = ?p") aconv
+    Syntax.read_prop g_ctxt "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<otimes> y = x \<otimes> y");
+
 val thy = \<^theory>;
 fun error_of text = run thy text;
 val head = "inductive rb :: \"'a grp \<Rightarrow> 'a \<Rightarrow> bool\" for G where ";
