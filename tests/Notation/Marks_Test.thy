@@ -1919,6 +1919,73 @@ proof -
   show ?thesis by (rule assms)
 qed
 
+text \<open>Statement abbreviations and structure bindings share one scope. A right-hand
+  side used only in the proof also sees the statement's marks.\<close>
+
+lemma fixes G :: "'a mg" and x y :: 'a
+  abbrevs ?K = "qf G"
+  structure "?K" :: "'a mg" (is ?X)
+  abbrevs ?u = "x \<otimes>\<^bsub>?X\<^esub> y" and ?v = "x \<otimes> y"
+  shows "?u = mg.mm (qf G) x y"
+proof -
+  ML_val \<open>
+    val _ = check "a structure over a statement abbreviation"
+      (reads \<^context> "?X" "qf G");
+    val _ = check "a proof-only abbreviation read under the statement mark"
+      (reads \<^context> "?v" "mg.mm (qf G) x y");
+  \<close>
+  show ?thesis by (rule refl)
+qed
+
+lemma fixes G H :: "'a mg"
+  abbrevs ?X = "True"
+  structure "G" :: "'a mg" (is ?X)
+  abbrevs ?Y = "?X" and ?X = "H"
+  shows "?Y = G \<and> ?X = H"
+proof -
+  show "?Y = G \<and> ?X = H" by simp
+qed
+
+lemma fixes G H :: "'a mg"
+  structure "G" :: "'a mg" (is ?X)
+  assumes "H = H" (is "_ = ?X")
+  shows "?X = H"
+  by (rule refl)
+
+context fixes G :: "'a mg" abbrevs ?K = "qf G" structure "?K" :: "'a mg" begin
+lemma "x \<otimes> y = mg.mm (qf G) x y" by (rule refl)
+end
+
+text \<open>A right-hand side is a statement of its own: its mark governs it alone, after the marks
+  of the statement.\<close>
+
+lemma fixes G H :: "'a mg" and x y :: 'a
+  structure "G" :: "'a mg"
+  abbrevs ?u = "mg H \<lbrakk>structure\<rbrakk> \<longrightarrow> x \<otimes> y = x" and ?v = "x \<otimes> y"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = check "the statement's mark comes before that of a right-hand side"
+      (reads \<^context> "?u" "mg H \<longrightarrow> mg.mm G x y = x");
+    val _ = check "the mark of a right-hand side does not govern the next one"
+      (reads \<^context> "?v" "mg.mm G x y");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
+lemma fixes G H :: "'a mg" and x y :: 'a
+  abbrevs ?u = "mg H \<lbrakk>structure\<rbrakk> \<longrightarrow> x \<otimes> y = x"
+    and ?v = "mg G \<lbrakk>structure\<rbrakk> \<longrightarrow> x \<otimes> y = x"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = check "each right-hand side with its own mark"
+      (reads \<^context> "?u" "mg H \<longrightarrow> mg.mm H x y = x" andalso
+        reads \<^context> "?v" "mg G \<longrightarrow> mg.mm G x y = x");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
 text \<open>A variable bound by \<open>let\<close>, in a written structure, reads as its term written out there
   (fable/bound_structure.md).\<close>
 

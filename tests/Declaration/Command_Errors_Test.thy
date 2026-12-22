@@ -147,7 +147,10 @@ ML \<open>
     "'a f13c = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G\n (structure)",
     "'a f13d = \"'a group\" + norm :: \"'a \<Rightarrow> nat\" + assumes a: \"0 \<le> norm x\" for G :: \"'a comm_group\"\n (structure)",
     "'a f15 = \"'a group\" + assumes a: \"f15 \<S>\" for f15",
-    "'a f16 = \"'a group\" + assumes a: \"x = x\" (is \"?P\") for x :: 'a"];
+    "'a f16 = \"'a group\" + assumes a: \"x = x\" (is \"?P\") for x :: 'a",
+    (*the where of an assumes clause: before the for; without a binding*)
+    "'a w1 = \"'a group\" + assumes a: \"?y = x\" where ?y = x\n for x :: 'a",
+    "'a w2 = \"'a group\" + assumes a: \"x = x\" for x :: 'a where\n begin end"];
   (*concept facts inside a conjunction in an assumption (CONCEPT_DESIGN_D_NOTATION.md 3.2,
     12.3): a warning, an error in strict mode.  One fact beside a free variable, which closing
     would put under a quantifier; two facts*)

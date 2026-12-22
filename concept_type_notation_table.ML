@@ -118,14 +118,7 @@ structure Parts = Theory_Data
 
 val get_part = Symtab.lookup o Parts.get;
 
-(*the types of the type parameters of concept D at a structure of the type T*)
-fun parameters_at thy D T =
-  let
-    val {args, scheme, ...} = Concept_Type.the_info thy D;
-    val tyenv = Sign.typ_match thy (Logic.varifyT_global scheme, T) Vartab.empty;
-  in
-    args |> map (fn (a, sort) => (TFree (a, sort), Envir.subst_type tyenv (TVar ((a, 0), sort))))
-  end;
+val parameters_at = Concept_Type.parameters_at;
 
 (*the part of a concept with the given parent edges, as Concept_Package.parent_edges has them:
   also before the concept is stored*)

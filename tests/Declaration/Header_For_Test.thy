@@ -338,4 +338,333 @@ val _ =
 end
 \<close>
 
+
+section \<open>Term bindings of a concept\<close>
+
+concept 'a ab_root = ab_point :: 'a + ab_next :: "'a \<Rightarrow> 'a"
+  + abbrevs ?p = ab_point and ?op = ab_next and ?xs = "[]"
+  + assumes first: "?op ?p = ?p"
+  + abbrevs ?p = "?op ?p" and ?old = "?p"
+  + assumes second: "?p = ab_next ?old" and third: "?old = ab_point" for ab_point :: 'a
+  + abbrevs ?self = "\<S>" and ?saved.3 = "(?old, ?p)"
+begin
+
+lemma saved: "?saved.3 = (ab_point, ab_next ab_point)" by (rule refl)
+lemma self: "?self = \<S>" by (rule refl)
+lemma poly: "(?xs :: nat list, ?xs :: bool list) = ([], [])" by (rule refl)
+lemma inner: abbrevs ?p = "True" shows "?p" by (rule TrueI)
+lemma outer: "?p = ab_next ab_point" by (rule refl)
+
+end
+
+lemma (in ab_root) unchanged: "?p = ab_next ab_point" by (rule refl)
+context ab_root begin
+lemma old: "?old = ab_point" by (rule refl)
+end
+
+ML \<open>
+val _ = \<^assert> (not (Vartab.defined (Variable.binds_of \<^context>) ("p", 0)));
+val _ = \<^assert> (Thm.nprems_of @{thm ab_root.saved} = 1);
+val _ = \<^assert> (null (Concept_Package.header_assumes \<^theory> \<^const_name>\<open>ab_root\<close>));
+(*the for binds the right operand only*)
+val _ = \<^assert> (case HOLogic.dest_Trueprop (Thm.concl_of @{thm ab_root.third}) of
+    Const (\<^const_name>\<open>HOL.eq\<close>, _) $ (Const (\<^const_name>\<open>ab_root.ab_point\<close>, _) $ _) $ Var _ => true
+  | _ => false);
+\<close>
+
+concept 'b ab_child = "'b list ab_root" + ab_tag :: 'b
+  + abbrevs ?new = "ab_tag # ?p"
+  + assumes child: "?new = ab_tag # ab_next ab_point"
+
+context ab_child begin
+lemma inherited: "?new = ab_tag # ab_next ab_point" by (rule refl)
+lemma projected: "?self = ab_child.ab_root \<S>" by (rule refl)
+lemma inherited_poly: "(?xs :: nat list, ?xs :: bool list) = ([], [])" by (rule refl)
+end
+
+concept 'b ab_refinement = "'b ab_child" + abbrevs ?p = "True" and ?copy = "?p"
+lemma (in ab_refinement) replaced: "?p = True" by (rule refl)
+lemma (in ab_refinement) before: "?copy = ab_next ab_point" by (rule refl)
+
+concept ab_edge = ab_flag :: bool + abbrevs ?edge_self = "\<S>"
+concept ab_middle = ab_edge + abbrevs ?mid = "True"
+concept ab_final = ab_edge + assumes side: "ab_middle ?edge_self"
+lemma (in ab_final) inherited_side: "?mid = True" by (rule refl)
+
+text \<open>The block reads a name as the end of the header does. A parent that an assumption
+  makes only adds names; the first such assumption that has a name gives it.\<close>
+
+concept ab_low = ab_b :: bool + abbrevs ?b = ab_b
+concept ab_high = ab_low + abbrevs ?b = "True" and ?high = "False"
+concept ab_both = ab_low + assumes s: "ab_high \<S>" + assumes a: "?b"
+context ab_both begin
+lemma "ab_b" by (fact a[OF ab_both_axiom])
+lemma kept: "?b = ab_b" by (rule refl)
+lemma added: "?high = False" by (rule refl)
+end
+concept ab_below = ab_both + abbrevs ?seen = "(?b, ?high)"
+lemma (in ab_below) "?seen = (ab_b, False)" by (rule refl)
+
+concept ab_left = ab_low + abbrevs ?side = "True"
+concept ab_right = ab_low + abbrevs ?side = "False"
+concept ab_left_right = ab_low + assumes l: "ab_left \<S>" + assumes r: "ab_right \<S>"
+concept ab_right_left = ab_low + assumes r: "ab_right \<S>" + assumes l: "ab_left \<S>"
+lemma (in ab_left_right) "?side = True" by (rule refl)
+lemma (in ab_right_left) "?side = False" by (rule refl)
+concept ab_left_child = ab_left
+concept ab_far = ab_left_child + assumes r: "ab_right \<S>"
+lemma (in ab_far) "?side = True" by (rule refl)
+ML \<open>
+val _ = HA.check (run_in \<^theory>
+  \<^verbatim>\<open>concept ab_bad = ab_low + assumes s: "ab_high \<S>" + assumes a: "?high"\<close>)
+  "Unbound schematic variable: ?high";
+\<close>
+
+text \<open>Such a parent under a view, with a type parameter.\<close>
+
+concept 'a ab_mon = ab_mul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a ab_square = "'a ab_mon" + abbrevs ?sq = "\<lambda>x. ab_mul x x" and ?nil = "[] :: 'a list"
+concept 'a ab_ring = "'a ab_mon" + ab_add :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'b ab_list_ring = "'b list ab_ring" + assumes s: "ab_square \<S>"
+context ab_list_ring begin
+lemma "?sq x = ab_mon.ab_mul (ab_ring.ab_mon \<S>) x x" by (rule refl)
+lemma "?nil = ([] :: 'b list list)" by (rule refl)
+end
+
+concept ab_data = ab_n :: nat + abbrevs ?n = "ab_n" and ?v = "\<S>"
+concept_instance ab_zero: ab_data where ab_n = "0" (transparent) by -
+lemma (in ab_zero) inst: "?n = ab_data.ab_n ab_zero" by (rule refl)
+
+concept ab_host = ab_k :: nat + abbrevs ?host = "ab_k" and ?n = "True"
+concept_instance (in ab_host) nested: ab_data where ab_n = "ab_k" (transparent) by -
+context ab_host.nested begin
+lemma instance_first: "?n = ab_data.ab_n (ab_host.nested \<S>)" by (rule refl)
+lemma host_binding: "?host = ab_host.ab_k \<S>" by (rule refl)
+end
+
+concept_instance (in ab_host) shifted: ab_data
+  where ab_n = "ab_k + i" (transparent) for i :: nat by -
+lemma (in ab_host.shifted) parameters: "?v = ab_host.shifted \<S> i" by (rule refl)
+
+concept ab_member = ab_data + abbrevs ?copy = "?v"
+concept_family ab_family
+concept_instance ab_family: ab_data where ab_n = "1" (transparent) by -
+concept_instance ab_family: ab_member by -
+lemma (in ab_family.ab_member) member: "?copy = ab_family.ab_data" by (rule refl)
+
+concept ab_unrelated = data: ab_data
+context ab_unrelated begin
+ML \<open>val _ = \<^assert> (not (Vartab.defined (Variable.binds_of \<^context>) ("n", 0)))\<close>
+end
+
+text \<open>Attributes see the binding at their assumption. A declaration split off by
+  partial evaluation survives, but the bindings themselves do not become facts.\<close>
+
+concept ab_attr = ab_i :: nat + ab_j :: nat
+  + abbrevs ?att = ab_i
+  + assumes a [recorded "?att", symmetric]: "ab_i = ab_j"
+  + abbrevs ?att = ab_j
+  + assumes b [recorded "?att"]: "ab_i = ab_j"
+  + abbrevs ?att = "False"
+
+ML \<open>
+val _ = \<^assert> (case Recorded.get (Context.Theory \<^theory>) of
+    Const (\<^const_name>\<open>ab_attr.ab_j\<close>, _) $ Var _ ::
+      Const (\<^const_name>\<open>ab_attr.ab_i\<close>, _) $ Var _ :: _ => true
+  | _ => false);
+val _ = \<^assert> (length (Concept_Package.header_assumes \<^theory> \<^const_name>\<open>ab_attr\<close>) = 2);
+local
+  fun fails text = HA.error_of ("ab_bad = p :: nat + " ^ text);
+in
+  val _ = HA.check (fails "abbrevs ?x = j") "Extra variable on rhs: \"j\"";
+  val _ = HA.check (fails "abbrevs ?x = p and ?y = ?x") "Unbound schematic variable: ?x";
+  val _ = HA.check (fails "assumes a: \"x = p\" for x + abbrevs ?y = x")
+    "Extra variable on rhs: \"x\"";
+end
+\<close>
+lemma (in ab_attr) last: "?att = False" by (rule refl)
+
+text \<open>A type constraint selects one parse before substitution. It must not
+  reject the still schematic argument of a local or inherited binding.\<close>
+
+consts ab_nat :: "nat \<Rightarrow> nat" ("ABTEST _" [1000] 999)
+consts ab_bool :: "nat \<Rightarrow> bool" ("ABTEST _" [1000] 999)
+concept ab_parse = ab_arg :: nat
+  + abbrevs ?arg = ab_arg
+  + assumes local_test: "(ABTEST ?arg :: nat) = ab_arg"
+concept ab_parse_child = ab_parse
+  + assumes inherited_test: "(ABTEST ?arg :: nat) = ab_arg"
+ML \<open>
+val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_nat\<close> o Thm.prop_of)
+  [@{thm ab_parse.local_test}, @{thm ab_parse_child.inherited_test}]);
+val _ = HA.check (run_in \<^theory>
+  \<^verbatim>\<open>concept ab_bad = n :: nat + abbrevs ?x = n + assumes a: "(ABTEST ?missing :: nat) = n"\<close>)
+  "Unbound schematic variable: ?missing";
+\<close>
+
+text \<open>Beside an ambiguous parse too, each use of a polymorphic binding has its own type.\<close>
+
+concept ab_poly = ab_m :: nat + abbrevs ?e = "[]"
+  + assumes a: "(ABTEST ab_m :: nat) = ab_m \<and> (?e :: nat list, ?e :: bool list) = ([], [])"
+  + assumes b: "(ABTEST ab_m :: nat) = ab_m \<and> (?d :: nat list, ?d :: bool list) = ([], [])"
+      where ?d = "[]"
+concept ab_poly_child = ab_poly
+  + assumes c: "(ABTEST ab_m :: nat) = ab_m \<and> (?e :: nat list, ?e :: bool list) = ([], [])"
+
+text \<open>The bindings of a concept with a type parameter, in an instance.\<close>
+
+concept 'a ab_typed = ab_g :: "'a \<Rightarrow> 'a" + abbrevs ?pair = "(ab_g, [] :: 'a list)"
+concept_instance ab_typed_nat: "nat ab_typed" where ab_g = Suc (transparent) by -
+lemma (in ab_typed_nat) typed: "?pair = (ab_typed.ab_g ab_typed_nat, [] :: nat list)"
+  by (rule refl)
+
+text \<open>A type parameter that only a right-hand side has is fixed there.\<close>
+
+concept 'a ab_empty = ab_test :: "'a \<Rightarrow> bool" + abbrevs ?none = "[] :: 'a list"
+concept 'a ab_empty_child = "'a ab_empty" + abbrevs ?copy = ?none
+lemma (in ab_empty_child) "?copy = ([] :: 'a list)" by (rule refl)
+ML \<open>
+val _ = \<^assert> (String.isPrefix "Type unification failed" (run_in \<^theory>
+  \<^verbatim>\<open>lemma (in ab_empty_child) "?copy = ([] :: nat list)" by (rule refl)\<close>));
+\<close>
+
+text \<open>A mark in one right-hand side does not govern its sibling. A mark
+  in a proposition does govern the notation inserted into that proposition.\<close>
+
+concept 'a ab_parent = ab_mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a ab_sibling = "'a ab_parent" + other: "'a ab_parent"
+  + abbrevs ?s = "(other :: 'a ab_parent) \<lbrakk>structure\<rbrakk>" and ?m = ab_mult
+  + assumes h [recorded "?m"]: "ab_parent G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ?m x x = x"
+      for G :: "'a ab_parent" and x :: 'a
+lemma (in ab_sibling) own: "?m = ab_parent.ab_mult (ab_sibling.ab_parent \<S>)" by (rule refl)
+ML \<open>
+val _ = \<^assert> (case Recorded.get (Context.Theory \<^theory>) of
+    Const (\<^const_name>\<open>ab_parent.ab_mult\<close>, _) $
+      (Const (\<^const_name>\<open>ab_sibling.ab_parent\<close>, _) $ Var _) :: _ => true
+  | _ => false);
+val _ = \<^assert> (case HOLogic.dest_Trueprop (Thm.concl_of @{thm ab_sibling.h}) of
+    Const (\<^const_name>\<open>HOL.eq\<close>, _) $
+      (Const (\<^const_name>\<open>ab_parent.ab_mult\<close>, _) $ Var (("G", _), _) $ _ $ _) $ _ => true
+  | _ => false);
+\<close>
+
+text \<open>An unused binding creates no sort hypothesis, even in a reopened block.\<close>
+
+class ab_operation = fixes ab_apply :: "'a \<Rightarrow> 'a"
+concept ab_plain = ab_f :: nat
+concept ab_unused = ab_f :: nat + abbrevs ?unused = "ab_apply"
+lemma (in ab_plain) plain: True by (rule TrueI)
+lemma (in ab_unused) plain: True by (rule TrueI)
+ML \<open>
+val _ = \<^assert> (Thm.extra_shyps @{thm ab_unused.plain} = Thm.extra_shyps @{thm ab_plain.plain});
+\<close>
+
+
+section \<open>Term bindings of one assumes clause\<close>
+
+text \<open>The where of a clause follows its for, whose variables it may use. It holds in the
+  propositions of that clause, over the bindings of the header, and nowhere else.\<close>
+
+concept 'a aw_root = aw_f :: "'a \<Rightarrow> 'a" + aw_S :: "'a set"
+  + abbrevs ?S = aw_S and ?g = aw_f
+  + assumes a: "x \<in> ?S \<Longrightarrow> ?y \<in> ?S" and b [simp]: "?y = ?g ?old" for x
+      where ?y = "?g x" and ?old = x
+  + assumes c: "?g x = x" where ?g = "\<lambda>x. ?g (?g x)"
+  + assumes d: "?g x = x \<Longrightarrow> (?e :: nat list, ?e :: bool list) = ([], [])" where ?e = "[]"
+  + assumes e: "\<exists>x. x = ?y" for x where ?y = "aw_f x"
+  + abbrevs ?z = "?g"
+
+context aw_root begin
+lemma "x \<in> aw_S \<Longrightarrow> aw_f x \<in> aw_S" by (fact a[OF aw_root_axiom])
+lemma "aw_f x = aw_f x" by (fact b[OF aw_root_axiom])
+lemma "aw_f (aw_f x) = x" by (fact c[OF aw_root_axiom])
+lemma "aw_f x = x \<Longrightarrow> ([] :: nat list, [] :: bool list) = ([], [])" by (fact d[OF aw_root_axiom])
+lemma "\<exists>y. y = aw_f x" by (fact e[OF aw_root_axiom])
+lemma "?z = aw_f" by (rule refl)
+ML \<open>
+val _ = \<^assert> (["y", "old", "e"] |> forall (fn x =>
+  not (Vartab.defined (Variable.binds_of \<^context>) (x, 0))));
+\<close>
+end
+
+text \<open>Inherited bindings, one shadowed by a term that uses it; an attribute sees the binding
+  of the header; a variable of the for hides a field.\<close>
+
+concept 'a aw_child = "'a aw_root" + aw_p :: nat
+  + abbrevs ?r = aw_p
+  + assumes k: "?y = aw_f" where ?y = ?z
+  + assumes l: "?z x = x" where ?z = "\<lambda>x. ?z (?z x)"
+  + assumes m [recorded "?r"]: "?r = n" for n where ?r = "Suc aw_p"
+  + assumes n: "?x = aw_p" for aw_p :: 'a where ?x = aw_p
+context aw_child begin
+lemma "(\<lambda>x. aw_f x) = aw_f" by (fact k[OF aw_child_axiom])
+lemma "aw_f (aw_f x) = x" by (fact l[OF aw_child_axiom])
+lemma "Suc aw_p = n" by (fact m[OF aw_child_axiom])
+lemma "x = x" for x :: 'a by (fact n[OF aw_child_axiom])
+end
+ML \<open>
+val _ = \<^assert> (case Recorded.get (Context.Theory \<^theory>) of
+    Const (\<^const_name>\<open>aw_child.aw_p\<close>, _) $ Var _ :: _ => true
+  | _ => false);
+\<close>
+
+concept 'a aw_poly = "'a ab_root"
+  + assumes a: "?xy = ([], [])" where ?xy = "(?xs :: nat list, ?xs :: bool list)"
+concept aw_parse = aw_n :: nat + assumes a: "(ABTEST ?arg :: nat) = aw_n" where ?arg = aw_n
+ML \<open>val _ = \<^assert> (HF.has_const \<^const_name>\<open>ab_nat\<close> (Thm.prop_of @{thm aw_parse.a}))\<close>
+
+text \<open>A right-hand side is read in the propositions only, as if written there: with the marks
+  of each, and with a mark of its own. Each assumption is followed by the one in full.\<close>
+
+concept 'a aw_marked = aw_q :: 'a
+  + assumes a: "ab_parent G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ?m x x = x"
+      and b: "ab_parent H \<lbrakk>structure\<rbrakk> \<Longrightarrow> ?m y y = y"
+      for G :: "'a ab_parent" and H :: "'a set ab_parent" and x y where ?m = ab_mult
+  + assumes a_full: "ab_parent G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ab_mult x x = x"
+      and b_full: "ab_parent H \<lbrakk>structure\<rbrakk> \<Longrightarrow> ab_mult y y = y"
+      for G :: "'a ab_parent" and H :: "'a set ab_parent" and x y
+  + assumes c: "?g \<Longrightarrow> ?g \<Longrightarrow> ab_mult x x = x" for G :: "'a ab_parent" and x
+      where ?g = "ab_parent G \<lbrakk>structure\<rbrakk>"
+  + assumes c_full: "ab_parent G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ab_parent G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ab_mult x x = x"
+      for G :: "'a ab_parent" and x
+
+ML \<open>
+val _ =
+  (case HF.conjuncts \<^theory> \<^const_name>\<open>aw_marked\<close> of
+    [a, b, a_full, b_full, c, c_full] =>
+      \<^assert> (a aconv a_full andalso b aconv b_full andalso c aconv c_full andalso
+        HF.names a = ["G", "x"] andalso HF.names b = ["H", "y"] andalso HF.names c = ["G", "x"])
+  | _ => error "aw_marked");
+
+local
+  val thy = \<^theory>;
+  fun fails text = HA.error_of ("aw_bad = p :: nat + " ^ text);
+  fun told text =
+    #2 (#1 (Concept_Package.declare' (K (K (K [])))
+      (HA.header ("aw_told = p :: nat + assumes a: " ^ text)) thy))
+    |> map (fn {undeclared, unused_for, ...}: Concept_Package.read_assumption =>
+      (undeclared, unused_for));
+in
+  val _ = HA.check (fails "assumes a: \"?x = p\" where ?x = p + assumes b: \"?x = p\"")
+    "Unbound schematic variable: ?x";
+  val _ = HA.check (fails "assumes a: \"?y = p\" where ?x = p and ?y = ?x")
+    "Unbound schematic variable: ?x";
+  val _ = HA.check (fails "assumes a [of ?x]: \"y = p\" for y where ?x = p")
+    "Unbound schematic variable: ?x";
+  val _ = HA.check (fails "assumes a: \"?x = p\" where ?x = \"fst (p, _)\"")
+    "Illegal dummy pattern(s) in term";
+  val _ = \<^assert> (String.isPrefix "Type unification failed"
+    (fails "assumes a: \"?x\" for y where ?x = \"y = p \<and> y\""));
+
+  (*what is told of an assumption is that of the one in full: a variable that only a
+    right-hand side has is closed with the proposition; one that only a binding without a use
+    has does not occur*)
+  val _ = \<^assert> (told "\"?x = p\" where ?x = \"j + p\"" = [([["j"]], [[]])]);
+  val _ = \<^assert> (told "\"?x = y\" where ?x = \"j + y + p\"" = told "\"j + y + p = y\"");
+  val _ = \<^assert> (told "\"\<And>j. ?x = j\" where ?x = \"j + p\"" = [([["j"]], [[]])]);
+  val _ = \<^assert> (told "\"?x = p\" for y z and w where ?x = \"y + z\" and ?u = w" =
+    [([[]], [["w"]])]);
+end;
+\<close>
+
 end

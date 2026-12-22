@@ -32,6 +32,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e13 = "'a group" + o: "'a order" (infixl "+" 65) where carrier = carrier
     Bad syntax (line 1). The correct syntax of concept is:
@@ -40,6 +42,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e13s = "'a group" + w :: 'a (structure)
     Bad syntax (line 1). The correct syntax of concept is:
@@ -48,6 +52,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e14 = "'a group" + assumes a: "?x = (?x :: 'a)"
     Unbound schematic variable: ?x
@@ -64,6 +70,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e19 = "'a group" + assumes a: "x = x" and [simp]: "y = y"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -72,6 +80,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e20 = "'a group" + assumes a: "x = x" and
     Bad syntax (line 1). The correct syntax of concept is:
@@ -80,6 +90,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e21 = "'a group" + assumes "x = x"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -88,6 +100,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e22
     Bad syntax (line 1). The correct syntax of concept is:
@@ -96,6 +110,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e23 = assumes a: "x = x"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -104,6 +120,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e24 = "'a group" + assumes a: "x = x" + x :: nat
     Bad syntax (line 1). The correct syntax of concept is:
@@ -112,6 +130,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e25 = "'a group" + "'a order"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -120,6 +140,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e26 = "'a group" where carrier = carrier
     Bad syntax (line 1). The correct syntax of concept is:
@@ -128,6 +150,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e27 = "'a group" + x.y :: nat
     Bad syntax (line 1). The correct syntax of concept is:
@@ -136,6 +160,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e28 = "'a group" + o: "'a order" where a = b c
     Bad syntax (line 1). The correct syntax of concept is:
@@ -144,6 +170,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e33 = "'a group" + group: "'a group" where carrier = carrier
     You cannot name a component as "group" (line 1) as it clashes with the group concept of "e33"
@@ -177,6 +205,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   (overloaded) 'a e53 = "'a group"
     Bad syntax (line 1). The correct syntax of concept is:
@@ -185,6 +215,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e54 = "'a group" + e54 :: 'a
     You cannot name a component as "e54" (line 1) as it is the name of the concept itself
@@ -209,6 +241,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e31 = "'a group" + assumes a: "x = (x :: 'a)" begin end
     no error
@@ -219,6 +253,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e40 = "'a group"
  + group: "'a group" where carrier = carrier
@@ -234,6 +270,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e43 = "'a group" + assumes
  "x = x"
@@ -244,6 +282,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e44 = "'a group" + o: "'a order" where carrier = carrier
  carrier
@@ -254,6 +294,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e45 = "'a group" + o: "'a order" where carrier = carrier le
  + f :: nat
@@ -263,6 +305,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a e46 = "'a group" + assumes a: "x = x" "y = y"
  and a: "z = z"
@@ -281,6 +325,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a f3 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes
  for x
@@ -290,6 +336,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a f4 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x
  and b
@@ -300,6 +348,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a f5 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for x
  assumes b: "norm x = norm x"
@@ -309,6 +359,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a f6 = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x"
  +
@@ -319,6 +371,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a f6b = "'a group" + norm :: "'a \<Rightarrow> nat"
  for x
@@ -328,6 +382,8 @@
         + norm :: "'a \<Rightarrow> real"
         + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
         + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
     The parent has no name; every component and every assumption has one
   'a f7a = "'a group" + norm :: "'a \<Rightarrow> nat" + assumes a: "0 \<le> norm x" for
  begin end
@@ -364,6 +420,28 @@
     no error
   'a f16 = "'a group" + assumes a: "x = x" (is "?P") for x :: 'a
     Illegal term bindings in context element
+  'a w1 = "'a group" + assumes a: "?y = x" where ?y = x
+ for x :: 'a
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
+    The parent has no name; every component and every assumption has one
+  'a w2 = "'a group" + assumes a: "x = x" for x :: 'a where
+ begin end
+    Bad syntax (line 2). The correct syntax of concept is:
+      concept 'a ordered_group = "'a group"
+        + ord: "'a order" where carrier = carrier
+        + norm :: "'a \<Rightarrow> real"
+        + assumes mono: "x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z"
+        + assumes nonneg: "0 \<le> norm x" and zero: "norm x = 0 \<longleftrightarrow> x = \<one>" for x
+        + abbrevs ?sq = "\<lambda>x. x * x"
+        + assumes square: "norm (?sq x) \<le> ?n + ?n" for x where ?n = "norm x"
+    The parent has no name; every component and every assumption has one
 
 == concept facts inside a conjunction
   'a cj1 = "'a group" + assumes c: "comm_group \<S> \<and> x = (x :: 'a)"

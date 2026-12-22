@@ -268,6 +268,26 @@ concept 'a ht_x = "'a ht_magma" + o1: "'a ht_rel" + l: "'a ht_rel" where rel = "
 
 lemma "ht_rel.rel (ht_x.l S) = ht_drel.dvd2 (ht_x.ht_magma S)" by simp
 
+text \<open>The early pass for where sees a parent edge written through an abbreviation.
+  The last abbreviation uses a view that exists only on the final pass.\<close>
+
+concept 'a ht_ab = "'a ht_magma" + o1: "'a ht_rel" + l: "'a ht_rel" where rel = "\<lambda>x y. x \<lhd> y"
+  + abbrevs ?d = "ht_drel (ht_ab.ht_magma \<S>)"
+  + assumes d: "?d"
+  + abbrevs ?l = "ht_ab.l \<S>"
+  + assumes a: "ht_rel ?l"
+
+lemma "ht_rel.rel (ht_ab.l S) = ht_drel.dvd2 (ht_ab.ht_magma S)" by simp
+lemma (in ht_ab) through_abbrev: "?l = ht_ab.l \<S>" by (rule refl)
+
+text \<open>The same with the term bindings of the assumes clauses themselves.\<close>
+
+concept 'a ht_aw = "'a ht_magma" + o1: "'a ht_rel" + l: "'a ht_rel" where rel = "\<lambda>x y. x \<lhd> y"
+  + assumes d: "?d" where ?d = "ht_drel (ht_aw.ht_magma \<S>)"
+  + assumes a: "ht_rel ?l" where ?l = "ht_aw.l \<S>"
+
+lemma "ht_rel.rel (ht_aw.l S) = ht_drel.dvd2 (ht_aw.ht_magma S)" by simp
+
 text \<open>class 2 written with a composite name (7.3), on the hierarchy of Composite_Test: hc5.hc3 is
   hc4.hc3 (hc5.hc4 S)\<close>
 

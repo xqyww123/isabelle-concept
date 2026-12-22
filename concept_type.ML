@@ -36,6 +36,7 @@ sig
   val base_name: theory -> string
   val get_info: theory -> string -> info option
   val the_info: theory -> string -> info
+  val parameters_at: theory -> string -> typ -> (typ * typ) list
   val get_instance: theory -> string -> instance option
   val instances: theory -> instance list
   val owner_of_type: theory -> typ -> (string * typ list) option
@@ -608,6 +609,15 @@ fun info_of thy ({name, args, parent, owner, scheme, major, views, ...}: entry) 
 
 fun get_info thy = Option.map (info_of thy) o get_entry thy;
 fun the_info thy = info_of thy o the_entry thy;
+
+(*the types of the type parameters of concept D at a structure of the type T*)
+fun parameters_at thy D T =
+  let
+    val {args, scheme, ...} = the_entry thy D;
+    val tyenv = Sign.typ_match thy (Logic.varifyT_global scheme, T) Vartab.empty;
+  in
+    args |> map (fn (a, sort) => (TFree (a, sort), Envir.subst_type tyenv (TVar ((a, 0), sort))))
+  end;
 
 (*the hidden field of an instance with these premises: True for none, the one, or their
   conjunction, nested to the right*)

@@ -34,12 +34,13 @@ sig
   type clause = (string * Position.T) list * string
   type item =
    {name: binding, typ: string, mixfix: mixfix, where_: (Position.T * clause list) option}
+  datatype header_element =
+    Assumes of (Attrib.binding * (string * string list) list) list *
+      (binding * string option * mixfix) list * (indexname * string) list |
+    Abbrevs of (indexname * string) list
   type header =
    {no_type_reuse: bool, args: (string * string option) list, name: binding,
-    major: string option, items: item list,
-    assumes:
-      ((Attrib.binding * (string * string list) list) list *
-        (binding * string option * mixfix) list) list}
+    major: string option, items: item list, elements: header_element list}
   val name: binding parser
   val path: (string * Position.T) list parser
   val header: header parser
@@ -182,17 +183,18 @@ struct
 (*a where clause: the segments of its path, and its right-hand side*)
 type clause = (string * Position.T) list * string;
 
-(*what follows = in a header: the major parent, a type, if any; then named items, each a field
-  or a parent with a qualifier, which only its type tells apart; then the assumes clauses, each
-  with its assumptions and the variables of its for*)
+(*after the optional major parent and the fields, assumes and abbrevs in writing order.  An
+  assumes has the variables of its for and the term bindings of its where, which hold in its
+  propositions only*)
 type item =
  {name: binding, typ: string, mixfix: mixfix, where_: (Position.T * clause list) option};
+datatype header_element =
+  Assumes of (Attrib.binding * (string * string list) list) list *
+    (binding * string option * mixfix) list * (indexname * string) list |
+  Abbrevs of (indexname * string) list;
 type header =
  {no_type_reuse: bool, args: (string * string option) list, name: binding,
-  major: string option, items: item list,
-  assumes:
-    ((Attrib.binding * (string * string list) list) list *
-      (binding * string option * mixfix) list) list};
+  major: string option, items: item list, elements: header_element list};
 
 (*the approved text of a command, at a position: the lines of its correct use after the first*)
 fun bad_syntax command example pos =
@@ -213,6 +215,8 @@ val concept_syntax =
     "    + norm :: \"'a \<Rightarrow> real\"",
     "    + assumes mono: \"x \<sqsubseteq>\<^bsub>ord\<^esub> y \<Longrightarrow> x * z \<sqsubseteq>\<^bsub>ord\<^esub> y * z\"",
     "    + assumes nonneg: \"0 \<le> norm x\" and zero: \"norm x = 0 \<longleftrightarrow> x = \<one>\" for x",
+    "    + abbrevs ?sq = \"\<lambda>x. x * x\"",
+    "    + assumes square: \"norm (?sq x) \<le> ?n + ?n\" for x where ?n = \"norm x\"",
     "The parent has no name; every component and every assumption has one"];
 
 fun cut parser = cut_with concept_syntax parser;
@@ -245,9 +249,13 @@ val item: item parser =
 
 val assumption = name -- Parse.opt_attribs --| Parse.$$$ ":" -- cut (Scan.repeat1 Parse.propp);
 
-(*each assumption is cut on its own: the one after "and" too.  The for ends the clause: an
-  "and" after it joins variables, as in assume ... for*)
-val assumes = Parse.$$$ "assumes" |-- Parse.and_list1 (cut assumption) -- Parse.for_fixes;
+(*each assumption is cut on its own: the one after "and" too.  The for and the where end the
+  clause: an "and" after them joins variables, as in assume ... for, or term bindings*)
+val assumes =
+  Parse.$$$ "assumes" |-- Parse.and_list1 (cut assumption) -- Parse.for_fixes --
+    Scan.optional (Parse.where_ |-- cut Parse_Spec.abbrevs) [] >> (Assumes o Scan.triple1);
+
+val abbrevs = Parse.$$$ "abbrevs" |-- cut Parse_Spec.abbrevs >> Abbrevs;
 
 (*the option no_type_reuse in parentheses before the type parameters: "(" followed by anything
   but a type variable.  It is read as a name and not a keyword, so that another word in its
@@ -263,10 +271,10 @@ val header: header parser =
   no_type_reuse -- cut Parse.type_args_constrained -- cut name --| cut (Parse.$$$ "=") --
   cut (item >> (fn it => (NONE, [it])) || Parse.typ >> (fn T => (SOME T, []))) --
   Scan.repeat (Parse.$$$ "+" |-- item) --
-  Scan.repeat (Parse.$$$ "+" |-- cut assumes)
-  >> (fn (((((no_reuse, args), b), (major, first)), items), asms) =>
+  Scan.repeat (Parse.$$$ "+" |-- cut (assumes || abbrevs))
+  >> (fn (((((no_reuse, args), b), (major, first)), items), elems) =>
     {no_type_reuse = no_reuse, args = args, name = b, major = major, items = first @ items,
-     assumes = asms});
+     elements = elems});
 
 
 (* types *)
@@ -433,31 +441,83 @@ fun fix_for vars ctxt =
   |> Proof_Context.add_fixes_cmd vars
   ||> Variable.restore_body ctxt;
 
+(*A group of term bindings sees the preceding groups, not itself. Expand
+  inherited bindings at each use, after inserting the still untyped local terms.
+  The bindings of the where of an assumes stand for their texts in its
+  propositions: they are read nowhere else, and no later element sees them.
+  Of each assumes, the parser of its propositions, given the context with the
+  variables of its for; then the groups of the abbrevs.*)
+fun parse_abbrevs preliminary ctxt inherited elems =
+  let
+    val expand = Expression.expand_abbrevs (map (apsnd Term.close_schematic_term) inherited);
+    (*Before the views exist, skip just the propositions depending on a
+      right-hand side that cannot yet be parsed. The final pass reports errors.*)
+    fun available read x =
+      if preliminary then (SOME (read x) handle ERROR _ => NONE | Exn.EXCEPTIONS _ => NONE)
+      else SOME (read x);
+    fun subst (env, []) t = SOME (Term.subst_Vars env t)
+      | subst (env, missing) t =
+          if exists (member (op =) missing) (Term.add_var_names t []) then NONE
+          else SOME (Term.subst_Vars env t);
+    fun bind (xi, NONE) (env, missing) = (env, insert (op =) xi missing)
+      | bind (xi, SOME t) (env, missing) =
+          (AList.update (op =) (xi, t) env, remove (op =) xi missing);
+    (*a dummy would be another variable at each use*)
+    fun no_dummies t =
+      Term.no_dummy_patterns t handle TERM _ => error "Illegal dummy pattern(s) in term";
+    fun parse_group ctxt' bs state =
+      let
+        val parsing =
+          Expression.parse_context (Proof_Context.set_mode Proof_Context.mode_schematic ctxt')
+            (#1 state @ inherited);
+        val parse = Syntax.parse_term parsing #> no_dummies;
+        val ts = map (apsnd (available parse #> Option.mapPartial (subst state))) bs;
+      in (map_filter (fn (xi, t) => Option.map (pair xi) t) ts, fold bind ts state) end;
+    fun step (Abbrevs bs) (groups, state) =
+          let val (group, state') = parse_group ctxt bs state
+          in ([], (group :: groups, state')) end
+      | step (Assumes (_, _, bs)) (st as (_, state)) =
+          let
+            (*Parse-time disambiguation sees schematic variables, each of any type at
+              each use. The check after substitution still rejects unbound ones.*)
+            fun read ctxt' =
+              let
+                val (_, state' as (env, _)) = parse_group ctxt' bs state;
+                val parsing = Expression.parse_context ctxt' (env @ inherited);
+              in available (Syntax.parse_prop parsing) #> Option.mapPartial (subst state')
+                #> Option.map expand #> the_list end;
+          in ([read], st) end;
+    val (uses, (groups, _)) = fold_maps step elems ([], ([], []));
+  in (uses, rev groups) end;
+
 (*an assumes clause parsed in ctxt with the variables of its for fixed: each proposition parsed
-  by parse and closed over its undeclared variables on its own*)
-fun parse_clause parse ctxt
+  as read says (parse_abbrevs) and closed over its undeclared variables on its own*)
+fun parse_clause ctxt read
     ((assumes, vars):
       (Attrib.binding * (string * string list) list) list *
         (binding * string option * mixfix) list) =
   let
     val _ = For_Variables.invoke (Context.Proof ctxt) (ctxt, "for", vars) ();
     val (xs, clause_ctxt) = fix_for vars ctxt;
-    val parsed = map (maps (parse clause_ctxt o #1) o #2) assumes;
+    val parse = read clause_ctxt;
+    val parsed = map (maps (parse o #1) o #2) assumes;
     val closed =
       (map o map) (Specification.close_form clause_ctxt [] [])
         (Specification.dummy_frees clause_ctxt [] parsed);
   in {fixed = xs, context = clause_ctxt, parsed = parsed, closed = closed} end;
 
 (*the assumptions as closed propositions over the structure S alone, in the order of the
-  header, with the context in which they are checked: there S, the fields and the parents with
-  a qualifier are variables.  Every clause is parsed in the context of the header (parse_clause)
-  before any is checked; each is checked, as Header_Reading hands its propositions back, in the
-  context that Header_Reading gives, with the variables of its for fixed again.  Those of a
-  clause are checked together, then each is closed over the variables of the for.  The
-  arguments of the attributes are read in the context that Header_Reading gives (define).  With
-  each assumption, per proposition, the variables that the command closed by itself and those
-  of the for that do not occur in it (read_assumption).  Header_Checked is told the result*)
-fun read_assumptions thy name
+  header, with the context in which they are checked: there S, the fields and the parents
+  with a qualifier are variables; and the groups of the abbrevs among elems, over S too.
+  inherited: the term bindings of the major parents. Every clause is parsed in the context
+  of the header (parse_clause) before any is checked; each is checked, as Header_Reading
+  hands its propositions back, in the context that Header_Reading gives, with the variables
+  of its for fixed again. Those of a clause are checked together, then each is closed over
+  the variables of the for. The arguments of the attributes are read in the context that
+  Header_Reading gives (define). With each assumption, per proposition, the variables that
+  the command closed by itself and those of the for that do not occur in it
+  (read_assumption). Header_Checked is told the result*)
+fun read_assumptions thy name inherited elems
     (clauses:
       ((Attrib.binding * (string * string list) list) list *
         (binding * string option * mixfix) list) list) =
@@ -475,10 +535,11 @@ fun read_assumptions thy name
     val export = Concept_Type.substitute substitution;
     (*a clause parsed: the variables of its for, its closed propositions, and the type variables
       that the user wrote, in the propositions and in the for*)
-    fun parse (clause as (assumes, _)) =
+    val (uses, groups) = parse_abbrevs false ctxt inherited elems;
+    fun parse read (clause as (assumes, _)) =
       let
         val {fixed = xs, context = clause_ctxt, parsed, closed} =
-          parse_clause (single oo Syntax.parse_prop) ctxt clause;
+          parse_clause ctxt read clause;
         (*per proposition, the free variables that the user wrote*)
         val written_frees =
           (map o map) (fn prop => Variable.add_free_names clause_ctxt prop []) parsed;
@@ -496,13 +557,15 @@ fun read_assumptions thy name
             (fold Term.add_tfree_namesT (map_filter (Variable.default_type clause_ctxt) xs)
               ((fold o fold) Term.add_tfree_names parsed []));
       in (xs, closed, written, written_frees) end;
-    val parsed_clauses = map parse clauses;
+    val parsed_clauses = map2 parse uses clauses;
     val (checking_ctxt, assumptions) =
       Header_Reading.invoke (Context.Proof ctxt) {concept = name}
         (ctxt,
           map2 (fn (assumes, _) => fn (_, closed, _, _) =>
               map2 (fn (a, _) => pair (#1 a)) assumes closed)
             clauses parsed_clauses);
+    val header_ctxt = fold Variable.bind_abbrev inherited checking_ctxt;
+    val checked_groups = Expression.check_abbrevs header_ctxt groups;
     fun read_clause ((assumes, vars), ((xs0, closed, written, written_frees), asms)) =
       let
         val (xs, clause_ctxt) = fix_for vars checking_ctxt;
@@ -537,13 +600,14 @@ fun read_assumptions thy name
                 | named => Concept_Type.extra_type_variables cname named))));
         (*per proposition: the variables that the command closed by itself, the head binders of
           the checked proposition that bind a name the user wrote: those of the close, since
-          the user's own outermost \<And> binds its name everywhere and a dummy's name is
-          internal; the check has dropped those that the notation reads (zone D).  And the
-          variables of the for, by the names that the user wrote, that do not occur in it*)
+          the user's own outermost \<And> binds its name everywhere, but in the text that a where
+          inserted, and a dummy's name is internal; the check has dropped those that the
+          notation reads (zone D).  And the variables of the for, by the names that the user
+          wrote, that do not occur in it*)
         val for_names = xs ~~ map (Binding.name_of o #1) vars;
         fun read_variables frees prop =
           let val occurring = Term.add_free_names prop [] in
-            (filter (member (op =) frees) (map #1 (Term.strip_all_vars prop)),
+            (distinct (op =) (filter (member (op =) frees) (map #1 (Term.strip_all_vars prop))),
              map_filter (fn (x, b) => if member (op =) occurring x then NONE else SOME b)
               for_names)
           end;
@@ -559,7 +623,10 @@ fun read_assumptions thy name
       Header_Checked.invoke (Context.Proof checking_ctxt)
         {context = checking_ctxt, concept = name, S = S,
          assumptions = map (fn (((b, _), props), _) => (b, props)) read} ();
-  in ({context = checking_ctxt, S = S, substitution = substitution}, read) end;
+  in
+    ({context = header_ctxt, S = S, substitution = substitution},
+      (map o map o apsnd) export checked_groups, read)
+  end;
 
 
 (** concepts **)
@@ -981,6 +1048,49 @@ fun parent_chain thy name =
     fun ways [] = []
       | ways cs = cs @ ways (distinct (op =) (maps parents cs));
   in tl (rev (distinct (op =) (rev (ways [name])))) end;
+
+(*The term bindings that the block of a concept sees, over its structure: its own, then those
+  of its parents in the order of the header, the first binding of each name.  Parent edges are
+  fixed at declaration.*)
+structure Header_Abbrevs = Theory_Data
+(
+  type T = (indexname * term) list Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.merge (K true);
+);
+
+fun specialize_abbrevs _ _ _ [] = []
+  | specialize_abbrevs thy C t bs =
+      let
+        val {owner, scheme, ...} = Concept_Type.the_info thy C;
+        val K = the (Concept_Type.under_views_to thy owner t);
+        val T = fastype_of K;
+      in
+        if K aconv Free ("\<S>", scheme) then bs
+        else
+          let
+            val instT = TFrees.make (map (apfst dest_TFree) (Concept_Type.parameters_at thy C T));
+            val inst = Frees.make1 (("\<S>", T), K);
+          in map (apsnd (Term_Subst.instantiate_frees (instT, inst))) bs end
+      end;
+
+fun abbrevs_of thy name t =
+  specialize_abbrevs thy name t (Symtab.lookup_list (Header_Abbrevs.get thy) name);
+
+fun inherited_abbrevs thy name =
+  if Symtab.is_empty (Header_Abbrevs.get thy) then []
+  else
+    (case Concept_Type.the_info thy name of
+      {parent = SOME (_, P), scheme, ...} => abbrevs_of thy P (Free ("\<S>", scheme))
+    | _ => []);
+
+(*The major parent comes first: the block reads a name as the end of the header does.*)
+fun store_abbrevs name S own thy =
+  let
+    fun inherit (P, _) seen =
+      seen @ filter_out (AList.defined (op =) seen o fst) (abbrevs_of thy P S);
+    val visible = fold inherit (parent_edges thy name) own;
+  in if null visible then thy else Header_Abbrevs.map (Symtab.update_new (name, visible)) thy end;
 
 (*whether the concept C reaches A along parent edges and registered entailments: these may form
   cycles, so each concept is visited once*)
@@ -1556,14 +1666,39 @@ fun about_structure rule =
       in Term.exists_subterm (fn t => t aconv S') (Thm.concl_of rule) end
   | _ => false);
 
+(*The bindings seen at each assumption: the new ones since the preceding
+  assumption, and the last binding of each name for the block.*)
+fun scope_abbrevs elems groups =
+  let
+    fun step (Abbrevs _) (rest, pending) = ([], (tl rest, hd rest :: pending))
+      | step (Assumes ([], _, _)) st = ([], st)
+      | step (Assumes (_ :: asms, _, _)) (rest, pending) =
+          (flat (rev pending) :: replicate (length asms) [], (rest, []));
+    val (scopes, _) = fold_maps step elems (groups, []);
+  in (scopes, fold (AList.update (op =)) (flat groups) []) end;
+
+(*The attributes are evaluated in one context, in header order. Only the
+  groups of the assumptions themselves leave that context.*)
+fun evaluate_header ctxt scopes facts =
+  let
+    fun add ([], fact) = [(true, fact)]
+      | add (bs, fact) =
+          let
+            val bind = Morphism.entity (K (Context.mapping I (fold Variable.bind_abbrev bs)));
+            val decl = Attrib.internal_declaration \<^here> bind;
+          in [(false, (Binding.empty_atts, decl)), (true, fact)] end;
+    val (keep, inputs) = split_list (maps add (scopes ~~ facts));
+  in map #2 (filter #1 (keep ~~ evaluate ctxt inputs)) end;
+
 (*the predicate of the declared concept b over the structure S, with its
   definition, its rules and its construction rule.  The context in which the
   header is checked comes with S and with what its variables stand for
   (read_assumptions).  parents: the conjuncts of the parents, the major one
   first, or the predicate concept for a concept without one: the name of the
   fact, none for the rule to the predicate concept; what the conjunct says; the
-  conjunct.  assumptions: closed propositions over S*)
-fun define b {context = header_ctxt, S, substitution}
+  conjunct.  assumptions: closed propositions over S.  scopes, bindings: the term
+  bindings new at each assumption, and those to store (scope_abbrevs)*)
+fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
     (parents: (string option * kind * term) list)
     (assumptions: (Attrib.binding * term list) list) thy =
   let
@@ -1676,7 +1811,7 @@ fun define b {context = header_ctxt, S, substitution}
       the arguments of these attributes then leave together: S becomes ?S in
       both*)
     val assumption_facts =
-      evaluate ctxt2
+      evaluate_header ctxt2 scopes
         (map2 (fn ((a, atts), _) => fn ths =>
             ((Binding.qualify true cname a, atts), [(ths, [])]))
           assumptions
@@ -1775,6 +1910,7 @@ fun define b {context = header_ctxt, S, substitution}
              Symtab.update (name, Symtab.map (K (map_entailment Concept_Type.store)) table)
                entailments,
            prefixes = prefixes, given = given, registered = registered, closure = closure})
+          |> store_abbrevs name S bindings
           |> record_given name
           |> record_prefix name (concept_path name));
   in (concept, Declared.invoke (Context.Theory thy4) name thy4) end;
@@ -1791,20 +1927,25 @@ type read_assumption =
   before their attributes are evaluated: the attributes to add to an assumption, after those
   written, given the context in which the assumptions are checked, the assumption's name and
   its propositions, closed and over S*)
-fun declare' ask (header as {name = b, assumes, ...}: header) thy =
+fun declare' ask (header as {name = b, elements, ...}: header) thy =
   let
-    (*for the where clauses, on the theory before the views: a proposition that names one of
-      them does not parse there, and is none that a where uses; read_assumptions parses it
-      again, where an error is reported.  A parse error is ERROR, or EXCEPTIONS where no parse
-      decodes (Syntax_Phases.parse_term)*)
-    fun parse_where ctxt s =
-      [Syntax.parse_prop ctxt s] handle ERROR _ => [] | Exn.EXCEPTIONS _ => [];
-    fun parse ctxt = map (flat o #closed o parse_clause parse_where ctxt) assumes;
+    val assumes =
+      map_filter (fn Assumes (asms, vars, _) => SOME (asms, vars) | Abbrevs _ => NONE) elements;
+    (*for the where clauses of the fields, on the theory before the views: a proposition that
+      names one of them does not parse there, and is none that such a where uses;
+      read_assumptions parses it again, where an error is reported.  A parse error is ERROR, or
+      EXCEPTIONS where no parse decodes (Syntax_Phases.parse_term)*)
+    fun parse ctxt =
+      let
+        val inherited = inherited_abbrevs (Proof_Context.theory_of ctxt) (Sign.full_name thy b);
+        val (uses, _) = parse_abbrevs true ctxt inherited elements;
+      in map2 (fn read => flat o #closed o parse_clause ctxt read) uses assumes end;
     val ({name, parent, views, ...}, thy1) = declare_type parse header thy;
     val check_src = Attrib.check_src (Proof_Context.init_global thy1);
     val assumes' = (map o apfst o map o apfst o apsnd o map) check_src assumes;
-    val (reading as {context = header_ctxt, S, ...}, read) =
-      read_assumptions thy1 name assumes';
+    val (reading as {context = header_ctxt, S, ...}, groups, read) =
+      read_assumptions thy1 name (inherited_abbrevs thy1 name) elements assumes';
+    val (scopes, bindings) = scope_abbrevs elements groups;
     (*a parent with a qualifier that is the name of a fact of the concept: equality, where the
       concept has a type of its own, and item_rules.  The name of the major parent is refused by
       the type layer*)
@@ -1831,13 +1972,14 @@ fun declare' ask (header as {name = b, assumes, ...}: header) thy =
       views |> map_filter (fn {name = c, qualifier = SOME q, parent = (_, P), ...} =>
           SOME (SOME q, View (c, P), holds P (part c))
         | _ => NONE);
-    val (assumptions, told) =
-      read |> map_split (fn (((a, srcs), props), {undeclared, unused_for}) =>
-        let val added = ask header_ctxt a props in
-          (((a, srcs @ map check_src added), props),
-           {name = a, undeclared = undeclared, unused_for = unused_for, added = added})
-        end);
-  in define b reading (major :: qualified) assumptions thy1 |>> rpair told end;
+    fun attributes (bs, (((a, srcs), props), {undeclared, unused_for})) ctxt =
+      let
+        val ctxt' = fold Variable.bind_abbrev bs ctxt;
+        val added = ask ctxt' a props;
+        val told = {name = a, undeclared = undeclared, unused_for = unused_for, added = added};
+      in ((((a, srcs @ map check_src added), props), told), ctxt') end;
+    val (assumptions, told) = fold_map attributes (scopes ~~ read) header_ctxt |> fst |> split_list;
+  in define b reading (scopes, bindings) (major :: qualified) assumptions thy1 |>> rpair told end;
 
 fun declare header = apfst #1 o declare' (K (K (K []))) header;
 
@@ -2168,6 +2310,29 @@ structure Block_Printed = Hooks(type arg = local_theory type state = Pretty.T li
 (*the concept in whose block a context lies*)
 fun block_of ctxt = (case place_of ctxt of In_Concept name => SOME name | _ => NONE);
 
+(*In a nested instance the instance's bindings shadow those of the host.*)
+fun block_abbrevs thy whose =
+  let
+    fun bindings prop =
+      let val (C, _, K) = the (dest_fact thy prop) in abbrevs_of thy C K end;
+  in
+    if Symtab.is_empty (Header_Abbrevs.get thy) then []
+    else
+      (case whose of
+        Concept_Block {prop, ...} => bindings prop
+      | Instance_Context {instance, rule, ...} =>
+          let
+            val host =
+              (case ambient_of thy instance of
+                NONE => []
+              | SOME th =>
+                  let
+                    val (C, _, _) = the (dest_fact thy (Thm.concl_of th));
+                    val {params, ...} = the (Concept_Type.get_instance thy instance);
+                  in abbrevs_of thy C (hd params) end);
+          in distinct (eq_fst (op =)) (bindings (Thm.concl_of rule) @ host) end)
+  end;
+
 fun target (block as {whose, path, name, fixes, errors, ...}: block)
     : Named_Target.other_target =
   let
@@ -2214,6 +2379,7 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
               end);
       in
         assumed
+        |> fold Variable.bind_abbrev (block_abbrevs thy whose)
         |> Proof_Context.put_default_fact_qualifiers (lookup_chain thy block)
         |> Config.put Local_Theory.global_form_enabled true
         |> Whose.put (SOME whose)
