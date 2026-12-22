@@ -2386,14 +2386,25 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
       end;
     fun pretty lthy =
       let
-        val ctxt = Proof_Context.init_global (Proof_Context.theory_of lthy);
+        val thy = Proof_Context.theory_of lthy;
+        val ctxt = Proof_Context.init_global thy;
         val (keyword, assumes) =
           (case (whose, assumption_prop whose) of
             (Concept_Block {axiom, prop, ...}, _) => ("concept", [((axiom, []), [(prop, [])])])
           | (Instance_Context _, SOME A) => ("instance", [(Binding.empty_atts, [(A, [])])])
           | (Instance_Context _, NONE) => ("instance", []));
+        (*an instance's type, by the concept that it declares, not expanded*)
+        val of_type =
+          (case whose of
+            Instance_Context {rule, ...} =>
+              let val (D, _, t) = the (dest_fact thy (Thm.concl_of rule)) in
+                [Pretty.str " ::", Pretty.brk 1,
+                 Syntax.pretty_typ ctxt
+                  (Type (D, map #2 (Concept_Type.parameters_at thy D (fastype_of t))))]
+              end
+          | Concept_Block _ => []);
       in
-        [Pretty.block (Pretty.keyword1 keyword :: Pretty.brk 1 :: Pretty.str name ::
+        [Pretty.block (Pretty.keyword1 keyword :: Pretty.brk 1 :: Pretty.str name :: of_type @
           maps (fn elem => [Pretty.fbrk, Pretty.chunks (Element.pretty_ctxt ctxt elem)])
            ((not (null fixes') ? cons (Element.Fixes fixes'))
              (if null assumes then [] else [Element.Assumes assumes])))] @

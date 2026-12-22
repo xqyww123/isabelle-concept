@@ -380,13 +380,14 @@ ML \<open>
          "Please use interpretation instead, whose facts last until the end of this context"]);
 \<close>
 
-text \<open>What Isabelle shows of the context of an instance: the approved head, the fixes, and the
-  assumption without a name, or no assumption.\<close>
+text \<open>What Isabelle shows of the context of an instance: the approved head with the type of the
+  instance by the concept that it declares, the fixes, and the assumption without a name, or no
+  assumption.\<close>
 
 context group.sub begin
 ML \<open>
   val shown = Protocol_Message.clean_output (Pretty.string_of (Pretty.chunks (Local_Theory.pretty \<^context>)));
-  val _ = \<^assert> (String.isSubstring "instance group.sub" shown);
+  val _ = \<^assert> (String.isPrefix "instance group.sub :: 'a group\n" shown);
   val _ = \<^assert> (String.isSubstring "fixes \<S> :: \"'a group\"\n  and H :: \"'a set\"" shown);
   val _ = \<^assert> (String.isSubstring "assumes \"concept (sub\<^bsub>\<S>\<^esub> H)" shown);
   val _ = \<^assert> (not (String.isSubstring "sub_axiom" shown));
@@ -408,15 +409,30 @@ ML \<open>
 \<close>
 
 context zg begin
-ML \<open>shown_as "instance zg" \<^context>\<close>
+ML \<open>shown_as "instance zg :: int group" \<^context>\<close>
 end
 
 context trivially begin
-ML \<open>shown_as "instance trivially" \<^context>\<close>
+ML \<open>shown_as "instance trivially :: int monoid" \<^context>\<close>
 end
 
 context fin begin
-ML \<open>shown_as "instance fin\nassumes \"concept fin\"" \<^context>\<close>
+ML \<open>shown_as "instance fin :: 'a set monoid\nassumes \"concept fin\"" \<^context>\<close>
+end
+
+text \<open>The type of the structure term, not of the constant (shifted, capped); a refinement by
+  its own name, also for a member that defines no constant (z.comm_group on z.group).\<close>
+
+context shifted begin
+ML \<open>shown_as "instance shifted :: int monoid\nfixes k :: \"nat\"" \<^context>\<close>
+end
+
+context capped begin
+ML \<open>shown_as "instance capped :: int monoid\nfixes n :: \"int\"\nassumes \"concept (capped n)\"" \<^context>\<close>
+end
+
+context z.comm_group begin
+ML \<open>shown_as "instance z.comm_group :: int comm_group" \<^context>\<close>
 end
 
 text \<open>An instance in a concept, declared in a theory that has no lemma of a block of that
