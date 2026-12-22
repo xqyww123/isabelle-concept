@@ -1018,10 +1018,11 @@ fun args_conv conv ct =
   Simpset once on each premise; then a premise P t for a concept P, t being x under views, is
   taken apart in the same way, down to concept t, which the selector Simpset or the second
   stage closes: concept x is a fact of the context.
-  A premise P x on x itself is first said of the source s of x that has the type of x, where
-  x has one and the selector Simpset closes concept s: by a fact of the context, or by a
-  premise of the subgoal.  P s is then a premise on another structure, unless the premises of
-  the subgoal have closed it.
+  s is the source of x that has the type of x, else V t of the equation x = V t that the type
+  layer keeps for this obligation (CONCEPT_DESIGN_C_INSTANCE.md 6.1).  A premise P x on x
+  itself is first said of s, where there is one and the selector Simpset closes concept s: by a
+  fact of the context, or by a premise of the subgoal.  P s is then a premise on another
+  structure, unless the premises of the subgoal have closed it.
   A premise P u on another structure u is left to the second stage where a rule can be used
   on it: a rule one of whose premises is a goal that is being taken apart, from the goal at
   the top down to this premise, cannot be used, nor can one whose depth record is closed (a
@@ -1030,9 +1031,10 @@ fun args_conv conv ct =
   Else it is closed where concept_fact proves it without conditions, and else taken apart.
   A call of the selector Simpset that reaches its bound leaves the subgoal as it is, and the
   subgoal is taken apart as it stands.
-  The goal D x at the top, where x has a source s of its own type, is closed from D s where
-  concept_fact proves D s without conditions, and else taken apart: for an alias of a
-  structure that is known to be a D, the user proves nothing again.
+  The goal D x at the top, where there is such an s, is closed from D s where concept_fact
+  proves D s without conditions, and else taken apart: for an alias of a structure that is
+  known to be a D, or an instance whose values are all those of such a structure, the user
+  proves nothing again.
   concept_x: concept x, as the context of the obligation has it.
   Declared: x is the instance that is declared.
   On_Continued: for a member that defines no constant, x is the member that it continues, on
@@ -1070,7 +1072,7 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
     (*x = s for that s, under the premise concept s unless the hidden field of s is True: a rule
       of one call of the selector Simpset*)
     val to_source = Option.map (discharge_some ctxt [concept_x]) source;
-    (*x = s with D s, for the source s of the type of x itself*)
+    (*x = s with D s, for that s*)
     val source_statement =
       source |> Option.map (fn eq =>
         (eq, HOLogic.mk_Trueprop (Concept_Package.holds D

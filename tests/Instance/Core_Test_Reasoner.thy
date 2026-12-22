@@ -116,11 +116,10 @@ section \<open>A rule whose premise is a goal under construction, on groups and 
 text \<open>The examples of the plan of zone C (5.1, step 4): the obligation on the commutative monoid
   has a rule whose premise is a goal under construction, which cannot be used; it is
   constructed, its monoid is closed by the rule of the view, and the user proves only
-  commutativity.  That goal is the goal at the top in ic, rs and csub; in rs2 it is the
-  statement on the source, which has no rule.  ic, rs and rs2 first assert that the rule is
-  there and that this goal alone blocks it; csub uses the rule asserted for rs.  They come before
-  cgrp2 below: its rule can be used on comm_monoid (group.monoid ic.group), which would then be
-  left as it is (zcg2).  rgm is the ringm of Core_Test_View_Source, which this theory does not
+  commutativity.  That goal is the goal at the top in ic and rs; in rs2 and csub it is the
+  statement on the source, which has no rule.  Each first asserts that the rule is there and
+  that this goal alone blocks it.  They come before cgrp2 below: its rule can be used on
+  comm_monoid (group.monoid ic.group), which would then be left as it is (zcg2).  rgm is the ringm of Core_Test_View_Source, which this theory does not
   import: a ring whose major parent is the multiplicative monoid, the additive group a view.\<close>
 
 concept 'a rgm = "'a monoid" + add: "'a comm_group" where carrier = carrier
@@ -205,8 +204,10 @@ concept_instance rs2: crgm
 
 text \<open>An instance in the commutative ring whose fields come from the opposite ring of the host,
   an instance in the ring that stands for the subring of the plan, which the condition r
-  states.  The goal at the top is said of the term; r alone gives the condition of the
-  opposite ring; the axioms of its monoid are not proved again.  The opposite ring takes its
+  states.  r says only that the term is a ring, so the goal at the top is not closed from the
+  term but taken apart, and the statement on the term blocks the rule, as in rs2.  r alone
+  gives the condition of the opposite ring; the axioms of its monoid are not proved again.
+  The opposite ring takes its
   additive group from the host by its values, so the user proves only the five axioms of its
   monoid.\<close>
 
@@ -218,6 +219,17 @@ concept_instance (in rgm) opp: rgm
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   using monoid.closed[of_concept _] monoid.assoc[of_concept _] monoid.unit[of_concept _]
   by auto
+
+ML \<open>
+  val _ =
+    \<^assert> (Concept_Search.has_applicable_rule \<^context> []
+      \<^prop>\<open>comm_monoid (rgm.monoid (rgm.opp S))\<close>);
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [\<^prop>\<open>crgm (rgm.opp S)\<close>]
+      \<^prop>\<open>comm_monoid (rgm.monoid (rgm.opp S))\<close>));
+  val _ =
+    \<^assert> (not (Concept_Search.has_applicable_rule \<^context> [] \<^prop>\<open>crgm (rgm.opp S)\<close>));
+\<close>
 
 concept_instance (in crgm) csub: crgm = "rgm.opp \<S>" (transparent)
   if r: "rgm.opp \<S>"

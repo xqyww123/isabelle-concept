@@ -274,6 +274,16 @@ ML \<open>
   val _ = \<^assert> (path = [\<^const_name>\<open>group.monoid\<close>] andalso term aconv \<^term>\<open>zint\<close>);
 \<close>
 
+text \<open>A refinement beside a clause on a farther ancestor, its term not known to be of the
+  refinement: the try at the top fails, and the equation says the bare group kcg that the
+  construction rule leaves of zg, which the second stage closes.  Only commutativity is left.\<close>
+
+concept_instance kcg: comm_group = zg
+  where monoid = zint
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  apply (tactic \<open>without "Core_Test3.kcg"\<close>)
+  by (auto simp: algebra_simps)
+
 text \<open>A value of the member that differs from that of the term: no equation, and the axiom of
   the inverse is left.\<close>
 
