@@ -828,10 +828,14 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
       map (Syntax.check_term ctxt2 o HOLogic.mk_Trueprop) named_terms;
     val conditions = (map #1 named ~~ named_conditions) @ (map #1 ifs ~~ if_conditions);
     val params = the_list (Option.map #2 host) @ Ks @ for_vars;
+    (*the list is printed for the context that the command hands on: its marks are outer,
+      after the bracket, as in its proof*)
     val context =
-      ctxt2 |> Proof_Context.add_marks marks |> Proof_Context.merge_marks
+      ctxt2 |> Proof_Context.store_marks marks |> Proof_Context.merge_marks
       |> fold Variable.declare_term (params @ map #2 conditions)
-      |> fold Variable.declare_typ args_D';
+      |> fold Variable.declare_typ args_D'
+      |> not (null marks) ?
+          tap (fn ctxt => Proof_Context.New_Marks.invoke (Context.Proof ctxt) ctxt ());
 
     (* the clauses whose path walks the major chain only, in a family *)
 

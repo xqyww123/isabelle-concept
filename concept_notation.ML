@@ -3038,7 +3038,7 @@ type mark_node = {kind: mark_kind, positions: Term_Position.T list, head: term, 
 fun dest_mark ctxt t : mark_node option =
   let
     fun head (Const ("_type_constraint_", T) $ u) =
-          Option.map (apsnd (append (positions_of ctxt T))) (head u)
+          Option.map (fn (kind, ps) => (kind, positions_of ctxt T @ ps)) (head u)
       | head (Const (c, _)) = Option.map (rpair []) (mark_kind c)
       | head _ = NONE;
     fun dest u args =
@@ -3988,10 +3988,10 @@ fun resolved_later_error ctxt ({key, positions = ps, meaning, pos, ...}: pending
   command, nothing is refused.*)
 fun check_statement_mark ctxt ps K K' =
   let
-    val structure_text = "The structure " ^ quote (written_text ctxt K) ^ here ps;
+    fun structure_text () = "The structure " ^ quote (written_text ctxt K) ^ here ps;
     val _ =
       (case (Proof_Context.marks_refused ctxt, command_name ()) of
-        (true, SOME name) => error (marked_in structure_text name)
+        (true, SOME name) => error (marked_in (structure_text ()) name)
       | _ => ());
     val unfixed =
       if member (op =) [SOME "context", SOME "notepad"] (command_name ())
@@ -4000,9 +4000,9 @@ fun check_statement_mark ctxt ps K K' =
   in
     if null unfixed then ()
     else if (case strip_position K of Free _ => true | _ => false) then
-      error (structure_text ^ " is an unfixed variable, which is not allowed")
+      error (structure_text () ^ " is an unfixed variable, which is not allowed")
     else
-      error (structure_text ^ " contains " ^
+      error (structure_text () ^ " contains " ^
         (if length unfixed = 1 then "an unfixed variable " else "unfixed variables ") ^
         Concept_Type.commas_and (map quote unfixed) ^ ", which is not allowed")
   end;

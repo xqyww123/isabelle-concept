@@ -427,11 +427,28 @@ val _ = prints_lists "an instance, the parameter without a type"
 val _ = prints_lists "an instance, its condition not read alone"
   (instance "pi4" "K :: \"'a monoid\" and x" "x :: nat"
     "if k: \"monoid K \<lbrakk>structure\<rbrakk> \<and> x * x = x\"") [list_of "K"];
-(*a bracket and marks of the command's own: the bracket's list, then the whole*)
+(*a bracket and marks of the command's own: the bracket's list, then the whole, the bracket first*)
 val _ = prints_lists "an instance with a bracket and a marked condition"
   ("concept_instance pi6: monoid where " ^ bracket ^ " carrier = UNIV mult = \"(+)\" one = \"0 :: nat\" " ^
     "if k: \"monoid K\" (structure) for " ^ G ^ " and K :: \"nat monoid\"")
-  [list_of "G", two_lists ("K", "G")];
+  [list_of "G",
+   cat_lines
+    ["infixl \<open>*\<close> 70",
+     "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult G",
+     "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult K",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+     "\<open>\<one>\<close>",
+     "  'a   \<leadsto>  monoid.one G",
+     "  nat  \<leadsto>  monoid.one K"]];
+(*the same, both structures at one type: the whole list names what the command reads, the bracket's*)
+val _ = prints_lists "an instance with a bracket and a marked condition, one type"
+  ("concept_instance pi7: monoid where (structure \"G\" :: \"nat monoid\") carrier = UNIV mult = \"(+)\" " ^
+    "one = \"0 :: nat\" if k: \"monoid K\" (structure) for G K :: \"nat monoid\"")
+  (replicate 2 (cat_lines
+    ["infixl \<open>*\<close> 70",
+     "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult G",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+     "\<open>\<one>\<close>    nat  \<leadsto>  monoid.one G"]));
 val _ = prints_lists "a mark in a value of an instance"
   ("concept_instance pi5: monoid where carrier = \"{x. monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<and> x * x = x}\" " ^
     "mult = \"(+)\" one = \"0 :: nat\" for K") [];
