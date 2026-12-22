@@ -5,24 +5,25 @@ begin
 text \<open>Notation in a concept block (notation plan 6.15 "块里的 notation"; texts in 10.1 and 6.12
   D15).  Every failed check fails the build.\<close>
 
+ML_file "../thread_messages.ML"
+
 ML \<open>
 fun check name b = if b then () else error ("Block_Notation_Test: failed: " ^ name);
 fun reads ctxt s e = Syntax.read_term ctxt s aconv Syntax.read_term ctxt e;
 (*the commands of a text run on a theory: the error, and the warnings given meanwhile*)
 fun run thy text =
   let
-    val warnings = Synchronized.var "warnings" ([]: string list);
-    val result =
-      Unsynchronized.setmp Private_Output.warning_fn
-        (fn ss => Synchronized.change warnings (cons (implode ss)))
-        (fn () => Exn.result (fn () =>
+    val (result, warnings) =
+      Thread_Messages.warnings (fn () =>
+        Exn.result (fn () =>
           fold Toplevel.command_exception
             (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.none text)
-            (Toplevel.make_state (SOME (Context.Theory thy)))) ()) ();
-    val clean = Protocol_Message.clean_output;
+            (Toplevel.make_state (SOME (Context.Theory thy)))) ());
   in
-    ((case result of Exn.Res _ => NONE | Exn.Exn exn => SOME (clean (Runtime.exn_message exn))),
-     map clean (rev (Synchronized.value warnings)))
+    ((case result of
+        Exn.Res _ => NONE
+      | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn))),
+     warnings)
   end;
 \<close>
 
