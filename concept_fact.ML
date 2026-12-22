@@ -674,8 +674,9 @@ local
 
 structure MePo = Sledgehammer_MePo;
 
-(*Only a new predicate or view can make a structure with an old head interesting again.*)
-fun structure_terms ctxt initial news new rels ts =
+(*Only a new predicate or view can make a structure with an old head interesting again.  The
+  subterms of the goal ts are scanned; a term of an earlier fact is tested as it stands*)
+fun structure_terms ctxt initial news new rels ts fact_ts =
   let
     val thy = Proof_Context.theory_of ctxt;
     val reconsider = exists (fn c => is_some (Concept.concept_of_predicate thy c) orelse
@@ -706,6 +707,7 @@ fun structure_terms ctxt initial news new rels ts =
       in fold take_term (constants @ fixed) end;
   in
     Termset.build (Concept_Type.fold_goal_subterms ctxt structure_term Termset.insert ts #>
+      fold take_term fact_ts #>
       (if reconsider then Symtab.fold extra rels
        else fold (fn c => extra (c, Symtab.lookup_list rels c)) news))
     |> Termset.dest
@@ -726,16 +728,6 @@ fun closed_structure_terms ctxt compound t =
       forall (Variable.is_fixed ctxt o #1) (Term.add_frees u []);
   in Concept_Type.fold_goal_subterms ctxt closed cons [Envir.beta_eta_contract t] [] end;
 
-(*u and the projections of its major parents, at every level*)
-fun major_chain thy u =
-  u ::
-    (case Concept_Type.owner_of_type thy (fastype_of u) of
-      SOME (C, _) =>
-        (case Concept_Package.major_kind thy C of
-          Concept_Package.View (v, _) => major_chain thy (Concept_Type.apply_views thy [v] u)
-        | _ => [])
-    | NONE => []);
-
 fun proposition C t = HOLogic.mk_Trueprop (Concept_Type.holds C t);
 
 fun fits thy T c = Sign.typ_instance thy (T, domain_type (Sign.the_const_type thy c));
@@ -744,8 +736,8 @@ fun fits thy T c = Sign.typ_instance thy (T, domain_type (Sign.the_const_type th
   of each major projection, then follow just the declared paths, never restarting at
   the same type.  A projected term is new if any path to it is new; a major projection is new
   with its term, never by its view.  A term of fresh_terms is new, and so is what is walked
-  from it, but for what known has*)
-fun projections thy initial param_index new rels fix (fresh_terms, known) ts =
+  from it*)
+fun projections thy initial param_index new rels fix fresh_terms ts =
   let
     val relevant = Symtab.defined rels;
     val declared = Symtab.keys rels |> map_filter (Concept_Type.view_concept thy)
@@ -756,10 +748,11 @@ fun projections thy initial param_index new rels fix (fresh_terms, known) ts =
     fun new_view v = new v andalso is_none (Concept_Type.major_view thy v);
     fun visit fresh (_, u, steps: Concept_Package.step list) =
       put (fresh orelse exists (exists new_view o #3) steps) u;
-    fun major fresh =
-      major_chain thy #> fold (fn u =>
+    fun major fresh u =
+      fold (fn u =>
         let fun paths C = fold (visit fresh) (Concept_Package.along_parent_edges follows thy (C, u))
-        in put fresh u #> fold paths (filter (fits thy (fastype_of u)) declared) end);
+        in put fresh u #> fold paths (filter (fits thy (fastype_of u)) declared) end)
+      (u :: Concept_Type.up_major_chain thy u);
     fun start t =
       let fun named c = if relevant c then major (new c) (fix t) else I in
         (case Term.head_of t of
@@ -768,14 +761,7 @@ fun projections thy initial param_index new rels fix (fresh_terms, known) ts =
         | Var ((x, i), _) => if i = param_index then named x else major initial (fix t)
         | _ => major initial (fix t))
       end;
-    val tried = Termset.make (map fix known);
-    val from_facts =
-      Termtab.build (fold (major true o fix) fresh_terms)
-      |> Termtab.map (fn u => fn b => b andalso not (Termset.member tried u));
-  in
-    Termtab.build (fold start ts)
-    |> Termtab.fold (fn (u, b) => Termtab.map_default (u, false) (fn b' => b' orelse b)) from_facts
-  end;
+  in Termtab.build (fold start ts #> fold (major true o fix) fresh_terms) end;
 
 fun trigger_goals ctxt new rels structures =
   let
@@ -869,42 +855,58 @@ fun offer original fixed ctxt prems maxidx thaw thaw_thm goal =
 
 (*A chained fact without schematic variables counts as a premise of the goal.  The closed
   compound structure terms of an accepted fact are new in the call after the round that accepted
-  it, unless the goal or an earlier accepted fact has them, and are afterwards taken as terms of
-  the goal are*)
+  it, unless an earlier call walked them, and are afterwards taken as terms of the goal are,
+  without their atomic subterms*)
 fun generate ({new_consts = [], new_accepted = [], ...}: MePo.trigger_input) = []
   | generate ({ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted, new_accepted, facts}:
       MePo.trigger_input) =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun chained ((_, (ATP_Problem_Generate.Chained, _)), th) =
-          let val t = Thm.prop_of th in
-            if null (Term.add_vars t []) andalso null (Term.add_tvars t []) then SOME t else NONE
-          end
+          let val t = Thm.prop_of th in if Term.is_schematic t then NONE else SOME t end
       | chained _ = NONE;
     val hyps = hyp_ts @ map_filter chained facts;
     (*structure terms in beta-eta normal form, as the theorem of a search states its goal*)
     val ts = map Envir.beta_eta_contract (concl_t :: hyps);
+    val i = fold Term.maxidx_term ts ~1 + 1;
     val initial = null accepted;
     val new = Symtab.defined (Symtab.make_set new_consts);
     fun fact_terms compound =
       maps (closed_structure_terms ctxt compound o Thm.prop_of o #2);
+    val taken = fact_terms true new_accepted;
     (*accepted is new_accepted, last first, before the facts that earlier rounds accepted*)
-    val earlier = drop (length new_accepted) accepted;
-    val goal_terms = ts @ distinct (op aconv) (fact_terms true earlier);
-    (*what earlier calls walked along major parents: from the goal, atomic terms among them, and
-      from the compound terms of the earlier facts*)
-    val known =
-      maps (closed_structure_terms ctxt false) ts @ fact_terms true earlier
-      |> maps (major_chain thy) |> distinct (op aconv);
-    val fresh_terms =
-      fact_terms true new_accepted |> distinct (op aconv)
-      |> filter_out (member (op aconv) known);
+    val earlier =
+      if null new_consts andalso null taken then []
+      else fact_terms true (drop (length new_accepted) accepted);
     val terms =
       if null new_consts then []
-      else structure_terms ctxt initial new_consts new rel_consts goal_terms;
+      else structure_terms ctxt initial new_consts new rel_consts ts earlier;
+    (*what earlier calls walked: the closed structure terms of the goal and the terms of the
+      earlier facts along major parents, else what a first call walks under the constants that
+      were relevant before, from the terms inside untried ones*)
+    val fresh_terms =
+      if null taken then []
+      else
+        let
+          fun along_major u = fold Termset.insert (u :: Concept_Type.up_major_chain thy u);
+          val known =
+            Termset.build
+              (fold along_major (maps (closed_structure_terms ctxt false) ts @ earlier));
+          val untried = filter_out (Termset.member known) taken |> distinct (op aconv);
+        in
+          if null untried then []
+          else
+            let
+              val old = fold Symtab.delete_safe new_consts rel_consts;
+              val relevant = Symtab.defined old;
+              fun inside s = exists (Term.exists_subterm (fn u => u aconv s)) untried;
+              val walked =
+                structure_terms ctxt true (Symtab.keys old) relevant old ts earlier
+                |> filter inside |> projections thy true i relevant old I [];
+            in filter_out (Termtab.defined walked) untried end
+        end;
     fun candidates ctxt0 () =
       let
-        val i = fold Term.maxidx_term goal_terms ~1 + 1;
         (*in HHF, as the attribute assumes them*)
         val prems = filter_out Term.is_open hyps |> map (Drule.norm_hhf thy)
           |> distinct (op aconv) |> map (Concept_Type.schematic_params ctxt i);
@@ -915,7 +917,7 @@ fun generate ({new_consts = [], new_accepted = [], ...}: MePo.trigger_input) = [
         val candidate =
           offer ctxt context ctxt' assumed (fold Term.maxidx_term all ~1) thaw thaw_thm;
       in
-        projections thy initial i new rel_consts fix (fresh_terms, known) terms
+        projections thy initial i new rel_consts fix fresh_terms terms
         |> trigger_goals ctxt' new rel_consts
         |> map_filter (Option.join o try candidate)
       end;
