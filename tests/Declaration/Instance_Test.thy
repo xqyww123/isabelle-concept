@@ -370,6 +370,32 @@ ML \<open>
   val _ = I.check twice "The component \"others\" of \"int.g5\" is specified twice";
 \<close>
 
+text \<open>others = t that gives a leaf beside a clause on the major chain, every leaf being stored as
+  it is read of t: x = t is kept for the proof obligation of x alone, and t is no source.
+  Nothing is kept where others gives no leaf, where a value differs, or where t is a source\<close>
+
+setup \<open>fn thy =>
+  let
+    val (_, thy) = I.def_global ("int", "g6") ([I.intT], \<^type_name>\<open>group\<close>)
+      [("monoid", "int.monoid"), ("others", "int.group")] thy;
+    val (_, thy) = I.def_global ("int", "g7") ([I.intT], \<^type_name>\<open>group\<close>)
+      [("monoid", "int.monoid"), ("inv", "uminus"), ("others", "int.group")] thy;
+    val (_, thy) = I.def_global ("int", "g8") ([I.intT], \<^type_name>\<open>group\<close>)
+      [("monoid", "int.monoid"), ("others", "int.g4")] thy;
+  in thy end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  fun whole s =
+    Concept_Type.whole_equation ctxt (Syntax.read_term ctxt s) |> Option.map Thm.prop_of;
+  val _ = \<^assert> (whole "int.g6" = SOME \<^prop>\<open>int.g6 = int.group\<close>);
+  val _ =
+    \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>int.g6\<close>))) =
+      [[\<^const_name>\<open>group.monoid\<close>]]);
+  val _ = \<^assert> (Thm.is_reflexive (Simplifier.rewrite ctxt \<^cterm>\<open>int.g6\<close>));
+  val _ = \<^assert> (forall (is_none o whole) ["int.g7", "int.g8", "cg.int"]);
+\<close>
+
 text \<open>others = t of the type of the instance, under a premise: t is the source of the whole
   instance\<close>
 

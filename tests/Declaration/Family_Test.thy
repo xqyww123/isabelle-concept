@@ -142,6 +142,35 @@ ML \<open>
       "The component \"ord.le\" of \"z.og2\" has been defined as \"(\<le>)\", but here you specified a different value \"(<)\"");
 \<close>
 
+text \<open>others = t that gives a leaf of a member, every leaf being stored as it is read of t: the
+  member is t for its proof obligation alone, and the member that it continues stays its source.
+  Nothing is kept where a value differs\<close>
+
+setup \<open>fn thy =>
+  let
+    val (_, thy) = F.member ("zt", "monoid") ([I.intT], \<^type_name>\<open>monoid\<close>)
+      [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")] thy;
+    val (_, thy) = F.member ("zt", "group") ([I.intT], \<^type_name>\<open>group\<close>)
+      [("others", "z.group")] thy;
+    val (_, thy) = F.member ("zd", "monoid") ([I.intT], \<^type_name>\<open>monoid\<close>)
+      [("carrier", "UNIV"), ("mult", "\<lambda>x y. y + x"), ("one", "0")] thy;
+    val (_, thy) = F.member ("zd", "group") ([I.intT], \<^type_name>\<open>group\<close>)
+      [("others", "z.group")] thy;
+  in thy end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  fun whole s =
+    Concept_Type.whole_equation ctxt (Syntax.read_term ctxt s) |> Option.map Thm.prop_of;
+  val _ = \<^assert> (whole "zt.group" = SOME \<^prop>\<open>zt.group = z.group\<close>);
+  val _ =
+    \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>zt.group\<close>))) =
+      [[\<^const_name>\<open>group.monoid\<close>]]);
+  val _ = \<^assert> (is_none (F.equation ctxt "zt.group"));
+  val _ = \<^assert> (Thm.is_reflexive (Simplifier.rewrite ctxt \<^cterm>\<open>zt.group\<close>));
+  val _ = \<^assert> (forall (is_none o whole) ["zd.group", "z.group"]);
+\<close>
+
 subsection \<open>Members with parameters\<close>
 
 text \<open>a parameter that is a structure is put under the views to the type that the member

@@ -81,6 +81,7 @@ sig
   val concept_holds: Proof.context -> term -> thm option
   val selector_equation: Proof.context -> term -> thm option
   val source_equation: Proof.context -> term -> thm option
+  val whole_equation: Proof.context -> term -> thm option
   val assume_implications: term list -> Proof.context -> Proof.context
   val add_implication: string -> thm -> theory -> theory
   val holds: string -> term -> term
@@ -320,12 +321,14 @@ fun map_source f ({path, term, fields, forward, origin, in_simp}: 'a source_of) 
   position of the clause that gave its value, as source_origin has it; none for a value taken
   over from the member that the instance continues.  unfolds: for each leaf, whether the user's
   simp rewrites it on the instance to its value, fixed at the declaration; for a value taken
-  over, as the member has it.  named: for each leaf, whether it has a name (named_leaves)*)
+  over, as the member has it.  named: for each leaf, whether it has a name (named_leaves).
+  whole: for others = t recognised beside another source on the major chain, t under views as
+  a source of the empty path; no source: it serves the proof obligation of the instance alone*)
 type instance_entry =
  {name: string, const: term, concept: parent, params: term list, values: term list,
   value_positions: Position.T option list, unfolds: bool list, named: bool list,
   premises: term list, def: stored, concept_eq: stored, family: string option,
-  sources: stored source_of list};
+  sources: stored source_of list, whole: stored source_of option};
 
 type instance =
  {name: string, const: term, concept: parent, params: term list, premises: term list,
@@ -3117,6 +3120,12 @@ fun source_equation ctxt t =
     | NONE => NONE)
   end;
 
+(*x = t for an instance x whose record keeps others = t as whole, as at_source gives it*)
+fun whole_equation ctxt x =
+  (case dest_head (Proof_Context.theory_of ctxt) x of
+    SOME (Instance_Head {whole = SOME source, ...}, _, _) => SOME (at_source ctxt x x source)
+  | _ => NONE);
+
 
 (*nx = r for views nx of a view of a structure and the term r that the header gives them as,
   the hidden fields of both being True; xs: the free variables.  What an accessor makes of
@@ -5091,7 +5100,7 @@ fun passed_to thy member params =
 fun add_implication c th thy =
   let
     val inst as {name, const, concept, params, values, value_positions, unfolds, named, premises,
-      def, concept_eq, family, sources} = the (get_instance_entry thy c);
+      def, concept_eq, family, sources, whole} = the (get_instance_entry thy c);
     val prop = Thm.prop_of th;
     val u = structure_of prop;
     val (head, args) = strip_comb (premise_structure_of prop);
@@ -5108,7 +5117,7 @@ fun add_implication c th thy =
     thy |> put_instance
      {name = name, const = const, concept = concept, params = params, values = values,
       value_positions = value_positions, unfolds = unfolds, named = named, premises = premises,
-      def = def, concept_eq = concept_eq, family = family, sources = sources'}
+      def = def, concept_eq = concept_eq, family = family, sources = sources', whole = whole}
   end;
 
 
@@ -5130,7 +5139,9 @@ datatype wheres = Clauses of (bool * ((string * Position.T) list * string)) list
   instance has no other source on its major chain, the nearest node all of whose leaves are
   stored as they are read of t has the part of t there as its source; a view with a qualifier
   that no source covers, of which it gave a leaf, has its part of t as its source where all
-  its leaves are stored as they are read of that part.
+  its leaves are stored as they are read of that part.  Where it gave one beside another source
+  on the major chain and every leaf is stored as it is read of t under the views to the type of
+  D, the record keeps x = t as whole, for the proof obligation of x alone.
   Without define, which the caller passes only when a member of the family provides the node
   of D itself and no clause walks the major chain alone, no constant is made: the given values
   are checked against that member, which is returned.
@@ -5419,6 +5430,23 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
                   end))
       | NONE => NONE);
     val agreed = agreed @ (case recognised of SOME (_, ths) => ths | NONE => []);
+    (*others = t that gave a leaf, beside another source on the major chain: t under the views
+      to the type of D where it has that type and every leaf of D is stored as it is read of it*)
+    val whole_term =
+      (case others_term of
+        SOME (t, pos, _) =>
+          if null others_given orelse is_none major_clause andalso is_none provided then NONE
+          else
+            (case under_views_to thy (#owner (the_entry thy (#2 p_D))) t of
+              SOME t_D =>
+                if fastype_of t_D <> value_type thy p_D then NONE
+                else
+                  map_index (fn (j, _) =>
+                    compare_values ctxt (nth values j) (read_leaf thy p_D j t_D)) leaves_D
+                  |> all_agree |> Option.map (pair (t_D, pos))
+            | NONE => NONE)
+      | NONE => NONE);
+    val agreed = agreed @ (case whole_term of SOME (_, ths) => ths | NONE => []);
     (*others = t is the source of the whole instance*)
     val alias_by_others =
       (case recognised of SOME (((views, _, _), _), _) => null views | NONE => false);
@@ -5512,13 +5540,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           prove_definitional thy1 p_D def param_names lhs constraint value;
         val agreed' = map (Thm.transfer thy1) agreed;
         val value_positions = map_index (value_position o #1) leaves_D;
-        fun entry sources names : instance_entry =
+        fun entry sources whole names : instance_entry =
          {name = cname, const = c, concept = p_D, params = params, values = values,
           value_positions = value_positions, unfolds = map_index (unfolds o #1) leaves_D,
           named = names, premises = premises, def = store (mk_meta_eq code_eq),
-          concept_eq = store concept_eq, family = family, sources = sources};
+          concept_eq = store concept_eq, family = family, sources = sources, whole = whole};
         (*the instance is entered first: that it agrees with its sources is read of it*)
-        val thy2 = put_instance (entry [] []) thy1;
+        val thy2 = put_instance (entry [] NONE []) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
         (*the sources that the clauses and the family give, then those that node equations make
           of them, on terms; their equations are proved together, then those kept are stored.
@@ -5573,7 +5601,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           is_some (nth value_positions j) andalso
           let val views = #1 (strip_views thy2 (#2 (Term.dest_comb (read_leaf thy2 p_D j lhs))))
           in not (exists (fn path => is_prefix (op =) path views) part_paths) end;
-        val instance = entry sources (map_index (has_name o #1) leaves_D);
+        val whole =
+          whole_term |> Option.map (fn ((t, pos), _) =>
+            let val origin = From_Clause pos in
+              {path = [], term = t, fields = the_single (proved [(Read origin, ([], t))]),
+               forward = NONE, origin = origin, in_simp = false}
+            end);
+        val instance = entry sources whole (map_index (has_name o #1) leaves_D);
         (*this member provides the nodes of its major chain that nothing provides yet*)
         val provider: provider =
          {member = cname, shown = xname, theory = Context.theory_base_name thy,
