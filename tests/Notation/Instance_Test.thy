@@ -928,6 +928,18 @@ val _ = ambiguous "no type written, a mark in a value and one in the bracket"
 lemma "concept (vi7 K L) \<Longrightarrow> vc.velems (vi7 K L) = {x. vm L \<and> vm.vmul K x x \<in> vm.vcar K}"
   by simp
 
+text \<open>The command's bracket comes before a condition's own mark too, in the condition the instance
+  keeps.\<close>
+
+concept_instance vi11: vc
+  where (structure "K" :: "nat vm") velems = "vm.vcar K" (transparent)  vop = "vm.vmul K" (transparent)
+  if l: "vm L" (structure) and c: "a \<circledast> a = a"
+  for K L :: "nat vm" and a :: nat
+  by -
+
+lemma "vc (vi11 K L a) \<longleftrightarrow> vm L \<and> vm.vmul K a a = a"
+  by (rule vi11)
+
 section \<open>A proposition whose head is written with its structure (5.10)\<close>
 
 text \<open>It reads as the one written as a concept fact; so does a mark after it, by the type of the

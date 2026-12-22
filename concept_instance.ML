@@ -793,8 +793,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
       ctxt2 |> Proof_Context.store_marks marks |> Proof_Context.merge_marks
       |> fold Variable.declare_term (params @ map #2 conditions)
       |> fold Variable.declare_typ args_D'
-      |> not (null marks) ?
-          tap (fn ctxt => Proof_Context.New_Marks.invoke (Context.Proof ctxt) ctxt ());
+      |> not (null marks) ? Proof_Context.new_marks;
 
     (* the clauses whose path walks the major chain only, in a family *)
 

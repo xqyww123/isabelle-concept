@@ -1873,8 +1873,9 @@ val _ = check "a pattern before the mark in a long statement: the mark governs t
   (run thy "lemma assumes \"x \<otimes> y = z\" (is \"?a \<otimes> _ = _\") and \"grp G\" (structure) shows True by simp" = NONE);
 \<close>
 
-section \<open>A structure clause with (is ?X): ?X stands for the structure in the rest of the statement,
-  and is bound to it in the proof (STRUCTURE_IS_PLAN, fable/structure_is.md)\<close>
+section \<open>A structure clause with (is ?X): ?X stands for the structure in the statement until the
+  variable is bound again, and is bound to it in the proof (STRUCTURE_IS_PLAN, fable/structure_is.md,
+  fable/structure_is_scope.md)\<close>
 
 text \<open>Two concepts with the same symbol, beside that of \<open>mon\<close>: only the structure decides
   between them.\<close>
@@ -1946,11 +1947,19 @@ proof -
   show "?Y = G \<and> ?X = H" by simp
 qed
 
+text \<open>A pattern of a later assumes ends the replacement, as in the proof\<close>
+
 lemma fixes G H :: "'a mg"
   structure "G" :: "'a mg" (is ?X)
   assumes "H = H" (is "_ = ?X")
   shows "?X = H"
-  by (rule refl)
+proof -
+  ML_val \<open>
+    val _ = check "a later pattern on ?X: the statement and the proof agree"
+      (reads \<^context> "?thesis" "H = H" andalso reads \<^context> "?X" "H");
+  \<close>
+  show ?thesis by (rule refl)
+qed
 
 context fixes G :: "'a mg" abbrevs ?K = "qf G" structure "?K" :: "'a mg" begin
 lemma "x \<otimes> y = mg.mm (qf G) x y" by (rule refl)
@@ -2279,6 +2288,110 @@ val _ = check "raw elements without positions: one typing, no schematic type var
       "(x::'a) \<in> mon.carrier (grp.mon (quot (N::'a set)))"]);
 val _ = check "raw elements without positions: ?Q in the proof"
   (reads raw_ctxt "?Q" "quot (N::'a set)" andalso bound_without_tvars raw_ctxt ("Q", 0));
+\<close>
+
+
+section \<open>Term bindings of a rule (4.8, 9.1)\<close>
+
+text \<open>A rule of the inductive family binds ?x after its for, in its conclusion and its premises,
+  a marked one too; a right-hand side reads as if written at its uses, with the variables of the
+  rule, and is closed with it.\<close>
+
+inductive rt1 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G H where
+  a: "rt1 G H ?p" if "grp G" (structure) and "?p \<in> carrier" for x y abbrevs ?p = "x \<otimes> y"
+| b: "rt1 G H ?p" if "grp H" (structure) and "x \<in> carrier" abbrevs ?p = "y \<otimes> x"
+text \<open>in a marked premise; one binder at a use does not capture a variable of a right-hand side\<close>
+inductive rt7 :: "'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G where
+  a: "rt7 G (x \<otimes> y)" if "?g" (structure) abbrevs ?g = "grp G"
+| b: "rt7 G x" if "grp G" (structure) and "\<forall>x. x \<otimes> ?p \<in> carrier" abbrevs ?p = "x"
+text \<open>a mark in a right-hand side governs its rule, not the next one\<close>
+inductive rt2 :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G H where
+  a: "rt2 G H (x \<otimes> y)" if "?g \<and> True" abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
+| b: "rt2 G H (x \<otimes> y)" if "grp H" (structure)
+text \<open>a mark in a right-hand side used twice\<close>
+inductive rt8 :: "'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G where
+  a: "rt8 G (x \<otimes> y)" if "?g" and "?g \<longrightarrow> x \<in> carrier" abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
+text \<open>a rule with bindings under the bracket\<close>
+inductive rt3 :: "'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G where (structure "G" :: "'a grp")
+  a: "rt3 G ?p" abbrevs ?p = "x \<otimes> y"
+text \<open>the later of one name counts; an unused binding is not checked\<close>
+inductive rt4 :: "'a grp \<Rightarrow> 'a \<Rightarrow> bool" for G where
+  a: "rt4 G ?p" if "grp G" (structure) abbrevs ?p = "x" and ?u = "Suc True" and ?p = "x \<otimes> x"
+inductive_set rt5 :: "'a grp \<Rightarrow> 'a set" for G where
+  a: "?p \<in> rt5 G" if "grp G" (structure) abbrevs ?p = "x \<otimes> y"
+text \<open>a binding of the context: the rule's own wins in the rule, the next rule sees the context's,
+  and so does a right-hand side\<close>
+context fixes G :: "'a grp" and z :: 'a abbrevs ?p = "z"
+begin
+inductive rt6 :: "'a \<Rightarrow> bool" where
+  a: "rt6 ?p" if "grp G" (structure) abbrevs ?p = "x \<otimes> x"
+| b: "rt6 ?p"
+| c: "rt6 ?p" if "grp G" (structure) abbrevs ?p = "?p \<otimes> x"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+fun on K x y = "mon.mult (grp.mon " ^ K ^ ") (" ^ x ^ "::'a) " ^ y;
+val _ = check "in the conclusion and a premise, read with the rule's mark"
+  (same_rule @{thm rt1.a}
+    ("grp (G::'a grp) \<Longrightarrow> " ^ on "G" "x" "y" ^ " \<in> mon.carrier (grp.mon G) \<Longrightarrow> rt1 G H (" ^
+      on "G" "x" "y" ^ ")"));
+val _ = check "a free variable of a right-hand side is the rule's"
+  (same_rule @{thm rt1.b}
+    ("grp (H::'a grp) \<Longrightarrow> x \<in> mon.carrier (grp.mon H) \<Longrightarrow> rt1 G H (" ^ on "H" "y" "x" ^ ")"));
+val _ = check "in a marked premise"
+  (same_rule @{thm rt7.a} ("grp (G::'a grp) \<Longrightarrow> rt7 G (" ^ on "G" "x" "y" ^ ")"));
+val _ = check "a binder at a use"
+  (same_rule @{thm rt7.b}
+    ("grp (G::'a grp) \<Longrightarrow> \<forall>y. " ^ on "G" "y" "x" ^ " \<in> mon.carrier (grp.mon G) \<Longrightarrow> rt7 G x"));
+val _ = check "a mark in a right-hand side used twice"
+  (same_rule @{thm rt8.a}
+    ("grp (G::'a grp) \<Longrightarrow> (grp G \<longrightarrow> (x::'a) \<in> mon.carrier (grp.mon G)) \<Longrightarrow> rt8 G (" ^
+      on "G" "x" "y" ^ ")"));
+val _ = check "a mark in a right-hand side"
+  (same_rule @{thm rt2.a} ("grp (G::'a grp) \<and> True \<Longrightarrow> rt2 G H (" ^ on "G" "x" "y" ^ ")") andalso
+   same_rule @{thm rt2.b} ("grp (H::'a grp) \<Longrightarrow> rt2 G H (" ^ on "H" "x" "y" ^ ")"));
+val _ = check "under the bracket"
+  (same_rule @{thm rt3.a} ("rt3 (G::'a grp) (" ^ on "G" "x" "y" ^ ")"));
+val _ = check "the later of one name"
+  (same_rule @{thm rt4.a} ("grp (G::'a grp) \<Longrightarrow> rt4 G (" ^ on "G" "x" "x" ^ ")"));
+val _ = check "inductive_set"
+  (same_rule @{thm rt5.a} ("grp (G::'a grp) \<Longrightarrow> " ^ on "G" "x" "y" ^ " \<in> rt5 G"));
+val _ = check "a binding of the context"
+  (same_rule @{thm rt6.a} ("grp (G::'a grp) \<Longrightarrow> rt6 G z (" ^ on "G" "x" "x" ^ ")") andalso
+   same_rule @{thm rt6.b} "rt6 (G::'a grp) z z" andalso
+   same_rule @{thm rt6.c} ("grp (G::'a grp) \<Longrightarrow> rt6 G z (" ^ on "G" "z" "x" ^ ")"));
+
+(*a direct call reads as the command*)
+val ((_, [(_, direct)]), _) =
+  Specification.read_multi_specs_abbrevs [(Binding.name "rq", SOME "'a grp \<Rightarrow> 'a \<Rightarrow> bool", NoSyn)]
+    [((Binding.empty_atts, "rq G ?p"), ["grp G \<lbrakk>structure\<rbrakk>"], [])] [[(("p", 0), "x \<otimes> y")]] ctxt;
+val ((_, [(_, written)]), _) =
+  Specification.read_multi_specs [(Binding.name "rq", SOME "'a grp \<Rightarrow> 'a \<Rightarrow> bool", NoSyn)]
+    [((Binding.empty_atts, "rq G (x \<otimes> y)"), ["grp G \<lbrakk>structure\<rbrakk>"], [])] ctxt;
+val _ = check "Specification.read_multi_specs_abbrevs" (direct aconv written);
+
+val thy = \<^theory>;
+fun error_of text = run thy text;
+val head = "inductive rb :: \"'a grp \<Rightarrow> 'a \<Rightarrow> bool\" for G where ";
+val _ = check_text "the bindings of one group do not see each other"
+  (error_of (head ^ "\"rb G ?q\" if \"grp G\" (structure) abbrevs ?p = \"x\" and ?q = \"?p \<otimes> x\""))
+  (SOME "Unbound schematic variable: ?p\nAt command \"inductive\"");
+val _ = check_text "a mark in a right-hand side does not reach the next rule"
+  (error_of (head ^ "\"rb G x\" if \"?g \<and> True\" abbrevs ?g = \"grp G \<lbrakk>structure\<rbrakk>\" | \"rb G (x \<otimes> x)\""))
+  (SOME (no_structure ^ "At command \"inductive\""));
+val _ = check_text "a dummy in a right-hand side"
+  (error_of (head ^ "\"rb G ?p\" if \"grp G\" (structure) abbrevs ?p = \"_ \<otimes> x\""))
+  (SOME "Illegal dummy pattern(s) in term\nAt command \"inductive\"");
+val _ =
+  [("a second group", "\"rb G ?p\" abbrevs ?p = \"x\" abbrevs ?q = \"x\""),
+   ("before for", "\"rb G ?p\" abbrevs ?p = \"x\" for x"),
+   ("an empty group", "\"rb G x\" abbrevs"),
+   ("(structure) after a right-hand side", "\"rb G ?p\" abbrevs ?p = \"grp G\" (structure)")]
+  |> List.app (fn (name, rule) => check name (syntax_error (head ^ rule)));
+val _ = check "not for fun"
+  (syntax_error "fun rf :: \"nat \<Rightarrow> nat\" where \"rf n = ?p\" abbrevs ?p = \"n\"");
 \<close>
 
 end
