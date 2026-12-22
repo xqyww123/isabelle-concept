@@ -580,4 +580,16 @@ val _ =
   Check.structures \<^context> "the body of an abstraction" (["int n * y = z"], []) [("zr", "")];
 \<close>
 
+
+
+section \<open>Whether a concept fact holds without a condition\<close>
+
+ML \<open>
+val _ =
+  Test.check "monoid int.monoid holds" (Concept_Match.holds \<^context> \<^prop>\<open>monoid int.monoid\<close>);
+val _ =
+  Test.check "monoid (cnd ?n) does not, which needs 0 < ?n"
+    (not (Concept_Match.holds \<^context> (Test.prop \<^context> "monoid (cnd ?n)")));
+\<close>
+
 end

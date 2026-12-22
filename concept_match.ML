@@ -29,6 +29,9 @@ sig
      estimate: {prop: term, applies: bool, size: int} option lazy}
   val matches: Proof.context -> {goal: term list, structures: goal_structure list} ->
     thm -> match list
+  (*whether the search proves the concept fact prop without a condition; its schematic variables
+    are fixed*)
+  val holds: Proof.context -> term -> bool
 end;
 
 structure Concept_Match: CONCEPT_MATCH =
@@ -156,7 +159,11 @@ fun structures ctxt {goal, facts} =
       of an abstraction: one like ?x * 2 would match every product*)
     val values =
       Symtab.dest by_constant |> maps (fn (c, ss) =>
-        Concept_Type.values_headed_by thy c |> filter (null o #bound)
+        Concept_Type.values_headed_by thy c
+        (*the values that the user's simp reads; a field that a concept shares with another of
+          its parts is no value of it*)
+        |> filter (fn {bound, const, from_instance, unfolds, ...} =>
+            null bound andalso unfolds andalso (from_instance orelse dest_Const_name const <> c))
         |> maps (fn {value, part, declared, ...} =>
           let
             val t = List.last (Concept_Package.below_views thy part);

@@ -204,13 +204,15 @@ fun check name ok = if ok then () else error (name ^ ": WRONG");
 
 (*the entries of the table of values for a constant, in their order: each the equation
   "field part xs = value", xs being the variables in place of the abstractions of the value,
-  with ! where it comes from an instance, ? where its concept fact has a condition*)
+  with ! where it comes from an instance, ? where its concept fact has a condition, and, where
+  the user's simp does not read it, by and the facts x.f that lead there*)
 fun check_values thy c expected =
   let
     val ctxt = Proof_Context.init_global thy;
-    fun entry {value, bound, const, part, from_instance, conditions, declared = _} =
+    fun entry {value, bound, const, part, from_instance, conditions, unfolds, equations, ...} =
       (HOLogic.mk_eq (list_comb (const $ part, bound), value),
-        (if from_instance then "!" else "") ^ (if conditions then "?" else ""));
+        (if from_instance then "!" else "") ^ (if conditions then "?" else "") ^
+          (if unfolds then "" else " by " ^ commas equations));
   in
     check_terms ctxt ("the values that begin with " ^ c)
       (map entry (Concept_Type.values_headed_by thy c)) (map (apfst (term ctxt)) expected)

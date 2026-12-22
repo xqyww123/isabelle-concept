@@ -202,9 +202,10 @@ concept_instance zi: tg
 ML \<open>
 val _ = TTest.check "zi: name of an unchanged marked rule"
   (TTest.fact \<^context> "zi.tm_twice" "tm.mult (tg.tm zi) (tm.one (tg.tm zi))");
-val _ = TTest.check "only marked inverse values are indexed"
+val _ = TTest.check "only marked inverse values unfold"
   (Concept_Type.values_headed_by \<^theory> \<^const_name>\<open>uminus\<close>
-    |> filter (fn {const, ...} => dest_Const_name const = \<^const_name>\<open>tg.inv\<close>)
+    |> filter (fn {const, unfolds, ...} =>
+        unfolds andalso dest_Const_name const = \<^const_name>\<open>tg.inv\<close>)
     |> map #declared |> (fn names => names = [\<^const_name>\<open>zi\<close>]));
 \<close>
 

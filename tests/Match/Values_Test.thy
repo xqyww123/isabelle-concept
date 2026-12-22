@@ -50,13 +50,17 @@ val _ = values \<^const_name>\<open>minus\<close>
 section \<open>The components of concepts\<close>
 
 text \<open>by the concept that declares the component, not by its descendants; also a component of a
-  component; none for a field that two parts of the variable structure share\<close>
+  component; and a field that two parts of the variable structure share, on one of them as the same
+  field on the other\<close>
 
 ML \<open>
 val _ = values \<^const_name>\<open>ring.plus\<close>
  [("monoid.mult (group.monoid (ring.add (pair_of.left ?S))) = ring.plus (pair_of.left ?S)", "?"),
   ("monoid.mult (group.monoid (ring.add ?S)) = ring.plus ?S", "?")];
-val _ = values \<^const_name>\<open>monoid.carrier\<close> [];
+val _ = values \<^const_name>\<open>monoid.carrier\<close>
+ [("monoid.carrier (group.monoid (ring.add (pair_of.left ?S))) = monoid.carrier (ring.monoid (pair_of.left ?S))", "?"),
+  ("monoid.carrier (group.monoid (ring.add ?S)) = monoid.carrier (ring.monoid ?S)", "?"),
+  ("monoid.carrier (near.add ?S) = monoid.carrier (near.monoid ?S)", "?")];
 \<close>
 
 
@@ -75,11 +79,13 @@ val _ = values \<^const_name>\<open>cp\<close> [("pow (cnd ?n) = cp ?n", "!?")];
 
 section \<open>What is left out\<close>
 
-text \<open>The same field of a parameter; a value that begins with a pattern; UNIV.  The value of one
-  at lam, a parameter, has no constant\<close>
+text \<open>Of an instance the same field of a parameter: sub has none, while field shares its product
+  with its units.  A value that begins with a pattern; UNIV.  The value of one at lam, a
+  parameter, has no constant\<close>
 
 ML \<open>
-val _ = values \<^const_name>\<open>monoid.mult\<close> [];
+val _ = values \<^const_name>\<open>monoid.mult\<close>
+ [("monoid.mult (group.monoid (field.units ?S)) = monoid.mult (ring.monoid (field.ring ?S))", "?")];
 val _ = values \<^const_name>\<open>case_prod\<close> [];
 val _ = values \<^const_name>\<open>Pair\<close> [("monoid.one prd = (0, 0)", "!")];
 val _ = values \<^const_name>\<open>top\<close> [];
@@ -141,9 +147,10 @@ val _ = values \<^const_name>\<open>near.plus\<close>
 
 section \<open>Clauses that are not transparent\<close>
 
-text \<open>A leaf that does not unfold gives no value, neither where it is read as it stands nor where a
-  header maps a field to it.  zu: a monoid no clause of which is transparent; zv: one whose clause
-  one is; zur: a ring whose clause zero alone is, its fields read also through ring.add\<close>
+text \<open>A leaf that does not unfold gives a value too, where it is read as it stands and where a
+  header maps a field to it, marked with the equation x.f that unfolds it: the user's simp does
+  not read it.  zu: a monoid no clause of which is transparent; zv: one whose clause one is; zur:
+  a ring whose clause zero alone is, its fields read also through ring.add\<close>
 
 consts um :: "int \<Rightarrow> int \<Rightarrow> int"  uo :: int  up :: "int \<Rightarrow> int \<Rightarrow> int"  uz :: int
   un :: "int \<Rightarrow> int"
@@ -169,10 +176,20 @@ setup \<open>fn thy =>
 
 ML \<open>
 val values = Test.check_values \<^theory>;
-val _ = values \<^const_name>\<open>um\<close> [];
-val _ = values \<^const_name>\<open>uo\<close> [("monoid.one zv = uo", "!")];
-val _ = values \<^const_name>\<open>up\<close> [];
-val _ = values \<^const_name>\<open>un\<close> [];
+val _ = values \<^const_name>\<open>um\<close>
+ [("monoid.mult zu = um", "! by Values_Test.zu.mult"),
+  ("monoid.mult (ring.monoid zur) = um", "! by Values_Test.zur.mult"),
+  ("monoid.mult zv = um", "! by Values_Test.zv.mult")];
+val _ = values \<^const_name>\<open>uo\<close>
+ [("monoid.one zu = uo", "! by Values_Test.zu.one"),
+  ("monoid.one (ring.monoid zur) = uo", "! by Values_Test.zur.one"),
+  ("monoid.one zv = uo", "!")];
+val _ = values \<^const_name>\<open>up\<close>
+ [("ring.plus zur = up", "! by Values_Test.zur.plus"),
+  ("monoid.mult (group.monoid (ring.add zur)) = up", "! by Values_Test.zur.plus")];
+val _ = values \<^const_name>\<open>un\<close>
+ [("ring.neg zur = un", "! by Values_Test.zur.neg"),
+  ("group.inv (ring.add zur) = un", "! by Values_Test.zur.neg")];
 val _ =
   values \<^const_name>\<open>uz\<close>
     [("ring.zero zur = uz", "!"), ("monoid.one (group.monoid (ring.add zur)) = uz", "!")];
@@ -227,6 +244,91 @@ declare loop_at_v1 [concept_import_simp del]
 ML \<open>
 val _ =
   Test.check "nor the deletion of one" (not (pointer_eq (with_rule, simpset \<^theory>)));
+\<close>
+
+
+section \<open>Names of one structure\<close>
+
+text \<open>Concept_Type.equal_parts, each pair as an equation.  Of a concept: a part that its header
+  gives by \<S> (ep_cr), a component given leaf by leaf (ep_lf), and one turned round twice
+  (ep_op2), its leaves compared up to eta, beside the node that its header gives; none for a
+  component that differs in one leaf (ring).  Of an instance: what its sources give, also for
+  another name of a part (ep_x0), and an alias (ep_x1).  The pairs of a concept hold where the
+  concept does\<close>
+
+concept 'a ep_dr = "'a monoid" + ep_di :: "'a \<Rightarrow> 'a"
+concept 'a ep_cr = "'a monoid" + ep_cx :: 'a + d: "'a ep_dr" where monoid = "\<S>"
+concept 'a ep_lf = "'a monoid" + ep_nn :: 'a + m: "'a monoid" where carrier = carrier mult = mult one = one
+concept 'a ep_op = "'a monoid" + ep_k :: 'a
+  + op: "'a monoid" where carrier = carrier  mult = "\<lambda>x y. mult y x"  one = one
+concept 'a ep_op2 = "'a ep_op" + ep_j :: 'a + v: "'a ep_op" where monoid = op
+
+concept_instance ep_m0: "int monoid" where carrier = UNIV  mult = "(+)"  one = "0 :: int" sorry
+concept_instance ep_d0: "int ep_dr" where monoid = ep_m0  ep_di = uminus sorry
+concept_instance ep_x0: "int ep_cr" where d = ep_d0  ep_cx = "1 :: int" sorry
+concept_instance ep_x1: "int ep_cr" = ep_x0 sorry
+
+ML \<open>
+fun equal_parts ctxt name expected =
+  Test.check_terms ctxt ("the names of one structure of " ^ name)
+    (map (rpair "" o HOLogic.mk_eq) (Concept_Type.equal_parts (Proof_Context.theory_of ctxt) name))
+    (map (rpair "" o Test.term ctxt) expected);
+val _ = equal_parts \<^context> \<^type_name>\<open>ep_cr\<close> ["ep_dr.monoid (ep_cr.d ?S) = ep_cr.monoid ?S"];
+val _ = equal_parts \<^context> \<^type_name>\<open>ep_lf\<close> ["ep_lf.m ?S = ep_lf.monoid ?S"];
+val _ = equal_parts \<^context> \<^type_name>\<open>ep_op2\<close>
+ ["ep_op.monoid (ep_op2.v ?S) = ep_op.op (ep_op2.ep_op ?S)",
+  "ep_op.op (ep_op2.v ?S) = ep_op.monoid (ep_op2.ep_op ?S)"];
+val _ = equal_parts \<^context> \<^type_name>\<open>ring\<close> [];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_d0\<close> ["ep_dr.monoid ep_d0 = ep_m0"];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_x0\<close>
+ ["ep_cr.monoid ep_x0 = ep_dr.monoid ep_d0",
+  "ep_cr.d ep_x0 = ep_d0",
+  "ep_dr.monoid (ep_cr.d ep_x0) = ep_dr.monoid ep_d0"];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_x1\<close>
+ ["ep_x1 = ep_x0",
+  "ep_cr.monoid ep_x1 = ep_cr.monoid ep_x0",
+  "ep_cr.d ep_x1 = ep_cr.d ep_x0",
+  "ep_dr.monoid (ep_cr.d ep_x1) = ep_cr.monoid ep_x0"];
+
+\<close>
+
+text \<open>A field with arguments whose value is a structure: of an instance, where it does not unfold
+  too (ep_s0); and where a header gives it (ep_hd)\<close>
+
+concept 'a ep_sh = ep_sec :: "'a set \<Rightarrow> 'a monoid"
+concept 'a ep_hd = q: "'a monoid" + p: "'a ep_sh" where ep_sec = "\<lambda>U. q"
+concept_instance ep_s0: "int ep_sh" where ep_sec = "\<lambda>U. ep_m0" sorry
+
+ML \<open>
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_s0\<close> ["ep_sh.ep_sec ep_s0 ?U = ep_m0"];
+val _ = equal_parts \<^context> \<^type_name>\<open>ep_hd\<close> ["ep_sh.ep_sec (ep_hd.p ?S) ?U = ep_hd.q ?S"];
+val _ = Test.check_values \<^theory> \<^const_name>\<open>ep_m0\<close>
+ [("ep_sh.ep_sec ep_s0 ?U = ep_m0", "! by Values_Test.ep_s0.ep_sec")];
+
+(*concept ?S ==> u = u', by the equality of the type of u and the equations of the views*)
+fun proved concepts (u, u') =
+  let
+    val thy = \<^theory>;
+    val S = the_single (Term.add_vars u []);
+    val (q, _) = the (Concept_Type.owner_of_type thy (fastype_of u));
+    val views = maps (map #concept_eq o #views o Concept_Type.the_info thy) concepts;
+    val prop =
+      Logic.mk_implies
+        (HOLogic.mk_Trueprop (Const (\<^const_name>\<open>concept\<close>, #2 S --> HOLogic.boolT) $ Var S),
+          HOLogic.mk_Trueprop (HOLogic.mk_eq (u, u')));
+    val ([prop'], ctxt) = Variable.import_terms true [prop] \<^context>;
+  in
+    can (Goal.prove ctxt [] [] prop') (fn {context, ...} =>
+      resolve_tac context [the (Concept_Type.equality thy q)] 1 THEN
+      ALLGOALS (asm_full_simp_tac (Simplifier.add_simps views context)))
+  end;
+val _ =
+  [\<^type_name>\<open>ep_cr\<close>, \<^type_name>\<open>ep_lf\<close>, \<^type_name>\<open>ep_op2\<close>] |> List.app (fn c =>
+    Test.check ("the pairs of " ^ c ^ " hold")
+      (forall (proved
+          [\<^type_name>\<open>monoid\<close>, \<^type_name>\<open>ep_dr\<close>, \<^type_name>\<open>ep_cr\<close>,
+           \<^type_name>\<open>ep_lf\<close>, \<^type_name>\<open>ep_op\<close>, \<^type_name>\<open>ep_op2\<close>])
+        (Concept_Type.equal_parts \<^theory> c)));
 \<close>
 
 end

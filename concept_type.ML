@@ -113,8 +113,9 @@ sig
   val read_values: Proof.context -> term -> term
   type value_read =
    {value: term, bound: term list, const: term, part: term, declared: string,
-    from_instance: bool, conditions: bool}
+    from_instance: bool, conditions: bool, unfolds: bool, equations: string list}
   val values_headed_by: theory -> string -> value_read list
+  val equal_parts: theory -> string -> (term * term) list
   val value_by_rewrites: Proof.context -> term -> term option
   datatype rewrite_origin =
     Comes_From_Clause of string * Position.T | Comes_From_Instance of string |
@@ -2576,6 +2577,33 @@ fun read_values ctxt =
       | value _ = NONE;
   in Pattern.rewrite_term thy [] [value] end;
 
+(*t read to the end as read_values reads it, and the leaves of instances that do not unfold in
+  it read too, in rounds: the value; unfolds: whether no such leaf was read; equations: the names
+  x.f of those leaves, in the order met, without the leaves that have none (named_leaves)*)
+fun read_unfolding ctxt t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val all = put_request_in_force (request_values All_Instances ctxt);
+    fun folded u =
+      if Term.is_open u orelse not (reads_folded_leaf thy u) then NONE
+      else select all (Thm.cterm_of ctxt u) |> Option.map (pair u o Thm.term_of o Thm.rhs_of);
+    fun reads (u as f $ w) = (case folded u of SOME r => [r] | NONE => reads f @ reads w)
+      | reads (Abs (_, _, b)) = reads b
+      | reads _ = [];
+    fun name u =
+      (case instance_leaf thy u of
+        SOME ({name, concept, named, ...}, _, j, _) =>
+          if nth named j then SOME (Long_Name.append name (implode_path (leaf_path thy concept j)))
+          else NONE
+      | NONE => NONE);
+    fun read v (unfolds, names) =
+      (case distinct (op aconv o apply2 #1) (reads v) of
+        [] => (v, {unfolds = unfolds, equations = names})
+      | rs =>
+          read (read_values ctxt (Pattern.rewrite_term thy rs [] v))
+            (false, distinct (op =) (names @ map_filter (name o #1) rs)));
+  in read (read_values ctxt t) (true, []) end;
+
 (*a value of a field as it is compared with another: rewritten by the selector Simpset with the
   values of all instances, with nothing assumed, then once more with the values that begin with a
   pattern, so that values the selector Simpset makes equal stay equal; beta-eta normal.  It runs
@@ -3258,10 +3286,12 @@ fun leaf_equation thy name j =
   the instance whose constant is at the head of part below its views, or the concept with the
   views of whose header part is made, on a variable structure; from_instance: which of the two;
   conditions: whether the concept fact of part has a condition: for an instance one of its own,
-  for a concept that the variable is a structure of it*)
+  for a concept that the variable is a structure of it.  unfolds: whether the user's simp reads
+  const on part as value; else the value is read with the leaves of instances that do not
+  unfold, and equations names their facts x.f (read_unfolding)*)
 type value_read =
  {value: term, bound: term list, const: term, part: term, declared: string,
-  from_instance: bool, conditions: bool};
+  from_instance: bool, conditions: bool, unfolds: bool, equations: string list};
 
 (*those of the fields: by the constant at the head of the value, then by the declaration*)
 structure Value_Reads = Theory_Data
@@ -3282,20 +3312,21 @@ fun fields_of thy p t =
       | (_, (View_Child {views, parent, ...}, _)) =>
           fields_of thy parent (view_at thy p views t));
 
-(*The values of these fields, selectors on parts of what is declared, as the user's simp reads
-  them.  Left out: a field that has no value, or one that begins with a pattern; a value whose
-  body has no constant at its head, as a parameter; one whose body is UNIV, or the same field of
-  a parameter, as the product of a subgroup is that of its group, or a read of a leaf of an
-  instance that does not unfold*)
+(*The values of these fields, selectors on parts of what is declared, read to the end, also
+  through the leaves of instances that do not unfold.  Left out: a field that has no value, or one
+  that begins with a pattern; a value whose body has no constant at its head, as a parameter; one
+  whose body is UNIV, or, of an instance, the same field of a parameter, as the product of a
+  subgroup is that of its group.  Of a concept the same field of another part is kept: the field
+  is shared*)
 fun add_values {declared, from_instance, conditions} fields thy =
   let
     val ctxt = Proof_Context.init_global thy;
     fun same_field c (Const (c', _) $ w) =
-          c = c' andalso is_none (dest_head thy (#2 (strip_views thy w)))
+          from_instance andalso c = c' andalso is_none (dest_head thy (#2 (strip_views thy w)))
       | same_field _ _ = false;
     fun value_read (t as (const as Const (c, _)) $ part) =
       let
-        val v = Envir.beta_eta_contract (read_values ctxt t);
+        val (v, {unfolds, equations}) = apfst Envir.beta_eta_contract (read_unfolding ctxt t);
         val (part', v') = apply2 Logic.varify_global (part, v);
       in
         if v aconv t then NONE
@@ -3307,7 +3338,7 @@ fun add_values {declared, from_instance, conditions} fields thy =
                 SOME (c',
                  {value = body, bound = bound, const = Logic.varify_types_global const,
                   part = part', declared = declared, from_instance = from_instance,
-                  conditions = conditions})
+                  conditions = conditions, unfolds = unfolds, equations = equations})
           | NONE => NONE)
       end;
     val reads = Symtab.make_list (map_filter value_read fields);
@@ -3341,28 +3372,37 @@ fun instance_below_views thy w =
     SOME (Instance_Head inst, _, _) => SOME inst
   | _ => NONE);
 
+(*the value of an equation of rewrites, or of another equation of the selector Simpset of the
+  theory of that shape, as value_of_equation reads it, where its part is an instance under views*)
+fun rewrite_read thy (const $ part, (value, bound)) =
+    (case instance_below_views thy part of
+      SOME {name, premises, ...} =>
+        if is_UNIV value then NONE
+        else
+          SOME {value = value, bound = bound, const = const, part = part, declared = name,
+            from_instance = true, conditions = not (null premises), unfolds = true,
+            equations = []}
+    | NONE => NONE)
+  | rewrite_read _ _ = NONE;
+
+(*the values of the equations of the selector Simpset of the theory (value_of_equation), by the
+  constant at the head of their bodies*)
+fun selector_values thy =
+  (case selector_heads_of (Context.Theory thy) of
+    SOME {values, ...} => values
+  | NONE => Symtab.empty);
+
 (*The values with the constant c at the head of their bodies: those of the fields, and the right
-  sides of the equations of rewrites, read off the selector Simpset of the theory, whose part is
-  an instance under views.  In the order of the names of the declarations; of one declaration
-  the fields first, in the order of fields_of*)
+  sides of the equations of rewrites, read off the selector Simpset of the theory (rewrite_read).
+  In the order of the names of the declarations; of one declaration the fields first, in the
+  order of fields_of*)
 fun values_headed_by thy c =
   let
-    fun by_rewrites (const $ part, (value, bound)) =
-      (case instance_below_views thy part of
-        SOME {name, premises, ...} =>
-          if is_UNIV value then NONE
-          else
-            SOME {value = value, bound = bound, const = const, part = part, declared = name,
-              from_instance = true, conditions = not (null premises)}
-      | NONE => NONE);
     val fields =
       maps #2 (these (Option.map Symtab.dest (Symtab.lookup (Value_Reads.get thy) c)));
     val rewrites =
-      (case selector_heads_of (Context.Theory thy) of
-        SOME {values, ...} =>
-          Symtab.lookup_list values c
-          |> sort (Term_Ord.fast_term_ord o apply2 #1) |> map_filter by_rewrites
-      | NONE => []);
+      Symtab.lookup_list (selector_values thy) c
+      |> sort (Term_Ord.fast_term_ord o apply2 #1) |> map_filter (rewrite_read thy);
   in sort_by #declared (fields @ rewrites) end;
 
 (*the right side of an equation of rewrites for t, a constant applied to a structure term as the
@@ -3380,6 +3420,99 @@ fun value_by_rewrites ctxt t =
         |> get_first (Option.map #1 o Pattern.match_rew thy t)
       end
   | _ => NONE);
+
+
+(** names of one structure **)
+
+(*the parts of a structure t of the node of p, each with its node: t and what the views of its
+  major chain make of it, then the parts of each view with a qualifier, in the order of children*)
+fun parts_of thy p t =
+  let
+    fun chain q u =
+      (q, u) ::
+        (case super_of thy q of
+          SOME (q', v) => chain q' (apply_views thy (the_list v) u)
+        | NONE => []);
+  in
+    chain p t @
+      maps (fn (_, (View_Child {views, parent, ...}, _)) =>
+          parts_of thy parent (view_at thy p views t)
+        | _ => []) (children thy p)
+  end;
+
+(*the parts of t, a structure of the node of p, without repetition, each with the first part that
+  has its type and its leaves: the parts of a variable structure, the leaves read to the end
+  (read_values) and compared up to eta, then t in its place*)
+fun first_parts thy p t =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val S = Free ("S", fastype_of t);
+    fun leaves (q, u) =
+      map_index (fn (j, _) => Envir.beta_eta_contract (read_values ctxt (read_leaf thy q j u)))
+        (flat_leaves thy q);
+    val parts =
+      parts_of thy p S |> distinct (op aconv o apply2 #2)
+      |> map (fn part as (_, u) => (u, (fastype_of u, leaves part)));
+    fun same ((T, ls), (T', ls')) = T = T' andalso eq_list (op aconv) (ls, ls');
+    fun first key = #1 (the (find_first (fn (_, key') => same (key, key')) parts));
+  in map (fn (u, key) => apply2 (subst_free [(S, t)]) (u, first key)) parts end;
+
+(*of the declaration name, the values that are structures: of fields with arguments, as the table
+  of values has them, also those that do not unfold, and of the equations of rewrites and the like
+  (rewrite_read): c part ?x1 ... ?xn with its value*)
+fun structure_values thy name =
+  let
+    val fields =
+      Symtab.fold (fn (_, by_declared) => append (Symtab.lookup_list by_declared name))
+        (Value_Reads.get thy) [];
+    val rewrites =
+      Symtab.fold (append o map_filter (rewrite_read thy) o #2) (selector_values thy) []
+      |> filter (fn {declared, ...} => declared = name);
+  in
+    (fields @ rewrites) |> map_filter (fn {value, bound, const, part, ...}: value_read =>
+      if is_some (owner_of_type thy (fastype_of value))
+      then SOME (list_comb (const $ part, bound), value) else NONE)
+  end;
+
+(*Pairs (u, u') of two names of one structure, the parameters, S and the type variables
+  schematic.  Of an instance: each part u of it with what a source gives for the first part
+  that has the leaves of u and for which a source gives something.  Of a concept: each part u
+  below one of its own views with a qualifier that has the leaves of an earlier part, u' the
+  first such part; the two are equal where concept S holds.  Then those of structure_values*)
+fun equal_parts thy name =
+  (case get_instance_entry thy name of
+    SOME {const, concept, params, sources, ...} =>
+      let
+        val x = list_comb (const, params);
+        val firsts = first_parts thy concept x;
+        val given =
+          map (fn {path, term, ...}: stored source_of => (apply_views thy path x, term)) sources;
+        (*what the sources give for u: for u itself, else for the part of which u is a view*)
+        fun given_for u =
+          (case AList.lookup (op aconv) given u of
+            SOME t => SOME t
+          | NONE =>
+              (case u of
+                f $ w => if u aconv x then NONE else Option.map (fn t => f $ t) (given_for w)
+              | _ => NONE));
+        fun of_first u' =
+          get_first (fn (u, u'') => if u'' aconv u' then given_for u else NONE) firsts;
+      in
+        map_filter (fn (u, u') => Option.map (pair u) (of_first u')) firsts
+        |> map (apply2 Logic.varify_global)
+      end
+  | NONE =>
+      let
+        val {args, scheme, views, ...} = the_entry thy name;
+        val S = Free ("S", scheme);
+        val own = map #name views;
+        fun below_own (Const (c, _) $ w) = w aconv S andalso member (op =) own c orelse below_own w
+          | below_own _ = false;
+      in
+        first_parts thy (map TFree args, name) S
+        |> filter (fn (u, u') => not (u aconv u') andalso below_own u)
+        |> map (apply2 Logic.varify_global)
+      end) @ structure_values thy name;
 
 
 (** the simprocs **)
