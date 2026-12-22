@@ -102,7 +102,7 @@ fun pretty_assumes ctxt name S =
 fun pretty_instances ctxt explicit name =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun instance ({name = x, concept = (Ts, D), named, if_, for_, ...}
+    fun instance ({name = x, concept = (Ts, D), if_, for_, ...}
         : Concept_Instance.declared_instance) =
       let
         val {params, ...} = the (Concept_Type.get_instance thy x);
@@ -114,10 +114,7 @@ fun pretty_instances ctxt explicit name =
         val name_typ = labelled short (pretty_parent (Ts, D));
         val (head, where_) =
           (case Concept_Type.instance_where_clauses thy x of
-            Concept_Type.Where_Named =>
-              (name_typ,
-                map (fn (a, t) => labelled a (Syntax.pretty_term explicit' t)) named)
-          | Concept_Type.Where_Whole t =>
+            Concept_Type.Where_Whole t =>
               (spaced [name_typ, Pretty.str "=", Syntax.pretty_term explicit' t], [])
           | Concept_Type.Where_Clauses clauses =>
               (name_typ, map (clause_item explicit') clauses));

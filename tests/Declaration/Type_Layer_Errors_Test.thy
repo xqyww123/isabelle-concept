@@ -30,13 +30,6 @@ ML \<open>
       thy;
   (*what the definition of the instance int.name of the concept with these clauses says*)
   fun defined name concept where_ = I.error_of (I.def_global ("int", name) concept where_) thy;
-  (*what the definition of the instance int.name of a group by the named clause h: t says*)
-  fun named name t =
-    I.error_of
-      (Concept_Type.define_instance (Proof_Context.init_global thy)
-        {family = NONE, name = I.qb "int" name, define = true,
-         concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
-         where_ = Concept_Type.Named [(true, (("h", Position.none), t))], premises = []}) thy;
   (*a command as a user writes it, in this theory*)
   fun command text =
     let
@@ -95,13 +88,6 @@ ML \<open>
     (*instances*)
     ("others, the type of a leaf",
       defined "e14" ([\<^typ>\<open>nat\<close>], \<^type_name>\<open>group\<close>) [("others", "int.group")]),
-    (*the term of a named clause: the clause is named as it is written*)
-    ("named clause, an undefined name", named "e17" (Free ("foo", \<^typ>\<open>int group\<close>))),
-    ("named clause, an undetermined type",
-      named "e18" (Syntax.read_term \<^context> "if finite {} then int.group else int.group")),
-    ("named clause, two undetermined types",
-      named "e19"
-        (Syntax.read_term \<^context> "if finite {} \<and> [] = [] then int.group else int.group")),
     ("concept_selector on a theorem that is no concept fact",
       command "lemmas e15 = refl[concept_selector \"group.inv\"]")];
   (*a leaf that the parent's header gives has no type to read a clause against: the definition

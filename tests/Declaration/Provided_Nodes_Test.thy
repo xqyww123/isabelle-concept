@@ -147,7 +147,7 @@ val _ = check "a constant that is no structure" \<^const_name>\<open>plus\<close
 
 (*nodes that a source gives without a clause on the major chain alone: none is listed.  Members of a family
   that continue a member, with or without a constant of their own; others = t recognised as a
-  node; the whole instance by a named clause; a view given as a whole by an instance*)
+  node; a view given as a whole by an instance*)
 val const = Sign.intern_const thy;
 (*an instance with sources, of which none is listed*)
 fun none_of label name has_sources =
@@ -163,7 +163,6 @@ val _ = none_of "a member below a view of a member" (const "z.og") true;
 val _ = none_of "a member of a refinement" (const "z.comm_group") true;
 val _ = none_of "others = t recognised as a node" \<^const_name>\<open>int.og2\<close> true;
 val _ = none_of "others = t recognised as the whole" \<^const_name>\<open>cg.int\<close> true;
-val _ = none_of "the whole instance by a named clause" (const "m.of") true;
 val _ = none_of "a view given as a whole by an instance" \<^const_name>\<open>int.ee\<close> true;
 
 end

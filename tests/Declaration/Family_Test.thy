@@ -254,51 +254,6 @@ ML \<open>
 lemma "concept (sub.group G H) \<Longrightarrow> group.monoid (sub.group G H) = sub.monoid (group.monoid G) H"
   by simp
 
-subsection \<open>A member with a named clause\<close>
-
-text \<open>the source stays the member that it continues; the equation with the term of the clause
-  is proved from the comparison of the values taken over with those of the term\<close>
-
-setup \<open>fn thy =>
-  Concept_Type.define_instance (Proof_Context.init_global thy)
-    {family = SOME "z", name = I.qb "z" "cg2", define = true,
-     concept = ([I.intT], "Type_Layer_Test.comm_group"), params = [],
-     where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>int.group\<close>))],
-     premises = []} thy
-  |> snd\<close>
-
-ML \<open>
-  val thy = \<^theory>;
-  val ctxt = \<^context>;
-  val [{path = [], term, ...}] = #sources (the (Concept_Type.get_instance thy \<^const_name>\<open>z.cg2\<close>));
-  val _ = \<^assert> (term aconv \<^term>\<open>z.group\<close>);
-  val _ =
-    \<^assert> (Option.map Thm.prop_of (Concept_Type.whole_equation ctxt \<^term>\<open>z.cg2\<close>) =
-      SOME \<^prop>\<open>concept z.cg2 \<Longrightarrow> concept int.group \<Longrightarrow> z.cg2 = int.group\<close>);
-  (*a term whose values differ from those taken over*)
-  val differs =
-    I.error_of (fn thy =>
-      Concept_Type.define_instance (Proof_Context.init_global thy)
-        {family = SOME "z", name = I.qb "z" "cg3", define = true,
-         concept = ([I.intT], "Type_Layer_Test.comm_group"), params = [],
-         where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>int.g4\<close>))],
-         premises = []} thy) thy;
-  val _ =
-    I.check differs
-      ("The component \"one\" of \"z.cg3\" has been defined as \"0\", but here you specified a different value \"1\"\n" ^
-       "The value comes from \"h\"");
-  (*a term of the concept at other type arguments: an ordinary type error, not a complaint
-    about values*)
-  val other_arguments =
-    I.error_of (fn thy =>
-      Concept_Type.define_instance (Proof_Context.init_global thy)
-        {family = SOME "z", name = I.qb "z" "cg4", define = true,
-         concept = ([I.intT], "Type_Layer_Test.comm_group"), params = [],
-         where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>undefined :: nat group\<close>))],
-         premises = []} thy) thy;
-  val _ = \<^assert> (String.isPrefix "Type unification failed" other_arguments);
-\<close>
-
 subsection \<open>The complaints\<close>
 
 ML \<open>

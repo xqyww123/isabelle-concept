@@ -954,12 +954,12 @@ ML \<open>
   val pointed = \<^const_name>\<open>Core_Test2.pointed\<close>;
 
   (*where clauses alone, global; the theory and the position of the name*)
-  val {name, theory, pos, host, concept, named, if_, for_} = declared \<^const_name>\<open>zint\<close>;
+  val {name, theory, pos, host, concept, if_, for_} = declared \<^const_name>\<open>zint\<close>;
   val _ = \<^assert> (name = \<^const_name>\<open>zint\<close>);
   val _ = \<^assert> (Long_Name.base_name theory = "Core_Test");
   val _ = \<^assert> (Option.map (String.isSuffix "Core_Test.thy") (Position.file_of pos) = SOME true);
   val _ = \<^assert> (concept = ([\<^typ>\<open>int\<close>], monoid));
-  val _ = \<^assert> (is_none host andalso null named andalso null if_ andalso null for_);
+  val _ = \<^assert> (is_none host andalso null if_ andalso null for_);
 
   (*a proposition clause and a for variable*)
   val {if_, for_, ...} = declared \<^const_name>\<open>capped\<close>;
@@ -994,8 +994,8 @@ ML \<open>
   val _ = \<^assert> (if_ = [("K", Concept_Instance.Structure_Clause ([\<^typ>\<open>'a\<close>], monoid))]);
 
   (*a structure in an if clause: the proposition of its concept as read, in the order written*)
-  val {named, if_, ...} = declared \<^const_name>\<open>group.part\<close>;
-  val _ = \<^assert> (null named andalso map #1 if_ = ["subgroup", "extra"]);
+  val {if_, ...} = declared \<^const_name>\<open>group.part\<close>;
+  val _ = \<^assert> (map #1 if_ = ["subgroup", "extra"]);
   val _ =
     \<^assert> (case if_ of
       ("subgroup", Concept_Instance.Proposition_Clause p) :: _ =>
@@ -1021,10 +1021,10 @@ ML \<open>
   val _ = \<^assert> (for_ = [\<^term>\<open>H :: 'a set\<close>]);
 
   (*members that define no constant, by their names a.D, with the concept declared*)
-  val {name, host, concept, named, if_, for_, ...} = declared "z.comm_group";
+  val {name, host, concept, if_, for_, ...} = declared "z.comm_group";
   val _ = \<^assert> (name = "z.comm_group" andalso is_none host);
   val _ = \<^assert> (concept = ([\<^typ>\<open>int\<close>], comm_group));
-  val _ = \<^assert> (null named andalso null if_ andalso null for_);
+  val _ = \<^assert> (null if_ andalso null for_);
   val {for_, ...} = declared "c.comm_monoid";
   val _ = \<^assert> (for_ = [\<^term>\<open>n :: int\<close>]);
 \<close>

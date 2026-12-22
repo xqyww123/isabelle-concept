@@ -81,7 +81,6 @@ sig
   val concept_holds: Proof.context -> term -> thm option
   val selector_equation: Proof.context -> term -> thm option
   val source_equation: Proof.context -> term -> thm option
-  val whole_equation: Proof.context -> term -> thm option
   val assume_implications: term list -> Proof.context -> Proof.context
   val add_implication: string -> thm -> theory -> theory
   val holds: string -> term -> term
@@ -193,13 +192,10 @@ sig
   val components: theory -> string -> component list
   val no_type_reuse: theory -> string -> bool
   datatype instance_where =
-    Where_Named
-  | Where_Whole of term
+    Where_Whole of term
   | Where_Clauses of (string list * term) list
   val instance_where_clauses: theory -> string -> instance_where
-  datatype wheres =
-    Clauses of (bool * ((string * Position.T) list * string)) list
-  | Named of (bool * ((string * Position.T) * term)) list
+  datatype wheres = Clauses of (bool * ((string * Position.T) list * string)) list
   val value_type: theory -> parent -> typ
   val part_type: theory -> string -> parent -> typ option
   val clause_type: theory -> parent -> (string * Position.T) list -> typ
@@ -320,19 +316,16 @@ fun map_source f ({path, term, fields, forward, origin, in_simp}: 'a source_of) 
 
 (*an instance constant applied to its parameters: the value of each leaf, and the premises of
   the instance, whose conjunction is the hidden field; def: x ?params == its canonical term;
-  concept_eq: concept (x params) = that conjunction; whole: for an instance declared by named
-  clauses, concept (x ?params) ==> concept s ==> x ?params = s, s being the term of the first
-  of them under the views to the type of the instance; without premise where the source it is
-  taken from has none.  value_positions: for each leaf, the position of the clause that gave its
-  value, as source_origin has it; none for a value taken over from the member that the instance
-  continues.  unfolds: for each leaf, whether the user's simp rewrites it on the instance to its
-  value, fixed at the declaration; for a value taken over, as the member has it.  named: for
-  each leaf, whether it has a name (named_leaves)*)
+  concept_eq: concept (x params) = that conjunction.  value_positions: for each leaf, the
+  position of the clause that gave its value, as source_origin has it; none for a value taken
+  over from the member that the instance continues.  unfolds: for each leaf, whether the user's
+  simp rewrites it on the instance to its value, fixed at the declaration; for a value taken
+  over, as the member has it.  named: for each leaf, whether it has a name (named_leaves)*)
 type instance_entry =
  {name: string, const: term, concept: parent, params: term list, values: term list,
   value_positions: Position.T option list, unfolds: bool list, named: bool list,
   premises: term list, def: stored, concept_eq: stored, family: string option,
-  sources: stored source_of list, whole: stored option};
+  sources: stored source_of list};
 
 type instance =
  {name: string, const: term, concept: parent, params: term list, premises: term list,
@@ -3158,17 +3151,6 @@ fun node_equation ctxt t =
   let val thy = Proof_Context.theory_of ctxt
   in node_at thy t |> Option.map (instantiate_at ctxt lhs_of t o stored_in thy o #2) end;
 
-(*for an instance term x declared by named clauses: concept x ==> concept s ==> x = s, s being
-  the term of the first of them under the views to the type of x; or the equation without
-  premise*)
-fun whole_equation ctxt x =
-  let val thy = Proof_Context.theory_of ctxt in
-    (case dest_head thy x of
-      SOME (Instance_Head {whole = SOME th, ...}, _, _) =>
-        SOME (instantiate_at ctxt lhs_of x (stored_in thy th))
-    | _ => NONE)
-  end;
-
 (*the values of the leaves of a structure x of concept p, each an equation as select gives it,
   a leaf by its read as users see it, unless that read passes a node with a node equation
   (node_at), which simp rewrites first.  A leaf that x does not determine, and a value that
@@ -4980,33 +4962,29 @@ fun views_with_anonymous_leaves thy name =
         (map_index I slots);
   in views |> filter anonymous |> map #qualifier end;
 
-(*How the where clauses of an instance are printed.  Where_Named: it is declared by named
-  clauses, which the type layer does not keep as written.  Where_Whole t: a clause gives the
+(*How the where clauses of an instance are printed.  Where_Whole t: a clause gives the
   instance as a whole by t, which gives every value.  Where_Clauses: one clause for each node
   that a clause gives as a whole, by the route the clause writes, in the order written, also
   where two of them share a leaf; then the other leaves by their values (value_clauses); over
   the parameters of the instance*)
 datatype instance_where =
-  Where_Named
-| Where_Whole of term
+  Where_Whole of term
 | Where_Clauses of (string list * term) list;
 
 fun instance_where_clauses thy name =
   let
-    val {concept = p_D, values, sources, whole, ...} = the (get_instance_entry thy name);
+    val {concept = p_D, values, sources, ...} = the (get_instance_entry thy name);
     val written =
       sources |> filter (fn {origin, ...} =>
         (case origin of From_Clause _ => true | From_Major_Clause _ => true | _ => false));
   in
-    if is_some whole then Where_Named
-    else
-      (case find_first (null o #path) written of
-        SOME {term, ...} => Where_Whole term
-      | NONE =>
-          Where_Clauses
-            (value_clauses thy p_D
-              (map (fn {path, term, ...} => (node_of thy p_D path, term)) written)
-              (SOME o nth values)))
+    (case find_first (null o #path) written of
+      SOME {term, ...} => Where_Whole term
+    | NONE =>
+        Where_Clauses
+          (value_clauses thy p_D
+            (map (fn {path, term, ...} => (node_of thy p_D path, term)) written)
+            (SOME o nth values)))
   end;
 
 (*a field or a view with a qualifier of a concept, of its own or along its major chain: its
@@ -5113,7 +5091,7 @@ fun passed_to thy member params =
 fun add_implication c th thy =
   let
     val inst as {name, const, concept, params, values, value_positions, unfolds, named, premises,
-      def, concept_eq, family, sources, whole} = the (get_instance_entry thy c);
+      def, concept_eq, family, sources} = the (get_instance_entry thy c);
     val prop = Thm.prop_of th;
     val u = structure_of prop;
     val (head, args) = strip_comb (premise_structure_of prop);
@@ -5130,19 +5108,16 @@ fun add_implication c th thy =
     thy |> put_instance
      {name = name, const = const, concept = concept, params = params, values = values,
       value_positions = value_positions, unfolds = unfolds, named = named, premises = premises,
-      def = def, concept_eq = concept_eq, family = family, sources = sources', whole = whole}
+      def = def, concept_eq = concept_eq, family = family, sources = sources'}
   end;
 
 
 (* define *)
 
 (*how the leaves of an instance are given: by clauses, each a path and the source of its
-  right-hand side, the clause of the path others standing for others = t; or by named clauses,
-  each a name and a term that gives every leaf.  Each clause with whether it is transparent:
-  marked (transparent)*)
-datatype wheres =
-  Clauses of (bool * ((string * Position.T) list * string)) list
-| Named of (bool * ((string * Position.T) * term)) list;
+  right-hand side, the clause of the path others standing for others = t.  Each clause with
+  whether it is transparent: marked (transparent)*)
+datatype wheres = Clauses of (bool * ((string * Position.T) list * string)) list;
 
 (*the constant x :: params => D, its value built from the where clauses, its hidden field the
   conjunction of the premises.  A node that a clause gives as a whole has the term of the
@@ -5155,8 +5130,7 @@ datatype wheres =
   instance has no other source on its major chain, the nearest node all of whose leaves are
   stored as they are read of t has the part of t there as its source; a view with a qualifier
   that no source covers, of which it gave a leaf, has its part of t as its source where all
-  its leaves are stored as they are read of that part.  Named clauses give
-  every leaf; outside a family the term of the first is the source of the whole instance.
+  its leaves are stored as they are read of that part.
   Without define, which the caller passes only when a member of the family provides the node
   of D itself and no clause walks the major chain alone, no constant is made: the given values
   are checked against that member, which is returned.
@@ -5174,15 +5148,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val xname = Binding.long_name_of b;
     val dname = Long_Name.base_name (#2 p_D);
     val leaves_D = flat_leaves thy p_D;
-    val (marked_clauses, marked_named) =
-      (case where_ of Clauses clauses => (clauses, []) | Named named => ([], named));
+    val Clauses marked_clauses = where_;
     val (marked_others, marked_clauses) =
       List.partition (fn (_, ([("others", _)], _)) => true | _ => false) marked_clauses;
     val clauses = map #2 marked_clauses;
-    val named = map #2 marked_named;
     val others = map #2 marked_others;
     (*whether each clause is transparent, by its number in read, and whether others = t is*)
-    val marks = map #1 marked_clauses @ map #1 marked_named;
+    val marks = map #1 marked_clauses;
     val others_mark = (case marked_others of (mark, _) :: _ => mark | [] => false);
     val _ =
       (case others of
@@ -5195,11 +5167,9 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val param_names = map (#1 o dest_Free) params;
     val paramTs = map fastype_of params;
     val print = Syntax.string_of_term ctxt;
-    (*how a complaint names a clause: a where clause by its field, a named clause as it is
-      written*)
+    (*how a complaint names a clause: by its field*)
     fun field_of path = quote (implode_path (map #1 path)) ^ Position.here (#2 (List.last path));
     val of_field = assignment_of o field_of;
-    fun of_named ((name, pos), t) = name ^ ": " ^ quote (print t) ^ Position.here pos;
 
     (*the type variables of the constant are declared: type inference gives a type left open
       another name*)
@@ -5211,30 +5181,17 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       Term.add_frees t [] |> List.app (fn (x, _) =>
         if member (op =) param_names x then () else undefined_constant clause x);
     fun checked clause t = (uses_parameters clause t; check_determined ctxt T clause t; t);
-    (*a named clause gives every leaf directly, read of its term under the views to the type
-      of D where it has such views; the term is checked against the type of D, so that a term
-      of another type is an ordinary type error.  Its path, the clause's name, walks no part of
-      the major chain*)
-    val whole_node =
-      Given_Node (p_D, map (fn j => (j, j)) (0 upto length leaves_D - 1), [],
-        {major = [false], steps = 0});
-    fun at_node t =
-      the_default t (under_views_to thy (#owner (the_entry thy (#2 p_D))) t)
-      |> Type.constraint (value_type thy p_D) |> Syntax.check_term ctxt;
-    val named_terms = map (at_node o #2) named;
     val read =
       map (fn entry as (path, _, _) =>
         (entry, checked (of_field path) (read_given thy ctxt p_D (Of_Instance xname) entry)))
-        entries @
-      map2 (fn clause as (name, _) => fn t =>
-        (([name], "", whole_node), checked (of_named clause) t)) named named_terms;
+        entries;
     (*the values that the clauses give the leaves, in the order written*)
     val given: (int * given_value) list =
       flat (map_index (fn (i, (entry as (path, _, g), t)) =>
         map2 (fn (j, v) => fn (_, sub) =>
           (j,
            {value = v, clause = i, path = path, sub = sub,
-            directly = not (null named) orelse gives_directly thy p_D entry j}))
+            directly = gives_directly thy p_D entry j}))
           (given_values thy g t) (given_leaves thy g)) read);
 
     (*of the clauses walking the major chain alone, the one with the fewest steps, which covers
@@ -5382,8 +5339,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     fun here ({path, ...}: given_value) = Position.here (#2 (List.last path));
     (*the path to the leaf through the clause, with the value as it is shown*)
     fun line (v as {path, sub, ...}: given_value) shown =
-      "  " ^ implode_path ((if null named then map #1 path else []) @ sub) ^ here v ^ " = " ^
-        shown;
+      "  " ^ implode_path (map #1 path @ sub) ^ here v ^ " = " ^ shown;
     fun line_written v = line v (as_written v);
     fun line_compared (v, u) = line v (as_compared (v, u));
     (*where the value of a clause comes from, unless the clause is written at the path of the
@@ -5392,11 +5348,9 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
       if map #1 path = leaf_path thy p_D j then []
       else
         ["The value comes from " ^ field_of path ^
-          (if null named then
-            implode (#2 (mapped_leaf thy p_D (map #1 path @ sub)) |> map (fn (d, below, name) =>
-              ". The concept " ^ quote (Long_Name.base_name d) ^ " itself specifies " ^
-                quote (implode_path below) ^ " as " ^ quote (implode_path name)))
-           else "")];
+          implode (#2 (mapped_leaf thy p_D (map #1 path @ sub)) |> map (fn (d, below, name) =>
+            ". The concept " ^ quote (Long_Name.base_name d) ^ " itself specifies " ^
+              quote (implode_path below) ^ " as " ^ quote (implode_path name)))];
     (*what is wrong with the values of a leaf: some differ from the one stored; else some
       cannot be told apart from it*)
     fun complaint j =
@@ -5469,10 +5423,9 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val alias_by_others =
       (case recognised of SOME (((views, _, _), _), _) => null views | NONE => false);
     (*The nodes with a source, by the constants of the views to the node, each with its term
-      and the origin of its values: the node of the member that the
-      instance continues; outside a family, the whole instance by its first named clause;
-      the node of the clause chosen among those walking the major chain alone; each view
-      with a qualifier that a clause gives as a whole, by the first such clause; the node
+      and the origin of its values: the node of the member that the instance continues; the
+      node of the clause chosen among those walking the major chain alone; each view with a
+      qualifier that a clause gives as a whole, by the first such clause; the node
       recognised of others = t.  A clause by the position of the last name of its path, as
       field_of.  Each with the number of its clause in read, and whether simp uses it only where
       its clause is transparent, as a source of an alias: one of the instance's own type that a
@@ -5480,15 +5433,11 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
     val sourced =
       (case provided of
         SOME {layer, term, ...} => [((views_to_node layer, term, From_Member), (NONE, false))]
-      | NONE =>
-          (case named ~~ named_terms of
-            (((_, pos), _), t) :: _ => [(([], t, From_Clause pos), (SOME 0, true))]
-          | [] => [])) @
+      | NONE => []) @
       (map_index I read
         |> map_filter (fn (i, ((path, _, Given_Node (_, _, views, {major, ...})), t)) =>
             let val pos = #2 (List.last path) in
-              if not (null named) then NONE
-              else if SOME i = major_clause then
+              if SOME i = major_clause then
                 SOME ((views, t, From_Major_Clause pos), (SOME i, null views))
               else if not (List.last major) then
                 SOME ((views, t, From_Clause pos), (SOME i, false))
@@ -5563,13 +5512,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           prove_definitional thy1 p_D def param_names lhs constraint value;
         val agreed' = map (Thm.transfer thy1) agreed;
         val value_positions = map_index (value_position o #1) leaves_D;
-        fun entry sources whole names : instance_entry =
+        fun entry sources names : instance_entry =
          {name = cname, const = c, concept = p_D, params = params, values = values,
           value_positions = value_positions, unfolds = map_index (unfolds o #1) leaves_D,
           named = names, premises = premises, def = store (mk_meta_eq code_eq),
-          concept_eq = store concept_eq, family = family, sources = sources, whole = whole};
+          concept_eq = store concept_eq, family = family, sources = sources};
         (*the instance is entered first: that it agrees with its sources is read of it*)
-        val thy2 = put_instance (entry [] NONE []) thy1;
+        val thy2 = put_instance (entry [] []) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
         (*the sources that the clauses and the family give, then those that node equations make
           of them, on terms; their equations are proved together, then those kept are stored.
@@ -5624,20 +5573,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           is_some (nth value_positions j) andalso
           let val views = #1 (strip_views thy2 (#2 (Term.dest_comb (read_leaf thy2 p_D j lhs))))
           in not (exists (fn path => is_prefix (op =) path views) part_paths) end;
-        (*the instance is the term of its first named clause: the equation of that source, or,
-          where the instance continues a member of its family, proved on its own*)
-        val whole =
-          (case named ~~ named_terms of
-            (((_, pos), _), t) :: _ =>
-              SOME
-                (case
-                  find_first (fn {path, term, ...}: stored source_of =>
-                    null path andalso term aconv t) sources
-                 of
-                  SOME {fields, ...} => fields
-                | NONE => the_single (proved [(Read (From_Clause pos), ([], t))]))
-          | [] => NONE);
-        val instance = entry sources whole (map_index (has_name o #1) leaves_D);
+        val instance = entry sources (map_index (has_name o #1) leaves_D);
         (*this member provides the nodes of its major chain that nothing provides yet*)
         val provider: provider =
          {member = cname, shown = xname, theory = Context.theory_base_name thy,

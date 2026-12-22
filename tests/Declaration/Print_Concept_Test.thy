@@ -175,13 +175,13 @@ section \<open>Nested instances\<close>
 
 text \<open>In alphabetical order, whatever the order of declaration.  One given field by field; one
   given as a whole by a term recognised at its own node, on a concept without a major parent,
-  on one with a major parent, and on one with views with a qualifier: = t alone.  One declared
-  by a named clause: the clause as written, its condition not under if; one by two, one of them
-  a term of a concept below pm: the record keeps it as read, without the views to pm, and it
-  prints as zone D prints a term, the views of major parents inside it left out.  One with conditions and a for,
-  its propositions as written, with their \<And>; one with a structure clause, whose concept, a
-  refinement, is printed as written; one whose condition writes a subscript on a structure
-  parameter, printed as written, with a for variable of a type variable that the host lacks.\<close>
+  on one with a major parent, and on one with views with a qualifier: = t alone.  One given as
+  a whole by a term, with a condition; one by a term of a concept below pm, which prints as
+  zone D prints a term, the views of major parents inside it left out.  One with conditions and
+  a for, its propositions as written, with their \<And>; one with a structure clause, whose
+  concept, a refinement, is printed as written; one whose condition writes a subscript on a
+  structure parameter, printed as written, with a for variable of a type variable that the host
+  lacks.\<close>
 
 concept_instance (in pm) whole: pm
   where carrier = "pm.carrier \<S>"  mult = "pm.mult \<S>"  one = "pm.one \<S>"

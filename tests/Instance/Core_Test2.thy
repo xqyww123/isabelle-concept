@@ -267,7 +267,7 @@ ML \<open>
   fun safe_steps ctxt prop = is_some (Seq.pull (safe_tac ctxt (Goal.init (Thm.cterm_of ctxt prop))));
   val _ = \<^assert> (not (safe_steps \<^context> \<^prop>\<open>group (group.sub G H)\<close>));
   val _ = \<^assert> (safe_steps \<^context> \<^prop>\<open>group (group.same G)\<close>);
-  (*a condition from a named clause counts as one from an if clause*)
+  (*a condition makes the rule unsafe, also an if clause that states the source (zalias)*)
   val _ = \<^assert> (not (safe_steps \<^context> \<^prop>\<open>group zalias\<close>));
 \<close>
 

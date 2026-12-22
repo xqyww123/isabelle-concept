@@ -39,11 +39,6 @@ struct
   fun def_params family qn concept types wh =
     def_params_marks family qn concept types (map (pair true) wh);
   fun def_sub qn concept GT = def_params false qn concept (GT, "'a set");
-  (*the same by named clauses, each a name and a term as it is written*)
-  fun def_named family qn concept types named =
-    with_params family qn concept types (fn ctxt =>
-      Concept_Type.Named
-        (map (fn (name, t) => (true, ((name, Position.none), Syntax.read_term ctxt t))) named));
   fun error_of f thy = (f thy; "no error") handle ERROR msg => Protocol_Message.clean_output msg;
   (*the text is the expected one; else it is shown*)
   fun check actual expected =
@@ -327,7 +322,7 @@ ML \<open>
   val _ = \<^assert> (Thm.nprems_of (the (Concept_Type.source_equation ctxt u)) = 1);
 \<close>
 
-subsection \<open>others, and named clauses\<close>
+subsection \<open>others\<close>
 
 text \<open>others = t gives the leaves that nothing else gives; the nearest node of the major chain
   whose leaves are all stored as they are read of t has the part of t there as its source\<close>
@@ -375,46 +370,21 @@ ML \<open>
   val _ = I.check twice "The component \"others\" of \"int.g5\" is specified twice";
 \<close>
 
-text \<open>a named clause gives every leaf; outside a family its term, under the views to the type of
-  the instance, is the source of the whole instance\<close>
+text \<open>others = t of the type of the instance, under a premise: t is the source of the whole
+  instance\<close>
 
 setup \<open>
-  I.def_named false ("m", "of") \<^type_name>\<open>monoid\<close> ("'a group", "'a set")
-    [("h", "group.sub G H")] ["concept (group.sub G H)"] #> snd\<close>
+  I.def_params false ("m", "of") \<^type_name>\<open>monoid\<close> ("'a group", "'a set")
+    [("others", "group.monoid (group.sub G H)")] ["concept (group.sub G H)"] #> snd\<close>
 
 lemma "monoid.carrier (m.of G H) = H" by simp
 
 ML \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
-  val x = Syntax.read_term ctxt "m.of (G :: 'a group) H";
   val [{path = [], term, ...}] = #sources (the (Concept_Type.get_instance thy \<^const_name>\<open>m.of\<close>));
   val _ =
     \<^assert> (term aconv Syntax.read_term ctxt "group.monoid (group.sub (G :: 'a group) H)");
-  (*the equation that the instance command replaces the instance by its source with: both
-    premises, the second on the source as it stands*)
-  val _ =
-    \<^assert> (Option.map Thm.prop_of (Concept_Type.whole_equation ctxt x) =
-      SOME (Syntax.read_prop ctxt
-        ("concept (m.of (G :: 'a group) H) \<Longrightarrow> concept (group.monoid (group.sub G H)) \<Longrightarrow> " ^
-          "m.of G H = group.monoid (group.sub G H)")));
-  val _ = \<^assert> (is_none (Concept_Type.whole_equation ctxt \<^term>\<open>int.group\<close>));
-  (*a term of the type of an ancestor does not give every leaf: a type error*)
-  val ancestor =
-    I.error_of
-      (I.def_named false ("g", "of") \<^type_name>\<open>group\<close> ("'a monoid", "'a set") [("h", "G")] []) thy;
-  val _ = \<^assert> (String.isPrefix "Type unification failed" ancestor);
-  (*a term of the concept at other type arguments: the same ordinary type error, which shows
-    nothing of the representation*)
-  val other_arguments =
-    I.error_of
-      (Concept_Type.define_instance ctxt
-        {family = NONE, name = I.qb "m" "nat", define = true,
-         concept = ([\<^typ>\<open>nat\<close>], \<^type_name>\<open>monoid\<close>), params = [],
-         where_ = Concept_Type.Named [(true, (("h", Position.none), \<^term>\<open>int.group\<close>))],
-         premises = []}) thy;
-  val _ = \<^assert> (String.isPrefix "Type unification failed" other_arguments);
-  val _ = \<^assert> (not (String.isSubstring "representation" other_arguments));
 \<close>
 
 text \<open>an implication that a context assumes is used as that of the record will be\<close>
@@ -637,9 +607,9 @@ subsection \<open>Clauses that are not transparent\<close>
 
 text \<open>Instances given as a whole by a structure of their own type, aliases: ia and ib by others =
   int.og on a concept with a view of a field, the clause of ia not transparent, that of ib
-  transparent; ic and id by a named clause, likewise.  ig gives its part ord as int.order, and the
-  leaf that the header of ordered_group maps there, by clauses that are not transparent; so does
-  ij, whose part is ii.monoid, an instance no clause of which is transparent.  ih has one
+  transparent; ic and id by others = int.group, likewise.  ig gives its part ord as int.order,
+  and the leaf that the header of ordered_group maps there, by clauses that are not transparent;
+  so does ij, whose part is ii.monoid, an instance no clause of which is transparent.  ih has one
   transparent clause\<close>
 
 setup \<open>fn thy =>
@@ -647,15 +617,10 @@ setup \<open>fn thy =>
     val monoid = ([I.intT], \<^type_name>\<open>monoid\<close>);
     val group = ([I.intT], \<^type_name>\<open>group\<close>);
     val og = ([I.intT], \<^type_name>\<open>ordered_group\<close>);
-    fun named mark (q, n) thy =
-      Concept_Type.define_instance (Proof_Context.init_global thy)
-        {family = NONE, name = I.qb q n, define = true, concept = group, params = [],
-         where_ = Concept_Type.Named [(mark, (("h", Position.none), \<^term>\<open>int.group\<close>))],
-         premises = []} thy;
     val (_, thy) = I.def_marks false ("ia", "og") og [(false, ("others", "int.og"))] thy;
     val (_, thy) = I.def_marks false ("ib", "og") og [(true, ("others", "int.og"))] thy;
-    val (_, thy) = named false ("ic", "group") thy;
-    val (_, thy) = named true ("id", "group") thy;
+    val (_, thy) = I.def_marks false ("ic", "group") group [(false, ("others", "int.group"))] thy;
+    val (_, thy) = I.def_marks false ("id", "group") group [(true, ("others", "int.group"))] thy;
     val (_, thy) =
       I.def_marks false ("ig", "og") og
         (map (pair false)

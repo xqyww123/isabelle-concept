@@ -33,8 +33,7 @@ sig
   datatype if_clause = Structure_Clause of Concept_Type.parent | Proposition_Clause of term
   type declared_instance =
    {name: string, theory: string, pos: Position.T, host: string option,
-    concept: Concept_Type.parent, named: (string * term) list, if_: (string * if_clause) list,
-    for_: term list}
+    concept: Concept_Type.parent, if_: (string * if_clause) list, for_: term list}
   val declared_instances: theory -> declared_instance list
   type declared = {name: string, binding: binding, theorem: thm, has_rewrites: bool}
   structure Declared: HOOKS where type arg = declared and type state = local_theory
@@ -152,19 +151,18 @@ datatype if_clause = Structure_Clause of Concept_Type.parent | Proposition_Claus
 
 (*What a declaration says as it is written, over its parameters, which are those of the
   instance: host: the concept of an instance in a concept; concept: the concept declared, with
-  its type arguments as read; named: empty, kept until zone A drops it; if_: the if clauses,
-  each by its name; for_: the for variables; all in the order written*)
+  its type arguments as read; if_: the if clauses, each by its name; for_: the for variables;
+  all in the order written*)
 type written =
- {host: string option, concept: Concept_Type.parent, named: (string * term) list,
-  if_: (string * if_clause) list, for_: term list};
+ {host: string option, concept: Concept_Type.parent, if_: (string * if_clause) list,
+  for_: term list};
 
 (*a declaration as it is written, for those who print it (zone A's print_concept, the search).
   name: the constant, or a.D for a member that defines no constant; theory: the long name of
   the theory that declares it; pos: that of its name*)
 type declared_instance =
  {name: string, theory: string, pos: Position.T, host: string option,
-  concept: Concept_Type.parent, named: (string * term) list, if_: (string * if_clause) list,
-  for_: term list};
+  concept: Concept_Type.parent, if_: (string * if_clause) list, for_: term list};
 
 (*What the context of an instance is opened from, by the name of the instance.  path: the
   segments of its binding, under which its facts are stored on top of the naming of the theory
@@ -184,12 +182,12 @@ fun declared_instances thy = map (#declared o #2) (Symtab.dest (Declarations.get
 
 (*for the context of an instance, at its declaration: the prefix of its facts, for the lookup
   chain, and what the context is opened from; with the declaration as it is written*)
-fun keep_for_context name b theorem ({host, concept, named, if_, for_}: written) thy =
+fun keep_for_context name b theorem ({host, concept, if_, for_}: written) thy =
   let
     val path = Long_Name.explode (Binding.long_name_of b);
     val declared =
       {name = name, theory = Context.theory_long_name thy, pos = Binding.pos_of b, host = host,
-       concept = concept, named = named, if_ = if_, for_ = for_};
+       concept = concept, if_ = if_, for_ = for_};
   in
     thy
     |> Concept_Package.record_prefix name path
@@ -854,7 +852,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
      conditions = conditions,
      wheres = Concept_Type.Clauses (map swap marked_kept),
      written =
-      {host = Option.map #1 host, concept = p_D', named = [],
+      {host = Option.map #1 host, concept = p_D',
        if_ =
         map2 (fn (a, Structure (_, p)) => K (Binding.name_of a, Structure_Clause p)
             | (a, Stated _) => fn prop => (Binding.name_of a, Proposition_Clause prop))
