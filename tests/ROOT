@@ -50,21 +50,14 @@ session Concept_Instance_Test in "Instance" = Concept +
     Core_Test_View_Source
     Core_Test_Transparent
 
-session Concept_Type_Notation_Test in "Type_Notation" = Concept +
+session Concept_Type_Names_Test in "Type_Names" = Concept +
   description "
-    The short names of types that the blocks of concepts declare: declaring them, reading them
-    in the blocks of concepts and in the contexts of instances, the errors, and aliases in blocks
-    (ai-artifacts/CONCEPT_TYPE_WORLD_NOTATION_PLAN.md).  Each check is an assertion, which fails
-    the build; no NAME.out is written.
+    Types declared in the blocks of concepts and in the contexts of instances: as in stock
+    Isabelle, with the short name in the declaring block (design D 10).  Each check is an
+    assertion, which fails the build; no NAME.out is written.
   "
   theories
-    Type_Notation_Test
-    Type_Notation_Datatype_Test
-    Type_Notation_Stock_Test
-    Type_Notation_Later_Test
-    Type_Notation_Other_Test
-    Type_Notation_Join_Test
-    Type_Notation_Instance_Test
+    Type_Names_Test
 
 session Concept_Search_Test in "Search" = Concept +
   description "

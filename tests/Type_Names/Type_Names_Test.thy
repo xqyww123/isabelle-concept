@@ -1,0 +1,170 @@
+(*types declared in the blocks of concepts and in the contexts of instances: as in stock Isabelle,
+  their short names are the stock aliases of the block that declares them (design D 10)*)
+theory Type_Names_Test
+  imports Concept.Concept
+begin
+
+ML \<open>
+  fun check actual expected =
+    if actual = expected then ()
+    else error ("Unexpected text:\n" ^ actual ^ "\nExpected:\n" ^ expected);
+  (*commands as a user writes them, in a theory: the first error, or "no error"*)
+  fun run_in thy text =
+    let
+      fun run [] _ = "no error"
+        | run (tr :: trs) st =
+            (case Toplevel.command_errors tr st of
+              ([], SOME st') => run trs st'
+            | (errs, _) => cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs));
+    in
+      run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.none text)
+        (Toplevel.make_state (SOME (Context.Theory thy)))
+    end;
+  fun read_error ctxt s =
+    (case Exn.result (Syntax.read_typ ctxt) s of
+      Exn.Res _ => "no error"
+    | Exn.Exn exn => Protocol_Message.clean_output (Runtime.exn_message exn));
+  (*T prints as the expected text, which reads back as T*)
+  fun prints ctxt T expected =
+    let val s = Protocol_Message.clean_output (Syntax.string_of_typ ctxt T)
+    in check s expected; \<^assert> (Syntax.read_typ ctxt s = T) end;
+  (*a declaration in a context gives what it gives in a context that fixes 'a, the control: the
+    same error, or none; and the expected error, if any*)
+  fun as_control thy target decl expected =
+    let
+      val actual = run_in thy ("context " ^ target ^ " begin " ^ decl ^ " end");
+      val control = run_in thy ("context fixes x :: 'a begin " ^ decl ^ " end");
+    in
+      check actual control;
+      \<^assert> (if expected = "" then actual = "no error" else String.isPrefix expected actual)
+    end;
+\<close>
+
+
+section \<open>Declarations in the block of a concept\<close>
+
+concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+  + assumes unit: "one \<in> carrier"
+begin
+
+type_synonym 'b q = "'b list"
+datatype tr = Lf | Nd tr tr
+typedecl u
+typedef tb = "{True}" by auto
+typedef 'b bx = "UNIV :: 'b set" by auto
+
+ML \<open>
+  val ctxt = \<^context>;
+  val tr = Type (\<^type_name>\<open>monoid.tr\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ ctxt "nat q" = \<^typ>\<open>nat list\<close>);
+  val _ = \<^assert> (Syntax.read_typ ctxt "'a q" = \<^typ>\<open>'a list\<close>);
+  val _ = \<^assert> (Syntax.read_typ ctxt "tr" = tr);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>monoid.Nd\<close> = tr --> tr --> tr);
+  val _ = \<^assert> (Syntax.read_typ ctxt "u" = Type (\<^type_name>\<open>monoid.u\<close>, []));
+  val _ = \<^assert> (Syntax.read_typ ctxt "tb" = Type (\<^type_name>\<open>monoid.tb\<close>, []));
+  val _ = \<^assert> (Syntax.read_typ ctxt "nat bx" = Type (\<^type_name>\<open>monoid.bx\<close>, [\<^typ>\<open>nat\<close>]));
+  (*the short names print here; a type synonym prints expanded*)
+  val _ = prints ctxt tr "tr";
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.u\<close>, [])) "u";
+  val _ = prints ctxt \<^typ>\<open>nat list\<close> "nat list";
+\<close>
+
+primrec leaves :: "tr \<Rightarrow> nat" where
+  "leaves Lf = 1"
+| "leaves (Nd l r) = leaves l + leaves r"
+
+lemma "(x :: u) = x" by simp
+
+end
+
+text \<open>a declaration that depends on the type parameter of the block is refused as where 'a is
+  fixed; so is a type argument named as the type parameter of the block\<close>
+
+ML \<open>
+  val as_block = as_control \<^theory> "monoid";
+  val _ = as_block "type_synonym q2 = \"'a list\"" "Extra variables on rhs: \"'a\"";
+  val _ = as_block "datatype d2 = D2 'a" "Extra type variables on right-hand side: \"'a\"";
+  val _ = as_block "typedef t2 = \"UNIV :: 'a set\" by auto" "Extra type variables in representing set";
+  val _ = as_block "typedecl 'a t3" "Locally fixed type arguments";
+  val _ = as_block "typedef 'a t4 = \"UNIV :: 'a set\" by auto" "Locally fixed type arguments";
+\<close>
+
+
+section \<open>Outside the block\<close>
+
+text \<open>the long names read; a short name is what it is in stock Isabelle, also where a structure
+  of the concept is at hand\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val tr = Type (\<^type_name>\<open>monoid.tr\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ ctxt "monoid.tr" = tr);
+  val _ = \<^assert> (Syntax.read_typ ctxt "nat monoid.q" = \<^typ>\<open>nat list\<close>);
+  val _ = check (read_error ctxt "tr") "Undefined type name: \"tr\"\nFailed to parse type";
+  val _ = prints ctxt tr "monoid.tr";
+\<close>
+
+typedecl u
+
+ML \<open>val _ = \<^assert> (Syntax.read_typ \<^context> "u" = Type (\<^type_name>\<open>Type_Names_Test.u\<close>, []))\<close>
+
+ML \<open>
+  fun undefined_tr text =
+    check (run_in \<^theory> text) "Undefined type name: \"tr\"\nFailed to parse type";
+  val _ = undefined_tr "lemma fixes G :: \"nat monoid\" and x :: tr assumes \"monoid G\" (structure) shows \"x = x\" by simp";
+  val _ = undefined_tr "lemma fixes x :: tr structure \"G\" :: \"nat monoid\" shows \"x = x\" by simp";
+  val _ = undefined_tr "concept 'a m2 = \"'a monoid\" + c :: tr";
+  val _ = check (run_in \<^theory> "lemma fixes x :: monoid.tr structure \"G\" :: \"nat monoid\" shows \"x = x\" by simp") "no error";
+  val _ = check (run_in \<^theory> "concept 'a m2 = \"'a monoid\" + c :: monoid.tr") "no error";
+\<close>
+
+
+section \<open>The context of an instance\<close>
+
+concept_instance lm: monoid
+  where carrier = "UNIV :: 'a list set" (transparent)  mult = "(@)" (transparent)  one = "[]" (transparent)
+  by -
+
+text \<open>declarations there are those in a context that fixes 'a\<close>
+
+ML \<open>
+  val as_lm = as_control \<^theory> "lm";
+  val _ = as_lm "type_synonym q2 = \"'a list\"" "Extra variables on rhs: \"'a\"";
+  val _ = as_lm "datatype d2 = D2 'a" "Extra type variables on right-hand side: \"'a\"";
+  val _ = as_lm "typedef t2 = \"UNIV :: 'a set\" by auto" "Extra type variables in representing set";
+  val _ = as_lm "typedecl 'a t3" "Locally fixed type arguments";
+  val _ = as_lm "typedef 'a t4 = \"UNIV :: 'a set\" by auto" "Locally fixed type arguments";
+  val _ = as_lm "type_synonym 'b q5 = \"'b list\"" "";
+  val _ = as_lm "datatype d6 = E1 | E2 d6" "";
+\<close>
+
+context lm begin
+datatype sq = S1 | S2 sq
+ML \<open>
+  val sq = Type (\<^type_name>\<open>lm.sq\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "sq" = sq);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>lm.S2\<close> = sq --> sq);
+  val _ = prints \<^context> sq "sq";
+\<close>
+end
+
+
+section \<open>A type whose generated constant is a name of the concept (design D 14.73)\<close>
+
+text \<open>monoid's tr gives monoid.case_tr; a datatype tr in the context of an instance of monoid
+  would bind case_tr there to another term\<close>
+
+concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
+
+concept_instance (in group) gm: monoid = "group.monoid \<S>" (transparent)
+  done
+
+ML \<open>
+  val _ = check (run_in \<^theory> "context group.gm begin datatype tr = G3 end")
+    (cat_lines
+     ["The name \"case_tr\" is already bound to \"monoid.case_tr\" in concept \"monoid\"",
+      "The instance context \"group.gm\" cannot bind it to another term",
+      "Please use a different name"]);
+\<close>
+
+end

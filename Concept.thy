@@ -28,8 +28,6 @@ ML_file \<open>concept_fact.ML\<close>
 ML_file \<open>concept_instance.ML\<close>
 ML_file \<open>concept_import.ML\<close>
 ML_file \<open>concept_match.ML\<close>
-ML_file \<open>concept_type_notation_table.ML\<close>
-ML_file \<open>concept_type_notation.ML\<close>
 
 text \<open>The structure that a symbol is written with: \<open>x \<otimes>\<^bsub>R\<^esub> y\<close>.  It is a nonterminal of its own,
   beside Isabelle's \<open>index\<close>.\<close>

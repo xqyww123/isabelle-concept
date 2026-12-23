@@ -1783,7 +1783,7 @@ val _ = check "the same with one occurrence"
   (reads_prop ctxt
     "grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> mon (M::nat mon) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
     "grp (fg :: 'a grp) \<Longrightarrow> mon (M::nat mon) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z");
-(*marks on one structure term share their inference parameters (10.6)*)
+(*marks on one structure term share their inference parameters (5.5)*)
 val _ = check "two marks on a constant, the parent's concept first: one type variable"
   (type_variables "mon fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> grp fg \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z" = 1);
 val _ = check "the same, the parent's concept second"
@@ -1824,7 +1824,7 @@ val _ = check "with coercions: the type that the first occurrence gives the stru
     "grp (fg :: 'a grp) \<Longrightarrow> mon (M::nat mon) \<Longrightarrow> mon.mult (grp.mon (fg :: 'a grp)) (x::'a) y = z \<Longrightarrow> mon.mult M (n::nat) m = k");
 \<close>
 
-text \<open>A mark of the context on the same structure term shares its type (10.6).\<close>
+text \<open>A mark of the context on the same structure term shares its type (5.5).\<close>
 
 lemma assumes "grp (fg :: 'a grp)" (structure) shows True
 proof -
@@ -1837,7 +1837,7 @@ proof -
 qed
 
 text \<open>Two refinements whose sorts neither contains the other on one structure term: the type that
-  their marks share is one inference parameter of the meet of the sorts (10.6).\<close>
+  their marks share is one inference parameter of the meet of the sorts (5.5).\<close>
 
 concept 'a mo1 = "('a::order) mon" + assumes mo1_triv: "True"
 concept 'a mz1 = "('a::zero) mon" + assumes mz1_triv: "True"
