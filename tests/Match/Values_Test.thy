@@ -307,10 +307,11 @@ section \<open>Names of one structure\<close>
 text \<open>Concept_Type.equal_parts, each pair as an equation.  Of a concept: a part that its header
   gives by \<S> (ep_cr), a component given leaf by leaf (ep_lf), and one turned round twice
   (ep_op2), its leaves compared up to eta, beside the node that its header gives; a node that its
-  header gives as an instance (ep_fx); none for a component whose leaves differ (ring), nor for a
-  descendant without views of its own: the pairs of its ancestor are not repeated (ep_cr2).  Of
-  an instance: what its sources give, also for another name of a part (ep_x0), an alias (ep_x1),
-  and at a parameter (ep_d1).  The pairs of a concept hold where the concept does\<close>
+  header gives as an instance (ep_fx), and one that it gives as views over \<S> that are no part of
+  it (ep_tn); none for a component whose leaves differ (ring), nor for a descendant without views
+  of its own: the pairs of its ancestor are not repeated (ep_cr2).  Of an instance: what its
+  sources give, also for another name of a part (ep_x0), an alias (ep_x1), and at a parameter
+  (ep_d1).  The pairs of a concept hold where the concept does\<close>
 
 concept 'a ep_dr = "'a monoid" + ep_di :: "'a \<Rightarrow> 'a"
 concept 'a ep_cr = "'a monoid" + ep_cx :: 'a + d: "'a ep_dr" where monoid = "\<S>"
@@ -319,6 +320,12 @@ concept 'a ep_op = "'a monoid" + ep_k :: 'a
   + op: "'a monoid" where carrier = carrier  mult = "\<lambda>x y. mult y x"  one = one
 concept 'a ep_op2 = "'a ep_op" + ep_j :: 'a + v: "'a ep_op" where monoid = op
 concept 'a ep_cr2 = "'a ep_cr" + ep_z :: 'a
+concept 'a ep_tf = "'a monoid"
+  + f: "'a monoid" where carrier = carrier  mult = "\<lambda>x y. one"  one = one
+concept 'a ep_tg = "'a monoid"
+  + g: "'a monoid" where carrier = "insert one carrier"  mult = mult  one = one
+concept 'a ep_tn = "'a monoid" + a: "'a ep_tf" where monoid = "\<S>"
+  + x: "'a ep_tg" where monoid = "ep_tf.f (ep_tg.g (ep_tf.f a))"
 
 concept_instance ep_m0: "int monoid" where carrier = UNIV  mult = "(+)"  one = "0 :: int" sorry
 concept_instance ep_d0: "int ep_dr" where monoid = ep_m0  ep_di = uminus sorry
@@ -338,6 +345,8 @@ val _ = equal_parts \<^context> \<^type_name>\<open>ep_op2\<close>
  ["ep_op.monoid (ep_op2.v ?S) = ep_op.op (ep_op2.ep_op ?S)",
   "ep_op.op (ep_op2.v ?S) = ep_op.monoid (ep_op2.ep_op ?S)"];
 val _ = equal_parts \<^context> \<^type_name>\<open>ep_fx\<close> ["ep_dr.monoid (ep_fx.d ?S) = ep_m0"];
+val _ = equal_parts \<^context> \<^type_abbrev>\<open>ep_tn\<close>
+ ["ep_tn.a ?S = ?S", "ep_tn.x ?S = ep_tf.f (ep_tg.g (ep_tf.f (ep_tn.a ?S)))"];
 val _ = equal_parts \<^context> \<^type_name>\<open>ring\<close> [];
 val _ = equal_parts \<^context> \<^type_name>\<open>ep_cr2\<close> [];
 val _ = equal_parts \<^context> \<^const_name>\<open>ep_d0\<close> ["ep_dr.monoid ep_d0 = ep_m0"];
@@ -402,11 +411,14 @@ fun proved concepts (u, u') =
       ALLGOALS (asm_full_simp_tac (Simplifier.add_simps views context)))
   end;
 val _ =
-  [\<^type_name>\<open>ep_cr\<close>, \<^type_name>\<open>ep_lf\<close>, \<^type_name>\<open>ep_op2\<close>] |> List.app (fn c =>
+  [\<^type_name>\<open>ep_cr\<close>, \<^type_name>\<open>ep_lf\<close>, \<^type_name>\<open>ep_op2\<close>,
+   \<^type_abbrev>\<open>ep_tn\<close>] |> List.app (fn c =>
     Test.check ("the pairs of " ^ c ^ " hold")
       (forall (proved
           [\<^type_name>\<open>monoid\<close>, \<^type_name>\<open>ep_dr\<close>, \<^type_name>\<open>ep_cr\<close>,
-           \<^type_name>\<open>ep_lf\<close>, \<^type_name>\<open>ep_op\<close>, \<^type_name>\<open>ep_op2\<close>])
+           \<^type_name>\<open>ep_lf\<close>, \<^type_name>\<open>ep_op\<close>, \<^type_name>\<open>ep_op2\<close>,
+           \<^type_abbrev>\<open>ep_tf\<close>, \<^type_abbrev>\<open>ep_tg\<close>,
+           \<^type_abbrev>\<open>ep_tn\<close>])
         (Concept_Type.equal_parts \<^theory> c)));
 \<close>
 

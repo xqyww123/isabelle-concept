@@ -3557,17 +3557,18 @@ fun equal_parts thy name =
         val {args, scheme, views, ...} = the_entry thy name;
         val S = Free ("S", scheme);
         val own = map #name views;
+        val firsts = first_parts thy (map TFree args, name) S;
+        val parts = map #1 firsts;
         fun below_own (Const (c, _) $ w) = w aconv S andalso member (op =) own c orelse below_own w
           | below_own _ = false;
         (*the node equations at S whose right side is no part of S; first_parts gives the others*)
         fun node_pairs ({const, nodes, ...}: view_entry) =
           nodes
-          |> filter_out (fn (_, node) => is_Var (#2 (strip_views thy (rhs_of (stored_prop node)))))
           |> map (fn (N, node) =>
-              let val u = apply_views thy N (const $ S) in (u, node_term thy u node) end);
+              let val u = apply_views thy N (const $ S) in (u, node_term thy u node) end)
+          |> filter_out (member (op aconv) parts o #2);
       in
-        (first_parts thy (map TFree args, name) S
-          |> filter (fn (u, u') => not (u aconv u') andalso below_own u)) @
+        (firsts |> filter (fn (u, u') => not (u aconv u') andalso below_own u)) @
         maps node_pairs views
         |> map (apply2 Logic.varify_global)
       end) @ structure_values thy name;
