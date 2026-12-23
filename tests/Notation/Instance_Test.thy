@@ -1144,9 +1144,75 @@ lemma fixes K :: "'a set"
 proof -
   ML_val \<open>
     val ctxt = \<^context>;
+    fun reads s e = Syntax.read_term ctxt s aconv Syntax.read_term ctxt e;
     val _ = check "the assumption, as written out"
       (eq_list (op aconv) (map Thm.prop_of (Proof_Context.get_thms ctxt "assms"),
         [Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> K)"]));
+    (*the right-hand side checked on its own is written once more after the statement, under
+      the mark that its use gave (design D 14.102)*)
+    val _ = check "the binding: its text read after the statement"
+      (reads "?h" "Instance_Test.group (group.sub (group.sub \<S> K) K)" andalso
+       reads "?h" "Instance_Test.group (sub K)");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
+lemma fixes K :: "'a set"
+  abbrevs ?h = "Instance_Test.group (sub K) \<lbrakk>structure\<rbrakk>"
+  assumes "?h"
+  shows "?h"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a binding used twice: the first use is the mark's, the later one under it"
+      (eq_list (op aconv) (map Thm.prop_of (Proof_Context.get_thms ctxt "assms"),
+        [Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> K)"]) andalso
+       Syntax.read_prop ctxt "?thesis" aconv
+         Syntax.read_prop ctxt "Instance_Test.group (group.sub (group.sub \<S> K) K)" andalso
+       HOLogic.mk_Trueprop (Syntax.read_term ctxt "?h") aconv Syntax.read_prop ctxt "?thesis");
+  \<close>
+  oops
+
+lemma fixes K :: "'a set"
+  abbrevs ?h = "Instance_Test.group (sub\<^bsub>\<S>\<^esub> K) \<lbrakk>structure\<rbrakk>"
+  assumes "?h"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "the key written with its structure: the binding is the assumption"
+      (eq_list (op aconv) (map Thm.prop_of (Proof_Context.get_thms ctxt "assms"),
+        [HOLogic.mk_Trueprop (Syntax.read_term ctxt "?h")]));
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
+lemma fixes K :: "'a set"
+  abbrevs ?S = "sub K"
+  assumes "Instance_Test.group ?S \<lbrakk>structure\<rbrakk>"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "no mark in the right-hand side: the same"
+      (eq_list (op aconv) (map Thm.prop_of (Proof_Context.get_thms ctxt "assms"),
+        [Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> K)"]) andalso
+       Syntax.read_term ctxt "?S" aconv Syntax.read_term ctxt "group.sub (group.sub \<S> K) K");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
+lemma fixes K :: "'a set" and P :: "'a group \<Rightarrow> bool"
+  structure "sub K" :: "'a group" (is ?S)
+  assumes "P ?S"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "structure (is ?S) binds the mark's structure; a later ?S is its text under the mark"
+      (Syntax.read_term ctxt "?S" aconv Syntax.read_term ctxt "group.sub \<S> K" andalso
+       eq_list (op aconv) (map Thm.prop_of (Proof_Context.get_thms ctxt "assms"),
+         [Syntax.read_prop ctxt "P (group.sub (group.sub \<S> K) K)"]));
   \<close>
   show ?thesis by (rule TrueI)
 qed

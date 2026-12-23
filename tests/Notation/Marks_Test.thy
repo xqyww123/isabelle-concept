@@ -2018,9 +2018,25 @@ proof -
   ML_val \<open>
     val ctxt = \<^context>;
     val _ = check "a whole mark as a right-hand side, used as an assumption, as written out"
-      (assms_are ctxt ["mg G"] andalso reads_prop ctxt "?thesis" "mg.mm G x y = mg.mm G x y");
+      (assms_are ctxt ["mg G"] andalso reads_prop ctxt "?thesis" "mg.mm G x y = mg.mm G x y" andalso
+       reads ctxt "?g" "mg G");
   \<close>
   oops
+
+lemma fixes G H :: "'a mg" and x y :: 'a
+  abbrevs ?u = "mg H \<lbrakk>structure\<rbrakk> \<longrightarrow> x \<otimes> y = x"
+  assumes "?u"
+  structure "G" :: "'a mg"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a used right-hand side with its mark: the binding agrees with its use"
+      (assms_are ctxt ["mg H \<longrightarrow> mg.mm H x y = x"] andalso
+       reads ctxt "?u" "mg H \<longrightarrow> mg.mm H x y = x");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
 
 lemma fixes G :: "'a mg"
   abbrevs ?g = "mg G \<lbrakk>structure\<rbrakk>"
