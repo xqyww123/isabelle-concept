@@ -1725,7 +1725,10 @@ fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
     val body = foldr1 HOLogic.mk_conj (map #3 parents @ map #1 atoms);
     val (def, thy1) = thy
       |> Sign.declare_const_global ((b, fastype_of S --> \<^Type>\<open>bool\<close>), NoSyn) |> #2
-      |> Global_Theory.add_def (Thm.def_binding b, Logic.mk_equals (head, body));
+      |> Global_Theory.add_def (Thm.def_binding b, Logic.mk_equals (head, body))
+      (*before any attribute of the header runs: C ?S is a concept premise in every rule stored
+        from the header (CONCEPT_DESIGN_A_DECLARATION.md 4.1)*)
+      ||> Concept.add_predicate name name;
     val ctxt1 = Proof_Context.init_global thy1 |> Variable.declare_term S;
 
     (* the context of the header, with the concept assumed of S *)
@@ -1905,7 +1908,6 @@ fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
       |> Global_Facts.store "" parent_and_equality |> #2
       |> fold (fn (b', th) => note_fact name b' [th]) (view_facts thy3 name)
       |> Context.theory_map (Simplifier.map_simpset (Simplifier.add_simps proved_by_simp))
-      |> Concept.add_predicate name name
       |> (fn thy' => thy' |> Data.map (fn {concepts, entailments, prefixes, given, registered,
             closure} =>
           {concepts =

@@ -2,7 +2,9 @@
   the assumption as it is written, their arguments are read as the header is read, and a theorem
   reaches the theory together with the arguments of the attributes that are left on it.  The
   checks T1 to T17 of ai-artifacts/concept_A_header_attr_design_2026-12-12/design.md, section 6;
-  T17 as ai-artifacts/CONCEPT_ATTRIBUTE_ARGS_EXPORT_PLAN.md, section 11, changes it*)
+  T17 as ai-artifacts/CONCEPT_ATTRIBUTE_ARGS_EXPORT_PLAN.md, section 11, changes it; T18 and T19
+  of ai-artifacts/concept_simplicity_audit_2026-12-22/registration_r1/decision_fable.md,
+  section 4; T20 of ai-artifacts/concept_A_registration_2026-12-23/decision_fable_2.md, A 4.5*)
 theory Header_Attribute_Test
   imports Command_Test
 begin
@@ -164,6 +166,13 @@ fun attributes ctxt s =
       (Token.explode (Thy_Header.get_keywords thy0) Position.none s))
   |> #1 |> map (Attrib.attribute_cmd ctxt);
 fun apply s th ctxt = #2 (Thm.proof_attributes (attributes ctxt s) th ctxt);
+
+(*the theory after the commands of a text*)
+fun after thy text =
+  fold Toplevel.command_exception
+    (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text)
+    (Toplevel.make_state (SOME (Context.Theory thy)))
+  |> Toplevel.theory_of;
 
 end
 \<close>
@@ -562,6 +571,131 @@ val _ =
   \<^assert> (case HA.kept_facts thy_refl name_refl of
     [th] => Thm.eq_thm_prop (th, @{thm refl})
   | _ => false);
+
+end
+\<close>
+
+
+section \<open>T18, T19: dest, elim, sym, consumes, cases and induct on an assumption\<close>
+
+text \<open>The predicate is in Pure's table before the attributes of the header run: Pure computes
+  from the rule of such an assumption what it computes from the same rule as a lemma of the
+  block (T18).  The proofs that use the rule go through, and fail once it is deleted (T19).\<close>
+
+ML \<open>
+local
+
+val clauses =
+  [("d", "dest", "rx x y \<Longrightarrow> rx y x"),
+   ("el", "elim", "rx x y \<Longrightarrow> (ry y x \<Longrightarrow> Q) \<Longrightarrow> Q"),
+   ("s", "sym", "ry x y \<Longrightarrow> ry y x"),
+   ("c", "consumes 1, case_names eq, cases pred", "rx x y \<Longrightarrow> (x = y \<Longrightarrow> Q) \<Longrightarrow> Q"),
+   ("ind", "induct pred", "rx x y \<Longrightarrow> (\<And>a. Q a a) \<Longrightarrow> Q x y"),
+   ("ct", "cases type", "(\<And>a. y = f a \<Longrightarrow> Q) \<Longrightarrow> Q")];
+val (name, thy) =
+  HA.declare (HA.assuming (map (fn (a, atts, prop) => HA.clause a atts prop) clauses));
+
+(*the header without the attributes, the assumption a named ax_a; the lemma a of the block with
+  them*)
+val thy_block =
+  let
+    val (_, thy') =
+      HA.declare (HA.assuming (map (fn (a, _, prop) => HA.clause ("ax_" ^ a) "" prop) clauses));
+    fun lemma (a, atts, prop) =
+      "lemma " ^ HA.clause a atts prop ^ " by (rule ax_" ^ a ^ "[OF hax_axiom])";
+  in HA.after thy' (cat_lines (["context hax begin"] @ map lemma clauses @ ["end"])) end;
+
+(*what Pure keeps of the assumptions, each theorem with its consumes: their facts; Classical's
+  rules; the rules of Pure that a fact of ry selects; the cases and induct rules that a fact of rx
+  selects; the cases rules of the type of its elements*)
+fun kept thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val facts = map (fn (a, _, _) => HA.fact thy name a) clauses;
+    val rx = Syntax.read_prop ctxt HA.rx_statement;
+    val ry = Thm.assume (Thm.cterm_of ctxt (Syntax.read_prop ctxt "hax.ry (S :: 'a hax) a b"));
+    val of_hax = Term.exists_Const (fn (c, _) => String.isPrefix name c) o Thm.prop_of;
+  in
+    (facts @
+      map (#plain o #info o #2) (Classical.dest_decls ctxt (member Thm.eq_thm_prop facts o #1)) @
+      filter of_hax (flat (Context_Rules.find_rules ctxt false [ry] \<^prop>\<open>False\<close>)) @
+      Induct.find_casesP ctxt rx @ Induct.find_inductP ctxt rx @
+      Induct.find_casesT ctxt \<^typ>\<open>'a\<close>)
+    |> map (fn th => HA.show thy th ^ ", consumes " ^ string_of_int (Rule_Cases.get_consumes th))
+  end;
+
+(*proofs by the rules of the header, each with the declaration that deletes its rule*)
+val uses =
+  [("lemma (in hax) \"rx a b \<Longrightarrow> rx b a\" by blast", "hax.d [rule del]"),
+   ("lemma assumes K: \"hax K\" and r: \"hax.rx K a b\" shows \"a = b\"\n" ^
+      "  using K r by cases", "hax.c [cases del]"),
+   ("lemma assumes K: \"hax K\" and r: \"hax.ry K a b\" shows \"hax.ry K b a\"\n" ^
+      "  using r by rule (rule K)", "hax.s [rule del]")];
+(*the case of the rule, by its name*)
+val named_case =
+  "lemma assumes K: \"hax K\" and r: \"hax.rx K a b\" shows \"a = b\"\n" ^
+  "  using K r\nproof (cases rule: hax.c)\n  case eq\n  then show ?thesis .\nqed";
+
+in
+
+(*T18*)
+val _ = HA.check (cat_lines (kept thy)) (cat_lines (kept thy_block));
+(*T19: each proof goes through, and fails once the rule that it uses is deleted*)
+val _ =
+  uses |> List.app (fn (proof, deletion) =>
+    (HA.check (run_in thy proof) "no error";
+     \<^assert> (String.isPrefix "Failed to" (run_in thy ("declare " ^ deletion ^ "\n" ^ proof)))));
+val _ = HA.check (run_in thy named_case) "no error";
+
+end
+\<close>
+
+
+section \<open>T20: concept_intro and concept_extraction on an assumption\<close>
+
+text \<open>They take the first premise of the rule of an assumption, C ?S, for a concept premise:
+  what the reasoner makes of the rule, and the warnings, are those of the same declaration
+  written after the concept.  A parent edge under a condition is an introduction rule about an
+  arbitrary structure.\<close>
+
+ML \<open>
+local
+
+val (_, thy_hax) = HA.declare HA.items;
+val (_, thy_hc) = HA.declare_in thy_hax "'a hc = \"'a hax\" + assumes ne: \"carrier \<noteq> {}\"";
+fun header atts =
+  "'a hb = \"'a hax\" + assumes " ^ HA.clause "cm" atts "e \<in> carrier \<Longrightarrow> hc \<S>";
+
+(*what the reasoner has beyond thy_hc once f has run: the rows of the intro table, the
+  introduction rules about an arbitrary structure and the forward-use rules; and the warnings of
+  f*)
+fun registered f =
+  let
+    val (thy, warnings) = Thread_Messages.warnings f;
+    fun arbitrary thy =
+      map (Concept_Reasoner.rule_prop o #rule)
+        (Concept_Reasoner.arbitrary_structure_rules (Proof_Context.init_global thy));
+    fun beyond (label, props) =
+      map (fn t => label ^ HA.show_term thy t) (subtract (op aconv) (props thy_hc) (props thy));
+  in
+    maps beyond
+      [("row: ", Concept_Reasoner.theory_propositions), ("arbitrary: ", arbitrary),
+       ("forward-use: ", Concept_Reasoner.forward_use_rules)] @ warnings
+  end;
+
+in
+
+val _ =
+  ["concept_intro", "concept_extraction"] |> List.app (fn att =>
+    let
+      val in_header = registered (fn () => #2 (HA.declare_in thy_hc (header att)));
+      val after =
+        registered (fn () =>
+          HA.after (#2 (HA.declare_in thy_hc (header ""))) ("declare hb.cm [" ^ att ^ "]"));
+    in
+      HA.check (cat_lines in_header) (cat_lines after);
+      \<^assert> (exists (String.isPrefix "arbitrary: ") in_header)
+    end);
 
 end
 \<close>
