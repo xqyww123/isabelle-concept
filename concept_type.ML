@@ -27,8 +27,8 @@ sig
   datatype source_origin =
     From_Clause of Position.T | From_Major_Clause of Position.T | From_Member | Made of string
   type source =
-    {path: string list, term: term, fields: thm, forward: thm option, origin: source_origin,
-     in_simp: bool}
+    {path: string list, term: term, fields: thm, equation: thm, forward: thm option,
+     origin: source_origin, in_simp: bool}
   type instance =
    {name: string, const: term, concept: parent, params: term list, premises: term list,
     constraint: term, concept_eq: thm, family: string option, sources: source list,
@@ -301,20 +301,21 @@ datatype source_origin =
 (*where an instance c xs takes a node from.  path: the view constants from the instance to the
   node, those of major parents included, the one applied first at the head; term: over the
   parameters xs, at the type of the node; fields: concept (N (c ?xs)) ==> concept term ==>
-  N (c ?xs) = term, N being the views of path; the equation without premise where term and the
-  views of path applied to the instance both have the hidden field True, the two tests of
-  at_source_fixed; forward: concept (c ?xs) ==> concept u, u being term below the views of
-  major parents at its head; in_simp: whether the user's simp rewrites the views of path on the
-  instance to term, fixed at the declaration; for the empty path, the views of major parents on
-  the instance, the instance = term itself being no rewrite rule*)
+  N (c ?xs) = term, N being the views of path; equation: N (c ?xs) = term as at_source_fixed
+  gives it on c xs with forward, in a context that assumes no implication; forward:
+  concept (c ?xs) ==> concept u, u being term below the views of major parents at its head;
+  in_simp: whether the user's simp rewrites the views of path on the instance to term, fixed at
+  the declaration; for the empty path, the views of major parents on the instance, the
+  instance = term itself being no rewrite rule*)
 type 'thm source_of =
-  {path: string list, term: term, fields: 'thm, forward: 'thm option, origin: source_origin,
-   in_simp: bool};
+  {path: string list, term: term, fields: 'thm, equation: 'thm, forward: 'thm option,
+   origin: source_origin, in_simp: bool};
 type source = thm source_of;
 
-fun map_source f ({path, term, fields, forward, origin, in_simp}: 'a source_of) : 'b source_of =
-  {path = path, term = term, fields = f fields, forward = Option.map f forward, origin = origin,
-   in_simp = in_simp};
+fun map_source f
+    ({path, term, fields, equation, forward, origin, in_simp}: 'a source_of) : 'b source_of =
+  {path = path, term = term, fields = f fields, equation = f equation,
+   forward = Option.map f forward, origin = origin, in_simp = in_simp};
 
 (*an instance constant applied to its parameters: the value of each leaf, and the premises of
   the instance, whose conjunction is the hidden field; def: x ?params == its canonical term;
@@ -3047,12 +3048,12 @@ fun assume_implications props ctxt =
   Assumed_Implications.map (append (map (Thm.assume o Thm.cterm_of ctxt) props)) ctxt;
 
 (*nx = s for the views nx of an instance x and their source, neither with schematic variables,
-  the source not one that stores the equation without premise.
+  from the fields and the forward of the source.
   Under concept x unless the hidden field of nx is True; under concept u, u being s below the
   views of major parents at its head, unless that holds by a hidden field that is True, or
   follows from concept x where that is no further premise: by the implication of the record
   of the instance, else by one that the context assumes*)
-fun at_source_fixed ctxt x nx ({fields, forward, ...}: stored source_of) =
+fun at_source_fixed ctxt x nx fields forward =
   let
     val thy = Proof_Context.theory_of ctxt;
     val cprop = Thm.cterm_of ctxt o HOLogic.mk_Trueprop o mk_concept;
@@ -3085,14 +3086,46 @@ fun at_source_fixed ctxt x nx ({fields, forward, ...}: stored source_of) =
       then Thm.implies_intr ct th else th;
   in Drule.implies_elim_list eq [left, right] |> discharge cu |> discharge cx end;
 
-(*the same; the schematic variables of nx stay.  Where the source stores the equation without
-  premise, it is that equation at nx, as node_equation takes a node equation*)
-fun at_source ctxt x nx (source as {fields, ...}: stored source_of) =
-  if Logic.no_prems (stored_prop fields) then
-    instantiate_at ctxt lhs_of nx (stored_in (Proof_Context.theory_of ctxt) fields)
-  else if Term.maxidx_of_term nx = ~1 then at_source_fixed ctxt x nx source
-  else
-    fixing ctxt [nx] (fn ctxt' => fn _ => fn fix => at_source_fixed ctxt' (fix x) (fix nx) source);
+(*The same; the schematic variables of nx stay.  The equation that the source stores, at nx, as
+  node_equation takes a node equation, without concept u where the hidden field of u is True at
+  nx.  The hidden field of nx is that of x, or True below a view with a qualifier, and an
+  instantiation keeps a hidden field that is True; so this has the premises of at_source_fixed
+  except where at_source_fixed makes it: in a context that assumes implications; where the
+  hidden field of x is True at nx and the stored equation has concept x, or concept u and
+  forward; where u, a parameter, is a term under views of major parents at nx*)
+fun at_source ctxt x nx ({fields, equation, forward, ...}: stored source_of) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val eq = instantiate_at ctxt lhs_of nx (stored_in thy equation);
+    fun fixed () =
+      if Term.maxidx_of_term nx = ~1 then at_source_fixed ctxt x nx fields forward
+      else
+        fixing ctxt [nx] (fn ctxt' => fn _ => fn fix =>
+          at_source_fixed ctxt' (fix x) (fix nx) fields forward);
+  in
+    if Thm.no_prems eq then eq
+    else if not (null (Assumed_Implications.get ctxt)) then fixed ()
+    else
+      let
+        (*the structures of its premises: x, then u*)
+        val (on_x, on_u) =
+          List.partition (fn t => t aconv x) (map structure_of (Thm.prems_of eq));
+        val x_takes =
+          (not (null on_x) orelse is_some forward) andalso is_some (concept_holds ctxt x);
+      in
+        if x_takes orelse exists (not o null o #1 o strip_major_views thy) on_u then fixed ()
+        else
+          (case map (concept_holds ctxt) on_u of
+            [SOME th] => Thm.implies_elim (Thm.permute_prems 0 ~1 eq) th
+          | _ => eq)
+      end
+  end;
+
+(*the equation of the record of a source with these fields and forward, at the path of the views
+  from an instance x = c xs, which ctxt declares and assumes no implication of*)
+fun stored_equation ctxt x path fields forward =
+  at_source_fixed ctxt x (apply_views (Proof_Context.theory_of ctxt) path x) fields forward
+  |> Drule.export_without_context |> store;
 
 (*the source that an instance x has for t: at the views of t; or of its own type, t being the
   view of a major parent of x*)
@@ -3217,8 +3250,8 @@ fun instance_equations thy name =
   | SOME {sources, ...} =>
       let
         val ctxt = Proof_Context.init_global thy;
-        fun rewritten ({path, fields, ...}: stored source_of) =
-          let val t = lhs_of (stored_prop fields)
+        fun rewritten ({path, equation, ...}: stored source_of) =
+          let val t = lhs_of (stored_prop equation)
           in if null path then major_step thy t else SOME t end;
       in
         map_filter rewritten sources |> map_filter (source_equation ctxt)
@@ -5126,7 +5159,7 @@ fun passed_to thy member params =
 (* implications *)
 
 (*th: concept (c ?xs) ==> concept u for the instance c, u the term of a source below the views
-  of major parents at its head: it is kept for each such source*)
+  of major parents at its head: it is kept for each such source, whose equation is made again*)
 fun add_implication c th thy =
   let
     val inst as {name, const, concept, params, values, value_positions, unfolds, named, premises,
@@ -5136,12 +5169,16 @@ fun add_implication c th thy =
     val (head, args) = strip_comb (premise_structure_of prop);
     (*a stored term of the instance at the types and the arguments of the theorem*)
     val at = instance_term thy inst (fastype_of head) args;
+    val x = list_comb (const, params);
+    val ctxt = Proof_Context.init_global thy |> Variable.declare_term x;
+    val forward = SOME (store th);
     val sources' =
       sources |> map (fn source as {path, term, fields, origin, in_simp, ...} =>
         if below_major_views thy (at term) aconv u
         then
-          {path = path, term = term, fields = fields, forward = SOME (store th), origin = origin,
-           in_simp = in_simp}
+          {path = path, term = term, fields = fields,
+           equation = stored_equation ctxt x path fields forward, forward = forward,
+           origin = origin, in_simp = in_simp}
         else source);
   in
     thy |> put_instance
@@ -5598,28 +5635,27 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
             (leaves_sources |> map (fn (leaves, (views, t)) =>
               (leaves, (apply_views thy2 views lhs, t))))
           |> map (store o Drule.export_without_context);
-        (*the equation without premise where at_source_fixed gives one: forward being NONE and
-          ctxt2 assuming no implication, it has no hypothesis, and wherever the source is used
-          the two hidden fields are the same*)
         val kept =
           kept_sources ctxt2 lhs
             (map2 (fn (source, (in_simp, alias)) => fn th => ((source, in_simp), (th, alias)))
               (all_sources ~~ all_simps) (proved (map (apfst (map_read #1)) all_sources)));
+        (*each with its equation: forward being NONE and ctxt2 assuming no implication, it has
+          no hypothesis*)
         val sources =
           kept |> map (fn (((leaves, (views, t)), in_simp), (th, _)) =>
             let
               (*the view c of the node equation N (c ?S) = r that made it*)
               fun made node = Made (hd (#1 (strip_views thy2 (lhs_of (Thm.prop_of node)))));
-              fun source fields : stored source_of =
-                {path = views, term = t, fields = fields, forward = NONE,
-                 origin =
-                  (case leaves of
-                    Read (origin, _) => origin
-                  | Pulled (_, _, node) => made node
-                  | Moved (_, _, node) => made node),
-                 in_simp = in_simp};
-              val eq = at_source_fixed ctxt2 lhs (apply_views thy2 views lhs) (source th);
-            in source (if Thm.no_prems eq then store (Drule.export_without_context eq) else th) end);
+            in
+              {path = views, term = t, fields = th,
+               equation = stored_equation ctxt2 lhs views th NONE, forward = NONE,
+               origin =
+                (case leaves of
+                  Read (origin, _) => origin
+                | Pulled (_, _, node) => made node
+                | Moved (_, _, node) => made node),
+               in_simp = in_simp}: stored source_of
+            end);
         (*A leaf has a name unless its value is taken over from the member, or a source kept
           that is no source of the instance as an alias leads to it: simp rewrites the views
           to that source first, whichever clauses are transparent*)
@@ -5632,9 +5668,13 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           in not (exists (fn path => is_prefix (op =) path views) part_paths) end;
         val whole =
           whole_term |> Option.map (fn ((t, pos), _) =>
-            let val origin = From_Clause pos in
-              {path = [], term = t, fields = the_single (proved [(Read origin, ([], t))]),
-               forward = NONE, origin = origin, in_simp = false}
+            let
+              val origin = From_Clause pos;
+              val fields = the_single (proved [(Read origin, ([], t))]);
+            in
+              {path = [], term = t, fields = fields,
+               equation = stored_equation ctxt2 lhs [] fields NONE, forward = NONE,
+               origin = origin, in_simp = false}
             end);
         val instance = entry sources whole (map_index (has_name o #1) leaves_D);
         (*this member provides the nodes of its major chain that nothing provides yet*)

@@ -987,4 +987,153 @@ ML \<open>
       (Syntax.read_prop ctxt "\<forall>x y. monoid.mult ih.monoid x y = y"));
 \<close>
 
+subsection \<open>The equations that sources store\<close>
+
+text \<open>an instance whose hidden field becomes True on an argument; one whose source lies below
+  a view with a qualifier and has a hidden field that does not become True there, the instance
+  having the implication to it; one that keeps others = t as whole\<close>
+
+setup \<open>
+  I.def_params false ("og", "cond") \<^type_name>\<open>ordered_group\<close> ("'a group", "bool")
+    [("group", "G"), ("ord.le", "\<lambda>x y. x = y"), ("norm", "\<lambda>x. 0")] ["H"]
+  #> snd\<close>
+
+setup \<open>
+  I.def_params false ("oc", "u") \<^type_name>\<open>order\<close> ("'a set", "bool")
+    [("carrier", "G"), ("le", "\<lambda>x y. x = y")] ["H", "H"]
+  #> snd
+  #> I.def_params false ("oc", "c") \<^type_name>\<open>ordered_group\<close> ("'a set", "bool")
+    [("ord", "oc.u G H"), ("mult", "\<lambda>x y. x"), ("one", "undefined"), ("inv", "\<lambda>x. x"),
+     ("norm", "\<lambda>x. 0")] ["H"]
+  #> snd\<close>
+
+setup \<open>fn thy =>
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val concept_eqs =
+      map (#concept_eq o the o Concept_Type.get_instance thy)
+        [\<^const_name>\<open>oc.c\<close>, \<^const_name>\<open>oc.u\<close>];
+    val implication =
+      Goal.prove ctxt ["G", "H"] []
+        (Syntax.read_prop ctxt "concept (oc.c (G :: 'a set) H) \<Longrightarrow> concept (oc.u G H)")
+        (fn {context, ...} => asm_full_simp_tac (Simplifier.add_simps concept_eqs context) 1);
+  in Concept_Type.add_implication \<^const_name>\<open>oc.c\<close> implication thy end\<close>
+
+setup \<open>
+  I.def_params false ("grp", "wh") \<^type_name>\<open>group\<close> ("'a group", "bool")
+    [("monoid", "group.monoid G"), ("others", "G")] ["H"]
+  #> snd\<close>
+
+text \<open>A source stores its equation as at_source_fixed gives it on the instance on its
+  parameters, with the implication of the instance where add_implication gave one, and
+  source_equation instantiates it.  In a context that assumes implications, at_source_fixed
+  makes each source equation that has a premise, and one that no source uses changes none: the
+  two contexts give the same equations.  Where a parameter is an instance whose hidden field is
+  True, the premise of the source goes.  The stored equation has more premises, or other ones,
+  where the hidden field of the instance becomes True, so that the implication gives the premise
+  of a source below a view with a qualifier, and where the term below the views of major
+  parents, a parameter, becomes a term under such views.  So has the equation of others = t that
+  the record keeps\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val fixed =
+    Concept_Type.assume_implications
+      [\<^prop>\<open>concept int.group \<Longrightarrow> concept int.group\<close>] ctxt;
+  fun props f ctxt' t = Option.map (fn th => (Thm.prop_of th, Thm.hyps_of th)) (f ctxt' t);
+  fun same f t = props f ctxt t = props f fixed t;
+  fun expect_of f s prop =
+    let val t = Syntax.read_term ctxt s and p = Syntax.read_prop ctxt prop in
+      \<^assert> (props f ctxt t = SOME (p, []) andalso same f t andalso
+        same f (Logic.varify_global t))
+    end;
+  val expect = expect_of Concept_Type.source_equation;
+  val _ =
+    expect "ordered_group.group (og.triv int.group H)"
+      "ordered_group.group (og.triv int.group H) = int.group";
+  val _ =
+    expect "ordered_group.group (og.cond (G :: 'a group) H)"
+      ("concept (og.cond (G :: 'a group) H) \<Longrightarrow> concept G \<Longrightarrow> " ^
+        "ordered_group.group (og.cond G H) = G");
+  val _ =
+    expect "ordered_group.group (og.cond (G :: 'a group) True)"
+      "concept (G :: 'a group) \<Longrightarrow> ordered_group.group (og.cond G True) = G";
+  val _ =
+    expect "ordered_group.group (og.cond int.group True)"
+      "ordered_group.group (og.cond int.group True) = int.group";
+  val _ =
+    expect "ordered_group.group (og.triv (ordered_group.group (X :: 'a ordered_group)) H)"
+      ("concept (X :: 'a ordered_group) \<Longrightarrow> " ^
+        "ordered_group.group (og.triv (ordered_group.group X) H) = ordered_group.group X");
+  val _ =
+    expect "ordered_group.ord (oc.c (G :: 'a set) H)"
+      "concept (oc.u (G :: 'a set) H) \<Longrightarrow> ordered_group.ord (oc.c G H) = oc.u G H";
+  val _ =
+    expect "ordered_group.ord (oc.c (G :: 'a set) True)"
+      "ordered_group.ord (oc.c (G :: 'a set) True) = oc.u G True";
+  val expect_whole = expect_of Concept_Type.whole_equation;
+  val _ =
+    expect_whole "grp.wh (G :: 'a group) H"
+      "concept (grp.wh (G :: 'a group) H) \<Longrightarrow> concept G \<Longrightarrow> grp.wh G H = G";
+  val _ =
+    expect_whole "grp.wh (G :: 'a group) True"
+      "concept (G :: 'a group) \<Longrightarrow> grp.wh G True = G";
+  val _ = expect_whole "grp.wh int.group True" "grp.wh int.group True = int.group";
+\<close>
+
+text \<open>every stored source that source_equation gives, by the left side of its equation, and
+  the equation of others = t that the record keeps: on schematic parameters, and with each
+  parameter of a concept type an instance without parameters whose hidden field is True, the
+  first that fits\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  val instances = Concept_Type.instances thy;
+  val lhs = #1 o HOLogic.dest_eq o HOLogic.dest_Trueprop o Thm.concl_of;
+  val ground =
+    instances
+    |> filter (fn {params, constraint, ...}: Concept_Type.instance =>
+      null params andalso constraint = \<^Const>\<open>True\<close>)
+    |> map #const;
+  fun at_ground t =
+    let
+      fun pick (v as (_, T)) (tyenv, pairs) =
+        let
+          fun fits k =
+            SOME (Sign.typ_match thy (T, fastype_of k) tyenv, k) handle Type.TYPE_MATCH => NONE;
+        in
+          (case get_first fits ground of
+            SOME (tyenv', k) => (tyenv', (v, k) :: pairs)
+          | NONE => (tyenv, pairs))
+        end;
+      val (tyenv, pairs) = fold pick (Term.add_vars t []) (Vartab.empty, []);
+      val inst = map (fn ((xi, T), k) => (Var (xi, Envir.subst_type tyenv T), k)) pairs;
+    in
+      if null pairs then NONE
+      else SOME (Term.subst_atomic inst (Envir.subst_term_types tyenv t))
+    end;
+  val sources = maps #sources instances;
+  val stored =
+    filter (fn {path, in_simp, ...}: Concept_Type.source => null path orelse in_simp) sources;
+  val _ =
+    \<^assert> (stored |> forall (fn {equation, ...}: Concept_Type.source =>
+      props Concept_Type.source_equation fixed (lhs equation) =
+        SOME (Thm.prop_of equation, []) andalso
+      same Concept_Type.source_equation (lhs equation)));
+  val grounded =
+    stored |> map_filter (fn {equation, ...}: Concept_Type.source =>
+      Option.map (pair equation) (at_ground (lhs equation)));
+  val _ = \<^assert> (forall (same Concept_Type.source_equation o #2) grounded);
+  (*the premise of the source goes*)
+  val _ =
+    \<^assert> (grounded |> exists (fn (equation, t) =>
+      Thm.nprems_of (the (Concept_Type.source_equation ctxt t)) < Thm.nprems_of equation));
+  val wholes =
+    instances |> map (fn {const, params, ...}: Concept_Type.instance =>
+      Logic.varify_global (list_comb (const, params)));
+  val _ =
+    \<^assert> (exists (is_some o Concept_Type.whole_equation ctxt) wholes andalso
+      forall (same Concept_Type.whole_equation) (wholes @ map_filter at_ground wholes));
+\<close>
+
 end
