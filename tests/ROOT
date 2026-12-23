@@ -28,6 +28,7 @@ session Concept_Import_Test in "Import" = Concept +
     Transparent_Test
     Calculation_Test
     Argument_Test
+    Header_Consumes_Test
 
 session Concept_Instance_Test in "Instance" = Concept +
   description "
