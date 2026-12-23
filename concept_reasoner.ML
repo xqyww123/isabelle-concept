@@ -229,6 +229,7 @@ sig
   val without_cache_where: bool -> (Proof.context -> 'a -> 'b) -> Proof.context -> 'a -> 'b
   val auto_extraction: bool Config.T
   val extract_concepts: thm list -> Proof.context -> Proof.context
+  val extract_concepts_for_minilang: Proof.context -> attribute option
   val lookup_fact: Proof.context -> term -> thm option
   val lookup_candidates: Proof.context -> term -> thm list
   val lookup_table: Proof.context -> thm list
@@ -3778,11 +3779,17 @@ datatype intro_rule =
     {fact: Form.fact, concept_only: int option, entailment: bool,
      rows: (string * int option) list};
 
+(*an arbitrary structure of the concept C, as the texts say it*)
+fun arbitrary_structure ctxt C =
+  "an arbitrary " ^ quote (Proof_Context.extern_const ctxt C) ^ " structure";
+
 (*the first sentence where concept_intro refuses a conclusion about an arbitrary structure of
   the concept C*)
 fun arbitrary_conclusion ctxt C =
-  "A concept_intro rule cannot have a conclusion about an arbitrary " ^
-    quote (Proof_Context.extern_const ctxt C) ^ " structure.";
+  "A concept_intro rule cannot have a conclusion about " ^ arbitrary_structure ctxt C ^ ".";
+
+(*the sentence that names the attribute that declares the rule*)
+fun declare_instead attribute = "Please declare your rule [" ^ attribute ^ "] instead";
 
 (*that, and the shapes that a declaration of concept_intro refuses*)
 fun check_rule ctxt th =
@@ -4076,7 +4083,7 @@ fun extraction_verdict ctxt th =
        {intro = intro',
         text =
           "A concept_extraction rule " ^ verb ^ " have " ^ has ^ ". " ^
-            (if intro' then "Please declare your rule [concept_intro] instead" else ordinary)};
+            (if intro' then declare_instead "concept_intro" else ordinary)};
     (*the structure term of the conclusion, a concept fact where check_rule accepts the rule*)
     fun concluded_on () = #3 (the (dest_fact thy (Thm.concl_of rule)));
   in
@@ -8733,8 +8740,8 @@ fun check_rule_in context th =
           if is_some (schematic_head (Form.conclusion fact)) andalso
             (case extraction_verdict ctxt th of Accepted => true | _ => false)
           then
-            error (arbitrary_conclusion ctxt (Form.concept (Form.conclusion fact)) ^
-              " Please declare your rule [concept_extraction] instead")
+            error (arbitrary_conclusion ctxt (Form.concept (Form.conclusion fact)) ^ " " ^
+              declare_instead "concept_extraction")
           else error msg
       | _ => error msg)
   end;
@@ -9009,36 +9016,104 @@ fun take_indexed ths ctxt =
 
 val _ = Theory.setup (Context.theory_map (Proof_Context.Indexed_Facts.add 0 take_indexed));
 
+(*The warning where an extract_concepts that the user wrote does nothing (3.5): th, normal as
+  assumption destruction reads it, has a premise falling out of HOL, or the form of its
+  conclusion is a concept fact about an arbitrary structure (schematic_head, as check_rule reads
+  it).  th is read before it is fixed: in a theory the conclusion is passed over only where its
+  entry is put.  A form that cannot be made says nothing, as take_facts passes it over.  In a
+  theory the line goes on to the attribute that rule_attribute names, if any*)
+fun warn_nothing_extracted context th0 =
+  let
+    val ctxt = Context.proof_of context;
+    val th = normal ctxt th0;
+    val print = quote o Syntax.string_of_term ctxt;
+    fun nothing text = warning ("extract_concepts does nothing with a theorem " ^ text);
+    fun instead () =
+      (case context of
+        Context.Theory _ =>
+          (case rule_attribute ctxt th of
+            SOME Concept_Intro => ". " ^ declare_instead "concept_intro"
+          | SOME Concept_Extraction => ". " ^ declare_instead "concept_extraction"
+          | NONE => "")
+      | Context.Proof _ => "");
+    val concl = Thm.concl_of th;
+  in
+    (case meta_premise ctxt th of
+      SOME prem => nothing ("that has a meta premise falling out of HOL: " ^ print prem)
+    | NONE =>
+        (*without a schematic variable no form has one at its head*)
+        if not (Term.exists_subterm is_Var concl) then ()
+        else
+          (case try (Form.of_thm ctxt) th of
+            SOME (SOME fact) =>
+              let val form = Form.conclusion fact in
+                if is_some (schematic_head form) then
+                  nothing ("whose conclusion is about " ^
+                    arbitrary_structure ctxt (Form.concept form) ^ ": " ^
+                    print (HOLogic.dest_Trueprop concl) ^ instead ())
+                else ()
+              end
+          | _ => ()))
+  end;
+
+(*Whether an application of extract_concepts says where it is written what it does: on a
+  visible theory; on a level where speaks holds; elsewhere in a proof as a visible command, but
+  not while an assumption of a declaration is read (as on_theory_as), and at an inclusion, not
+  at an activation or an evaluation*)
+fun said_here (Context.Theory thy) = Context_Position.is_visible_global thy
+  | said_here (context as Context.Proof ctxt) =
+      if on_level context then speaks context
+      else
+        (case Context_Position.application_of ctxt of
+          Context_Position.Command =>
+            Context_Position.is_visible ctxt andalso
+              (Variable.is_body ctxt orelse Local_Theory.level ctxt > 0)
+        | Context_Position.Inclusion => true
+        | Context_Position.Activation => false
+        | Context_Position.Evaluation => false);
+
 (*The attribute extract_concepts.  On a fact of a proof, and on an assumption of a statement,
   the table of the concept cache is taken out (take_table_out), the theorem is taken apart as
   extract_concepts takes it, and it waits in Taken_Out with what it has given.  On a theorem of
   a theory, what the theorem puts when it is taken apart there goes into the table of the
   theory; its parts that are no concept facts are not recorded, for a theory has no lookup
-  table.  The application to a level of a local theory does nothing but warn where speaks
-  holds.  pos: where the attribute stands*)
-fun extract_declaration pos th context =
-  (case context of
-    Context.Theory thy =>
-      Context.Theory
-        (register_theory
-          (fn thy' =>
-            destruction_entries NONE NONE pos (Proof_Context.init_global thy') th
-            |> (fn {given, delta, ...} => (rows_of own_note given, [delta]))) thy)
-  | Context.Proof ctxt =>
-      if on_level context then
-        (if speaks context then
-           warn_local_context {deleted = false, in_proofs = true} "An extract_concepts fact" pos
-         else ();
-         context)
-      else
-        Context.Proof
-          (ctxt |> take_table_out |> take_apart [th] |-> (fn products =>
-            Taken_Out.map (fn ths => ths @ products @ [th]))));
+  table.  The application to a level of a local theory does nothing.  Where the user wrote the
+  attribute and said_here holds, it warns that it takes no effect there, on a level, and that
+  it does nothing with th, where it does nothing; pos: where it stands*)
+fun extract_declaration {user} pos th context =
+  let
+    val said = user andalso said_here context;
+    val _ =
+      if said andalso on_level context then
+        warn_local_context {deleted = false, in_proofs = true} "An extract_concepts fact" pos
+      else ();
+    val _ = if said then warn_nothing_extracted context th else ();
+  in
+    (case context of
+      Context.Theory thy =>
+        Context.Theory
+          (register_theory
+            (fn thy' =>
+              destruction_entries NONE NONE pos (Proof_Context.init_global thy') th
+              |> (fn {given, delta, ...} => (rows_of own_note given, [delta]))) thy)
+    | Context.Proof ctxt =>
+        if on_level context then context
+        else
+          Context.Proof
+            (ctxt |> take_table_out |> take_apart [th] |-> (fn products =>
+              Taken_Out.map (fn ths => ths @ products @ [th]))))
+  end;
 
 val _ =
   setup_attribute \<^binding>\<open>extract_concepts\<close>
-    (fn pos => Scan.succeed (Thm.declaration_attribute (extract_declaration pos)))
+    (fn pos => Scan.succeed (Thm.declaration_attribute (extract_declaration {user = true} pos)))
     "extracting the concept facts that follow from a theorem or lemma";
+
+(*the attribute extract_concepts that Minilang's notes apply (INDEX 5.5), not written by the user;
+  none where auto_concept_extraction hands the facts over*)
+fun extract_concepts_for_minilang ctxt =
+  if Config.get ctxt auto_extraction then NONE
+  else SOME (Thm.declaration_attribute (extract_declaration {user = false} Position.none));
 
 
 

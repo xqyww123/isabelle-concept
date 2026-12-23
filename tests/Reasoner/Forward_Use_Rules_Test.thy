@@ -1,9 +1,9 @@
 (*Forward-use rules (28 of CONCEPT_DESIGN_B_REASONING.md; part_d_plan.md 3.1, and the record of
   3.3): what the attributes concept_extraction and concept_intro make of a rule whose first
   premise is a concept fact, and what they say, in both modes.  What such a rule does in a
-  traversal is in Forward_Use_Items_Test (session Concept_Item_Rules_Test); the texts in proofs
-  and locales are in Local_Context_Warn_Test.  Each check is an assertion; what is checked goes
-  to forward_use_rules_test.out next to this theory*)
+  traversal is in Forward_Use_Items_Test (session Concept_Item_Rules_Test); the texts that a
+  registration in a local context takes no effect are in Local_Context_Warn_Test.  Each check
+  is an assertion; what is checked goes to forward_use_rules_test.out next to this theory*)
 theory Forward_Use_Rules_Test
   imports Concept.Concept
 begin
@@ -237,8 +237,10 @@ section \<open>A premise that is no formula of HOL (3.5, 28)\<close>
 
 text \<open>Both attributes refuse such a rule and quote the premise: a variable of type prop, one
   inside a premise, and an equation on propositions.  An equation on a type of HOL is a
-  formula.  The attribute extract_concepts takes nothing of such a theorem and says nothing, as
-  in a proof.\<close>
+  formula.  The attribute extract_concepts takes nothing of such a theorem and says so, as in a
+  proof; so too of a theorem whose conclusion is about an arbitrary structure, a bare schematic
+  variable or one applied to terms, and in a theory it names the attribute that declares the
+  rule, where there is one.\<close>
 
 axiomatization gn :: "nat \<Rightarrow> int grp" and g0 :: "int grp"
   where meta: "PROP P \<Longrightarrow> grp g0"
@@ -248,10 +250,17 @@ axiomatization gn :: "nat \<Rightarrow> int grp" and g0 :: "int grp"
     and meta_first: "(PROP P \<Longrightarrow> relc G) \<Longrightarrow> grp G"
     and meta_later: "grp (gprod G H) \<Longrightarrow> PROP P \<Longrightarrow> grp G"
     and hol_eq_later: "grp (gprod G H) \<Longrightarrow> n \<equiv> Suc m \<Longrightarrow> grp G"
+    and bare_intro: "grp G \<Longrightarrow> cmon (grp.mon G) \<Longrightarrow> cgrp G"
+    and applied_head: "relc (F n) \<Longrightarrow> grp (F (n :: nat))"
+    and below_view: "grp G \<Longrightarrow> concept (grp.mon G)"
 
 ML \<open>
 fun meta_text kind prem =
   "A " ^ kind ^ " rule cannot have a meta premise falling out of HOL: " ^ quote prem;
+(*what extract_concepts says of a theorem that it does nothing with*)
+fun nothing_text text = "extract_concepts does nothing with a theorem " ^ text;
+fun arbitrary_text C fact =
+  nothing_text ("whose conclusion is about an arbitrary " ^ quote C ^ " structure: " ^ quote fact);
 fun method_proves ctxt goal =
   let
     val tac =
@@ -277,10 +286,35 @@ in
   val _ = refused "concept_extraction" "meta_first" "PROP ?P \<Longrightarrow> relc ?G";
   val _ = refused "concept_extraction" "meta_later" "PROP ?P";
   val _ = check "concept_extraction" "hol_eq_later" "forward-use rule";
-  val _ = check "extract_concepts" "meta" "neither";
-  val _ = check "extract_concepts" "meta_inside" "neither";
-  val _ = check "extract_concepts" "meta_eq" "neither";
+  fun nothing name text =
+    check "extract_concepts" name (FR.shown ("neither", nothing_text text));
+  fun meta_nothing name prem =
+    nothing name ("that has a meta premise falling out of HOL: " ^ quote prem);
+  fun instead name C fact attribute =
+    check "extract_concepts" name (FR.shown ("neither",
+      arbitrary_text C fact ^ ". Please declare your rule [" ^ attribute ^ "] instead"));
+  (*no rule about an arbitrary structure either*)
+  fun no_rule name =
+    let
+      (*its warning is checked above*)
+      val thy' =
+        Exn.release (#1 (FR.said (FR.declared "extract_concepts"
+          (Global_Theory.get_thm \<^theory> name)) \<^theory>));
+      fun rules thy =
+        length (Concept_Reasoner.arbitrary_structure_rules (Proof_Context.init_global thy));
+    in FR.check_is ("extract_concepts, " ^ name ^ ": rules about an arbitrary structure")
+      (string_of_int (rules thy')) (string_of_int (rules \<^theory>)) end;
+  val _ = meta_nothing "meta" "PROP ?P";
+  val _ = meta_nothing "meta_inside" "\<And>n. PROP ?P \<Longrightarrow> grp (gn n)";
+  val _ = meta_nothing "meta_eq" "PROP ?P \<equiv> PROP ?Q";
   val _ = check "extract_concepts" "hol_eq" "table";
+  val _ = instead "bare_intro" "cgrp" "cgrp ?G" "concept_intro";
+  val _ = instead "pg" "grp" "grp ?G" "concept_extraction";
+  val _ = check "extract_concepts" "applied_head"
+    (FR.shown ("neither", arbitrary_text "grp" "grp (?F ?n)"));
+  (*its form is concept ?G*)
+  val _ = instead "below_view" "concept" "concept (grp.mon ?G)" "concept_intro";
+  val _ = List.app no_rule ["bare_intro", "pg", "applied_head", "below_view"];
 end
 \<close>
 
@@ -317,5 +351,143 @@ begin
       FR.check_is "a fact of a proof: the method" (method_proves \<^context> goal) "not proved";
   \<close>
 end
+
+text \<open>In a proof the attribute says the same without naming another attribute.  The hook, a
+  premise of the goal and Minilang's notes say nothing, and nothing is proved from such a fact.\<close>
+
+notepad
+begin
+  ML_val \<open>
+    val bare = \<^prop>\<open>\<And>G. grp G \<Longrightarrow> cmon (grp.mon G) \<Longrightarrow> cgrp G\<close>;
+    val applied = \<^prop>\<open>\<And>F n. relc (F n) \<Longrightarrow> grp (F (n :: nat))\<close>;
+    val goal = \<^prop>\<open>cgrp g0\<close>;
+    (*the assumption of prop, in the context that assumes it*)
+    fun assumed prop =
+      Assumption.add_assumes [Thm.cterm_of \<^context> prop] \<^context> |>> the_single;
+    val extract =
+      Attrib.attribute \<^context>
+        (Attrib.check_src \<^context> (Token.make_src ("extract_concepts", Position.none) []));
+    fun warnings f =
+      (case FR.said f () of
+        (Exn.Res _, ws) => space_implode " | " ws
+      | (Exn.Exn exn, _) => Exn.reraise exn);
+    fun applied_to atts prop =
+      let val (th, ctxt) = assumed prop
+      in warnings (fn () => Thm.proof_attributes atts th ctxt) end;
+    val _ = FR.check_is "extract_concepts in a proof, a bare variable, not visible"
+      (let val (th, ctxt) = assumed bare
+       in warnings (fn () => Thm.proof_attributes [extract] th (Context_Position.set_visible false ctxt))
+       end) "";
+    val _ = FR.check_is "extract_concepts in a proof, a bare variable"
+      (applied_to [extract] bare) (arbitrary_text "cgrp" "cgrp ?G");
+    val _ = FR.check_is "extract_concepts in a proof, a variable applied"
+      (applied_to [extract] applied) (arbitrary_text "grp" "grp (?F ?n)");
+    (*not in normal form: relc g0 \<Longrightarrow> cgrp ?G*)
+    val _ = FR.check_is "extract_concepts in a proof, a parameter inside"
+      (let
+         val ct = \<^cprop>\<open>relc g0 \<Longrightarrow> (\<And>G. cgrp G)\<close>;
+         val ctxt = #2 (Assumption.add_assumes [ct] \<^context>);
+       in warnings (fn () => Thm.proof_attributes [extract] (Thm.assume ct) ctxt) end)
+      (arbitrary_text "cgrp" "cgrp ?G");
+    val _ = FR.check_is "extract_concepts in a proof, a meta premise"
+      (applied_to [extract] \<^prop>\<open>PROP Q \<Longrightarrow> grp g0\<close>)
+      (nothing_text ("that has a meta premise falling out of HOL: " ^ quote "PROP Q"));
+    val _ = FR.check_is "the hook"
+      (let val (th, ctxt) = assumed bare
+       in warnings (fn () => Concept_Reasoner.extract_concepts [th] ctxt) end) "";
+    val minilang = Concept_Reasoner.extract_concepts_for_minilang;
+    val _ = FR.check_is "Minilang's value, auto_concept_extraction off and on"
+      (commas (map (Bool.toString o is_some o minilang)
+        [\<^context>, Config.put Concept_Reasoner.auto_extraction true \<^context>]))
+      "true, false";
+    val _ = FR.check_is "Minilang's notes" (applied_to (the_list (minilang \<^context>)) bare) "";
+    (*grp (gn 0) would be proved, its premise left as a condition, had the fact been a rule*)
+    val witness = \<^prop>\<open>grp (gn 0)\<close>;
+    val _ =
+      FR.check_is "a rule of a proof that is taken: the method"
+        (let val (th, ctxt) = assumed \<^prop>\<open>\<And>n. relc (gn n) \<Longrightarrow> grp (gn n)\<close>
+         in method_proves (#2 (Thm.proof_attributes [extract] th ctxt)) witness end)
+        "proved";
+    val _ =
+      FR.check_is "extract_concepts in a proof, a variable applied: the method"
+        (let val (th, ctxt) = assumed applied
+         in method_proves (#2 (Thm.proof_attributes [extract] th ctxt)) witness end)
+        "not proved";
+    val _ =
+      FR.check_is "the hook, a variable applied: the method"
+        (let val (th, ctxt) = assumed applied
+         in method_proves (Concept_Reasoner.extract_concepts [th] ctxt) witness end)
+        "not proved";
+    val _ = FR.check_is "a premise of the goal, a bare variable" (warnings (fn () =>
+      FR.check_is "a premise of the goal, a bare variable: the method"
+        (method_proves \<^context> (Logic.mk_implies (bare, goal))) "not proved")) "";
+  \<close>
+end
+
+section \<open>Where extract_concepts says that it does nothing (3.5)\<close>
+
+text \<open>Where the user wrote it: on the working context of a locale too, and once more on the
+  theory for each interpretation that the locale has there; not at an activation of what holds
+  it, nor while the arguments of a method or the assumptions of a locale or class are read.  In
+  the theory the line names another attribute ("named"), elsewhere not ("plain").\<close>
+
+ML \<open>
+local
+  (*the commands of text on this theory, and the lines that extract_concepts gives while they
+    run, sorted*)
+  fun said text =
+    let
+      val thy = \<^theory>;
+      val trs =
+        Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text;
+      fun run [] _ = ()
+        | run (tr :: trs) st =
+            (case Toplevel.command_errors tr st of
+              ([], SOME st') => run trs st'
+            | (errs, _) => error (cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs)));
+      val ((), ws) =
+        Thread_Messages.warnings (fn () => run trs (Toplevel.make_state (SOME (Context.Theory thy))));
+    in
+      ws |> filter (String.isPrefix "extract_concepts does nothing")
+      |> map (fn w => if String.isSubstring "Please declare" w then "named" else "plain")
+      |> sort_strings |> commas
+    end;
+  fun lines name text expected = FR.check_is ("extract_concepts says, " ^ name) (said text) expected;
+  val rule = "\<And>G. grp G \<Longrightarrow> cmon (grp.mon G) \<Longrightarrow> cgrp G";
+  fun in_proof text = "lemma True proof - " ^ text ^ " show True .. qed";
+in
+  val _ = lines "a theorem of the theory" "declare bare_intro [extract_concepts]" "named";
+  val _ = lines "a lemma of a locale, then its interpretations"
+    ("locale lw1 = fixes c :: nat begin lemmas r = bare_intro [extract_concepts] end " ^
+     "interpretation lw1 0 . " ^ in_proof "interpret lw1 1 .") "plain";
+  val _ = lines "a lemma of a locale, then a sublocale"
+    ("locale lw5 = fixes c :: nat begin lemmas r = bare_intro [extract_concepts] end " ^
+     "locale lw5' = fixes d :: nat sublocale lw5' \<subseteq> lw5 d .") "plain";
+  val _ = lines "a lemma of a locale interpreted before"
+    ("locale lw2 = fixes c :: nat interpretation lw2 0 . " ^
+     "context lw2 begin lemmas r = bare_intro [extract_concepts] end") "named, plain";
+  val _ = lines "a lemma of a class"
+    "class lwc = fixes cc :: 'a begin lemmas r = bare_intro [extract_concepts] end" "named, plain";
+  val _ = lines "an assumption of a locale"
+    ("locale lw6 = fixes c :: nat assumes a [extract_concepts]: \"" ^ rule ^ "\"") "plain";
+  val _ = lines "an assumption of a lemma"
+    ("lemma assumes a [extract_concepts]: \"" ^ rule ^ "\" shows True ..") "plain";
+  val _ = lines "assume" (in_proof ("{ assume a [extract_concepts]: \"" ^ rule ^ "\" }")) "plain";
+  val _ = lines "have" (in_proof ("have r [extract_concepts]: \"" ^ rule ^ "\" by (fact bare_intro)"))
+    "plain";
+  val _ = lines "note" (in_proof "note bare_intro [extract_concepts]") "plain";
+  val _ = lines "using" (in_proof "have True using bare_intro [extract_concepts] by simp") "plain";
+  val _ = lines "simp add" (in_proof "have True by (simp add: bare_intro [extract_concepts])")
+    "plain";
+  val inner = "axiomatization where inner: \"relc g0 \<Longrightarrow> (\<And>G. cgrp G)\" and relc_g0: \"relc g0\" ";
+  val _ = lines "a parameter inside" (inner ^ "declare inner [extract_concepts]") "plain";
+  val _ = lines "use_concept"
+    (inner ^ in_proof "use_concept \"\<And>K. cgrp K\" by (rule inner) (rule relc_g0)") "plain";
+  val _ = lines "a bundle: its definition" "bundle lw3 = bare_intro [extract_concepts]" "";
+  val _ = lines "a bundle: included in a proof, then into the theory"
+    ("bundle lw4 = bare_intro [extract_concepts] lemma True including lw4 by simp unbundle lw4")
+    "named, plain";
+end
+\<close>
 
 end
