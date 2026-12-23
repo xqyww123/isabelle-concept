@@ -3497,9 +3497,10 @@ type batch_mark =
 
 (*Whether the term of a batch at an index is a statement of its own: its marks for the whole
   statement govern only it, before those of the other terms; it is read after them and hands on
-  no mark.  Proof_Context.separate_statements: each term, a clause of a command (4.8) or a
-  proposition of a header's clause (design 6); separate_terms: those at the indices, the values of
-  an instance (4.6).  All terms share type inference and the placeholders.*)
+  no mark.  Proof_Context.separate_statements: each term, a clause of a command (4.8), a
+  proposition of a header's clause (design 6) or the right-hand side of an abbrevs element (9.1);
+  separate_terms: those at the indices, the values of an instance (4.6).  All terms share type
+  inference and the placeholders.*)
 structure Separate_Terms = Proof_Data (type T = int list fun init _ = []);
 val separate_terms = Separate_Terms.put;
 fun is_separate ctxt i =
@@ -4370,8 +4371,13 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
     val nodes = rev (fold (fn (i, t) => collect 0 (term_place i t) t) its []);
 
     fun structure_arg ({args, ...}: mark_node) = List.last args;
-    (*a structure mark: a whole term of the batch*)
-    fun whole ({kind, ...}: mark_node) (at: place) = kind = Mark andalso length (#path at) = 1;
+    (*a mark of the kind at the place: whether it is own (batch_mark), as one of the bracket never
+      is*)
+    fun own kind (at: place) = kind <> Bracket andalso is_separate ctxt (hd (#path at));
+    (*a structure mark: a whole term of the batch that is no statement of its own; in one that
+      is, a mark at the top is written after a term of the text (4.3)*)
+    fun whole ({kind, ...}: mark_node) (at: place) =
+      kind = Mark andalso length (#path at) = 1 andalso not (own kind at);
     (*the place is the whole e of a Trueprop e (5.10)*)
     fun whole_proposition ({path = i :: steps, ...}: place) =
           let
@@ -4415,9 +4421,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
                   drop (depth - run_depth) (map #typ binders))
               end));
 
-    (*a mark of the kind at the place: whether it is own (batch_mark), as one of the bracket never
-      is; its number in the bracket*)
-    fun own kind (at: place) = kind <> Bracket andalso is_separate ctxt (hd (#path at));
+    (*the number of a mark in its bracket*)
     val bracket_numbers =
       nodes |> map_filter (fn (m, at, nest) => if #kind m = Bracket then SOME (#path at, nest) else NONE);
     fun bracket_number (at: place) = AList.lookup (op =) bracket_numbers (#path at);

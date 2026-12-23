@@ -1995,6 +1995,59 @@ proof -
   show ?thesis by (rule TrueI)
 qed
 
+text \<open>A right-hand side that is entirely a mark: the mark is written after a term of the text, as
+  under a connective, and governs that right-hand side alone (fable/whole_mark_rhs.md).\<close>
+
+lemma fixes G :: "'a mg" and x y :: 'a
+  abbrevs ?g = "mg G \<lbrakk>structure\<rbrakk>"
+  shows "?g \<longrightarrow> x \<otimes> y = x"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a whole mark as a right-hand side, used in the conclusion"
+      (reads_prop ctxt "?thesis" "mg G \<longrightarrow> mg.mm G x y = x" andalso reads ctxt "?g" "mg G" andalso
+       bound_without_tvars ctxt ("g", 0));
+  \<close>
+  oops
+
+lemma fixes G :: "'a mg" and x y :: 'a
+  abbrevs ?g = "mg G \<lbrakk>structure\<rbrakk>"
+  assumes "?g"
+  shows "x \<otimes> y = x \<otimes> y"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a whole mark as a right-hand side, used as an assumption, as written out"
+      (assms_are ctxt ["mg G"] andalso reads_prop ctxt "?thesis" "mg.mm G x y = mg.mm G x y");
+  \<close>
+  oops
+
+lemma fixes G :: "'a mg"
+  abbrevs ?g = "mg G \<lbrakk>structure\<rbrakk>"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = check "a whole mark as a right-hand side gives the proof no mark"
+      (let val {block, outer, ...} = Proof_Context.marks_of \<^context>
+       in null block andalso null outer end andalso reads \<^context> "?g" "mg G");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
+ML \<open>
+val thy = \<^theory>;
+val statement = "lemma fixes G :: \"'a mg\" and x y :: 'a ";
+val _ = check_text "a whole mark as a right-hand side does not govern its sibling"
+  (run thy (statement ^ "abbrevs ?g = \"mg G \<lbrakk>structure\<rbrakk>\" and ?v = \"x \<otimes> y\" shows True oops"))
+  (SOME (no_structure ^ "At command \"lemma\""));
+(*a structure marked as a whole right-hand side: the error of the same mark under a connective*)
+val _ = ["G \<lbrakk>structure\<rbrakk>", "(G :: 'a mg) \<lbrakk>structure\<rbrakk>"] |> List.app (fn rhs =>
+  let
+    val alone = run thy (statement ^ "abbrevs ?K = \"" ^ rhs ^ "\" shows True oops");
+    val written = run thy (statement ^ "shows \"" ^ rhs ^ " \<and> True\" oops");
+  in check ("a marked structure as a whole right-hand side: " ^ rhs) (is_some alone andalso alone = written) end);
+\<close>
+
 text \<open>A variable bound by \<open>let\<close>, in a written structure, reads as its term written out there
   (fable/bound_structure.md).\<close>
 
@@ -2412,5 +2465,91 @@ val _ =
 val _ = check "not for fun"
   (syntax_error "fun rf :: \"nat \<Rightarrow> nat\" where \"rf n = ?p\" abbrevs ?p = \"n\"");
 \<close>
+
+
+section \<open>Bindings in the parse-time disambiguation (4.7, 9.1, §14 item 91)\<close>
+
+text \<open>Where a text has several parse trees, each tree is checked alone with the bindings substituted,
+  so a text with bindings reads as the text written out.  \<open>\<boxplus>\<close>, \<open>PICK\<close> and \<open>TEST\<close> are each
+  written for two constants: a text with one of them has two parse trees.\<close>
+
+definition dn :: "nat \<Rightarrow> nat \<Rightarrow> nat" where "dn x y = x + y"
+definition di :: "int \<Rightarrow> int \<Rightarrow> int" where "di x y = x + y"
+notation dn (infixl \<open>\<boxplus>\<close> 65) and di (infixl \<open>\<boxplus>\<close> 65)
+
+definition pick_nat :: "'a \<times> nat \<Rightarrow> bool" where "pick_nat p = True"
+definition pick_int :: "'a \<times> int \<Rightarrow> bool" where "pick_int p = True"
+notation pick_nat (\<open>PICK _\<close> [1000] 999) and pick_int (\<open>PICK _\<close> [1000] 999)
+
+definition test_mg :: "nat mg \<Rightarrow> bool" where "test_mg K = True"
+definition test_nat :: "nat \<Rightarrow> bool" where "test_nat n = True"
+notation test_mg (\<open>TEST _\<close> [1000] 999) and test_nat (\<open>TEST _\<close> [1000] 999)
+
+inductive dr :: "nat \<Rightarrow> bool" where
+  a: "dr n" if "?a \<boxplus> ?a = ?a" abbrevs ?a = "0::nat"
+
+ML \<open>
+val ctxt = \<^context>;
+val thy = \<^theory>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+val _ = check "the type of a binding chooses the parse tree of a rule"
+  (same_rule @{thm dr.a} "dn 0 0 = (0::nat) \<Longrightarrow> dr n");
+val _ = check "control: a binding without a type leaves the rule ambiguous"
+  (case run thy ("inductive dr2 :: \"nat \<Rightarrow> bool\" where " ^
+      "\"dr2 n\" if \"?a \<boxplus> ?a = ?a\" abbrevs ?a = \"x\"") of
+    SOME msg => String.isSubstring "2 terms are type correct" msg
+  | NONE => false);
+val _ = check "Specification.parse_prop_abbrevs: the type of a binding chooses the parse tree"
+  (Syntax.check_prop ctxt (Specification.parse_prop_abbrevs ctxt [(("a", 0), "0::nat")] "?a \<boxplus> ?a = ?a")
+    aconv Syntax.read_prop ctxt "(0::nat) \<boxplus> 0 = 0");
+
+(*the mark in another proposition: no tree sees it, as written out; a binding no longer hides its
+  right-hand side from the trees*)
+val statement = "lemma fixes G :: \"'a grp\" and x y :: 'a ";
+fun no_tree_well_formed text =
+  (case run thy (statement ^ text) of
+    SOME msg => String.isPrefix "Ambiguous input" msg andalso
+      String.isSubstring "no structure here provides it" msg
+  | NONE => false);
+val _ = check "control: written out, a mark in another proposition leaves no tree well-formed"
+  (no_tree_well_formed
+    "assumes \"grp G \<lbrakk>structure\<rbrakk>\" shows \"PICK (x \<otimes> y, 0::nat)\" oops");
+val _ = check "a binding in the ambiguous text, the mark in another proposition: as written out"
+  (no_tree_well_formed ("abbrevs ?p = \"x \<otimes> y\" assumes \"grp G \<lbrakk>structure\<rbrakk>\" " ^
+    "shows \"PICK (?p, 0::nat)\" oops"));
+\<close>
+
+lemma fixes G :: "'a grp" and x y :: 'a
+  abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
+  shows "?g \<longrightarrow> PICK (x \<otimes> y, 0::nat)"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a mark in a right-hand side governs the tree being checked"
+      (reads_prop ctxt "?thesis" "grp G \<lbrakk>structure\<rbrakk> \<longrightarrow> PICK (x \<otimes> y, 0::nat)" andalso
+       reads_prop ctxt "?thesis" ("grp G \<longrightarrow> pick_nat (" ^ on "G" "x" "y" ^ ", 0::nat)"));
+  \<close>
+  oops
+
+lemma fixes G :: "'a grp" and x y :: 'a
+  abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
+  shows "?g \<and> ?g \<longrightarrow> PICK (x \<otimes> y, 0::nat)"
+proof -
+  ML_val \<open>
+    val _ = check "the same right-hand side with a mark twice in one proposition"
+      (reads_prop \<^context> "?thesis" ("grp G \<and> grp G \<longrightarrow> pick_nat (" ^ on "G" "x" "y" ^ ", 0::nat)"));
+  \<close>
+  oops
+
+lemma fixes G :: "nat mg"
+  structure "qf G" :: "nat mg" (is ?X)
+  abbrevs ?K = "qf G"
+  shows "TEST ?X \<and> TEST ?K"
+proof -
+  ML_val \<open>
+    val _ = check "(is ?X) and abbrevs choose the parse tree (§14 item 91)"
+      (reads_prop \<^context> "?thesis" "test_mg (qf G) \<and> test_mg (qf G)");
+  \<close>
+  oops
 
 end

@@ -548,7 +548,7 @@ text \<open>A mark in one right-hand side does not govern its sibling. A mark
 
 concept 'a ab_parent = ab_mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
 concept 'a ab_sibling = "'a ab_parent" + other: "'a ab_parent"
-  + abbrevs ?s = "(other :: 'a ab_parent) \<lbrakk>structure\<rbrakk>" and ?m = ab_mult
+  + abbrevs ?s = "ab_parent other \<lbrakk>structure\<rbrakk>" and ?m = ab_mult
   + assumes h [recorded "?m"]: "ab_parent G \<lbrakk>structure\<rbrakk> \<Longrightarrow> ?m x x = x"
       for G :: "'a ab_parent" and x :: 'a
 lemma (in ab_sibling) own: "?m = ab_parent.ab_mult (ab_sibling.ab_parent \<S>)" by (rule refl)

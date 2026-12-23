@@ -1120,6 +1120,38 @@ val _ = check "the type of the structure not known, owners of two concepts: no c
   | Exn.Res _ => false);
 \<close>
 
+section \<open>A right-hand side that is entirely a mark after a proposition (5.10)\<close>
+
+text \<open>A statement's abbrevs right-hand side is checked on its own: there such a mark is refused, as
+  below a connective; written with its concept, it reads (fable/whole_mark_rhs.md).\<close>
+
+ML \<open>
+fun in_group rhs =
+  complaint \<^theory> ("context group begin lemma fixes K :: \"'a set\" abbrevs ?h = \"" ^ rhs ^
+    "\" assumes \"?h\" shows True oops end");
+val _ = check "a whole 5.10 mark as a right-hand side is refused on its own"
+  (String.isPrefix "The marked term \"sub K\" must be a concept fact"
+    (in_group "sub K \<lbrakk>structure\<rbrakk>"));
+val _ = check "written with its concept, it reads"
+  (in_group "Instance_Test.group (sub K) \<lbrakk>structure\<rbrakk>" = "no error");
+\<close>
+
+context group begin
+lemma fixes K :: "'a set"
+  abbrevs ?h = "Instance_Test.group (sub K) \<lbrakk>structure\<rbrakk>"
+  assumes "?h"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "the assumption, as written out"
+      (eq_list (op aconv) (map Thm.prop_of (Proof_Context.get_thms ctxt "assms"),
+        [Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> K)"]));
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+end
+
 section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>
 
 context
