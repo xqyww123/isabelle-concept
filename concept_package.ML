@@ -1488,6 +1488,13 @@ fun as_stored (facts: Attrib.fact list) (stored: (string * thm list) list) : Att
 fun save_hint th =
   Thm.has_name_hint th ? Thm.put_name_hint (Thm.get_name_hint th);
 
+(*the variables of the values of attribute arguments from index 0, as those of a stored
+  theorem are (Expression.prep_goal)*)
+val zero =
+  Morphism.morphism "Concept_Package.zero"
+   {binding = [], typ = [K (Logic.type_map Term_Subst.zero_var_indexes)],
+    term = [K Term_Subst.zero_var_indexes], fact = []};
+
 (*the consumes of a rule counts premises from the front, the concept premises among them: with n
   premises put in front, a count that is there grows by n*)
 fun shift_consumes n th =
@@ -1564,7 +1571,7 @@ fun export_thm A (name_pos, th) lthy =
   | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
 
 (*the theorems by export_thm, the arguments of the attributes by morphism, both of the same A
-  and lthy*)
+  and lthy; the values of the arguments from index 0, as the theorems are (zero)*)
 fun export A facts lthy =
   let
     val psi = morphism A lthy;
@@ -1577,7 +1584,7 @@ fun export A facts lthy =
         end);
     val global =
       Attrib.map_thms #2 exported
-      |> Attrib.map_facts ((map o map) (Token.transform psi))
+      |> Attrib.map_facts ((map o map) (Token.transform (psi $> zero)))
       |> attributes_on_theorems;
   in ((Attrib.map_thms #1 exported, Global global), lthy') end;
 
@@ -1753,7 +1760,8 @@ fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
       their attributes, each fact as a fact that exists already
       (Global_Facts.leaving).  So a fact that no attribute changes is the rule
       of its component.  A theorem has its variables from index 0, as global
-      facts have, and keeps its name hint*)
+      facts have, and keeps its name hint; the values of the arguments have
+      their variables from index 0 too (zero)*)
     val to_theory =
       let
         val thy_ctxt = Proof_Context.init_global thy1;
@@ -1765,8 +1773,8 @@ fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
       in
         Morphism.morphism "Concept_Package.define"
          {binding = [K (Morphism.binding leave)],
-          typ = [K (Morphism.typ leave)],
-          term = [K (Morphism.term leave)],
+          typ = [K (Morphism.typ (leave $> zero))],
+          term = [K (Morphism.term (leave $> zero))],
           fact = [K (map (fn th =>
             Morphism.thm leave th |> Drule.zero_var_indexes |> save_hint th))]}
         |> Morphism.set_context thy1
