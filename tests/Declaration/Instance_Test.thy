@@ -369,7 +369,13 @@ ML \<open>
 
 text \<open>others = t that gives a leaf beside a clause on the major chain, every leaf being stored as
   it is read of t: x = t is kept for the proof obligation of x alone, and t is no source.
-  Nothing is kept where others gives no leaf, where a value differs, or where t is a source\<close>
+  Nothing is kept where others gives no leaf, where a value differs, where t is a source, or
+  where t is of another type instance, though the leaf that others gives has its type (int.tw3)\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>tw\<close>, args = [a, ("'b", \<^sort>\<open>type\<close>)],
+    parent = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>),
+    items = [field "x" \<^typ>\<open>'a\<close>, field "y" \<^typ>\<open>'b\<close>]} #> snd\<close>
 
 setup \<open>fn thy =>
   let
@@ -379,6 +385,14 @@ setup \<open>fn thy =>
       [("monoid", "int.monoid"), ("inv", "uminus"), ("others", "int.group")] thy;
     val (_, thy) = I.def_global ("int", "g8") ([I.intT], \<^type_name>\<open>group\<close>)
       [("monoid", "int.monoid"), ("others", "int.g4")] thy;
+    val (_, thy) = I.def_global ("int", "tw0") ([I.intT, I.intT], \<^type_name>\<open>tw\<close>)
+      [("monoid", "int.monoid"), ("x", "0"), ("y", "0")] thy;
+    val (_, thy) = I.def_global ("int", "tw1") ([I.intT, \<^typ>\<open>nat\<close>], \<^type_name>\<open>tw\<close>)
+      [("monoid", "int.monoid"), ("x", "0"), ("y", "0")] thy;
+    val (_, thy) = I.def_global ("int", "tw2") ([I.intT, \<^typ>\<open>nat\<close>], \<^type_name>\<open>tw\<close>)
+      [("monoid", "int.monoid"), ("y", "0"), ("others", "int.tw1")] thy;
+    val (_, thy) = I.def_global ("int", "tw3") ([I.intT, \<^typ>\<open>nat\<close>], \<^type_name>\<open>tw\<close>)
+      [("monoid", "int.monoid"), ("y", "0"), ("others", "int.tw0")] thy;
   in thy end\<close>
 
 ML \<open>
@@ -390,7 +404,8 @@ ML \<open>
     \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>int.g6\<close>))) =
       [[\<^const_name>\<open>group.monoid\<close>]]);
   val _ = \<^assert> (Thm.is_reflexive (Simplifier.rewrite ctxt \<^cterm>\<open>int.g6\<close>));
-  val _ = \<^assert> (forall (is_none o whole) ["int.g7", "int.g8", "cg.int"]);
+  val _ = \<^assert> (whole "int.tw2" = SOME \<^prop>\<open>int.tw2 = int.tw1\<close>);
+  val _ = \<^assert> (forall (is_none o whole) ["int.g7", "int.g8", "cg.int", "int.tw3"]);
 \<close>
 
 text \<open>others = t of a concept below that of the instance, under a premise: t under the views

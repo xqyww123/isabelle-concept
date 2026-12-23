@@ -1881,14 +1881,19 @@ fun value_of_equation (lhs, rhs) =
       else NONE
   | _ => NONE);
 
+(*schematic variables of the names and types xs, named apart from the schematic variables of ts
+  and from one another*)
+fun vars_apart ts xs =
+  map2 (fn x => fn (_, T) => Var ((x, 0), T))
+    (Name.variant_list (map (#1 o #1) (fold Term.add_vars ts [])) (map #1 xs)) xs;
+
 (*A value \<lambda>xs. b as b with a schematic variable in place of each x, the variables outermost
   first, named apart from the schematic variables of ts; with the constant at the head of b.
   None where b has no constant at its head*)
 fun value_body ts v =
   let
     val (xs, b) = Term.strip_abs v;
-    val names = Name.variant_list (map (#1 o #1) (fold Term.add_vars ts [])) (map #1 xs);
-    val bound = map2 (fn x => fn (_, T) => Var ((x, 0), T)) names xs;
+    val bound = vars_apart ts xs;
     val body = Term.subst_bounds (rev bound, b);
   in
     (case Term.head_of body of
@@ -2386,6 +2391,11 @@ fun skeleton_value thy t =
 fun value_at thy ct =
   skeleton_value thy (Thm.term_of ct) |> Option.map (at_cterm ct o Thm.transfer thy);
 
+(*the name x.f of leaf j of an instance; none for a leaf without one (named_leaves)*)
+fun leaf_fact_name thy ({name, concept, named, ...}: instance_entry) j =
+  if nth named j then SOME (Long_Name.append name (implode_path (leaf_path thy concept j)))
+  else NONE;
+
 (*The instance whose leaf a selector on a structure reads, as the reading walks: below the views
   of major parents, and through the slot of a view with a qualifier that holds a leaf, a slot
   that a header maps included.  The instance, the instance term, the number of the leaf, and the
@@ -2561,45 +2571,45 @@ fun select ctxt ct =
       then SOME th else NONE)
   end;
 
-(*t with every field of a structure in it read by select, the values read in turn, until nothing is
-  left to read: on terms, without the simplifier and without a search*)
-fun read_values ctxt =
+(*t with every field of a structure in it read by sel, which gives the value of a selector on a
+  structure as select does, the values read in turn, until nothing is left to read: on terms,
+  without the simplifier and without a search*)
+fun read_by ctxt sel =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun value (t as Const (c, _) $ _) =
           (case get_kind thy c of
-            SOME (Leaf_Sel _) =>
-              select ctxt (Thm.cterm_of ctxt t) |> Option.map (Thm.term_of o Thm.rhs_of)
+            SOME (Leaf_Sel _) => sel (Thm.cterm_of ctxt t) |> Option.map (Thm.term_of o Thm.rhs_of)
           | _ => NONE)
       | value _ = NONE;
   in Pattern.rewrite_term thy [] [value] end;
 
-(*t read to the end as read_values reads it, and the leaves of instances that do not unfold in
-  it read too, in rounds: the value; unfolds: whether no such leaf was read; equations: the names
-  x.f of those leaves, in the order met, without the leaves that have none (named_leaves)*)
-fun read_unfolding ctxt t =
+(*that of read_by with select*)
+fun read_values ctxt = read_by ctxt (select ctxt);
+
+(*v, as read_values reads it, read on to the end, also under a binder, where select leaves a leaf
+  of an instance that does not unfold: by the value of that leaf.  The value; unfolds: whether no
+  such leaf was read; equations: the names x.f of those leaves, in the order met, without the
+  leaves that have none (named_leaves)*)
+fun read_unfolding ctxt v =
   let
     val thy = Proof_Context.theory_of ctxt;
     val all = put_request_in_force (request_values All_Instances ctxt);
-    fun folded u =
-      if Term.is_open u orelse not (reads_folded_leaf thy u) then NONE
-      else select all (Thm.cterm_of ctxt u) |> Option.map (pair u o Thm.term_of o Thm.rhs_of);
-    fun reads (u as f $ w) = (case folded u of SOME r => [r] | NONE => reads f @ reads w)
-      | reads (Abs (_, _, b)) = reads b
-      | reads _ = [];
-    fun name u =
-      (case instance_leaf thy u of
-        SOME ({name, concept, named, ...}, _, j, _) =>
-          if nth named j then SOME (Long_Name.append name (implode_path (leaf_path thy concept j)))
-          else NONE
-      | NONE => NONE);
-    fun read v (unfolds, names) =
-      (case distinct (op aconv o apply2 #1) (reads v) of
-        [] => (v, {unfolds = unfolds, equations = names})
-      | rs =>
-          read (read_values ctxt (Pattern.rewrite_term thy rs [] v))
-            (false, distinct (op =) (names @ map_filter (name o #1) rs)));
-  in read (read_values ctxt t) (true, []) end;
+    val read = Unsynchronized.ref [];
+    fun sel ct =
+      (case select ctxt ct of
+        NONE =>
+          let val u = Thm.term_of ct in
+            if reads_folded_leaf thy u
+            then select all ct |> Option.map (tap (fn _ => Unsynchronized.change read (cons u)))
+            else NONE
+          end
+      | th => th);
+    val v' = read_by ctxt sel v;
+    val leaves = rev (! read);
+    fun name u = Option.mapPartial (fn (inst, _, j, _) => leaf_fact_name thy inst j)
+      (instance_leaf thy u);
+  in (v', {unfolds = null leaves, equations = distinct (op =) (map_filter name leaves)}) end;
 
 (*a value of a field as it is compared with another: rewritten by the selector Simpset with the
   values of all instances, with nothing assumed, then once more with the values that begin with a
@@ -2747,6 +2757,12 @@ fun node_equations_on thy (views: string list) =
             | _ => NONE))
       | _ => [])
     end);
+
+(*the right side of the node equation node at u, an instance of its left side*)
+fun node_term thy u node =
+  let val prop = stored_prop node in
+    instantiated (Pattern.match thy (lhs_of prop, u) (Vartab.empty, Vartab.empty)) (rhs_of prop)
+  end;
 
 (*a node by its other names, one node equation applied: where M is N or leads below it by
   views M', the path with c and N replaced by the views of r; with the number of the views M'
@@ -3304,36 +3320,46 @@ fun fields_of thy p t =
       | (_, (View_Child {views, parent, ...}, _)) =>
           fields_of thy parent (view_at thy p views t));
 
-(*The values of these fields, selectors on parts of what is declared, read to the end, also
-  through the leaves of instances that do not unfold.  Left out: a field that has no value, or one
-  that begins with a pattern; a value whose body has no constant at its head, as a parameter; one
-  whose body is UNIV, or, of an instance, the same field of a parameter, as the product of a
-  subgroup is that of its group.  Of a concept the same field of another part is kept: the field
-  is shared*)
+(*The values of these fields, selectors on parts of what is declared, as the user's simp reads
+  them (read_values); and where reading on through the leaves of instances that do not unfold
+  gives another value, that one too (read_unfolding).  Left out: a field that has no value, or
+  one that begins with a pattern; a value whose body has no constant at its head, as a
+  parameter; one whose body is UNIV, or, of an instance, the same field of a parameter, as the
+  product of a subgroup is that of its group, or a read of a leaf of an instance that does not
+  unfold.  Of a concept the same field of another part is kept: the field is shared*)
 fun add_values {declared, from_instance, conditions} fields thy =
   let
     val ctxt = Proof_Context.init_global thy;
     fun same_field c (Const (c', _) $ w) =
           from_instance andalso c = c' andalso is_none (dest_head thy (#2 (strip_views thy w)))
       | same_field _ _ = false;
-    fun value_read (t as (const as Const (c, _)) $ part) =
+    fun value_reads (t as (const as Const (c, _)) $ part) =
       let
-        val (v, {unfolds, equations}) = apfst Envir.beta_eta_contract (read_unfolding ctxt t);
-        val (part', v') = apply2 Logic.varify_global (part, v);
+        fun entry v (unfolds, equations) =
+          let
+            val v = Envir.beta_eta_contract v;
+            val (part', v') = apply2 Logic.varify_global (part, v);
+          in
+            if v aconv t then NONE
+            else
+              (case value_body [part', v'] v' of
+                SOME (c', (body, bound)) =>
+                  if is_UNIV body orelse same_field c body orelse reads_folded_leaf thy body
+                  then NONE
+                  else
+                    SOME (c',
+                     {value = body, bound = bound, const = Logic.varify_types_global const,
+                      part = part', declared = declared, from_instance = from_instance,
+                      conditions = conditions, unfolds = unfolds, equations = equations})
+              | NONE => NONE)
+          end;
+        val v0 = read_values ctxt t;
+        val (v1, {unfolds, equations}) = read_unfolding ctxt v0;
       in
-        if v aconv t then NONE
-        else
-          (case value_body [part', v'] v' of
-            SOME (c', (body, bound)) =>
-              if is_UNIV body orelse same_field c body orelse reads_folded_leaf thy body then NONE
-              else
-                SOME (c',
-                 {value = body, bound = bound, const = Logic.varify_types_global const,
-                  part = part', declared = declared, from_instance = from_instance,
-                  conditions = conditions, unfolds = unfolds, equations = equations})
-          | NONE => NONE)
+        map_filter I
+          [entry v0 (true, []), if unfolds then NONE else entry v1 (false, equations)]
       end;
-    val reads = Symtab.make_list (map_filter value_read fields);
+    val reads = Symtab.make_list (maps value_reads fields);
   in
     thy |> Value_Reads.map (reads |> Symtab.fold (fn (c, rs) =>
       Symtab.map_default (c, Symtab.empty) (Symtab.update (declared, rs))))
@@ -3416,21 +3442,13 @@ fun value_by_rewrites ctxt t =
 
 (** names of one structure **)
 
-(*the parts of a structure t of the node of p, each with its node: t and what the views of its
-  major chain make of it, then the parts of each view with a qualifier, in the order of children*)
+(*the parts of a structure t of the node of p: t and what the views of its major chain make of
+  it, then the parts of each view with a qualifier, in the order of children*)
 fun parts_of thy p t =
-  let
-    fun chain q u =
-      (q, u) ::
-        (case super_of thy q of
-          SOME (q', v) => chain q' (apply_views thy (the_list v) u)
-        | NONE => []);
-  in
-    chain p t @
-      maps (fn (_, (View_Child {views, parent, ...}, _)) =>
-          parts_of thy parent (view_at thy p views t)
-        | _ => []) (children thy p)
-  end;
+  (t :: up_major_chain thy t) @
+    maps (fn (_, (View_Child {views, parent, ...}, _)) =>
+        parts_of thy parent (view_at thy p views t)
+      | _ => []) (children thy p);
 
 (*the parts of t, a structure of the node of p, without repetition, each with the first part that
   has its type and its leaves: the parts of a variable structure, the leaves read to the end
@@ -3439,19 +3457,21 @@ fun first_parts thy p t =
   let
     val ctxt = Proof_Context.init_global thy;
     val S = Free ("S", fastype_of t);
-    fun leaves (q, u) =
-      map_index (fn (j, _) => Envir.beta_eta_contract (read_values ctxt (read_leaf thy q j u)))
-        (flat_leaves thy q);
+    fun leaves u =
+      let val q = concept_of_structure thy u in
+        map_index (fn (j, _) => Envir.beta_eta_contract (read_values ctxt (read_leaf thy q j u)))
+          (flat_leaves thy q)
+      end;
     val parts =
-      parts_of thy p S |> distinct (op aconv o apply2 #2)
-      |> map (fn part as (_, u) => (u, (fastype_of u, leaves part)));
+      parts_of thy p S |> distinct (op aconv) |> map (fn u => (u, (fastype_of u, leaves u)));
     fun same ((T, ls), (T', ls')) = T = T' andalso eq_list (op aconv) (ls, ls');
     fun first key = #1 (the (find_first (fn (_, key') => same (key, key')) parts));
   in map (fn (u, key) => apply2 (subst_free [(S, t)]) (u, first key)) parts end;
 
-(*of the declaration name, the values that are structures: of fields with arguments, as the table
-  of values has them, also those that do not unfold, and of the equations of rewrites and the like
-  (rewrite_read): c part ?x1 ... ?xn with its value*)
+(*of the declaration name, the values that are structures: of fields with arguments, as the
+  table of values has them, also those that do not unfold, and of the equations of rewrites and
+  the like (rewrite_read): c part ?x1 ... ?xn with its value, each applied to variables in place of
+  the arguments that eta-contraction took off the value*)
 fun structure_values thy name =
   let
     val fields =
@@ -3460,17 +3480,23 @@ fun structure_values thy name =
     val rewrites =
       Symtab.fold (append o map_filter (rewrite_read thy) o #2) (selector_values thy) []
       |> filter (fn {declared, ...} => declared = name);
-  in
-    (fields @ rewrites) |> map_filter (fn {value, bound, const, part, ...}: value_read =>
-      if is_some (owner_of_type thy (fastype_of value))
-      then SOME (list_comb (const $ part, bound), value) else NONE)
-  end;
+    fun applied ({value, bound, const, part, ...}: value_read) =
+      let
+        val lhs = list_comb (const $ part, bound);
+        val (Ts, U) = strip_type (fastype_of value);
+        val xs = vars_apart [lhs, value] (map (pair "x") Ts);
+      in
+        if is_some (owner_of_type thy U)
+        then SOME (list_comb (lhs, xs), list_comb (value, xs)) else NONE
+      end;
+  in map_filter applied (fields @ rewrites) end;
 
 (*Pairs (u, u') of two names of one structure, the parameters, S and the type variables
   schematic.  Of an instance: each part u of it with what a source gives for the first part
   that has the leaves of u and for which a source gives something.  Of a concept: each part u
   below one of its own views with a qualifier that has the leaves of an earlier part, u' the
-  first such part; the two are equal where concept S holds.  Then those of structure_values*)
+  first such part; the two are equal where concept S holds; and the node equations of its own
+  views whose right side is no part of S.  Then those of structure_values*)
 fun equal_parts thy name =
   (case get_instance_entry thy name of
     SOME {const, concept, params, sources, ...} =>
@@ -3500,9 +3526,16 @@ fun equal_parts thy name =
         val own = map #name views;
         fun below_own (Const (c, _) $ w) = w aconv S andalso member (op =) own c orelse below_own w
           | below_own _ = false;
+        (*the node equations at S whose right side is no part of S; first_parts gives the others*)
+        fun node_pairs ({const, nodes, ...}: view_entry) =
+          nodes
+          |> filter_out (fn (_, node) => is_Var (#2 (strip_views thy (rhs_of (stored_prop node)))))
+          |> map (fn (N, node) =>
+              let val u = apply_views thy N (const $ S) in (u, node_term thy u node) end);
       in
-        first_parts thy (map TFree args, name) S
-        |> filter (fn (u, u') => not (u aconv u') andalso below_own u)
+        (first_parts thy (map TFree args, name) S
+          |> filter (fn (u, u') => not (u aconv u') andalso below_own u)) @
+        maps node_pairs views
         |> map (apply2 Logic.varify_global)
       end) @ structure_values thy name;
 
@@ -4112,18 +4145,19 @@ fun named_candidate name th =
 fun leaf_fact ctxt t =
   let val thy = Proof_Context.theory_of ctxt in
     (case instance_leaf thy t of
-      SOME ({name, concept, named, ...}, x, j, _) =>
-        if nth named j andalso read_leaf thy concept j x aconv t then
-          let val fact = Long_Name.append name (implode_path (leaf_path thy concept j)) in
-            if Facts.defined (Proof_Context.facts_of_fact ctxt fact) fact then
+      SOME (inst as {concept, ...}, x, j, _) =>
+        (case leaf_fact_name thy inst j of
+          SOME fact =>
+            if read_leaf thy concept j x aconv t andalso
+              Facts.defined (Proof_Context.facts_of_fact ctxt fact) fact
+            then
               let val text = #2 (Proof_Context.markup_extern_fact ctxt fact) in
                 (case try (Sledgehammer_Util.thms_of_name ctxt) text of
                   SOME [th] => SOME (text, th)
                 | _ => NONE)
               end
             else NONE
-          end
-        else NONE
+        | NONE => NONE)
     | NONE => NONE)
   end;
 
@@ -4939,18 +4973,13 @@ fun where_clauses thy name =
     val S = #S (header_context thy name);
     fun clauses ({name = v, qualifier, const, parent = p, slots, nodes, ...}: view_entry) =
       let
-        fun node_term N path node =
-          let val prop = stored_prop node in
-            (case matches thy (lhs_of prop, apply_views thy N (const $ S))
-                (Vartab.empty, Vartab.empty) of
-              SOME env => instantiated env (rhs_of prop)
-            | NONE => raise Fail ("where_clauses: " ^ implode_path path))
-          end;
         fun take_given _ [] = []
           | take_given seen ((N, node) :: rest) =
               let val (path, js) = node_of thy p N in
                 if exists (member (op =) seen) js then []
-                else ((path, js), node_term N path node) :: take_given (js @ seen) rest
+                else
+                  ((path, js), node_term thy (apply_views thy N (const $ S)) node) ::
+                    take_given (js @ seen) rest
               end;
         fun value j =
           (case nth slots j of

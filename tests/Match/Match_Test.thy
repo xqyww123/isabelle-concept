@@ -1,6 +1,7 @@
 (*What a goal speaks of (Concept_Match.structures) and what a rule says there
   (Concept_Match.matches): the structures and their parts, their order and their number; the
-  estimates against the copies that of_concept makes; what the caller does not ask for*)
+  estimates against the copies that of_concept makes; what the caller does not ask for; whether a
+  concept fact holds without a condition (Concept_Match.holds)*)
 theory Match_Test
   imports Match_Base
 begin
@@ -266,6 +267,9 @@ begin
     val _ =
       Check.structures \<^context> "the value of a component of a variable"
         (["ring.plus R x y = z"], []) [("R", "")];
+    val _ =
+      Check.structures \<^context> "a field that ring shares"
+        (["x \<in> monoid.carrier (ring.monoid R)"], []) [];
 
     (*the estimates on them, and on a substructure of an instance*)
     val rules =
@@ -528,9 +532,11 @@ subsection \<open>Instances with clauses that are not transparent\<close>
 
 text \<open>A leaf that does not unfold stays as it is written, in an estimate as in the copy that
   of_concept makes: at wm, no clause of which is transparent, every copy says nothing new and no
-  estimate is made; at wn, whose clause one alone is, the estimates are the copies\<close>
+  estimate is made; at wn, whose clause one alone is, the estimates are the copies.  A value finds
+  a structure as the user's simp reads it: vo finds wn alone; vp (monoid.one wm), with the leaf
+  of wm below its head, finds wp, whose clauses are transparent\<close>
 
-consts vm :: "int \<Rightarrow> int \<Rightarrow> int"  vo :: int
+consts vm :: "int \<Rightarrow> int \<Rightarrow> int"  vo :: int  vp :: "int \<Rightarrow> int"
 
 setup \<open>fn thy =>
   let
@@ -556,9 +562,18 @@ setup \<open>
   fold (fn th => Concept_Reasoner.add_instance_entries Position.none {rule = th, theorem = th})
     @{thms wm_monoid wn_monoid}\<close>
 
+concept_instance wp: "int monoid"
+  where carrier = UNIV (transparent)  mult = vm (transparent)  one = "vp (monoid.one wm)" (transparent)
+  sorry
+
 ML \<open>
 val at_wm = (["speaks wm"], []) and at_wn = (["speaks wn"], []);
 val _ = Check.structures \<^context> "an instance whose leaves do not unfold" at_wm [("wm", "")];
+val _ =
+  Check.structures \<^context> "the value vo, which unfolds at wn alone" (["vo = x"], []) [("wn", "")];
+val _ =
+  Check.structures \<^context> "the value of one at wp, with a leaf of wm below its head"
+    (["vp (monoid.one wm) = x"], []) [("wp", ""), ("wm", "")];
 val _ = Test.check "no estimate at wm" (Check.agree \<^context> at_wm rules = 0);
 (*the reads of mult and one, which stay, are values that the goal does not have*)
 val _ = Check.targets \<^context> "r_one at wm" at_wm @{thm monoid.r_one} [("wm", "2-")];

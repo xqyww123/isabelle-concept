@@ -1,7 +1,8 @@
 (*The table of values (Concept_Type.values_headed_by): what an instance and the header of a concept
   put into it, read to the end; the equations of rewrites; what is left out; the order, and a
   merge.  And the selector Simpset as one value (Concept_Type.selector_simpset_of), by which a
-  caller knows that copies made before still stand*)
+  caller knows that copies made before still stand.  And the names of one structure
+  (Concept_Type.equal_parts)*)
 theory Values_Test
   imports Merge_A Merge_B
 begin
@@ -150,10 +151,13 @@ section \<open>Clauses that are not transparent\<close>
 text \<open>A leaf that does not unfold gives a value too, where it is read as it stands and where a
   header maps a field to it, marked with the equation x.f that unfolds it: the user's simp does
   not read it.  zu: a monoid no clause of which is transparent; zv: one whose clause one is; zur:
-  a ring whose clause zero alone is, its fields read also through ring.add\<close>
+  a ring whose clause zero alone is, its fields read also through ring.add; zw: one whose product
+  is that of zu, read through both, the names in the order met; zt: one whose clauses are
+  transparent, with a leaf of zu below the head of one, as the user's simp reads it and read
+  through zu.  UNIV stays left out\<close>
 
 consts um :: "int \<Rightarrow> int \<Rightarrow> int"  uo :: int  up :: "int \<Rightarrow> int \<Rightarrow> int"  uz :: int
-  un :: "int \<Rightarrow> int"
+  un :: "int \<Rightarrow> int"  us :: "int \<Rightarrow> int"
 
 setup \<open>fn thy =>
   let
@@ -172,18 +176,25 @@ setup \<open>fn thy =>
     |> def "zur" \<^type_name>\<open>ring\<close>
       (map (fn c => (fst c = "zero", c))
         (monoid @ [("plus", "up"), ("zero", "uz"), ("neg", "un")]))
+    |> def "zw" \<^type_name>\<open>monoid\<close>
+      (map (pair false) [("carrier", "UNIV"), ("mult", "monoid.mult zu"), ("one", "uo")])
+    |> def "zt" \<^type_name>\<open>monoid\<close>
+      (map (pair true) [("carrier", "UNIV"), ("mult", "um"), ("one", "us (monoid.one zu)")])
   end\<close>
 
 ML \<open>
 val values = Test.check_values \<^theory>;
 val _ = values \<^const_name>\<open>um\<close>
- [("monoid.mult zu = um", "! by Values_Test.zu.mult"),
+ [("monoid.mult zt = um", "!"),
+  ("monoid.mult zu = um", "! by Values_Test.zu.mult"),
   ("monoid.mult (ring.monoid zur) = um", "! by Values_Test.zur.mult"),
-  ("monoid.mult zv = um", "! by Values_Test.zv.mult")];
+  ("monoid.mult zv = um", "! by Values_Test.zv.mult"),
+  ("monoid.mult zw = um", "! by Values_Test.zw.mult, Values_Test.zu.mult")];
 val _ = values \<^const_name>\<open>uo\<close>
  [("monoid.one zu = uo", "! by Values_Test.zu.one"),
   ("monoid.one (ring.monoid zur) = uo", "! by Values_Test.zur.one"),
-  ("monoid.one zv = uo", "!")];
+  ("monoid.one zv = uo", "!"),
+  ("monoid.one zw = uo", "! by Values_Test.zw.one")];
 val _ = values \<^const_name>\<open>up\<close>
  [("ring.plus zur = up", "! by Values_Test.zur.plus"),
   ("monoid.mult (group.monoid (ring.add zur)) = up", "! by Values_Test.zur.plus")];
@@ -197,6 +208,50 @@ val _ =
 val _ = values \<^const_name>\<open>ring.plus\<close>
  [("monoid.mult (group.monoid (ring.add (pair_of.left ?S))) = ring.plus (pair_of.left ?S)", "?"),
   ("monoid.mult (group.monoid (ring.add ?S)) = ring.plus ?S", "?")];
+val _ = values \<^const_name>\<open>us\<close>
+ [("monoid.one zt = us (monoid.one zu)", "!"),
+  ("monoid.one zt = us uo", "! by Values_Test.zu.one")];
+val _ = values \<^const_name>\<open>top\<close> [];
+\<close>
+
+text \<open>A leaf that does not unfold under a binder: the field of fq is the product of pq at k, as
+  that of ft is the product of pt, whose clauses are transparent\<close>
+
+consts gq :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat"  gk :: "nat \<Rightarrow> nat"
+concept_instance pq: "nat monoid" where carrier = UNIV  mult = "gq k"  one = "gk k" for k :: nat
+  sorry
+concept_instance pt: "nat monoid"
+  where carrier = UNIV (transparent)  mult = "gq k" (transparent)  one = "gk k" (transparent)
+  for k :: nat
+  sorry
+concept 'a fam = fam_f :: "nat \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept_instance fq: "nat fam" where fam_f = "\<lambda>k. monoid.mult (pq k)" (transparent) sorry
+concept_instance ft: "nat fam" where fam_f = "\<lambda>k. monoid.mult (pt k)" (transparent) sorry
+
+ML \<open>
+val _ = Test.check_values \<^theory> \<^const_name>\<open>gq\<close>
+ [("fam.fam_f fq = gq", "! by Values_Test.pq.mult"),
+  ("fam.fam_f ft = gq", "!"),
+  ("monoid.mult (pq ?k) = gq ?k", "! by Values_Test.pq.mult"),
+  ("monoid.mult (pt ?k) = gq ?k", "!")];
+\<close>
+
+text \<open>A value that the header computes, at an instance no clause of which is transparent (qu): as
+  the user's simp reads it, with the leaves of qu, and read through them\<close>
+
+concept_instance qu: field
+  where carrier = qc  mult = qm  one = q1  plus = qa  zero = q0  neg = qn  recip = qr
+  sorry
+
+ML \<open>
+val _ = Test.check_values \<^theory> \<^const_name>\<open>minus\<close>
+ [("monoid.carrier (group.monoid (field.units ?S)) = " ^
+    "monoid.carrier (ring.monoid (field.ring ?S)) - {ring.zero (field.ring ?S)}", "?"),
+  ("monoid.carrier (group.monoid (field.units qf)) = qc - {q0}", "!"),
+  ("monoid.carrier (group.monoid (field.units qu)) = " ^
+    "monoid.carrier (ring.monoid (field.ring qu)) - {ring.zero (field.ring qu)}", "!"),
+  ("monoid.carrier (group.monoid (field.units qu)) = qc - {q0}",
+    "! by Values_Test.qu.carrier, Values_Test.qu.zero")];
 \<close>
 
 
@@ -251,10 +306,11 @@ section \<open>Names of one structure\<close>
 
 text \<open>Concept_Type.equal_parts, each pair as an equation.  Of a concept: a part that its header
   gives by \<S> (ep_cr), a component given leaf by leaf (ep_lf), and one turned round twice
-  (ep_op2), its leaves compared up to eta, beside the node that its header gives; none for a
-  component that differs in one leaf (ring).  Of an instance: what its sources give, also for
-  another name of a part (ep_x0), and an alias (ep_x1).  The pairs of a concept hold where the
-  concept does\<close>
+  (ep_op2), its leaves compared up to eta, beside the node that its header gives; a node that its
+  header gives as an instance (ep_fx); none for a component whose leaves differ (ring), nor for a
+  descendant without views of its own: the pairs of its ancestor are not repeated (ep_cr2).  Of
+  an instance: what its sources give, also for another name of a part (ep_x0), an alias (ep_x1),
+  and at a parameter (ep_d1).  The pairs of a concept hold where the concept does\<close>
 
 concept 'a ep_dr = "'a monoid" + ep_di :: "'a \<Rightarrow> 'a"
 concept 'a ep_cr = "'a monoid" + ep_cx :: 'a + d: "'a ep_dr" where monoid = "\<S>"
@@ -262,11 +318,14 @@ concept 'a ep_lf = "'a monoid" + ep_nn :: 'a + m: "'a monoid" where carrier = ca
 concept 'a ep_op = "'a monoid" + ep_k :: 'a
   + op: "'a monoid" where carrier = carrier  mult = "\<lambda>x y. mult y x"  one = one
 concept 'a ep_op2 = "'a ep_op" + ep_j :: 'a + v: "'a ep_op" where monoid = op
+concept 'a ep_cr2 = "'a ep_cr" + ep_z :: 'a
 
 concept_instance ep_m0: "int monoid" where carrier = UNIV  mult = "(+)"  one = "0 :: int" sorry
 concept_instance ep_d0: "int ep_dr" where monoid = ep_m0  ep_di = uminus sorry
 concept_instance ep_x0: "int ep_cr" where d = ep_d0  ep_cx = "1 :: int" sorry
 concept_instance ep_x1: "int ep_cr" = ep_x0 sorry
+concept_instance ep_d1: "nat ep_dr" where monoid = "par k"  ep_di = id for k :: nat sorry
+concept 'a ep_fx = ep_y :: 'a + d: "int ep_dr" where monoid = ep_m0
 
 ML \<open>
 fun equal_parts ctxt name expected =
@@ -278,7 +337,9 @@ val _ = equal_parts \<^context> \<^type_name>\<open>ep_lf\<close> ["ep_lf.m ?S =
 val _ = equal_parts \<^context> \<^type_name>\<open>ep_op2\<close>
  ["ep_op.monoid (ep_op2.v ?S) = ep_op.op (ep_op2.ep_op ?S)",
   "ep_op.op (ep_op2.v ?S) = ep_op.monoid (ep_op2.ep_op ?S)"];
+val _ = equal_parts \<^context> \<^type_name>\<open>ep_fx\<close> ["ep_dr.monoid (ep_fx.d ?S) = ep_m0"];
 val _ = equal_parts \<^context> \<^type_name>\<open>ring\<close> [];
+val _ = equal_parts \<^context> \<^type_name>\<open>ep_cr2\<close> [];
 val _ = equal_parts \<^context> \<^const_name>\<open>ep_d0\<close> ["ep_dr.monoid ep_d0 = ep_m0"];
 val _ = equal_parts \<^context> \<^const_name>\<open>ep_x0\<close>
  ["ep_cr.monoid ep_x0 = ep_dr.monoid ep_d0",
@@ -289,19 +350,37 @@ val _ = equal_parts \<^context> \<^const_name>\<open>ep_x1\<close>
   "ep_cr.monoid ep_x1 = ep_cr.monoid ep_x0",
   "ep_cr.d ep_x1 = ep_cr.d ep_x0",
   "ep_dr.monoid (ep_cr.d ep_x1) = ep_cr.monoid ep_x0"];
-
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_d1\<close> ["ep_dr.monoid (ep_d1 ?k) = par ?k"];
 \<close>
 
 text \<open>A field with arguments whose value is a structure: of an instance, where it does not unfold
-  too (ep_s0); and where a header gives it (ep_hd)\<close>
+  too (ep_s0), also one that eta-contraction made a function (ep_s1), and one with a leaf that
+  does not unfold below its head, as the user's simp reads it and read through (ep_s2); where a
+  header gives it (ep_hd).  An equation of rewrites between structures, under the instance in its
+  left side alone (ep_m2)\<close>
 
 concept 'a ep_sh = ep_sec :: "'a set \<Rightarrow> 'a monoid"
 concept 'a ep_hd = q: "'a monoid" + p: "'a ep_sh" where ep_sec = "\<lambda>U. q"
 concept_instance ep_s0: "int ep_sh" where ep_sec = "\<lambda>U. ep_m0" sorry
+concept_instance ep_rn: "int monoid" where carrier = U  mult = "(+)"  one = "0 :: int"
+  for U :: "int set"
+  sorry
+concept_instance ep_s1: "int ep_sh" where ep_sec = ep_rn sorry
+concept_instance ep_s2: "int ep_sh" where ep_sec = "\<lambda>U. ep_rn (monoid.carrier ep_m0)" (transparent)
+  sorry
+consts ep_sb :: "int monoid \<Rightarrow> int set \<Rightarrow> int monoid"
+concept_instance ep_m2: "int monoid" where carrier = UNIV  mult = "(+)"  one = "0 :: int"
+  rewrites "ep_sb ep_m2 H = ep_rn H"
+  sorry
 
 ML \<open>
 val _ = equal_parts \<^context> \<^const_name>\<open>ep_s0\<close> ["ep_sh.ep_sec ep_s0 ?U = ep_m0"];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_s1\<close> ["ep_sh.ep_sec ep_s1 ?x = ep_rn ?x"];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_s2\<close>
+ ["ep_sh.ep_sec ep_s2 ?U = ep_rn (monoid.carrier ep_m0)", "ep_sh.ep_sec ep_s2 ?U = ep_rn UNIV"];
 val _ = equal_parts \<^context> \<^type_name>\<open>ep_hd\<close> ["ep_sh.ep_sec (ep_hd.p ?S) ?U = ep_hd.q ?S"];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_m2\<close> ["ep_sb ep_m2 ?x = ep_rn ?x"];
+val _ = equal_parts \<^context> \<^const_name>\<open>ep_rn\<close> [];
 val _ = Test.check_values \<^theory> \<^const_name>\<open>ep_m0\<close>
  [("ep_sh.ep_sec ep_s0 ?U = ep_m0", "! by Values_Test.ep_s0.ep_sec")];
 
