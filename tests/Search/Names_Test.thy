@@ -397,7 +397,8 @@ in
   val _ = \<^assert> (null (next_call [local_fact] [] "nm_prop (nm_child nm_base)"));
   val _ = \<^assert> (null (next_call [again] [local_fact] "nm_test 0"));
   val _ = \<^assert> (null (next_call [projected] [] "nm_more nm_big"));
-  (*an atomic term of an earlier fact was not walked, so it hides nothing*)
+  (*a fact gives no atomic subterm, and a name without MePo's types no term: no route walked
+    nm_big here*)
   val _ = \<^assert> (states "nm (nm_more.nm nm_big)" (next_call [projected] [big] "nm_test 0"));
   val _ = \<^assert> (null (next_call [lemma] [] "nm_test 0"));
 end
@@ -419,7 +420,8 @@ in
   (*The head already gave the concept and its major parent.*)
   val _ = \<^assert> (null (test [\<^const_name>\<open>nm\<close>] [head, \<^const_name>\<open>nm\<close>]));
   val _ = \<^assert> (null (test [\<^const_name>\<open>concept\<close>] [head, \<^const_name>\<open>concept\<close>]));
-  (*a predicate relevant later tries the terms of an earlier fact, not their atomic subterms*)
+  (*a predicate relevant later tries the terms of an earlier fact, not their atomic subterms;
+    without MePo's types nm_base gives no named term here*)
   val _ =
     let
       val fact = accepted_fact \<^context> ATP_Problem_Generate.Local;
@@ -446,26 +448,56 @@ end
 
 concept_instance nm_mi: "nat nm_more" where carrier = "UNIV" extra = "0" by -
 
+text \<open>A relevant constant is named where it is a structure term at MePo's types, an instance
+  or not; a constant with a parameter is not.\<close>
+
+axiomatization nm_poly :: "'a nm" where nm_poly_given: "nm nm_poly"
+  and nm_undef: "nm (undefined :: nat nm)"
+declare nm_poly_given [concept_intro] nm_undef [concept_intro]
+
 ML_val \<open>
 local
   open Trigger_Test;
   val read = reading \<^context> and states = states_in \<^context>;
-  (*the relevant constants as MePo gives them: without its types, nm_mi gives no named term*)
-  val rels = Unsynchronized.ref Symtab.empty;
-  fun collect ({rel_consts, ...}: Sledgehammer_MePo.trigger_input) = (rels := rel_consts; []);
-  val _ = Sledgehammer_MePo.mepo_suggested_facts_with_origin
-    (Context.proof_map (Sledgehammer_MePo.add_trigger "concept_fact" collect) \<^context>)
-    (Sledgehammer_Commands.default_params \<^theory> []) 12 NONE []
-    (read "nm_test (nm_more.extra nm_mi)") [];
-  fun call news accepted =
+  (*the relevant constants of a goal, with MePo's types*)
+  fun relevant goal =
+    let
+      val rels = Unsynchronized.ref Symtab.empty;
+      fun collect ({rel_consts, ...}: Sledgehammer_MePo.trigger_input) = (rels := rel_consts; []);
+      val _ = Sledgehammer_MePo.mepo_suggested_facts_with_origin
+        (Context.proof_map (Sledgehammer_MePo.add_trigger "concept_fact" collect) \<^context>)
+        (Sledgehammer_Commands.default_params \<^theory> []) 12 NONE [] (read goal) [];
+    in ! rels end;
+  fun call rels news accepted new_accepted =
     Concept_Fact.trigger {ctxt = \<^context>, hyp_ts = [], concl_t = read "nm_test 0",
-      new_consts = news, rel_consts = !rels, accepted = accepted, new_accepted = accepted,
+      new_consts = news, rel_consts = rels, accepted = accepted, new_accepted = new_accepted,
       facts = []}
     |> map (check \<^context>);
-  val accepted = [accepted_fact \<^context> ATP_Problem_Generate.Global "nm (nm_more.nm nm_mi)"];
+  fun first rels = call rels (Symtab.keys rels) [] [];
+  val mi = relevant "nm_test (nm_more.extra nm_mi)";
+  val mi_fact = [accepted_fact \<^context> ATP_Problem_Generate.Global "nm (nm_more.nm nm_mi)"];
+  val big = relevant "nm_test (nm_more.extra nm_big)";
+  val projected = [accepted_fact \<^context> ATP_Problem_Generate.Global "nm (nm_more.nm nm_big)"];
+  val base = relevant "nm_prop nm_base \<and> nm_other nm_base";
+  val earlier = [accepted_fact \<^context> ATP_Problem_Generate.Local "nm_test 1"];
+  val poly = first (relevant "nm (nm_poly :: nat nm) \<and> nm (nm_poly :: bool nm)");
+  val undef = first (relevant "nm_prop undefined \<and> nm_test (nm_more.extra nm_big)");
 in
-  val _ = \<^assert> (states "nm (nm_more.nm nm_mi)" (call (Symtab.keys (!rels)) []));
-  val _ = \<^assert> (null (call [] accepted));
+  val _ = \<^assert> (states "nm (nm_more.nm nm_mi)" (first mi));
+  val _ = \<^assert> (null (call mi [] mi_fact mi_fact));
+  val _ = \<^assert> (states "nm_more nm_big" (first big) andalso
+    states "nm (nm_more.nm nm_big)" (first big));
+  (*a term walked as a named term is no new term of an accepted fact*)
+  val _ = \<^assert> (null (call big [] projected projected));
+  (*a predicate relevant later tries the named term for that predicate only*)
+  val _ = \<^assert> (let val ps = call base [\<^const_name>\<open>nm_other\<close>] earlier []
+    in states "nm_other nm_base" ps andalso not (states "nm nm_base" ps) end);
+  val _ = \<^assert> (member (op aconv) poly \<^prop>\<open>nm (nm_poly :: nat nm)\<close> andalso
+    member (op aconv) poly \<^prop>\<open>nm (nm_poly :: bool nm)\<close>);
+  val _ = \<^assert> (states "nm (nm_more.nm nm_big)" undef andalso
+    member (op aconv) undef \<^prop>\<open>nm (undefined :: nat nm)\<close>);
+  val _ = \<^assert> (null (first (relevant "nm_prop (nm_wrap 1)")));
+  val _ = \<^assert> (states "nm (nm_poly :: ?'a nm)" (first (relevant "nm (nm_poly :: ?'a nm)")));
 end
 \<close>
 

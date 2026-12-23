@@ -697,10 +697,9 @@ fun structure_terms ctxt initial news new rels ts fact_ts =
     fun extra (c, ps) =
       let
         fun instance p = Const (c, Sign.const_instance thy (c, MePo.typargs_of_ptype p));
-        val constants =
-          (case Concept_Type.get_instance thy c of
-            SOME {params = [], ...} => map_filter (try instance) ps
-          | _ => []);
+        (*a constant however defined, taken where it is a structure term; a fixed variable or
+          a pseudo-constant of MePo is no constant*)
+        val constants = map_filter (try instance) ps;
         val fixed = if Variable.is_fixed ctxt c then
             the_list (Option.map (pair c #> Free) (Variable.default_type ctxt c))
           else [];
