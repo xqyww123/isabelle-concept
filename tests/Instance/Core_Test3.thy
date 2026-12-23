@@ -238,8 +238,10 @@ lemma "group k.group \<longleftrightarrow> group zg" by (rule k.group)
 lemma "group.inv k.group = uminus" by simp
 
 ML \<open>
-  (*the equation is kept, apart from the sources; simp does not use it*)
-  val _ = \<^assert> (is_some (Concept_Type.whole_equation \<^context> \<^term>\<open>k.group\<close>));
+  (*the equation is kept, apart from the sources, without the premise of zg, a declared
+    instance; simp does not use it*)
+  val SOME eq = Concept_Type.whole_equation \<^context> \<^term>\<open>k.group\<close>;
+  val _ = \<^assert> (Thm.prop_of eq aconv \<^prop>\<open>concept k.group \<Longrightarrow> k.group = zg\<close>);
   val _ =
     \<^assert> (is_none (try (Goal.prove \<^context> [] [] \<^prop>\<open>k.group = zg\<close>)
       (fn {context = ctxt, ...} => asm_full_simp_tac ctxt 1)));
