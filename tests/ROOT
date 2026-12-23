@@ -463,7 +463,7 @@ session Concept_Rule_Attributes_Test in "Rule_Attributes" = Concept +
     Zone A: the attribute xOF (rule_attributes.ML, with its hooks in Pure's concept.ML and their
     registrations in session Concept): positions filled as OF fills them, iffs and definitions
     read as rules, concept facts filling concept premises, the copy of the rule at the leftmost
-    one, and the texts of its errors (ai-artifacts/CONCEPT_PLAN_INDEX.md section 9,
+    one, and the texts of its errors (ai-artifacts/CONCEPT_DESIGN_INDEX.md 5.4,
     CONCEPT_A_DECLARATION_PLAN.md 2.6 and 10.1).  A rule of the test world is stated with sorry.
     The theory writes what it checks to xof_test.out next to it.
   "

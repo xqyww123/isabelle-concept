@@ -1397,10 +1397,7 @@ fun xof_unfilled ctxt ({read, i, fact, pos, ...}: Rule_Attributes.unfilled) =
   quote (Syntax.string_of_term ctxt (Thm.prem_of read i));
 
 val xof_params : Rule_Attributes.params =
-  {concept =
-    SOME {is_concept_prop = Concept.is_concept_prop, fill_premise = Concept.fill_premise,
-      copy_rule = Concept.copy_rule, iff_premise_count = Concept.iff_premise_count},
-   prove_premise = fn _ => fn _ => fn _ => NONE,
+  {prove_premise = fn _ => fn _ => fn _ => NONE,
    too_many = xof_too_many,
    unfilled = xof_unfilled};
 

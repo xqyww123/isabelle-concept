@@ -115,12 +115,7 @@ val minilang =
  {extract_concepts = Concept_Reasoner.extract_concepts_for_minilang,
   import_facts = Concept_Import.import_facts,
   is_concept_fact = fn thy => is_some o Concept_Package.dest_fact thy,
-  xOF = fn {prove_premise, too_many, unfilled} =>
-    Rule_Attributes.xOF
-     {concept =
-        SOME {is_concept_prop = Concept.is_concept_prop, fill_premise = Concept.fill_premise,
-          copy_rule = Concept.copy_rule, iff_premise_count = Concept.iff_premise_count},
-      prove_premise = prove_premise, too_many = too_many, unfilled = unfilled},
+  xOF = Rule_Attributes.xOF,
   concept_fact_tac =
     Concept_Fact.concept_fact_tac
       {instantiate = false, conditions = false, max_distance = NONE, warn_goal_limit = false}};

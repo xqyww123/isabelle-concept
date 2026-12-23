@@ -6,25 +6,20 @@ conjuncts of its right side, each read as a rule, are the premises.  Where more 
 than the rule has premises, its conclusion is read as a rule first, and the result is atomized
 back.
 
-Shared byte for byte by session Concept and Minilang (section 9 of the index of the concept
-plans), so it refers to neither: what the two differ in comes as parameters, among them the hooks
-of the concept patch of Pure.
+A concept fact at a concept premise, and the number of premises of an iff, go through Pure's
+Concept (is_concept_prop, fill_premise, copy_rule, iff_premise_count), where session Concept
+registers its hooks.  The parameters are what the two callers differ in: the attribute xOF of
+session Concept, and Minilang, which takes xOF from the record Concept.minilang (INDEX 5.4,
+5.5).
 *)
 
 signature RULE_ATTRIBUTES =
 sig
-  type fill = {context: Proof.context, fact: thm, i: int, pos: Position.T}
-  type concept =
-   {is_concept_prop: Proof.context -> term -> bool,
-    fill_premise: fill -> (fill -> thm -> thm) -> thm -> thm,
-    copy_rule: fill -> (fill -> thm -> thm) -> thm -> thm,
-    iff_premise_count: Proof.context -> thm -> int option}
   type unfilled =
    {rule: thm, read: thm, facts: (thm * Position.T) option list, i: int, fact: thm,
     pos: Position.T, current: thm, at: int}
   type params =
-   {concept: concept option,
-    prove_premise: Proof.context -> thm -> term -> thm option,
+   {prove_premise: Proof.context -> thm -> term -> thm option,
     too_many: Proof.context -> {rule: thm, premises: int, facts: int} -> string,
     unfilled: Proof.context -> unfilled -> string}
   val atomize_conv: Proof.context -> conv
@@ -38,21 +33,6 @@ struct
 
 (** parameters **)
 
-(*premise i of a rule, to be filled by a fact written at pos; the rule is the state of the
-  hooks*)
-type fill = {context: Proof.context, fact: thm, i: int, pos: Position.T};
-
-(*The hooks of the concept patch of Pure, given as its Concept.is_concept_prop,
-  Concept.fill_premise, Concept.copy_rule and Concept.iff_premise_count.  fill_premise: a concept
-  premise filled by a concept fact, else by the fallback; copy_rule: the same, the result being
-  the copy of the rule at the fact; iff_premise_count: the number of premises of the rule that an
-  iff or a definition is read as, none for one per conjunct on the right spine*)
-type concept =
- {is_concept_prop: Proof.context -> term -> bool,
-  fill_premise: fill -> (fill -> thm -> thm) -> thm -> thm,
-  copy_rule: fill -> (fill -> thm -> thm) -> thm -> thm,
-  iff_premise_count: Proof.context -> thm -> int option};
-
 (*A fact that does not fill its premise.  rule: as given; read: as its positions are read; i: the
   position; current: the rule being filled, in which the premise is number at*)
 type unfilled =
@@ -62,8 +42,7 @@ type unfilled =
 (*prove_premise: a premise proved from the fact that does not fill it; too_many, unfilled: the
   texts of the errors*)
 type params =
- {concept: concept option,
-  prove_premise: Proof.context -> thm -> term -> thm option,
+ {prove_premise: Proof.context -> thm -> term -> thm option,
   too_many: Proof.context -> {rule: thm, premises: int, facts: int} -> string,
   unfilled: Proof.context -> unfilled -> string};
 
@@ -172,7 +151,7 @@ fun given_positions args =
 
 in
 
-fun xOF ({concept, prove_premise, too_many, unfilled}: params) ctxt args rule =
+fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
   let
     val thy = Proof_Context.theory_of ctxt;
     val rule = Thm.transfer thy rule;
@@ -182,10 +161,7 @@ fun xOF ({concept, prove_premise, too_many, unfilled}: params) ctxt args rule =
     (* the positions *)
 
     val as_rule =
-      if is_iff (Thm.prop_of rule) then
-        iff_rule ctxt
-          (Option.mapPartial (fn {iff_premise_count, ...} => iff_premise_count ctxt rule) concept)
-          rule
+      if is_iff (Thm.prop_of rule) then iff_rule ctxt (Concept.iff_premise_count ctxt rule) rule
       else rule;
     val premises = count_prems (Thm.prop_of as_rule);
     val _ =
@@ -203,12 +179,9 @@ fun xOF ({concept, prove_premise, too_many, unfilled}: params) ctxt args rule =
       positions where one does; plain: the rest*)
     val given = given_positions args;
     val conceptual =
-      (case concept of
-        NONE => []
-      | SOME {is_concept_prop, ...} =>
-          filter (fn (j, (fact, _)) =>
-            is_concept_prop ctxt (Thm.prem_of read j) andalso
-              is_concept_prop ctxt (Thm.prop_of fact)) given);
+      filter (fn (j, (fact, _)) =>
+        Concept.is_concept_prop ctxt (Thm.prem_of read j) andalso
+          Concept.is_concept_prop ctxt (Thm.prop_of fact)) given;
     val (k, others) =
       (case conceptual of [] => (NONE, []) | first :: rest => (SOME first, rest));
     val plain = filter_out (AList.defined (op =) conceptual o #1) given;
@@ -258,13 +231,10 @@ fun xOF ({concept, prove_premise, too_many, unfilled}: params) ctxt args rule =
 
     fun by hook (j, (fact, pos)) =
       hook {context = ctxt, fact = fact, i = now j, pos = pos}
-        (fn ({i, ...}: fill) => discharge (j, (fact, pos)) i);
+        (fn ({i, ...}: Concept.fill) => discharge (j, (fact, pos)) i);
     val result =
-      (case concept of
-        NONE => filled
-      | SOME {fill_premise, copy_rule, ...} =>
-          fold_rev (by fill_premise) others filled
-          |> (case k of NONE => I | SOME arg => by copy_rule arg));
+      fold_rev (by Concept.fill_premise) others filled
+      |> (case k of NONE => I | SOME arg => by Concept.copy_rule arg);
   in
     if conclusion_read then Conv.fconv_rule (atomize_conv ctxt) result else result
   end;
