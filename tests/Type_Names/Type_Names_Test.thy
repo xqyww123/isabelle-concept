@@ -167,4 +167,48 @@ ML \<open>
       "Please use a different name"]);
 \<close>
 
+
+section \<open>A type parameter named as the type parameter of the block\<close>
+
+text \<open>type_synonym and datatype take a type parameter named as the fixed \<open>'a\<close> of the block: it
+  is a parameter of its own, without the sort of the block's \<open>'a\<close>, and the type takes as many
+  arguments in the block as outside (type_parameter_shadowing)\<close>
+
+concept ('a::order) ord_c = top_c :: 'a
+begin
+
+type_synonym 'a relation = "('a \<times> 'a) set"
+datatype 'a box = Box 'a
+
+ML \<open>
+  val ctxt = \<^context>;
+  val box = \<^type_name>\<open>ord_c.box\<close>;
+  val _ = \<^assert> (Syntax.read_typ ctxt "'b relation" = \<^typ>\<open>('b \<times> 'b) set\<close>);
+  val _ = \<^assert> (Syntax.read_typ ctxt "'a box" = Type (box, [TFree ("'a", \<^sort>\<open>order\<close>)]));
+  val _ = \<^assert> (Sign.arity_number \<^theory> box = 1);
+  (*the constructor's type variable has no sort of the block's 'a*)
+  val box_ctr = Sign.the_const_type \<^theory> \<^const_name>\<open>ord_c.Box\<close>;
+  val _ =
+    \<^assert>
+      (map snd (Term.add_tfreesT box_ctr []) @ map snd (Term.add_tvarsT box_ctr []) =
+        [\<^sort>\<open>type\<close>]);
+\<close>
+
+end
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = \<^assert> (Syntax.read_typ ctxt "nat ord_c.box" = Type (\<^type_name>\<open>ord_c.box\<close>, [\<^typ>\<open>nat\<close>]));
+  val _ = \<^assert> (Syntax.read_typ ctxt "nat ord_c.relation" = \<^typ>\<open>(nat \<times> nat) set\<close>);
+\<close>
+
+text \<open>in the context of an instance and in a block whose \<open>'a\<close> has no sort, as where \<open>'a\<close> is fixed\<close>
+
+ML \<open>
+  val _ = as_lm "type_synonym 'a rel2 = \"('a \<times> 'a) set\"" "";
+  val _ = as_lm "datatype 'a box2 = Box2 'a" "";
+  val _ = as_block "type_synonym 'a rel2 = \"('a \<times> 'a) set\"" "";
+  val _ = as_block "datatype 'a box2 = Box2 'a" "";
+\<close>
+
 end
