@@ -484,8 +484,9 @@ end
 \<close>
 lemma (in ab_attr) last: "?att = False" by (rule refl)
 
-text \<open>A type constraint selects one parse before substitution. It must not
-  reject the still schematic argument of a local or inherited binding.\<close>
+text \<open>Disambiguation checks each parse tree with the right-hand sides written in, of local and
+  inherited bindings and of a where: a type constraint selects one tree, and so does the type
+  of a right-hand side.\<close>
 
 consts ab_nat :: "nat \<Rightarrow> nat" ("ABTEST _" [1000] 999)
 consts ab_bool :: "nat \<Rightarrow> bool" ("ABTEST _" [1000] 999)
@@ -500,6 +501,20 @@ val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_nat\<close> o T
 val _ = HA.check (run_in \<^theory>
   \<^verbatim>\<open>concept ab_bad = n :: nat + abbrevs ?x = n + assumes a: "(ABTEST ?missing :: nat) = n"\<close>)
   "Unbound schematic variable: ?missing";
+\<close>
+
+consts ab_on_nat :: "nat \<Rightarrow> bool" ("ABARG _" [1000] 999)
+consts ab_on_bool :: "bool \<Rightarrow> bool" ("ABARG _" [1000] 999)
+concept ab_decide = ab_dn :: nat
+  + abbrevs ?dn = ab_dn
+  + assumes local_arg: "ABARG ?dn"
+  + assumes where_arg: "ABARG ?db" where ?db = "ab_dn = 0"
+concept ab_decide_child = ab_decide
+  + assumes inherited_arg: "ABARG ?dn"
+ML \<open>
+val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_on_nat\<close> o Thm.prop_of)
+  [@{thm ab_decide.local_arg}, @{thm ab_decide_child.inherited_arg}]);
+val _ = \<^assert> (HF.has_const \<^const_name>\<open>ab_on_bool\<close> (Thm.prop_of @{thm ab_decide.where_arg}));
 \<close>
 
 text \<open>Beside an ambiguous parse too, each use of a polymorphic binding has its own type.\<close>

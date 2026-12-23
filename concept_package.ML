@@ -452,10 +452,12 @@ fun fix_for vars ctxt =
   context with the variables of its for; then the groups of the abbrevs*)
 fun parse_abbrevs preliminary ctxt inherited elems =
   let
-    val expand = Expression.expand_abbrevs (map (apsnd Term.close_schematic_term) inherited);
+    val inherited' = map (apsnd Term.close_schematic_term) inherited;
+    val expand = Expression.expand_abbrevs inherited';
     (*Before the views exist, skip a proposition that does not parse, or that uses a right-hand
       side that does not parse; the final pass reports the error.  A parse error is ERROR, or
-      EXCEPTIONS where no parse decodes (Syntax_Phases.parse_term)*)
+      EXCEPTIONS where every parse tree fails to decode or, among several, to check
+      (Syntax_Phases.parse_term)*)
     fun available read x =
       if preliminary then (SOME (read x) handle ERROR _ => NONE | Exn.EXCEPTIONS _ => NONE)
       else SOME (read x);
@@ -473,7 +475,7 @@ fun parse_abbrevs preliminary ctxt inherited elems =
       let
         val parsing =
           Expression.parse_context (Proof_Context.set_mode Proof_Context.mode_schematic ctxt')
-            (#1 state @ inherited);
+            (#1 state @ inherited');
         val parse = Syntax.parse_term parsing #> no_dummies;
         val ts = map (apsnd (available parse #> Option.mapPartial (subst state))) bs;
       in (map_filter (fn (xi, t) => Option.map (pair xi) t) ts, fold bind ts state) end;
@@ -482,12 +484,13 @@ fun parse_abbrevs preliminary ctxt inherited elems =
           in ([], (group :: groups, state')) end
       | step (Assumes (asms, vars, bs)) (st as (_, state)) =
           let
-            (*Parse-time disambiguation sees schematic variables, each of any type at each use.
-              The check after substitution still rejects unbound ones*)
+            (*disambiguation checks each parse tree with the bindings written in
+              (Expression.parse_context); the check after substitution rejects unbound
+              schematic variables*)
             fun read ctxt' =
               let
                 val (_, state' as (env, _)) = parse_group ctxt' bs state;
-                val parsing = Expression.parse_context ctxt' (env @ inherited);
+                val parsing = Expression.parse_context ctxt' (env @ inherited');
               in available (Syntax.parse_prop parsing) #> Option.mapPartial (subst state')
                 #> Option.map expand #> the_list end;
           in ([(read, (asms, vars))], st) end;
