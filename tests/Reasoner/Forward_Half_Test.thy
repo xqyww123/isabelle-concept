@@ -6,6 +6,8 @@ theory Forward_Half_Test
   imports Concept.Concept
 begin
 
+ML_file "../thread_messages.ML"
+
 concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
 concept 'a comm_monoid = "'a monoid"
 concept 'a group = "'a monoid" + inv :: "'a \<Rightarrow> 'a"
@@ -391,5 +393,359 @@ qed
 
 declare gy' [concept_intro del] and gd' [concept_intro del]
   and yd [concept_intro del] and dy [concept_intro del]
+
+section \<open>The product of the relation route (31.2)\<close>
+
+text \<open>ringI_q filled by a relation fact goes into the table, its source ringI_q, with its other
+  premises and those of the fact: a relation fact seldom reaches the lookup table, and the
+  search would else leave the relation as a condition.  So in a theory, in a proof (beside the
+  lookup entry of q c4), under a premise that simp, auto or concept_fact assumes, and on the
+  level of a block.  It is not counted: where qE, pzE and pwE take q c13 and what comes of it
+  apart, steps that count, the limits that cap the hand-over are those without the row.  Not on
+  a variable of the theorem, nor where ring c5 is on the
+  path, nor where the product's own premise gives it (ring c7 \<Longrightarrow> q c7).  A deletion of
+  the rule takes the product with its row; a merge with a parent that has the rule brings both
+  back.  A rule under ring declared after the product stores on c6 what it stores declared
+  before: the late pass (32.5) reaches the product as an entry; wx's item group Extra, which
+  has no mark, is stored on every structure.\<close>
+
+axiomatization c :: "int ring" and c2 :: "int ring" and c3 :: "int ring" and c4 :: "int ring"
+  and c5 :: "int ring" and c6 :: "int ring" and c7 :: "int ring" and A :: bool
+  where cg: "comm_group (ring.add c)" and m: "monoid (ring.monoid c)" and qc: "q c"
+    and cg2: "comm_group (ring.add c2)" and m2: "monoid (ring.monoid c2)" and aq: "A \<Longrightarrow> q c2"
+    and cg3: "comm_group (ring.add c3)" and m3: "monoid (ring.monoid c3)"
+    and fq: "comm_group (ring.add R) \<Longrightarrow> q R"
+    and cg4: "comm_group (ring.add c4)" and m4: "monoid (ring.monoid c4)" and qc4: "q c4"
+    and qa: "A \<Longrightarrow> q R" and crq: "cring R \<Longrightarrow> q R" and cc5: "cring c5"
+    and rq7: "ring c7 \<Longrightarrow> q c7"
+    and cg6: "comm_group (ring.add c6)" and m6: "monoid (ring.monoid c6)" and qc6: "q c6"
+
+axiomatization p :: "'a ring \<Rightarrow> bool" where qI: "p R \<Longrightarrow> q R"
+axiomatization pz :: "'a ring \<Rightarrow> bool" and pw :: "'a ring \<Rightarrow> bool"
+  and pv :: "'a ring \<Rightarrow> bool"
+  where qE: "q R \<Longrightarrow> pz R" and pzE: "pz R \<Longrightarrow> pw R" and pwE: "pw R \<Longrightarrow> pv R"
+
+axiomatization c8 :: "int ring" and c9 :: "int ring" and c10 :: "int ring" and c11 :: "int ring"
+  and c12 :: "int ring" and c13 :: "int ring" and B :: bool
+  where cg8: "comm_group (ring.add c8)" and m8: "monoid (ring.monoid c8)" and aq8: "A \<Longrightarrow> q c8"
+    and cg9: "comm_group (ring.add c9)" and m9: "monoid (ring.monoid c9)" and pc9: "p c9"
+    and cg10: "comm_group (ring.add c10)" and m10: "monoid (ring.monoid c10)"
+    and qconj10: "B \<and> q c10"
+    and cg11: "comm_group (ring.add c11)" and m11: "monoid (ring.monoid c11)"
+    and qimp11: "A \<longrightarrow> q c11"
+    and cg12: "comm_group (ring.add c12)" and m12: "monoid (ring.monoid c12)"
+    and aq12: "A \<Longrightarrow> q c12"
+
+concept 'a wx = "'a ring" + assumes ge: "group Extra"
+axiomatization where wxI: "ring R \<Longrightarrow> qm (ring.monoid R) \<Longrightarrow> wx R"
+
+declare ringI_q [concept_extraction]
+  and cg [extract_concepts] and m [extract_concepts] and cg2 [extract_concepts]
+  and m2 [extract_concepts] and cg4 [extract_concepts] and m4 [extract_concepts]
+  and m3 [extract_concepts] and cg6 [extract_concepts] and m6 [extract_concepts]
+  and cg8 [extract_concepts] and m8 [extract_concepts] and cg9 [extract_concepts]
+  and m9 [extract_concepts] and cg10 [extract_concepts] and m10 [extract_concepts]
+  and cg11 [extract_concepts] and m11 [extract_concepts] and qI [concept_extraction]
+
+ML \<open>
+structure RP =
+struct
+  fun prop ctxt s = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt) s;
+  (*whether the table has the entry p among those for the goal*)
+  fun has ctxt goal p =
+    Concept_Reasoner.entries_for ctxt (prop ctxt goal) |> exists (fn {rule, ...} =>
+      Concept_Reasoner.canonical (Thm.prop_of rule) aconv Concept_Reasoner.canonical (prop ctxt p));
+  (*the rules that the entry p has as sources*)
+  fun sources thy p =
+    Concept_Reasoner.entry_sources thy
+      (Concept_Reasoner.canonical (prop (Proof_Context.init_global thy) p))
+    |> Option.map #rules;
+  (*what the method concept_fact leaves of the goal*)
+  fun left ctxt s =
+    let
+      val tac =
+        Concept_Fact.concept_fact_tac
+          {instantiate = false, conditions = true, max_distance = NONE, warn_goal_limit = false}
+          ctxt 1;
+    in
+      (case Seq.pull (tac (Goal.init (Thm.cterm_of ctxt (prop ctxt s)))) of
+        NONE => "not proved"
+      | SOME (st, _) =>
+          if Thm.no_prems st then "proved"
+          else "left: " ^ commas (map (FH.show ctxt) (Thm.prems_of st)))
+    end;
+  (*the theory that the attribute text gives on th*)
+  fun declared text th thy =
+    let
+      val ctxt = Proof_Context.init_global thy;
+      val toks =
+        Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
+      val src =
+        Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
+    in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] th thy) end;
+  fun child name parents f =
+    Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
+  val product = "comm_group (ring.add c) \<Longrightarrow> monoid (ring.monoid c) \<Longrightarrow> ring c";
+end
+\<close>
+
+ML \<open>
+  val _ = FH.note "== the product of the relation route in a theory";
+  val _ = FH.check "before q c: ring c leaves q c" (RP.left \<^context> "ring c" = "left: q c");
+\<close>
+
+declare qc [extract_concepts] and aq [extract_concepts]
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = FH.check "q c: the product in the table, its source ringI_q"
+    (RP.has ctxt "ring c" RP.product andalso
+      RP.sources \<^theory> RP.product = SOME [Concept_Reasoner.rule_prop @{thm ringI_q}]);
+  val _ = FH.check "q c: ring c proved" (RP.left ctxt "ring c" = "proved");
+  (*the product keeps the fact's premise A; ringI_q backward is the other way, leaving q c2*)
+  val _ = FH.check "A \<Longrightarrow> q c2: the product with A, ring c2 leaves A or q c2"
+    (RP.has ctxt "ring c2"
+        "A \<Longrightarrow> comm_group (ring.add c2) \<Longrightarrow> monoid (ring.monoid c2) \<Longrightarrow> ring c2" andalso
+      RP.left ctxt "ring c2" = "left: A \<or> q c2");
+  (*a deletion of the rule, and merges with a parent that has it*)
+  val thy = \<^theory>;
+  fun has_product thy = RP.has (Proof_Context.init_global thy) "ring c" RP.product;
+  fun agree thy = Concept_Reasoner.index_agrees thy andalso Concept_Reasoner.sources_agree thy;
+  fun q_rows thy = FH.rows (Proof_Context.init_global thy) \<^const_name>\<open>q\<close>;
+  val deleted =
+    RP.child "Forward_Half_Deleted" [thy] (RP.declared "concept_extraction del" @{thm ringI_q});
+  val _ = FH.check "ringI_q deleted: the product and the row gone"
+    (not (has_product deleted) andalso null (q_rows deleted) andalso agree deleted);
+  val kept = RP.child "Forward_Half_Kept" [thy] I;
+  val _ =
+    [("deleted, kept", "Forward_Half_DK", [deleted, kept]),
+     ("kept, deleted", "Forward_Half_KD", [kept, deleted])]
+    |> List.app (fn (name, theory_name, parents) =>
+      let val merged = RP.child theory_name parents I in
+        FH.check (name ^ ": the product and the row back")
+          (has_product merged andalso length (q_rows merged) = 1 andalso agree merged)
+      end);
+  (*the propositions that the theory has and thy not, those on a variable and those on t*)
+  fun added thy' = subtract (op aconv) (Concept_Reasoner.theory_propositions thy)
+    (Concept_Reasoner.theory_propositions thy');
+  fun on t = filter (Term.exists_subterm (fn u => u aconv t));
+  val _ = FH.check "A \<Longrightarrow> q ?R: no product on the variable"
+    (not (exists (fn p => Term.is_schematic (Logic.strip_imp_concl p) andalso
+        FH.head_name (Logic.strip_imp_concl p) = \<^const_name>\<open>ring\<close>)
+      (added (RP.declared "extract_concepts" @{thm qa} thy))));
+  (*q c5 made by crq below cring c5, whose definitions give ring c5 on the path*)
+  val _ = FH.check "q c5 below cring c5: no product, cring c5 alone on c5"
+    (map (FH.show ctxt)
+      (on \<^term>\<open>c5\<close>
+        (added (thy |> RP.declared "concept_extraction" @{thm crq}
+          |> RP.declared "extract_concepts" @{thm cc5}))) = ["cring c5"]);
+  (*the product ring c7 \<Longrightarrow> \<dots> \<Longrightarrow> ring c7, which its own premise gives, is nothing*)
+  val _ = FH.check "ring c7 \<Longrightarrow> q c7: no product"
+    (null (on \<^term>\<open>c7\<close> (added (RP.declared "extract_concepts" @{thm rq7} thy))));
+  val c6 = \<^term>\<open>c6\<close>;
+  val later =
+    thy |> RP.declared "extract_concepts" @{thm qc6} |> RP.declared "concept_intro" @{thm wxI};
+  val earlier =
+    thy |> RP.declared "concept_intro" @{thm wxI} |> RP.declared "extract_concepts" @{thm qc6};
+  val stored_after = on c6 (added later) and stored_before = on c6 (added earlier);
+  val _ = FH.note ("  on c6, wxI declared after qc6: " ^ commas (map (FH.show ctxt) stored_after));
+  val _ = FH.check "wxI after q c6 stores on c6 what it stores before, group Extra among it"
+    (eq_set (op aconv) (stored_after, stored_before) andalso
+      exists (fn p => Logic.strip_imp_concl p aconv \<^prop>\<open>group Extra\<close>) stored_after);
+\<close>
+
+lemma True
+proof -
+  note qc4 [extract_concepts]
+  ML_val \<open>
+    val _ = FH.check "q c4 in a proof: the product beside the lookup entry, ring c4 proved"
+      (RP.has \<^context> "ring c4"
+          "comm_group (ring.add c4) \<Longrightarrow> monoid (ring.monoid c4) \<Longrightarrow> ring c4" andalso
+        exists (fn th => Thm.prop_of th aconv \<^prop>\<open>q c4\<close>)
+          (Concept_Reasoner.lookup_table \<^context>) andalso
+        RP.left \<^context> "ring c4" = "proved");
+  \<close>
+  note aq8 [extract_concepts]
+  ML_val \<open>
+    val _ = FH.check "A \<Longrightarrow> q c8 in a proof: the product with A, ring c8 leaves A or q c8"
+      (RP.has \<^context> "ring c8"
+          "A \<Longrightarrow> comm_group (ring.add c8) \<Longrightarrow> monoid (ring.monoid c8) \<Longrightarrow> ring c8" andalso
+        RP.left \<^context> "ring c8" = "left: A \<or> q c8");
+  \<close>
+  have "A \<Longrightarrow> ring c8" by concept_fact
+  have "A \<Longrightarrow> ring c8" by simp
+  have "A \<Longrightarrow> ring c8" by auto
+  note qconj10 [extract_concepts] and qimp11 [extract_concepts]
+  ML_val \<open>
+    val _ = FH.check "B \<and> q c10 and A \<longrightarrow> q c11 in a proof: the products"
+      (RP.has \<^context> "ring c10"
+          "comm_group (ring.add c10) \<Longrightarrow> monoid (ring.monoid c10) \<Longrightarrow> ring c10" andalso
+        RP.has \<^context> "ring c11"
+          "A \<Longrightarrow> comm_group (ring.add c11) \<Longrightarrow> monoid (ring.monoid c11) \<Longrightarrow> ring c11");
+  \<close>
+  have "ring c10" by concept_fact
+  have "A \<Longrightarrow> ring c11" by concept_fact
+  show True ..
+qed
+
+text \<open>q c9, which qI makes of a premise p c9 that simp, auto or concept_fact assumes, gives the
+  product under that premise alone\<close>
+
+lemma "p c9 \<Longrightarrow> ring c9" by simp
+lemma "p c9 \<Longrightarrow> ring c9" by auto
+lemma "p c9 \<Longrightarrow> ring c9" by concept_fact
+lemma "ring c9" using pc9 by simp
+lemma "p c9 \<Longrightarrow> ring c9"
+proof -
+  assume a: "p c9"
+  show "ring c9" using a by simp
+qed
+
+ML \<open>
+  val _ = FH.check "p c9: no product in the theory, ring c9 leaves q c9"
+    (not (RP.has \<^context> "ring c9"
+        "comm_group (ring.add c9) \<Longrightarrow> monoid (ring.monoid c9) \<Longrightarrow> ring c9") andalso
+      RP.left \<^context> "ring c9" = "left: q c9");
+\<close>
+
+text \<open>The product meets an equal entry of the table (13.3, 25): r14, the product of ringI_q on
+  q c14 handed over at the limit 2, leaves a piece named under its entry, the rules on the
+  relation wr c14 that rw makes; q c14 then continues it (A), also where rw is deleted in
+  between, so that only the piece makes wr c14 (B); a hand-over whose count is used up when the
+  piece comes up is at its limit (C).  In a proof q c14 continues the piece too\<close>
+
+axiomatization wr :: "'a ring \<Rightarrow> bool"
+  where rw: "ring R \<Longrightarrow> wr R" and wv: "wr R \<Longrightarrow> comm_monoid (ring.monoid R)"
+
+axiomatization c14 :: "int ring" and e14 :: "int ring"
+  where r14: "comm_group (ring.add c14) \<Longrightarrow> monoid (ring.monoid c14) \<Longrightarrow> ring c14"
+    and qc14: "q c14" and conj14: "monoid (ring.monoid e14) \<and> q c14"
+
+ML \<open>
+  val base =
+    \<^theory> |> RP.declared "concept_extraction" @{thm rw}
+    |> RP.declared "concept_extraction" @{thm wv};
+  fun at n = Config.put_global Concept_Reasoner.extraction_limit n;
+  fun pieces thy = length (#pieces (Concept_Reasoner.stored_work thy));
+  fun begun thy = length (#begun (Concept_Reasoner.stored_work thy));
+  val premised =
+    "comm_group (ring.add c14) \<Longrightarrow> monoid (ring.monoid c14) \<Longrightarrow> " ^
+      "comm_monoid (ring.monoid c14)";
+  fun on_c14 thy =
+    Concept_Reasoner.theory_propositions thy
+    |> filter (Term.exists_subterm (fn t => t aconv \<^term>\<open>c14\<close>));
+  val stopped = base |> at 2 |> RP.declared "extract_concepts" @{thm r14};
+  val _ = FH.check "r14 at the limit 2: a piece kept" (pieces stopped = 1 andalso begun stopped = 0);
+  (*A*)
+  val continued = stopped |> at 100 |> RP.declared "extract_concepts" @{thm qc14};
+  val both =
+    [[@{thm r14}, @{thm qc14}], [@{thm qc14}, @{thm r14}]]
+    |> map (fn ths => on_c14 (fold (RP.declared "extract_concepts") ths base));
+  val _ = FH.check "A: q c14 continues the piece; the entries on c14 those of both at 100"
+    (begun continued = 1 andalso
+      forall (fn props => eq_set (op aconv) (on_c14 continued, props)) both);
+  (*B*)
+  val deleted = stopped |> RP.declared "concept_extraction del" @{thm rw};
+  val _ = FH.check "B: rw deleted, q c14 continues the piece and the goal is proved"
+    (RP.left (Proof_Context.init_global (deleted |> at 100
+        |> RP.declared "extract_concepts" @{thm qc14})) premised = "proved");
+  (*C: the concept fact on e14 counts 1, so the piece finds the count used up at the limit 1*)
+  fun conj n =
+    Thread_Messages.warnings (fn () =>
+      deleted |> at n |> RP.declared "extract_concepts" @{thm conj14});
+  val (at1, said1) = conj 1 and (at2, _) = conj 2;
+  val _ = FH.check "C: the conjunction at the limit 1 leaves the piece and says the limit"
+    (begun at1 = 0 andalso
+      exists (String.isPrefix "concept extraction stopped at its limit") said1);
+  val _ = FH.check "C: at the limit 2 it continues the piece, the goal proved"
+    (begun at2 = 1 andalso RP.left (Proof_Context.init_global at2) premised = "proved");
+  (*in a proof: the piece gone, and what it makes there*)
+  fun hand_over n th ctxt =
+    Concept_Reasoner.extract_concepts [th] (Config.put Concept_Reasoner.extraction_limit n ctxt);
+  val proof_stopped =
+    hand_over 2 @{thm r14} (Variable.set_body true (Proof_Context.init_global base));
+  val proof_continued = hand_over 100 @{thm qc14} proof_stopped;
+  fun proof_pieces ctxt = length (#stopped (Concept_Reasoner.destruction_state ctxt));
+  val _ = FH.check "in a proof: r14 at the limit 2 leaves a piece, q c14 continues it"
+    (proof_pieces proof_stopped = 1 andalso proof_pieces proof_continued = 0 andalso
+      RP.has proof_continued "comm_monoid (ring.monoid c14)" premised);
+\<close>
+
+text \<open>A relation that a forward-use rule makes on an entry gives the product too\<close>
+
+declare fq [concept_extraction]
+declare cg3 [extract_concepts]
+
+ML \<open>
+  val _ = FH.check "q c3 by fq: the product, ring c3 proved"
+    (RP.has \<^context> "ring c3"
+        "comm_group (ring.add c3) \<Longrightarrow> monoid (ring.monoid c3) \<Longrightarrow> ring c3" andalso
+      RP.left \<^context> "ring c3" = "proved");
+\<close>
+
+ML \<open>
+  (*the limits 1 to 4 at which p c13, handed over in a proof, is capped*)
+  fun capped thy =
+    let
+      val ctxt0 = Proof_Context.init_global thy;
+      val fact = \<^prop>\<open>p c13\<close>;
+      val ([th], ctxt) = Assumption.add_assumes [Thm.cterm_of ctxt0 fact] ctxt0;
+    in
+      (1 upto 4) |> map (fn n =>
+        Concept_Reasoner.extract_concepts [th]
+          (Config.put Concept_Reasoner.extraction_limit n ctxt)
+        |> Concept_Reasoner.destruction_state |> #capped
+        |> (fn capped => AList.defined (op aconv) capped fact))
+    end;
+  val with_qE =
+    fold (RP.declared "concept_extraction") [@{thm qE}, @{thm pzE}, @{thm pwE}] \<^theory>;
+  val with_row = capped with_qE;
+  val without_row = capped (RP.declared "concept_extraction del" @{thm ringI_q} with_qE);
+  val _ = FH.note ("  p c13 capped at the limits 1 to 4: " ^ commas (map Bool.toString with_row));
+  val _ = FH.check "p c13 at a limit: capped alike with the row and without"
+    (member (op =) with_row true andalso member (op =) with_row false andalso
+      with_row = without_row);
+\<close>
+
+text \<open>The host premise of an instance (C 7.4): the conditions q R, comm_group (ring.add R) and
+  monoid (ring.monoid R) give the host ring R without a condition, as they did before the product:
+  there q R is a premise in force\<close>
+
+ML \<open>
+  val host =
+    Concept_Fact.host_premise \<^theory>
+      {host = \<^prop>\<open>ring R\<close>,
+       conditions =
+        [\<^prop>\<open>q R\<close>, \<^prop>\<open>comm_group (ring.add R)\<close>, \<^prop>\<open>monoid (ring.monoid R)\<close>]};
+  val _ = FH.note ("  the host premise: " ^
+    (case host of SOME th => FH.show \<^context> (Thm.prop_of th) | NONE => "none"));
+  val _ = FH.check "the host premise ring R from q R and its parts" (is_some host);
+\<close>
+
+concept_instance (in ring) hq: ring = "\<S>"
+  if r: "q \<S>" and a: "comm_group (ring.add \<S>)" and m: "monoid (ring.monoid \<S>)"
+  .
+
+text \<open>So the instance's iff has no conjunct ring S: the host is entailed\<close>
+
+lemma "ring (ring.hq S) \<longleftrightarrow> q S \<and> comm_group (ring.add S) \<and> monoid (ring.monoid S)"
+  by (rule ring.hq)
+
+text \<open>On the level of a block; a deletion of the rule there, which is a declaration of the theory,
+  takes the product from the level too\<close>
+
+context notes cg12 [extract_concepts] and m12 [extract_concepts] and aq12 [extract_concepts]
+begin
+ML \<open>
+  val product12 = "A \<Longrightarrow> comm_group (ring.add c12) \<Longrightarrow> monoid (ring.monoid c12) \<Longrightarrow> ring c12";
+  val _ = FH.check "a block: the product on the level" (RP.has \<^context> "ring c12" product12);
+\<close>
+lemma "A \<Longrightarrow> ring c12" by concept_fact
+declare ringI_q [concept_extraction del]
+ML \<open>
+  val _ = FH.check "ringI_q deleted in the block: the product gone from the level"
+    (not (RP.has \<^context> "ring c12" product12));
+\<close>
+end
 
 end

@@ -122,6 +122,8 @@ axiomatization qr :: "'a ring \<Rightarrow> bool"
 declare fdu [concept_intro del]
 declare qr_ufield [concept_extraction]
 
+axiomatization where qr_zr: "qr Zr"
+
 ML_val \<open>
   val {check, finish, ...} = IT.checker \<^theory> "forward_half_relation_fetch.out";
   val ctxt0 = \<^context>;
@@ -137,6 +139,20 @@ ML_val \<open>
   val _ = check "a fact on the owner alone does not store the moved item"
     (not (IT.has_rule (IT.assumed ["ring Zr"] ctxt0) goal
       "ufield Zr \<Longrightarrow> comm_group (units Zm)"));
+  (*in a theory, which keeps no relation fact, qr_ufield filled by qr Zr goes into the table
+    (31.2), so that what is stored under ufield Zr serves*)
+  val extract =
+    Attrib.attribute_global \<^theory>
+      (Attrib.check_src ctxt0 (Token.make_src ("extract_concepts", Position.none) []));
+  val tctxt =
+    Proof_Context.init_global (#2 (Thm.theory_attributes [extract] @{thm qr_zr} \<^theory>));
+  val premised = "comm_group (ring.add Zr) \<Longrightarrow> " ^ goal;
+  val _ = check "in a theory: the product and the moved item stored, the item proved"
+    (IT.has_rule tctxt "ufield Zr" "comm_group (ring.add Zr) \<Longrightarrow> ufield Zr" andalso
+      IT.has_rule tctxt goal "ufield Zr \<Longrightarrow> comm_group (units Zm)" andalso
+      IT.proves tctxt premised);
+  val _ = check "in a theory without the declaration: the item not proved"
+    (not (IT.proves ctxt0 premised));
   val _ = finish ();
 \<close>
 

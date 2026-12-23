@@ -103,6 +103,14 @@ lemma fam_fact: "fam K i \<Longrightarrow> agrp (K i)" sorry
 lemma fam_sum: "fam K i \<Longrightarrow> grp (K (0 + 0))" sorry
 lemma fam_zero: "fam K i \<Longrightarrow> grp (K 0)" sorry
 
+consts
+  famr :: "(nat \<Rightarrow> 'a rng) \<Rightarrow> nat \<Rightarrow> bool"
+  qr :: "'a rng \<Rightarrow> bool"
+lemma famr_qr: "famr K i \<Longrightarrow> qr (K i)" sorry
+lemma qr_rng: "qr R \<Longrightarrow> cgrp (rng.add R) \<Longrightarrow> mon (rng.mon R) \<Longrightarrow> rng R" sorry
+lemma famr_rng: "famr K i \<Longrightarrow> cgrp (rng.add (K i)) \<Longrightarrow> mon (rng.mon (K i)) \<Longrightarrow> rng (K i)"
+  sorry
+
 lemma normal_grp: "normal N G \<Longrightarrow> grp N" sorry
 lemma normal_grp2: "normal K L \<Longrightarrow> grp K" sorry
 lemma normal_cgrp: "normal N G \<Longrightarrow> cgrp N" sorry
@@ -370,6 +378,10 @@ ML \<open>
     val _ = check "a parent of a given premise" [] "fam_grp" "no rule";
     val _ = check "the simplified shape of what a rule gives" [extraction "fam_sum"] "fam_zero"
       "by fam_sum";
+    (*famr_qr makes the relation qr (K i) of the first premise, and qr_rng filled by it is put
+      (B 31.2): the way to it names both*)
+    val _ = check "the product of a relation that a rule makes of the first premise"
+      [extraction "famr_qr", extraction "qr_rng"] "famr_rng" "by qr_rng, famr_qr";
   end
 \<close>
 

@@ -5280,7 +5280,8 @@ fun traverse
         nd
       end;
 
-    (*the node of a place where the forward half walks a fact that is not put (31.2, 31.5)*)
+    (*the node of a place where the forward half walks a fact that is not put (31.2, 31.5), or
+      puts a product that is not walked (put_product)*)
     fun place_node (nd: node) chain path fact =
       make
        {parent = SOME (#id nd), chain = chain, path = path, way = #way nd,
@@ -6493,6 +6494,33 @@ fun traverse
           | NONE => [])
         end;
 
+    (*The rule of a row filled by the relation fact is put, its source the rule (31.2): its first
+      premise, a condition where the rule is used backward, would else often have nothing to
+      close it, for many relation facts do not reach the lookup table: none in a theory, which
+      has none; one with premises; one that simp's handler, the method concept_fact or another
+      caller of destruct_assms takes apart.  It is read as the part of a step: one that its own
+      premises give is nothing.  Not counted, neither taken apart nor activated: the stand-in of
+      run_extra is.  Its place has its entries and meets one that the table had, as a stored
+      item does (13.3, 25).  Not on a variable of the rule registered, nor where the path has
+      D s*)
+    fun put_product (nd: node) (_, rule, L, _, (row, _)) =
+      let val (D, _, s) = fact_of (Logic.strip_imp_concl row) in
+        if on_own_term s orelse path_has thy (#path nd) (D, s) then ()
+        else
+          (case step_leaf (! context) (elim_first (! context) rule (#thm nd)) of
+            Concept_Fact product =>
+              let
+                val way = {thm = rule, name = Concept_Package.name_hint rule} :: #way nd;
+                val place = place_node (with_way way nd) (#chain nd) (#path nd) product;
+                val results = put_entries place (Rule L) (K true) product;
+              in
+                set_entries place (map #1 results);
+                results |> List.app (fn (fact', new) =>
+                  if new then () else meet place (entry_prop fact'))
+              end
+          | _ => ())
+      end;
+
     (*The detection is asked before the limit: a node all of whose rules are withheld makes no
       batch, is not counted and is not refused; it counts as taken apart.  The rows of the rules
       about an arbitrary structure read at the relation run whether or not the limit refuses
@@ -6522,6 +6550,7 @@ fun traverse
                          apply_rules nd held rules')
                       else (refuse nd step; [])
                     end;
+                val _ = List.app (put_product nd) rows;
                 val more = rows |> maps (fn (name, rule, L, step_key, read) =>
                   (case
                     run_extra false nd (#chain nd) (#path nd) NONE NONE (name, step_key)
