@@ -26,6 +26,7 @@ session Concept_Import_Test in "Import" = Concept +
     Merge3_C
     Merge3_C2
     Transparent_Test
+    Calculation_Test
 
 session Concept_Instance_Test in "Instance" = Concept +
   description "

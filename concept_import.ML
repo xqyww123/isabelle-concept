@@ -93,7 +93,8 @@ type judged =
 
 (*How the declarations of one attribute are imported.  needed: whether a site needs the
   declaration on the copy; it runs in the context of the theory.  declare: on a theory, on a
-  level of an open block, on the context of a proof.  gathered: the additions are handed over
+  level of an open block, on the context of a proof; it may add nothing where the tool has a
+  rule that does the same already.  gathered: the additions are handed over
   together, before the next deletion and at the end of a call; else one by one, in the order
   of the notes.  part: the part of a rule that the tool matches.  rules: the rules that the tool
   makes of a theorem, each with its premises and the terms that a match binds, by which
@@ -403,6 +404,9 @@ fun matching_position ctxt th =
 
 fun first_premise ctxt th = take 1 (own_prems (Proof_Context.theory_of ctxt) th);
 
+(*the premises that also fills with the calculation and the new fact*)
+fun first_two_premises ctxt th = take 2 (own_prems (Proof_Context.theory_of ctxt) th);
+
 (*the form of the conclusion, the conclusion itself where it has none: the intro table brings an
   entry into form (Form.of_thm).  It is made with nothing held, the entry with the premises of
   the rule held: the two differ only where a step of the form needs a premise*)
@@ -607,14 +611,16 @@ fun as_stated (_: Proof.context) th = [Thm.full_prop_of th];
 fun as_rewritten ctxt th =
   map Thm.full_prop_of (#1 (Raw_Simplifier.mksimps_context th ctxt));
 
-(*an addition that the attribute declares on a copy where needed_by_part part and needed say
-  so*)
-fun addition at_own part rules known_by needed : handler =
+(*an addition that declare declares on a copy where needed_by_part part and needed say so;
+  addition: by the attribute itself*)
+fun addition_by declare at_own part rules known_by needed : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part part ctxt arg andalso needed ctxt arg,
-   declare = apply_attribute, gathered = false, part = part, rules = rules,
+   declare = declare, gathered = false, part = part, rules = rules,
    known_by = known_by, at_own = at_own, at_sites = true,
    deletion_where_added = false};
+
+val addition = addition_by apply_attribute;
 
 fun simp_needed ctxt ({copy, ...}: judged) = sound_rewrite_rules ctxt copy;
 
@@ -661,6 +667,35 @@ val elim_handler =
 val dest_handler =
   addition Itself first_premise (as_it_is first_premise) as_stated (fn _ => fn arg =>
     Thm.nprems_of (#copy arg) > 0 andalso no_premise_is_conclusion (#copy arg));
+
+(*Whether a rule of Calculation in the context gives the conclusion of the copy from its part
+  and has no other premise, under one-way matching.  Declared, such a copy would come before
+  that rule, asking for its other premises, or give symmetric a second result.  A rule of the
+  copy's own proposition does not count: the tool replaces it (Item_Net.update)*)
+fun covered rules part ctxt copy =
+  let
+    val matched = part ctxt copy;
+    val stated = Logic.list_implies (matched, Thm.concl_of copy);
+  in
+    rules ctxt |> exists (fn rule =>
+      Thm.nprems_of rule = length matched andalso
+      Pattern.matches (Proof_Context.theory_of ctxt) (Thm.prop_of rule, stated) andalso
+      not (Thm.eq_thm_prop (rule, copy)))
+  end;
+
+(*the tools of Calculation: an addition adds nothing where the context covers the copy, also
+  where the note is marked; tested where it is applied, so that a later copy is tested against
+  the earlier ones*)
+fun calculation_handler rules part =
+  addition_by
+    (fold (fn declaration as {copy, source, ...} => fn context =>
+      if not (is_deletion source) andalso covered rules part (Context.proof_of context) copy
+      then context else apply_attribute [declaration] context))
+    Itself part (as_it_is part) as_stated (fn _ => fn arg =>
+      no_premise_is_conclusion (#copy arg));
+
+val trans_handler = calculation_handler Calculation.get_trans_rules first_two_premises;
+val sym_handler = calculation_handler Calculation.get_sym_rules first_premise;
 
 (*"rule del" only*)
 val none_handler : handler =
@@ -749,6 +784,8 @@ val _ =
      add_handler "intro" intro_handler #>
      add_handler "elim" elim_handler #>
      add_handler "dest" dest_handler #>
+     add_handler "trans" trans_handler #>
+     add_handler "sym" sym_handler #>
      add_handler "rule" none_handler #>
      add_handler "cong" cong_handler #>
      add_handler "concept_intro" concept_intro_handler));
@@ -1276,8 +1313,8 @@ fun import_notes thy
           (if at_view then is_some (handler source) else declares_here source))
         sources;
     (*whether a copy has lost, pruned, every own premise of the rule that the tool of a handler
-      matches, as its part gives them: those of elim and dest, and of intro where its conclusion
-      is a variable alone (5 of CONCEPT_DESIGN_E_IMPORT.md)*)
+      matches, as its part gives them: those of elim, dest, trans and sym, and of intro where
+      its conclusion is a variable alone (5 of CONCEPT_DESIGN_E_IMPORT.md)*)
     fun matched_pruned ({part, ...}: handler) rule pruned =
       let
         val parts = part ctxt rule;

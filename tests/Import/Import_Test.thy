@@ -325,7 +325,9 @@ val natle_copies = length (Test.copies \<^context> "natle");
 text \<open>a rule whose only declaration has no handler gets no copy, and the view makes no note
   of it\<close>
 
-lemma (in order) le_trans [trans]:
+named_theorems no_handler
+
+lemma (in order) le_trans [no_handler]:
   "order.le \<S> x y \<Longrightarrow> order.le \<S> y z \<Longrightarrow> order.le \<S> x z"
   sorry
 
@@ -339,7 +341,7 @@ val _ = Test.check "a declaration without a handler: no note of the host, nothin
 text \<open>the same for a rule whose copy the view has made a note of before: the view gives the
   host only the deletions of a note that gets no copy\<close>
 
-declare (in order) le_refl [trans]
+declare (in order) le_refl [no_handler]
 
 ML \<open>
 val _ = Test.check "a declaration without a handler of a rule hosted before: no note of the host"
