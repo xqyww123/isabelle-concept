@@ -490,4 +490,36 @@ in
 end
 \<close>
 
+section \<open>The record that Minilang requests (INDEX 5.5)\<close>
+
+text \<open>Requested as Minilang requests it, with the type of INDEX 5.5 word for word; a type that
+  differs stops this theory with "Cannot connect dynamic feature"\<close>
+
+ML \<open>
+local
+  val minilang =
+    @{dynamic_feature Concept.minilang ::
+      \<open>{extract_concepts: Proof.context -> attribute option,
+        import_facts: (binding option * Position.T * thm) list -> Proof.context ->
+          (string * thm list) list * Proof.context,
+        is_concept_fact: theory -> term -> bool,
+        xOF:
+          {prove_premise: Proof.context -> thm -> term -> thm option,
+           too_many: Proof.context -> {rule: thm, premises: int, facts: int} -> string,
+           unfilled: Proof.context ->
+             {rule: thm, read: thm, facts: (thm * Position.T) option list, i: int, fact: thm,
+              pos: Position.T, current: thm, at: int} -> string} ->
+          Proof.context -> (thm * Position.T) option list -> thm -> thm,
+        concept_fact_tac: Proof.context -> int -> tactic}\<close>}
+      (Context.the_global_context ());
+  val thy = Context.the_global_context ();
+in
+  val _ = FR.check_is "Concept.minilang is provided" (Bool.toString (is_some minilang)) "true";
+  val _ = FR.check_is "is_concept_fact on a concept fact and on another proposition"
+    (commas (map (Bool.toString o #is_concept_fact (the minilang) thy)
+      [\<^prop>\<open>grp g0\<close>, \<^prop>\<open>relc g0\<close>]))
+    "true, false";
+end
+\<close>
+
 end
