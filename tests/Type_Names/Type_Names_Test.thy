@@ -187,12 +187,10 @@ ML \<open>
   val _ = \<^assert> (Syntax.read_typ ctxt "'b relation" = \<^typ>\<open>('b \<times> 'b) set\<close>);
   val _ = \<^assert> (Syntax.read_typ ctxt "'a box" = Type (box, [TFree ("'a", \<^sort>\<open>order\<close>)]));
   val _ = \<^assert> (Sign.arity_number \<^theory> box = 1);
-  (*the constructor's type variable has no sort of the block's 'a*)
-  val box_ctr = Sign.the_const_type \<^theory> \<^const_name>\<open>ord_c.Box\<close>;
+  (*the constructor's type variable has the default sort, not that of the block's 'a*)
   val _ =
-    \<^assert>
-      (map snd (Term.add_tfreesT box_ctr []) @ map snd (Term.add_tvarsT box_ctr []) =
-        [\<^sort>\<open>type\<close>]);
+    \<^assert> (map snd (Term.add_tvarsT (Sign.the_const_type \<^theory> \<^const_name>\<open>ord_c.Box\<close>) []) =
+      [\<^sort>\<open>type\<close>]);
 \<close>
 
 end
@@ -202,6 +200,23 @@ ML \<open>
   val _ = \<^assert> (Syntax.read_typ ctxt "nat ord_c.box" = Type (\<^type_name>\<open>ord_c.box\<close>, [\<^typ>\<open>nat\<close>]));
   val _ = \<^assert> (Syntax.read_typ ctxt "nat ord_c.relation" = \<^typ>\<open>(nat \<times> nat) set\<close>);
 \<close>
+
+text \<open>in the context of an instance whose \<open>'a\<close> has a sort: the same\<close>
+
+concept_instance lo: monoid
+  where carrier = "UNIV :: ('a::order) set" (transparent)  mult = "\<lambda>x y. x" (transparent)  one = "undefined" (transparent)
+  by -
+
+context lo begin
+datatype 'a box3 = Box3 'a
+ML \<open>
+  val box3 = \<^type_name>\<open>lo.box3\<close>;
+  val _ = \<^assert> (Syntax.read_typ \<^context> "'a box3" = Type (box3, [TFree ("'a", \<^sort>\<open>order\<close>)]));
+  val _ =
+    \<^assert> (map snd (Term.add_tvarsT (Sign.the_const_type \<^theory> \<^const_name>\<open>lo.Box3\<close>) []) =
+      [\<^sort>\<open>type\<close>]);
+\<close>
+end
 
 text \<open>in the context of an instance and in a block whose \<open>'a\<close> has no sort, as where \<open>'a\<close> is fixed\<close>
 
@@ -230,6 +245,7 @@ ML \<open>
   val _ = \<^assert> (Syntax.read_typ ctxt "u" = Type (\<^type_name>\<open>monoid.u\<close>, []));
   val _ = prints ctxt (Type (\<^type_name>\<open>Type_Names_Test.u\<close>, [])) "Type_Names_Test.u";
 \<close>
+text \<open>@{type tr}\<close>
 end
 
 text \<open>in the block of a child concept: the parent's types, and its own before the parent's, also
@@ -249,7 +265,23 @@ ML \<open>
 \<close>
 end
 
+text \<open>opened again, without the alias of the declaration: the chain puts group before monoid\<close>
+
+context group begin
+ML \<open>
+  val ctxt = \<^context>;
+  val gu = Type (\<^type_name>\<open>group.u\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ ctxt "u" = gu);
+  val _ = prints ctxt gu "u";
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.u\<close>, [])) "monoid.u";
+\<close>
+end
+
 text \<open>in the context of a global instance: the instance's own names, then its concept's chain\<close>
+
+context lm begin
+typedecl u
+end
 
 context lm begin
 ML \<open>
@@ -258,6 +290,7 @@ ML \<open>
   val _ = \<^assert> (Syntax.read_typ ctxt "tr" = tr);
   val _ = prints ctxt tr "tr";
   val _ = \<^assert> (Syntax.read_typ ctxt "sq" = Type (\<^type_name>\<open>lm.sq\<close>, []));
+  val _ = \<^assert> (Syntax.read_typ ctxt "u" = Type (\<^type_name>\<open>lm.u\<close>, []));
 \<close>
 end
 
@@ -287,10 +320,15 @@ ML \<open>
 \<close>
 end
 
-text \<open>in the context of an instance in a concept: only the chain of the concept it is in; the
-  types of the instance's own concept, not on that chain, are written with their long names\<close>
+text \<open>in the context of an instance in a concept: only the chain of the concept it is in, so pt0's
+  types are read; the types of the instance's own concept, not on that chain, are written with
+  their long names\<close>
 
 concept 'a pt0 = pt_c :: 'a
+
+context pt0 begin
+typedecl pv
+end
 
 concept_instance (in pt0) pm: monoid
   where carrier = "UNIV :: 'a set" (transparent)  mult = "\<lambda>x y. x" (transparent)  one = "pt0.pt_c \<S>" (transparent)
@@ -301,6 +339,7 @@ ML \<open>
   val ctxt = \<^context>;
   val _ = check (read_error ctxt "tr") "Undefined type name: \"tr\"\nFailed to parse type";
   val _ = \<^assert> (Syntax.read_typ ctxt "monoid.tr" = Type (\<^type_name>\<open>monoid.tr\<close>, []));
+  val _ = \<^assert> (Syntax.read_typ ctxt "pv" = Type (\<^type_name>\<open>pt0.pv\<close>, []));
 \<close>
 end
 
