@@ -11,6 +11,7 @@ sig
   val warnings: (unit -> 'a) -> 'a * string list
   val tracing: (unit -> 'a) -> 'a * string list
   val writelns: (unit -> 'a) -> 'a * string list
+  val reports: (unit -> 'a) -> 'a * string list
 end;
 
 structure Thread_Messages: THREAD_MESSAGES =
@@ -26,8 +27,10 @@ fun hooked name (hook: (string list -> unit) Unsynchronized.ref) =
 val warning_hook = hooked "warning" Private_Output.warning_fn;
 val tracing_hook = hooked "tracing" Private_Output.tracing_fn;
 val writeln_hook = hooked "writeln" Private_Output.writeln_fn;
+val report_hook = hooked "report" Private_Output.report_fn;
 
-fun capture {hook, sinks, installed} f =
+(*output: what is kept of a message*)
+fun capture output {hook, sinks, installed} f =
   let
     fun install () =
       Synchronized.change installed (fn is_there =>
@@ -39,8 +42,7 @@ fun capture {hook, sinks, installed} f =
                  AList.lookup Isabelle_Thread.equal (Synchronized.value sinks)
                    (Isabelle_Thread.self ())
                 of
-                 SOME messages =>
-                   messages := Protocol_Message.clean_output (implode ss) :: ! messages
+                 SOME messages => messages := output (implode ss) :: ! messages
                | NONE => pass ss))
            end;
          true));
@@ -52,8 +54,10 @@ fun capture {hook, sinks, installed} f =
     val result = \<^try>\<open>f () finally leave ()\<close>;
   in (result, rev (! messages)) end;
 
-fun warnings f = capture warning_hook f;
-fun tracing f = capture tracing_hook f;
-fun writelns f = capture writeln_hook f;
+fun warnings f = capture Protocol_Message.clean_output warning_hook f;
+fun tracing f = capture Protocol_Message.clean_output tracing_hook f;
+fun writelns f = capture Protocol_Message.clean_output writeln_hook f;
+(*with their markup, which is all that a report is*)
+fun reports f = capture I report_hook f;
 
 end;

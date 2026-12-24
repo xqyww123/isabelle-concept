@@ -2752,4 +2752,248 @@ val _ = entries_are "a name that the table of the instance gives: read as the in
 \<close>
 end
 
+
+section \<open>Isabelle's warning of structures left unmarked (9.5, 12.2)\<close>
+
+text \<open>Zone D's check judges its batch first and warns of each structure left unmarked, where the
+  option concept_unmarked_structure_warning is on and the context is visible; unset, the option
+  is on in interactive mode only.  The commands of a text run from line 1, in interactive mode
+  unless said otherwise; the warnings are compared word for word.  A check before every other
+  counts the checks of batches with a mark: the judgment's trial readings, as no text here
+  writes a mark where they are counted.\<close>
+
+ML_file "../thread_messages.ML"
+
+axiomatization smq :: "'a set \<Rightarrow> 'a smon"
+
+ML \<open>
+val thy = \<^theory>;
+val ctxt = \<^context>;
+val S_ctxt =
+  #2 (Proof_Context.add_fixes [(\<^binding>\<open>S\<close>, SOME \<^typ>\<open>'a smon\<close>, NoSyn)] ctxt);
+(*the warnings of 9.5 that the commands of a text give, its positions from line 1, in
+  interactive mode or not; and whether it fails*)
+fun said interactive thy text =
+  let
+    val (failed, ws) =
+      Thread_Messages.warnings (fn () =>
+        Interactive.setmp interactive (run_from (Position.put_id "0" Position.start) thy) text);
+  in (is_some failed, filter (String.isPrefix "The structure ") ws) end;
+fun says name text (refused, expected) =
+  let val (failed, ws) = said true thy text in
+    check (name ^ (if failed then ", refused" else "") ^ ", got:\n" ^ cat_lines ws)
+      (failed = refused andalso ws = expected)
+  end;
+fun warns name text expected =
+  let val (_, ws) = said true thy text
+  in check (name ^ ", got:\n" ^ cat_lines ws) (ws = expected) end;
+(*12.2 with one key: the structure s, its concept fact C s as written, on line 1, and the key as
+  messages quote it*)
+fun one_key s fact key =
+  cat_lines
+   ["The structure " ^ quote s ^ " does not provide " ^ quote key ^ " (line 1) here, as " ^
+      quote fact ^ " (line 1) is not marked as an implicit structure",
+    "If " ^ quote s ^ " is meant, please write " ^ quote (fact ^ " \<lbrakk>structure\<rbrakk>") ^
+      " or " ^ quote (key ^ "\<^bsub>" ^ fact ^ "\<^esub>")];
+val on_S = one_key "S" "smon S" "*";
+val on_G = one_key "G" "grp G" "\<otimes>";
+val fix_S = "lemma fixes S :: \"'a smon\" ";
+val fix_G = "lemma fixes G :: \"'a grp\" ";
+val S_untyped = fix_S ^ "assumes \"smon S\" shows \"x * y = y * x\" oops";
+
+val _ = says "typed operands: the warning, then Isabelle's error"
+  (fix_S ^ "and x y :: 'a assumes \"smon S\" shows \"x * y = y * x\" oops") (true, [on_S]);
+val _ = says "untyped operands: the warning, the statement read by times" S_untyped (false, [on_S]);
+val _ = says "a name that Isabelle reads as a free variable"
+  (fix_G ^ "and x :: 'a assumes \"grp G\" shows \"x \<in> carrier\" oops")
+  (false, [one_key "G" "grp G" "carrier"]);
+val _ = says "nat arithmetic beside a structure: nothing"
+  (fix_S ^ "and n :: nat assumes \"smon S\" shows \"n * n = n\" oops") (false, []);
+val _ = says "G marked, H unmarked, of one type: nothing"
+  ("lemma fixes G H :: \"'a grp\" and x y :: 'a " ^
+    "assumes \"grp G \<lbrakk>structure\<rbrakk>\" and \"grp H\" shows \"x \<otimes> y = y \<otimes> x\" oops")
+  (false, []);
+val _ = says "G marked, H unmarked, of two types: H's warning"
+  (fix_G ^ "and H :: \"'b grp\" and x y :: 'b " ^
+    "assumes \"grp G \<lbrakk>structure\<rbrakk>\" and \"grp H\" shows \"x \<otimes> y = y \<otimes> x\" oops")
+  (true, [one_key "H" "grp H" "\<otimes>"]);
+val _ = says "both unmarked, of two types: two warnings, in the order of the text"
+  (fix_G ^ "and H :: \"'b grp\" and x y :: 'a and u v :: 'b assumes \"grp G\" and \"grp H\" " ^
+    "shows \"x \<otimes> y = y \<otimes> x \<and> u \<otimes> v = v \<otimes> u\" oops")
+  (true, [on_G, one_key "H" "grp H" "\<otimes>"]);
+val _ = says "a bound structure"
+  ("lemma fixes x y :: 'a shows \"\<forall>G::'a grp. grp G \<longrightarrow> x \<otimes> y = y \<otimes> x\" oops")
+  (true, [on_G]);
+val _ = says "inside a block, a structure of the block's type: nothing"
+  ("context grp begin lemma fixes H :: \"'a grp\" and x y :: 'a assumes \"grp H\" " ^
+    "shows \"x \<otimes> y = y \<otimes> x\" oops end")
+  (false, []);
+val _ = says "two keys"
+  (fix_G ^ "and x y :: 'a assumes \"grp G\" shows \"x \<otimes> y \<in> carrier\" oops")
+  (true,
+   [cat_lines
+     ["The structure \"G\" does not provide \"\<otimes>\" (line 1) and \"carrier\" (line 1) here, " ^
+        "as \"grp G\" (line 1) is not marked as an implicit structure",
+      "If \"G\" is meant, please write \"grp G \<lbrakk>structure\<rbrakk>\", " ^
+        "or \"\<otimes>\<^bsub>grp G\<^esub>\" and \"carrier\<^bsub>grp G\<^esub>\""]]);
+val _ = says "three keys"
+  ("lemma fixes G :: \"'a cgrp\" and x y z :: 'a assumes \"cgrp G\" " ^
+    "shows \"x \<odot> y \<otimes> z \<in> carrier\" oops")
+  (true,
+   [cat_lines
+     ["The structure \"G\" does not provide \"\<odot>\" (line 1), \"\<otimes>\" (line 1) and " ^
+        "\"carrier\" (line 1) here, as \"cgrp G\" (line 1) is not marked as an implicit structure",
+      "If \"G\" is meant, please write \"cgrp G \<lbrakk>structure\<rbrakk>\", or " ^
+        "\"\<odot>\<^bsub>cgrp G\<^esub>\", \"\<otimes>\<^bsub>cgrp G\<^esub>\" and " ^
+        "\"carrier\<^bsub>cgrp G\<^esub>\""]]);
+(*5.10: the fact quoted as written, e; the subscript C e, printed with the view hidden*)
+val _ = says "a concept fact that is a view written out (5.10)"
+  (fix_G ^ "and x y :: 'a assumes \"grp.mon G\" shows \"x \<otimes> y = y \<otimes> x\" oops")
+  (true,
+   [cat_lines
+     ["The structure \"grp.mon G\" does not provide \"\<otimes>\" (line 1) here, " ^
+        "as \"grp.mon G\" (line 1) is not marked as an implicit structure",
+      "If \"grp.mon G\" is meant, please write \"grp.mon G \<lbrakk>structure\<rbrakk>\" or " ^
+        "\"\<otimes>\<^bsub>mon G\<^esub>\""]]);
+val _ = says "a text with two parse trees: one warning, from the command's check"
+  (fix_S ^ "shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (false, [on_S]);
+val _ = says "a text whose parse trees all fail: nothing (design D 14, item 106)"
+  (fix_S ^ "and x y :: 'a shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (true, []);
+
+(*positions on several lines: the key's is that of its first occurrence in the text that
+  counts, the fact's where it is written*)
+val _ = says "the fact on line 1, the occurrence that counts on line 3"
+  (fix_S ^ "and n :: nat and x y :: 'a assumes \"smon S\"\n  shows \"n * n = n \<and>\n" ^
+    "    x * y = y * x\" oops")
+  (true,
+   [cat_lines
+     ["The structure \"S\" does not provide \"*\" (line 3) here, as \"smon S\" (line 1) is not " ^
+        "marked as an implicit structure",
+      "If \"S\" is meant, please write \"smon S \<lbrakk>structure\<rbrakk>\" or " ^
+        "\"*\<^bsub>smon S\<^esub>\""]]);
+(*the walk meets the second * first*)
+val _ = says "the occurrence first in the text, not first in the walk"
+  (fix_S ^ "and x y z :: 'a assumes \"smon S\" shows \"x * y\n  * z = z\" oops") (true, [on_S]);
+
+(*the checks of commands other than lemma*)
+val _ = warns "a proposition of a header: on a structure that is no variable"
+  "concept 'a uw2 = uN :: \"'a set\" + ua :: 'a + assumes h: \"smon (smq uN) \<Longrightarrow> ua * ua = ua\""
+  [one_key "smq uN" "smon (smq uN)" "*"];
+val _ = says "an assumption of a header that is wholly a concept fact: nothing"
+  ("concept 'a uw1 = uN :: \"'a set\" + ua :: 'a + assumes q: \"smon (smq uN)\" and " ^
+    "e: \"ua * ua = ua\"")
+  (false, []);
+val _ = warns "a clause of inductive"
+  "inductive ui :: \"'a \<Rightarrow> bool\" for S :: \"'a smon\" where \"smon S \<Longrightarrow> ui (x * y)\""
+  [on_S];
+val _ = warns "a value of concept_instance"
+  "concept_instance ci: \"'a smon\" where smult = \"\<lambda>(x::'a) y. x * y\" if k: \"smon K\" for K"
+  [one_key "K" "smon K" "*"];
+val _ = warns "a statement of have"
+  "notepad begin fix S :: \"'a smon\" and x y :: 'a have \"smon S \<Longrightarrow> x * y = y * x\""
+  [on_S];
+
+(*read in ML, without positions*)
+val _ =
+  let
+    fun warnings_of ctxt' =
+      #2 (Thread_Messages.warnings (fn () =>
+        Interactive.setmp true (Syntax.read_props ctxt') ["smon S", "x * y = y * x"]))
+      |> filter (String.isPrefix "The structure ");
+  in
+    check "a visible context, a text without positions: the warning without them"
+      (warnings_of S_ctxt =
+        [cat_lines
+          ["The structure \"S\" does not provide \"*\" here, as \"smon S\" is not marked as an " ^
+            "implicit structure",
+           "If \"S\" is meant, please write \"smon S \<lbrakk>structure\<rbrakk>\" or " ^
+            "\"*\<^bsub>smon S\<^esub>\""]]);
+    check "a context that is not visible: nothing"
+      (null (warnings_of (Context_Position.set_visible false S_ctxt)))
+  end;
+
+(*the option (unmarked_hint_cost.md 11)*)
+val declare_on = "declare [[concept_unmarked_structure_warning]] ";
+val declare_off = "declare [[concept_unmarked_structure_warning = false]] ";
+val _ = check "the option unset in a batch build: nothing" (said false thy S_untyped = (false, []));
+val _ = check "the option set in a batch build: the warning"
+  (said false thy (declare_on ^ S_untyped) = (false, [on_S]));
+val _ = check "the option unset in interactive mode: the warning"
+  (said true thy S_untyped = (false, [on_S]));
+val _ = check "the option false in interactive mode: nothing"
+  (said true thy (declare_off ^ S_untyped) = (false, []));
+
+(*the batch as a check hands it to its stages, with the position types appended
+  (Syntax_Phases.check_terms_marks): the judgment in the check prepares it again*)
+val _ =
+  let
+    val (clause_ctxt, [(_, ts)]) =
+      parsed_statement ctxt [("G", "'a grp"), ("x", "'a")] ["grp G"] "x \<otimes> x = x";
+    fun prepare us =
+      us |> #2 o Proof_Context.prepare_sorts clause_ctxt
+      |> Type_Infer_Context.prepare_positions clause_ctxt;
+    val (ts1, ps) = prepare ts;
+    val batch = ts1 @ map (Logic.mk_type o #2) ps;
+    val (batch', ps') = prepare batch;
+  in
+    check "preparing the batch of a check again changes nothing"
+      (not (null ps) andalso eq_list (op aconv) (batch', batch) andalso null ps')
+  end;
+
+(*the trial readings*)
+val trials = Unsynchronized.ref 0;
+val count_trials =
+  Syntax_Phases.term_check' ~1000 "count_trials" (fn ts => fn _ =>
+    (if exists (Term.exists_Const (fn (c, _) => c = Proof_Context.implicit_structureN)) ts
+     then Unsynchronized.change trials (fn n => n + 1) else ();
+     NONE));
+fun trials_of interactive text =
+  let
+    val _ = trials := 0;
+    val _ = said interactive (Context.theory_map count_trials thy) text;
+  in ! trials end;
+val _ = check "the option unset in a batch build: no trial reading"
+  (trials_of false S_untyped = 0 andalso trials_of false (declare_on ^ S_untyped) > 0);
+val _ = check "the option false in interactive mode: no trial reading"
+  (trials_of true (declare_off ^ S_untyped) = 0 andalso trials_of true S_untyped > 0);
+(*a statement parsed as above, judged: its entries and the trial readings*)
+fun judged fixes prems concl =
+  let
+    val (clause_ctxt, fields) =
+      parsed_statement (Context.proof_map count_trials ctxt) fixes prems concl;
+    val _ = trials := 0;
+    val entries = Concept_Notation.unmarked_structures clause_ctxt fields;
+  in (entries, ! trials) end;
+val _ = check "a concept fact with one candidate that does not fit: no entry, one trial reading"
+  (case judged [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n" of
+    ([], 1) => true
+  | _ => false);
+val _ = check "two candidates that do not fit: no entry, n + 2 trial readings"
+  (case judged [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n * n" of
+    ([], 4) => true
+  | _ => false);
+
+(*Syntax_Phases.parse_term checks each parse tree in a context that is not visible: the reports
+  come from the command's check of the tree that is left (design D 9.1)*)
+fun reports_of ctxt text =
+  #2 (Thread_Messages.reports (fn () =>
+    Options.strict_thread_update [Options.spec "pide_reports" "true"]
+      (Print_Mode.setmp [Print_Mode.PIDE] (Syntax.read_prop ctxt))
+      (Syntax.implode_input
+        (Input.source true text (Position.put_id "0" Position.start, Position.none)))));
+val _ =
+  let
+    fun reported name text =
+      let val rs = reports_of S_ctxt text in
+        check (name ^ ": the typing reported") (exists (String.isSubstring Markup.typingN) rs);
+        check (name ^ ": the operation that a symbol reads as reported")
+          (exists (String.isSubstring "smon.smult") rs)
+      end;
+  in
+    reported "one parse tree" "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = y * x";
+    reported "the tree left of two"
+      "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> PICK ((x::'a) * y, 0::nat)"
+  end;
+\<close>
+
 end

@@ -136,6 +136,7 @@ sig
    {concept: string, structure_term: term, concept_type: typ option, premise: bool,
     keys: (string * string list) list}
   val unmarked_structures: Proof.context -> (string * term list) list -> unmarked_structure list
+  val unmarked_structure_warning: bool Config.T
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
 end;
@@ -3933,7 +3934,7 @@ fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
   end;
 
 
-(* the check *)
+(* the two passes of the reading, the statement's sources, the classes of a header *)
 
 (*Reading a text, the term at a place (pass 2 of the ruling, 5.4): each trigger becomes what it is
   read as, or a placeholder (5.3 d), by the sources at its place in env.
@@ -4577,14 +4578,362 @@ fun drop_vacated (Const ("_type_constraint_", _) $ t0) ((c as Const ("_type_cons
       end
   | drop_vacated _ t1 = t1;
 
+
+(* structures left unmarked: the judging function of 9.5 and its warning *)
+
+(*An unmarked concept fact C K of a statement, for the occurrences in the implicit form that no
+  structure reads as the statement stands and that read as K's where C K is marked (9.5): C; K as
+  messages print it; C's type at K's type arguments as K alone reads, none where they are not
+  determined; whether no binder of the statement binds a variable of K; for each field with such
+  occurrences, its path and their keys, each once, in the order of the text*)
+type unmarked_structure =
+ {concept: string, structure_term: term, concept_type: typ option, premise: bool,
+  keys: (string * string list) list};
+
+(*What the warning quotes of an unmarked structure beside its entry (12.2), as written terms: its
+  concept fact as written, and the fact's first position; C K as the trial readings write it in a
+  subscript; each key, in the order of the entry, with the first position of its first occurrence
+  in the text that counts*)
+type unmarked_quotes =
+ {fact: term, fact_pos: Position.T, subscript: term, keys: (string * Position.T) list};
+
+(*the subterm of the batch ts at the path of a place; through a trigger payload, in the frame of
+  the payload's body (only positions are read there)*)
+fun term_at ts (i :: p) =
+      fold (fn k => fn t =>
+        (case (k, t) of
+          (0, u $ _) => u
+        | (_, _ $ v) => v
+        | (_, Abs (_, _, b)) => b
+        | _ => raise TERM ("term_at", [t]))) p (nth ts i)
+  | term_at _ [] = raise TERM ("term_at", []);
+
+(*f at the path p below the index of a term of the batch (term_place), followed in the frame of
+  the place: a trigger's payload entered as read_marks enters it*)
+fun map_at [] f t = f t
+  | map_at (0 :: p) f (u $ v) = map_at p f u $ v
+  | map_at (1 :: 0 :: p) f ((h as Const (c, _)) $ Abs (x, T, body)) =
+      if c <> trigger_head then h $ Abs (x, T, map_at p f body)
+      else
+        (case form_of_body body of
+          Explicit_Form r => h $ Abs (x, T, body_of_form T (Explicit_Form (map_at p f r)))
+        | _ => raise TERM ("map_at", [body]))
+  | map_at (_ :: p) f (u $ v) = u $ map_at p f v
+  | map_at (_ :: p) f (Abs (x, T, b)) = Abs (x, T, map_at p f b)
+  | map_at _ _ t = raise TERM ("map_at", [t]);
+
+(*The occurrences in the implicit form, each with its key and place, and the concept facts, each
+  with its concept, structure and place, of the term t number i of a batch, in the order of
+  read_marks: the node, then the function, then the argument.  Nothing in the structure term of a
+  mark; only occurrences in a written structure and in the structure term of a concept fact.*)
+fun occurrences_and_facts ctxt i t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun walk take_facts at t (acc as (occs, cfs)) =
+      (case exact_mark ctxt t of
+        SOME ({args = [u, _], ...}: mark_node) => walk take_facts (comb_place at 2 1) u acc
+      | SOME _ => acc
+      | NONE =>
+          (case dest_trigger t of
+            SOME (key, body) =>
+              (case form_of_body body of
+                Implicit_Form => ((key, at) :: occs, cfs)
+              | Explicit_Form r => walk false (payload_place at) r acc
+              | Emptyset_Index => acc)
+          | NONE =>
+              (case (if take_facts then concept_fact thy t else NONE) of
+                (*the fact again, its facts off: K at its own place*)
+                SOME (c, K) => walk false at t (occs, (c, K, at) :: cfs)
+              | NONE =>
+                  (case t of
+                    u $ v =>
+                      acc |> walk take_facts (fun_place at) u |> walk take_facts (arg_place at) v
+                  | Abs (_, _, b) => walk take_facts (body_place at t) b acc
+                  | _ => acc))));
+    val (occs, cfs) = walk true (term_place i t) t ([], []);
+  in (rev occs, rev cfs) end;
+
+(*The type of the concept c at the type arguments of K, the structure of an unmarked c K, as K
+  alone reads (5.5): the type that Concept_Package.dest_written reads back; none where the match
+  fails or an argument is not determined*)
+fun unmarked_concept_type ctxt c K bound_types =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val {term, ...}: structure_term = read_mark_structure ctxt bound_types c K NONE;
+    val K' = the_default term (Concept_Type.under_views_to thy (owner_of thy c) term);
+    val Ts = map #2 (Concept_Type.parameters_at thy c (fastype_of K'));
+  in
+    if exists (fn T => Term.exists_subtype is_TVar T orelse has_dummy T) Ts then NONE
+    else SOME (Type (c, Ts))
+  end
+  handle Type.TYPE_MATCH => NONE;
+
+(*9.5, from the parses: the unmarked concept facts of one statement that it would need marked, in
+  the order of the text.  fields: each its path and its parses, the premises first; ctxt: the
+  context they were parsed in.  An occurrence counts for C K where C provides its key, the mark of
+  C K would govern it, no structure reads it as the statement stands, and it reads as K's: by trial
+  readings (5.9) of the statement with its unmarked concept facts marked.  Empty where nothing
+  counts or the statement cannot be judged; nothing reported, never an error.  Each with what
+  its warning quotes.*)
+fun unmarked_structures' ctxt (fields: (string * term list) list)
+    : (unmarked_structure * unmarked_quotes) list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val ts0 = maps #2 fields;
+    (*a constant from which a concept fact can come after expand_written: a concept, an instance
+      or a view (5.10), a composite name*)
+    val mentions_concept =
+      Term.exists_Const (fn (c, _) =>
+        is_some (Concept_Type.get_info thy c) orelse
+        is_some (Concept_Instance.concept_of_constant thy c) orelse
+        Concept_Type.is_composite_name thy c);
+  in
+    if not (exists has_trigger ts0 andalso exists mentions_concept ts0) then []
+    else
+      the_default [] (try (fn () =>
+        let
+          val ctxt' = type_fit_reading ctxt;
+          val field_of = flat (map_index (fn (f, (_, ts)) => map (K f) ts) fields);
+          (*expand_written leaves a concept fact found below where it was written: what it
+            expands is a structure term or the e of Trueprop e, which becomes C e in place.  But
+            expand_heads nests the argument of a composite name anew, and a concept fact inside
+            it is not at its path in prepared: there the judgment gives no entry for the
+            statement or quotes another term (accepted: rare)*)
+          val prepared = prepare_parsed ctxt' ts0;
+          val ts =
+            prepared |> expand_written ctxt' |> Concept_View_Step.copy_written_types ctxt';
+          val found = map_index (uncurry (occurrences_and_facts ctxt')) ts;
+          val occs = map_index I (maps #1 found);
+          fun own (at: place) = is_separate ctxt' (hd (#path at));
+          (*the first position of the occurrence at the place: of the constraint around its
+            trigger*)
+          fun occurrence_pos ({path, ...}: place) =
+            (case split_last path of
+              (p as _ :: _, _) =>
+                (case term_at ts p of
+                  t as c $ _ => if is_position c then first_pos ctxt' t else Position.none
+                | _ => Position.none)
+            | _ => Position.none);
+          (*positions in the order of the text, those without an offset last*)
+          fun text_ord (p, q) =
+            (case (Position.offset_of p, Position.offset_of q) of
+              (SOME i, SOME j) => int_ord (i, j)
+            | (SOME _, NONE) => LESS
+            | (NONE, SOME _) => GREATER
+            | (NONE, NONE) => EQUAL);
+
+          (*one concept, structure and scope, and one term where it governs only its own: one
+            concept fact, the first*)
+          val facts =
+            maps #2 found |> distinct (fn ((c1, K1, at1), (c2, K2, at2)) =>
+              let val ((s1, L1, _), (s2, L2, _)) = (scope_of Mark at1 K1, scope_of Mark at2 K2) in
+                c1 = c2 andalso s1 = s2 andalso same_structure thy (L1, L2) andalso
+                (not (own at1 orelse own at2) orelse hd (#path at1) = hd (#path at2))
+              end);
+          (*K at the depth of the place*)
+          fun shifted (_, K, at0: place) (at: place) =
+            Term.incr_boundvars (#depth at - #depth at0) K;
+          (*the occurrences that the mark of the concept fact would govern, outside it, whose keys
+            its concept provides*)
+          fun governed (fact as (c, K, at0)) =
+            let val (scope, _, _) = scope_of Mark at0 K in
+              (fact, occs |> filter (fn (_, (key, at)) =>
+                governs (own at0) (#path at0) scope (#path at) andalso
+                not (is_prefix (op =) (#path at0) (#path at)) andalso provides ctxt' c key))
+            end;
+          val facts1 = map governed facts |> filter_out (null o #2);
+        in
+          if null facts1 then []
+          else
+            let
+              (*the sources as the statement stands*)
+              val env =
+                if not (exists has_mark ts) then context_env ctxt'
+                else
+                  let val ctxt'' = Statement_Sources.put (SOME (Read [])) ctxt' in
+                    #2 (read_marks ctxt'' (Unsynchronized.ref (next_index ts))
+                      (Unsynchronized.ref (Placeholders.get ctxt'')) (context_env ctxt'')
+                      (reading_order ctxt' ts))
+                  end;
+              val sources =
+                map (fn (_, (_, at)) => Lazy.lazy (fn () => sources_at thy env at)) occs;
+              fun sources_of i = Lazy.force (nth sources i);
+
+              (*the mark of the concept fact would merge into a source at the occurrence and give
+                its key nothing new there (merge_sources)*)
+              fun merged_alike (fact as (c, _, _)) (i, (key, at)) =
+                let
+                  val owner = owner_of thy c;
+                  fun merges ({structure_term, concepts, ...}: source) =
+                    owner_of thy (hd concepts) = owner andalso
+                    same_structure thy (written_structure structure_term, shifted fact at);
+                in
+                  (case find_first merges (sources_of i) of
+                    SOME {structure_term = {term, ...}, concepts, ...} =>
+                      member (op =) concepts c orelse
+                        let
+                          val K = the_default term (Concept_Type.under_views_to thy owner term);
+                          fun entries cs = map #1 (concept_entries ctxt' key cs K);
+                        in eq_list (op aconv) (entries concepts, entries (concepts @ [c])) end
+                  | NONE => false)
+                end;
+              val unmarked =
+                map (fn (fact, cands) => (fact, filter_out (merged_alike fact) cands)) facts1
+                |> filter_out (null o #2);
+            in
+              if null unmarked then []
+              else
+                let
+                  (*the statement with its unmarked concept facts marked, each occurrence at a place
+                    of W written with the structure given there*)
+                  fun trial W =
+                    let
+                      fun subscript r (h $ Abs (x, T, _)) =
+                            h $ Abs (x, T, body_of_form T (Explicit_Form r))
+                        | subscript _ t = raise TERM ("subscript", [t]);
+                      val mark = Proof_Context.structure_mark Position.none;
+                      fun edit i =
+                        fold (fn (at: place, r) =>
+                          hd (#path at) = i ? map_at (tl (#path at)) (subscript r)) W #>
+                        fold (fn ((_, _, at: place), _) =>
+                          hd (#path at) = i ? map_at (tl (#path at)) mark) unmarked;
+                    in map_index (uncurry edit) ts end;
+                  fun reads W = can (Syntax.check_terms ctxt') (trial W);
+                  val base = Lazy.lazy (fn () => reads []);
+
+                  (*the structures that may read an occurrence as the statement stands: each source
+                    at it that gives its key a candidate, and Isabelle's default structure where it
+                    gives the key one; as written*)
+                  fun alternatives_of i key =
+                    (sources_of i
+                      |> filter (fn S => not (null (source_candidates ctxt' close_over [S] key)))
+                      |> map (as_written o written_structure o #structure_term)) @
+                    (case Syntax_Trans.default_struct ctxt' of
+                      SOME x =>
+                        if null (default_candidates ctxt' key 0) then [] else [Free (x, dummyT)]
+                    | NONE => []);
+                  val alternatives =
+                    map (fn (i, (key, _)) => Lazy.lazy (fn () => alternatives_of i key)) occs;
+                  fun alternatives_at i = Lazy.force (nth alternatives i);
+
+                  (*all the occurrences of the concept facts with the alternative r, read with it
+                    at once*)
+                  val judged = distinct (op = o apply2 #1) (maps #2 unmarked);
+                  val groups = Unsynchronized.ref ([]: (term * (int list * bool)) list);
+                  fun group r =
+                    (case AList.lookup (op aconv) (! groups) r of
+                      SOME g => g
+                    | NONE =>
+                        let
+                          val members =
+                            filter (fn (j, _) => member (op aconv) (alternatives_at j) r) judged;
+                          val g =
+                            (map #1 members, reads (map (fn (_, (_, at)) => (at, r)) members));
+                        in groups := (r, g) :: ! groups; g end);
+                  (*no structure reads the occurrence as the statement stands*)
+                  val unread =
+                    occs |> map (fn (i, (_, at)) => Lazy.lazy (fn () =>
+                      not (exists (fn r =>
+                          (case group r of
+                            (_, true) => true
+                          | ([_], false) => false
+                          | (_, false) => reads [(at, r)]))
+                        (alternatives_at i))));
+
+                  fun entry (fact as (c, K, at0), cands) =
+                    let
+                      fun as_K (_, (_, at)) =
+                        (at, Const (c, dummyT) $ as_written (shifted fact at));
+                      val all_fit = Lazy.lazy (fn () => reads (map as_K cands));
+                      (*with one candidate, its single reading is that of all_fit*)
+                      val several = length cands > 1;
+                      fun counts (occ as (i, _)) =
+                        (Lazy.force all_fit orelse
+                          (several andalso Lazy.force base andalso reads [as_K occ])) andalso
+                        Lazy.force (nth unread i);
+                      (*each key with the position of its first occurrence in the text that
+                        counts; those without a position after the others, in the order of the
+                        walk, as sort is stable*)
+                      fun field_keys (f, (path, _)) =
+                        let
+                          val in_field =
+                            filter (fn (_, (_, at)) => nth field_of (hd (#path at)) = f) cands;
+                          val in_text =
+                            map (fn (occ as (_, (_, at))) => (occurrence_pos at, occ)) in_field
+                            |> sort (text_ord o apply2 #1);
+                          fun counting key =
+                            find_first (fn (_, occ as (_, (k, _))) => k = key andalso counts occ)
+                              in_text
+                            |> Option.map (fn (pos, _) => (key, pos));
+                          val ks = distinct (op =) (map (#1 o #2) in_field);
+                        in (path, map_filter counting ks) end;
+                      val keys = filter_out (null o #2) (map_index field_keys fields);
+                      val (scope, K', bound_types) = scope_of Mark at0 K;
+                    in
+                      if null keys then NONE
+                      else
+                        let val written_fact = term_at prepared (#path at0) in
+                          SOME
+                           ({concept = c,
+                             structure_term = written_term (named_bounds at0 (without_type K)),
+                             concept_type = unmarked_concept_type ctxt' c K' bound_types,
+                             premise = is_none scope, keys = map (apsnd (map #1)) keys},
+                            {fact = written_term (named_bounds at0 written_fact),
+                             fact_pos = first_pos ctxt' written_fact,
+                             subscript = written_term (named_bounds at0 (Const (c, dummyT) $ K)),
+                             keys = maps #2 keys})
+                        end
+                    end;
+                in map_filter entry unmarked end
+            end
+        end) ())
+  end;
+
+fun unmarked_structures ctxt fields = map #1 (unmarked_structures' ctxt fields);
+
+(*whether a check says what the judgment finds (9.5, 12.2): by default in interactive mode, as
+  Pure's show_markup*)
+val unmarked_structure_warning =
+  Attrib.setup_config_bool \<^binding>\<open>concept_unmarked_structure_warning\<close>
+    (fn _ => Interactive.enabled ());
+
+(*the warning of an unmarked structure (12.2)*)
+fun unmarked_warning_text ctxt
+    (({structure_term, ...}, {fact, fact_pos, subscript, keys}):
+      unmarked_structure * unmarked_quotes) =
+  let
+    val s = quote (Syntax.string_of_term ctxt structure_term);
+    val fact_text = Syntax.string_of_term ctxt fact;
+    val provided =
+      map (fn (key, pos) => quote (quoted ctxt key Implicit_Form) ^ Position.here pos) keys;
+    val subscripted = map (fn (key, _) => quote (quoted ctxt key (Explicit_Form subscript))) keys;
+  in
+    "The structure " ^ s ^ " does not provide " ^ Concept_Type.commas_and provided ^
+      " here, as " ^ quote fact_text ^ Position.here fact_pos ^
+      " is not marked as an implicit structure\nIf " ^ s ^ " is meant, please write " ^
+      quote (fact_text ^ " \<lbrakk>structure\<rbrakk>") ^
+      (case keys of [_] => " or " | _ => ", or ") ^ Concept_Type.commas_and subscripted
+  end;
+
+
+(* zone D's term check at stage ~200 *)
+
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
-  around it (SPEC_v4 3.4): composite names and propositions expanded; A0, the types written on
-  binders copied; zone D's reading, the marks first; A4, the views inserted, by the concepts of
-  the variables in the batch as zone D left it.  It is registered through
-  Syntax_Phases.marks_term_check, which runs it once per check.  Level 3 holds for the rest of
-  the check (Statement_Sources).*)
+  around it (SPEC_v4 3.4): first, where the option is on and the context visible, a warning for
+  each structure that the batch leaves unmarked (9.5); composite names and propositions expanded;
+  A0, the types written on binders copied; zone D's reading, the marks first; A4, the views
+  inserted, by the concepts of the variables in the batch as zone D left it.  It is registered
+  through Syntax_Phases.marks_term_check, which runs it once per check.  Level 3 holds for the
+  rest of the check (Statement_Sources).*)
 fun check written ctxt =
   let
+    (*the batch as the stages get it: prepared, the position types appended
+      (Syntax_Phases.check_terms_marks); preparing it again, as the judgment does, changes
+      nothing*)
+    val _ =
+      if Context_Position.is_visible ctxt andalso Config.get ctxt unmarked_structure_warning then
+        List.app (warning o unmarked_warning_text ctxt) (unmarked_structures' ctxt [("", written)])
+      else ();
     val ctxt1 =
       if is_some (Statement_Sources.get ctxt) then ctxt
       else Statement_Sources.put (SOME (Parsed (Lazy.lazy (fn () => parsed_sources ctxt)))) ctxt;
@@ -4758,260 +5107,6 @@ fun placeholder_check ts ctxt =
           | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, replace b), map replace args)
           | (head, args) => Term.list_comb (head, map replace args));
       in SOME (map (fn t => drop_vacated t (replace t)) typed, Placeholders.put Vartab.empty ctxt) end
-  end;
-
-
-
-(** structures left unmarked: the judging function of 9.5 **)
-
-(*An unmarked concept fact C K of a statement, for the occurrences in the implicit form that no
-  structure reads as the statement stands and that read as K's where C K is marked (9.5): C; K as
-  messages print it; C's type at K's type arguments as K alone reads, none where they are not
-  determined; whether no binder of the statement binds a variable of K; for each field with such
-  occurrences, its path and their keys, each once, in the order of the text*)
-type unmarked_structure =
- {concept: string, structure_term: term, concept_type: typ option, premise: bool,
-  keys: (string * string list) list};
-
-(*f at the path p below the index of a term of the batch (term_place), followed in the frame of
-  the place: a trigger's payload entered as read_marks enters it*)
-fun map_at [] f t = f t
-  | map_at (0 :: p) f (u $ v) = map_at p f u $ v
-  | map_at (1 :: 0 :: p) f ((h as Const (c, _)) $ Abs (x, T, body)) =
-      if c <> trigger_head then h $ Abs (x, T, map_at p f body)
-      else
-        (case form_of_body body of
-          Explicit_Form r => h $ Abs (x, T, body_of_form T (Explicit_Form (map_at p f r)))
-        | _ => raise TERM ("map_at", [body]))
-  | map_at (_ :: p) f (u $ v) = u $ map_at p f v
-  | map_at (_ :: p) f (Abs (x, T, b)) = Abs (x, T, map_at p f b)
-  | map_at _ _ t = raise TERM ("map_at", [t]);
-
-(*The occurrences in the implicit form, each with its key and place, and the concept facts, each
-  with its concept, structure and place, of the term t number i of a batch, in the order of
-  read_marks: the node, then the function, then the argument.  Nothing in the structure term of a
-  mark; only occurrences in a written structure and in the structure term of a concept fact.*)
-fun occurrences_and_facts ctxt i t =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    fun walk take_facts at t (acc as (occs, cfs)) =
-      (case exact_mark ctxt t of
-        SOME ({args = [u, _], ...}: mark_node) => walk take_facts (comb_place at 2 1) u acc
-      | SOME _ => acc
-      | NONE =>
-          (case dest_trigger t of
-            SOME (key, body) =>
-              (case form_of_body body of
-                Implicit_Form => ((key, at) :: occs, cfs)
-              | Explicit_Form r => walk false (payload_place at) r acc
-              | Emptyset_Index => acc)
-          | NONE =>
-              (case (if take_facts then concept_fact thy t else NONE) of
-                (*the fact again, its facts off: K at its own place*)
-                SOME (c, K) => walk false at t (occs, (c, K, at) :: cfs)
-              | NONE =>
-                  (case t of
-                    u $ v =>
-                      acc |> walk take_facts (fun_place at) u |> walk take_facts (arg_place at) v
-                  | Abs (_, _, b) => walk take_facts (body_place at t) b acc
-                  | _ => acc))));
-    val (occs, cfs) = walk true (term_place i t) t ([], []);
-  in (rev occs, rev cfs) end;
-
-(*The type of the concept c at the type arguments of K, the structure of an unmarked c K, as K
-  alone reads (5.5): the type that Concept_Package.dest_written reads back; none where the match
-  fails or an argument is not determined*)
-fun unmarked_concept_type ctxt c K bound_types =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val {term, ...}: structure_term = read_mark_structure ctxt bound_types c K NONE;
-    val K' = the_default term (Concept_Type.under_views_to thy (owner_of thy c) term);
-    val Ts = map #2 (Concept_Type.parameters_at thy c (fastype_of K'));
-  in
-    if exists (fn T => Term.exists_subtype is_TVar T orelse has_dummy T) Ts then NONE
-    else SOME (Type (c, Ts))
-  end
-  handle Type.TYPE_MATCH => NONE;
-
-(*9.5, from the parses: the unmarked concept facts of one statement that it would need marked, in
-  the order of the text.  fields: each its path and its parses, the premises first; ctxt: the
-  context they were parsed in.  An occurrence counts for C K where C provides its key, the mark of
-  C K would govern it, no structure reads it as the statement stands, and it reads as K's: by trial
-  readings (5.9) of the statement with its unmarked concept facts marked.  Empty where nothing
-  counts or the statement cannot be judged; nothing reported, never an error.*)
-fun unmarked_structures ctxt (fields: (string * term list) list) : unmarked_structure list =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val ts0 = maps #2 fields;
-    (*a constant from which a concept fact can come after expand_written: a concept, an instance
-      or a view (5.10), a composite name*)
-    val mentions_concept =
-      Term.exists_Const (fn (c, _) =>
-        is_some (Concept_Type.get_info thy c) orelse
-        is_some (Concept_Instance.concept_of_constant thy c) orelse
-        Concept_Type.is_composite_name thy c);
-  in
-    if not (exists has_trigger ts0 andalso exists mentions_concept ts0) then []
-    else
-      the_default [] (try (fn () =>
-        let
-          val ctxt' = type_fit_reading ctxt;
-          val field_of = flat (map_index (fn (f, (_, ts)) => map (K f) ts) fields);
-          val ts =
-            ts0 |> prepare_parsed ctxt' |> expand_written ctxt'
-            |> Concept_View_Step.copy_written_types ctxt';
-          val found = map_index (uncurry (occurrences_and_facts ctxt')) ts;
-          val occs = map_index I (maps #1 found);
-          fun own (at: place) = is_separate ctxt' (hd (#path at));
-
-          (*one concept, structure and scope, and one term where it governs only its own: one
-            concept fact, the first*)
-          val facts =
-            maps #2 found |> distinct (fn ((c1, K1, at1), (c2, K2, at2)) =>
-              let val ((s1, L1, _), (s2, L2, _)) = (scope_of Mark at1 K1, scope_of Mark at2 K2) in
-                c1 = c2 andalso s1 = s2 andalso same_structure thy (L1, L2) andalso
-                (not (own at1 orelse own at2) orelse hd (#path at1) = hd (#path at2))
-              end);
-          (*K at the depth of the place*)
-          fun shifted (_, K, at0: place) (at: place) =
-            Term.incr_boundvars (#depth at - #depth at0) K;
-          (*the occurrences that the mark of the concept fact would govern, outside it, whose keys
-            its concept provides*)
-          fun governed (fact as (c, K, at0)) =
-            let val (scope, _, _) = scope_of Mark at0 K in
-              (fact, occs |> filter (fn (_, (key, at)) =>
-                governs (own at0) (#path at0) scope (#path at) andalso
-                not (is_prefix (op =) (#path at0) (#path at)) andalso provides ctxt' c key))
-            end;
-          val facts1 = map governed facts |> filter_out (null o #2);
-        in
-          if null facts1 then []
-          else
-            let
-              (*the sources as the statement stands*)
-              val env =
-                if not (exists has_mark ts) then context_env ctxt'
-                else
-                  let val ctxt'' = Statement_Sources.put (SOME (Read [])) ctxt' in
-                    #2 (read_marks ctxt'' (Unsynchronized.ref (next_index ts))
-                      (Unsynchronized.ref (Placeholders.get ctxt'')) (context_env ctxt'')
-                      (reading_order ctxt' ts))
-                  end;
-              val sources =
-                map (fn (_, (_, at)) => Lazy.lazy (fn () => sources_at thy env at)) occs;
-              fun sources_of i = Lazy.force (nth sources i);
-
-              (*the mark of the concept fact would merge into a source at the occurrence and give
-                its key nothing new there (merge_sources)*)
-              fun merged_alike (fact as (c, _, _)) (i, (key, at)) =
-                let
-                  val owner = owner_of thy c;
-                  fun merges ({structure_term, concepts, ...}: source) =
-                    owner_of thy (hd concepts) = owner andalso
-                    same_structure thy (written_structure structure_term, shifted fact at);
-                in
-                  (case find_first merges (sources_of i) of
-                    SOME {structure_term = {term, ...}, concepts, ...} =>
-                      member (op =) concepts c orelse
-                        let
-                          val K = the_default term (Concept_Type.under_views_to thy owner term);
-                          fun entries cs = map #1 (concept_entries ctxt' key cs K);
-                        in eq_list (op aconv) (entries concepts, entries (concepts @ [c])) end
-                  | NONE => false)
-                end;
-              val unmarked =
-                map (fn (fact, cands) => (fact, filter_out (merged_alike fact) cands)) facts1
-                |> filter_out (null o #2);
-            in
-              if null unmarked then []
-              else
-                let
-                  (*the statement with its unmarked concept facts marked, each occurrence at a place
-                    of W written with the structure given there*)
-                  fun trial W =
-                    let
-                      fun subscript r (h $ Abs (x, T, _)) =
-                            h $ Abs (x, T, body_of_form T (Explicit_Form r))
-                        | subscript _ t = raise TERM ("subscript", [t]);
-                      val mark = Proof_Context.structure_mark Position.none;
-                      fun edit i =
-                        fold (fn (at: place, r) =>
-                          hd (#path at) = i ? map_at (tl (#path at)) (subscript r)) W #>
-                        fold (fn ((_, _, at: place), _) =>
-                          hd (#path at) = i ? map_at (tl (#path at)) mark) unmarked;
-                    in map_index (uncurry edit) ts end;
-                  fun reads W = can (Syntax.check_terms ctxt') (trial W);
-                  val base = Lazy.lazy (fn () => reads []);
-
-                  (*the structures that may read an occurrence as the statement stands: each source
-                    at it that gives its key a candidate, and Isabelle's default structure where it
-                    gives the key one; as written*)
-                  fun alternatives_of i key =
-                    (sources_of i
-                      |> filter (fn S => not (null (source_candidates ctxt' close_over [S] key)))
-                      |> map (as_written o written_structure o #structure_term)) @
-                    (case Syntax_Trans.default_struct ctxt' of
-                      SOME x =>
-                        if null (default_candidates ctxt' key 0) then [] else [Free (x, dummyT)]
-                    | NONE => []);
-                  val alternatives =
-                    map (fn (i, (key, _)) => Lazy.lazy (fn () => alternatives_of i key)) occs;
-                  fun alternatives_at i = Lazy.force (nth alternatives i);
-
-                  (*all the occurrences of the concept facts with the alternative r, read with it
-                    at once*)
-                  val judged = distinct (op = o apply2 #1) (maps #2 unmarked);
-                  val groups = Unsynchronized.ref ([]: (term * (int list * bool)) list);
-                  fun group r =
-                    (case AList.lookup (op aconv) (! groups) r of
-                      SOME g => g
-                    | NONE =>
-                        let
-                          val members =
-                            filter (fn (j, _) => member (op aconv) (alternatives_at j) r) judged;
-                          val g =
-                            (map #1 members, reads (map (fn (_, (_, at)) => (at, r)) members));
-                        in groups := (r, g) :: ! groups; g end);
-                  (*no structure reads the occurrence as the statement stands*)
-                  val unread =
-                    occs |> map (fn (i, (_, at)) => Lazy.lazy (fn () =>
-                      not (exists (fn r =>
-                          (case group r of
-                            (_, true) => true
-                          | ([_], false) => false
-                          | (_, false) => reads [(at, r)]))
-                        (alternatives_at i))));
-
-                  fun entry (fact as (c, K, at0), cands) =
-                    let
-                      fun as_K (_, (_, at)) =
-                        (at, Const (c, dummyT) $ as_written (shifted fact at));
-                      val all_fit = Lazy.lazy (fn () => reads (map as_K cands));
-                      fun counts (occ as (i, _)) =
-                        (Lazy.force all_fit orelse
-                          (Lazy.force base andalso reads [as_K occ])) andalso
-                        Lazy.force (nth unread i);
-                      fun field_keys (f, (path, _)) =
-                        let
-                          val in_field =
-                            filter (fn (_, (_, at)) => nth field_of (hd (#path at)) = f) cands;
-                          fun kept key =
-                            exists (fn (occ as (_, (k, _))) => k = key andalso counts occ) in_field;
-                        in (path, filter kept (distinct (op =) (map (#1 o #2) in_field))) end;
-                      val keys = filter_out (null o #2) (map_index field_keys fields);
-                      val (scope, K', bound_types) = scope_of Mark at0 K;
-                    in
-                      if null keys then NONE
-                      else
-                        SOME
-                         {concept = c,
-                          structure_term = written_term (named_bounds at0 (without_type K)),
-                          concept_type = unmarked_concept_type ctxt' c K' bound_types,
-                          premise = is_none scope, keys = keys}
-                    end;
-                in map_filter entry unmarked end
-            end
-        end) ())
   end;
 
 
