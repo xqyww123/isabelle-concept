@@ -132,6 +132,10 @@ sig
   val notation_lines: Proof.context -> {names: bool} -> string list
   val notations_text: Proof.context -> {names: bool} -> string
   val separate_terms: int list -> Proof.context -> Proof.context
+  type unmarked_structure =
+   {concept: string, structure_term: term, concept_type: typ option, premise: bool,
+    keys: (string * string list) list}
+  val unmarked_structures: Proof.context -> (string * term list) list -> unmarked_structure list
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
 end;
@@ -3547,6 +3551,12 @@ val separate_terms = Separate_Terms.put;
 fun is_separate ctxt i =
   Proof_Context.statements_separate ctxt orelse member (op =) (Separate_Terms.get ctxt) i;
 
+(*the terms of a batch with their indices, in the order of reading: the statements of their own
+  after the others*)
+fun reading_order ctxt ts =
+  let val (own, others) = List.partition (is_separate ctxt o #1) (map_index I ts)
+  in others @ own end;
+
 (*block: the marks of the current proof block (level 2 of marks plan 4.1); marks: those of the
   batch, in the order read; outer: the marks of the outer statements and blocks (level 4);
   structures: those of the block (level 5)*)
@@ -3571,6 +3581,22 @@ fun holds NONE _ = true
 
 (*whether a mark at the path p0 with the scope governs the place at the path p; own: batch_mark's*)
 fun governs own p0 scope p = holds scope p andalso (not own orelse hd p0 = hd p);
+
+(*the scope of a mark of the kind at the place whose structure reads as K (an annotation's is
+  its term), its structure from there, and the types in the slots of the binders above that*)
+fun scope_of kind (at as {depth, binders, ...}: place) K =
+  (case kind of
+    Annotation =>
+      let val at_t = comb_place at 2 1
+      in (SOME {root = #path at_t, depth = #depth at_t}, K, map #typ binders) end
+  | _ =>
+      (case Term.loose_bnos K of
+        [] => (NONE, K, [])
+      | js =>
+          let val {run, run_depth, ...} = nth binders (fold Integer.min js (hd js)) in
+            (SOME {root = run, depth = run_depth}, Term.incr_boundvars (run_depth - depth) K,
+              drop (depth - run_depth) (map #typ binders))
+          end));
 
 (*Marks plan 4.1, levels 1 and 3 at the place, as the batch gives them, their structures at the
   depth of the place.  Level 1: the marks that a binder written by the user limits, and the
@@ -4283,22 +4309,6 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
         not (has_trigger (structure_arg m)) orelse
         forall (fn (_, _, j) => nest < j) (filter open_bracket nodes));
 
-    (*the scope of a mark of the kind at the place whose structure reads as K (an annotation's is
-      its term), its structure from there, and the types in the slots of the binders above that*)
-    fun scope_of kind (at as {depth, binders, ...}: place) K =
-      (case kind of
-        Annotation =>
-          let val at_t = comb_place at 2 1
-          in (SOME {root = #path at_t, depth = #depth at_t}, K, map #typ binders) end
-      | _ =>
-          (case Term.loose_bnos K of
-            [] => (NONE, K, [])
-          | js =>
-              let val {run, run_depth, ...} = nth binders (fold Integer.min js (hd js)) in
-                (SOME {root = run, depth = run_depth}, Term.incr_boundvars (run_depth - depth) K,
-                  drop (depth - run_depth) (map #typ binders))
-              end));
-
     (*the number of a mark in its bracket*)
     val bracket_numbers =
       nodes |> map_filter (fn (m, at, nest) => if #kind m = Bracket then SOME (#path at, nest) else NONE);
@@ -4587,8 +4597,7 @@ fun check written ctxt =
             val next = Unsynchronized.ref (next_index ts0);
             val table = Unsynchronized.ref (Placeholders.get ctxt);
             val separate = is_separate ctxt;
-            val (own, others) = List.partition (separate o #1) (map_index I ts0);
-            val its = others @ own;
+            val its = reading_order ctxt ts0;
             val (ts, env) = read_marks ctxt next table (context_env ctxt) its;
             fun read (i, _) t =
               (i, read_text ctxt env NONE next table (term_place i t) t
@@ -4750,6 +4759,262 @@ fun placeholder_check ts ctxt =
           | (head, args) => Term.list_comb (head, map replace args));
       in SOME (map (fn t => drop_vacated t (replace t)) typed, Placeholders.put Vartab.empty ctxt) end
   end;
+
+
+
+(** structures left unmarked: the judging function of 9.5 **)
+
+(*An unmarked concept fact C K of a statement, for the occurrences in the implicit form that no
+  structure reads as the statement stands and that read as K's where C K is marked (9.5): C; K as
+  messages print it; C's type at K's type arguments as K alone reads, none where they are not
+  determined; whether no binder of the statement binds a variable of K; for each field with such
+  occurrences, its path and their keys, each once, in the order of the text*)
+type unmarked_structure =
+ {concept: string, structure_term: term, concept_type: typ option, premise: bool,
+  keys: (string * string list) list};
+
+(*f at the path p below the index of a term of the batch (term_place), followed in the frame of
+  the place: a trigger's payload entered as read_marks enters it*)
+fun map_at [] f t = f t
+  | map_at (0 :: p) f (u $ v) = map_at p f u $ v
+  | map_at (1 :: 0 :: p) f ((h as Const (c, _)) $ Abs (x, T, body)) =
+      if c <> trigger_head then h $ Abs (x, T, map_at p f body)
+      else
+        (case form_of_body body of
+          Explicit_Form r => h $ Abs (x, T, body_of_form T (Explicit_Form (map_at p f r)))
+        | _ => raise TERM ("map_at", [body]))
+  | map_at (_ :: p) f (u $ v) = u $ map_at p f v
+  | map_at (_ :: p) f (Abs (x, T, b)) = Abs (x, T, map_at p f b)
+  | map_at _ _ t = raise TERM ("map_at", [t]);
+
+(*The occurrences in the implicit form, each with its key and place, and the concept facts, each
+  with its concept, structure and place, of the term t number i of a batch, in the order of
+  read_marks: the node, then the function, then the argument.  Nothing in the structure term of a
+  mark; only occurrences in a written structure and in the structure term of a concept fact.*)
+fun occurrences_and_facts ctxt i t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun walk take_facts at t (acc as (occs, cfs)) =
+      (case exact_mark ctxt t of
+        SOME ({args = [u, _], ...}: mark_node) => walk take_facts (comb_place at 2 1) u acc
+      | SOME _ => acc
+      | NONE =>
+          (case dest_trigger t of
+            SOME (key, body) =>
+              (case form_of_body body of
+                Implicit_Form => ((key, at) :: occs, cfs)
+              | Explicit_Form r => walk false (payload_place at) r acc
+              | Emptyset_Index => acc)
+          | NONE =>
+              (case (if take_facts then concept_fact thy t else NONE) of
+                (*the fact again, its facts off: K at its own place*)
+                SOME (c, K) => walk false at t (occs, (c, K, at) :: cfs)
+              | NONE =>
+                  (case t of
+                    u $ v =>
+                      acc |> walk take_facts (fun_place at) u |> walk take_facts (arg_place at) v
+                  | Abs (_, _, b) => walk take_facts (body_place at t) b acc
+                  | _ => acc))));
+    val (occs, cfs) = walk true (term_place i t) t ([], []);
+  in (rev occs, rev cfs) end;
+
+(*The type of the concept c at the type arguments of K, the structure of an unmarked c K, as K
+  alone reads (5.5): the type that Concept_Package.dest_written reads back; none where the match
+  fails or an argument is not determined*)
+fun unmarked_concept_type ctxt c K bound_types =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val {term, ...}: structure_term = read_mark_structure ctxt bound_types c K NONE;
+    val K' = the_default term (Concept_Type.under_views_to thy (owner_of thy c) term);
+    val Ts = map #2 (Concept_Type.parameters_at thy c (fastype_of K'));
+  in
+    if exists (fn T => Term.exists_subtype is_TVar T orelse has_dummy T) Ts then NONE
+    else SOME (Type (c, Ts))
+  end
+  handle Type.TYPE_MATCH => NONE;
+
+(*9.5, from the parses: the unmarked concept facts of one statement that it would need marked, in
+  the order of the text.  fields: each its path and its parses, the premises first; ctxt: the
+  context they were parsed in.  An occurrence counts for C K where C provides its key, the mark of
+  C K would govern it, no structure reads it as the statement stands, and it reads as K's: by trial
+  readings (5.9) of the statement with its unmarked concept facts marked.  Empty where nothing
+  counts or the statement cannot be judged; nothing reported, never an error.*)
+fun unmarked_structures ctxt (fields: (string * term list) list) : unmarked_structure list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val ts0 = maps #2 fields;
+    (*a constant from which a concept fact can come after expand_written: a concept, an instance
+      or a view (5.10), a composite name*)
+    val mentions_concept =
+      Term.exists_Const (fn (c, _) =>
+        is_some (Concept_Type.get_info thy c) orelse
+        is_some (Concept_Instance.concept_of_constant thy c) orelse
+        Concept_Type.is_composite_name thy c);
+  in
+    if not (exists has_trigger ts0 andalso exists mentions_concept ts0) then []
+    else
+      the_default [] (try (fn () =>
+        let
+          val ctxt' = type_fit_reading ctxt;
+          val field_of = flat (map_index (fn (f, (_, ts)) => map (K f) ts) fields);
+          val ts =
+            ts0 |> prepare_parsed ctxt' |> expand_written ctxt'
+            |> Concept_View_Step.copy_written_types ctxt';
+          val found = map_index (uncurry (occurrences_and_facts ctxt')) ts;
+          val occs = map_index I (maps #1 found);
+          fun own (at: place) = is_separate ctxt' (hd (#path at));
+
+          (*one concept, structure and scope, and one term where it governs only its own: one
+            concept fact, the first*)
+          val facts =
+            maps #2 found |> distinct (fn ((c1, K1, at1), (c2, K2, at2)) =>
+              let val ((s1, L1, _), (s2, L2, _)) = (scope_of Mark at1 K1, scope_of Mark at2 K2) in
+                c1 = c2 andalso s1 = s2 andalso same_structure thy (L1, L2) andalso
+                (not (own at1 orelse own at2) orelse hd (#path at1) = hd (#path at2))
+              end);
+          (*K at the depth of the place*)
+          fun shifted (_, K, at0: place) (at: place) =
+            Term.incr_boundvars (#depth at - #depth at0) K;
+          (*the occurrences that the mark of the concept fact would govern, outside it, whose keys
+            its concept provides*)
+          fun governed (fact as (c, K, at0)) =
+            let val (scope, _, _) = scope_of Mark at0 K in
+              (fact, occs |> filter (fn (_, (key, at)) =>
+                governs (own at0) (#path at0) scope (#path at) andalso
+                not (is_prefix (op =) (#path at0) (#path at)) andalso provides ctxt' c key))
+            end;
+          val facts1 = map governed facts |> filter_out (null o #2);
+        in
+          if null facts1 then []
+          else
+            let
+              (*the sources as the statement stands*)
+              val env =
+                if not (exists has_mark ts) then context_env ctxt'
+                else
+                  let val ctxt'' = Statement_Sources.put (SOME (Read [])) ctxt' in
+                    #2 (read_marks ctxt'' (Unsynchronized.ref (next_index ts))
+                      (Unsynchronized.ref (Placeholders.get ctxt'')) (context_env ctxt'')
+                      (reading_order ctxt' ts))
+                  end;
+              val sources =
+                map (fn (_, (_, at)) => Lazy.lazy (fn () => sources_at thy env at)) occs;
+              fun sources_of i = Lazy.force (nth sources i);
+
+              (*the mark of the concept fact would merge into a source at the occurrence and give
+                its key nothing new there (merge_sources)*)
+              fun merged_alike (fact as (c, _, _)) (i, (key, at)) =
+                let
+                  val owner = owner_of thy c;
+                  fun merges ({structure_term, concepts, ...}: source) =
+                    owner_of thy (hd concepts) = owner andalso
+                    same_structure thy (written_structure structure_term, shifted fact at);
+                in
+                  (case find_first merges (sources_of i) of
+                    SOME {structure_term = {term, ...}, concepts, ...} =>
+                      member (op =) concepts c orelse
+                        let
+                          val K = the_default term (Concept_Type.under_views_to thy owner term);
+                          fun entries cs = map #1 (concept_entries ctxt' key cs K);
+                        in eq_list (op aconv) (entries concepts, entries (concepts @ [c])) end
+                  | NONE => false)
+                end;
+              val unmarked =
+                map (fn (fact, cands) => (fact, filter_out (merged_alike fact) cands)) facts1
+                |> filter_out (null o #2);
+            in
+              if null unmarked then []
+              else
+                let
+                  (*the statement with its unmarked concept facts marked, each occurrence at a place
+                    of W written with the structure given there*)
+                  fun trial W =
+                    let
+                      fun subscript r (h $ Abs (x, T, _)) =
+                            h $ Abs (x, T, body_of_form T (Explicit_Form r))
+                        | subscript _ t = raise TERM ("subscript", [t]);
+                      val mark = Proof_Context.structure_mark Position.none;
+                      fun edit i =
+                        fold (fn (at: place, r) =>
+                          hd (#path at) = i ? map_at (tl (#path at)) (subscript r)) W #>
+                        fold (fn ((_, _, at: place), _) =>
+                          hd (#path at) = i ? map_at (tl (#path at)) mark) unmarked;
+                    in map_index (uncurry edit) ts end;
+                  fun reads W = can (Syntax.check_terms ctxt') (trial W);
+                  val base = Lazy.lazy (fn () => reads []);
+
+                  (*the structures that may read an occurrence as the statement stands: each source
+                    at it that gives its key a candidate, and Isabelle's default structure where it
+                    gives the key one; as written*)
+                  fun alternatives_of i key =
+                    (sources_of i
+                      |> filter (fn S => not (null (source_candidates ctxt' close_over [S] key)))
+                      |> map (as_written o written_structure o #structure_term)) @
+                    (case Syntax_Trans.default_struct ctxt' of
+                      SOME x =>
+                        if null (default_candidates ctxt' key 0) then [] else [Free (x, dummyT)]
+                    | NONE => []);
+                  val alternatives =
+                    map (fn (i, (key, _)) => Lazy.lazy (fn () => alternatives_of i key)) occs;
+                  fun alternatives_at i = Lazy.force (nth alternatives i);
+
+                  (*all the occurrences of the concept facts with the alternative r, read with it
+                    at once*)
+                  val judged = distinct (op = o apply2 #1) (maps #2 unmarked);
+                  val groups = Unsynchronized.ref ([]: (term * (int list * bool)) list);
+                  fun group r =
+                    (case AList.lookup (op aconv) (! groups) r of
+                      SOME g => g
+                    | NONE =>
+                        let
+                          val members =
+                            filter (fn (j, _) => member (op aconv) (alternatives_at j) r) judged;
+                          val g =
+                            (map #1 members, reads (map (fn (_, (_, at)) => (at, r)) members));
+                        in groups := (r, g) :: ! groups; g end);
+                  (*no structure reads the occurrence as the statement stands*)
+                  val unread =
+                    occs |> map (fn (i, (_, at)) => Lazy.lazy (fn () =>
+                      not (exists (fn r =>
+                          (case group r of
+                            (_, true) => true
+                          | ([_], false) => false
+                          | (_, false) => reads [(at, r)]))
+                        (alternatives_at i))));
+
+                  fun entry (fact as (c, K, at0), cands) =
+                    let
+                      fun as_K (_, (_, at)) =
+                        (at, Const (c, dummyT) $ as_written (shifted fact at));
+                      val all_fit = Lazy.lazy (fn () => reads (map as_K cands));
+                      fun counts (occ as (i, _)) =
+                        (Lazy.force all_fit orelse
+                          (Lazy.force base andalso reads [as_K occ])) andalso
+                        Lazy.force (nth unread i);
+                      fun field_keys (f, (path, _)) =
+                        let
+                          val in_field =
+                            filter (fn (_, (_, at)) => nth field_of (hd (#path at)) = f) cands;
+                          fun kept key =
+                            exists (fn (occ as (_, (k, _))) => k = key andalso counts occ) in_field;
+                        in (path, filter kept (distinct (op =) (map (#1 o #2) in_field))) end;
+                      val keys = filter_out (null o #2) (map_index field_keys fields);
+                      val (scope, K', bound_types) = scope_of Mark at0 K;
+                    in
+                      if null keys then NONE
+                      else
+                        SOME
+                         {concept = c,
+                          structure_term = written_term (named_bounds at0 (without_type K)),
+                          concept_type = unmarked_concept_type ctxt' c K' bound_types,
+                          premise = is_none scope, keys = keys}
+                    end;
+                in map_filter entry unmarked end
+            end
+        end) ())
+  end;
+
+
 
 (** printing: folding operations back into notation (6.4 "打印", 6.8) **)
 

@@ -2444,7 +2444,7 @@ val _ = check "Specification.read_multi_specs_abbrevs" (direct aconv written);
 (*the parse step, exported: a clause parsed, its binding substituted, nothing checked, a dummy
   left as it is; one proposition of a clause, parsed so and then checked, reads as the text
   written out*)
-val [(parsed_concl, [_, parsed_prem])] =
+val [(_, (parsed_concl, [_, parsed_prem]))] =
   Specification.parse_multi_specs_abbrevs [(Binding.name "rq", SOME "'a grp \<Rightarrow> 'a \<Rightarrow> bool", NoSyn)]
     [((Binding.empty_atts, "rq G ?p"), ["grp G \<lbrakk>structure\<rbrakk>", "_ = x"], [])]
     [[(("p", 0), "x \<otimes> y")]] ctxt;
@@ -2567,5 +2567,183 @@ proof -
       (reads_prop \<^context> "?thesis" "test_mg (qf G) \<and> test_mg (qf G)");
   \<close>
   oops
+
+
+section \<open>Structures left unmarked: the judging function of 9.5\<close>
+
+text \<open>A statement is parsed as TAT parses one, by
+  \<open>Specification.parse_multi_specs_abbrevs\<close>, and judged in the context of its clause.  Each
+  entry is checked whole: its concept, structure term, concept type, premise flag, and the keys of
+  each field.\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+(*a statement parsed as a clause with its own variables: the clause's context, and one field with
+  the premises before the conclusion*)
+fun parsed_statement ctxt fixes prems concl =
+  let
+    val vars = map (fn (x, T) => (Binding.name x, SOME T, NoSyn)) fixes;
+    val [(clause_ctxt, (c, ps))] =
+      Specification.parse_multi_specs_abbrevs [] [((Binding.empty_atts, concl), prems, vars)] [[]]
+        ctxt;
+  in (clause_ctxt, [("statement", ps @ [c])]) end;
+fun unmarked ctxt fixes prems concl =
+  uncurry Concept_Notation.unmarked_structures (parsed_statement ctxt fixes prems concl);
+fun entries_are name (got: Concept_Notation.unmarked_structure list) expected =
+  check (name ^ ", got " ^ \<^make_string> got)
+    (length got = length expected andalso
+      forall (fn ({concept, structure_term, concept_type, premise, keys}, (c, K, T, p, ks)) =>
+          concept = c andalso structure_term aconv K andalso concept_type = T andalso
+          premise = p andalso keys = ks)
+        (got ~~ expected));
+fun free x = Free (x, dummyT);
+val a = TFree ("'a", \<^sort>\<open>type\<close>);
+val b = TFree ("'b", \<^sort>\<open>type\<close>);
+fun concept_typ c T = SOME (Type ("Marks_Test." ^ c, [T]));
+val star = [("statement", ["_infix_star"])];
+val otimes = [("statement", ["_infix_otimes"])];
+
+val _ = check "Specification.parse_multi_specs_abbrevs: the clause's context types its variables"
+  (let val clause_ctxt = #1 (parsed_statement ctxt [("n", "nat")] [] "n = n")
+  in fastype_of (Syntax.check_term clause_ctxt (free "n")) = \<^typ>\<open>nat\<close> end);
+(*the trial readings prepare the prepared terms again*)
+val _ =
+  let
+    val (clause_ctxt, [(_, ts)]) =
+      parsed_statement ctxt [("G", "'a grp"), ("x", "'a")] ["grp G"] "x \<otimes> x = x";
+    fun prepare us =
+      us |> #2 o Proof_Context.prepare_sorts clause_ctxt
+      |> #1 o Type_Infer_Context.prepare_positions clause_ctxt;
+    val ts1 = prepare ts;
+  in
+    check "preparing parsed terms twice changes nothing" (eq_list (op aconv) (prepare ts1, ts1))
+  end;
+
+val _ = entries_are "typed operands, which Isabelle refuses"
+  (unmarked ctxt [("S", "'a smon"), ("x", "'a"), ("y", "'a")] ["smon S"] "x * y = y * x")
+  [("Marks_Test.smon", free "S", concept_typ "smon" a, true, star)];
+val _ = entries_are "the same with the index \<^sub>\<emptyset>: not judged"
+  (unmarked ctxt [("S", "'a smon"), ("x", "'a"), ("y", "'a")] ["smon S"]
+    "x *\<^sub>\<emptyset> y = y *\<^sub>\<emptyset> x")
+  [];
+val _ = entries_are "untyped operands, which Isabelle reads by times"
+  (unmarked ctxt [("S", "'a smon")] ["smon S"] "x * y = y * x")
+  [("Marks_Test.smon", free "S", concept_typ "smon" a, true, star)];
+val _ = entries_are "nat arithmetic beside a structure: the type of the clause's variable counts"
+  (unmarked ctxt [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n") [];
+val _ = entries_are "a mixed statement: the first occurrence does not fit, a later one counts"
+  (unmarked ctxt [("S", "'a smon"), ("n", "nat"), ("x", "'a"), ("y", "'a")] ["smon S"]
+    "n * n = n \<and> x * y = y * x")
+  [("Marks_Test.smon", free "S", concept_typ "smon" a, true, star)];
+val _ = entries_are "G marked, H unmarked, of one type: the places read as G's"
+  (unmarked ctxt [("G", "'a grp"), ("H", "'a grp"), ("x", "'a"), ("y", "'a")]
+    ["grp G \<lbrakk>structure\<rbrakk>", "grp H"] "x \<otimes> y = y \<otimes> x")
+  [];
+val _ = entries_are "G marked, H unmarked, of two types"
+  (unmarked ctxt [("G", "'a grp"), ("H", "'b grp"), ("x", "'b"), ("y", "'b")]
+    ["grp G \<lbrakk>structure\<rbrakk>", "grp H"] "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "H", concept_typ "grp" b, true, otimes)];
+val _ = entries_are "both unmarked, of one type: each gets the keys"
+  (unmarked ctxt [("G", "'a grp"), ("H", "'a grp"), ("x", "'a"), ("y", "'a")]
+    ["grp G", "grp H"] "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true, otimes),
+   ("Marks_Test.grp", free "H", concept_typ "grp" a, true, otimes)];
+val _ = entries_are "one concept fact written twice: one entry"
+  (unmarked ctxt [("G", "'a grp"), ("x", "'a"), ("y", "'a")] ["grp G", "grp G"]
+    "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true, otimes)];
+val _ = entries_are "both unmarked, of two types: each by its own places"
+  (unmarked ctxt
+    [("G", "'a grp"), ("H", "'b grp"), ("x", "'a"), ("y", "'a"), ("u", "'b"), ("v", "'b")]
+    ["grp G", "grp H"] "x \<otimes> y = y \<otimes> x \<and> u \<otimes> v = v \<otimes> u")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true, otimes),
+   ("Marks_Test.grp", free "H", concept_typ "grp" b, true, otimes)];
+val _ = entries_are "a name that Isabelle reads as a free variable"
+  (unmarked ctxt [("G", "'a grp"), ("x", "'a")] ["grp G"] "x \<in> carrier")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true, [("statement", ["carrier"])])];
+val _ = entries_are "two keys in one term: in the order of the text"
+  (unmarked ctxt [("G", "'a grp"), ("x", "'a"), ("y", "'a")] ["grp G"] "x \<otimes> y \<in> carrier")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true,
+    [("statement", ["_infix_otimes", "carrier"])])];
+val _ = entries_are "in a written structure: its keys judged, the subscripted symbol not"
+  (unmarked ctxt [("G", "'a grp"), ("F", "'a set \<Rightarrow> 'a grp"), ("x", "'a"), ("y", "'a")]
+    ["grp G"] "x \<otimes>\<^bsub>grp (F carrier)\<^esub> y = x")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true, [("statement", ["carrier"])])];
+val _ = entries_are "in the structure term of a mark: not judged"
+  (unmarked ctxt [("G", "'a grp"), ("F", "'a set \<Rightarrow> 'a smon")]
+    ["grp G", "smon (F carrier) \<lbrakk>structure\<rbrakk>"] "True")
+  [];
+val _ = entries_are "a bound structure: no premise, its type from its binder"
+  (unmarked ctxt [("x", "'a"), ("y", "'a")] []
+    "\<forall>G::'a grp. grp G \<longrightarrow> x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, false, otimes)];
+val _ = entries_are "a bound structure, the key in a written structure under its binder"
+  (unmarked ctxt [("F", "'a set \<Rightarrow> 'a grp"), ("x", "'a"), ("y", "'a")] []
+    "\<forall>G::'a grp. grp G \<longrightarrow> x \<otimes>\<^bsub>F carrier\<^esub> y = x")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, false, [("statement", ["carrier"])])];
+val _ = entries_are "a refinement: its own type"
+  (unmarked ctxt [("M", "'a cgrp"), ("x", "'a"), ("y", "'a")] ["cgrp M"] "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.cgrp", free "M", concept_typ "cgrp" a, true, otimes)];
+val _ = entries_are "an undeclared structure: no concept type"
+  (unmarked ctxt [("x", "'a"), ("y", "'a")] ["grp G"] "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "G", NONE, true, otimes)];
+val _ = entries_are "the owner marked, a refinement unmarked: only the refinement's own key"
+  (unmarked ctxt [("G", "'a grp"), ("x", "'a"), ("y", "'a")]
+    ["grp G \<lbrakk>structure\<rbrakk>", "cgrp G"] "x \<otimes> y = x \<odot> y")
+  [("Marks_Test.cgrp", free "G", concept_typ "cgrp" a, true, [("statement", ["_infix_odot"])])];
+val _ = entries_are "a statement with another error"
+  (unmarked ctxt [("S", "'a smon"), ("x", "'a"), ("y", "'a")] ["smon S"]
+    "x * y = y * x \<and> Suc True = 0")
+  [];
+(*the marked statement is expanded again by its reading, which leaves it as it is*)
+val _ = entries_are "a premise that is a view written out (5.10)"
+  (unmarked ctxt [("G", "'a grp"), ("x", "'a"), ("y", "'a")] ["grp.mon G"]
+    "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.mon", Const (\<^const_name>\<open>grp.mon\<close>, dummyT) $ free "G", concept_typ "mon" a,
+    true, otimes)];
+
+(*the values of an instance are statements of their own (4.6); a value comes with the type of
+  its component as a constraint around it*)
+val k_ctxt =
+  Concept_Notation.separate_terms [1]
+    (#2 (Proof_Context.add_fixes [(Binding.name "K", SOME \<^typ>\<open>'a smon\<close>, NoSyn)] ctxt));
+val condition = Syntax.parse_prop k_ctxt "smon K";
+val value = Syntax.parse_term k_ctxt "\<lambda>x y. x * y";
+fun where_value v =
+  Concept_Notation.unmarked_structures k_ctxt [("condition", [condition]), ("where", [v])];
+val on_K = [("Marks_Test.smon", free "K", concept_typ "smon" a, true, [("where", ["_infix_star"])])];
+val _ = entries_are "a where value, its operands untyped" (where_value value) on_K;
+val _ = entries_are "a where value at a type that the structure does not give"
+  (where_value (Type.constraint \<^typ>\<open>int \<Rightarrow> int \<Rightarrow> int\<close> value)) [];
+val _ = entries_are "a where value at the structure's type"
+  (where_value (Type.constraint \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> 'a\<close> value)) on_K;
+\<close>
+
+context grp
+begin
+ML \<open>
+val _ = entries_are "inside a block, a structure of another type"
+  (unmarked \<^context> [("H", "'b grp"), ("x", "'b"), ("y", "'b")] ["grp H"]
+    "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "H", concept_typ "grp" b, true, otimes)];
+val _ = entries_are "inside a block, a structure of the block's type: the places read as the block's"
+  (unmarked \<^context> [("H", "'a grp"), ("x", "'a"), ("y", "'a")] ["grp H"]
+    "x \<otimes> y = y \<otimes> x")
+  [];
+\<close>
+end
+
+text \<open>A name that the table of an instance gives in its context: the instance term reads it there.\<close>
+
+context zgrp
+begin
+definition smult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" where "smult x y = x"
+ML \<open>
+val _ = entries_are "a name that the table of the instance gives: read as the instance's"
+  (unmarked \<^context> [("S", "'a::zero smon"), ("x", "'a::zero"), ("y", "'a::zero")] ["smon S"]
+    "smult x y = x")
+  [];
+\<close>
+end
 
 end
