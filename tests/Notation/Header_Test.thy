@@ -369,7 +369,7 @@ val _ =
   refused \<^theory> "class 4: a symbol that only the assumption itself brings"
     (fn msg => msg =
       cat_lines
-        ["Notation \"\<diamond>\" cannot be resolved: no structure here provides it",
+        ["Notation \"\<diamond>\" cannot be resolved: no implicit structure here provides it",
          "Please write \"\<diamond>\<^bsub>the structure\<^esub>\" to say which structure is meant",
          "At command \"concept\""])
     "concept 'a ht_ws = \"'a ht_magma\" + a5 :: 'a + b5 :: 'a + assumes q: \"ht_cg (hqt {a5 \<diamond> b5})\"";
@@ -551,7 +551,7 @@ fun hy asms =
   "+ assumes " ^ asms;
 val general =
   cat_lines
-   ["Notation \"\<diamond>\" (line 1) cannot be resolved: no structure here provides it",
+   ["Notation \"\<diamond>\" (line 1) cannot be resolved: no implicit structure here provides it",
     "Please write \"\<diamond>\<^bsub>the structure\<^esub>\" to say which structure is meant",
     "At command \"concept\" (line 1)"];
 fun refused_with text asms =

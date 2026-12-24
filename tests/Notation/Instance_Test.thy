@@ -248,7 +248,7 @@ val _ = check "a mark after sub K below a connective: no concept fact"
   (case Exn.result (Syntax.read_prop ctxt) "sub K \<lbrakk>structure\<rbrakk> \<and> True" of
     Exn.Exn exn =>
       Protocol_Message.clean_output (Runtime.exn_message exn) =
-        "The marked term \"sub K\" must be a concept fact"
+        "The term \"sub K\" marked as an implicit structure must be a concept fact"
   | Exn.Res _ => false);
 \<close>
 end
@@ -865,7 +865,7 @@ concept 'a vc = velems :: "'a set" + vop :: "'a \<Rightarrow> 'a \<Rightarrow> '
 
 ML \<open>
 val unprovided = cat_lines
-  ["Notation \"\<circledast>\" cannot be resolved: no structure here provides it",
+  ["Notation \"\<circledast>\" cannot be resolved: no implicit structure here provides it",
    "Please write \"\<circledast>\<^bsub>the structure\<^esub>\" to say which structure is meant"];
 val marked_value = "velems = \"{x. vm K \<lbrakk>structure\<rbrakk> \<and> x \<in> vcar}\"";
 fun refused_with name text =
@@ -983,7 +983,7 @@ val _ = check "a type written around it"
 val _ = check "a type written around it, a mark after it"
   (message (fn () =>
       Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") =
-    SOME "The marked term \"sub\<^bsub>G\<^esub> K::'a group\" must be a concept fact");
+    SOME "The term \"sub\<^bsub>G\<^esub> K::'a group\" marked as an implicit structure must be a concept fact");
 val _ = same "a type written inside C e" "group (sub\<^bsub>G\<^esub> K :: 'a group)" "group (group.sub G K)";
 val _ = check "a candidate from the mark, with its source"
   (message (fn () => Syntax.read_prop ctxt "sub\<^bsub>G\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv x = y") =
@@ -1035,7 +1035,7 @@ val _ = same "an annotation around it" "group.sub G K \<lbrakk>structure: group 
 val _ = same "the concept of the declaration, not of the type" "dcm" "cmon dcm";
 val _ = check "not applied to all its arguments: no concept fact"
   (message (fn () => Syntax.read_prop ctxt "group.sub G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") =
-    SOME "The marked term \"group.sub G\" must be a concept fact");
+    SOME "The term \"group.sub G\" marked as an implicit structure must be a concept fact");
 val _ = check "below a connective: no proposition"
   (case message (fn () => Syntax.read_prop ctxt "group.sub G K \<and> True") of
     SOME msg => String.isPrefix "Type unification failed" msg
@@ -1103,7 +1103,7 @@ val _ = check "candidates of two concepts: no concept fact"
       "pt0 (P::'a pt0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> sub K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True" of
     Exn.Exn exn =>
       Protocol_Message.clean_output (Runtime.exn_message exn) =
-        "The marked term \"sub K\" must be a concept fact"
+        "The term \"sub K\" marked as an implicit structure must be a concept fact"
   | Exn.Res _ => false);
 \<close>
 end
@@ -1116,7 +1116,7 @@ val _ = check "the type of the structure not known, owners of two concepts: no c
   (case Exn.result (Syntax.read_prop \<^context>) "sub\<^bsub>U\<^esub> K \<lbrakk>structure\<rbrakk> \<Longrightarrow> True" of
     Exn.Exn exn =>
       Protocol_Message.clean_output (Runtime.exn_message exn) =
-        "The marked term \"sub\<^bsub>U\<^esub> K\" must be a concept fact"
+        "The term \"sub\<^bsub>U\<^esub> K\" marked as an implicit structure must be a concept fact"
   | Exn.Res _ => false);
 \<close>
 
@@ -1130,7 +1130,7 @@ fun in_group rhs =
   complaint \<^theory> ("context group begin lemma fixes K :: \"'a set\" abbrevs ?h = \"" ^ rhs ^
     "\" assumes \"?h\" shows True oops end");
 val _ = check "a whole 5.10 mark as a right-hand side is refused on its own"
-  (String.isPrefix "The marked term \"sub K\" must be a concept fact"
+  (String.isPrefix "The term \"sub K\" marked as an implicit structure must be a concept fact"
     (in_group "sub K \<lbrakk>structure\<rbrakk>"));
 val _ = check "written with its concept, it reads"
   (in_group "Instance_Test.group (sub K) \<lbrakk>structure\<rbrakk>" = "no error");

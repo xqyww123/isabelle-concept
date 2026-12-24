@@ -87,10 +87,10 @@ val _ = check "a structure clause without a type"
     SOME "The structure \"G\" must be annotated with a concept type\nAt command \"lemma\"");
 val _ = check "a marked proposition that is no concept fact"
   (error_of "lemma assumes \"finite M\" (structure) shows True by simp" =
-    SOME "The marked term \"finite M\" must be a concept fact\nAt command \"lemma\"");
+    SOME "The term \"finite M\" marked as an implicit structure must be a concept fact\nAt command \"lemma\"");
 val _ = check "a mark written in a term on what is no concept fact"
   (error_of "lemma \"finite M \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp" =
-    SOME "The marked term \"finite M\" must be a concept fact\nAt command \"lemma\"");
+    SOME "The term \"finite M\" marked as an implicit structure must be a concept fact\nAt command \"lemma\"");
 val _ = check "an annotation that is no concept fact"
   (error_of "term \"x \<lbrakk>structure: finite M\<rbrakk>\"" =
     SOME "The term \"finite M\" written in \"\<lbrakk>structure: \<dots>\<rbrakk>\" must be a concept fact\nAt command \"term\"");
@@ -351,7 +351,7 @@ val _ = check "and nothing else"
   (let
     val msg = message (fn () =>
       Syntax.read_term ctxt "f ((x::'a) \<otimes> y \<lbrakk>structure: grp G\<rbrakk>) ((u::'a) \<otimes> v)");
-  in String.isPrefix "Notation \"\<otimes>\" cannot be resolved: no structure here provides it" msg end);
+  in String.isPrefix "Notation \"\<otimes>\" cannot be resolved: no implicit structure here provides it" msg end);
 val _ = check "a bracket: a binder of the same name in the term does not take its structure"
   (let val ctxt' = Proof_Context.read_bracket [("G", SOME "'a grp")] ctxt
   in reads ctxt' "\<lambda>G::nat. carrier" "\<lambda>H::nat. mon.carrier (grp.mon (G::'a grp))" end);
@@ -471,7 +471,7 @@ fun in_command name f = Position.setmp_thread_data (Position.label ("command." ^
 val refusing = Proof_Context.refuse_marks ctxt;
 val _ = check "a mark for the whole statement where marks are refused"
   (message (fn () => in_command "locale" (fn () => Syntax.read_prop refusing "grp G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")) =
-    "The structure \"G\" is marked in \"locale\", which is not allowed");
+    "Marking \"G\" as an implicit structure is not allowed in \"locale\"");
 val _ = check "a mark under a binder is not refused"
   (in_command "locale" (fn () =>
     reads_prop refusing "\<forall>M::'a grp. grp M \<lbrakk>structure\<rbrakk> \<longrightarrow> (x::'a) \<otimes> y = z"
@@ -487,7 +487,7 @@ fun check_text name actual expected =
   else error ("Marks_Test: failed: " ^ name ^ ": " ^ the_default "(none)" actual);
 val _ = check "a real locale"
   (error_of "locale L = fixes G :: \"'a grp\" assumes \"grp G\" (structure)" =
-    SOME "The structure \"G\" is marked in \"locale\", which is not allowed\nAt command \"locale\"");
+    SOME "Marking \"G\" as an implicit structure is not allowed in \"locale\"\nAt command \"locale\"");
 val _ = check "context: a structure that is an unfixed variable"
   (error_of "context assumes \"grp G \<lbrakk>structure\<rbrakk>\" begin end" =
     SOME "The structure \"G\" is an unfixed variable, which is not allowed\nAt command \"context\"");
@@ -516,10 +516,10 @@ ML \<open>
 val thy = \<^theory>;
 fun check_run name text expected = check_text name (run_from Position.start thy text) expected;
 fun marked x command =
-  SOME ("The structure " ^ quote x ^ " (line 1) is marked in " ^ quote command ^
-    ", which is not allowed\nAt command " ^ quote command ^ " (line 1)");
+  SOME ("Marking " ^ quote x ^ " (line 1) as an implicit structure is not allowed in " ^
+    quote command ^ "\nAt command " ^ quote command ^ " (line 1)");
 fun unsupported x command =
-  SOME ("The structure mark on " ^ quote x ^ " (line 1) is unsupported here\nAt command " ^
+  SOME ("Marking " ^ quote x ^ " (line 1) as an implicit structure is unsupported here\nAt command " ^
     quote command ^ " (line 1)");
 
 val _ = check_run "locale: fixes"
@@ -538,6 +538,12 @@ val _ = check_run "sublocale: for"
   "sublocale grp_loc \<subseteq> grp_loc H for H :: \"'a grp\" (structure) ." (marked "H" "sublocale");
 val _ = check_run "interpret: for"
   "notepad begin interpret grp_loc H for H :: \"'a grp\" (structure) . end" (marked "H" "interpret");
+val _ = check_run "a bracket that no command takes: Pure's line for each mark"
+  ("axiomatization ax_f :: \"'a grp \<Rightarrow> bool\" where " ^
+    "(structure \"G\" :: \"'a grp\" and \"H\" :: \"'a grp\") ax_f: \"ax_f G\"")
+  (SOME ("Marking \"G\" (line 1) as an implicit structure is not allowed in \"axiomatization\"\n" ^
+    "Marking \"H\" (line 1) as an implicit structure is not allowed in \"axiomatization\"\n" ^
+    "At command \"<malformed>\" (line 1)"));
 
 val _ = check_run "a variable of obtains"
   "lemma obtains H :: \"'a grp\" (structure) where \"True\" by (rule that) simp" (unsupported "H" "lemma");
@@ -575,7 +581,7 @@ in
     (run_from (Position.put_id "0" Position.start) thy
       ("locale L = " ^ note ^ "\nnotes bar = refl[where t = \"x \<otimes> x\"]"))
     (SOME (cat_lines
-      ["Notation \"\<otimes>\" (line 2) cannot be resolved: no structure here provides it",
+      ["Notation \"\<otimes>\" (line 2) cannot be resolved: no implicit structure here provides it",
        "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant",
        "At command \"locale\" (line 1)"]));
 end;
@@ -587,10 +593,10 @@ val _ = check_run "write"
 
 val _ = check_run "locale: (structure) on line 2"
   "locale L = fixes G :: \"'a grp\"\n (structure)"
-  (SOME "The structure \"G\" (line 2) is marked in \"locale\", which is not allowed\nAt command \"locale\" (line 1)");
+  (SOME "Marking \"G\" (line 2) as an implicit structure is not allowed in \"locale\"\nAt command \"locale\" (line 1)");
 val _ = check_run "have: (structure) on line 2"
   "notepad begin have \"True\" for G :: \"'a grp\"\n (structure) by simp end"
-  (SOME "The structure mark on \"G\" (line 2) is unsupported here\nAt command \"have\" (line 1)");
+  (SOME "Marking \"G\" (line 2) as an implicit structure is unsupported here\nAt command \"have\" (line 1)");
 
 val _ = check "without a position: Isabelle's structure"
   (message (fn () =>
@@ -1106,7 +1112,7 @@ val _ = check "a mark read by the mark before it in its clause"
 (*where no mark governs*)
 fun error_of text = run \<^theory> text;
 val no_structure =
-  "Notation \"\<otimes>\" cannot be resolved: no structure here provides it\n" ^
+  "Notation \"\<otimes>\" cannot be resolved: no implicit structure here provides it\n" ^
   "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant\n";
 val marked_clause = "\"rb G x\" if \"grp G\" (structure)" and plain_clause = "\"rb G (x \<otimes> y)\"";
 val _ = [(marked_clause, plain_clause), (plain_clause, marked_clause)] |> List.app (fn (c1, c2) =>
@@ -1134,7 +1140,7 @@ val _ = check "a pattern after (structure)"
   (syntax_error "inductive rb :: \"'a grp \<Rightarrow> bool\" for G where \"rb G\" if \"grp G\" (structure) (is ?P)");
 val _ = check_text "no concept fact after if"
   (error_of "inductive rb :: \"'a set \<Rightarrow> bool\" where \"rb A\" if \"finite A\" (structure)")
-  (SOME "The marked term \"finite A\" must be a concept fact\nAt command \"inductive\"");
+  (SOME "The term \"finite A\" marked as an implicit structure must be a concept fact\nAt command \"inductive\"");
 \<close>
 
 text \<open>A type written on a clause's own for counts in the clause, as one on the command's for (4.8).\<close>
@@ -1280,7 +1286,7 @@ val _ = ["\"pz G a M\"", "\"pz G a M\" | \"pz G a M\""] |> List.app (fn clauses 
       "for G and a where (structure \"M\" :: \"'a mon\" and \"shift (a \<odot> a) G\" :: \"'a cgrp\") " ^ clauses));
   in
     check ("a symbol that only the mark itself provides: " ^ msg)
-      (String.isPrefix "Notation \"\<odot>\" cannot be resolved: no structure here provides it" msg)
+      (String.isPrefix "Notation \"\<odot>\" cannot be resolved: no implicit structure here provides it" msg)
   end);
 \<close>
 
@@ -1345,10 +1351,10 @@ text \<open>messages show the variables of binders and of clauses by name\<close
 ML \<open>
 fun error_of text = run \<^theory> text;
 val _ = check_text "no concept fact, a bound variable" (error_of "lemma \"\<And>H. finite H \<lbrakk>structure\<rbrakk> \<Longrightarrow> True\" by simp")
-  (SOME "The marked term \"finite H\" must be a concept fact\nAt command \"lemma\"");
+  (SOME "The term \"finite H\" marked as an implicit structure must be a concept fact\nAt command \"lemma\"");
 val _ = check_text "no concept fact, a variable of a clause"
   (error_of "inductive nb :: \"'a set \<Rightarrow> bool\" where \"finite H \<lbrakk>structure\<rbrakk> \<Longrightarrow> nb H\"")
-  (SOME "The marked term \"finite H\" must be a concept fact\nAt command \"inductive\"");
+  (SOME "The term \"finite H\" marked as an implicit structure must be a concept fact\nAt command \"inductive\"");
 val _ = check_text "a mark inside another, a variable of a clause"
   (error_of "inductive nb :: \"'a grp \<Rightarrow> bool\" where \"grp (F (grp H \<lbrakk>structure\<rbrakk>)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> nb H\"")
   (SOME ("\"grp H \<lbrakk>structure\<rbrakk>\" cannot be written inside \"grp (F (grp H \<lbrakk>structure\<rbrakk>))\"\n" ^
@@ -1677,7 +1683,7 @@ val _ = check "one statement: the mark of one proposition governs the other"
    = [true, true]);
 val got = message (fn () => check_together (Proof_Context.separate_statements ctxt) batch);
 val _ = check ("separate statements: the mark governs only its own proposition: " ^ quote got)
-  (String.isPrefix "Notation \"\<otimes>\"" got andalso String.isSubstring "no structure here provides it" got);
+  (String.isPrefix "Notation \"\<otimes>\"" got andalso String.isSubstring "no implicit structure here provides it" got);
 val _ = check "separate statements: a mark in the proposition itself"
   (map2 (curry (op aconv))
     (check_together (Proof_Context.separate_statements ctxt)
@@ -1694,7 +1700,7 @@ val ctxt = \<^context>;
 fun refusal vars = message (fn () => Concept_Notation.refuse_structure_in_for ctxt "for" vars);
 val _ = check "a structure in a for"
   (refusal [(\<^binding>\<open>G\<close>, SOME "'a grp", Structure Position.no_range)] =
-    "The structure \"G\" is marked in \"for\", which is not allowed");
+    "Marking \"G\" as an implicit structure is not allowed in \"for\"");
 val _ = check "no type"
   (refusal [(\<^binding>\<open>G\<close>, NONE, Structure Position.no_range)] =
     "The variable \"G\" marked with \"(structure)\" must be annotated with its type");
@@ -2189,7 +2195,7 @@ val _ = check_text "context ... begin refuses (is ?X), as the (is ...) of assume
   (SOME "Illegal term bindings in context element\nAt command \"context\"");
 val _ = check_text "a locale refuses the structure clause itself"
   (error_of "locale L = fixes G :: \"'a mg\" structure \"qf G\" :: \"'a mg\" (is ?X)")
-  (SOME "The structure \"qf G\" is marked in \"locale\", which is not allowed\nAt command \"locale\"");
+  (SOME "Marking \"qf G\" as an implicit structure is not allowed in \"locale\"\nAt command \"locale\"");
 val _ = check "a concept's header has no structure clause"
   (case error_of "concept 'a mk = km :: \"'a\" + assumes mk_triv: \"True\" structure \"G\" :: \"'a mg\" (is ?X)" of
     SOME msg => String.isPrefix "Bad syntax" msg
@@ -2525,7 +2531,7 @@ val statement = "lemma fixes G :: \"'a grp\" and x y :: 'a ";
 fun no_tree_well_formed text =
   (case run thy (statement ^ text) of
     SOME msg => String.isPrefix "Ambiguous input" msg andalso
-      String.isSubstring "no structure here provides it" msg
+      String.isSubstring "no implicit structure here provides it" msg
   | NONE => false);
 val _ = check "control: written out, a mark in another proposition leaves no tree well-formed"
   (no_tree_well_formed

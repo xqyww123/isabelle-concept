@@ -2529,10 +2529,8 @@ fun constants_by_name ctxt =
 (*the end of the first line of an ambiguity where a concept binds the key in two or more
   theories (12.2), the theories in the order of the candidate lines*)
 fun bound_in_theories concept theories =
-  ": concept " ^ quote (Long_Name.base_name concept) ^ " binds it in " ^
-  (case theories of
-    [th1, th2] => "both " ^ quote th1 ^ " and " ^ quote th2
-  | _ => Concept_Type.commas_and (map quote theories));
+  ": concept " ^ quote (Long_Name.base_name concept) ^ " binds it in the theories " ^
+  Concept_Type.commas_and (map quote theories);
 
 (*occurrence: the binders above the placeholder in the inferred term, and its copies there*)
 fun final_message ctxt
@@ -3099,7 +3097,7 @@ fun no_candidate ctxt ps key =
   |> (fn SOME (fact, pos, C_K) => error (resolved_later_text ctxt ps key fact pos C_K)
        | NONE =>
           error (unresolved ctxt ps key Implicit_Form
-            ("no structure here provides it\nPlease write " ^
+            ("no implicit structure here provides it\nPlease write " ^
               quote (written_key_with (Proof_Context.theory_of ctxt) (Explicit_Form "the structure") key) ^
               " to say which structure is meant")));
 
@@ -3181,9 +3179,10 @@ fun structure_concept ctxt named ps a =
       error ("The structure " ^ quote (written_text ctxt (named K)) ^ here ps ^
         " must be annotated with a concept type"));
 
-(*the sentence of 12.4 for a mark written where it is not accepted, the keyword as written*)
-fun marked_in structure_text keyword =
-  structure_text ^ " is marked in " ^ quote keyword ^ ", which is not allowed";
+(*the sentence of 12.4 for a mark written where it is not accepted: the structure, quoted with its
+  position, and the keyword as written*)
+fun marked_in written keyword =
+  "Marking " ^ written ^ " as an implicit structure is not allowed in " ^ quote keyword;
 
 (*the command whose text is being read: its keyword; none inside an attribute*)
 fun command_name () =
@@ -3217,7 +3216,7 @@ fun refuse_structure_in_for ctxt keyword =
           NONE => error (unannotated_text x pos)
         | SOME T =>
             if is_some (concept_of_written_type ctxt T) then
-              error (marked_in ("The structure " ^ quote x ^ Position.here pos) keyword)
+              error (marked_in (quote x ^ Position.here pos) keyword)
             else error (structure_type_text ctxt true x pos T))
       end
     | _ => ());
@@ -3279,10 +3278,10 @@ fun check_obsolete_usage ctxt decls =
               else if is_some (concept_of_written_type ctxt T) then
                 (case (Proof_Context.marks_refused ctxt, command_name ()) of
                   (true, SOME command) =>
-                    error (marked_in ("The structure " ^ quote name ^ Position.here pos) command)
+                    error (marked_in (quote name ^ Position.here pos) command)
                 | _ =>
-                    error ("The structure mark on " ^ quote name ^ Position.here pos ^
-                      " is unsupported here"))
+                    error ("Marking " ^ quote name ^ Position.here pos ^
+                      " as an implicit structure is unsupported here"))
               else report (fn e => structure_type_text ctxt e name pos T)
           | _ =>
               if writes_index ctxt x mx then
@@ -3298,8 +3297,8 @@ fun marked_fact ctxt named ps a =
   (case concept_fact (Proof_Context.theory_of ctxt) a of
     SOME fact => fact
   | NONE =>
-      error ("The marked term " ^ quote (written_text ctxt (named a)) ^ here ps ^
-        " must be a concept fact"));
+      error ("The term " ^ quote (written_text ctxt (named a)) ^ here ps ^
+        " marked as an implicit structure must be a concept fact"));
 
 fun annotation_fact ctxt named ps a =
   (case concept_fact (Proof_Context.theory_of ctxt) a of
@@ -3904,10 +3903,11 @@ fun resolved_later_error ctxt ({key, positions = ps, meaning, pos, ...}: pending
   command, nothing is refused.*)
 fun check_statement_mark ctxt ps K K' =
   let
-    fun structure_text () = "The structure " ^ quote (written_text ctxt K) ^ here ps;
+    fun written () = quote (written_text ctxt K) ^ here ps;
+    fun structure_text () = "The structure " ^ written ();
     val _ =
       (case (Proof_Context.marks_refused ctxt, command_name ()) of
-        (true, SOME name) => error (marked_in (structure_text ()) name)
+        (true, SOME name) => error (marked_in (written ()) name)
       | _ => ());
     val unfixed =
       if member (op =) [SOME "context", SOME "notepad"] (command_name ())

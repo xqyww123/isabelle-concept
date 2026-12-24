@@ -128,7 +128,7 @@ val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<
 (*one concept binds a key in two theories that do not import each other (6.12 (6))*)
 val _ = check "one concept binds it in both theories"
   (message (fn () => Syntax.read_term ctxt "x \<bowtie>\<^bsub>G\<^esub> y") = SOME (cat_lines
-    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"",
+    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in the theories \"Explicit_Lib1\" and \"Explicit_Lib2\"",
      "Candidates:",
      "  grp.gm1  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
      "  grp.gm2  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
@@ -187,7 +187,7 @@ proof -
       (case message (fn () => Syntax.read_term \<^context> "x \<bowtie> y") of
         SOME m =>
           String.isPrefix
-            "Ambiguous notation \"\<bowtie>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"" m
+            "Ambiguous notation \"\<bowtie>\": concept \"grp\" binds it in the theories \"Explicit_Lib1\" and \"Explicit_Lib2\"" m
       | NONE => false);
   \<close>
   show True ..
@@ -199,7 +199,7 @@ val ([_], ctxt) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<
   candidate lines are printed at the type of the occurrence, so they tell the two apart*)
 val _ = check "one concept binds a name in both theories, the lines apart"
   (message (fn () => Syntax.read_term ctxt "bar\<^bsub>G\<^esub> (n::nat) (m::nat) = (k::nat)") = SOME (cat_lines
-    ["Ambiguous name \"bar\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"",
+    ["Ambiguous name \"bar\<^bsub>G\<^esub>\": concept \"grp\" binds it in the theories \"Explicit_Lib1\" and \"Explicit_Lib2\"",
      "Candidates:",
      "  Explicit_Lib1.grp.bar G  : nat \<Rightarrow> nat \<Rightarrow> nat",
      "  Explicit_Lib2.grp.bar G  : nat \<Rightarrow> nat \<Rightarrow> nat",
@@ -209,7 +209,7 @@ val _ = check "one concept binds a name in both theories, the lines apart"
   2026-12-11); where only one fits, it is read*)
 val _ = check "one concept binds a name in both theories at nested types: both fit"
   (message (fn () => Syntax.read_term ctxt "foo\<^bsub>G\<^esub> (n::nat) = k") = SOME (cat_lines
-    ["Ambiguous name \"foo\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Explicit_Lib1\" and \"Explicit_Lib2\"",
+    ["Ambiguous name \"foo\<^bsub>G\<^esub>\": concept \"grp\" binds it in the theories \"Explicit_Lib1\" and \"Explicit_Lib2\"",
      "Candidates:",
      "  Explicit_Lib1.grp.foo G  : nat \<Rightarrow> nat",
      "  Explicit_Lib2.grp.foo G  : nat \<Rightarrow> nat",
@@ -250,7 +250,7 @@ val three = child "Three" [mine, other, third] I;
 val three_bowtie = message_in three "x \<bowtie>\<^bsub>G\<^esub> y";
 val _ = check ("one concept binds it in three theories, got " ^ the_default "(none)" three_bowtie)
   (three_bowtie = SOME (cat_lines
-    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in \"Mine\", \"Other\" and \"Third\"",
+    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in the theories \"Mine\", \"Other\" and \"Third\"",
      "Candidates:",
      "  grp.gm1    : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
      "  grp.gm2    : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
@@ -260,7 +260,7 @@ val _ = check ("one concept binds it in three theories, got " ^ the_default "(no
 val three_trio = message_in three "trio\<^bsub>G\<^esub> (x::'a) (y::'a) = (z::'a)";
 val _ = check ("the theories of the candidate lines alone, got " ^ the_default "(none)" three_trio)
   (three_trio = SOME (cat_lines
-    ["Ambiguous name \"trio\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Other\" and \"Third\"",
+    ["Ambiguous name \"trio\<^bsub>G\<^esub>\": concept \"grp\" binds it in the theories \"Other\" and \"Third\"",
      "Candidates:",
      "  grp.gm1  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
      "  grp.gm2  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
@@ -268,7 +268,7 @@ val _ = check ("the theories of the candidate lines alone, got " ^ the_default "
 val two_bowtie = message_in (child "Two" [mine, other] I) "x \<bowtie>\<^bsub>G\<^esub> y";
 val _ = check ("one concept binds it in two of them, got " ^ the_default "(none)" two_bowtie)
   (two_bowtie = SOME (cat_lines
-    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in both \"Mine\" and \"Other\"",
+    ["Ambiguous notation \"\<bowtie>\<^bsub>G\<^esub>\": concept \"grp\" binds it in the theories \"Mine\" and \"Other\"",
      "Candidates:",
      "  grp.gm1  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",
      "  grp.gm2  : 'a \<Rightarrow> 'a \<Rightarrow> 'a",

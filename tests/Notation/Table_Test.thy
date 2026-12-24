@@ -795,7 +795,7 @@ ML \<open>
 val ctxt = \<^context>;
 val _ = check "a symbol without a structure"
   (message (fn () => Syntax.read_term ctxt "x \<otimes> y") =
-    SOME ("Notation \"\<otimes>\" cannot be resolved: no structure here provides it\n" ^
+    SOME ("Notation \"\<otimes>\" cannot be resolved: no implicit structure here provides it\n" ^
       "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant"));
 val _ = check "a name without a structure: Isabelle's reading, a variable (2.4)"
   (case Syntax.read_term ctxt "x \<in> carrier" of
@@ -807,7 +807,7 @@ val _ =
     SOME msg =>
       check "the position of the symbol"
         (String.isPrefix "Notation \"\<otimes>\" (line " msg andalso
-          String.isSubstring ") cannot be resolved: no structure here provides it" msg)
+          String.isSubstring ") cannot be resolved: no implicit structure here provides it" msg)
   | NONE => error "Table_Test: failed: no error");
 (*long names are the constants*)
 val _ = check "a long name" (can (Syntax.read_term ctxt) "monoid.carrier M");
