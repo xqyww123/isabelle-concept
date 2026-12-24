@@ -3171,25 +3171,27 @@ datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure;
 (** the options of assumption destruction; where a declaration applies **)
 
 (*The two limits, in the words of their documentation (the owner, 2026-12-03 07:55:39 UTC; the
-  sentence on what counts, 2026-12-05 06:55:16 UTC; the defaults, 2026-12-05 13:49:33 UTC):*)
+  sentence on what counts, 2026-12-05 06:55:16 UTC; the defaults, 2026-12-05 13:49:33 UTC; the
+  first text shortened a little, its round one of steps by rules or by definitions, by a Fable
+  agent, to whom the owner left it, 2026-12-23 15:10:15 UTC):*)
 
 (*concept_extraction_limit (default 100)
-  How much work concept extraction does on one fact that is handed to it or declared in a
-  theory, before it stops.  Each concept fact counts 1, the fact itself included, and so does
-  each fact that concept extraction works out from the definition of a concept; a fact that a
-  rule of the concept gives anyway is not worked out and counts nothing.  Each further fact
-  that an extraction rule is applied to counts 1.  No extraction rule is applied to a
-  proposition that is more than this many symbols larger than the fact.
+  How much work concept extraction does on one fact handed to it or declared in a theory,
+  before it stops.  Each concept fact counts 1, the fact itself included, and so does each
+  fact worked out from the definition of a concept; a fact that a rule of the concept gives
+  anyway is not worked out and counts nothing.  Each further fact that an extraction rule is
+  applied to counts 1.  No extraction rule is applied to a proposition more than this many
+  symbols larger than the fact.
 
-  When the limit is reached, concept extraction keeps what it has found and warns.  Prove a
-  missing concept fact with the attribute extract_concepts, or raise the limit and state the
-  fact again.
+  At the limit, concept extraction keeps what it has found and warns.  Prove a missing
+  concept fact with the attribute extract_concepts, or raise the limit and state the fact
+  again.
 
-  That extraction rules come to an end is up to whoever declares them; where they do not,
-  the limit is reached however high it is.  But where concept extraction can show that
-  repeating a round of rules would make larger and larger facts without end, it makes the
-  round once, stops there and shows the round in a warning.  To obtain the next round, prove
-  the last fact of the round with the attribute extract_concepts.
+  That rules come to an end is up to whoever declares them; where they do not, the limit is
+  reached however high it is.  But where concept extraction can show that repeating a round
+  of steps, by rules or by definitions of concepts, would make larger and larger facts
+  without end, it makes the round once and shows it in a warning.  To obtain the next round,
+  prove the last fact of the round with the attribute extract_concepts.
 
   Inside simp and proof methods, concept extraction says none of this unless
   concept_extraction_trace is on.*)
