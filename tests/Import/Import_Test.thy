@@ -522,6 +522,41 @@ val _ = Test.check "zg.monoid.bar" (Test.fact \<^context> "zg.monoid.bar" "0 + 0
 val _ = Test.check "zint.bar" (Test.fact \<^context> "zint.bar" "0 + 0 = 0");
 \<close>
 
+text \<open>a declaration beside the mark is applied to each copy in a context that is not visible, and
+  to the lemma itself in a visible theory (3.2 of CONCEPT_DESIGN_E_IMPORT.md): an attribute meant
+  for one statement, of a package that knows nothing of concept, relies on it\<close>
+
+ML \<open>val visibility_seen = Unsynchronized.ref ([]: (string * bool) list)\<close>
+
+attribute_setup visibility_probe =
+  \<open>Scan.succeed (Thm.declaration_attribute (fn th => fn context =>
+    (case context of
+      Context.Theory thy =>
+        (Unsynchronized.change visibility_seen
+          (cons (Test.shown (Proof_Context.init_global thy) th,
+            Context_Position.is_visible_global thy));
+         context)
+    | Context.Proof _ => context)))\<close>
+  "notes each application to a theory, with whether the theory is visible"
+
+lemma (in monoid) seen_once [concept_export, visibility_probe]:
+  "monoid.mult \<S> (monoid.one \<S>) (monoid.mult \<S> (monoid.one \<S>) (monoid.one \<S>)) =
+    monoid.one \<S>"
+  sorry
+
+ML \<open>
+local
+  val (visible, hidden) = List.partition #2 (! visibility_seen) |> apply2 (map #1);
+  val _ = Test.out ("  in sight: " ^ commas visible);
+  val _ = Test.out ("  out of sight: " ^ commas hidden);
+  val at_zint = "0 + (0 + 0) = 0";
+in
+val _ = Test.check "seen_once: the lemma itself in sight"
+  (not (null visible) andalso not (member (op =) visible at_zint));
+val _ = Test.check "seen_once: the copy at zint out of sight" (member (op =) hidden at_zint);
+end
+\<close>
+
 
 
 section \<open>A family; a member that defines no constant\<close>
