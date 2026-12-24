@@ -2708,6 +2708,45 @@ val _ = entries_are "a premise that is a view written out (5.10)"
   [("Marks_Test.mon", Const (\<^const_name>\<open>grp.mon\<close>, dummyT) $ free "G", concept_typ "mon" a,
     true, otimes)];
 
+(*the answers beside the comparison before the single readings (unmarked_judgment_comparison.md
+  2): as without it, but at a place that fits only through a coercion; the readings it saves are
+  counted in the last section*)
+val _ = entries_are "nat at several places beside an unmarked structure"
+  (unmarked ctxt [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n * n") [];
+val _ = entries_are "G marked, H unmarked, of another type, the places of G's type"
+  (unmarked ctxt [("G", "'a grp"), ("H", "'b grp"), ("x", "'a"), ("y", "'a")]
+    ["grp G \<lbrakk>structure\<rbrakk>", "grp H"] "x \<otimes> y = y \<otimes> x")
+  [];
+val _ = entries_are "a place that does not fit beside untyped ones, undecided under the marks"
+  (unmarked ctxt [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n \<and> x * y = y * x")
+  [("Marks_Test.smon", free "S", concept_typ "smon" a, true, star)];
+val _ = entries_are "on int, beside a place on nat: the marks change the reading"
+  (unmarked ctxt [("R", "int smon"), ("n", "nat"), ("i", "int"), ("j", "int")] ["smon R"]
+    "n * n = n \<and> i * j = j * i")
+  [("Marks_Test.smon", free "R", concept_typ "smon" \<^typ>\<open>int\<close>, true, star)];
+(*4.7: the mark written first takes x * y*)
+val _ = entries_are "before a marked fact of its type, beside a place on nat"
+  (unmarked ctxt [("S", "'a smon"), ("T", "'a smon"), ("x", "'a"), ("y", "'a"), ("n", "nat")]
+    ["smon T", "smon S \<lbrakk>structure\<rbrakk>"] "x * y = y * x \<and> n * n = n")
+  [];
+val _ = entries_are "after a marked fact of its type, beside a place on nat"
+  (unmarked ctxt [("S", "'a smon"), ("T", "'a smon"), ("x", "'a"), ("y", "'a"), ("n", "nat")]
+    ["smon S \<lbrakk>structure\<rbrakk>", "smon T"] "x * y = y * x \<and> n * n = n")
+  [];
+(*coercions on, with the coercion int*)
+val coercing =
+  ctxt |> Config.put Subtyping.coercion_enabled true
+  |> Context.proof_map (Subtyping.add_coercion \<^term>\<open>int\<close>);
+val _ = entries_are "coercions on, a place that fits only through a coercion: not counted"
+  (unmarked coercing
+    [("S", "'a smon"), ("R", "int smon"), ("n", "nat"), ("m", "nat"), ("x", "'a"), ("y", "'a")]
+    ["smon S \<lbrakk>structure\<rbrakk>", "smon R"] "n * m = m * n \<and> x * y = y * x")
+  [];
+(*known (unmarked_judgment_comparison.md 3): all_fit counts a place that fits through a coercion*)
+val _ = entries_are "coercions on, every place fits only through a coercion: counted, by all_fit"
+  (unmarked coercing [("R", "int smon"), ("n", "nat"), ("m", "nat")] ["smon R"] "n * m = m * n")
+  [("Marks_Test.smon", free "R", concept_typ "smon" \<^typ>\<open>int\<close>, true, star)];
+
 (*the values of an instance are statements of their own (4.6); a value comes with the type of
   its component as a constraint around it*)
 val k_ctxt =
@@ -2739,6 +2778,16 @@ val _ = entries_are "inside a block, a structure of the block's type: the places
 \<close>
 end
 
+context smon
+begin
+ML \<open>
+val _ = entries_are "inside a block, a second structure of the block's type beside a place on nat"
+  (unmarked \<^context> [("T", "'a smon"), ("x", "'a"), ("y", "'a"), ("n", "nat")] ["smon T"]
+    "x * y = y * x \<and> n * n = n")
+  [];
+\<close>
+end
+
 text \<open>A name that the table of an instance gives in its context: the instance term reads it there.\<close>
 
 context zgrp
@@ -2759,8 +2808,9 @@ text \<open>Zone D's check judges its batch first and warns of each structure le
   option concept_unmarked_structure_warning is on and the context is visible; unset, the option
   is on in interactive mode only.  The commands of a text run from line 1, in interactive mode
   unless said otherwise; the warnings are compared word for word.  A check before every other
-  counts the checks of batches with a mark: the judgment's trial readings, as no text here
-  writes a mark where they are counted.\<close>
+  counts the checks of batches with a mark: the judgment's trial readings, of which the reading
+  as written only where the statement writes a mark; the texts of commands counted here write
+  none, so their own checks are not counted.\<close>
 
 ML_file "../thread_messages.ML"
 
@@ -2972,9 +3022,16 @@ val _ = check "a concept fact with one candidate that does not fit: no entry, on
   (case judged [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n" of
     ([], 1) => true
   | _ => false);
-val _ = check "two candidates that do not fit: no entry, n + 2 trial readings"
+(*all_fit and the statement marked; the reading as written has no mark*)
+val _ = check "two candidates that do not fit: no entry, no single reading"
   (case judged [("S", "'a smon"), ("n", "nat")] ["smon S"] "n * n = n * n" of
-    ([], 4) => true
+    ([], 2) => true
+  | _ => false);
+(*all three readings carry G's mark; four without the comparison*)
+val _ = check "G marked, H unmarked, of another type: no entry, no single reading"
+  (case judged [("G", "'a grp"), ("H", "'b grp"), ("x", "'a"), ("y", "'a")]
+      ["grp G \<lbrakk>structure\<rbrakk>", "grp H"] "x \<otimes> y = y \<otimes> x" of
+    ([], 3) => true
   | _ => false);
 
 (*Syntax_Phases.parse_term checks each parse tree in a context that is not visible: the reports

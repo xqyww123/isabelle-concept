@@ -4672,9 +4672,10 @@ fun unmarked_concept_type ctxt c K bound_types =
   the order of the text.  fields: each its path and its parses, the premises first; ctxt: the
   context they were parsed in.  An occurrence counts for C K where C provides its key, the mark of
   C K would govern it, no structure reads it as the statement stands, and it reads as K's: by trial
-  readings (5.9) of the statement with its unmarked concept facts marked.  Empty where nothing
-  counts or the statement cannot be judged; nothing reported, never an error.  Each with what
-  its warning quotes.*)
+  readings (5.9) of the statement with its unmarked concept facts marked, of the occurrences of
+  C K all at once, and of each alone only where the marks leave an occurrence undecided or the
+  statement does not read the same without them.  Empty where nothing counts or the statement
+  cannot be judged; nothing reported, never an error.  Each with what its warning quotes.*)
 fun unmarked_structures' ctxt (fields: (string * term list) list)
     : (unmarked_structure * unmarked_quotes) list =
   let
@@ -4799,7 +4800,17 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                           hd (#path at) = i ? map_at (tl (#path at)) mark) unmarked;
                     in map_index (uncurry edit) ts end;
                   fun reads W = can (Syntax.check_terms ctxt') (trial W);
-                  val base = Lazy.lazy (fn () => reads []);
+                  (*whether a single reading can count an occurrence: the statement with its
+                    unmarked concept facts marked reads, and an occurrence stays undecided in it,
+                    or the statement does not read the same without the marks*)
+                  val single_readings = Lazy.lazy (fn () =>
+                    (case try (Syntax.check_terms ctxt') (trial []) of
+                      NONE => false
+                    | SOME rs =>
+                        exists (Term.exists_subterm Term.is_dummy_pattern) rs orelse
+                        (case try (Syntax.check_terms ctxt') ts of
+                          NONE => true
+                        | SOME ws => not (eq_list (op aconv) (rs, ws)))));
 
                   (*the structures that may read an occurrence as the statement stands: each source
                     at it that gives its key a candidate, and Isabelle's default structure where it
@@ -4849,7 +4860,8 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                       val several = length cands > 1;
                       fun counts (occ as (i, _)) =
                         (Lazy.force all_fit orelse
-                          (several andalso Lazy.force base andalso reads [as_K occ])) andalso
+                          (several andalso Lazy.force single_readings andalso
+                            reads [as_K occ])) andalso
                         Lazy.force (nth unread i);
                       (*each key with the position of its first occurrence in the text that
                         counts; those without a position after the others, in the order of the
