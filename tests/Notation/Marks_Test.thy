@@ -2821,6 +2821,10 @@ val _ = says "both unmarked, of two types: two warnings, in the order of the tex
   (fix_G ^ "and H :: \"'b grp\" and x y :: 'a and u v :: 'b assumes \"grp G\" and \"grp H\" " ^
     "shows \"x \<otimes> y = y \<otimes> x \<and> u \<otimes> v = v \<otimes> u\" oops")
   (true, [on_G, one_key "H" "grp H" "\<otimes>"]);
+val _ = says "the conclusion before its if: the order of the text, not of the batch"
+  ("lemma \"grp G \<Longrightarrow> x \<otimes> y = y \<otimes> x\" if \"grp H\" and \"u \<otimes> v = v \<otimes> u\" " ^
+    "for G :: \"'a grp\" and H :: \"'b grp\" and x y :: 'a and u v :: 'b oops")
+  (true, [on_G, one_key "H" "grp H" "\<otimes>"]);
 val _ = says "a bound structure"
   ("lemma fixes x y :: 'a shows \"\<forall>G::'a grp. grp G \<longrightarrow> x \<otimes> y = y \<otimes> x\" oops")
   (true, [on_G]);

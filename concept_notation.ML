@@ -4932,7 +4932,9 @@ fun check written ctxt =
       nothing*)
     val _ =
       if Context_Position.is_visible ctxt andalso Config.get ctxt unmarked_structure_warning then
-        List.app (warning o unmarked_warning_text ctxt) (unmarked_structures' ctxt [("", written)])
+        unmarked_structures' ctxt [("", written)]
+        |> sort (int_ord o apply2 (the_default 0 o Position.offset_of o #fact_pos o #2))
+        |> List.app (warning o unmarked_warning_text ctxt)
       else ();
     val ctxt1 =
       if is_some (Statement_Sources.get ctxt) then ctxt
