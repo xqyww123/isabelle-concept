@@ -54,7 +54,8 @@ session Concept_Instance_Test in "Instance" = Concept +
 session Concept_Type_Names_Test in "Type_Names" = Concept +
   description "
     Types declared in the blocks of concepts and in the contexts of instances: as in stock
-    Isabelle, with the short name in the declaring block (design D 10).  Each check is an
+    Isabelle, with the short name in the declaring block, in blocks opened again, in the blocks
+    of child concepts and in the contexts of instances (design D 10).  Each check is an
     assertion, which fails the build; no NAME.out is written.
   "
   theories

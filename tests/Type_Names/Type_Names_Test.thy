@@ -1,5 +1,6 @@
-(*types declared in the blocks of concepts and in the contexts of instances: as in stock Isabelle,
-  their short names are the stock aliases of the block that declares them (design D 10)*)
+(*types declared in the blocks of concepts and in the contexts of instances: as in stock Isabelle;
+  their short names are the stock aliases of the declaring block, and come through the qualifiers
+  of blocks and instance contexts elsewhere (design D 10)*)
 theory Type_Names_Test
   imports Concept.Concept
 begin
@@ -210,5 +211,97 @@ ML \<open>
   val _ = as_block "type_synonym 'a rel2 = \"('a \<times> 'a) set\"" "";
   val _ = as_block "datatype 'a box2 = Box2 'a" "";
 \<close>
+
+
+section \<open>Short names through the qualifiers of a block\<close>
+
+text \<open>a block and the context of an instance carry the qualifiers of their lookup chain, and type
+  names are read and printed through them as fact names are (default_fact_qualifiers): in a block
+  opened again, in the block of a child concept, and in the context of an instance\<close>
+
+context monoid begin
+ML \<open>
+  val ctxt = \<^context>;
+  val tr = Type (\<^type_name>\<open>monoid.tr\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ ctxt "tr" = tr);
+  val _ = prints ctxt tr "tr";
+  val _ = \<^assert> (\<^type_name>\<open>tr\<close> = "Type_Names_Test.monoid.tr" andalso \<^typ>\<open>tr\<close> = tr);
+  (*monoid.u hides the theory's u, which prints by a name that reads back*)
+  val _ = \<^assert> (Syntax.read_typ ctxt "u" = Type (\<^type_name>\<open>monoid.u\<close>, []));
+  val _ = prints ctxt (Type (\<^type_name>\<open>Type_Names_Test.u\<close>, [])) "Type_Names_Test.u";
+\<close>
+end
+
+text \<open>in the block of a child concept: the parent's types, and its own before the parent's, also
+  in the recursive occurrence of a datatype\<close>
+
+context group begin
+datatype u = U0 | U1 u
+ML \<open>
+  val ctxt = \<^context>;
+  val tr = Type (\<^type_name>\<open>monoid.tr\<close>, []);
+  val gu = Type (\<^type_name>\<open>group.u\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ ctxt "tr" = tr);
+  val _ = prints ctxt tr "tr";
+  val _ = \<^assert> (Syntax.read_typ ctxt "u" = gu);
+  val _ = \<^assert> (Sign.the_const_type \<^theory> \<^const_name>\<open>group.U1\<close> = gu --> gu);
+  val _ = prints ctxt (Type (\<^type_name>\<open>monoid.u\<close>, [])) "monoid.u";
+\<close>
+end
+
+text \<open>in the context of a global instance: the instance's own names, then its concept's chain\<close>
+
+context lm begin
+ML \<open>
+  val ctxt = \<^context>;
+  val tr = Type (\<^type_name>\<open>monoid.tr\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ ctxt "tr" = tr);
+  val _ = prints ctxt tr "tr";
+  val _ = \<^assert> (Syntax.read_typ ctxt "sq" = Type (\<^type_name>\<open>lm.sq\<close>, []));
+\<close>
+end
+
+text \<open>in the context of a member of a family: the names of the members with the same head, here
+  the member of monoid that the member of a refinement continues\<close>
+
+concept 'a cmo = "'a monoid" + assumes cmo_triv: "True"
+
+concept_family tfam
+
+concept_instance tfam: monoid
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
+  by -
+
+concept_instance tfam: cmo
+  by -
+
+context tfam.monoid begin
+typedecl fu
+end
+
+context tfam.cmo begin
+ML \<open>
+  val fu = Type (\<^type_name>\<open>tfam.monoid.fu\<close>, []);
+  val _ = \<^assert> (Syntax.read_typ \<^context> "fu" = fu);
+  val _ = prints \<^context> fu "fu";
+\<close>
+end
+
+text \<open>in the context of an instance in a concept: only the chain of the concept it is in; the
+  types of the instance's own concept, not on that chain, are written with their long names\<close>
+
+concept 'a pt0 = pt_c :: 'a
+
+concept_instance (in pt0) pm: monoid
+  where carrier = "UNIV :: 'a set" (transparent)  mult = "\<lambda>x y. x" (transparent)  one = "pt0.pt_c \<S>" (transparent)
+  by -
+
+context pt0.pm begin
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check (read_error ctxt "tr") "Undefined type name: \"tr\"\nFailed to parse type";
+  val _ = \<^assert> (Syntax.read_typ ctxt "monoid.tr" = Type (\<^type_name>\<open>monoid.tr\<close>, []));
+\<close>
+end
 
 end
