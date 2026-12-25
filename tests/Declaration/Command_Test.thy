@@ -464,6 +464,40 @@ ML \<open>
   val _ = if null seen then () else error ("warnings:\n" ^ cat_lines seen);
 \<close>
 
+text \<open>A header with a where clause is parsed once before the views exist, as a trial reading
+  that is not visible: the warning of an ambiguous parse comes once, and a variable of a for is
+  defined once, by the reading that is kept.\<close>
+
+ML \<open>
+  local
+    val text =
+      "consts amb1 :: \"nat \<Rightarrow> nat\" amb2 :: \"bool \<Rightarrow> bool\"\n\
+      \notation amb1 (\<open>AMB _\<close> [100] 100) and amb2 (\<open>AMB _\<close> [100] 100)\n\
+      \concept 'a am0 = carrier :: \"'a set\"\n\
+      \concept 'a am = carrier :: \"'a set\" + M: \"'a am0\" where carrier = carrier\n\
+      \  + assumes a: \"zz \<in> carrier \<Longrightarrow> AMB (0::nat) = 0\" for zz";
+    (*the commands of the text at a position that PIDE reports, with reports on*)
+    fun run () =
+      let
+        val trs =
+          Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false})
+            (Position.put_id "0" Position.start) text;
+        val st = Toplevel.make_state (SOME (Context.Theory thy));
+      in
+        Options.strict_thread_update [Options.spec "pide_reports" "true"]
+          (Print_Mode.setmp [Print_Mode.PIDE] (fold Toplevel.command_exception trs)) st
+      end;
+    val ((_, reports), warnings) = with_warnings (fn () => Thread_Messages.reports run);
+    fun defines_zz (XML.Elem ((name, props), _)) =
+          name = Markup.entityN andalso Properties.defined props Markup.defN andalso
+            String.isPrefix "zz" (the_default "" (Properties.get props Markup.nameN))
+      | defines_zz _ = false;
+  in
+    val _ = \<^assert> (length (filter (String.isSubstring "Fortunately") warnings) = 1);
+    val _ = \<^assert> (length (filter defines_zz (maps YXML.parse_body reports)) = 1);
+  end;
+\<close>
+
 concept 'a rc = "'a group" + assumes cm: "comm_group \<S>"
 
 text \<open>A concept fact gets no rule where it is no parent edge either.  An assumption written

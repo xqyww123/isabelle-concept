@@ -124,7 +124,7 @@ sig
   val rewrite_at_head: Proof.context -> term -> (thm * rewrite_origin) option
   val may_rewrite: Proof.context -> term -> bool
   val selector_form: Proof.context -> term -> term
-  val skeleton: theory -> term -> (term * term) list -> term * (term * term) list
+  val skeleton: theory -> term -> int -> term * int
   val fold_constant_heads: (term -> 'a -> 'a) -> term -> 'a -> 'a
   val may_rewrite_at_head: Proof.context -> term -> bool
   val may_depend_on_context: Proof.context -> term -> bool
@@ -240,13 +240,13 @@ with
 end;
 
 (*acc: the accessor constant, the selector of a named leaf; conv: acc applied to the constructor
-  on its arguments = the leaf's argument*)
+  on its arguments == the leaf's argument*)
 type leaf = {name: string option, typ: typ, acc: term, conv: stored};
 
 (*What a concept that owns a type has.  The constructor takes the first component, then the
   leaves.  first: what reads the first component: the view of the major parent, or the predicate
   concept at this type for a concept without one; first_conv: first applied to the constructor
-  on its arguments = the first argument; equality: first and each accessor agree on ?r and ?r'
+  on its arguments == the first argument; equality: first and each accessor agree on ?r and ?r'
   ==> ?r = ?r'.  It follows from surjectivity, the constructor on what first and the accessors
   read of a value being that value, which only the declaration of the type states*)
 type layer =
@@ -270,10 +270,10 @@ datatype slot = Leaf of int | Given of string * term;
   as a whole by a term r whose hidden field is True, then those that the node equations of the
   views below make of them (closed_sources); each by the constants of the views N from the view
   to the node, the one applied first at the head, the name that the selector Simpset gives the
-  node*)
+  node; written: how many of nodes the header gives*)
 type view_entry =
  {name: string, qualifier: string, const: term, parent: parent, slots: slot list, def: stored,
-  concept_eq: stored, nodes: (string list * stored) list};
+  concept_eq: stored, nodes: (string list * stored) list, written: int};
 
 (*owner: the concept owning the type (itself if it has a layer); scheme: the type of the
   values; major: the view of the major parent, if the concept owns a type and has one; views:
@@ -376,12 +376,12 @@ fun map_views f name thy =
 
 fun add_view view = map_views (fn views => views @ [view]);
 
-(*the node equations of the view c of a concept*)
-fun put_nodes c nodes =
+(*the node equations of the view c of a concept, with how many of them the header gives*)
+fun put_nodes c (written, nodes) =
   map_views (map (fn view as {name, qualifier, const, parent, slots, def, concept_eq, ...} =>
     if name = c then
       {name = name, qualifier = qualifier, const = const, parent = parent, slots = slots,
-       def = def, concept_eq = concept_eq, nodes = nodes}: view_entry
+       def = def, concept_eq = concept_eq, nodes = nodes, written = written}: view_entry
     else view));
 
 fun put_equality name th =
@@ -434,7 +434,7 @@ type member =
   major_clauses: (string list * string) list};
 
 (*the name of the member of a family for a concept, or for a constant: a.D for D the base name*)
-fun member_name family c = family ^ "." ^ Long_Name.base_name c;
+fun member_name family c = Long_Name.append family (Long_Name.base_name c);
 
 (*a member as the table keeps it, with the theory where it is declared*)
 type kept = {member: member, theory: string};
@@ -717,7 +717,6 @@ fun at_layer thy layer p = find_first (fn (_, c) => c = layer) (major_chain thy 
 (*the type of the structures of that layer: the type of that part of a structure of p*)
 fun part_type thy layer p = Option.map (value_type thy) (at_layer thy layer p);
 
-fun mk_meta_eq th = th RS @{thm eq_reflection};
 fun mk_prop_eq (t, u) = HOLogic.mk_Trueprop (HOLogic.mk_eq (t, u));
 
 (*instantiate stored terms (type variables as TFree) at the types making each stored type of
@@ -727,7 +726,7 @@ fun matcher thy pairs =
   in Envir.subst_term_types tyenv o Logic.varify_types_global end;
 
 (*apply a stored term f (type variables as TFree) to x, instantiating the type of f by matching
-  its domain against the type of x*)
+  its domain against the type of x; the application is beta-normalised, x included*)
 fun app thy f x =
   Envir.beta_norm (matcher thy [(domain_type (fastype_of f), fastype_of x)] f $ x);
 
@@ -823,7 +822,7 @@ fun plural [_] noun = noun
   | plural _ noun = noun ^ "s";
 
 
-val implode_path = space_implode ".";
+val implode_path = Long_Name.implode;
 
 
 (** the leaves of a concept **)
@@ -1291,13 +1290,6 @@ datatype stored_leaf = Inherited of term | Written of given_value;
 
 (** reading a structure **)
 
-(*a meta equation instantiated so that its left side is ct*)
-fun at_cterm ct th =
-  let
-    val th' = Thm.incr_indexes (Thm.maxidx_of_cterm ct + 1) th;
-    val lhs = Thm.dest_equals_lhs (Thm.cconcl_of th');
-  in Thm.instantiate (Thm.match (lhs, ct)) th' end;
-
 (*what a stored instance applied to args makes of a term over its parameters, m instantiating
   what is stored*)
 fun instance_subst m ({params, ...}: instance_entry) args = subst_free (map m params ~~ args) o m;
@@ -1358,24 +1350,24 @@ fun accessor thy (p as (_, C)) c =
     | SOME (View_Const {major = true, ...}) => of_layer #first_conv
     | SOME Predicate => of_layer #concept_conv
     | _ => NONE)
-    |> Option.map (mk_meta_eq o stored_in thy)
+    |> Option.map (stored_in thy)
   end;
 
-(*the structure w == a term that a constructor makes: by the definition of its head; for the
+(*the structure ct == a term that a constructor makes: by the definition of its head; for the
   view of a major parent, what the view reads of such a term of its argument, unfolded in turn*)
-fun unfolded ctxt w =
+fun unfolded ctxt ct =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val ct = Thm.cterm_of ctxt w;
+    val w = Thm.term_of ct;
   in
     if is_constructed thy w then SOME (Thm.reflexive ct)
     else
       (case dest_head thy w of
-        SOME (Instance_Head {def, ...}, _, _) => SOME (at_cterm ct (stored_in thy def))
-      | SOME (View_Head {def, ...}, _, _) => SOME (at_cterm ct (stored_in thy def))
+        SOME (Instance_Head {def, ...}, _, _) => SOME (Conv.rewr_conv (stored_in thy def) ct)
+      | SOME (View_Head {def, ...}, _, _) => SOME (Conv.rewr_conv (stored_in thy def) ct)
       | SOME (Major_Head _, _, _) =>
           read ctxt ct |> Option.mapPartial (fn th =>
-            unfolded ctxt (Thm.term_of (Thm.rhs_of th)) |> Option.map (Thm.transitive th))
+            unfolded ctxt (Thm.rhs_of th) |> Option.map (Thm.transitive th))
       | NONE => NONE)
   end
 
@@ -1392,9 +1384,9 @@ and read ctxt ct =
   in
     (case conv of
       SOME conv =>
-        unfolded ctxt (Thm.term_of w) |> Option.map (fn def =>
+        unfolded ctxt w |> Option.map (fn def =>
           let val th = Drule.arg_cong_rule acc def
-          in Thm.transitive th (at_cterm (Thm.rhs_of th) conv) end)
+          in Thm.transitive th (Conv.rewr_conv conv (Thm.rhs_of th)) end)
     | NONE => NONE)
   end;
 
@@ -1480,10 +1472,8 @@ fun through ctxt f (eq_x, eq_y) th = trans (sym eq_x) (trans (cong ctxt f th) eq
 
 (** theorems instantiated by matching **)
 
-(*a term under an instantiation got by matching; a term instantiated before can be
-  instantiated again*)
-fun instantiated ((tyenv, tenv): Type.tyenv * Envir.tenv) =
-  Envir.norm_term (Envir.Envir {maxidx = ~1, tenv = tenv, tyenv = tyenv});
+(*a term under an instantiation got by matching, beta-normalised*)
+fun instantiated env = Envir.beta_norm o Envir.subst_term env;
 
 (*a matcher as an instantiation*)
 fun instantiation (tyenv, tenv) =
@@ -1523,22 +1513,26 @@ type fixing =
  {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
   thawT: typ -> typ, thaw_thm: thm -> thm};
 
-(*how many type variables have been fixed along a context*)
+(*the counter that names the type variables fixed along a context*)
 structure Fixed_Types = Proof_Data
 (
   type T = int;
   fun init _ = 0;
 );
 
-(*free type variables of these sorts, named by that number, declared as Variable.invent_types
+(*free type variables of these sorts, named by that number, skipping a name that the context has
+  declared, as Variable.next_bound names term variables; declared as Variable.invent_types
   declares its own*)
 fun fix_types Ss ctxt =
   let
-    val n = Fixed_Types.get ctxt;
-    val tfrees = map_index (fn (i, S) => ("'" ^ Name.bound (n + i), S)) Ss;
+    val names = Variable.names_of ctxt;
+    fun name n =
+      let val a = "'" ^ Name.bound n
+      in if Name.is_declared names a then name (n + 1) else (a, n + 1) end;
+    val (tfrees, n) = fold_map (fn S => name #>> rpair S) Ss (Fixed_Types.get ctxt);
   in
     (tfrees,
-      ctxt |> Fixed_Types.put (n + length Ss)
+      ctxt |> Fixed_Types.put n
       |> fold (Variable.declare_constraints o Logic.mk_type o TFree) tfrees)
   end;
 
@@ -2285,10 +2279,11 @@ fun join_converted (l, r) =
 (** the cache of the equations **)
 
 (*What the selectors read of structures, by their left sides: a selector applied to the skeleton
-  of a structure.  For a left side, the equation of its value; or that it has no value in a
-  theory.  Either holds in every theory that has the theory where it was found: what gives a
-  value is there with the constants of the left side.  An entry is kept until a garbage
-  collection finds it unused; the count is of the entries stored since the dead ones were last
+  of a structure, with standard type variables (standard_tvars).  For a left side, the equation
+  of its value; or that it has no value in a theory.  Either holds in every theory that has the
+  theory where it was found: what gives a value is there with the constants of the left side.
+  An entry is kept until the next garbage collection, as with Synchronized.cache_eval
+  {persistent = false}; the count is of the entries stored since the dead ones were last
   removed.*)
 datatype cached = Value of thm | No_Value of Context.theory_id;
 
@@ -2331,22 +2326,25 @@ fun home thy t =
   end;
 
 (*a structure with its instance and view constants kept and every other term in it replaced by
-  a schematic variable, equal terms by one variable*)
-fun skeleton thy w (seen: (term * term) list) =
+  a schematic variable of its own, numbered from i on; with the next number*)
+fun skeleton thy w i =
   (case dest_head thy w of
-    SOME (_, _, args) => fold_map (skeleton thy) args seen |>> curry list_comb (Term.head_of w)
-  | NONE =>
-      (case AList.lookup (op aconv) seen w of
-        SOME x => (x, seen)
-      | NONE =>
-          let val x = Var (("x", length seen), fastype_of w) in (x, (w, x) :: seen) end));
+    SOME (_, _, args) => fold_map (skeleton thy) args i |>> curry list_comb (Term.head_of w)
+  | NONE => (Var (("x", i), fastype_of w), i + 1));
+
+(*t with standard type variables: each type variable, fixed or schematic, replaced by a schematic
+  one of its sort, named by the order of first occurrence as Logic.unconstrainT names them.  Terms
+  that differ only in the names of their type variables give the same term*)
+fun standard_tvars t =
+  let val {typ_operation, ...} = Logic.unconstrain_context [] (Types.build (Types.add_atyps t))
+  in Term.map_types (typ_operation {strip_sorts = false}) t end;
 
 (*The value of a selector on a structure, t being the selector applied to the structure, which
-  has no loose bound variables: the equation of the skeleton of the structure, not transferred
-  to thy; none where the selector reads nothing of that skeleton.  What is stored answers, when
-  the theory has the theory of that; else the equation is made, in the home of the skeleton or
-  in the theory, and it, or that there is none, is stored unless what is stored serves the
-  theories that the new entry serves.
+  has no loose bound variables: the equation of the skeleton of the structure, with standard type
+  variables, not transferred to thy; none where the selector reads nothing of that skeleton.
+  What is stored answers, when the theory has the theory of that; else the equation is made in
+  the home of the skeleton, or in the theory where the skeleton has no home, and it, or that
+  there is none, is stored unless what is stored serves the theories that the new entry serves.
   It is made by value_equation, in a context of a theory alone: such a context has none of the
   counters around the call, so that the bounds around count the same whether the equation was
   stored or not.  value_equation takes no simplifier step and starts no search.  A way of making
@@ -2357,8 +2355,8 @@ fun skeleton_value thy t =
   let
     val thy_id = Context.theory_id thy;
     val (f, w) = Term.dest_comb t;
-    val (w', _) = skeleton thy w [];
-    val key = f $ w';
+    val (w', _) = skeleton thy w 0;
+    val key = standard_tvars (f $ w');
     fun peek tab = Option.mapPartial Unsynchronized.weak_peek (Termtab.lookup tab key);
     fun serves c id = Context.subthy_id (cached_theory c, id);
     fun kept c (n, tab) =
@@ -2370,11 +2368,13 @@ fun skeleton_value thy t =
       in if n < 255 then (n + 1, tab') else (0, Termtab.fold live tab' Termtab.empty) end;
     fun made () =
       let
-        val value =
-          (the_list (home thy key) @ [thy]) |> get_first (fn thy' =>
-            let val ctxt' = Proof_Context.init_global thy'
-            in value_equation ctxt' (Thm.cterm_of ctxt' key) end);
-        val c = (case value of SOME th => Value (Thm.trim_context th) | NONE => No_Value thy_id);
+        val thy' = the_default thy (home thy key);
+        val ctxt' = Proof_Context.init_global thy';
+        val value = value_equation ctxt' (Thm.cterm_of ctxt' key);
+        val c =
+          (case value of
+            SOME th => Value (Thm.trim_context th)
+          | NONE => No_Value (Context.theory_id thy'));
       in Synchronized.change cache (kept c); value end;
   in
     if is_Var w' then NONE
@@ -2390,7 +2390,8 @@ fun skeleton_value thy t =
 
 (*that of skeleton_value at ct*)
 fun value_at thy ct =
-  skeleton_value thy (Thm.term_of ct) |> Option.map (at_cterm ct o Thm.transfer thy);
+  skeleton_value thy (Thm.term_of ct)
+  |> Option.map (fn th => Conv.rewr_conv (Thm.transfer thy th) ct);
 
 (*the name x.f of leaf j of an instance; none for a leaf without one (named_leaves)*)
 fun leaf_fact_name thy ({name, concept, named, ...}: instance_entry) j =
@@ -2445,7 +2446,7 @@ fun stored_value ctxt ct =
         else
           (case
             skeleton_value thy (around (Var (("x", Term.maxidx_of_term t + 1), fastype_of x)))
-            |> Option.map (at_cterm ct o Thm.transfer thy)
+            |> Option.map (fn th => Conv.rewr_conv (Thm.transfer thy th) ct)
            of
             NONE =>
               if is_some (nth value_positions j) then NONE
@@ -3697,17 +3698,6 @@ fun add_selector_simps ths context =
   |> Simplifier.map_simpset (Simplifier.add_simps ths)
   |> map_selector_simpset (Simplifier.add_simps ths);
 
-(*what a constant is to this package, with the simproc where its kind gives it one*)
-fun register c kind thy =
-  let val thy' = Kinds.map (Symtab.update (c, kind)) thy in
-    (case kind_arities thy' c of
-      [] => thy'
-    | arities =>
-        thy' |> Context.theory_map (add_selector_simproc c (map (applied_to thy' c) arities)))
-  end;
-
-val _ = Theory.setup (register concept_const Predicate);
-
 
 (** simp rules in the writing that simp gives **)
 
@@ -3774,56 +3764,82 @@ fun node_leaf_simproc thy =
        proc = Morphism.entity (K node_leaf_step), identifier = []}
   end;
 
-(*the simpset of node_leaf_conv made last: the simpset and the Kinds table of the context it was
-  made for, the congruence rules of that simpset, the simpset made*)
-val node_leaf_simpset_cache =
-  Synchronized.var "Concept_Type.node_leaf_simpset"
-    (NONE: (simpset * const_kind Symtab.table * (cong_name * thm) list * simpset) option);
+(*the simpset of node_leaf_conv without the congruence rules of a context: HOL_basic_ss, whose
+  subgoaler and solvers rewrite the conditions of the congruence rules, with the step of the
+  theory (node_leaf_simproc)*)
+fun node_leaf_base thy =
+  (*simp_trace off: it would trace every left side added*)
+  Simplifier.simpset_map (Config.put Simplifier.simp_trace false (Proof_Context.init_global thy))
+    (Simplifier.add_proc (node_leaf_simproc thy)) HOL_basic_ss;
 
-(*The simpset of node_leaf_conv in ctxt: HOL_basic_ss, whose subgoaler and solvers rewrite the
-  conditions of the congruence rules, with the step of the theory (node_leaf_simproc) and the
-  congruence rules of the simpset of ctxt that leave an argument as it is (not
-  rewrites_all_args): the branches of if and case.  Those of the context where a rule is
-  declared stand for those where simp uses or deletes it; otherwise simp del warns "Rewrite rule
-  not in simpset" and the rule stays.  Congruence procedures and extended congruence rules are
-  not taken.
-  Made again only where the Kinds table or the congruence rules are not the same as for the
-  simpset made last.  The same table gives the same left sides of the step in every theory that
-  has it, the descendants of the theory that made it, and simp only matches them, in the theory
-  where it runs.  A congruence rule must be the same theorem: one with the same statement may
-  come from an unrelated theory (a theory checked again), where simp cannot use it*)
+(*for the theory named, node_leaf_base, made when first asked for, and the simpset made last
+  from it with congruence rules (node_leaf_simpset), with those rules.  The base is made again
+  where a constant is registered and for a theory whose parents have different bases; the
+  simpset made last is kept for each theory apart, as Code keeps its data*)
+structure Node_Leaf_Simpsets = Theory_Data
+(
+  type T =
+    {theory: string, base: simpset lazy, last: (thm list * simpset) option Synchronized.var}
+      option;
+  val empty = NONE;
+  fun merge (data1 as SOME {base = base1, ...}, SOME {base = base2, ...}) =
+        if pointer_eq (base1, base2) then data1 else NONE
+    | merge _ = NONE;
+);
+
+(*the simpsets of node_leaf_conv for thy: the base given, none made from it yet*)
+fun put_node_leaf_simpsets base thy =
+  Node_Leaf_Simpsets.put
+    (SOME {theory = Context.theory_long_name thy, base = base,
+      last = Synchronized.var "Concept_Type.node_leaf_simpset" NONE}) thy;
+
+val _ =
+  Theory.setup (Theory.at_begin (fn thy =>
+    (case Node_Leaf_Simpsets.get thy of
+      SOME {theory, base, ...} =>
+        if theory = Context.theory_long_name thy then NONE
+        else SOME (put_node_leaf_simpsets base thy)
+    | NONE => SOME (put_node_leaf_simpsets (Lazy.lazy (fn () => node_leaf_base thy)) thy))));
+
+(*what a constant is to this package, with the simproc where its kind gives it one*)
+fun register c kind thy =
+  let
+    val thy' = Kinds.map (Symtab.update (c, kind)) thy;
+    val thy'' = put_node_leaf_simpsets (Lazy.lazy (fn () => node_leaf_base thy')) thy';
+  in
+    (case kind_arities thy' c of
+      [] => thy''
+    | arities =>
+        thy'' |> Context.theory_map (add_selector_simproc c (map (applied_to thy' c) arities)))
+  end;
+
+val _ = Theory.setup (register concept_const Predicate);
+
+(*The simpset of node_leaf_conv in ctxt: node_leaf_base with the congruence rules of the simpset
+  of ctxt that leave an argument as it is (not rewrites_all_args): the branches of if and case.
+  Those of the context where a rule is declared stand for those where simp uses or deletes it;
+  otherwise simp del warns "Rewrite rule not in simpset" and the rule stays.  Congruence
+  procedures and extended congruence rules are not taken.
+  Made again only where these congruence rules are not the same as for the simpset made last in
+  the theory.  A congruence rule must be the same theorem: one with the same statement may come
+  from an unrelated theory (a theory checked again), where simp cannot use it*)
 fun node_leaf_simpset ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val ss = Simplifier.simpset_of ctxt;
-    val kinds = Kinds.get thy;
-    val cached = Synchronized.value node_leaf_simpset_cache;
-    (*simp_trace off: it would trace every left side added*)
-    fun made congs =
-      Simplifier.simpset_map (Config.put Simplifier.simp_trace false ctxt)
-        (Simplifier.add_proc (node_leaf_simproc thy) #>
-          fold Simplifier.add_eqcong (filter_out rewrites_all_args (map #2 congs)))
-        HOL_basic_ss;
-    fun renewed () =
-      let
-        val congs = Simplifier.dest_congs ss;
-        val ss' =
-          (case cached of
-            SOME (_, kinds0, congs0, ss0') =>
-              if pointer_eq (kinds, kinds0) andalso
-                eq_list (eq_pair (op =) pointer_eq) (congs, congs0)
-              then ss0'
-              else made congs
-          | NONE => made congs);
-      in
-        Synchronized.change node_leaf_simpset_cache (K (SOME (ss, kinds, congs, ss')));
-        ss'
-      end;
+    val congs =
+      filter_out rewrites_all_args (map #2 (Simplifier.dest_congs (Simplifier.simpset_of ctxt)));
+    fun made base = Simplifier.simpset_map ctxt (fold Simplifier.add_eqcong congs) base;
   in
-    (case cached of
-      SOME (ss0, kinds0, _, ss') =>
-        if pointer_eq (ss, ss0) andalso pointer_eq (kinds, kinds0) then ss' else renewed ()
-    | NONE => renewed ())
+    (case Node_Leaf_Simpsets.get thy of
+      SOME {base, last, ...} =>
+        let fun fits (congs', _) = eq_list pointer_eq (congs, congs') in
+          (case Option.mapPartial (Option.filter fits) (Synchronized.value last) of
+            SOME (_, ss) => ss
+          | NONE =>
+              let val ss = made (Lazy.force base)
+              in Synchronized.change last (K (SOME (congs, ss))); ss end)
+        end
+    | NONE => made (node_leaf_base thy))
   end;
 
 (*ct rewritten by simp with the step alone (node_leaf_simpset), as simp rewrites with the
@@ -4129,8 +4145,9 @@ fun fold_goal_subterms ctxt pred f ts =
       | walk Ts u = at Ts u;
   in fold (walk []) ts end;
 
-(*the applications in t on which a selector simproc may give an equation, and the instances*)
-fun redexes ctxt t =
+(*the applications in the terms of a goal on which a selector simproc may give an equation, and
+  the instances; the terms in their order, in each an application before its parts*)
+fun redexes ctxt ts =
   let
     fun interesting (u as _ $ _) =
           (case Term.head_of u of
@@ -4138,7 +4155,7 @@ fun redexes ctxt t =
           | _ => false)
       | interesting (Const (c, _)) = is_instance ctxt c
       | interesting _ = false;
-  in fold_goal_subterms ctxt interesting (insert (op aconv)) [t] [] end;
+  in rev (fold_goal_subterms ctxt interesting cons ts []) end;
 
 (*for the constants that became relevant: a constant with a simproc applied to an instance or a
   view, the arguments of these schematic; and such an instance alone*)
@@ -4196,8 +4213,9 @@ fun leaf_fact ctxt t =
   end;
 
 (*a term as a candidate of MePo: by the name x.f of leaf_fact, where concept_selector gives no
-  equation on the term or the same theorem; else by concept_selector, where a text of the term
-  reads back and the name written with it denotes an equation*)
+  equation on the term or the same theorem, up to the names of its schematic variables; else by
+  concept_selector, where a text of the term reads back and the name written with it denotes an
+  equation*)
 fun candidate ctxt t =
   let
     val by_selector =
@@ -4211,7 +4229,7 @@ fun candidate ctxt t =
       (case (leaf_fact ctxt t, by_selector) of
         (SOME named, NONE) => SOME named
       | (SOME (named as (_, th)), SOME (selected as (_, th'))) =>
-          SOME (if Thm.prop_of th aconv Thm.prop_of th' then named else selected)
+          SOME (if Thm.equiv_thm (Proof_Context.theory_of ctxt) (th, th') then named else selected)
       | (NONE, selected) => selected);
   in Option.map (uncurry named_candidate) chosen end;
 
@@ -4219,10 +4237,11 @@ val _ =
   Theory.setup (Context.theory_map (Sledgehammer_MePo.add_trigger "concept_selector"
     (fn {ctxt, hyp_ts, concl_t, new_consts, rel_consts, accepted, ...} =>
       if exists (fn c => has_simproc ctxt c orelse is_instance ctxt c) new_consts then
-        (*the terms of the goal before the first round; the pairs in every round*)
-        ((if null accepted then maps (redexes ctxt) (concl_t :: hyp_ts) else []) @
+        (*the terms of the goal before the first round; the pairs in every round.  Each term
+          once up to the names of its variables, the first as written*)
+        ((if null accepted then redexes ctxt (concl_t :: hyp_ts) else []) @
           pairs ctxt new_consts (Symtab.keys rel_consts))
-        |> distinct (op aconv)
+        |> distinct (op aconv o apply2 Sledgehammer_Fact.normalize_vars)
         |> map_filter (candidate ctxt)
       else [])));
 
@@ -4418,7 +4437,7 @@ fun add_type b args parent bleaves items thy0 =
         @{map 3} (fn def => fn acc => Thm.transitive (unfolded def (cert (acc $ whole))))
           (first_def :: acc_defs) (first :: accs) components
       end;
-    val convs = map (export o HOLogic.mk_obj_eq) reads;
+    val convs = map export reads;
 
     (* surjectivity: every value is the constructor on what first and the accessors read of it *)
     val surjective_at_r =
@@ -4474,7 +4493,7 @@ fun add_type b args parent bleaves items thy0 =
       | SOME _ =>
           (Conv.rewr_conv (mk_meta_eq concept_def) then_conv Conv.arg_conv (K (hd reads)))
             (cert (mk_concept whole))
-          |> HOLogic.mk_obj_eq |> export);
+          |> export);
     val layer: layer =
      {tyco = tyco, constructor = constructor, first = first, first_conv = store (hd convs),
       concept_conv = store concept_conv, leaves = leaves, equality = store equality};
@@ -4492,7 +4511,7 @@ fun add_type b args parent bleaves items thy0 =
       constructor are given as meta equations: Code runs the simplifier on the whole of any other*)
     |> Code.declare_datatype_global [dest_Const constructor]
     |> Code.declare_default_eqns_global
-      (map (rpair true) (map export reads @ (if is_some view then [concept_def] else [])))
+      (map (rpair true) (convs @ (if is_some view then [concept_def] else [])))
     |> put_entry {name = name, args = args, parent = parent, owner = name, layer = SOME layer,
         scheme = T, major = major, views = [], items = items}
     |> register (dest_Const_name constructor) (Constructor name)
@@ -4764,7 +4783,7 @@ fun prove_definitional thy p def xs lhs constraint value =
   let
     val concept_eq =
       prove_unfolded thy xs (mk_concept lhs) constraint
-        (def :: map (mk_meta_eq o stored_in thy o #concept_conv o the_layer thy o #2) (chain thy p));
+        (def :: map (stored_in thy o #concept_conv o the_layer thy o #2) (chain thy p));
     val code_eq = prove_unfolded thy xs lhs value [def];
   in (concept_eq, code_eq) end;
 
@@ -4875,11 +4894,11 @@ fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse
         val candidates =
           flat (map_index (fn (i, _) => map (rpair (Leaf i)) (leaf_reads thy p_C i S)) leaves_C);
         (*the slots of the view, one for each leaf of its parent: the leaf of the concept that it
-          reads, or given*)
+          reads, up to eta (the reads are eta-short, a value written need not be), or given*)
         val slots =
           map_index (fn (j, _) =>
             (case AList.lookup (op =) given j of
-              SOME t => the_default (Given (name, t)) (AList.lookup (op aconv) candidates t)
+              SOME t => the_default (Given (name, t)) (AList.lookup Envir.aeconv candidates t)
             | NONE => Leaf (the (AList.lookup (op =) anon j))))
           (flat_leaves thy p_R);
         (*a leaf of the concept is read by its accessor, an anonymous one too*)
@@ -4895,7 +4914,8 @@ fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse
         val cname = dest_Const_name c;
         val view: view_entry =
          {name = cname, qualifier = qname, const = c, parent = p_R, slots = slots,
-          def = store (mk_meta_eq code_eq), concept_eq = store concept_eq, nodes = []};
+          def = store (mk_meta_eq code_eq), concept_eq = store concept_eq, nodes = [],
+          written = 0};
         val thy'' = thy'
           |> Code.declare_default_eqns_global [(code_eq, true)]
           |> add_view view name
@@ -4926,7 +4946,7 @@ fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse
         val nodes =
           kept_sources ctxt'' (c $ S) (map (rpair true) closure ~~ fold equation closure [])
           |> map (fn (((_, (N, _)), _), th) => (N, store (Drule.export_without_context th)));
-      in (view_consts @ [c], put_nodes cname nodes name thy'') end;
+      in (view_consts @ [c], put_nodes cname (length written, nodes) name thy'') end;
 
     val (_, thy2) =
       fold define_view (map_index I views ~~ (entriess ~~ anons)) ([], thy1);
@@ -4993,34 +5013,27 @@ fun not_given thy p_C leaves_C v j i =
   by a term whose hidden field is True, in header order, by the name that the selector Simpset
   gives the node; then one for each other leaf of the parent that a clause gives, in the order
   of the parent's leaves, by leaf_path.  A leaf that no clause gives is an anonymous leaf of the
-  concept that the view holds first.  The given node equations end at the first that shares a
-  leaf with one before it: the made ones follow them, each at a node whose leaves are leaves of
-  the given one it comes from.  Not stored, so not rebuilt: a node given by a term whose hidden
-  field is not True, which comes as a clause for each of its leaves; the path written, where
-  another path names the same node or leaf; the term written, where another term reads the same
-  leaf.  A made node equation of a node without leaves is taken for a given one*)
+  concept that the view holds first.  Not stored, so not rebuilt: a node given by a term whose
+  hidden field is not True, which comes as a clause for each of its leaves; the path written,
+  where another path names the same node or leaf; the term written, where another term reads the
+  same leaf*)
 fun where_clauses thy name =
   let
     val {args, views, ...} = the_entry thy name;
     val p_C = (map TFree args, name);
     val leaves_C = flat_leaves thy p_C;
     val S = #S (header_context thy name);
-    fun clauses ({name = v, qualifier, const, parent = p, slots, nodes, ...}: view_entry) =
+    fun clauses ({name = v, qualifier, const, parent = p, slots, nodes, written, ...}: view_entry) =
       let
-        fun take_given _ [] = []
-          | take_given seen ((N, node) :: rest) =
-              let val (path, js) = node_of thy p N in
-                if exists (member (op =) seen) js then []
-                else
-                  ((path, js), node_term thy (apply_views thy N (const $ S)) node) ::
-                    take_given (js @ seen) rest
-              end;
+        val given =
+          take written nodes |> map (fn (N, node) =>
+            (node_of thy p N, node_term thy (apply_views thy N (const $ S)) node));
         fun value j =
           (case nth slots j of
             Leaf i =>
               if not_given thy p_C leaves_C v j i then NONE else SOME (read_leaf thy p_C i S)
           | Given (_, t) => SOME t);
-      in (qualifier, value_clauses thy p (take_given [] nodes) value) end;
+      in (qualifier, value_clauses thy p given value) end;
   in map clauses views end;
 
 (*the qualifiers of the concept's own views with a qualifier that hold a leaf of their parent that
@@ -5484,17 +5497,31 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         SOME (t, pos, _) =>
           if null others_given orelse is_some major_clause orelse is_some provided then NONE
           else
-            rev (chain thy p_D) |> get_first (fn p_Q as (_, Q) =>
-              (case under_views_to thy Q t of
-                NONE => NONE
-              | SOME t_Q =>
-                  let val leaves_Q = flat_leaves thy p_Q in
-                    map_index (fn (j, _) =>
-                      compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q)) leaves_Q
-                    |> all_agree
-                    |> Option.map (pair ((views_to_node Q, t_Q, From_Clause pos),
-                        0 upto length leaves_Q - 1))
-                  end))
+            let
+              (*the nodes of the major chain that t reaches, the nearest first, up to the root.
+                The leaves are compared once, at the nearest: a node above it has the first of
+                them, read alike*)
+              val reached =
+                rev (chain thy p_D) |> map_filter (fn p_Q as (_, Q) =>
+                  Option.map (pair p_Q) (under_views_to thy Q t));
+            in
+              (case reached of
+                [] => NONE
+              | (p_Q, t_Q) :: _ =>
+                  let
+                    val results =
+                      map_index (fn (j, _) =>
+                        compare_values ctxt (nth values j) (read_leaf thy p_Q j t_Q))
+                        (flat_leaves thy p_Q);
+                  in
+                    reached |> get_first (fn (p_Q' as (_, Q'), t_Q') =>
+                      let val n = length (flat_leaves thy p_Q') in
+                        take n results |> all_agree
+                        |> Option.map (pair ((views_to_node Q', t_Q', From_Clause pos),
+                            0 upto n - 1))
+                      end)
+                  end)
+            end
       | NONE => NONE);
     val agreed = agreed @ (case recognised of SOME (_, ths) => ths | NONE => []);
     (*others = t that gave a leaf, beside another source on the major chain: t under the views

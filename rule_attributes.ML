@@ -82,9 +82,10 @@ fun atomize_conv ctxt ct =
 
 val all_rule = @{thm atomize_all[symmetric]};
 val imp_rule = @{thm atomize_imp[symmetric]};
+val ball_rule = @{thm atomize_ball[symmetric]};
 
-(*the outer quantifiers and implications of the object logic as those of Pure, until there are n
-  premises*)
+(*the outer quantifiers, bounded ones included, and implications of the object logic as those of
+  Pure, by the rules of HOL's [rulify] set, until there are n premises*)
 fun rulify_conv n ctxt ct =
   if n <= Logic.count_prems (Thm.term_of ct) then Conv.all_conv ct
   else
@@ -96,16 +97,19 @@ fun rulify_conv n ctxt ct =
         (Conv.rewr_conv all_rule then_conv rulify_conv n ctxt) ct
     | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>implies for _ _\<close>\<close>\<close> =>
         (Conv.rewr_conv imp_rule then_conv rulify_conv n ctxt) ct
+    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>Ball _ for _ \<open>Abs _\<close>\<close>\<close>\<close> =>
+        (Conv.rewr_conv ball_rule then_conv rulify_conv n ctxt) ct
     | _ => raise CTERM ("rulify_conv", [ct]));
 
 (*the premises that reading the conclusion as a rule can give: implications of Pure and of the
-  object logic, under quantifiers*)
+  object logic, and bounded quantifiers, under quantifiers*)
 fun count_prems (Const (\<^const_name>\<open>Pure.all\<close>, _) $ Abs (_, _, t)) = count_prems t
   | count_prems (Const (\<^const_name>\<open>Pure.imp\<close>, _) $ _ $ t) = 1 + count_prems t
   | count_prems \<^Const_>\<open>Trueprop for t\<close> = count_object_prems t
   | count_prems _ = 0
 and count_object_prems \<^Const_>\<open>All _ for \<open>Abs (_, _, t)\<close>\<close> = count_object_prems t
   | count_object_prems \<^Const_>\<open>implies for _ t\<close> = 1 + count_object_prems t
+  | count_object_prems \<^Const_>\<open>Ball _ for _ \<open>Abs (_, _, t)\<close>\<close> = 1 + count_object_prems t
   | count_object_prems _ = 0;
 
 

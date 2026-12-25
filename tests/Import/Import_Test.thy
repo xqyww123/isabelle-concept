@@ -2697,6 +2697,32 @@ in
 end
 \<close>
 
+text \<open>a type free of the rule named as the package names the type variables that it fixes, of the
+  sort of a type variable of the fact: kept apart from it\<close>
+
+concept_instance xc_zt: xc_m
+  where carrier = "{x}" (transparent)  one = "x" (transparent)
+  for x :: 'a
+  sorry
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  val fact = @{thm xc_zt};
+  val a = "'" ^ Name.bound 0;
+  val y = Free ("y", TFree (a, #2 (hd (Term.add_tvars (Thm.prop_of fact) []))));
+  val eq = Thm.cterm_of ctxt (HOLogic.mk_Trueprop (HOLogic.mk_eq (y, y)));
+  val c =
+    the (Concept_Import.copy_at ctxt {first = false} Position.none 2
+      (Thm.implies_intr eq @{thm xc_m.d}) fact);
+in
+  val _ = Test.out ("  a type free " ^ a ^ " in the proposition: " ^ Test.shown ctxt c);
+  val _ = Test.check "copy_at: a type free of the rule apart from the type variable of the fact"
+    (member (op =) (Term.add_tfree_names (Thm.prop_of c) []) a andalso
+      not (null (Term.add_tvars (Thm.prop_of c) [])));
+end
+\<close>
+
 section \<open>A rule that matches on another structure\<close>
 
 text \<open>(5.3, "the criterion") at the view v, the copy of a rule of gc that names the carrier

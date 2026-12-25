@@ -21,9 +21,11 @@ sig
     and the goal does not have, neither as they are nor as the rules of the selector Simpset
     rewrite them, UNIV left aside; fact: the theorem that the attribute
     concept_fact gives for "concept part".  estimate: none where that does not hold, or where the
-    copy says nothing, its conclusion True or an equation with two equal sides, or nothing new;
-    else prop, about what the copy states, whether its conclusion, the left side of an equation,
-    may unify with a subterm of the goal, and the size of prop*)
+    copy says nothing, each atom of its conclusion True or an equation with two equal sides, or
+    nothing new; else prop, about what the copy states, whether an atom of its conclusion, the
+    left side of an equation, may unify with a subterm of the goal, and the size of prop.  The
+    atoms of a conclusion: the conclusions that the simplifier of HOL takes out of it for rewrite
+    rules (Simpdata.mk_atomize); True and False, which mk_atomize drops, are atoms*)
   type match =
     {goal_structure: goal_structure, concept: string, part: term, missing: int, fact: thm lazy,
      estimate: {prop: term, applies: bool, size: int} option lazy}
@@ -47,9 +49,6 @@ type match =
 
 
 (** terms **)
-
-(*f, evaluated once for each term*)
-fun once f = Cache.create Termtab.empty Termtab.lookup Termtab.update f;
 
 (*equal but for the names of schematic variables*)
 val same_term = op aconv o apply2 Concept_Reasoner.canonical;
@@ -261,18 +260,42 @@ fun reads_on thy S t =
       | walk _ = I;
   in walk t [] end;
 
-(*whether the conclusion is True or an equation with two equal sides*)
-fun says_nothing prop =
-  (case Logic.strip_imp_concl prop of
+(*The atoms of the conclusion of prop: the conclusions that the simplifier of HOL takes out of it
+  for rewrite rules, as Simpdata.mk_atomize does.  A conclusion headed by a connective of
+  Simpdata.mksimps_pairs, those of HOL with Ball, which Set adds (Main's simpset uses them), gives
+  the conclusions of the destruct rules of the connective, matched to it instead of resolved,
+  their variables apart from its own.  True and False, which mk_atomize drops, are atoms: a
+  conclusion False keeps its estimate*)
+fun atoms thy prop =
+  let
+    fun destruct c rl =
+      let
+        val rule = Logic.incr_indexes ([], Term.maxidx_of_term c + 1) (Thm.prop_of rl);
+        val env = Pattern.match thy (#1 (Logic.dest_implies rule), c) (Vartab.empty, Vartab.empty);
+      in Envir.beta_norm (Envir.subst_term env (Logic.strip_imp_concl rule)) end;
+    fun rules_at (\<^Const_>\<open>Trueprop for t\<close>) =
+          (case Term.head_of t of
+            Const (a, _) => these (AList.lookup (op =) Simpdata.mksimps_pairs a)
+          | _ => [])
+      | rules_at _ = [];
+    fun open_at c =
+      (case rules_at c of
+        [] => [c]
+      | rls => (maps open_at (map (destruct c) rls) handle Pattern.MATCH => [c]));
+  in open_at (Logic.strip_imp_concl prop) end;
+
+(*whether an atom is True or an equation with two equal sides*)
+fun says_nothing atom =
+  (case atom of
     \<^Const_>\<open>Trueprop for \<^Const_>\<open>True\<close>\<close> => true
   | \<^Const_>\<open>Trueprop for \<^Const_>\<open>HOL.eq _ for t u\<close>\<close> => t aconv u
   | \<^Const_>\<open>Pure.eq _ for t u\<close> => t aconv u
   | _ => false);
 
-(*the left side of an equation as conclusion, unless it has a variable at its head; else the
-  conclusion*)
-fun conclusion_pattern prop =
-  (case Logic.strip_imp_concl prop of
+(*the left side of an atom that is an equation, unless it has a variable at its head; else the
+  atom*)
+fun conclusion_pattern atom =
+  (case atom of
     \<^Const_>\<open>Trueprop for \<open>t as \<^Const_>\<open>HOL.eq _ for l _\<close>\<close>\<close> =>
       if is_Var (Term.head_of l) then t else l
   | \<^Const_>\<open>Trueprop for t\<close> => t
@@ -297,13 +320,14 @@ fun matches _ {structures = [], ...} = K []
               {goal_structure = s, part = u, typ = fastype_of u,
                apart = Logic.incr_indexes ([], Term.maxidx_of_term u + 1)});
 
-        val holds_at = once (holds ctxt);
-        val fact_at = once (fn prop => Concept_Fact.prove_prop ctxt (prop, Position.none));
+        val holds_at = Termtab.term_cache (holds ctxt);
+        val fact_at =
+          Termtab.term_cache (fn prop => Concept_Fact.prove_prop ctxt (prop, Position.none));
 
         (* on a structure term *)
 
-        val form = once (Concept_Type.selector_form ctxt);
-        val field = once (Envir.beta_eta_contract o Concept_Type.read_values ctxt);
+        val form = Termtab.term_cache (Concept_Type.selector_form ctxt);
+        val field = Termtab.term_cache (Envir.beta_eta_contract o Concept_Type.read_values ctxt);
 
         (* a statement as the selector Simpset rewrites it, on terms *)
 
@@ -338,7 +362,7 @@ fun matches _ {structures = [], ...} = K []
           UNIV.  The goal may have the value as the estimate writes it.  In an equation c part x = r
           the x stand for any terms of the goal*)
         val read_at =
-          once (fn t =>
+          Termtab.term_cache (fn t =>
             let
               val (c, w) = Term.dest_comb t;
               val t' = c $ form w;
@@ -356,10 +380,12 @@ fun matches _ {structures = [], ...} = K []
 
         (* a rule at a target *)
 
-        fun applies prop =
-          let val p = conclusion_pattern prop in
-            subterms |> Termset.exists (fn s => same_shape (p, s) andalso Term.could_unify (p, s))
-          end;
+        (*whether the pattern of one of the atoms may unify with a subterm of the goal*)
+        fun applies concls =
+          concls |> exists (fn atom =>
+            let val p = conclusion_pattern atom in
+              subterms |> Termset.exists (fn s => same_shape (p, s) andalso Term.could_unify (p, s))
+            end);
 
         (*the targets of the type of S, a variable of a rule; types: puts their types into a term of
           the rule*)
@@ -385,11 +411,12 @@ fun matches _ {structures = [], ...} = K []
                     Term.betapplys (types statement, part :: map #written read)
                     |> Envir.beta_norm |> rewritten |> Concept_Type.meta_true_term thy
                     |> Envir.beta_eta_contract;
+                  val concls = atoms thy prop;
                 in
-                  if says_nothing prop orelse
+                  if forall says_nothing concls orelse
                     not (Concept_Import.is_changed thy {general = rule, copy = prop})
                   then NONE
-                  else SOME {prop = prop, applies = applies prop, size = Term.size_of_term prop}
+                  else SOME {prop = prop, applies = applies concls, size = Term.size_of_term prop}
                 end;
           in
             {goal_structure = goal_structure, concept = C, part = part,

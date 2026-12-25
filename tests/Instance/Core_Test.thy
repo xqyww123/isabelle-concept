@@ -205,6 +205,19 @@ ML \<open>
 \<close>
 lemma "monoid.carrier (capped n) = {0..n}" by simp
 
+text \<open>The trigger offers the equation of a leaf by its name also where the goal names the
+  parameter otherwise: concept_selector gives the same theorem up to the names of its schematic
+  variables.\<close>
+
+ML \<open>
+  val _ =
+    \<^assert> (Sledgehammer_MePo.mepo_suggested_facts_with_origin \<^context>
+        (Sledgehammer_Commands.default_params \<^theory> []) 20 NONE []
+        \<^prop>\<open>\<forall>k. x \<in> monoid.carrier (capped k) \<longrightarrow> x \<le> k\<close> []
+      |> exists (fn (((name, _), _), origin) =>
+        origin = Sledgehammer_MePo.From_Trigger andalso name = "capped.carrier"));
+\<close>
+
 
 section \<open>A condition that is a structure of a concept type\<close>
 

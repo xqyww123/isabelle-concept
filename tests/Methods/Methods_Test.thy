@@ -327,10 +327,10 @@ ML \<open>
   val _ = check "using pw x alone: cases falls back to case_split"
     (case_names (run ctxt [pw_x] "cases" [goal]) = ["True", "False"]);
 
-  (*an untagged rule with the concept premise in front of the cases*)
-  val _ = check "pf.induct: the concept premise first, untagged, read as consumed"
+  (*a rule with case names and no consumes written: the concept premise in front is stored as consumed*)
+  val _ = check "pf.induct: the concept premise first, stored as consumed"
     (Concept.concept_positions ctxt @{thm pf.induct} = [1] andalso
-      Rule_Cases.get_consumes @{thm pf.induct} = 0 andalso
+      Rule_Cases.get_consumes @{thm pf.induct} = 1 andalso
       #consumes (Rule_Cases.concept_get ctxt @{thm pf.induct}) = 1);
   val st = run ctxt [] "induction n rule: pf.induct" ["pf n \<in> car"];
   val _ = check "induction with pf.induct: the step has IH, the concept premise first"

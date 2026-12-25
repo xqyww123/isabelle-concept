@@ -66,6 +66,8 @@ setup \<open>fn thy =>
       "\<lambda>(a, b) (c, d). case z of (u, v) \<Rightarrow> (a + c + u, b + d + v)"
     |> def "via" ("h", T --> T)
       "\<lambda>x y. case (x, y) of (a, b) \<Rightarrow> case h a of (c, d) \<Rightarrow> (c + fst b, d + snd b)"
+    |> def "direct" ("h", T --> T)
+      "\<lambda>x y. case h x of (a, b) \<Rightarrow> case y of (c, d) \<Rightarrow> (a + c, b + d)"
   end\<close>
 
 ML \<open>
@@ -194,11 +196,23 @@ ML \<open>
 \<close>
 
 text \<open>a case on a computed term between two patterns, at explicit tuples; a case on a
-  parameter of the instance after the pattern, at explicit tuples; a parameter instantiated by
-  an abstraction, whose redex the walk reduces as the steps of the simproc do\<close>
+  parameter of the instance after the pattern, at explicit tuples\<close>
 ML \<open>
   val _ = P.gives "monoid.mult pv.p7 (a, b) (c, d)" "(a + c, b + d)";
   val _ = P.rewritten "monoid.mult (pz.shift z) (a, b) (c, d)";
+\<close>
+
+text \<open>a case on a parameter of the instance applied to an argument of the field: on a variable,
+  a case on a computed term, and simp gets the value; on an abstraction, the value reduced at
+  it is that of pv.p2, which begins with a pattern, and the field stays; so too where that case
+  follows a case on the tuple of the arguments (pz.via)\<close>
+ML \<open>
+  val _ = P.rewritten "monoid.mult (pz.direct h) x y";
+  val _ = P.stays "monoid.mult (pz.direct (\<lambda>z. z)) x y";
+  val _ = P.stays "monoid.mult (pz.direct (\<lambda>z. z))";
+  val _ =
+    \<^assert> (is_none (Concept_Type.selector_equation P.ctxt
+      (Syntax.read_term P.ctxt "monoid.mult (pz.direct (\<lambda>z. z))")));
   val _ = P.stays "monoid.mult (pz.via (\<lambda>z. z)) x y";
 \<close>
 

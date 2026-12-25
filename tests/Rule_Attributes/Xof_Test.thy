@@ -105,6 +105,26 @@ val _ = Test.check "a fact that does not fit"
     "\"True\" (line 1) cannot fill premise 1, which is \"?P \<longrightarrow> ?Q\"");
 \<close>
 
+text \<open>a bounded quantifier in the conclusion is read as a rule as rule_format reads it\<close>
+
+consts Nset :: "nat set"
+
+lemma a_ball_pq: "A \<Longrightarrow> \<forall>x\<in>Nset. Q x" sorry
+lemma n0: "0 \<in> Nset" sorry
+
+lemmas ball_filled = a_ball_pq[xOF a n0]
+lemmas ball_left_open = a_ball_pq[xOF a _]
+
+ML \<open>
+val _ = Test.check "a bounded quantifier in the conclusion read as a rule"
+  (Test.fact \<^context> "ball_filled" "Q 0" andalso
+    Thm.eq_thm_prop
+      (the_single (Proof_Context.get_thms \<^context> "ball_filled"),
+        @{thm a_ball_pq[rule_format, OF a n0]}));
+val _ = Test.check "a bounded quantifier read as a rule and atomized back"
+  (Test.fact \<^context> "ball_left_open" "?x \<in> Nset \<longrightarrow> Q ?x");
+\<close>
+
 
 section \<open>Iffs and definitions\<close>
 
@@ -201,6 +221,16 @@ lemmas two_both = two[xOF gz mz]
 lemmas two_second = two[xOF _ mz]
 lemmas sub_rule = monoid.sub[xOF]
 
+text \<open>an iff of another predicate with the instance term and the right side of the iff of the
+  instance: any other iff, each conjunct a premise\<close>
+
+consts Q_sub :: "'a monoid \<Rightarrow> bool"
+lemma other_head:
+  "Q_sub (monoid.sub M H) \<longleftrightarrow> monoid M \<and> (\<forall>x y. x \<in> H \<longrightarrow> y \<in> H \<longrightarrow> monoid.mult M x y \<in> H) \<and>
+    monoid.one M \<in> H \<and> H \<subseteq> monoid.carrier M \<and> H \<noteq> {}"
+  sorry
+lemmas other_head_rule = other_head[xOF]
+
 ML \<open>
 val _ = Test.check "a fact of a descendant, the copy rewritten, the premise that became True dropped"
   (Test.fact \<^context> "by_descendant" "?x + 0 = ?x");
@@ -230,6 +260,11 @@ val _ = Test.check "the iff of an instance, by the premises of the instance"
   (Thm.nprems_of (the_single (Proof_Context.get_thms \<^context> "sub_rule")) = 4 andalso
     String.isSubstring "?H \<subseteq> monoid.carrier ?\<S> \<and> ?H \<noteq> {}"
       (Test.shown \<^context> (the_single (Proof_Context.get_thms \<^context> "sub_rule"))));
+val _ = Test.check "another predicate on the right side of the iff of an instance: each conjunct"
+  (Pattern.matches \<^theory>
+    (HOLogic.dest_Trueprop (Thm.prop_of @{thm monoid.sub}) |> HOLogic.dest_eq |> #2,
+     HOLogic.dest_Trueprop (Thm.prop_of @{thm other_head}) |> HOLogic.dest_eq |> #2) andalso
+   Thm.nprems_of (the_single (Proof_Context.get_thms \<^context> "other_head_rule")) = 5);
 \<close>
 
 text \<open>in a proof: the other fact is assumed\<close>

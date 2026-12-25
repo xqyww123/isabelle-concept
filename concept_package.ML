@@ -575,7 +575,12 @@ fun read_assumptions thy name inherited elems =
     val checked_groups = Expression.check_abbrevs header_ctxt groups;
     fun read_clause ((assumes, vars), ((xs0, closed, written, written_frees), asms)) =
       let
-        val (xs, clause_ctxt) = fix_for vars checking_ctxt;
+        (*the for fixed again, not visible: parse_clause has reported its variables*)
+        val (xs, clause_ctxt) =
+          checking_ctxt
+          |> Context_Position.set_visible false
+          |> fix_for vars
+          ||> Context_Position.restore_visible checking_ctxt;
         (*the variables of the for by their names in this context*)
         val rename =
           Term.map_aterms (fn a as Free (x, T) =>
@@ -775,8 +780,11 @@ fun close entailments (registered: registered_entailment Termtab.table) =
   since the edges of a concept are written there alone and do not change.  registered: the
   entailments that the user registers, by the propositions by which they are registered.
   closure: theirs (close), made again where they change, and at a merge unless the merged ones
-  are those of one side, whose closure it keeps, as at almost every merge.  No declaration of a
-  concept changes it, since the ancestors of a concept are fixed where it is declared*)
+  have the propositions of one side, whose closure it keeps, as at almost every merge: side 1's
+  where side 2 adds none, as Table.join then returns the table of side 1, else side 2's where the
+  merged table is of the size of that of side 2; the closure reads only the propositions and
+  their concepts.  No declaration of a concept changes it, since the ancestors of a concept are
+  fixed where it is declared*)
 structure Data = Theory_Data
 (
   type T =
@@ -805,7 +813,7 @@ structure Data = Theory_Data
       registered = registered'',
       closure =
         if pointer_eq (registered'', registered) then closure
-        else if pointer_eq (registered'', registered') then closure'
+        else if Termtab.size registered'' = Termtab.size registered' then closure'
         else close entailments'' registered''}
     end;
 );
@@ -1125,20 +1133,33 @@ type step = string * string * string list;
   gives there, and from each of these what under_views concludes, and so on.  rows: the
   concepts that a concept gives on one structure, itself excluded; enters, follows: the
   concepts and the structures that the walk enters on another structure; it always enters the
-  start.  It is told of the terms, without a proof, and takes no theorem*)
+  start.  A concept fact met again by no fewer steps is left out with all that it leads to, as
+  Locale.roundup leaves out what it has marked: the walk has given that already, from the earlier
+  meeting by no more steps, since a view makes the structure larger.  It is told of the terms,
+  without a proof, and takes no theorem*)
 fun walk rows enters follows thy start =
   let
-    fun from rev_steps (C, t) =
-      ((C, rev_steps) :: map (fn A => (A, (C, A, []) :: rev_steps)) (rows C))
-      |> maps (fn (A, rev_steps') =>
-          (A, t, rev rev_steps') ::
-          (under_views thy A |> maps (fn (D, views) =>
-            if enters D then
-              let val t' = Concept_Type.apply_views thy views t in
-                if follows t' then from ((A, D, views) :: rev_steps') (D, t') else []
-              end
-            else [])));
-  in from [] start end;
+    (*fewest: for each structure, the fewest steps by which each concept fact on it was met*)
+    fun met fewest (A, t) n =
+      (case Option.mapPartial (fn tab => Symtab.lookup tab A) (Termtab.lookup fewest t) of
+        SOME m => m <= n
+      | NONE => false);
+    fun enter (A, t, rev_steps) (facts, fewest) =
+      let val n = length rev_steps in
+        if met fewest (A, t) n then (facts, fewest)
+        else
+          ((A, t, rev rev_steps) :: facts,
+            Termtab.map_default (t, Symtab.empty) (Symtab.update (A, n)) fewest)
+          |> fold (fn (D, views) =>
+              if enters D then
+                let val t' = Concept_Type.apply_views thy views t in
+                  if follows t' then from ((A, D, views) :: rev_steps) (D, t') else I
+                end
+              else I) (under_views thy A)
+      end
+    and from rev_steps (C, t) =
+      fold enter ((C, t, rev_steps) :: map (fn A => (A, t, (C, A, []) :: rev_steps)) (rows C));
+  in rev (#1 (from [] start ([], Termtab.empty))) end;
 
 (*each concept fact of a walk once, with the fewest steps that lead to it*)
 fun fewest_steps facts =
@@ -1352,23 +1373,24 @@ fun iff_premise_count ctxt th =
       |> Option.mapPartial (fn {def, construction, ...} =>
           if Pattern.matches thy (Thm.prop_of def, prop)
           then SOME (Thm.nprems_of construction) else NONE);
-    fun instance_iff t rhs =
+    (*the whole iff of the instance x as concept_instance states it: D (x params) = constraint,
+      D the concept of x*)
+    fun instance_iff t =
       (case Term.head_of t of
         Const (x, _) =>
           Concept_Type.get_instance thy x
-          |> Option.mapPartial (fn {const, params, premises, constraint, ...} =>
+          |> Option.mapPartial (fn {const, concept = (_, D), params, premises, constraint, ...} =>
               let
+                val lhs = Concept_Type.holds D (list_comb (const, params));
                 val pattern =
-                  Logic.varify_global (Logic.mk_conjunction
-                    (Logic.mk_term (list_comb (const, params)), Logic.mk_term constraint));
-                val object = Logic.mk_conjunction (Logic.mk_term t, Logic.mk_term rhs);
-              in if Pattern.matches thy (pattern, object) then SOME (length premises) else NONE end)
+                  Logic.varify_global (HOLogic.mk_Trueprop (HOLogic.mk_eq (lhs, constraint)));
+              in if Pattern.matches thy (pattern, prop) then SOME (length premises) else NONE end)
       | _ => NONE);
   in
     (case prop of
       Const (\<^const_name>\<open>Pure.eq\<close>, _) $ lhs $ _ =>
         (case Term.head_of lhs of Const (c, _) => definition c | _ => NONE)
-    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>HOL.eq _ for \<open>_ $ t\<close> rhs\<close>\<close>\<close> => instance_iff t rhs
+    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>HOL.eq _ for \<open>_ $ t\<close> _\<close>\<close>\<close> => instance_iff t
     | _ => NONE)
   end;
 
@@ -1507,7 +1529,7 @@ struct
 datatype T = Global of Attrib.fact list;
 
 (*the attributes of a binding on each of its theorems, as partial evaluation leaves them: store
-  and declare apply the same ones*)
+  and declare apply the same ones, store then concept_consumes*)
 fun attributes_on_theorems (facts: Attrib.fact list) : Attrib.fact list =
   facts |> map (fn ((b, more_atts), thms) =>
     ((b, []), map (fn (ths, atts) => (ths, atts @ more_atts)) thms));
@@ -1587,7 +1609,19 @@ fun export A facts lthy =
 
 fun dest (Global facts) = facts;
 
-fun store kind (Global facts) = Attrib.global_notes kind facts;
+(*After the attributes: a rule with case names and without consumes gets as its consumes the
+  concept premises in front of its first own premise, as the methods read it
+  (Rule_Cases.concept_get); Rule_Cases.get would take them for cases*)
+val concept_consumes =
+  Attrib.internal \<^here> (fn _ => Thm.rule_attribute [] (fn context => fn th =>
+    if AList.defined (op =) (Thm.get_tags th) "case_names" then
+      let val k = #consumes (Rule_Cases.concept_get (Context.proof_of context) th)
+      in if Rule_Cases.get_consumes th = k then th else Rule_Cases.put_consumes (SOME k) th end
+    else th));
+
+fun store kind (Global facts) =
+  Attrib.global_notes kind
+    ((map o apsnd o map o apsnd) (fn atts => atts @ [concept_consumes]) facts);
 
 (*under no name: the name is bound in the theory alone*)
 fun declare kind (Global facts) =
@@ -1946,12 +1980,14 @@ fun declare' ask (header as {name = b, elements, ...}: header) thy =
   let
     (*for the where clauses of the fields, on the theory before the views: a proposition that
       names one of them does not parse there, is skipped (parse_abbrevs), and is none that such
-      a where uses; read_assumptions parses it again, where an error is reported*)
+      a where uses; read_assumptions parses it again, where an error is reported.  A trial
+      reading, not visible*)
     fun parse ctxt =
       let
+        val ctxt' = Context_Position.set_visible false ctxt;
         val inherited = inherited_abbrevs (Proof_Context.theory_of ctxt) (Sign.full_name thy b);
-        val (uses, _) = parse_abbrevs true ctxt inherited elements;
-      in map (flat o #closed o uncurry (parse_clause ctxt)) uses end;
+        val (uses, _) = parse_abbrevs true ctxt' inherited elements;
+      in map (flat o #closed o uncurry (parse_clause ctxt')) uses end;
     val ({name, parent, views, ...}, thy1) = declare_type parse header thy;
     val check_src = Attrib.check_src (Proof_Context.init_global thy1);
     val elements' = elements |> map

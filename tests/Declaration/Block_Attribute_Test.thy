@@ -4,7 +4,8 @@
   the block with it (Concept_Package.Global_Facts), a fact among them as a fact that exists
   already (BA7).  The checks BA1 to BA10 of
   ai-artifacts/CONCEPT_ATTRIBUTE_ARGS_EXPORT_PLAN.md, section 11; the lemmas are proved from the
-  assumptions of the headers*)
+  assumptions of the headers.  BA11: the consumes of a rule with case names (the owner,
+  2026-12-25)*)
 theory Block_Attribute_Test
   imports Header_Attribute_Test
 begin
@@ -457,5 +458,113 @@ ML \<open>
   val _ = \<^assert> (at_parameter (hd (Recorded.get (Context.Theory \<^theory>))));
   val _ = \<^assert> (HA.registered \<^theory> "ba_inst.rx (inst_mod m) (a :: nat) b");
 \<close>
+
+
+section \<open>BA11: the consumes of a rule with case names\<close>
+
+text \<open>A rule that the block stores with case names and without consumes gets the consumes that
+  the methods read for it, the assumption of the block in front counted: Isabelle's reading of
+  the tags (Rule_Cases.get) and the methods' (Rule_Cases.concept_get) give the same cases (the
+  owner, 2026-12-25).  So for a lemma, the facts of fun, a fact declared again, a lemma
+  (in C) and an assumption of the header.  A rule with consumes keeps the count of its
+  attribute; a rule without tags, and one without a concept premise, get none.  A cases pred
+  declared later on a rule stored with case names and without consumes keeps these consumes,
+  though its default would also consume the first own premise; to consume it, write consumes 1
+  in the block, or cases pred in the lemma's own attributes.\<close>
+
+concept 'a ba_cases = carrier :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + e :: 'a
+  + assumes e_in: "e \<in> carrier"
+    and split_ax [case_names is_e not_e]: "(x = e \<Longrightarrow> P) \<Longrightarrow> (x \<noteq> e \<Longrightarrow> P) \<Longrightarrow> P"
+
+lemma ba_plain_split [case_names a b]: "(x = y \<Longrightarrow> P) \<Longrightarrow> (x \<noteq> y \<Longrightarrow> P) \<Longrightarrow> P"
+  by blast
+
+context ba_cases begin
+lemma split0 [case_names is_e not_e]: "(x = e \<Longrightarrow> P) \<Longrightarrow> (x \<noteq> e \<Longrightarrow> P) \<Longrightarrow> P"
+  by blast
+lemma memC [consumes 1, case_names in_carrier]:
+  "x \<in> carrier \<Longrightarrow> (x \<in> carrier \<Longrightarrow> P) \<Longrightarrow> P" by blast
+lemma notag: "(x = e \<Longrightarrow> P) \<Longrightarrow> (x \<noteq> e \<Longrightarrow> P) \<Longrightarrow> P" by blast
+fun dbl :: "nat \<Rightarrow> 'a \<Rightarrow> 'a" where
+  "dbl 0 x = x" | "dbl (Suc n) x = op (dbl n x) (dbl n x)"
+inductive pw :: "'a \<Rightarrow> bool" where base: "pw e" | step: "pw x \<Longrightarrow> pw (op x x)"
+lemmas split1 = split0
+lemmas notag_cased = notag [case_names a b]
+lemmas hyp_cased = split0 [OF ba_cases_axiom, case_names c d]
+lemmas plain_again = ba_plain_split
+lemma mem_named [case_names same]: "x \<in> carrier \<Longrightarrow> (x = x \<Longrightarrow> P) \<Longrightarrow> P" by blast
+lemma mem_unnamed: "x \<in> carrier \<Longrightarrow> (x = x \<Longrightarrow> P) \<Longrightarrow> P" by blast
+end
+
+lemma (in ba_cases) split_in [case_names p q]: "(x = e \<Longrightarrow> P) \<Longrightarrow> (x \<noteq> e \<Longrightarrow> P) \<Longrightarrow> P"
+  by blast
+
+lemmas mem_named_pred [cases pred: Set.member] = ba_cases.mem_named
+lemmas mem_unnamed_pred [cases pred: Set.member] = ba_cases.mem_unnamed
+
+ML \<open>
+local
+
+val ctxt = \<^context>;
+fun tagged tag th = AList.defined (op =) (Thm.get_tags th) tag;
+
+(*the case names and the consumes of a stored rule as Rule_Cases.get reads them, which
+  Rule_Cases.concept_get must read too*)
+fun check name expected =
+  let
+    val th = Proof_Context.get_thm ctxt ("ba_cases." ^ name);
+    val (cases, n) = Rule_Cases.get th;
+    val {cases = cases', consumes = k, ...} = Rule_Cases.concept_get ctxt th;
+    val actual = (map (#1 o #1) cases, n);
+  in
+    if cases <> cases' orelse n <> k then
+      error (name ^ ": Rule_Cases.get reads " ^ \<^make_string> actual ^
+        ", Rule_Cases.concept_get " ^ \<^make_string> (map (#1 o #1) cases', k))
+    else if actual <> expected then error (name ^ ": " ^ \<^make_string> actual)
+    else th
+  end;
+
+in
+
+val _ =
+  [("split0", ["is_e", "not_e"]), ("dbl.induct", ["1", "2"]), ("dbl.cases", ["1", "2"]),
+   ("split1", ["is_e", "not_e"]), ("notag_cased", ["a", "b"]), ("hyp_cased", ["c", "d"]),
+   ("split_in", ["p", "q"]), ("split_ax", ["is_e", "not_e"])]
+  |> List.app (fn (name, names) => \<^assert> (tagged "consumes" (check name (names, 1))));
+val _ = check "memC" (["in_carrier"], 2);
+val _ = check "pw.cases" (["base", "step"], 2);
+val _ =
+  \<^assert> (not (tagged "consumes" (check "plain_again" (["a", "b"], 0))));
+val _ =
+  let val th = Proof_Context.get_thm ctxt "ba_cases.notag"
+  in \<^assert> (not (tagged "consumes" th) andalso not (tagged "case_names" th)) end;
+val _ =
+  \<^assert> (map (Rule_Cases.get_consumes o Proof_Context.get_thm ctxt)
+    ["mem_named_pred", "mem_unnamed_pred"] = [1, 2]);
+
+end
+\<close>
+
+context ba_cases begin
+lemma "x = e \<or> x \<noteq> e"
+  using ba_cases_axiom
+proof (cases rule: split0 [where x = x])
+  case is_e
+  then show ?thesis by simp
+next
+  case not_e
+  then show ?thesis by simp
+qed
+
+lemma "dbl n x = dbl n x"
+  using ba_cases_axiom
+proof (induct n x rule: dbl.induct)
+  case (1 x)
+  show ?case ..
+next
+  case (2 n x)
+  show ?case ..
+qed
+end
 
 end

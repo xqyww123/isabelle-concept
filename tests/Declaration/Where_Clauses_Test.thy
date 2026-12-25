@@ -70,4 +70,20 @@ ML \<open>
 
 end
 
+text \<open>a node equation that a written one makes gives no clause, also at a node without leaves:
+  in wc_C the clause c = g of e makes one at z of e, by the clause f = z of wc_E\<close>
+
+concept 'a wc_sg = carrier :: "'a set"
+concept wc_fixed = s: "nat wc_sg" where carrier = "UNIV"
+concept wc_F = f: wc_fixed + x :: nat
+concept wc_E = z: wc_fixed + c: wc_F where f = z
+concept wc_C = g: wc_F + e: wc_E where c = g
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (map (apsnd (map #1)) (Concept_Type.where_clauses \<^theory> "Where_Clauses_Test.wc_C") =
+        [("g", []), ("e", [["c"]])]);
+\<close>
+
 end

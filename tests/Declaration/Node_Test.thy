@@ -1265,4 +1265,36 @@ ML \<open>
   val _ = \<^assert> (no_equations thy' (Sign.full_name thy' (I.qb "z" "group2")));
 \<close>
 
+text \<open>A header that gives a node as an instance applied to an abstraction: the definition of the
+  instance, instantiated there, is beta-reduced, so that the proof of the node equation reads
+  the node on as it reads it through any other instance\<close>
+
+setup \<open>fn thy =>
+  let
+    val ctxt = Proof_Context.init_global thy |> fold (Variable.declare_typ o TFree) [a, b];
+    val FT = Syntax.read_typ ctxt "nat \<Rightarrow> ('a, 'b) monoid_hom";
+    val ([f], ctxt) = Proof_Context.add_fixes [(Binding.name "F", SOME FT, NoSyn)] ctxt;
+  in
+    Concept_Type.define_instance ctxt
+      {family = NONE, name = I.qb "mh" "at", define = true,
+       concept = ([TFree a, TFree b], \<^type_name>\<open>monoid_hom\<close>), params = [Free (f, FT)],
+       where_ =
+        map (pair true o apfst I.path)
+         [("MA", "monoid_hom.MA (F 0)"), ("MB", "monoid_hom.MB (F 0)"),
+          ("map", "monoid_hom.map (F 0)")],
+       premises = []} thy |> snd
+  end\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>holder\<close>, args = [a, b],
+    parent = NONE,
+    items =
+     [view "v" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>monoid_hom\<close>)
+        [("MA", "monoid_hom.MA (mh.at (\<lambda>n. (undefined :: ('a, 'b) monoid_hom)))")]]} #> snd\<close>
+
+lemma
+  "monoid_hom.MA (holder.v (S :: ('a, 'b) holder)) =
+    monoid_hom.MA (undefined :: ('a, 'b) monoid_hom)"
+  by simp
+
 end

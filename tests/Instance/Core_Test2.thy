@@ -309,6 +309,28 @@ ML \<open>
       "The constant name \"part\" is already bound to the constant holder.part";
 \<close>
 
+text \<open>A where clause that gives a leaf by a term written eta-long gives that leaf all the same:
+  an instance may give the view as a whole, and where_clauses has the leaf as it is read.\<close>
+
+concept 'a eta_holder = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  + part: "'a monoid" where carrier = carrier  mult = "\<lambda>x y. mult x y"
+
+concept_instance eta_held: eta_holder
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  part = zint (transparent)
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val S = Free ("\<S>", \<^typ>\<open>'a eta_holder\<close>);
+  val _ =
+    \<^assert> (Concept_Type.where_clauses \<^theory> \<^type_name>\<open>eta_holder\<close> =
+      [("part",
+        [(["carrier"],
+          Const (\<^const_name>\<open>eta_holder.carrier\<close>, \<^typ>\<open>'a eta_holder \<Rightarrow> 'a set\<close>) $ S),
+         (["mult"],
+          Const (\<^const_name>\<open>eta_holder.mult\<close>, \<^typ>\<open>'a eta_holder \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>) $ S)])]);
+\<close>
+
 
 section \<open>Equations of rewrites\<close>
 
