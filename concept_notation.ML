@@ -3934,7 +3934,7 @@ fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
   end;
 
 
-(* the two passes of the reading, the statement's sources, the classes of a header *)
+(* reading a text *)
 
 (*Reading a text, the term at a place (pass 2 of the ruling, 5.4): each trigger becomes what it is
   read as, or a placeholder (5.3 d), by the sources at its place in env.
@@ -4488,6 +4488,9 @@ fun drop_marks ctxt t =
       | Abs (x, T, b) => Abs (x, T, drop_marks ctxt b)
       | _ => t));
 
+
+(* the classes of a header *)
+
 (*The statement e that a parsed and closed proposition Trueprop e of a header is as a whole
   (CONCEPT_DESIGN_D_NOTATION.md 6 "整条"), as written: under no outer \<And> but one over a
   variable that occurs only as the one that a trigger carries (2.4), which becomes that free
@@ -4585,15 +4588,16 @@ fun drop_vacated (Const ("_type_constraint_", _) $ t0) ((c as Const ("_type_cons
   structure reads as the statement stands and that read as K's where C K is marked (9.5): C; K as
   messages print it; C's type at K's type arguments as K alone reads, none where they are not
   determined; whether no binder of the statement binds a variable of K; for each field with such
-  occurrences, its path and their keys, each once, in the order of the text*)
+  occurrences, its path and their keys, each once, in the order of read_marks (outer before
+  inner, else left before right)*)
 type unmarked_structure =
  {concept: string, structure_term: term, concept_type: typ option, premise: bool,
   keys: (string * string list) list};
 
 (*What the warning quotes of an unmarked structure beside its entry (12.2), as written terms: its
-  concept fact as written, and the fact's first position; C K as the trial readings write it in a
-  subscript; each key, in the order of the entry, with the first position of its first occurrence
-  in the text that counts*)
+  concept fact as written, its composite names expanded (7.3), and the fact's first position; C K
+  as the trial readings write it in a subscript; each key with the first position of its first
+  occurrence in the text that counts, in the order of the text*)
 type unmarked_quotes =
  {fact: term, fact_pos: Position.T, subscript: term, keys: (string * Position.T) list};
 
@@ -4669,13 +4673,14 @@ fun unmarked_concept_type ctxt c K bound_types =
   handle Type.TYPE_MATCH => NONE;
 
 (*9.5, from the parses: the unmarked concept facts of one statement that it would need marked, in
-  the order of the text.  fields: each its path and its parses, the premises first; ctxt: the
-  context they were parsed in.  An occurrence counts for C K where C provides its key, the mark of
-  C K would govern it, no structure reads it as the statement stands, and it reads as K's: by trial
-  readings (5.9) of the statement with its unmarked concept facts marked, of the occurrences of
-  C K all at once, and of each alone only where the marks leave an occurrence undecided or the
-  statement does not read the same without them.  Empty where nothing counts or the statement
-  cannot be judged; nothing reported, never an error.  Each with what its warning quotes.*)
+  the order of the batch, each term in the order of read_marks.  fields: each its path and its
+  parses, the premises first; ctxt: the context they were parsed in.  An occurrence counts for C K
+  where C provides its key, the mark of C K would govern it, no structure reads it as the
+  statement stands, and it reads as K's: by trial readings (5.9) of the statement with its
+  unmarked concept facts marked, of the occurrences of C K all at once, and of each alone only
+  where the marks leave an occurrence undecided or the statement does not read the same without
+  them.  Empty where nothing counts or the statement cannot be judged; nothing reported, never an
+  error.  Each with what its warning quotes.*)
 fun unmarked_structures' ctxt (fields: (string * term list) list)
     : (unmarked_structure * unmarked_quotes) list =
   let
@@ -4695,14 +4700,12 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
         let
           val ctxt' = type_fit_reading ctxt;
           val field_of = flat (map_index (fn (f, (_, ts)) => map (K f) ts) fields);
-          (*expand_written leaves a concept fact found below where it was written: what it
-            expands is a structure term or the e of Trueprop e, which becomes C e in place.  But
-            expand_heads nests the argument of a composite name anew, and a concept fact inside
-            it is not at its path in prepared: there the judgment gives no entry for the
-            statement or quotes another term (accepted: rare)*)
-          val prepared = prepare_parsed ctxt' ts0;
-          val ts =
-            prepared |> expand_written ctxt' |> Concept_View_Step.copy_written_types ctxt';
+          (*the batch as written, its composite names expanded (7.3), from which a concept fact
+            is quoted: the rest of expand_written leaves a concept fact found where it is, as
+            what it expands is in a written structure, or the e of Trueprop e, which becomes C e
+            in place*)
+          val written = prepare_parsed ctxt' ts0 |> expand_composite_names ctxt';
+          val ts = written |> expand_written ctxt' |> Concept_View_Step.copy_written_types ctxt';
           val found = map_index (uncurry (occurrences_and_facts ctxt')) ts;
           val occs = map_index I (maps #1 found);
           fun own (at: place) = is_separate ctxt' (hd (#path at));
@@ -4715,13 +4718,6 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                   t as c $ _ => if is_position c then first_pos ctxt' t else Position.none
                 | _ => Position.none)
             | _ => Position.none);
-          (*positions in the order of the text, those without an offset last*)
-          fun text_ord (p, q) =
-            (case (Position.offset_of p, Position.offset_of q) of
-              (SOME i, SOME j) => int_ord (i, j)
-            | (SOME _, NONE) => LESS
-            | (NONE, SOME _) => GREATER
-            | (NONE, NONE) => EQUAL);
 
           (*one concept, structure and scope, and one term where it governs only its own: one
             concept fact, the first*)
@@ -4864,15 +4860,14 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                             reads [as_K occ])) andalso
                         Lazy.force (nth unread i);
                       (*each key with the position of its first occurrence in the text that
-                        counts; those without a position after the others, in the order of the
-                        walk, as sort is stable*)
+                        counts*)
                       fun field_keys (f, (path, _)) =
                         let
                           val in_field =
                             filter (fn (_, (_, at)) => nth field_of (hd (#path at)) = f) cands;
                           val in_text =
                             map (fn (occ as (_, (_, at))) => (occurrence_pos at, occ)) in_field
-                            |> sort (text_ord o apply2 #1);
+                            |> sort (Position.ord o apply2 #1);
                           fun counting key =
                             find_first (fn (_, occ as (_, (k, _))) => k = key andalso counts occ)
                               in_text
@@ -4884,7 +4879,7 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                     in
                       if null keys then NONE
                       else
-                        let val written_fact = term_at prepared (#path at0) in
+                        let val written_fact = term_at written (#path at0) in
                           SOME
                            ({concept = c,
                              structure_term = written_term (named_bounds at0 (without_type K)),
@@ -4893,7 +4888,7 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                             {fact = written_term (named_bounds at0 written_fact),
                              fact_pos = first_pos ctxt' written_fact,
                              subscript = written_term (named_bounds at0 (Const (c, dummyT) $ K)),
-                             keys = maps #2 keys})
+                             keys = sort (Position.ord o apply2 #2) (maps #2 keys)})
                         end
                     end;
                 in map_filter entry unmarked end
@@ -4928,15 +4923,15 @@ fun unmarked_warning_text ctxt
   end;
 
 
-(* zone D's term check at stage ~200 *)
+(* the term check *)
 
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
   around it (SPEC_v4 3.4): first, where the option is on and the context visible, a warning for
-  each structure that the batch leaves unmarked (9.5); composite names and propositions expanded;
-  A0, the types written on binders copied; zone D's reading, the marks first; A4, the views
-  inserted, by the concepts of the variables in the batch as zone D left it.  It is registered
-  through Syntax_Phases.marks_term_check, which runs it once per check.  Level 3 holds for the
-  rest of the check (Statement_Sources).*)
+  each structure that the batch leaves unmarked, in the order of the text (9.5); composite names
+  and propositions expanded; A0, the types written on binders copied; zone D's reading, the marks
+  first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
+  It is registered through Syntax_Phases.marks_term_check, which runs it once per check.  Level 3
+  holds for the rest of the check (Statement_Sources).*)
 fun check written ctxt =
   let
     (*the batch as the stages get it: prepared, the position types appended
@@ -4945,7 +4940,7 @@ fun check written ctxt =
     val _ =
       if Context_Position.is_visible ctxt andalso Config.get ctxt unmarked_structure_warning then
         unmarked_structures' ctxt [("", written)]
-        |> sort (int_ord o apply2 (the_default 0 o Position.offset_of o #fact_pos o #2))
+        |> sort (Position.ord o apply2 (#fact_pos o #2))
         |> List.app (warning o unmarked_warning_text ctxt)
       else ();
     val ctxt1 =

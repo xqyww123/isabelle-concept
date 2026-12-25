@@ -2667,10 +2667,16 @@ val _ = entries_are "both unmarked, of two types: each by its own places"
 val _ = entries_are "a name that Isabelle reads as a free variable"
   (unmarked ctxt [("G", "'a grp"), ("x", "'a")] ["grp G"] "x \<in> carrier")
   [("Marks_Test.grp", free "G", concept_typ "grp" a, true, [("statement", ["carrier"])])];
-val _ = entries_are "two keys in one term: in the order of the text"
+val _ = entries_are "two keys side by side: left before right, here also the order of the text"
   (unmarked ctxt [("G", "'a grp"), ("x", "'a"), ("y", "'a")] ["grp G"] "x \<otimes> y \<in> carrier")
   [("Marks_Test.grp", free "G", concept_typ "grp" a, true,
     [("statement", ["_infix_otimes", "carrier"])])];
+(*(x \<otimes> y) \<odot> z*)
+val _ = entries_are "two keys in one term: outer before inner, not the order of the text"
+  (unmarked ctxt [("G", "'a cgrp"), ("x", "'a"), ("y", "'a"), ("z", "'a")] ["cgrp G"]
+    "x \<otimes> y \<odot> z = z")
+  [("Marks_Test.cgrp", free "G", concept_typ "cgrp" a, true,
+    [("statement", ["_infix_odot", "_infix_otimes"])])];
 val _ = entries_are "in a written structure: its keys judged, the subscripted symbol not"
   (unmarked ctxt [("G", "'a grp"), ("F", "'a set \<Rightarrow> 'a grp"), ("x", "'a"), ("y", "'a")]
     ["grp G"] "x \<otimes>\<^bsub>grp (F carrier)\<^esub> y = x")
@@ -2801,6 +2807,19 @@ val _ = entries_are "a name that the table of the instance gives: read as the in
 \<close>
 end
 
+text \<open>A concept two views below \<open>mon\<close>: its composite name \<open>dgrp.mon\<close> is the chain
+  \<open>grp.mon (dgrp.grp D)\<close> (design D 7.3).  A concept fact is quoted from the batch with its
+  composite names expanded.\<close>
+
+concept 'a dgrp = "'a grp" + dg :: 'a + assumes dgrp_triv: "True"
+
+ML \<open>
+val _ = entries_are "a concept fact in the argument of a composite name"
+  (unmarked \<^context> [("G", "'a grp"), ("D", "'a dgrp"), ("x", "'a"), ("y", "'a")]
+    ["P (dgrp.mon (if grp G then D else D))"] "x \<otimes> y = y \<otimes> x")
+  [("Marks_Test.grp", free "G", concept_typ "grp" a, true, otimes)];
+\<close>
+
 
 section \<open>Isabelle's warning of structures left unmarked (9.5, 12.2)\<close>
 
@@ -2837,14 +2856,17 @@ fun says name text (refused, expected) =
 fun warns name text expected =
   let val (_, ws) = said true thy text
   in check (name ^ ", got:\n" ^ cat_lines ws) (ws = expected) end;
-(*12.2 with one key: the structure s, its concept fact C s as written, on line 1, and the key as
-  messages quote it*)
-fun one_key s fact key =
-  cat_lines
-   ["The structure " ^ quote s ^ " does not provide " ^ quote key ^ " (line 1) here, as " ^
-      quote fact ^ " (line 1) is not marked as an implicit structure",
-    "If " ^ quote s ^ " is meant, please write " ^ quote (fact ^ " \<lbrakk>structure\<rbrakk>") ^
-      " or " ^ quote (key ^ "\<^bsub>" ^ fact ^ "\<^esub>")];
+(*12.2 with one key: the structure s, its concept fact C s as written, on line l, and the key as
+  messages quote it, its occurrence that counts on line k; one_key, both on line 1*)
+fun one_key_at (k, l) s fact key =
+  let fun line n = " (line " ^ string_of_int n ^ ")" in
+    cat_lines
+     ["The structure " ^ quote s ^ " does not provide " ^ quote key ^ line k ^ " here, as " ^
+        quote fact ^ line l ^ " is not marked as an implicit structure",
+      "If " ^ quote s ^ " is meant, please write " ^ quote (fact ^ " \<lbrakk>structure\<rbrakk>") ^
+        " or " ^ quote (key ^ "\<^bsub>" ^ fact ^ "\<^esub>")]
+  end;
+val one_key = one_key_at (1, 1);
 val on_S = one_key "S" "smon S" "*";
 val on_G = one_key "G" "grp G" "\<otimes>";
 val fix_S = "lemma fixes S :: \"'a smon\" ";
@@ -2929,6 +2951,47 @@ val _ = says "the fact on line 1, the occurrence that counts on line 3"
 val _ = says "the occurrence first in the text, not first in the walk"
   (fix_S ^ "and x y z :: 'a assumes \"smon S\" shows \"x * y\n  * z = z\" oops") (true, [on_S]);
 
+(*the keys in the order of the text, the second line too; the entry's are outer before inner,
+  premises first*)
+val _ = says "two keys, the inner one first in the text"
+  ("lemma fixes G :: \"'a cgrp\" and x y z :: 'a assumes \"cgrp G\" " ^
+    "shows \"x \<otimes> y\n  \<odot> z = z\" oops")
+  (true,
+   [cat_lines
+     ["The structure \"G\" does not provide \"\<otimes>\" (line 1) and \"\<odot>\" (line 2) here, " ^
+        "as \"cgrp G\" (line 1) is not marked as an implicit structure",
+      "If \"G\" is meant, please write \"cgrp G \<lbrakk>structure\<rbrakk>\", " ^
+        "or \"\<otimes>\<^bsub>cgrp G\<^esub>\" and \"\<odot>\<^bsub>cgrp G\<^esub>\""]]);
+val _ = says "the conclusion before its if: its key first"
+  ("lemma \"x \<otimes> y = y \<otimes> x\"\n  if \"grp G\" and \"u \<in> carrier\" " ^
+    "for G :: \"'a grp\" and x y u :: 'a oops")
+  (true,
+   [cat_lines
+     ["The structure \"G\" does not provide \"\<otimes>\" (line 1) and \"carrier\" (line 2) here, " ^
+        "as \"grp G\" (line 2) is not marked as an implicit structure",
+      "If \"G\" is meant, please write \"grp G \<lbrakk>structure\<rbrakk>\", " ^
+        "or \"\<otimes>\<^bsub>grp G\<^esub>\" and \"carrier\<^bsub>grp G\<^esub>\""]]);
+
+(*a concept fact in the argument of a composite name, quoted from the batch with the name
+  expanded*)
+val _ = says "a concept fact in the argument of a composite name"
+  (fix_G ^ "and D :: \"'a dgrp\" and x y :: 'a assumes \"P (dgrp.mon (if\n" ^
+    "  grp G then D else D))\"\n  shows \"x \<otimes> y = y \<otimes> x\" oops")
+  (true, [one_key_at (3, 2) "G" "grp G" "\<otimes>"]);
+(*the path of grp G, followed in the batch before the expansion, reaches grp H; H, of another
+  type, has no entry, so nothing else is quoted*)
+val _ = says "two concept facts in the argument of a composite name: G's quotes its own"
+  ("lemma fixes G :: \"'a grp\" and H :: \"'b grp\" and D :: \"'a dgrp\" and x y :: 'a " ^
+    "assumes \"P (dgrp.mon (if grp G then D else if b then D else\n" ^
+    "  if grp H then D else D))\"\n  shows \"x \<otimes> y = y \<otimes> x\" oops")
+  (true, [one_key_at (3, 1) "G" "grp G" "\<otimes>"]);
+(*design D 14 item 63: the fact quoted as its chain of views, as the subscript; the structure
+  printed alone, its inner view hidden*)
+val _ = says "a concept fact that writes a composite name: quoted as its chain of views"
+  ("lemma fixes D :: \"'a dgrp\" and x y :: 'a assumes \"mon (dgrp.mon D)\" " ^
+    "shows \"x \<otimes> y = y \<otimes> x\" oops")
+  (true, [one_key "grp.mon D" "mon D" "\<otimes>"]);
+
 (*the checks of commands other than lemma*)
 val _ = warns "a proposition of a header: on a structure that is no variable"
   "concept 'a uw2 = uN :: \"'a set\" + ua :: 'a + assumes h: \"smon (smq uN) \<Longrightarrow> ua * ua = ua\""
@@ -2964,6 +3027,29 @@ val _ =
             "\"*\<^bsub>smon S\<^esub>\""]]);
     check "a context that is not visible: nothing"
       (null (warnings_of (Context_Position.set_visible false S_ctxt)))
+  end;
+(*the keys in the order of the entry, as sort is stable*)
+val _ =
+  let
+    val G_ctxt =
+      #2 (Proof_Context.add_fixes
+        (map (fn (x, T) => (Binding.name x, SOME T, NoSyn))
+          [("G", \<^typ>\<open>'a cgrp\<close>), ("x", \<^typ>\<open>'a\<close>), ("y", \<^typ>\<open>'a\<close>),
+           ("z", \<^typ>\<open>'a\<close>)])
+        ctxt);
+    val ws =
+      #2 (Thread_Messages.warnings (fn () =>
+        Interactive.setmp true (try (Syntax.read_props G_ctxt))
+          ["cgrp G", "x \<otimes> y \<odot> z = z"]))
+      |> filter (String.isPrefix "The structure ");
+  in
+    check ("a text without positions: the keys in the order of the entry, got:\n" ^ cat_lines ws)
+      (ws =
+        [cat_lines
+          ["The structure \"G\" does not provide \"\<odot>\" and \"\<otimes>\" here, as \"cgrp G\" is " ^
+            "not marked as an implicit structure",
+           "If \"G\" is meant, please write \"cgrp G \<lbrakk>structure\<rbrakk>\", or " ^
+            "\"\<odot>\<^bsub>cgrp G\<^esub>\" and \"\<otimes>\<^bsub>cgrp G\<^esub>\""]])
   end;
 
 (*the option (unmarked_hint_cost.md 11)*)
