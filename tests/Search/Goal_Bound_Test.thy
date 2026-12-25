@@ -1,8 +1,9 @@
 (*  Title:      Goal_Bound_Test.thy
 
-The bound on the goals of one call of the search, concept_fact_goal_limit, and the bound on the
+The bound on the goals of one call of the search, concept_fact_goal_limit, the bound on the
 goals that the searches inside one closing of a condition tell,
-concept_fact_condition_solver_goal_limit.
+concept_fact_condition_solver_goal_limit, and the limit on the searches around a search,
+concept_fact_max_nesting_depth.
 *)
 
 theory Goal_Bound_Test
@@ -30,7 +31,12 @@ text \<open>The rules.
   \<^item> rc_m with rc_cond, a simp rule of the context of a case: the closing of rccond G proves
     m (nb G) by a search inside and then runs away on pp (pf G).
   \<^item> ca_m and cb_m, which leave the same condition ccond G at two goals, one below the other;
-    cc_cond, a simp rule of the context of a case, closes it once m (nb G) is proved.\<close>
+    cc_cond, a simp rule of the context of a case, closes it once m (nb G) is proved.
+  \<^item> nx_m with nx_mem, a simp rule of the context of a case whose condition m (nx G H) has a
+    variable that its left side does not bind: the second condition of nx_m asks for
+    m (nx G H) at a new H, and so on without end.
+  \<^item> dn_m with dn_cond, a simp rule of the context of a case: the closing of dncond G starts a
+    search for m G, so a proof of m (dn (dn S)) needs two searches around its innermost one.\<close>
 
 axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and gh :: "'a m \<Rightarrow> 'a m"
@@ -52,6 +58,9 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and ca :: "'a m \<Rightarrow> 'a m"
     and cb :: "'a m \<Rightarrow> 'a m"
     and ccond :: "'a m \<Rightarrow> bool"
+    and nx :: "'a m \<Rightarrow> 'a set \<Rightarrow> 'a m"
+    and dn :: "'a m \<Rightarrow> 'a m"
+    and dncond :: "'a m \<Rightarrow> bool"
   where gs_h: "m (gs (gh X)) \<Longrightarrow> m (gs X)"
     and gs_k: "m (gs (gk X)) \<Longrightarrow> m (gs X)"
     and gl_h: "m (gl (gh X)) \<Longrightarrow> m (gl X)"
@@ -72,6 +81,10 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and ca_m: "ccond G \<Longrightarrow> m (cb G) \<Longrightarrow> m (ca G)"
     and cb_m: "ccond G \<Longrightarrow> m (cb G)"
     and cc_cond: "m (nb G) \<Longrightarrow> ccond G"
+    and nx_m: "m G \<Longrightarrow> (\<And>x. x \<in> H \<Longrightarrow> x \<in> m.carrier G) \<Longrightarrow> m (nx G H)"
+    and nx_mem: "m (nx G H) \<Longrightarrow> x \<in> H \<Longrightarrow> x \<in> m.carrier G"
+    and dn_m: "dncond G \<Longrightarrow> m (dn G)"
+    and dn_cond: "m G \<Longrightarrow> dncond G"
 
 axiomatization gv :: "nat \<Rightarrow> nat m" and gval :: "nat \<Rightarrow> nat"
   where gv_2 [concept_intro]: "m (gv (gval 2))"
@@ -85,6 +98,7 @@ declare pt_c [concept_intro] and pt_u [concept_intro] and pu_m [concept_intro]
 declare gkc_h [concept_intro!] and gkc_k [concept_intro!]
 declare go_x [concept_intro] and rc_m [concept_intro]
 declare ca_m [concept_intro] and cb_m [concept_intro]
+declare nx_m [concept_intro] and dn_m [concept_intro]
 
 ML \<open>
 structure GBT =
@@ -282,8 +296,9 @@ fun run_all ctxt0 =
       "m (gl S)";
     (*one counter for the call: with the bound of a closing out of reach, the searches inside
       the closings use up the goals of the call, before any solution.  Here and in the cases of
-      P1 that follow, the greatest nesting of the stand-in is one more than the depth bound: the
-      search of its deepest call starts beyond the bound and is refused at its entrance*)
+      P1 that follow, the greatest nesting of the stand-in is one more than the depth bound, or
+      than the nesting limit, 32, where that is less: the search of its deepest call starts
+      beyond the one or the other and is refused at its entrance*)
     case_of "P1 doubled, the bound of the call alone, the depth bound 11" counting
       {goals = 200, closing_goals = huge, depth = 11} full p1 "m (pc a)";
     (*the bound of a closing: each of the two closings of the top goal is ended after its 100
@@ -508,6 +523,138 @@ fun run_all ctxt0 =
           "RAISED " ^ General.exnName exn ^ "; the counter around counted " ^ string_of_int n))
   end;
 
+(*The cases of the limit on the searches around a search.  The stand-in is called by the
+  closings of a search: its call at the nesting d starts a search with d searches around it.  So
+  under the limit n its greatest nesting is n + 1 where the limit ends the nesting, and the
+  search of that call is not made*)
+fun run_nesting ctxt0 =
+  let
+    val limited = Config.put Concept_Search.max_nesting_depth;
+    val ctxt = bounded {goals = 1000, closing_goals = 100, depth = 100} ctxt0;
+    val standin = Simplifier.add_proc \<^simproc>\<open>gb_fact\<close>;
+    val p1 = ctxt |> Simplifier.add_simp @{thm pp_m} |> Simplifier.add_simp @{thm pq_m} |> standin;
+    val nx =
+      bounded {goals = 1000, closing_goals = 1000, depth = 100} ctxt0
+      |> Simplifier.add_simp @{thm nx_mem} |> Config.put Concept_Fact.solver_in_simp true;
+    val dn = ctxt |> Simplifier.add_simp @{thm dn_cond} |> standin;
+    val ca = ctxt |> Simplifier.add_simp @{thm cc_cond} |> standin;
+    val dn1 = "m (dn S)";
+    val dn2 = "m (dn (dn S))";
+    val dn3 = "m (dn (dn (dn S)))";
+    val dn4 = "m (dn (dn (dn (dn S))))";
+
+    (*the closing has no bound on steps, so that its steps count on a counter around the search*)
+    fun searching closing s c =
+      shown c
+        (Concept_Search.search {max_distance = NONE, closing = closing} c (S.goal c s));
+    val search = searching (Concept_Search.simplifier NONE);
+    fun by tac s c =
+      (case SINGLE (tac c 1) (Goal.init (Thm.cterm_of c (S.goal c s))) of
+        SOME st => if Thm.no_prems st then "proved" else "left"
+      | NONE => "failed");
+    val simp = by asm_full_simp_tac;
+    val method =
+      by (Concept_Fact.concept_fact_tac
+        {instantiate = true, conditions = true, max_distance = NONE, warn_goal_limit = true});
+
+    (*f under the limit n, with the cache and without: what it gives, the goals told, the
+      simplifier steps and the greatest nesting of the stand-in are the same*)
+    fun case_at label {count} f c n =
+      let
+        fun run cached =
+          let
+            val _ = GBT.reset ();
+            val goals = Unsynchronized.ref 0;
+            val (c', steps) =
+              limited n c |> Config.put Concept_Search.cache_for_tests cached
+              |> Concept_Search.count_goals_for_tests goals |> Simp_Steps.meter;
+            val result = Timeout.apply (Time.fromSeconds 20) f c';
+          in (result, ! goals, steps (), GBT.deepest ()) end;
+        val seen as (result, goals, _, deepest) = run true;
+      in
+        GBT.out (label ^ ", the nesting limit " ^ string_of_int n ^ ": " ^ result ^ "; goals " ^
+          string_of_int goals ^
+          (if count then "; the stand-in: greatest nesting " ^ string_of_int deepest else "") ^
+          (if seen = run false then "" else "; OTHERWISE WITHOUT THE CACHE"))
+      end;
+
+    (*the searches made for each of the goals, asked one after the other in one table: what they
+      give is what they give without the cache*)
+    fun records n goals =
+      let
+        val made = Unsynchronized.ref 0;
+        val c = limited n dn |> Concept_Search.count_made_for_tests made;
+        fun asked c' s = (made := 0; (search s c', ! made));
+        val seen =
+          #1 (Concept.with_concept_cache (fn c' => fn () => (map (asked c') goals, c')) c ());
+        val uncached = Config.put Concept_Search.cache_for_tests false c;
+        val alone = map (fn s => search s uncached) goals;
+      in
+        GBT.out ("one table, the nesting limit " ^ string_of_int n ^ ": " ^
+          commas (map2 (fn s => fn (r, k) => s ^ " " ^ r ^ ", searches made " ^ string_of_int k)
+            goals seen) ^
+          (if map #1 seen = alone then "" else "; OTHERWISE WITHOUT THE CACHE"))
+      end;
+
+    (*the lines that f traces on a search that was not made*)
+    val with_trace = Config.put Concept_Type.trace true;
+    fun said label {count} f c =
+      let
+        val _ = GBT.reset ();
+        val lines =
+          filter (String.isSubstring "a search was not made")
+            (S.traced (fn () => ignore (Timeout.apply (Time.fromSeconds 20) f c)));
+      in
+        GBT.out ("the trace, " ^ label ^
+          (if count then ", calls of the stand-in " ^ string_of_int (GBT.calls ()) else "") ^
+          ": " ^ (if null lines then "none" else space_implode " ;; " lines))
+      end;
+  in
+    (*two nestings without end, which the depth bound ends where the nesting limit is out of
+      reach.  Each search of the second one tells one goal: the outermost one and the n inside
+      it that the limit n allows*)
+    List.app (case_at "P1 doubled" counting (search "m (pc a)") p1) [0, 1, 2, 4, 32, 1000];
+    List.app (case_at "a condition with a variable of its own, by simp" plain
+      (simp "x \<in> A \<Longrightarrow> x \<in> m.carrier S") nx) [0, 1, 2, 4, 32, 1000];
+    (*a search that the making of a form starts counts too: under the limit 0 that of gb_kc is not
+      made, the goal is its own form, and pv_m proves it*)
+    List.app (case_at "a search while a form is made" plain
+      (searching Concept_Search.no_closing "m (pv (gx S))") ctxt) [1, 0];
+    (*a proof under the limit that it needs, and one below: there the condition stays open*)
+    List.app (case_at "a proof that nests once" counting (search "m (ca S)") ca) [1, 0];
+    List.app (case_at "a proof that nests three times" counting (search dn3) dn) [3, 2];
+    (*The record of the search for m (dn S) that the first goal makes has one search around it
+      and one inside it.  The second goal asks for it with two around: under the limit 3 it is
+      given, under the limit 2 it does not fit there and the search is made.  What did not fit
+      is given with as many searches around, as to the same goal again, and not with fewer.
+      The record of the search for m (dn (dn S)) that the second goal makes has two inside it,
+      the innermost one by the record given in it: the third goal asks for it with two around,
+      where it does not fit under the limit 3*)
+    records 3 [dn2, dn3, dn4];
+    records 2 [dn2, dn3];
+    records 2 [dn3, dn3, dn2, dn1];
+    (*the line of the trace: once in a call, however many searches were not made, here 24 and 12;
+      whatever made the call.  By simp the goal is the condition m (nx S ?H) of nx_mem: the
+      solver has fixed ?H, and the line shows the fixed variable*)
+    said "P1 doubled, the nesting limit 2" counting (search "m (pc a)") (with_trace (limited 2 p1));
+    said "P1 doubled, the nesting limit 1" counting (search "m (pc a)") (with_trace (limited 1 p1));
+    said "by simp" plain (simp "x \<in> A \<Longrightarrow> x \<in> m.carrier S") (with_trace nx);
+    said "by the method" plain (method "m (nx S A)") (with_trace nx);
+    said "by the attribute" plain
+      (fn c => Concept_Fact.prove_proposition c ("m (nx S A)", Position.none)) (with_trace nx);
+    (*what the cache holds from a call without the trace is not given to one with it*)
+    said "P1 doubled, the nesting limit 2, after the same call without the trace" plain
+      (fn c =>
+        #1 (Concept.with_concept_cache (fn c' => fn () =>
+          ((search "m (pc a)" c', search "m (pc a)" (with_trace c')), c')) c ()))
+      (limited 2 p1);
+    (*no line where every search was made, nor where the depth bound alone ended the nesting*)
+    said "a proof that nests three times, the nesting limit 3" counting (search dn3)
+      (with_trace (limited 3 dn));
+    said "P1 doubled, the depth bound 4" counting (search "m (pc a)")
+      (with_trace (Config.put Concept_Search.max_search_distance 4 p1))
+  end;
+
 (*what the cases gave, line by line: a line that differs fails the theory*)
 val expected =
    ["two rules without conditions, 100 goals: stopped; goals 101",
@@ -516,10 +663,10 @@ val expected =
     "a loop and a rule with a condition, the depth bound out of reach: stopped; goals 1001",
     "P1 doubled, the bound of the call alone, the depth bound 11: stopped; goals 201; the stand-in: calls 26, greatest nesting 12",
     "P1 doubled, the depth bound 11: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 57, greatest nesting 12",
-    "P1 doubled, the depth bound 99: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
-    "P1 doubled, a closing without a bound on steps, the depth bound 99: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
-    "P1 doubled, the searches inside started under other bounds: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 499, greatest nesting 100",
-    "a rule whose closing runs away beside one that proves the goal: found, conditions []; goals 103; the stand-in: calls 103, greatest nesting 100",
+    "P1 doubled, the depth bound 99: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 177, greatest nesting 33",
+    "P1 doubled, a closing without a bound on steps, the depth bound 99: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 177, greatest nesting 33",
+    "P1 doubled, the searches inside started under other bounds: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: calls 177, greatest nesting 33",
+    "a rule whose closing runs away beside one that proves the goal: found, conditions []; goals 103; the stand-in: calls 45, greatest nesting 33",
     "P1 doubled at the depth bound 4, under every bound of the call from 0 to 150: a value each time, stopped or cut short exactly where the goals pass the bound",
     "a STOP that a procedure swallows while a condition is read: found, cut short, conditions [gcond (gx S)]; goals 11",
     "a STOP that a procedure swallows, then no rule: stopped; goals 11",
@@ -539,7 +686,36 @@ val expected =
     "a closing that a give-up ended: found, conditions [dcond S]; lines of the trace on a bound: 0",
     "two rules without conditions, 100 goals, again: stopped; goals 101",
     "four calls side by side: found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51",
-    "a counter of goals around a call: found, conditions [gcond S]; goals 51; the counter around counted 0"];
+    "a counter of goals around a call: found, conditions [gcond S]; goals 51; the counter around counted 0",
+    "P1 doubled, the nesting limit 0: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 1; the stand-in: greatest nesting 1",
+    "P1 doubled, the nesting limit 1: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 7; the stand-in: greatest nesting 2",
+    "P1 doubled, the nesting limit 2: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 19; the stand-in: greatest nesting 3",
+    "P1 doubled, the nesting limit 4: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 91; the stand-in: greatest nesting 5",
+    "P1 doubled, the nesting limit 32: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: greatest nesting 33",
+    "P1 doubled, the nesting limit 1000: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: greatest nesting 101",
+    "a condition with a variable of its own, by simp, the nesting limit 0: left; goals 1",
+    "a condition with a variable of its own, by simp, the nesting limit 1: left; goals 2",
+    "a condition with a variable of its own, by simp, the nesting limit 2: left; goals 3",
+    "a condition with a variable of its own, by simp, the nesting limit 4: left; goals 5",
+    "a condition with a variable of its own, by simp, the nesting limit 32: left; goals 33",
+    "a condition with a variable of its own, by simp, the nesting limit 1000: left; goals 101",
+    "a search while a form is made, the nesting limit 1: stopped; goals 1001",
+    "a search while a form is made, the nesting limit 0: found, conditions []; goals 1",
+    "a proof that nests once, the nesting limit 1: found, conditions []; goals 3; the stand-in: greatest nesting 1",
+    "a proof that nests once, the nesting limit 0: found, conditions [ccond S]; goals 2; the stand-in: greatest nesting 1",
+    "a proof that nests three times, the nesting limit 3: found, conditions []; goals 4; the stand-in: greatest nesting 3",
+    "a proof that nests three times, the nesting limit 2: found, conditions [dncond (dn (dn S))]; goals 5; the stand-in: greatest nesting 3",
+    "one table, the nesting limit 3: m (dn (dn S)) found, conditions [], searches made 3, m (dn (dn (dn S))) found, conditions [], searches made 2, m (dn (dn (dn (dn S)))) found, conditions [dncond (dn (dn (dn S)))], searches made 5",
+    "one table, the nesting limit 2: m (dn (dn S)) found, conditions [], searches made 3, m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 4",
+    "one table, the nesting limit 2: m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 4, m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 0, m (dn (dn S)) found, conditions [], searches made 3, m (dn S) found, conditions [], searches made 1",
+    "the trace, P1 doubled, the nesting limit 2, calls of the stand-in 42: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
+    "the trace, P1 doubled, the nesting limit 1, calls of the stand-in 18: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 1 search around it",
+    "the trace, by simp: concept_fact: in the search for the goal \"m (nx S Ha)\", a search was not made: it would have had more than 32 searches around it",
+    "the trace, by the method: concept_fact: in the search for the goal \"m (nx S A)\", a search was not made: it would have had more than 32 searches around it",
+    "the trace, by the attribute: concept_fact: in the search for the goal \"m (nx S A)\", a search was not made: it would have had more than 32 searches around it",
+    "the trace, P1 doubled, the nesting limit 2, after the same call without the trace: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
+    "the trace, a proof that nests three times, the nesting limit 3, calls of the stand-in 3: none",
+    "the trace, P1 doubled, the depth bound 4, calls of the stand-in 186: none"];
 
 fun check () =
   let
@@ -559,11 +735,13 @@ end
 \<close>
 
 lemma
-  fixes S a :: "'a m"
+  fixes S a :: "'a m" and A :: "'a set" and x :: 'a
   assumes s [concept_intro]: "m S"
   shows True
 proof -
-  ML_val \<open>(GBT_Cases.run_all \<^context>; GBT_Cases.check ())\<close>
+  ML_val \<open>
+    (GBT_Cases.run_all \<^context>; GBT_Cases.run_nesting \<^context>; GBT_Cases.check ())
+  \<close>
   show ?thesis ..
 qed
 

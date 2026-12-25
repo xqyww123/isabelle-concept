@@ -1349,6 +1349,7 @@ sig
   val max_search_distance: int Config.T
   val max_leaps: int Config.T
   val max_solution_number: int Config.T
+  val max_nesting_depth: int Config.T
   val solver_in_simp: bool Config.T
   val goal_from_simp: bool Config.T
   val has_applicable_rule: Proof.context -> term list -> term -> bool
@@ -1425,6 +1426,17 @@ val max_leaps = Attrib.setup_config_int \<^binding>\<open>concept_fact_max_leaps
 val max_solution_number =
   Attrib.setup_config_int \<^binding>\<open>concept_fact_max_solution_number\<close> (K 10);
 
+(*in the words of its documentation (the owner, 2026-12-25 about 08:43 UTC):*)
+
+(*concept_fact_max_nesting_depth (default 32)
+  How deeply searches of concept_fact may nest.  concept_fact closes the conditions of the
+  rules that it uses with the simplifier, and the simplifier calls concept_fact for a subgoal
+  that is a concept fact: that search runs inside the first one.  A search that would have
+  more than this many searches around it is not made, and its goal stays unproved there.*)
+
+val max_nesting_depth =
+  Attrib.setup_config_int \<^binding>\<open>concept_fact_max_nesting_depth\<close> (K 32);
+
 (*The option of the solver concept_fact (concept_fact.ML), declared here for option_values.  In
   the words of its documentation (the owner, 2026-12-03 09:43:13 UTC):*)
 
@@ -1451,14 +1463,16 @@ val goal_from_simp = Config.declare_bool ("concept_goal_from_simp", \<^here>) (K
   where no table of searches spans the change*)
 type option_values =
  {goal_limit: int, condition_solver_goal_limit: int, max_search_distance: int,
-  max_solution_number: int, condition_solver_step_limit: int, selector_simp_step_limit: int,
-  extraction_limit_in_nested: int, instantiate_rule_variables: bool, solver_in_simp: bool};
+  max_solution_number: int, max_nesting_depth: int, condition_solver_step_limit: int,
+  selector_simp_step_limit: int, extraction_limit_in_nested: int,
+  instantiate_rule_variables: bool, solver_in_simp: bool};
 
 fun option_values ctxt : option_values =
  {goal_limit = Config.get ctxt goal_limit,
   condition_solver_goal_limit = Config.get ctxt condition_solver_goal_limit,
   max_search_distance = Config.get ctxt max_search_distance,
   max_solution_number = Config.get ctxt max_solution_number,
+  max_nesting_depth = Config.get ctxt max_nesting_depth,
   condition_solver_step_limit = Config.get ctxt Concept_Type.condition_solver_step_limit,
   selector_simp_step_limit = Config.get ctxt Concept_Type.selector_simp_step_limit,
   extraction_limit_in_nested = Config.get ctxt Intro.extraction_limit_in_nested,
@@ -1699,24 +1713,29 @@ fun conds (solutions: ('g, 'r, cond) Kernel.solution list) =
   and then those run at the end of the search (at_end), and the runs on them that reached a
   bound of the closings of the call: steps, goals*)
 fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at_end =
-  if Config.get ctxt Concept_Type.trace then
-    let
-      val show = Syntax.string_of_term ctxt;
-      fun stopped cs n unit =
-        "the simplification of " ^
-        (case cs of [_] => "a condition" | _ => string_of_int (length cs) ^ " conditions") ^
-        " stopped: it reached its bound of " ^ string_of_int n ^ " " ^ unit ^
-        (if n = 1 then "" else "s") ^
-        implode (map (fn c => "\n  simplifying: " ^ show c) cs);
-      fun line (cs, Solved name) =
-            cat_lines (cs |> map (fn c =>
-              "a condition was closed by " ^ name ^ ":\n  condition: " ^ show c))
-        | line (cs, Bound Steps) = stopped cs (the steps) "simplifier step"
-        | line (cs, Bound Goals) = stopped cs goals "goal";
-    in
-      List.app (tracing o line) (distinct (op =) (map_filter #how (conds solutions) @ at_end))
-    end
-  else ();
+  let
+    val show = Syntax.string_of_term ctxt;
+    fun stopped cs n unit =
+      "the simplification of " ^
+      (case cs of [_] => "a condition" | _ => string_of_int (length cs) ^ " conditions") ^
+      " stopped: it reached its bound of " ^ string_of_int n ^ " " ^ unit ^
+      (if n = 1 then "" else "s") ^
+      implode (map (fn c => "\n  simplifying: " ^ show c) cs);
+    fun line (cs, Solved name) =
+          cat_lines (cs |> map (fn c =>
+            "a condition was closed by " ^ name ^ ":\n  condition: " ^ show c))
+      | line (cs, Bound Steps) = stopped cs (the steps) "simplifier step"
+      | line (cs, Bound Goals) = stopped cs goals "goal";
+  in
+    List.app (tracing o line) (distinct (op =) (map_filter #how (conds solutions) @ at_end))
+  end;
+
+(*with concept_fact_trace: that a search inside the outermost search of a call, the one for the
+  goal prop, was not made, because of limit, the value of concept_fact_max_nesting_depth*)
+fun trace_nesting ctxt prop limit =
+  tracing ("concept_fact: in the search for the goal " ^ quote (Syntax.string_of_term ctxt prop) ^
+    ", a search was not made: it would have had more than " ^ string_of_int limit ^
+    (if limit = 1 then " search" else " searches") ^ " around it");
 
 (*Name the parameters of wrappers as their binders, consistently across the terms of a line.*)
 fun binder_names (params: (string * (string * typ)) list) ts =
@@ -3348,27 +3367,35 @@ fun run_for_values (closing as {solver, ...}: closing) goals simpset on_give_up 
 (*What a search and the searches inside it have met, beside what it reads at its place, on
   which its result may depend (4.4 of the cache plan), in absolute numbers: deepest, the
   greatest distance and number of steps added up at which a depth was judged, of a step with
-  goals or of a search at its entrance; conditional, whether a step that leaves a condition was
-  judged by max_leaps; counted, whether a way was written into counted; forms: of the goals
-  told, as tell compares them with the goals under way around*)
-type book = {deepest: int, conditional: bool, counted: bool, forms: unit Termtab.table};
+  goals or of a search at its entrance; innermost, the greatest number of searches around a
+  search at its entrance; conditional, whether a step that leaves a condition was judged by
+  max_leaps; counted, whether a way was written into counted; forms: of the goals told, as tell
+  compares them with the goals under way around*)
+type book =
+ {deepest: int, innermost: int, conditional: bool, counted: bool, forms: unit Termtab.table};
 
-val no_book: book = {deepest = ~1, conditional = false, counted = false, forms = Termtab.empty};
+val no_book: book =
+  {deepest = ~1, innermost = ~1, conditional = false, counted = false, forms = Termtab.empty};
 
 (*books of one thing met*)
 fun depth_book d : book =
-  {deepest = d, conditional = false, counted = false, forms = Termtab.empty};
+  {deepest = d, innermost = ~1, conditional = false, counted = false, forms = Termtab.empty};
+fun nesting_book n : book =
+  {deepest = ~1, innermost = n, conditional = false, counted = false, forms = Termtab.empty};
 val condition_book: book =
-  {deepest = ~1, conditional = true, counted = false, forms = Termtab.empty};
-val counted_book: book = {deepest = ~1, conditional = false, counted = true, forms = Termtab.empty};
+  {deepest = ~1, innermost = ~1, conditional = true, counted = false, forms = Termtab.empty};
+val counted_book: book =
+  {deepest = ~1, innermost = ~1, conditional = false, counted = true, forms = Termtab.empty};
 fun form_book t : book =
-  {deepest = ~1, conditional = false, counted = false, forms = Termtab.make [(t, ())]};
+  {deepest = ~1, innermost = ~1, conditional = false, counted = false,
+   forms = Termtab.make [(t, ())]};
 
 (*b joined into the book b'.  b' is the larger one where a search notes what it meets, and
   Termtab.merge adds its second table into its first*)
 fun join_books (b: book) (b': book) : book =
-  {deepest = Int.max (#deepest b, #deepest b'), conditional = #conditional b orelse #conditional b',
-   counted = #counted b orelse #counted b', forms = Termtab.merge (K true) (#forms b', #forms b)};
+  {deepest = Int.max (#deepest b, #deepest b'), innermost = Int.max (#innermost b, #innermost b'),
+   conditional = #conditional b orelse #conditional b', counted = #counted b orelse #counted b',
+   forms = Termtab.merge (K true) (#forms b', #forms b)};
 
 (*the one way to write into books: a book joined into each of them, the search's own and those
   of the searches around it (4.4 of the cache plan)*)
@@ -3970,11 +3997,13 @@ fun count_closings_for_tests counters = Closings_Counter.put (SOME counters);
   search gives what it has, and a search inside another one gives nothing and raises STOP.  A
   search inside another one finds nothing where the goal whose closing starts it has reached
   concept_fact_max_search_distance, as the kernel makes no step with goals from such a goal
-  (5.7): its depth is judged at the entrance.  With the result: the keys that the search has
-  made, the goals that it and the searches inside it have told, and, where a counter of goals
-  has stopped it, the way of what the call counted last, where the counter stopped it; and
-  the trace of the result (trace_applied or trace_unproved), silent where the search was
-  stopped or does not trace; and its book*)
+  (5.7): its depth is judged at the entrance.  Nor does it find anything where more searches
+  than concept_fact_max_nesting_depth stand around it; with concept_fact_trace the outermost
+  search says so once, whatever its result (trace_nesting).  With the result: the keys that the
+  search has made, the goals that it and the searches inside it have told, and, where a counter
+  of goals has stopped it, the way of what the call counted last, where the counter stopped
+  it; and the trace of the result (trace_applied or trace_unproved), silent where the search
+  was stopped or does not trace; and its book*)
 fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (call: around) ctxt0
     prop =
     let
@@ -4003,11 +4032,11 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
       val ctxt =
         Around.put NONE ctxt0 |> Premise_States.put NONE |> Config.put goal_from_simp false;
       val thy = Proof_Context.theory_of ctxt;
+      (*whether this is the outermost search of a call that traces; the option is read once, here*)
+      val outermost_trace = is_none around andalso Config.get ctxt0 Concept_Type.trace;
       (*whether this search traces: only the outermost search with conditions, the one of a
-        concept_fact method, attribute or instance proof, not one of simp or of a closing; the
-        option is read once, here*)
-      val trace =
-        is_none around andalso not unconditional andalso Config.get ctxt0 Concept_Type.trace;
+        concept_fact method, attribute or instance proof, not one of simp or of a closing*)
+      val trace = outermost_trace andalso not unconditional;
       (*whether a counter of goals open here has reached its bound: that of the call, or that
         of a closing around this search*)
       fun out_of_goals () = not (room_for Goal_Count.room 0 ctxt);
@@ -4471,15 +4500,19 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
               (prop :: key_terms (cache_key_of args call ctxt0))));
       val distance_bound = Config.get ctxt max_search_distance;
       val max_solutions = Config.get ctxt max_solution_number;
+      val nesting_bound = Config.get ctxt max_nesting_depth;
       (*a search that gives up while the selector Simpset rewrites a condition of this one goes
         through this one, with the marks of this one.  The top goal stands under the premises
         in force here, with no wrapper of its own*)
       (*the depth of the goal whose closing starts this search, one step above its start*)
       val from = start_dist + start_steps - 1;
       val _ = note (depth_book from);
+      val searches_around = length levels;
+      val _ = note (nesting_book searches_around);
       val found =
-        if is_some around andalso from >= distance_bound then
-          Kernel.Failed (Kernel.No_Plan {cut = NONE, unproved = []})
+        if is_some around andalso
+          (from >= distance_bound orelse searches_around > nesting_bound)
+        then Kernel.Failed (Kernel.No_Plan {cut = NONE, unproved = []})
         else
           Kernel.search
            {key = key,
@@ -4587,7 +4620,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
               val otherwise = Lazy.lazy (fn () => shows_otherwise shown);
               val at_end = unless_stopped (map (close_literal otherwise) conditions);
             in
-              if is_none around then
+              if outermost_trace then
                 trace_conditions ctxt
                   {steps = #bound closing, goals = #condition_solver_goal_limit options}
                   derivation (map_filter #2 at_end)
@@ -4609,6 +4642,10 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
                   Kernel.No_Plan {cut, unproved} =>
                     trace_unproved trace ctxt prop leaps cut unproved
                 | Kernel.Stopped => K ())));
+      val _ =
+        if outermost_trace andalso #innermost (! book) > nesting_bound then
+          trace_nesting ctxt prop nesting_bound
+        else ();
     in
       (result,
         {keys = ! key_count, goals = the_default 0 (Goal_Count.count ctxt0) - goals_before,
@@ -4624,14 +4661,15 @@ type counts = {keys: int, goals: int, way: Intro.entry list};
 
 (*A search as the cache keeps it (4.4 of the cache plan): what it gave; the simplifier steps
   that it counted on the counters open at its entrance; where it started, its distance and its
-  number of steps added up, and how much deeper its book goes; its distance, where its book has
-  a step that leaves a condition; the forms of its book; the way that it, with the searches
+  number of steps added up, and how much deeper its book goes; how many searches stood around
+  it, and how many more around the innermost one inside it; its distance, where its book has a
+  step that leaves a condition; the forms of its book; the way that it, with the searches
   inside it, wrote last into counted, without the way of its top goal, where its book has one;
   the indexes of the variables of what it found that are not its goal's (left_indexes)*)
 type record =
  {key: cache_key, result: found Intro.result * counts, steps: int, start: int, depth: int,
-  conditional: int option, forms: unit Termtab.table, way: Intro.entry list option,
-  left: int list lazy};
+  searches_around: int, nested: int, conditional: int option, forms: unit Termtab.table,
+  way: Intro.entry list option, left: int list lazy};
 
 (*the terms of what a search found that are in hand without making a lazy value.  Every
   schematic variable of what it found stands in one of them: the theorem of a step concludes
@@ -4705,10 +4743,12 @@ fun as_anew ctxt prop left (result as (Intro.Found {value, cut_short}, counts)) 
           (Intro.Found {value = renumbered ctxt prop old value, cut_short = cut_short}, counts))
   | as_anew _ _ _ result = result;
 
-(*the book of a record, moved to the start of the place where it is given*)
-fun moved_book start ({depth, conditional, way, forms, ...}: record) : book =
-  {deepest = start + depth, conditional = is_some conditional, counted = is_some way,
-   forms = forms};
+(*the book of a record, moved to the place where it is given: its start, the number of searches
+  around it*)
+fun moved_book start searches_around
+    ({depth, nested, conditional, way, forms, ...}: record) : book =
+  {deepest = start + depth, innermost = searches_around + nested,
+   conditional = is_some conditional, counted = is_some way, forms = forms};
 
 (*the records of the searches of one execution, by their goals, the earliest first (4.10 of
   the cache plan)*)
@@ -4747,15 +4787,17 @@ val cache_for_tests = Config.declare_bool ("concept_fact_cache", \<^here>) (K tr
 (*A search through the cache (4.5 to 4.7 of the cache plan).  A record of the goal and the key
   is given where it stands to this place as to its own: no form of its book is under way
   around; where its search fitted below concept_fact_max_search_distance, this one fits too,
-  else this one starts where that one did; where its book has a step that leaves a condition,
-  this one starts from that one's distance; the simplifier steps that it counted are within
-  the room of the counters open here, and so are its goals, for a search inside another one,
-  which counts them there.  The hit pays them, notes the book of the record, moved to this
-  start (moved_book), as the search would have noted it, writes its way into counted, and
-  gives what the record found with the variables that are not the goal's under new indexes
-  (as_anew).  Else the search is made, on a meter of simplifier steps; it is kept where it
-  gives its result, no form of its book is under way around, and no counter of simplifier
-  steps open at its entrance has reached its bound*)
+  else this one starts where that one did; where it fitted within
+  concept_fact_max_nesting_depth, this one fits too, else as many searches stand around this
+  one as around that one; where its book has a step that leaves a condition, this one starts
+  from that one's distance; the simplifier steps that it counted are within the room of the
+  counters open here, and so are its goals, for a search inside another one, which counts them
+  there.  The hit pays them, notes the book of the record, moved to this place (moved_book), as
+  the search would have noted it, writes its way into counted, and gives what the record found
+  with the variables that are not the goal's under new indexes (as_anew).  Else the search is
+  made, on a meter of simplifier steps; it is kept where it gives its result, no form of its
+  book is under way around, and no counter of simplifier steps open at its entrance has reached
+  its bound*)
 fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
   let fun without_book (found, counts, report, _: book) = (found, counts, report) in
     (case Cache.get ctxt0 of
@@ -4770,13 +4812,18 @@ fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
             val {dist = start_dist, steps = start_steps, way = start_way} = start_of levels;
             val start = start_dist + start_steps;
             val distance_bound = Config.get ctxt0 max_search_distance;
+            val searches_around = length levels;
+            val nesting_bound = Config.get ctxt0 max_nesting_depth;
             (*no form of a book is that of a goal under way around, as tell compares them*)
             fun apart forms = Termtab.forall (null o marks_at levels o #1) forms;
             fun usable ({key = key', result = (_, {goals, ...}), steps, start = start', depth,
-                conditional, forms, ...}: record) =
+                searches_around = searches_around', nested, conditional, forms, ...}: record) =
               same_key (key', key) andalso apart forms andalso
               (if start' + depth < distance_bound then start + depth < distance_bound
                else start = start') andalso
+              (if searches_around' + nested <= nesting_bound
+               then searches_around + nested <= nesting_bound
+               else searches_around = searches_around') andalso
               (case conditional of SOME d => d = start_dist | NONE => true) andalso
               (not inner orelse room_for Goal_Count.room goals ctxt0) andalso
               room_for Simp_Steps.room steps ctxt0;
@@ -4785,7 +4832,7 @@ fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
               SOME (record as {result = result as (_, {goals, ...}), steps, way, left, ...}) =>
                (if inner then Goal_Count.charge goals ctxt0 else ();
                 Simp_Steps.charge steps ctxt0;
-                note books (moved_book start record);
+                note books (moved_book start searches_around record);
                 (case way of SOME w => if inner then counted := w @ start_way else () | NONE => ());
                 (*a search that traces is never recorded: nothing is to be said here*)
                 as_anew ctxt0 prop left result |> (fn (found, counts) => (found, counts, K ())))
@@ -4793,12 +4840,14 @@ fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
                 let
                   val _ = Option.app (ignore o Unsynchronized.inc) (Made_Counter.get ctxt0);
                   val (ctxt1, read_steps) = Simp_Steps.meter ctxt0;
-                  val (found, counts, report, {deepest, conditional, counted = wrote, forms}) =
+                  val (found, counts, report,
+                      {deepest, innermost, conditional, counted = wrote, forms}) =
                     searched args call ctxt1 prop;
                   val result = (found, counts);
                   val record: record =
                     {key = key, result = result, steps = read_steps (), start = start,
-                     depth = deepest - start,
+                     depth = deepest - start, searches_around = searches_around,
+                     nested = innermost - searches_around,
                      conditional = if conditional then SOME start_dist else NONE, forms = forms,
                      way =
                       if wrote then

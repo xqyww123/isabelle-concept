@@ -155,6 +155,7 @@ ML \<open>
        other_int Concept_Search.condition_solver_goal_limit),
      ("concept_fact_max_search_distance", other_int Concept_Search.max_search_distance),
      ("concept_fact_max_solution_number", other_int Concept_Search.max_solution_number),
+     ("concept_fact_max_nesting_depth", other_int Concept_Search.max_nesting_depth),
      ("concept_fact_condition_solver_step_limit",
        other_int Concept_Type.condition_solver_step_limit),
      ("concept_selector_simp_step_limit", other_int Concept_Type.selector_simp_step_limit),
