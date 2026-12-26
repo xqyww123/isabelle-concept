@@ -3,10 +3,10 @@ theory Closing_Level_Test
 begin
 
 text \<open>A closing of a condition runs in the level of its search: a search that it starts is a
-  search inside, which sees the goal whose steps are made as under way, starts one step further
-  and is refused beyond the bound on the distance and the steps.  A give-up that reaches a
-  closing leaves the condition open; the marks of searches around go on to the search; such an
-  outcome is recorded as a run that gave none.
+  search inside, which sees the goal whose steps are made, and the top goal while it is
+  unsolved, as under way, starts one step further and is refused beyond the bound on the
+  distance and the steps.  A give-up that reaches a closing leaves the condition open; the marks
+  of searches around go on to the search; such an outcome is recorded as a run that gave none.
 
   The procedure level_fact here is a stand-in for the solver concept_fact of the simpset: a
   procedure on the concept predicate m, in the simpset of the context, which searches without
@@ -34,10 +34,10 @@ text \<open>The rules.  D-a: at_m on dt S, whose condition the clause m.unit clo
   proves m (dt S), by dt_m; that fact is no fact in hand.  D-d on the goal itself: the closing
   of the condition of dd_m meets dd_cond, whose condition is the goal m (dd S).  D-d through an
   ancestor: the condition of db_m needs m (da S), the goal of which m (db S) is a premise;
-  eb_n solves m (eb S) beside it, one step later (through en_m).  P1: the closing of the
-  condition of pc_m meets pp_m, whose condition is a new goal each time.  Three
-  levels: xk_eq is an equation of the selector Simpset, whose condition m (kc S) the procedure
-  middle_kc proves by a search; the closing of the condition of kc_m meets kcond_o3, whose
+  eb_n solves m (eb S) beside it, one step later (through en_m); tt_m puts m (tt S) above
+  m (da S).  P1: the closing of the condition of pc_m meets pp_m, whose condition is a new goal each
+  time.  Three levels: xk_eq is an equation of the selector Simpset, whose condition m (kc S) the
+  procedure middle_kc proves by a search; the closing of the condition of kc_m meets kcond_o3, whose
   condition is the top goal m (o3 S).  The memo: mg_cond and nz_cond.  A closing that reaches
   its bound: the closing of the condition of rb_m meets rb_cond, whose first condition m (nb S) a
   search inside proves, and whose second one lv_loop rewrites until the bound of the closing.
@@ -51,6 +51,7 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and da :: "'a m \<Rightarrow> 'a m"
     and db :: "'a m \<Rightarrow> 'a m"
     and dbcond :: "'a m \<Rightarrow> bool"
+    and tt :: "'a m \<Rightarrow> 'a m"
     and ea :: "'a m \<Rightarrow> 'a m"
     and eb :: "'a m \<Rightarrow> 'a m"
     and en :: "'a m \<Rightarrow> 'a m"
@@ -86,6 +87,7 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and da_m: "m (db G) \<Longrightarrow> m (da G)"
     and db_m: "dbcond G \<Longrightarrow> m (db G)"
     and db_cond: "m (da G) \<Longrightarrow> dbcond G"
+    and tt_m: "m (da G) \<Longrightarrow> m (tt G)"
     and ea_m: "m (eb G) \<Longrightarrow> m (ea G)"
     and eb_n: "m (en G) \<Longrightarrow> m (eb G)"
     and en_m: "m G \<Longrightarrow> m (en G)"
@@ -116,7 +118,7 @@ axiomatization at :: "'a m \<Rightarrow> 'a \<Rightarrow> 'a m"
     and lv_loop: "lv k = lv (Suc k)"
 
 declare at_m [concept_intro] and dt_m [concept_intro] and dd_m [concept_intro]
-declare da_m [concept_intro] and db_m [concept_intro]
+declare da_m [concept_intro] and db_m [concept_intro] and tt_m [concept_intro]
 declare ea_m [concept_intro] and eb_n [concept_intro] and eb_m [concept_intro]
 declare en_m [concept_intro]
 declare pc_m [concept_intro] and pd_m [concept_intro]
@@ -321,10 +323,11 @@ structure I = Concept_Reasoner;
 (*the closing of the call sites of the package, its option on the steps at the default*)
 val full = Concept_Search.simplifier (SOME 400);
 
-(*result: as S.result shows it; inside: what the searches of the stand-in came to, in order*)
+(*goals: the goals told, those of the searches inside too; result: as S.result shows it; inside:
+  what the searches of the stand-in came to, in order*)
 type seen =
- {conditions: string list option, level: int * int * int, middle: string list, result: string,
-  inside: string list};
+ {conditions: string list option, level: int * int * int, goals: int, middle: string list,
+  result: string, inside: string list};
 
 (*what each case has seen, by its label*)
 val results = Unsynchronized.ref ([]: (string * seen) list);
@@ -343,15 +346,18 @@ fun case_of label {unconditional, cap} ctxt s =
       val _ = CLT.middle_outcomes := [];
       val _ = CLT.level_outcomes := [];
       val goal = S.goal ctxt s;
+      val goals_told = Unsynchronized.ref 0;
+      val counting = Concept_Search.count_goals_for_tests goals_told ctxt;
       fun search () =
         if unconditional then
-          (case Concept_Search.search_unconditional full ctxt goal of
+          (case Concept_Search.search_unconditional full counting goal of
             SOME d => I.Found {value = d, cut_short = false}
           | NONE => I.Failed I.No_Plan)
-        else Concept_Search.search {max_distance = NONE, closing = full} ctxt goal;
+        else Concept_Search.search {max_distance = NONE, closing = full} counting goal;
       val r = Timeout.apply (Time.fromSeconds 300) search ();
       (*counted before the proof*)
       val (calls, refused, deepest) = CLT.counts CLT.level;
+      val goals = ! goals_told;
       val middle = rev (! CLT.middle_outcomes);
       val inside = rev (! CLT.level_outcomes);
       val _ =
@@ -363,7 +369,8 @@ fun case_of label {unconditional, cap} ctxt s =
       val _ = CLT.out (label ^ ": " ^ result);
       val _ =
         CLT.out ("  the stand-in: calls " ^ string_of_int calls ^ ", refused " ^
-          string_of_int refused ^ ", greatest nesting " ^ string_of_int deepest);
+          string_of_int refused ^ ", greatest nesting " ^ string_of_int deepest ^
+          "; goals told " ^ string_of_int goals);
       val _ =
         if null inside then ()
         else CLT.out ("  the searches of the stand-in: " ^ commas inside);
@@ -373,8 +380,8 @@ fun case_of label {unconditional, cap} ctxt s =
     in
       Unsynchronized.change results
         (cons (label,
-          {conditions = conditions, level = (calls, refused, deepest), middle = middle,
-           result = result, inside = inside}))
+          {conditions = conditions, level = (calls, refused, deepest), goals = goals,
+           middle = middle, result = result, inside = inside}))
     end);
 
 val conditional = {unconditional = false, cap = 20};
@@ -416,8 +423,8 @@ fun run_all ctxt =
     case_of "D-d on the goal itself" conditional (ctxt |> simp @{thm dd_cond} |> standin)
       "m (dd S)";
     (*D-d through an ancestor: the closing at the step of m (db S) starts a search for
-      m (da S), which expands it down to m (db S), under way: it gives up.  dbcond S stays
-      open; read, it is simplified again as above.  Three calls, the nesting 2.  With eb_n
+      m (da S), the top goal, which is under way while it is unsolved: it gives up.  dbcond S
+      stays open; read, it is simplified again as above.  Three calls, the nesting 2.  With eb_n
       beside it, one step longer through en_m, the step of eb_m reaches its Done first: its
       trying runs, and the closing of ebcond S starts a search for m (ea S), under way, which
       gives up (one call, the nesting 1); then eb_n's solution, without conditions, is found:
@@ -426,6 +433,11 @@ fun run_all ctxt =
       "m (da S)";
     case_of "D-d through an ancestor, another rule solves the goal" conditional
       (ctxt |> simp @{thm eb_cond} |> standin) "m (ea S)";
+    (*The same with the ancestor m (da S) below the top goal m (tt S): the closing at the step of
+      m (db S) does not see it as under way, so the search for it goes down to m (db S) and gives
+      up there.  Three calls, the nesting 2*)
+    case_of "D-d through an ancestor below the top goal" conditional
+      (ctxt |> simp @{thm db_cond} |> standin) "m (tt S)";
     (*P1: every closing starts a search for a new goal m (pc (pf ... a)), one step further.
       Under the bound 12 the thirteenth search inside starts after 13 steps, beyond the bound,
       and is refused at its entrance: thirteen calls, the nesting 13, none refused by the cap
@@ -560,6 +572,7 @@ fun check () =
     val dd = seen "D-d on the goal itself";
     val anc = seen "D-d through an ancestor";
     val anc' = seen "D-d through an ancestor, another rule solves the goal";
+    val below = seen "D-d through an ancestor below the top goal";
     val p12 = seen "P1, the bound 12";
     val pbig = seen "P1, the bound 1000000";
     val pdist = seen "P1 at the distance 1, the bound 12";
@@ -591,6 +604,13 @@ fun check () =
       (#conditions anc = SOME ["dbcond S"] andalso #level anc = (3, 0, 2));
     expect "D-d through an ancestor loses nothing where another rule solves the goal"
       (#conditions anc' = SOME [] andalso #level anc' = (1, 0, 1));
+    (*the goals told pin it: calls and nesting are the same where that search expands the goal*)
+    expect "D-d through an ancestor: the search inside gives up on the top goal at once"
+      (#goals anc = 6 andalso #goals anc' = 4);
+    (*the goals told pin that the first search inside tells both m (da S) and m (db S)*)
+    expect "D-d through an ancestor below the top goal: the search inside goes down from it"
+      (#conditions below = SOME ["dbcond S"] andalso #level below = (3, 0, 2) andalso
+        #goals below = 8);
     expect "the memo: a failure at a deep goal is taken at neither goal's own situation"
       (#inside memo4 = ["none", "found"]);
     expect "P1 ends under the bound 12, the cap refusing nothing"

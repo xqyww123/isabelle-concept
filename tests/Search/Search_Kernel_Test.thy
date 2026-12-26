@@ -848,27 +848,33 @@ ML \<open>
   val _ = K.search (problem looking (K gain) steps_of_five) (limits 10) top;
   val _ = @{assert} (! seen = ["at 3 after 2; under way 2 2 2, 0 0 0"]);
 
-  (*the steps of a goal are asked for at its distance and steps, with the goal alone under way,
-    at its entry; each goal once*)
-  val asked_steps = Unsynchronized.ref ([]: (int * int * int * (int * (int * int)) list) list);
-  val _ =
+  (*the steps of a goal are asked for at its distance and steps, with the goal and the unsolved
+    top goal under way, each at its entry; each goal once*)
+  fun asked_steps rules =
     let
+      val asked = Unsynchronized.ref ([]: (int * int * int * (int * (int * int)) list) list);
       val {key, steps = steps_of, solved, simplify, as_written, reading, judged, trace,
         unconditional} =
-        problem (K I) (K gain) steps_of_five;
-    in
-      K.search
-       {key = key, solved = solved, simplify = simplify,
-        as_written = as_written, reading = reading, judged = judged, trace = trace,
-        unconditional = unconditional,
-        steps = fn situation as {dist, steps, under_way, ...} => fn goal =>
-          (Unsynchronized.change asked_steps (cons (goal, dist, steps, under_way));
-           steps_of situation goal)}
-       (limits 10) top
-    end;
-  val _ = @{assert} (sort (int_ord o apply2 #1) (! asked_steps) =
-    [(0, 0, 0, [(0, (0, 0))]), (1, 0, 1, [(1, (1, 0))]), (2, 2, 1, [(2, (2, 2))]),
-     (3, 0, 2, [(3, (3, 0))]), (4, 3, 2, [(4, (4, 3))])]);
+        problem (K I) (K gain) rules;
+      val _ =
+        K.search
+         {key = key, solved = solved, simplify = simplify,
+          as_written = as_written, reading = reading, judged = judged, trace = trace,
+          unconditional = unconditional,
+          steps = fn situation as {dist, steps, under_way, ...} => fn goal =>
+            (Unsynchronized.change asked (cons (goal, dist, steps, under_way));
+             steps_of situation goal)}
+         (limits 10) top;
+    in sort (int_ord o apply2 #1) (! asked) end;
+  val _ = @{assert} (asked_steps steps_of_five =
+    [(0, 0, 0, [(0, (0, 0))]), (1, 0, 1, [(1, (1, 0)), (0, (0, 0))]),
+     (2, 2, 1, [(2, (2, 2)), (0, (0, 0))]), (3, 0, 2, [(3, (3, 0)), (0, (0, 0))]),
+     (4, 3, 2, [(4, (4, 3)), (0, (0, 0))])]);
+  (*once the top goal is solved, the goal alone is under way: the rule 0 has solved the goal 0
+    when the branch of the rule 1, which ties, takes up the goal 1*)
+  val _ = @{assert}
+    (asked_steps [(0, 0, [5], 1, []), (0, 1, [6], 1, [(1, false)]), (1, 2, [], 0, [])] =
+      [(0, 0, 0, [(0, (0, 0))]), (1, 1, 1, [(1, (1, 1))])]);
 
   (*a goal that is solved without conditions is announced once, when it is solved, with what
     gives its solutions, also after the search: here every goal, the innermost first; one

@@ -144,10 +144,11 @@ type ('g, 'r, 's) solution = {rule: 'r, premises: (('g, 'r, 's) derivation, 's) 
 (*where the search stands when it asks for the key of a goal, for the steps of a goal, or for a
   condition as it is given to the user.  dist, steps: of that goal, or of the goal whose
   solution leaves the condition; under_way: goals that are being solved, each with its entry:
-  for a key, those on the branch of the goal; for steps, the goal alone, under way on every
-  branch while they are made; for a condition, none.  register: called where a mark of a search
-  around arises in this situation, with what says whether the mark is still read; it gives
-  what says, when the search ends, whether the mark counts*)
+  for a key, those on the branch of the goal; for steps, the goal and, while it is unsolved, the
+  top goal, both under way on every branch while they are made; for a condition, none.
+  register: called where a mark of a search around arises in this situation, with what says
+  whether the mark is still read; it gives what says, when the search ends, whether the mark
+  counts*)
 type 'g situation =
  {dist: int, steps: int, under_way: ('g * (int * int)) list,
   register: (unit -> bool) -> unit -> bool};
@@ -1193,6 +1194,8 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
         val _ =
           if trace then (Unsynchronized.change entered (cons (key, goal)); propose key b) else ();
         val done = Done {key = key, goal = goal, eff = eff, ncond = ncond, nrules = nrules};
+        (*the top goal is under way on every branch while it is unsolved*)
+        val top_under_way = if key = top_key orelse solved top_key then [] else [(top, top_key)];
         fun apply ({rule, premises, leap, tried, after_unconditional}: ('g, 'r, 'c) step) =
           let
             val goals = map_filter (fn Subgoal goal => SOME goal | Condition _ => NONE) premises;
@@ -1236,7 +1239,9 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
           end;
       in
         List.app apply
-          (steps_of (situation dist steps [(goal, key)] (register_for b (SOME key))) goal)
+          (steps_of
+            (situation dist steps ((goal, key) :: top_under_way) (register_for b (SOME key)))
+            goal)
       end;
 
 
@@ -4100,8 +4105,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
 
       (*A search inside an application of the solver of the call gave up: that application
         gives no more.  The marks of this search in that give-up are dropped: they can only
-        name the goal whose steps are made, and a condition that needs that goal is circular on
-        every branch.  Its marks of searches around are kept*)
+        name the goal whose steps are made or the top goal, and a condition that needs either
+        is circular on every branch.  Its marks of searches around are kept*)
       fun gave_up (situation: goal Kernel.situation) marks =
         (case #2 (split_marks marks) of
           [] => ()
