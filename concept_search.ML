@@ -1906,15 +1906,6 @@ fun premise_parts ctxt goal =
       |> List.partition (fn th => Thm.nprems_of th = 1)
     end;
 
-(*the premises of the simplifier, each by its parts where opens admits it, the latest premise
-  first; then the parts of the lookup table whose conclusions may unify with concl, the latest
-  first, none of which has premises: those without premises, then those with*)
-fun outside_parts ctxt concl =
-  (maps (fn th => if opens (Thm.prop_of th) then parts_alone ctxt th else [th])
-      (Simplifier.prems_of ctxt) @
-    Intro.lookup_candidates ctxt concl)
-  |> List.partition Thm.no_prems;
-
 (*The rules ths applied to a subgoal in their order, each by eresolution (elim), which consumes
   the first premise of the rule against a premise of the subgoal, or by resolution.  Where the
   solver gives values (for_values) and the conclusion of a rule has a schematic variable that the
@@ -1991,46 +1982,59 @@ fun literal_tac ctxt =
   the other solvers after it; on the conditions of the rules that the simplifier tries it takes
   no part*)
 val lookup_solver =
-  let
-    fun lookup_tac depth for_values ctxt =
-      CSUBGOAL (fn (goal, i) =>
-        taking_apart depth (Term.size_of_term (Logic.strip_assums_concl (Thm.term_of goal)))
-          for_values ctxt i)
-    and taking_apart depth budget for_values ctxt i st =
-      (facts_tac depth for_values ctxt APPEND'
-        then_each (match_tac ctxt sym_rules) (facts_tac depth for_values ctxt) APPEND'
-        (if budget = 0 then K no_tac
-         else
-           then_each (match_tac ctxt intro_rules)
-             (taking_apart depth (budget - 1) for_values ctxt) APPEND'
-           then_each (match_tac ctxt existential_rules)
-             (taking_apart depth (budget - 1) true ctxt))) i st
-    and facts_tac depth for_values ctxt =
-      CSUBGOAL (fn (goal, i) =>
-        let
-          val concl = Envir.beta_eta_contract (Logic.strip_assums_concl (Thm.term_of goal));
-          (*made where they are first needed*)
-          val premises = Lazy.lazy (fn () => premise_parts ctxt goal);
-          val outside = Lazy.lazy (fn () => outside_parts ctxt concl);
-          fun premise_tac j st = eresolve_tac ctxt (#1 (Lazy.force premises)) j st;
-          fun outside_tac j st = resolve_tac ctxt (#1 (Lazy.force outside)) j st;
-          fun premise_rules j st = rules_tac ctxt true for_values (#2 (Lazy.force premises)) j st;
-          fun outside_rules j st = rules_tac ctxt false for_values (#2 (Lazy.force outside)) j st;
-          val as_they_stand =
-            assume_tac ctxt APPEND' resolve_tac ctxt logic_facts APPEND'
-            eresolve_tac ctxt @{thms FalseE} APPEND' premise_tac APPEND' outside_tac APPEND'
-            literal_tac ctxt;
-          val as_rules =
-            if depth = 0 orelse flexible concl then K no_tac
-            else
-              let val below = lookup_tac (depth - 1) for_values ctxt
-              in then_each premise_rules below APPEND' then_each outside_rules below end;
-        in (as_they_stand APPEND' as_rules) i end);
-  in
-    Simplifier.mk_solver "concept_fact lookup" (fn ctxt =>
+  Simplifier.mk_solver "concept_fact lookup" (fn ctxt =>
+    let
+      (*the premises of the simplifier, each by its parts where opens admits it, the latest
+        premise first: those without premises, then those with; made once in a call, as the
+        solver of HOL reads them, where they are first needed*)
+      val simp_prems =
+        Lazy.lazy (fn () =>
+          Simplifier.prems_of ctxt
+          |> maps (fn th => if opens (Thm.prop_of th) then parts_alone ctxt th else [th])
+          |> List.partition Thm.no_prems);
+      fun lookup_tac depth for_values =
+        CSUBGOAL (fn (goal, i) =>
+          taking_apart depth (Term.size_of_term (Logic.strip_assums_concl (Thm.term_of goal)))
+            for_values i)
+      and taking_apart depth budget for_values i st =
+        (facts_tac depth for_values APPEND'
+          then_each (match_tac ctxt sym_rules) (facts_tac depth for_values) APPEND'
+          (if budget = 0 then K no_tac
+           else
+             then_each (match_tac ctxt intro_rules)
+               (taking_apart depth (budget - 1) for_values) APPEND'
+             then_each (match_tac ctxt existential_rules)
+               (taking_apart depth (budget - 1) true))) i st
+      and facts_tac depth for_values =
+        CSUBGOAL (fn (goal, i) =>
+          let
+            val concl = Envir.beta_eta_contract (Logic.strip_assums_concl (Thm.term_of goal));
+            (*made where they are first needed*)
+            val premises = Lazy.lazy (fn () => premise_parts ctxt goal);
+            fun premise_tac j st = eresolve_tac ctxt (#1 (Lazy.force premises)) j st;
+            (*the premises of the simplifier first; then the parts of the lookup table whose
+              conclusions may unify with concl, the latest first, none of which has premises*)
+            fun outside_tac j st =
+              resolve_tac ctxt (#1 (Lazy.force simp_prems) @ Intro.lookup_candidates ctxt concl)
+                j st;
+            fun premise_rules j st =
+              rules_tac ctxt true for_values (#2 (Lazy.force premises)) j st;
+            fun outside_rules j st =
+              rules_tac ctxt false for_values (#2 (Lazy.force simp_prems)) j st;
+            val as_they_stand =
+              assume_tac ctxt APPEND' resolve_tac ctxt logic_facts APPEND'
+              eresolve_tac ctxt @{thms FalseE} APPEND' premise_tac APPEND' outside_tac APPEND'
+              literal_tac ctxt;
+            val as_rules =
+              if depth = 0 orelse flexible concl then K no_tac
+              else
+                let val below = lookup_tac (depth - 1) for_values
+                in then_each premise_rules below APPEND' then_each outside_rules below end;
+          in (as_they_stand APPEND' as_rules) i end);
+    in
       (fn i => REPEAT_DETERM (match_tac ctxt @{thms simp_impliesI} i)) THEN'
-      CSUBGOAL (fn (goal, i) => lookup_tac 2 (Term.is_schematic (Thm.term_of goal)) ctxt i))
-  end;
+      CSUBGOAL (fn (goal, i) => lookup_tac 2 (Term.is_schematic (Thm.term_of goal)) i)
+    end);
 
 (*HOL's unsafe solver with the facts in hand of the context where it runs among the
   premises of its simplifier, as lin_arith runs with the facts arith (lin_arith.ML,
@@ -2039,7 +2043,7 @@ val lookup_solver =
   tries, and gives a variable that the rule has in its conditions alone its value; nothing
   else sees the facts there: no rewriting, no procedure, not arithmetic, and no solver that
   starts a search.  The premises of the simplifier come first, so a hypothesis in force
-  instantiates such a variable before a fact in hand does, as in outside_parts; the solver
+  instantiates such a variable before a fact in hand does, as in lookup_solver; the solver
   reads nothing of its simpset but the premises*)
 fun with_facts_in_hand s =
   if Simplifier.eq_solver (s, Simpdata.unsafe_solver) then
@@ -2321,15 +2325,6 @@ fun same_numerals ctxt numeral_of eq =
 fun may_close ctxt goal_variable numeral_of eq =
   to_closing goal_variable eq orelse is_some (same_numerals ctxt numeral_of eq);
 
-(*f memoised by its argument*)
-fun memoised f =
-  let val table = Unsynchronized.ref Termtab.empty in
-    fn t =>
-      (case Termtab.lookup (! table) t of
-        SOME r => r
-      | NONE => let val r = f t in Unsynchronized.change table (Termtab.update (t, r)); r end)
-  end;
-
 (*The entries that the goal through value arguments tries (11.4 of the plan): no writing of a
   source that already has a literal step on the goal, neither the source nor its shape; of the
   other sources, none whose forms leave an equation open and that has a shape, which is tried
@@ -2471,7 +2466,7 @@ fun steps
       in make (map_index I prems) true end;
 
     (*the numeral writings of the goal's value arguments, each made once for the goal*)
-    val goal_numeral = memoised (numeral_writing ctxt);
+    val goal_numeral = Termtab.apply_unsynchronized_cache (numeral_writing ctxt);
 
     (*The argument equations w = u of a matched rule, its first premises, one for each of forms
       (CONCEPT_SKELETON_MATCHING_PLAN.md 2.1, 2.2, 11.4): those that forms has a theorem of,
@@ -2859,15 +2854,10 @@ fun kernel_of wrapper (Intro.Goal {solutions, ...}) =
   proposition for the user, the Hi the premises in force where the search started*)
 type found = {derivation: Intro.derivation, closed: thm list};
 
-(*whether the theorem of a closing is that of a proposition, and that proposition from it, the
-  hypotheses in force assumed*)
+(*whether the theorem of a closing is that of a proposition, which Intro.in_force makes of it*)
 fun closes prop th =
   let val n = Thm.nprems_of th - Logic.count_prems prop
   in n >= 0 andalso funpow n (#2 o Logic.dest_implies) (Thm.prop_of th) aconv prop end;
-
-fun in_force prop th =
-  Drule.implies_elim_list th
-    (map Thm.assume (take (Thm.nprems_of th - Logic.count_prems prop) (Thm.cprems_of th)));
 
 (*The conditions that a derivation leaves, made simpler (4.3 of the search plan), without
   those that are closed, each as a proposition for the user in the order in which the
@@ -3102,7 +3092,7 @@ fun tidy ctxt ({derivation, closed}: found) =
             (*a literal holds by the theorem of its closing, else by assumption*)
             fun held lit =
               (case closed_by lit of
-                SOME th => in_force (fix (prop lit)) (freeze th)
+                SOME th => Intro.in_force (fix (prop lit)) (freeze th)
               | NONE => Thm.assume (cert (prop lit)));
           in
             with_facts (map (fn lit => (lit, fact lit (held lit))) conj) []
@@ -4470,19 +4460,10 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         selector_equation makes of it, made once in this search for each, in start_situation:
         one that becomes True stays where it is, as True.  Where a counter of goals stops it, the
         hypothesis stays as written in this search*)
-      val hyp_simps = Unsynchronized.ref (Termtab.empty: Intro.equation option Termtab.table);
-      fun hyp_simp h =
-        (case Termtab.lookup (! hyp_simps) h of
-          SOME made => made
-        | NONE =>
-            let
-              val made =
-                Option.map Lazy.value
-                  (selector_equation
-                    (inside start_way start_situation)
-                    h)
-                handle Kernel.STOP => NONE;
-            in Unsynchronized.change hyp_simps (Termtab.update (h, made)); made end);
+      val hyp_simp =
+        Termtab.apply_unsynchronized_cache (fn h =>
+          Option.map Lazy.value (selector_equation (inside start_way start_situation) h)
+            handle Kernel.STOP => NONE);
 
       (*A goal of this search solved without conditions serves the goals of its proposition at
         which what its solution uses is in force*)
@@ -4496,13 +4477,11 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
         end;
 
       (*the names of the parameters that open_premise gives: fresh in the free variables of
-        what this search reads at its place, which are the terms of its key in the cache, by
-        their clean names (Name.variant varies those)*)
+        what this search reads at its place, which are the terms of its key in the cache*)
       val names =
         Unsynchronized.ref
           (Name.build_context
-            (fold (Term.fold_aterms (fn Free (x, _) => Name.declare (Name.clean x) | _ => I))
-              (prop :: key_terms (cache_key_of args call ctxt0))));
+            (fold Term.declare_free_names (prop :: key_terms (cache_key_of args call ctxt0))));
       val distance_bound = Config.get ctxt max_search_distance;
       val max_solutions = Config.get ctxt max_solution_number;
       val nesting_bound = Config.get ctxt max_nesting_depth;
@@ -5049,8 +5028,10 @@ fun backward_rules ctxt pattern : rule list =
           else
             let
               val q = Intro.structure_query thy t;
-              val simplified = memoised (Option.join o try (Intro.simplify_value ctxt));
-              val numeral = memoised (numeral_writing ctxt);
+              val simplified =
+                Termtab.apply_unsynchronized_cache
+                  (Option.join o try (Intro.simplify_value ctxt));
+              val numeral = Termtab.apply_unsynchronized_cache (numeral_writing ctxt);
               val tried = tried_through_values of_theory (fn () => map #rule literal);
               fun through_structure (entry as {rule, ...}: Intro.entry) =
                 let val (_, _, s) = the (Intro.dest_fact thy (Thm.concl_of rule)) in

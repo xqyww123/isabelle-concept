@@ -147,6 +147,7 @@ sig
   val map_derivation: (term -> term) -> (thm -> thm) -> derivation -> derivation
   val prop_of_formula: Proof.context -> term -> thm -> thm
   val disj_elim: thm -> thm -> thm -> thm
+  val in_force: term -> thm -> thm
   val goal_thm: Proof.context -> derivation -> thm -> thm
   datatype failure = No_Plan | Stopped | Not_Concept_Goal
   datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure
@@ -3099,6 +3100,10 @@ fun disj_elim th thP thQ =
       [th, thP, thQ]
   end;
 
+(*the proposition prop from the theorem of its closing, whose first premises are the hypotheses
+  in force: these assumed*)
+fun in_force prop th = Thm.assume_prems (Thm.nprems_of th - Logic.count_prems prop) th;
+
 (*The goal of a derivation without schematic variables, from a theorem of its conditions as
   conditions_of gives them.  Every step takes its theorem as the derivation has it: the
   rule of a solution on the theorems of its premises, the equation of a condition backwards, that
@@ -3137,11 +3142,7 @@ fun goal_thm ctxt (Goal {solutions, ...}) conditions =
     and premise_thm (Remaining (condition as {simp, closed, ...})) _ th =
           backwards simp
             (case closed of
-              SOME th' =>
-                Drule.implies_elim_list th'
-                  (map Thm.assume
-                    (take (Thm.nprems_of th' - Logic.count_prems (shown_condition condition))
-                      (Thm.cprems_of th')))
+              SOME th' => in_force (shown_condition condition) th'
             | NONE => prop_of_formula ctxt (shown_condition condition) th)
       | premise_thm (Concept {params, hyps, derivation}) prem th =
           let
