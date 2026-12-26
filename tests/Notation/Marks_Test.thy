@@ -3285,4 +3285,55 @@ val _ =
   end;
 \<close>
 
+section \<open>Variables of a proof named like the package's own (audit N2, N3, N4)\<close>
+
+text \<open>A variable fixed in a proof has an internal name: \<open>structure_1__\<close> for \<open>fix structure_1\<close>, the
+  name a copy of a mark's structure would get, \<open>copy0_0__\<close> the name of a closure's slot.  The
+  copies and slots are named apart from the variables of the context and of the structure.  A
+  binder that a message opens is named apart from the structures of the sources.\<close>
+
+definition mpick :: "'a mon \<Rightarrow> 'a mon \<Rightarrow> 'a mon" where "mpick G H = G"
+consts gpair :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a grp"
+
+ML \<open>
+val ctxt = \<^context>;
+fun in_proof fixes =
+  #2 (Proof_Context.add_fixes
+    (map (fn (x, T) => (Binding.name x, SOME (Syntax.read_typ ctxt T), NoSyn)) fixes)
+    (Variable.set_body true ctxt));
+val _ = check "a copy named apart from a variable of the proof in the structure"
+  (reads_prop (in_proof [("structure_1", "nat mon")])
+    "mon (mpick structure_1 H) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::nat) \<otimes> y = z"
+    "mon (mpick structure_1 H) \<Longrightarrow> mon.mult (mpick structure_1 H) (x::nat) y = z");
+(*type inference reads the type of a fixed variable by its name*)
+val _ = check "a copy named apart from a variable of the proof elsewhere"
+  (reads_prop (in_proof [("structure_1", "int mon")])
+    "mon (mpick G H) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::nat) \<otimes> y = z"
+    "mon (mpick G H) \<Longrightarrow> mon.mult (mpick G H) (x::nat) y = z");
+val _ = check "a slot of a closure named apart from a variable of the proof"
+  (reads_prop (in_proof [("copy0_0", "'a grp")])
+    "grp (gpair copy0_0 B) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes> y = z"
+    "grp (gpair copy0_0 B) \<Longrightarrow> mon.mult (grp.mon (gpair copy0_0 B)) (x::'a) y = z");
+(*the type error prints the operator: the bound variable's structure is written, as for a binder
+  of another name; the bare form would read the mark's structure G, or the stand-in S for the
+  copy of the abstraction in the mark's structure*)
+fun type_error_is name s operator =
+  let
+    val msg = message (fn () => Syntax.read_prop ctxt s);
+    val expected =
+      cat_lines
+        ["Type unification failed: Clash of types \"bool\" and \"_ \<Rightarrow> _\"", "",
+         "Type error in application: incompatible operand type", "",
+         "Operator:  " ^ operator, "Operand:   True :: bool", ""];
+  in check (name ^ ", got:\n" ^ msg) (msg = expected) end;
+val _ =
+  type_error_is "a binder named like the structure of a mark"
+    "mon G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<lambda>G :: 'a mon. carrier\<^bsub>G\<^esub>) = True"
+    "(=) (\<lambda>G. carrier\<^bsub>G\<^esub>) :: ('a mon \<Rightarrow> 'a set) \<Rightarrow> bool";
+val _ =
+  type_error_is "a binder named like the stand-in for a copy in a mark's structure"
+    "mon (h (\<lambda>x::nat. x)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<lambda>S::nat \<Rightarrow> nat. carrier\<^bsub>h S\<^esub>) = True"
+    "(=) (\<lambda>S. carrier\<^bsub>h S\<^esub>) :: ((nat \<Rightarrow> nat) \<Rightarrow> ??'a set) \<Rightarrow> bool";
+\<close>
+
 end

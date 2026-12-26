@@ -154,16 +154,22 @@ fun copy_binder_types ctxt =
 
 (** the classification known before type inference (SPEC_v4 3.3) **)
 
+(*a type that inference treats as open, as Type_Infer_Context.prepare_typ: a dummy, Type_Infer.anyT,
+  an inference parameter*)
+fun open_type (Type ("dummy", [])) = true
+  | open_type (TFree ("'_dummy_", _)) = true
+  | open_type T = Type_Infer.is_paramT T;
+
 (*3.3.1: a variable's declared type*)
 fun declared ctxt (Free (x, T)) =
       (case Proof_Context.def_type ctxt (x, ~1) of
         SOME U => if U = dummyT then NONE else SOME U
-      | NONE => if T = dummyT orelse Type_Infer.is_paramT T then NONE else SOME T)
+      | NONE => if open_type T then NONE else SOME T)
   | declared ctxt (Var (xi, T)) =
       (case Proof_Context.def_type ctxt xi of
         SOME (Type ("_polymorphic_", [U])) => SOME U
       | SOME U => if U = dummyT then NONE else SOME U
-      | NONE => if T = dummyT orelse Type_Infer.is_paramT T then NONE else SOME T)
+      | NONE => if open_type T then NONE else SOME T)
   | declared _ _ = NONE;
 
 (*3.3.2: the type of a head known without inference; bs: the enclosing binders, innermost first,
@@ -235,67 +241,86 @@ fun asked ctxt bs h i =
       Option.mapPartial (owner ctxt)
         (Option.mapPartial (nth_domain ctxt i) (head_type ctxt bs h)));
 
-(*the asks at the direct occurrences in t: add lev u d for an occurrence u (position constraints
-  stripped) at which d is asked, lev binders below the top of t; requirement (b): one walk
-  serves every variable*)
-fun fold_asks ctxt bs0 add t0 acc0 =
+(*paths from a member's root, reversed: 0 function, 1 argument, 2 body; those of argument i of n
+  and of the head of an application of n arguments, from the application's*)
+fun arg_rpath n i = cons 1 o funpow (n - 1 - i) (cons 0);
+fun head_rpath n = funpow n (cons 0);
+
+(*a node of the batch: its member and its reversed path (site)*)
+structure Pathtab = Table(type key = int * int list val ord = prod_ord int_ord (list_ord int_ord));
+
+(*the asks at the direct occurrences in the member m of the batch: add nodes u d for an
+  occurrence u (position constraints stripped) at which d is asked, nodes those of its enclosing
+  binders, innermost first; binder node T at each binder, of slot T; requirement (b): one walk
+  serves every variable and every binder (SPEC_v4 3.8)*)
+fun fold_asks ctxt binder add m t0 acc0 =
   let
-    fun walk lev bs t acc =
+    fun walk nodes bs rp t acc =
       (case t of
-        Abs (_, T, b) => walk (lev + 1) ((T, dummyT) :: bs) b acc
+        Abs (_, T, b) =>
+          walk ((m, rp) :: nodes) ((T, dummyT) :: bs) (2 :: rp) b (binder (m, rp) T acc)
       | c $ u =>
-          if is_pos c then walk lev bs u acc
+          if is_pos c then walk nodes bs (1 :: rp) u acc
           else
             (case written c of
               SOME T =>
-                walk lev bs u
-                  (case owner ctxt T of SOME d => add lev (strip_pos u) d acc | NONE => acc)
+                walk nodes bs (1 :: rp) u
+                  (case owner ctxt T of SOME d => add nodes (strip_pos u) d acc | NONE => acc)
             | NONE =>
                 let
                   val (h, args) = spine t;
+                  val n = length args;
                   fun ask (i, a) =
-                    (case asked ctxt bs h i of SOME d => add lev (strip_pos a) d | NONE => I);
-                  val acc1 = fold_index ask args acc;
-                  val acc2 =
-                    (case strip_pos h of
-                      h' as (_ $ _) => walk lev bs h' acc1
-                    | h' as Abs _ => walk lev bs h' acc1
-                    | _ => acc1);
-                in fold (walk lev bs) args acc2 end)
+                    (case asked ctxt bs h i of SOME d => add nodes (strip_pos a) d | NONE => I);
+                  fun arg (i, a) = walk nodes bs (arg_rpath n i rp) a;
+                in
+                  acc
+                  |> fold_index ask args
+                  |> walk nodes bs (head_rpath n rp) h
+                  |> fold_index arg args
+                end)
       | _ => acc);
-  in walk 0 bs0 t0 acc0 end;
+  in walk [] [] [] t0 acc0 end;
 
-(*3.3.3: the table of the variables' concepts, free and schematic variables of the batch*)
+(*3.3.3: the table of the variables' concepts, free and schematic variables of the batch, a
+  variable at the type of the first occurrence that has one, as each occurrence constrains it
+  (Type_Infer_Context.prepare); with the asks at the bound variable of each binder of dummy slot,
+  by its node (3.3.4)*)
 fun table ctxt ts =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val atoms =
+    val types =
       fold (Term.fold_aterms (fn t =>
-        (case atom_key t of SOME k => Symtab.update (k, t) | NONE => I))) ts Symtab.empty;
-    val asks =
-      fold (fold_asks ctxt [] (fn _ => fn u => fn d =>
-        (case atom_key u of SOME k => Symtab.cons_list (k, d) | NONE => I))) ts Symtab.empty;
-    fun own (k, t) =
-      (case declared ctxt t of
-        SOME T => owner ctxt T
-      | NONE => most_specific thy (Symtab.lookup_list asks k));
-  in
-    Symtab.fold (fn kt => (case own kt of SOME d => Symtab.update (fst kt, d) | NONE => I))
-      atoms Symtab.empty
-  end;
+        (case atom_key t of
+          SOME k =>
+            Symtab.map_default (k, NONE) (fn NONE => declared ctxt t | _ => raise Symtab.SAME)
+        | NONE => I))) ts Symtab.empty;
+    fun binder node T = T = dummyT ? apsnd (Pathtab.update (node, []));
+    fun add nodes u d (asks, binders) =
+      (case (atom_key u, u) of
+        (SOME k, _) => (Symtab.cons_list (k, d) asks, binders)
+      | (NONE, Bound j) =>
+          (asks,
+            (case try (nth nodes) j of
+              SOME node => Pathtab.map_entry node (cons d) binders
+            | NONE => binders))
+      | _ => (asks, binders));
+    val (asks, binders) =
+      fold_index (fn (m, t) => fold_asks ctxt binder add m t) ts (Symtab.empty, Pathtab.empty);
+    fun own (_, SOME T) = owner ctxt T
+      | own (k, NONE) = most_specific thy (Symtab.lookup_list asks k);
+    val variables =
+      Symtab.fold (fn kT => (case own kT of SOME d => Symtab.update (fst kT, d) | NONE => I))
+        types Symtab.empty;
+  in (variables, binders) end;
 
 (*3.3.4: a bound variable's known type: its slot, else the concept type of its most specific
-  ask within the body b*)
-fun bound_known ctxt bs T b =
+  ask within its body, by the binder's node*)
+fun bound_known ctxt binders node T =
   if T <> dummyT then T
   else
-    let
-      val thy = Proof_Context.theory_of ctxt;
-      val asks =
-        fold_asks ctxt ((dummyT, dummyT) :: bs)
-          (fn lev => fn u => fn d => if u = Bound lev then cons d else I) b [];
-    in
-      (case most_specific thy asks of
+    let val thy = Proof_Context.theory_of ctxt in
+      (case most_specific thy (the (Pathtab.lookup binders node)) of
         SOME d => concept_type thy d
       | NONE => dummyT)
     end;
@@ -329,8 +354,10 @@ datatype prepared =
 type site =
   {batch: term list, member: int, rpath: int list, prepared: prepared Unsynchronized.ref};
 
-fun down d ({batch, member, rpath, prepared}: site) : site =
-  {batch = batch, member = member, rpath = d :: rpath, prepared = prepared};
+fun map_rpath f ({batch, member, rpath, prepared}: site) : site =
+  {batch = batch, member = member, rpath = f rpath, prepared = prepared};
+
+fun down d = map_rpath (cons d);
 
 (*the roots of one run of the step on a batch, one per member*)
 fun sites batch : site list =
@@ -471,11 +498,7 @@ fun clause_copy ctxt env (site: site) (bs: (typ * typ) list) a (idx, pbatch, cou
 
     (*a place: its type holds nothing the inference may assign, and it shares no live name with
       the rest of the argument*)
-    fun assignable (Type ("dummy", [])) = true
-      | assignable (TFree ("'_dummy_", _)) = true
-      | assignable (TVar (xi, _)) = Type_Infer.is_param xi
-      | assignable _ = false;
-    fun fixed_type T = not (Term.exists_subtype assignable T);
+    fun fixed_type T = not (Term.exists_subtype open_type T);
     fun no_inner lev t = not (exists (fn j => j < lev) (loose_bnos t));
     fun no_live_link u' =
       let val here = param_counts [u']
@@ -621,29 +644,38 @@ fun fix_arg ctxt env site bs want a =
             | NONE => a)
       | NONE => a));
 
-fun ins ctxt env (site: site) bs t =
+fun ins ctxt env binders (site: site) bs t =
   (case t of
-    Abs (x, T, b) => Abs (x, T, ins ctxt env (down 2 site) ((T, bound_known ctxt bs T b) :: bs) b)
+    Abs (x, T, b) =>
+      let val known = bound_known ctxt binders (#member site, #rpath site) T
+      in Abs (x, T, ins ctxt env binders (down 2 site) ((T, known) :: bs) b) end
   | c $ u =>
-      if is_pos c then c $ ins ctxt env (down 1 site) bs u
+      if is_pos c then c $ ins ctxt env binders (down 1 site) bs u
       else
         (case written c of
           SOME T =>
-            c $ fix_arg ctxt env (down 1 site) bs (owner ctxt T) (ins ctxt env (down 1 site) bs u)
+            c $ fix_arg ctxt env (down 1 site) bs (owner ctxt T)
+              (ins ctxt env binders (down 1 site) bs u)
         | NONE =>
             let
               val (h, args) = spine t;
               val n = length args;
-              fun at i = down 1 (funpow (n - 1 - i) (down 0) site);
+              fun at i = map_rpath (arg_rpath n i) site;
               (*a trigger's payload is opaque (hidden_all, hide)*)
               fun arg (i, a) =
                 if i = 0 andalso is_trigger h then a
-                else fix_arg ctxt env (at i) bs (asked ctxt bs h i) (ins ctxt env (at i) bs a);
-            in list_comb (ins ctxt env (funpow n (down 0) site) bs h, map_index arg args) end)
+                else
+                  fix_arg ctxt env (at i) bs (asked ctxt bs h i)
+                    (ins ctxt env binders (at i) bs a);
+            in
+              list_comb (ins ctxt env binders (map_rpath (head_rpath n) site) bs h,
+                map_index arg args)
+            end)
   | _ => t);
 
 fun insertion_pass run ts =
-  let val env = table run ts in map2 (fn site => ins run env site []) (sites ts) ts end;
+  let val (env, binders) = table run ts
+  in map2 (fn site => ins run env binders site []) (sites ts) ts end;
 
 
 
@@ -729,7 +761,7 @@ fun hidden_all ctxt t =
 fun printing_known ctxt p =
   let
     val run = run_context ctxt;
-    val env = Lazy.lazy (fn () => table run [hidden_all run (p ())]);
+    val env = Lazy.lazy (fn () => #1 (table run [hidden_all run (p ())]));
     fun found t =
       (case atom_key t of
         SOME k =>

@@ -59,9 +59,36 @@ fun declare thy make (versions as Versions vs) =
     val x = make id;
   in (x, Versions ((id, (map #1 (counting' versions), x)) :: vs)) end;
 
-fun merge (Versions vs1, Versions vs2) = Versions (AList.merge (op =) (K true) (vs1, vs2));
+(*an identity always carries the same declaration: the first versions stay where the second
+  add none*)
+fun merge (versions1 as Versions vs1, Versions vs2) =
+  if pointer_eq (vs1, vs2) orelse forall (AList.defined (op =) vs1 o #1) vs2 then versions1
+  else Versions (AList.merge (op =) (K true) (vs1, vs2));
 
 end;
+
+end;
+
+
+(*A cache of values computed from a theory, by key: a value stays valid while the theory data
+  that it is computed from, its stamp, are the same (eq_dep); Generation_Cache keeps the values
+  asked for lately.  f gets the cached function, for its recursive calls.*)
+functor Theory_Cache(type dep val eq_dep: dep * dep -> bool) =
+struct
+
+structure Cache = Generation_Cache(structure Key = Symtab.Key type dep = dep val eq_dep = eq_dep);
+
+fun make limit (stamp: theory -> dep)
+    (f: (theory -> string -> 'a) -> theory -> string -> 'a) : theory -> string -> 'a =
+  let
+    val cache = Cache.make limit;
+    fun cached thy k =
+      let val s = stamp thy in
+        (case Cache.lookup cache (k, s) of
+          SOME v => v
+        | NONE => let val v = f cached thy k in Cache.insert cache [((k, s), v)]; v end)
+      end;
+  in cached end;
 
 end;
 
@@ -490,12 +517,15 @@ fun template_tr name binder _ (pos :: args) =
             (args1, index :: args2) => (the (dest_index index), args1 @ args2)
           | (_, []) => (Bound 0, args));
         val head = parsed_trigger name body pos;
-        (*as Syntax_Trans.mk_binder_tr: one layer for each variable*)
+        (*as Syntax_Trans.mk_binder_tr: one layer for each variable, nested with an atom, the key's
+          syntax constant (translated away in t), so that no binder captures the structure*)
+        val layer = Syntax.const name;
         fun binder_tr (Const ("_idts", _) $ idt $ idts) t = binder_tr idt (binder_tr idts t)
-          | binder_tr x t = head $ Syntax_Trans.abs_tr [x, t];
+          | binder_tr x t = layer $ Syntax_Trans.abs_tr [x, t];
       in
         (case (binder, args') of
-          (true, idts :: t :: more) => Term.list_comb (binder_tr idts t, more)
+          (true, idts :: t :: more) =>
+            Term.list_comb (Term.subst_atomic [(layer, head)] (binder_tr idts t), more)
         | (true, _) => raise TERM ("concept binder: " ^ name, args)
         | (false, _) => Term.list_comb (head, args'))
       end
@@ -536,7 +566,8 @@ structure Templates = Theory_Data
 (
   type T = registration Symtab.table;
   val empty = Symtab.empty;
-  val merge = Symtab.join (K merge_registration);
+  val merge = Symtab.join (fn _ => fn (r1, r2) =>
+    if pointer_eq (r1, r2) then raise Symtab.SAME else merge_registration (r1, r2));
 );
 
 (*the theory whose grammar has been put right at its beginning (2.7); a slot of its own, so that
@@ -683,29 +714,17 @@ fun reserved_notation key =
 
 (* caches *)
 
-(*A cache of values computed from a theory: a value stays valid while the theory data that it
-  is computed from, stamp, are the same values (pointer_eq; 6.3.1, P1.1); the last few stamps are
-  kept.  f gets the cached function, for its recursive calls.  The data of the type layer that
-  the tables read are written for a concept before its declaration here (declared), and for an
-  instance before its name entry (nested_instance_declared), each of which makes a new value of
-  Own_Entries.*)
-fun theory_cache name (stamp: theory -> 'b) (same: 'b * 'b -> bool)
-    (f: (theory -> string -> 'a) -> theory -> string -> 'a) : theory -> string -> 'a =
-  let
-    val cache = Synchronized.var name ([]: ('b * 'a Symtab.table) list);
-    fun cached thy k =
-      let val s = stamp thy in
-        (case AList.lookup same (Synchronized.value cache) s |> Option.mapPartial (fn tab => Symtab.lookup tab k) of
-          SOME v => v
-        | NONE =>
-            let val v = f cached thy k in
-              Synchronized.change cache (fn entries =>
-                if AList.defined same entries s then AList.map_entry same s (Symtab.update (k, v)) entries
-                else take 8 ((s, Symtab.make [(k, v)]) :: entries));
-              v
-            end)
-      end;
-  in cached end;
+(*The caches of values computed from a theory (Theory_Cache): a value stays valid while the
+  theory data that it is computed from are the same values (pointer_eq; 6.3.1, P1.1).  The data
+  of the type layer that the tables read are written for a concept before its declaration here
+  (declared), and for an instance before its name entry (nested_instance_declared), each of
+  which makes a new value of Own_Entries.  The limits: of the values by concept, owner or key;
+  of the values of a whole theory, all under the key "", whose stamps a lookup compares one by
+  one.*)
+val keyed_limit = 2048;
+val whole_limit = 16;
+
+structure Template_Cache = Theory_Cache(type dep = Templates.T val eq_dep = pointer_eq);
 
 
 (* the print translations of original constants (8.4) *)
@@ -716,7 +735,7 @@ val folding = Config.declare_bool ("concept_notation_folding", \<^here>) (K true
 
 (*each original constant with the keys of which it is one*)
 val original_keys =
-  theory_cache "Concept_Notation.original_keys" Templates.get pointer_eq
+  Template_Cache.make whole_limit Templates.get
     (fn _ => fn thy => fn _: string =>
       Symtab.fold (fn (key, {originals, ...}: registration) =>
         fold (fn c => Symtab.cons_list (c, key)) originals) (registry thy) Symtab.empty);
@@ -1128,8 +1147,20 @@ fun canonical_tvars T =
   schematic type variables*)
 fun key_of (key, T) = (key, if is_symbol_key key then SOME (canonical_tvars T) else NONE);
 
-(*tables of entries by name, then by key, each key with its versions (Superseding)*)
-fun merge_versions tabs = Symtab.join (K (AList.join (op =) (K Superseding.merge))) tabs;
+(*tables of entries by name, then by key, each key with its versions (Superseding); the first
+  value stays where the second adds nothing, so that the caches keep their values*)
+fun merge_versions tabs = Symtab.join (fn _ => fn (xs, ys) =>
+  if pointer_eq (xs, ys) then raise Symtab.SAME
+  else
+    let
+      fun add (key, v2) zs =
+        (case AList.lookup (op =) zs key of
+          NONE => (key, v2) :: zs
+        | SOME v1 =>
+            let val v = Superseding.merge (v1, v2)
+            in if pointer_eq (v, v1) then zs else AList.update (op =) (key, v) zs end);
+      val zs = fold_rev add ys xs;
+    in if pointer_eq (zs, xs) then raise Symtab.SAME else zs end) tabs;
 fun declare_version thy (name, key) entry =
   Symtab.map_default (name, [])
     (AList.map_default (op =) (key, Superseding.empty) (#2 o Superseding.declare thy entry));
@@ -1141,6 +1172,8 @@ structure Own_Entries = Theory_Data
   val empty = Symtab.empty;
   val merge = merge_versions;
 );
+
+structure Own_Cache = Theory_Cache(type dep = Own_Entries.T val eq_dep = pointer_eq);
 
 (*the entries of a concept that count*)
 fun own_entries thy name =
@@ -1407,10 +1440,9 @@ fun compute_table tables thy name : entry list =
 (*the table a concept would have if no nested concept instance without parameters counted at
   any level: what such an instance brings (6.3.2 class 5)*)
 val table_without_class5 =
-  theory_cache "Concept_Notation.table_without_class5" Own_Entries.get pointer_eq
-    (fn base => compute_table (base, NONE));
+  Own_Cache.make keyed_limit Own_Entries.get (fn base => compute_table (base, NONE));
 val table =
-  theory_cache "Concept_Notation.table" Own_Entries.get pointer_eq
+  Own_Cache.make keyed_limit Own_Entries.get
     (fn table => compute_table (table, SOME table_without_class5));
 fun inherited thy name = inherited_of (table, SOME table_without_class5) thy (stored_parts thy name);
 
@@ -1604,10 +1636,10 @@ fun entries_on ctxt c key K =
 
 (*the two indices (6.13): the concepts of an owner; the concepts whose tables have a key*)
 val concepts_of_owner =
-  theory_cache "Concept_Notation.concepts_of_owner" Own_Entries.get pointer_eq (fn _ => fn thy => fn owner =>
+  Own_Cache.make keyed_limit Own_Entries.get (fn _ => fn thy => fn owner =>
     Symtab.keys (Own_Entries.get thy) |> filter (fn c => owner_of thy c = owner));
 val concepts_with_key =
-  theory_cache "Concept_Notation.concepts_with_key" Own_Entries.get pointer_eq (fn _ => fn thy => fn key =>
+  Own_Cache.make keyed_limit Own_Entries.get (fn _ => fn thy => fn key =>
     Symtab.keys (Own_Entries.get thy) |> filter (fn c => exists (fn e => #key e = key) (table thy c)));
 
 (*the concepts on a type: its owner, and the concepts without leaves of their own whose type
@@ -1791,24 +1823,28 @@ fun map_copies ctxt copy K =
 
 (*The structure of a structure term K as read (R6.1, R6.2), typed by Isabelle's type inference
   without coercions: a variable at its declared type, a constant at an instance of its type, a
-  written type checked.  Each copy (map_copies) is a new variable in the term; a bound variable at
-  the type in its binder's slot, like a declared one (R6.1), a variable at what is written of its
-  type.  Where the type of K is no more than a type variable it is unified with T; where inference
-  fails, K is one copy of type T.*)
+  written type checked.  Each copy (map_copies) is a new variable in the term, named apart from
+  K and the context, whose names type inference reads; a bound variable at the type in its
+  binder's slot, like a declared one (R6.1), a variable at what is written of its type.  Where
+  the type of K is no more than a type variable it is unified with T; where inference fails, K is
+  one copy of type T.*)
 fun read_structure ctxt bound_types T K : structure_term =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun copy u i copies =
+    val used = Term.declare_free_names K (Variable.names_of ctxt);
+    fun copy u i (copies, used) =
       let
         val U =
           (case (i, strip_position u) of
             (SOME i, _) => nth bound_types i
           | (NONE, Free (x, _)) => written_type ctxt x
           | _ => dummyT);
-        val v = Free ("structure_" ^ string_of_int (length copies + 1) ^ "__", U);
-      in (v, copies @ [(v, u)]) end;
-    val (K', copies) = map_copies ctxt copy K [];
-    val whole = Free ("structure_1__", T);
+        val (x, used') =
+          Name.variant ("structure_" ^ string_of_int (length copies + 1) ^ "__") used;
+        val v = Free (x, U);
+      in (v, (copies @ [(v, u)], used')) end;
+    val (K', (copies, _)) = map_copies ctxt copy K ([], used);
+    val whole = Free (#1 (Name.variant "structure_1__" used), T);
   in
     (case try (Type_Infer_Context.infer_types ctxt) [K'] of
       SOME [t] =>
@@ -2086,7 +2122,8 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
     val of_sources' = earlier_sources thy sources of_sources;
     val of_type = own;
     (*every candidate closed over all the copies: one from a source with copies takes its own
-      slots; the other slots are vacuous, of the types of their copies, apart*)
+      slots; the other slots are vacuous, of the types of their copies, apart; the slots are
+      named apart from the candidate's frees*)
     val step = fold (fn (_, cs) => fold (Integer.max o Term.maxidx_of_term o #1) cs) copied 0 + 1;
     fun over_copies (cand as {term, source, ...}: candidate) =
       if null copied then cand
@@ -2095,11 +2132,12 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
           val base = Term.maxidx_of_term term + 1;
           val own = (case source of SOME i => find_index (fn (j, _) => j = i) copied | NONE => ~1);
           val own_types = binder_types (fastype_of term);
-          val xss =
+          val slots =
             copied |> map_index (fn (j, (_, cs)) =>
               cs |> map_index (fn (k, (v, _)) =>
-                Free ("copy" ^ string_of_int j ^ "_" ^ string_of_int k ^ "__",
+                ("copy" ^ string_of_int j ^ "_" ^ string_of_int k ^ "__",
                   if j = own then nth own_types k else Logic.incr_tvar (base + j * step) (fastype_of v))));
+          val xss = unflat slots (map Free (Term.variant_bounds term (flat slots)));
           val body = if own >= 0 then Term.betapplys (term, nth xss own) else term;
           val term' = fold_rev Term.lambda (flat xss) body;
         in {term = term', source = source, concept = #concept cand, entry = #entry cand,
@@ -2457,8 +2495,9 @@ fun aligned_rows rows =
   in map (fn (a, b, c) => "  " ^ pad w1 a ^ "  : " ^ (if c = "" then b else pad w2 b ^ "    " ^ c)) rows end;
 
 (*the lines of candidates, each with the text of its term and whether that reads back, one for
-  those that agree in both; at: the type that a line shows and the condition that it adds to where
-  the candidate comes from*)
+  those of the same typed term, with the first one's origin (12.1), as reading takes them for one;
+  at: the type that a line shows and the condition that it adds to where the candidate comes
+  from*)
 fun candidate_lines ctxt (at: candidate -> typ * string option)
     (cands: (candidate * (string * bool)) list) =
   let
@@ -2469,7 +2508,8 @@ fun candidate_lines ctxt (at: candidate -> typ * string option)
       in
         (text, string_of_type ctxt {sorts = true} T, if origin = "" then "" else "(" ^ origin ^ ")")
       end;
-  in "Candidates:" :: aligned_rows (map row (distinct (eq_snd (op =)) cands)) end;
+    fun same_term ((g: candidate, _), (h: candidate, _)) = #term g aconv #term h;
+  in "Candidates:" :: aligned_rows (map row (distinct same_term cands)) end;
 
 (*a candidate's type after the copies, at their types in the occurrence (10.1: the candidates on
   the type of the structure); NONE where it does not fit them*)
@@ -2633,10 +2673,10 @@ fun final_message ctxt
         val s = #1 (the structure_written);
         val stock = Config.put folding false ctxt;
         (*a candidate holds for any type arguments: its type variables print as 'a, as in the
-          approved text*)
+          approved text; the parts of a type renamed once, so that the columns share the names*)
         fun str_free T =
           string_of_type ctxt {sorts = false}
-            (Term.map_atyps (fn TVar ((a, _), S) => TFree (a, S) | U => U) (canonical_tvars T));
+            (Term.map_atyps (fn TVar ((a, _), S) => TFree (a, S) | U => U) T);
         (*where the operands exclude every candidate, all of them are listed (10.1 A1)*)
         val rows =
           (if null rest then candidates else rest) |> map (fn {term, ...} =>
@@ -2998,8 +3038,11 @@ fun prop_candidate thy n m (cand as {term, source, concept, entry, from, ...}: c
   let
     val copyTs = take n (binder_types (fastype_of term));
     val argTs = take m (drop n (binder_types (fastype_of term)));
-    val ys = map_index (fn (i, T) => Free ("y" ^ string_of_int i ^ "__", T)) copyTs;
-    val xs = map_index (fn (i, T) => Free ("x" ^ string_of_int i ^ "__", T)) argTs;
+    (*named apart from the frees of term, which Term.lambda would abstract too*)
+    val (ys, xs) =
+      chop (length copyTs) (map Free (Term.variant_bounds term
+        (map_index (fn (i, T) => ("y" ^ string_of_int i ^ "__", T)) copyTs @
+         map_index (fn (i, T) => ("x" ^ string_of_int i ^ "__", T)) argTs)));
     val u = Envir.beta_norm (Term.list_comb (term, ys @ xs));
   in
     (case if length argTs = m then concept_of_application thy u else NONE of
@@ -4772,7 +4815,7 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                         let
                           val K = the_default term (Concept_Type.under_views_to thy owner term);
                           fun entries cs = map #1 (concept_entries ctxt' key cs K);
-                        in eq_list (op aconv) (entries concepts, entries (concepts @ [c])) end
+                        in eq_set (op aconv) (entries concepts, entries (concepts @ [c])) end
                   | NONE => false)
                 end;
               val unmarked =
@@ -5185,8 +5228,10 @@ fun number_of_slots thy key =
 fun row_of thy concept key term (opt_structure: term option) =
   let
     val n = number_of_slots thy key;
-    (*the type variables of the structure become schematic too; the entry's others are already*)
-    val varify = Term.map_atyps (fn TFree (a, S) => TVar ((a, 0), S) | T => T);
+    (*the type frees, the structure's among them, become schematic above the entry's own*)
+    val varify =
+      Term_Subst.generalizeT (Names.build (Names.add_tfree_names term))
+        (Term.maxidx_of_term term + 1);
     val t = Term.map_types varify term;
     (*an entry that does not mention \<S> has no structure (P4)*)
     val (R, t') =
@@ -5269,10 +5314,16 @@ fun compute_printing_table (concepts, table_of: string -> entry list) thy =
   end;
 
 
+structure Printing_Cache = Theory_Cache
+(
+  type dep = Own_Entries.T * Templates.T * Instance_Entries.T;
+  fun eq_dep ((a1, b1, c1), (a2, b2, c2)) =
+    pointer_eq (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2);
+);
+
 val printing_tables =
-  theory_cache "Concept_Notation.printing_table"
+  Printing_Cache.make whole_limit
     (fn thy => (Own_Entries.get thy, Templates.get thy, Instance_Entries.get thy))
-    (fn ((a1, b1, c1), (a2, b2, c2)) => pointer_eq (a1, a2) andalso pointer_eq (b1, b2) andalso pointer_eq (c1, c2))
     (fn _ => fn thy => fn _: string =>
       compute_printing_table (Symtab.keys (Own_Entries.get thy), table thy) thy);
 fun printing_table thy = printing_tables thy "";
@@ -5373,11 +5424,11 @@ fun match_row thy ({pattern, slots, structure_var, ...}: row) u =
   the number of arguments its pattern takes*)
 fun rows_at thy rows c m = these (Symtab.lookup rows c) |> map_filter (fitting thy m);
 
-(*f on the body of the abstraction opened at a fresh free variable v, abstracted again: printing
-  matches patterns on terms without loose bound variables*)
-fun under_abs ctxt f (x, T, b) =
+(*f on the body of the abstraction opened at a free variable v, fresh for used and the body,
+  abstracted again: printing matches patterns on terms without loose bound variables*)
+fun under_abs used f (x, T, b) =
   let
-    val (y, _) = Name.variant x (Variable.names_of ctxt |> fold Name.declare (Term.add_free_names b []));
+    val (y, _) = Name.variant x (Term.declare_free_names b used);
     val v = Free (y, T);
   in Abs (x, T, abstract_over (v, f v (Term.subst_bound (v, b)))) end;
 
@@ -5387,7 +5438,7 @@ fun under_abs ctxt f (x, T, b) =
 fun visible ctxt rows t =
   let
     val thy = Proof_Context.theory_of ctxt;
-    fun vis (Abs abs) = under_abs ctxt (K vis) abs
+    fun vis (Abs abs) = under_abs (Variable.names_of ctxt) (K vis) abs
       | vis u =
           (case strip_comb u of
             (h as Const (c, _), args) =>
@@ -5615,6 +5666,13 @@ and fold_rows ctxt rows t =
   let
     val thy = Proof_Context.theory_of ctxt;
     val sources = printing_sources ctxt t;
+    (*an opened bound variable is apart from the frees that forms compare it with: those of t and
+      of the sources, which keep a statement's undeclared frees and the stand-ins*)
+    val used =
+      Variable.names_of ctxt
+      |> Term.declare_free_names t
+      |> fold (fn {structure_term = {term, ...}, ...}: source => Term.declare_free_names term)
+        sources;
     fun names (Abs (x, _, b)) = insert (op =) x o names b
       | names (u $ v) = names u o names v
       | names _ = I;
@@ -5622,7 +5680,7 @@ and fold_rows ctxt rows t =
     (*P1.1 (一) on the text u: the text is made only where a form asks about a variable*)
     fun known_in u = Concept_View_Step.printing_known ctxt (fn () => visible ctxt rows u);
     fun walk known (Abs abs) =
-          under_abs ctxt (fn v => fn b =>
+          under_abs used (fn v => fn b =>
             (*the bound variable by the asks in its body*)
             let val known_v = known_in b
             in walk (fn K => if K aconv v then known_v K else known K) b end) abs
@@ -5986,7 +6044,7 @@ fun declared name thy =
     fun bind {key, term} = declare_own {concept = name, key = key, term = term};
   in
     (*every concept has its place in the data, so that a declaration is a new value of them
-      (theory_cache): the type layer writes a concept only before this*)
+      (Theory_Cache): the type layer writes a concept only before this*)
     thy
     |> Own_Entries.map (Symtab.default (name, []))
     |> fold bind (own_declarations thy name)

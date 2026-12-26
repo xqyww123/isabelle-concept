@@ -920,4 +920,44 @@ val _ = check "a locale's assumption before the fixes of a constant's name: the 
   (Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>le\<close>) (Thm.prop_of @{thm le_l.le_l}));
 \<close>
 
+text \<open>The tables are cached by the theory data that they are computed from (6.3.1): a theory that
+  imports another and one that adds nothing to it keeps the other's tables, and a theory keeps
+  its tables while they are asked, newer theories coming (audit N8, N9).\<close>
+
+concept 'a tc1 = tc1_op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes tc1_triv: "True"
+concept 'a tc2 = tc2_op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes tc2_triv: "True"
+
+ML \<open>
+local
+  fun child name parents f =
+    Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
+  val tc1 = \<^const_name>\<open>tc1\<close>;
+  val tc2 = \<^const_name>\<open>tc2\<close>;
+  fun own c key =
+    Concept_Notation.declare_own
+      {concept = c, key = key, term = Concept_Notation.structure_of \<^theory> c};
+  fun kept thy t = pointer_eq (Concept_Notation.table thy tc1, t);
+in
+  val _ =
+    let
+      val a = child "Table_Test_A" [\<^theory>] (own tc2 "probe");
+      val b = child "Table_Test_B" [\<^theory>] I;
+    in
+      check "a diamond import keeps the tables"
+        (kept (child "Table_Test_C" [a, b] I) (Concept_Notation.table a tc1))
+    end;
+  val _ =
+    let
+      val thy = own tc1 "probe0" \<^theory>;
+      val t = Concept_Notation.table thy tc1;
+      fun newer i =
+        (ignore (Concept_Notation.table (own tc1 ("probe" ^ string_of_int i) thy) tc1);
+         ignore (Concept_Notation.table thy tc1));
+    in
+      List.app newer (1 upto 16);
+      check "the tables of a theory asked while newer ones come" (kept thy t)
+    end;
+end;
+\<close>
+
 end

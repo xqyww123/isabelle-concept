@@ -702,4 +702,24 @@ val _ = prints ctxt "sg G' H'" (#2 (nth cases 4));
 
 end
 
+section \<open>A row of an inherited entry with a type variable of its own (P1.2; audit N11)\<close>
+
+text \<open>The entry's own type variable has the name of the child's argument: in the row they stay
+  apart, so that the row folds the operation at any index type, as at the carrier's.\<close>
+
+context monoid
+begin
+definition lfold :: "('b \<Rightarrow> 'a) \<Rightarrow> 'b list \<Rightarrow> 'a" where "lfold f xs = monoid.one \<S>"
+end
+
+concept 'b sgrp = "'b monoid" + sinv :: "'b \<Rightarrow> 'b" + assumes sgrp_triv: "True"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = prints ctxt "lfold\<^bsub>sgrp G\<^esub> f xs"
+  (Syntax.read_term ctxt "monoid.lfold (sgrp.monoid (G :: int sgrp)) (f :: nat \<Rightarrow> int) xs");
+val _ = prints ctxt "lfold\<^bsub>sgrp G\<^esub> g xs"
+  (Syntax.read_term ctxt "monoid.lfold (sgrp.monoid (G :: int sgrp)) (g :: int \<Rightarrow> int) xs");
+\<close>
+
 end

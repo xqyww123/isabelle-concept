@@ -171,6 +171,22 @@ val _ = check "a binder's printed trigger parses again"
 val _ = check "binder with a structure"
   (case dest (parse ctxt \<open>\<Otimes>\<^bsub>R\<^esub>x. f x\<close>) of
     SOME ("_binder_Otimes", Free ("R", _), [Abs ("x", _, _)]) => true | _ => false);
+(*every layer has the structure as written, out of the abstractions: an outer variable of its
+  name does not capture it in the inner layers (2.1)*)
+val _ = check "binder with a structure, two variables"
+  (case dest (parse ctxt \<open>\<Otimes>\<^bsub>R\<^esub>x y. f x y\<close>) of
+    SOME ("_binder_Otimes", Free ("R", _), [Abs ("x", _, t)]) =>
+      (case dest t of
+        SOME ("_binder_Otimes", Free ("R", _), [Abs ("y", _, _)]) => true
+      | _ => false)
+  | _ => false);
+val _ = check "binder with a structure named like its first variable"
+  (case dest (parse ctxt \<open>\<Otimes>\<^bsub>y\<^esub>y x. f y x\<close>) of
+    SOME ("_binder_Otimes", Free ("y", _), [Abs ("y", _, t)]) =>
+      (case dest t of
+        SOME ("_binder_Otimes", Free ("y", _), [Abs ("x", _, _)]) => true
+      | _ => false)
+  | _ => false);
 
 (*a mixfix: the index comes after the first delimiter*)
 val _ = check "mixfix"

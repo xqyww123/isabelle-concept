@@ -417,6 +417,12 @@ ML_val \<open>
     ("is_grp G \<and> units (rng.add G) = {}", NONE),
     ("\<forall>H. is_grp H \<longrightarrow> units H = {}", SOME "\<forall>H. is_grp H \<longrightarrow> units (grp.mon H) = {}"),
     ("\<forall>H. units H = {} \<longrightarrow> is_grp H", SOME "\<forall>H. units (grp.mon H) = {} \<longrightarrow> is_grp H"),
+    (*two untyped binders, one inside the other, of different concepts: the view on the outer
+      variable only, then on the inner one only*)
+    ("\<forall>H. \<forall>K. units K = {} \<and> is_grp H \<and> units H = {}",
+      SOME "\<forall>H. \<forall>K. units K = {} \<and> is_grp H \<and> units (grp.mon H) = {}"),
+    ("\<forall>H. \<forall>K. units H = {} \<and> is_grp K \<and> units K = {}",
+      SOME "\<forall>H. \<forall>K. units H = {} \<and> is_grp K \<and> units (grp.mon K) = {}"),
     ("x \<in> units (id G) \<and> is_grp G", SOME "x \<in> units (grp.mon (id G)) \<and> is_grp G"),
     ("x \<in> units (id G)", SOME "x \<in> units (id G)"),
     ("is_ogrp (id G) \<and> is_grp G", NONE),
@@ -907,5 +913,38 @@ ML_val \<open>
   end
 \<close>
 end
+
+text \<open>A batch built in ML in which a variable has an occurrence with a type and one without
+  (SPEC_v4 3.3.1, 3.3.3; audit V1): the occurrence with a type gives the variable's concept in
+  either order, as every occurrence constrains the variable's type in inference; an occurrence at
+  Type_Infer.anyT has no type, as for inference.\<close>
+
+ML_val \<open>
+  let
+    val ctxt = \<^context>;
+    fun checked name ts =
+      (case try (Syntax.check_props ctxt) ts of
+        SOME us => us
+      | NONE => failed (name ^ ": the batch does not read"));
+    fun either_order name ts =
+      let
+        val us = checked name ts;
+        val vs = checked (name ^ ", reversed") (rev ts);
+      in
+        if not (eq_list (op aconv) (us, rev vs))
+        then failed (name ^ ": the orders read differently")
+        else if not (exists (Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>grp.mon\<close>)) us)
+        then failed (name ^ ": no view inserted")
+        else ()
+      end;
+    fun eq t = HOLogic.mk_Trueprop (HOLogic.mk_eq (t, t));
+  in
+    either_order "an occurrence with a type and one without"
+      [eq (Free ("G", \<^typ>\<open>'a grp\<close>)), Syntax.parse_prop ctxt "units G = {}"];
+    either_order "an occurrence at anyT"
+      [eq (Free ("G", Type_Infer.anyT \<^sort>\<open>type\<close>)),
+       Syntax.parse_prop ctxt "is_grp G \<and> units G = {}"]
+  end
+\<close>
 
 end

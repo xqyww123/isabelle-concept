@@ -475,4 +475,47 @@ val _ = prints ctxt0 "\<forall>H. grp H \<longrightarrow> carrier\<^bsub>H\<^esu
   (Syntax.read_term ctxt0 "\<forall>H :: 'a grp. grp H \<longrightarrow> mon.carrier (grp.mon H) = A");
 \<close>
 
+text \<open>Candidates that differ only in type are listed apart, as only candidates with the same typed
+  term are listed once (12.1; audit N6): the term of a class 4 assumption of two refinements on
+  instances of the owner's type, by type.  The columns of a line by type share the names of the
+  type variables (12.2; audit N7): a concept of two type arguments whose major parent takes the
+  second.\<close>
+
+concept 'a fto = fop :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes fto_triv: "True"
+
+context fto begin
+notation fop (infixl \<open>\<oslash>\<close> 70)
+end
+
+definition fof :: "'a om \<Rightarrow> 'a fto" where "fof G = undefined"
+concept r1 = "nat om" + assumes r1_fto: "fto (fof \<S>)"
+concept r2 = "int om" + assumes r2_fto: "fto (fof \<S>)"
+concept ('r, 'a) mdl = "'a grp" + smult :: "'r \<Rightarrow> 'a \<Rightarrow> 'a" + assumes mdl_triv: "True"
+
+ML \<open>
+val ctxt = \<^context>;
+val two_types = message (fn () => Syntax.read_term ctxt "x \<oslash>\<^bsub>G::_ om\<^esub> y");
+val _ = keep "candidates with the same text at two types" two_types;
+val _ = check ("candidates with the same text at two types: two lines, got:\n" ^
+    the_default "(none)" two_types)
+  (two_types = SOME (cat_lines
+    ["Ambiguous notation \"\<oslash>\<^bsub>G::_ om\<^esub>\"",
+     "Candidates:",
+     "  fto.fop (fof G)  : nat \<Rightarrow> nat \<Rightarrow> nat",
+     "  fto.fop (fof G)  : int \<Rightarrow> int \<Rightarrow> int",
+     "Please annotate an operand with its type"]));
+val two_arguments = message (fn () => Syntax.read_term ctxt "carrier\<^bsub>M\<^esub> = {}");
+val _ = keep "a concept of two type arguments, the type of the structure not determined"
+  two_arguments;
+val _ = check ("the columns of a line share the names of the type variables, got:\n" ^
+    the_default "(none)" two_arguments)
+  (two_arguments = SOME (cat_lines
+    ["Ambiguous name \"carrier\<^bsub>M\<^esub>\": the type of \"M\" is not determined",
+     "Candidates:",
+     "  mon.carrier (grp.mon M)  : 'a set    (if M :: 'a grp)",
+     "  mon.carrier (mdl.grp M)  : 'b set    (if M :: ('a, 'b) mdl)",
+     "  mon.carrier M            : 'a set    (if M :: 'a mon)",
+     "Please annotate \"M\" with its type"]));
+\<close>
+
 end

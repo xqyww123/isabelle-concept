@@ -1088,6 +1088,29 @@ val _ = check "the type of the structure not known"
     Syntax.read_prop \<^context> "group (group.sub U (K::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y");
 \<close>
 
+text \<open>At the whole of a proposition a candidate is wrapped in its concept (6.11), applied to
+  variables named apart from its own: a variable of a proof named like one of them, \<open>x0__\<close> for
+  \<open>fix x0\<close>, stays in the structure of a line of the message (audit N5).\<close>
+
+ML \<open>
+val ([_, _, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a group\<close>, NoSyn), (\<^binding>\<open>x0\<close>, SOME \<^typ>\<open>'a set\<close>, NoSyn),
+     (\<^binding>\<open>G2\<close>, SOME \<^typ>\<open>'b group\<close>, NoSyn)]
+    (Variable.set_body true \<^context>);
+val two_marks =
+  the_default "(none)" (message (fn () => Syntax.read_prop ctxt
+    "group (group.sub G x0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group G2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> sub K"));
+val _ =
+  check ("a variable of the proof named like an operand of a wrapped candidate, got:\n" ^ two_marks)
+    (two_marks = cat_lines
+      ["Ambiguous name \"sub\"",
+       "Candidates:",
+       "  \<lambda>x0a__. Instance_Test.group (group.sub (group.sub G x0) x0a__)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group (sub\<^bsub>G\<^esub> x0)\")",
+       "  \<lambda>x0__. Instance_Test.group (group.sub G2 x0__)                  : 'b set \<Rightarrow> bool    (from \"Instance_Test.group G2\")",
+       "Please annotate \"sub\" with its type"]);
+\<close>
+
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
 
 text \<open>No candidate is preferred by its order: the mark is refused.\<close>
