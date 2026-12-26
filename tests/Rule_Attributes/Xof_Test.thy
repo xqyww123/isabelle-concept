@@ -125,6 +125,42 @@ val _ = Test.check "a bounded quantifier read as a rule and atomized back"
   (Test.fact \<^context> "ball_left_open" "?x \<in> Nset \<longrightarrow> Q ?x");
 \<close>
 
+text \<open>the same where the body of a quantifier is not an abstraction\<close>
+
+consts Pset :: "(nat \<Rightarrow> bool) set"
+
+lemma a_ball_q: "A \<Longrightarrow> Ball Nset Q" sorry
+lemma a_ball_var: "A \<Longrightarrow> Ball S R" sorry
+lemma ball_ball: "Ball Pset (Ball Nset)" sorry
+lemma all_ball: "All (Ball Nset)" sorry
+lemma q_pset: "Q \<in> Pset" sorry
+
+lemmas ball_plain_filled = a_ball_q[xOF a n0]
+lemmas ball_plain_left_open = a_ball_q[xOF a _]
+lemmas ball_var_filled = a_ball_var[xOF a n0]
+lemmas ball_ball_filled = ball_ball[xOF q_pset n0]
+lemmas all_ball_filled = all_ball[xOF n0]
+
+ML \<open>
+val _ = Test.check "the body of this bounded quantifier is not an abstraction"
+  (case Thm.concl_of @{thm a_ball_q} of
+    \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>Ball _ for _ \<open>Const _\<close>\<close>\<close>\<close> => true
+  | _ => false);
+val _ = Test.check "a bounded quantifier without an abstraction read as a rule"
+  (Test.fact \<^context> "ball_plain_filled" "Q 0");
+val _ = Test.check "a bounded quantifier without an abstraction atomized back"
+  (Test.fact \<^context> "ball_plain_left_open" "?x \<in> Nset \<longrightarrow> Q ?x");
+val _ = Test.check "a bounded quantifier without an abstraction gives one premise"
+  (Test.error_of \<^theory> "lemmas x = a_ball_q[xOF a n0 b]" =
+    "xOF is given 3 facts, but the rule \"A \<Longrightarrow> Ball Nset Q\" takes at most 2");
+val _ = Test.check "a bounded quantifier whose body is a variable"
+  (Test.fact \<^context> "ball_var_filled" "?R 0");
+val _ = Test.check "a bounded quantifier whose body is a bounded quantifier, without abstractions"
+  (Test.fact \<^context> "ball_ball_filled" "Q 0");
+val _ = Test.check "a quantifier whose body is a bounded quantifier, without abstractions"
+  (Test.fact \<^context> "all_ball_filled" "?x 0");
+\<close>
+
 
 section \<open>Iffs and definitions\<close>
 

@@ -93,13 +93,17 @@ fun rulify_conv n ctxt ct =
       Const (\<^const_name>\<open>Pure.all\<close>, _) $ Abs _ =>
         Conv.arg_conv (Conv.abs_conv (rulify_conv n o #2) ctxt) ct
     | Const (\<^const_name>\<open>Pure.imp\<close>, _) $ _ $ _ => Conv.arg_conv (rulify_conv (n - 1) ctxt) ct
-    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>All _ for \<open>Abs _\<close>\<close>\<close>\<close> =>
+    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>All _ for _\<close>\<close>\<close> =>
         (Conv.rewr_conv all_rule then_conv rulify_conv n ctxt) ct
     | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>implies for _ _\<close>\<close>\<close> =>
         (Conv.rewr_conv imp_rule then_conv rulify_conv n ctxt) ct
-    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>Ball _ for _ \<open>Abs _\<close>\<close>\<close>\<close> =>
+    | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>Ball _ for _ _\<close>\<close>\<close> =>
         (Conv.rewr_conv ball_rule then_conv rulify_conv n ctxt) ct
     | _ => raise CTERM ("rulify_conv", [ct]));
+
+(*the body of a quantifier of the object logic, which need not be written as an abstraction*)
+fun binder_body (Abs (_, _, t)) = t
+  | binder_body t = Term.incr_boundvars 1 t $ Bound 0;
 
 (*the premises that reading the conclusion as a rule can give: implications of Pure and of the
   object logic, and bounded quantifiers, under quantifiers*)
@@ -107,9 +111,9 @@ fun count_prems (Const (\<^const_name>\<open>Pure.all\<close>, _) $ Abs (_, _, t
   | count_prems (Const (\<^const_name>\<open>Pure.imp\<close>, _) $ _ $ t) = 1 + count_prems t
   | count_prems \<^Const_>\<open>Trueprop for t\<close> = count_object_prems t
   | count_prems _ = 0
-and count_object_prems \<^Const_>\<open>All _ for \<open>Abs (_, _, t)\<close>\<close> = count_object_prems t
+and count_object_prems \<^Const_>\<open>All _ for t\<close> = count_object_prems (binder_body t)
   | count_object_prems \<^Const_>\<open>implies for _ t\<close> = 1 + count_object_prems t
-  | count_object_prems \<^Const_>\<open>Ball _ for _ \<open>Abs (_, _, t)\<close>\<close> = 1 + count_object_prems t
+  | count_object_prems \<^Const_>\<open>Ball _ for _ t\<close> = 1 + count_object_prems (binder_body t)
   | count_object_prems _ = 0;
 
 

@@ -1541,11 +1541,12 @@ fun fix_types Ss ctxt =
   import_inst reads those of ts.  No name is a variant among the names that the context has
   taken, which vary from place to place: a term variable is fixed as a focus under bound_focus
   fixes a parameter, by the counter of bounds of the context, as the simplifier names the
-  variable of a binder; a type variable by Fixed_Types.  Where the counters of two contexts
-  differ, these names still stand in one order to each other and to every other name, so what
-  reads the order of terms does the same in both.  That needs each counter above every such
-  name in the terms met there, as it is in a context made from the one that made them, and
-  both counters below 1000, where the names get longer (4.14 of the plan of the cache).
+  variable of a binder; a type variable by Fixed_Types; either counter skips a name that the
+  context has declared.  Where the counters of two contexts differ, these names still stand in
+  one order to each other and to every other name, so what reads the order of terms does the
+  same in both.  That needs each counter above every such name in the terms met there, as it is
+  in a context made from the one that made them, and both counters below 1000, where the names
+  get longer (4.14 of the plan of the cache).
   Concept_Search.for_closing and fits_closing keep what this fixes for the context of a premise
   state*)
 fun fix_schematics_except (keptT, kept) ctxt ts : fixing =
