@@ -1240,9 +1240,12 @@ fun below_views thy u =
   u :: (case Concept_Type.dest_view thy u of SOME w => below_views thy w | NONE => []);
 
 (*the concepts that the concept fact C t gives of the term u along parent edges, u being t under
-  views, each with the fewest steps that lead to it.  rows: as in walk*)
-fun steps_along_parent_edges rows thy (C, t) u =
-  let val on_the_way = member (op aconv) (below_views thy u) in
+  views up to eta, each with the fewest steps that lead to it.  rows: as in walk*)
+fun steps_along_parent_edges rows thy (C, t0) u0 =
+  let
+    val (t, u) = apply2 Envir.eta_contract (t0, u0);
+    val on_the_way = member (op aconv) (below_views thy u);
+  in
     if on_the_way t then
       fewest_steps (walk rows (K true) on_the_way thy (C, t))
       |> map_filter (fn (D, t', steps) => if t' aconv u then SOME (D, steps) else NONE)
@@ -1253,9 +1256,12 @@ fun steps_along_parent_edges rows thy (C, t) u =
 fun given_along_parent_edges rows thy fact u = map #1 (steps_along_parent_edges rows thy fact u);
 
 (*whether the concept fact C t gives D u along parent edges, by the entailments of the
-  definitions*)
-fun gives_along_parent_edges thy (C, t) (D, u) =
-  let val on_the_way = member (op aconv) (below_views thy u) in
+  definitions; t and u up to eta*)
+fun gives_along_parent_edges thy (C, t0) (D, u0) =
+  let
+    val (t, u) = apply2 Envir.eta_contract (t0, u0);
+    val on_the_way = member (op aconv) (below_views thy u);
+  in
     on_the_way t andalso exists (fn (_, t', _) => t' aconv u) (walk_to thy D on_the_way (C, t))
   end;
 
@@ -1302,9 +1308,11 @@ fun fill_concept_premise ctxt i rule fact =
       Concept_Type.match_at thy (select o curry Logic.nth_prem i) obj rule
       |> Option.map (fn (env, rule') =>
           Thm.instantiate_beta (Concept_Type.certify ctxt (Concept_Type.instantiation env)) rule');
-    (*given is not instantiated: the premise was matched against its proposition*)
+    (*given is not instantiated: the premise was matched against its proposition, up to eta,
+      and given is stated as the premise*)
     fun filled given rule' =
-      SOME (Thm.implies_elim (Thm.permute_prems 0 (i - 1) rule') given
+      SOME (Thm.implies_elim (Thm.permute_prems 0 (i - 1) rule')
+          (Concept_Type.stating (Thm.cprem_of rule' i) given)
         |> Thm.permute_prems 0 (~ (i - 1)))
       handle THM _ => NONE;
   in
@@ -1319,8 +1327,11 @@ fun fill_concept_premise ctxt i rule fact =
             in
               object |> Option.mapPartial (matched (below o #2 o the o dest))
               |> Option.mapPartial (fn rule' =>
+                  (*the terms of the premise and of the fact agree up to eta*)
                   filled
-                    (Concept_Type.concept_at ctxt (#2 (the (dest (Thm.prem_of rule' i)))) concept_t)
+                    (Concept_Type.concept_at ctxt
+                      (Envir.eta_contract (#2 (the (dest (Thm.prem_of rule' i)))))
+                      (Conv.fconv_rule Thm.eta_conversion concept_t))
                     rule')
             end
           else if C = base then NONE

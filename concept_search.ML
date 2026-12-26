@@ -1643,14 +1643,6 @@ fun selector_equation ctxt cond =
     else NONE
   end;
 
-(*a theorem of ct from one of the beta-eta normal form of ct*)
-fun of_normal_form ct th = Thm.equal_elim (Thm.symmetric (Drule.beta_eta_conversion ct)) th;
-
-(*a theorem of ct from one of a proposition with the same beta-eta normal form*)
-fun stating ct th =
-  if Thm.prop_of th aconv Thm.term_of ct then th
-  else of_normal_form ct (Conv.fconv_rule Drule.beta_eta_conversion th);
-
 (*a literal of the conditions as a formula, and as the proposition for the user: a condition as
   it is shown, a disjunction as one formula, a literal under a wrapper as its proposition under
   the wrapper; an alternative that leaves nothing is True*)
@@ -2493,7 +2485,7 @@ fun steps
                 |> Conv.fconv_rule Drule.beta_eta_conversion;
             val hyps = map (Thm.cterm_of ctxt) (#hyps around);
             val closed =
-              stating (Thm.cterm_of ctxt (Logic.list_implies (#hyps around, c)))
+              Concept_Type.stating (Thm.cterm_of ctxt (Logic.list_implies (#hyps around, c)))
                 (Drule.implies_intr_list hyps th');
           in
             (i, {cond = c, simp = NONE, closed = SOME closed, how = NONE, around = around}: cond)
@@ -3318,7 +3310,7 @@ fun run_solver (closing as {solver, ...}: closing) goals simpset on_give_up ctxt
     val ct = Thm.cterm_of ctxt subgoal;
     fun first ctxt'' =
       Seq.pull (solutions solver on_give_up ctxt'' fixing [subgoal] ([], []) [])
-      |> Option.map (fn ({closed, ...}, _) => stating ct (the_single closed));
+      |> Option.map (fn ({closed, ...}, _) => Concept_Type.stating ct (the_single closed));
   in within_bounds closing goals first ctxt' end;
 
 (*whether the counters open in a context, of one kind (Simp_Steps.room or Goal_Count.room), take
@@ -4121,7 +4113,7 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
           val under_hyps = curry Logic.list_implies hyps;
           fun closed_by th c : cond =
             {cond = c, simp = NONE,
-             closed = SOME (stating (Thm.cterm_of ctxt (under_hyps c)) th),
+             closed = SOME (Concept_Type.stating (Thm.cterm_of ctxt (under_hyps c)) th),
              how =
                SOME ([Intro.under around c], Solved (Simplifier.solver_name (#solver closing'))),
              around = around};

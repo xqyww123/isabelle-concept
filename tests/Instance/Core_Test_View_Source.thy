@@ -1,5 +1,5 @@
-(*tests of the sources of views with a qualifier recognised from others = t; and the values of
-  a leaf given more than once*)
+(*tests of the sources of views with a qualifier recognised from others = t; the values of a
+  leaf given more than once; and a source whose condition a premise writes another way, up to eta*)
 theory Core_Test_View_Source
   imports Core_Test2
 begin
@@ -400,6 +400,73 @@ ML \<open>
   val _ = \<^assert> (eq_list (op aconv)
     (sources_at thy \<^const_name>\<open>rmc6\<close> [\<^const_name>\<open>ringm.monoid\<close>], [\<^term>\<open>imc\<close>]));
   val _ = \<^assert> (null (sources_at thy \<^const_name>\<open>rmc7\<close> [\<^const_name>\<open>ringm.monoid\<close>]));
+\<close>
+
+
+section \<open>A source written another way by its condition\<close>
+
+text \<open>The term of a source and the premise that says its concept write one structure in two
+  ways that differ by eta, as a user may write them.  The type layer keeps the implication from
+  the instance to the term all the same: the equation of the part with its source has the premise
+  of the instance only.\<close>
+
+definition wrapm :: "('a \<Rightarrow> 'a) \<Rightarrow> 'a monoid \<Rightarrow> 'a monoid" where "wrapm f K = K"
+
+concept_instance at_eta: "'a pointed"
+  where monoid = "wrapm (\<lambda>x. f x) K" (transparent)
+    pt = "monoid.one K" (transparent)
+  if W: "monoid (wrapm f K)"
+  for f :: "'a \<Rightarrow> 'a" and K :: "'a monoid"
+  using W by (simp add: wrapm_def)
+
+ML \<open>
+  val _ = \<^assert> (exists (is_some o #forward) (sources \<^theory> \<^const_name>\<open>at_eta\<close>));
+  val _ =
+    \<^assert> (Thm.nprems_of (the (Concept_Type.source_equation \<^context>
+      \<^term>\<open>pointed.monoid (at_eta f K)\<close>)) = 1);
+\<close>
+
+text \<open>simp rewrites by that equation where the solver concept_fact cannot prove the premise of
+  the source\<close>
+
+lemma "concept (at_eta f K) \<Longrightarrow> pointed.monoid (at_eta f K) = wrapm (\<lambda>x. f x) K"
+  supply [[concept_fact_solver_in_simp = false]] by simp
+
+text \<open>An equation of rewrites that says the part is its source is judged redundant here too.\<close>
+
+concept_instance at_eta2: "'a pointed"
+  where monoid = "wrapm (\<lambda>x. f x) K" (transparent)
+    pt = "monoid.one K" (transparent)
+  rewrites r: "dbl (pointed.monoid (at_eta2 f K)) y = dbl (wrapm (\<lambda>x. f x) K) y"
+  if W: "monoid (wrapm f K)"
+  for f :: "'a \<Rightarrow> 'a" and K :: "'a monoid"
+  using W by (simp add: wrapm_def)
+
+ML \<open>
+  val _ =
+    \<^assert> (is_none (try (Global_Theory.get_thms \<^theory>) "Core_Test_View_Source.at_eta2.r"));
+\<close>
+
+text \<open>An instance without that implication: the equation has both premises, and the premise of
+  the instance only where a context assumes the implication written the other way, as the context
+  that judges an equation of rewrites does.\<close>
+
+concept_instance at_eta0: "'a pointed"
+  where monoid = "wrapm (\<lambda>x. f x) K" (transparent)
+    pt = "monoid.one K" (transparent)
+  if W: "monoid K"
+  for f :: "'a \<Rightarrow> 'a" and K :: "'a monoid"
+  using W by (auto simp: wrapm_def monoid.closed monoid.assoc)
+
+ML \<open>
+  val ctxt = \<^context>;
+  val t = \<^term>\<open>pointed.monoid (at_eta0 f K)\<close>;
+  val assuming =
+    Variable.declare_term t ctxt
+    |> Concept_Type.assume_implications
+        [\<^prop>\<open>concept (at_eta0 f K) \<Longrightarrow> concept (wrapm f K)\<close>];
+  val _ = \<^assert> (Thm.nprems_of (the (Concept_Type.source_equation ctxt t)) = 2);
+  val _ = \<^assert> (Thm.nprems_of (the (Concept_Type.source_equation assuming t)) = 1);
 \<close>
 
 end

@@ -182,7 +182,7 @@ fun structures ctxt {goal, facts} =
       forall (Vartab.defined tenv o #1) (Term.add_vars t []);
     val of_values =
       values |> map_filter (fn (_, (_, (C, t, env))) =>
-        if fixes env t then SOME (C, Envir.subst_term env t) else NONE);
+        if fixes env t then SOME (C, Envir.beta_eta_contract (Envir.subst_term env t)) else NONE);
     val written =
       Symtab.dest by_constant |> maps (fn (c, ss) =>
         (case Concept_Type.get_instance thy c of

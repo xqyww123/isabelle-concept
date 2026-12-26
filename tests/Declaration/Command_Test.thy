@@ -1093,4 +1093,27 @@ ML \<open>
 \<close>
 end
 
+
+section \<open>Along parent edges, up to eta\<close>
+
+text \<open>The term of a fact and the term that it gives may differ by eta: a goal is read as it is
+  written, a premise eta-contracted\<close>
+
+consts pick :: "('a \<Rightarrow> bool) \<Rightarrow> 'a ordered_group"
+
+ML \<open>
+  val thy = \<^theory>;
+  val og = \<^const_name>\<open>ordered_group\<close>;
+  val long = \<^term>\<open>pick (\<lambda>x::nat. P x)\<close> and short = \<^term>\<open>pick (P :: nat \<Rightarrow> bool)\<close>;
+  val _ = \<^assert> (not (long aconv short));
+  fun given fact u = sort_strings (Concept_Package.given_in_search thy fact u);
+  val _ = \<^assert> (given (og, short) short = sort_strings [og, \<^const_name>\<open>concept\<close>]);
+  val _ = \<^assert> (given (og, long) short = given (og, short) short);
+  val _ = \<^assert> (given (og, short) long = given (og, short) short);
+  val _ = \<^assert> (Concept_Package.gives_along_parent_edges thy (og, long) (og, short));
+  val _ =
+    \<^assert> (Concept_Package.gives_along_parent_edges thy (og, short)
+      (\<^const_name>\<open>group\<close>, \<^term>\<open>ordered_group.group (pick (\<lambda>x::nat. P x))\<close>));
+\<close>
+
 end

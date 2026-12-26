@@ -69,6 +69,7 @@ sig
     ctyp TVars.table * cterm Vars.table
   val match_at: theory -> (term -> term) -> term -> thm ->
     ((Type.tyenv * Envir.tenv) * thm) option
+  val stating: cterm -> thm -> thm
   type fixing =
    {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
     thawT: typ -> typ, thaw_thm: thm -> thm}
@@ -1503,6 +1504,17 @@ fun instantiate_at ctxt select obj th =
   (case match_at (Proof_Context.theory_of ctxt) select obj th of
     SOME (env, th') => Thm.instantiate (certify ctxt (instantiation env)) th'
   | NONE => raise Pattern.MATCH);
+
+
+(** theorems up to beta-eta **)
+
+(*a theorem of ct from one of the beta-eta normal form of ct*)
+fun of_normal_form ct th = Thm.equal_elim (Thm.symmetric (Drule.beta_eta_conversion ct)) th;
+
+(*a theorem of ct from one of a proposition with the same beta-eta normal form*)
+fun stating ct th =
+  if Thm.prop_of th aconv Thm.term_of ct then th
+  else of_normal_form ct (Conv.fconv_rule Drule.beta_eta_conversion th);
 
 
 (** fixing schematic variables **)
@@ -3068,7 +3080,8 @@ fun at_source_fixed ctxt x nx fields forward =
     val x_holds = the_default (Thm.assume cx) x_field;
     val left = (case nx_field of SOME th => th | NONE => concept_at ctxt nx x_holds);
     (*concept x ==> concept u, unless it would put concept x in the place of concept u, which
-      it gives: that is where the hidden field of nx is True and that of x is not*)
+      it gives: that is where the hidden field of nx is True and that of x is not.  The
+      implication may write x or u another way, up to eta*)
     val follows =
       if is_some nx_field andalso is_none x_field then NONE
       else
@@ -3076,8 +3089,9 @@ fun at_source_fixed ctxt x nx fields forward =
           SOME th => SOME (instantiate_at ctxt premise_structure_of x (stored_in thy th))
         | NONE =>
             Assumed_Implications.get ctxt |> find_first (fn th =>
-              premise_structure_of (Thm.prop_of th) aconv x andalso
-              structure_of (Thm.prop_of th) aconv u));
+              Envir.aeconv (premise_structure_of (Thm.prop_of th), x) andalso
+              Envir.aeconv (structure_of (Thm.prop_of th), u)))
+        |> Option.map (stating (Drule.mk_implies (cx, cu)));
     val right =
       (case (concept_holds ctxt s, follows) of
         (SOME th, _) => th
@@ -3460,7 +3474,7 @@ fun values_headed_by thy c =
 
 (*the right side of an equation of rewrites for t, a constant applied to a structure term as the
   selector Simpset writes it: of an equation on an instance under views, not of a rule on every
-  structure*)
+  structure.  It is beta-eta normal, as the values of value_of_equation are*)
 fun value_by_rewrites ctxt t =
   (case (Term.head_of t, selector_heads ctxt) of
     (Const (c, _), SOME {rules, ...}) =>
@@ -3470,7 +3484,7 @@ fun value_by_rewrites ctxt t =
           is_some (instance_below_views thy (#2 (Term.dest_comb lhs)));
       in
         Symtab.lookup_list rules c |> map_filter value_of_equation |> filter on_instance
-        |> get_first (Option.map #1 o Pattern.match_rew thy t)
+        |> get_first (Option.map (Envir.beta_eta_contract o #1) o Pattern.match_rew thy t)
       end
   | _ => NONE);
 
@@ -5189,7 +5203,7 @@ fun add_implication c th thy =
     val forward = SOME (store th);
     val sources' =
       sources |> map (fn source as {path, term, fields, origin, in_simp, ...} =>
-        if below_major_views thy (at term) aconv u
+        if Envir.aeconv (below_major_views thy (at term), u)
         then
           {path = path, term = term, fields = fields,
            equation = stored_equation ctxt x path fields forward, forward = forward,

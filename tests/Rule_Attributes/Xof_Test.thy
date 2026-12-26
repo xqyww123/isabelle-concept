@@ -310,6 +310,44 @@ lemma
   shows "5 + 0 = (5::int)"
   by (rule monoid.r_one'[xOF gz h])
 
+text \<open>The premise is matched up to eta: a fact that writes the structure another way fills
+  it, at a premise of a concept and at one of the predicate concept, and the rule keeps its own
+  writing\<close>
+
+concept 'a comm_monoid = "'a monoid"
+consts Pz :: "int \<Rightarrow> bool"  R2 :: "'a monoid \<Rightarrow> 'b monoid \<Rightarrow> bool"
+lemma cm_short: "comm_monoid (monoid.sub zint (Collect Pz))" sorry
+lemma cm_long: "comm_monoid (monoid.sub zint {x. Pz x})" sorry
+lemma m_short: "monoid (monoid.sub zint (Collect Pz))" sorry
+lemma along: "monoid M \<Longrightarrow> monoid (monoid.sub zint {x. Fz x}) \<Longrightarrow> R2 M (monoid.sub zint {x. Fz x})"
+  sorry
+lemma base:
+  "monoid M \<Longrightarrow> concept (monoid.sub zint {x. Fz x}) \<Longrightarrow> R2 M (monoid.sub zint {x. Fz x})"
+  sorry
+lemma rigid:
+  "monoid M \<Longrightarrow> monoid (monoid.sub zint (Collect Pz)) \<Longrightarrow> R2 M (monoid.sub zint (Collect Pz))"
+  sorry
+lemma base_rigid:
+  "monoid M \<Longrightarrow> concept (monoid.sub zint (Collect Pz)) \<Longrightarrow> R2 M (monoid.sub zint (Collect Pz))"
+  sorry
+
+lemmas along_short = along[xOF mz cm_short]
+lemmas base_short = base[xOF mz m_short]
+lemmas rigid_long = rigid[xOF mz cm_long]
+lemmas base_rigid_long = base_rigid[xOF mz cm_long]
+
+ML \<open>
+val _ = Test.check "a fact of a descendant that writes the structure eta-short"
+  (Test.fact \<^context> "along_short" "R2 zint (monoid.sub zint {x. Pz x})");
+val _ = Test.check "a fact at a premise of the predicate concept that writes the structure eta-short"
+  (Test.fact \<^context> "base_short" "R2 zint (monoid.sub zint {x. Pz x})");
+val _ = Test.check "a fact of a descendant that writes the structure eta-long"
+  (Test.fact \<^context> "rigid_long" "R2 zint (monoid.sub zint (Collect Pz))");
+val _ =
+  Test.check "a fact at a premise of the predicate concept that writes the structure eta-long"
+    (Test.fact \<^context> "base_rigid_long" "R2 zint (monoid.sub zint (Collect Pz))");
+\<close>
+
 
 section \<open>Case tags\<close>
 

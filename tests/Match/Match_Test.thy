@@ -641,6 +641,74 @@ val _ =
 \<close>
 
 
+subsection \<open>Values and structures up to beta and eta\<close>
+
+text \<open>The value of a rewrites equation at a parameter given as an abstraction is beta-eta
+  normal, as the goal's subterms are: tag at sh (\<lambda>n. n * 3) is \<lambda>k. (k + 1) * 3, which the
+  goal has\<close>
+
+consts tag :: "'a monoid \<Rightarrow> nat \<Rightarrow> nat"
+
+concept_instance sh: "nat monoid"
+  where carrier = UNIV (transparent)  mult = "(+)" (transparent)  one = 0 (transparent)
+  rewrites tg: "tag (sh f) k = f (k + 1)"
+  for f :: "nat \<Rightarrow> nat"
+  sorry
+
+lemma (in monoid) tg_rule: "tag \<S> 0 = 1" sorry
+
+ML \<open>
+val _ =
+  Test.check "the value of tag at sh (\<lambda>n. n * 3)"
+    (eq_option (op aconv)
+      (Concept_Type.value_by_rewrites \<^context> \<^term>\<open>tag (sh (\<lambda>n. n * 3))\<close>,
+        SOME \<^term>\<open>\<lambda>k::nat. (k + 1) * 3\<close>));
+val _ =
+  Check.targets \<^context> "tg_rule at sh (\<lambda>n. n * 3)"
+    (["speaks (sh (\<lambda>n. n * 3))", "(j + 1) * 3 = (y :: nat)"], []) @{thm monoid.tg_rule}
+    [("looping", "0-"), ("sh (\<lambda>n. n * 3)", "0*")];
+\<close>
+
+text \<open>The same where the parameter is applied to a bound variable in the value: cnt at
+  bq (\<lambda>x. x < 20) is \<lambda>n. card {x. x < n \<and> x < 20}, which the goal has\<close>
+
+consts cnt :: "'a monoid \<Rightarrow> nat \<Rightarrow> nat"
+
+concept_instance bq: "nat monoid"
+  where carrier = "Collect P" (transparent)  mult = "(+)" (transparent)  one = 0 (transparent)
+  rewrites cnt: "cnt (bq P) n = card {x. x < n \<and> P x}"
+  for P :: "nat \<Rightarrow> bool"
+  sorry
+
+lemma (in monoid) cnt_le: "cnt \<S> n \<le> n" sorry
+
+ML \<open>
+val _ =
+  Check.targets \<^context> "cnt_le at bq (\<lambda>x. x < 20)"
+    (["card {x. x < 10 \<and> x < (20::nat)} = k \<and> (b::nat) \<in> {x. x < 20}"], [])
+    @{thm monoid.cnt_le} [("bq (\<lambda>x. x < 20)", "0"), ("bq (\<lambda>x. x < 10 \<and> x < 20)", "1")];
+\<close>
+
+text \<open>A structure found by a value whose parameter the match binds eta-long is listed once:
+  bp ?Q, by the values of carrier and of one\<close>
+
+concept_instance bp: "nat monoid"
+  where carrier = "{x. P x \<and> 0 < x}" (transparent)  mult = "(+)" (transparent)
+    one = "SOME x. P x" (transparent)
+  for P :: "nat \<Rightarrow> bool"
+  sorry
+
+ML \<open>
+val at_bp = (["(a::nat) \<in> {x. Q x \<and> 0 < x} \<and> b = (SOME x. Q x)"], []);
+val _ =
+  Check.structures \<^context> "bp by two values" at_bp
+    [("bp ?Q", ""), ("bq (\<lambda>x. ?Q x \<and> 0 < x)", "")];
+val _ =
+  Check.targets \<^context> "one_in at bp" at_bp @{thm monoid.one_in}
+    [("bp ?Q", "0*"), ("bq (\<lambda>x. ?Q x \<and> 0 < x)", "0*")];
+\<close>
+
+
 
 section \<open>Whether a concept fact holds without a condition\<close>
 
