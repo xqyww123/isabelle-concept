@@ -203,6 +203,33 @@ axiomatization tq :: "'a grp \<Rightarrow> 'a grp"
 
 declare tq_grp [concept_intro]
 
+text \<open>A procedure for the selector Simpset, added in the cases that say so: it proves its
+  equation vn K = 0 by Goal.prove in the context that the simplifier hands over, and the
+  condition kc K by concept_fact.  kn_kc is a fact about kn 0 alone; kn_vn is the lemma of the
+  case of covering, and the rule of the case of concept_intro.\<close>
+
+axiomatization vn :: "'a kc \<Rightarrow> nat"
+    and kn :: "nat \<Rightarrow> 'a kc"
+  where vn_eq: "kc K \<Longrightarrow> vn K = 0"
+    and kn_kc: "kc (kn 0)"
+
+declare kn_kc [concept_intro]
+
+lemma kn_vn: "kc K \<Longrightarrow> kc (kn (vn K))"
+  by (simp add: vn_eq kn_kc)
+
+simproc_setup passive vn_value ("vn K") = \<open>
+  K (fn ctxt => fn ct =>
+    let
+      val eq = HOLogic.mk_Trueprop (HOLogic.mk_eq (Thm.term_of ct, \<^term>\<open>0 :: nat\<close>));
+      val args =
+        {instantiate = false, conditions = false, max_distance = NONE, warn_goal_limit = false};
+      val th =
+        Goal.prove ctxt [] [] eq (fn {context, ...} =>
+          HEADGOAL
+            (resolve_tac context @{thms vn_eq} THEN' Concept_Fact.concept_fact_tac args context));
+    in SOME (th RS eq_reflection) end)\<close>
+
 ML \<open>
 structure HT =
 struct
@@ -335,6 +362,33 @@ fun host_case label thy host conditions =
       Unsynchronized.change hosts (cons (label, is_some result))
     end);
 
+(*covering of a lemma: the rules that cover it, or that none do*)
+val coverings = Unsynchronized.ref ([]: (string * string) list);
+fun covering_case label ctxt th =
+  guarded label (fn () =>
+    let
+      val covered =
+        (case Concept_Fact.covering ctxt th of
+          Concept_Fact.Not_Covered => "not covered"
+        | Concept_Fact.No_Rule => "no rule"
+        | Concept_Fact.By_Rules rules =>
+            "by " ^ commas (map (S.show ctxt o Thm.prop_of o #thm) rules));
+    in out (label ^ ": " ^ covered); Unsynchronized.change coverings (cons (label, covered)) end);
+
+(*th declared concept_intro in thy: the rules that the table then has under the key of the
+  goal s*)
+val declarations = Unsynchronized.ref ([]: (string * string list) list);
+fun declaration_case label thy th s =
+  guarded label (fn () =>
+    let
+      val atts = map (Attrib.attribute_global thy) @{attributes [concept_intro]};
+      val ctxt = Proof_Context.init_global (#2 (Thm.theory_attributes atts th thy));
+      val rules = map (S.show ctxt o Thm.prop_of o #rule) (I.entries_for ctxt (S.goal ctxt s));
+    in
+      out (label ^ ": the rules " ^ commas rules);
+      Unsynchronized.change declarations (cons (label, rules))
+    end);
+
 (*a stand-in for the solver concept_fact on grp (pg G), a procedure added to the simpset of the context
   of a case: a search without conditions in the context that the simplifier hands over, and
   what it found as a theorem of grp (pg G) == True.  Each of its searches is noted, the latest
@@ -431,6 +485,10 @@ fun simp_case label tac ctxt s =
 fun run_all ctxt =
   let
     val on = with_closing closing_on;
+    val add_vn_value =
+      Concept_Type.map_selector_simpset (Simplifier.add_proc \<^simproc>\<open>vn_value\<close>);
+    val with_vn_value = Context.proof_map add_vn_value ctxt;
+    val thy_with_vn_value = Context.theory_map add_vn_value (Proof_Context.theory_of ctxt);
   in
     (*T9: the goal kc (F5 i) stands under i < n5, which closes the condition of f5: found,
       conditions [], also without conditions and with lookup only.  Without a closing, as before
@@ -613,6 +671,24 @@ fun run_all ctxt =
       of rq_kc; proved*)
     host_case "a host premise under its conditions" (Proof_Context.theory_of ctxt)
       "kc (rq xh Ah)" ["xh \<in> Ah"];
+    (*The procedure vn_value proves vn K = 0 by Goal.prove from the premise kc K of the call:
+      the call declares the hypotheses of the premises that it assumes, without which Goal.prove
+      fails ("Undeclared hyps").  The goal is proved by its selector-normalized form
+      kc (kn 0): no subgoal, and the theorem of the attribute keeps the premise of the
+      proposition only*)
+    method_case "a procedure that proves from a premise of the call, the method" with_vn_value
+      "kc K \<Longrightarrow> kc (kn (vn K))";
+    attribute_case "a procedure that proves from a premise of the call, the attribute"
+      with_vn_value "kc K \<Longrightarrow> kc (kn (vn K))";
+    (*the same of a condition of a host and of a premise of a lemma, which host_premise and
+      covering assume themselves: proved; covered by kn_kc*)
+    host_case "a procedure that proves from a condition of a host" thy_with_vn_value
+      "kc (kn (vn Kh))" ["kc Kh"];
+    covering_case "a procedure that proves from a premise of a lemma" with_vn_value @{thm kn_vn};
+    (*the same of a premise of a rule, held as true while its conclusion is brought into its
+      selector-normalized form: the table has kn_vn with the conclusion kc (kn 0)*)
+    declaration_case "a procedure that proves from a premise of a rule" thy_with_vn_value
+      @{thm kn_vn} "kc (kn 0)";
     (*M5, the gate of the table of the call (solved in run).  grp (pg G) under cK G is solved
       without conditions, by pg_grp whose condition cK G that hypothesis closes; so it is not
       proved for the call.  The closing of cL G at the step of qg_grp then meets cL_pg, whose
@@ -732,6 +808,17 @@ fun check () =
       ["a = b \<Longrightarrow> Q17 (f17 (a + 0))"];
     expect "a host premise under its conditions"
       (AList.lookup (op =) (! hosts) "a host premise under its conditions" = SOME true);
+    found_with "a procedure that proves from a premise of the call, the method" [];
+    found_with "a procedure that proves from a premise of the call, the attribute" ["kc K"];
+    expect "a procedure that proves from a condition of a host"
+      (AList.lookup (op =) (! hosts) "a procedure that proves from a condition of a host" =
+        SOME true);
+    expect "a procedure that proves from a premise of a lemma"
+      (AList.lookup (op =) (! coverings) "a procedure that proves from a premise of a lemma" =
+        SOME "by kc (kn 0)");
+    expect "a procedure that proves from a premise of a rule"
+      (AList.lookup (op =) (! declarations) "a procedure that proves from a premise of a rule" =
+        SOME ["kc (kn 0)", "kc ?K \<Longrightarrow> kc (kn 0)"]);
     found_with "M5, a goal solved under a hypothesis is not proved for the call" ["cL G"];
     theorem "M5, a goal solved under a hypothesis is not proved for the call"
       "cL G \<Longrightarrow> grp (tg G)";

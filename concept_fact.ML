@@ -67,13 +67,13 @@ fun bounded_simplifier ctxt =
   Concept_Search.simplifier (SOME (Config.get ctxt Concept_Type.condition_solver_step_limit));
 
 
-(*f with the premises asms of a subgoal, each assumed as it stands (A |- A), as rules_of_prem of
-  the simplifier assumes a premise; only such a premise counts as assumed by the simplifier
-  (Raw_Simplifier.assumed_prems), so the masks of what the handler concept writes for it hold
-  and a search reads it.  Not the prems of a focus: Assumption.assume_hyps makes their outer
-  quantifiers schematic*)
+(*f with the premises asms of a subgoal, each assumed as it stands (A |- A) by Thm.assume_hyps,
+  as rules_of_prem of the simplifier assumes a premise; only such a premise counts as assumed by
+  the simplifier (Raw_Simplifier.assumed_prems), so the masks of what the handler concept writes
+  for it hold and a search reads it.  Not the prems of a focus: Assumption.assume_hyps makes
+  their outer quantifiers schematic*)
 fun assuming f asms ctxt =
-  let val prems = map Thm.assume asms in (prems, f prems ctxt) end;
+  let val (prems, ctxt') = fold_map Thm.assume_hyps asms ctxt in (prems, f prems ctxt') end;
 
 (*the premises of a subgoal, assumed: they go through assumption destruction into a context of
   the call, and they are the premises in force at the entrance of its search*)
@@ -378,11 +378,11 @@ fun instantiation_line goal items =
   then through its form where the two differ; the form of the goal is made once, when the first
   of them has no more states for the goal as written.  Only a fact that could unify with the
   goal is carried along its rules.  A source is read only when the states of those before it are
-  used up.  Each state once.  A state carries the schematic variables of the goal through its
+  used up.  Each state once.  A state carries the schematic variables of the subgoal through its
   resolution, so what the trace says of a state is read off that state.
   Under the trace the whole sequence is made and said: it ends, since the facts of the sources
   are finitely many, each gives finitely many facts along parent edges and views, and each
-  composition has finitely many states*)
+  composition has finitely many states, the unifier being bounded (unify_search_bound)*)
 fun instantiations ctxt i st
     (sc as {context = ctxt', prems, concl, thaw, ...}: subgoal_context) =
   let
@@ -396,9 +396,11 @@ fun instantiations ctxt i st
        fn () => Intro.context_facts {stated = false} ctxt' C]
       |> map (fn source => Lazy.lazy (candidates thy C o source));
     val facts = Seq.of_list sources |> Seq.maps (Seq.of_list o Lazy.force);
-    (*carried through the compositions for the trace alone*)
+    (*carried through the compositions for the trace alone: those of the goal, then those that
+      only its premises have*)
     val vars =
-      if Config.get ctxt trace then rev (Term.add_vars (Logic.strip_assums_concl subgoal) [])
+      if Config.get ctxt trace then
+        rev ([] |> Term.add_vars (Logic.strip_assums_concl subgoal) |> Term.add_vars subgoal)
       else [];
     val show = Syntax.string_of_term ctxt';
     (*a state whose subgoal i is the goal in one writing, a goal on the structure s*)
@@ -422,7 +424,7 @@ fun instantiations ctxt i st
     (*the states in which a fact closes the goal in one writing, each with what the trace says
       of it*)
     fun closed ((prop, th), w, steps) {structure_term = s, maxidx, state = st'} =
-      if not (Term.could_unify (s, w)) then Seq.empty
+      if not (Term.could_unify (s, thaw w)) then Seq.empty
       else
         let val rule = lift_to_subgoal maxidx sc (Concept_Package.by_steps thy steps (th ())) in
           compose ctxt false (Thm.term_of (Thm.cprem_of st' i)) rule i st'
@@ -946,11 +948,13 @@ fun host_premise thy {host, conditions} =
     val ctxt0 = Proof_Context.init_global thy;
     val ctxt = fold Proof_Context.augment (host :: conditions) ctxt0;
     val assumed = map (Thm.cterm_of ctxt) conditions;
+    val (prems, ctxt1) = fold_map Thm.assume_hyps assumed ctxt;
     val ctxt' =
-      fold (fn cond =>
+      ctxt1
+      |> fold (fn prem =>
         Intro.destruct_assms {safe_intro = false, notation = false, masked_entries = false}
-          Intro.Host_Premise [Thm.assume cond]) assumed ctxt
-      |> Concept_Search.with_premises (map Thm.assume assumed);
+          Intro.Host_Premise [prem]) prems
+      |> Concept_Search.with_premises prems;
   in
     unconditional_fact (bounded_simplifier ctxt') ctxt' host
     |> Option.map
@@ -997,10 +1001,10 @@ fun covering ctxt0 th0 =
       Intro.without_cache_where true (fn ctxt => fn () =>
         let
           val ((_, [th]), ctxt1) = Variable.import true [lemma] ctxt;
-          val prems = map Thm.assume (Thm.cprems_of th);
+          val (prems, ctxt1') = fold_map Thm.assume_hyps (Thm.cprems_of th) ctxt1;
           val (first, others) = if apart then chop 1 prems else ([], prems);
           val (way_to, ctxt2) =
-            ctxt1
+            ctxt1'
             |> Intro.take_premises_apart first
             ||> Intro.give_premises others
             ||> Concept_Search.with_premises prems;

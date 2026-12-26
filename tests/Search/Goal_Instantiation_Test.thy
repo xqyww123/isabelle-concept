@@ -475,7 +475,17 @@ struct
 
 open GI;
 
-(*the cases that the code review of the merged instantiation asked for*)
+(*the goal grp (gi_two G ?z) under a premise C (gi_two ?z ?z)*)
+fun two_premise C = C ^ " (gi_two ?z ?z) \<Longrightarrow> grp (gi_two (G :: 'a grp) ?z)";
+
+(*a premise with a variable that the goal does not have*)
+val own_premise = "grp (?M :: 'a grp) \<Longrightarrow> grp (gi_two (G :: 'a grp) ?N)";
+
+(*every state of assumption on the goal s*)
+fun by_assumption ctxt s = states ctxt (Seq.list_of (assume_tac ctxt 1 (init ctxt s)));
+
+(*the cases that the code review of the merged instantiation asked for, and premises with
+  schematic variables*)
 fun run ctxt =
   let val st = stating in
     (*the goal is tried through its form: the fact is written with mon.carrier (grp.mon G), the
@@ -538,7 +548,32 @@ fun run ctxt =
           Seq.list_of
             ((exI_conjI ctxt' THEN method true ctxt' 1)
               (init ctxt' "\<exists>F :: nat \<Rightarrow> 'a grp. grp (F n) \<and> gi_all F")))
-      end)
+      end);
+    (*a premise of the subgoal that has schematic variables is resolved with the goal in the
+      variables of the state, as assumption resolves it: a variable that both have, along no rule
+      and along a parent edge, where assumption gives nothing; before a fact of the context; and a
+      variable that the premise alone has*)
+    case_of "a premise with a variable of the goal" (fn () =>
+      by_method true ctxt (two_premise "grp"));
+    case_of "a premise with a variable of the goal: assumption" (fn () =>
+      by_assumption ctxt (two_premise "grp"));
+    case_of "a premise with a variable of the goal, a parent edge" (fn () =>
+      by_method true ctxt (two_premise "cgrp"));
+    case_of "a premise with a variable of the goal, a parent edge: assumption" (fn () =>
+      by_assumption ctxt (two_premise "cgrp"));
+    case_of "a premise with a variable of the goal before the context" (fn () =>
+      by_method true (st ["grp (gi_two G H1)"] ctxt) (two_premise "cgrp"));
+    case_of "a premise with a variable of its own" (fn () =>
+      by_method true ctxt own_premise);
+    (*the trace says the value of that variable, which the goal does not have*)
+    case_of "a premise with a variable of its own, the trace" (fn () =>
+      let val ctxt' = traced ctxt in
+        instantiation_trace (fn () =>
+          Seq.list_of (method true ctxt' 1 (init ctxt' own_premise)))
+      end);
+    (*the unsafe solver of simp takes the value too, where HOL's has no rule for a parent edge*)
+    case_of "a premise with a variable of the goal, a parent edge, by simp" (fn () =>
+      first_state ctxt (asm_full_simp_tac ctxt 1) (two_premise "cgrp"))
   end;
 
 (*the checks of these cases.  merged: the changes after the review are in the code (for each
@@ -551,6 +586,7 @@ fun check {merged} =
       "\" is proved by instantiating its schematic variables; " ^ items;
     val premise = "grp (sub H (mon.carrier (grp.mon G)))";
     val written = "grp (sub G (okcore G))";
+    fun at_G C = "[" ^ C ^ " (gi_two G G) \<Longrightarrow> grp (gi_two G G)]";
     val now =
      [("review: the goal through its form", "[grp (sub H (okcore G))]"),
       ("review: a premise before the context",
@@ -569,7 +605,21 @@ fun check {merged} =
       ("review: two variables in one instantiation",
         trace_line "grp (gi_two ?A ?B)"
           ("1 instantiation is found: \"?A := H1\", \"?B := H2\" from the fact " ^
-            "\"grp (gi_two H1 H2)\""))];
+            "\"grp (gi_two H1 H2)\"")),
+      ("a premise with a variable of the goal", at_G "grp"),
+      ("a premise with a variable of the goal: assumption", at_G "grp"),
+      ("a premise with a variable of the goal, a parent edge", at_G "cgrp"),
+      ("a premise with a variable of the goal, a parent edge: assumption", "[]"),
+      ("a premise with a variable of the goal before the context",
+        "[cgrp (gi_two G G) \<Longrightarrow> grp (gi_two G G) | " ^
+          "cgrp (gi_two H1 H1) \<Longrightarrow> grp (gi_two G H1)]"),
+      ("a premise with a variable of its own",
+        "[grp (gi_two G ?N) \<Longrightarrow> grp (gi_two G ?N)]"),
+      ("a premise with a variable of its own, the trace",
+        trace_line "grp (gi_two G ?N)"
+          "1 instantiation is found: \"?M := gi_two G ?N\" from the fact \"grp ?M\""),
+      ("a premise with a variable of the goal, a parent edge, by simp",
+        "cgrp (gi_two G G) \<Longrightarrow> grp (gi_two G G)")];
     val after_merge =
      [("review: a premise through the form before the context as written",
         "[" ^ premise ^ " \<Longrightarrow> grp (sub H (okcore G)) | " ^

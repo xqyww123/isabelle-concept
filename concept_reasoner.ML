@@ -492,19 +492,20 @@ fun of_thm hold ctxt th0 =
             SOME (Form {equation = SOME eq, ...}) => Lazy.force eq
           | _ => Thm.reflexive ct);
         fun prem_conv ctxt' = Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv I) ctxt';
-        (*the premises are assumed, and discharged again: they stay premises; held: whether they
-          are held as true meanwhile.  Premises held change the tables of the context: where
-          there are any, the conversion runs without a table of the concept cache (4.11 of the
-          plan of the cache)*)
+        (*the premises are assumed, by Thm.assume_hyps, so that a procedure may prove from them,
+          and discharged again: they stay premises; held: whether they are held as true
+          meanwhile.  Premises held change the tables of the context: where there are any, the
+          conversion runs without a table of the concept cache (4.11 of the plan of the
+          cache)*)
         fun conclusion_with held ctxt' th1 =
           let
             val prems = Thm.cprems_of th1;
-            val assumed = map Thm.assume prems;
+            val (assumed, ctxt1) = fold_map Thm.assume_hyps prems ctxt';
             val selector = if held then hold assumed else I;
           in
             Drule.implies_elim_list th1 assumed
             |> without_cache_where (held andalso not (null prems))
-                (fn ctxt'' => Conv.fconv_rule (fact_conv selector ctxt'')) ctxt'
+                (fn ctxt'' => Conv.fconv_rule (fact_conv selector ctxt'')) ctxt1
             |> Drule.implies_intr_list prems
           end;
         (*Held premises reach the selector Simpset only through its prover, through procedures
