@@ -500,6 +500,42 @@ ML \<open>
        "\"e.v.o2.carrier\"");
 \<close>
 
+text \<open>Headers that give two nodes of a view by one node, one inside the other: t2 gives both
+  pair orders of its pp by its b, and both orders of b by its a.  int.t2 gives the pp: the
+  closure makes two sources at b and four at a, one for each route; at each path the first is
+  stored: through p1 at b, through p1 and o1 at a\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>pp\<close>, args = [a], parent = NONE,
+    items =
+     [view "p1" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pair_order\<close>) [],
+      view "p2" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pair_order\<close>) []]} #> snd\<close>
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>t2\<close>, args = [a], parent = NONE,
+    items =
+     [order_view "a" [],
+      view "b" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pair_order\<close>) [("o1", "a"), ("o2", "a")],
+      view "v" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>pp\<close>) [("p1", "b"), ("p2", "b")]]} #> snd\<close>
+setup \<open>
+  I.def_global ("int", "pp") ([I.intT], \<^type_name>\<open>pp\<close>) [("p1", "int.po"), ("p2", "int.po")]
+  #> snd #>
+  I.def_global ("int", "t2") ([I.intT], \<^type_name>\<open>t2\<close>) [("v", "int.pp")] #> snd\<close>
+
+lemma "t2.a int.t2 = int.order" by simp
+
+ML \<open>
+  (*whether the instance c stores these sources: each by its path, term and number of premises*)
+  fun stores thy c expected =
+    eq_list (fn ((path, t, n), (path', t', n')) => path = path' andalso t aconv t' andalso n = n')
+      (map (fn {path, term, equation, ...} => (path, term, Thm.nprems_of equation))
+        (#sources (the (Concept_Type.get_instance thy c))), expected);
+  val _ =
+    \<^assert> (stores \<^theory> \<^const_name>\<open>int.t2\<close>
+      [([\<^const_name>\<open>t2.v\<close>], \<^term>\<open>int.pp\<close>, 0),
+       ([\<^const_name>\<open>t2.b\<close>], \<^term>\<open>pp.p1 int.pp\<close>, 0),
+       ([\<^const_name>\<open>t2.a\<close>], \<^term>\<open>pair_order.o1 (pp.p1 int.pp)\<close>, 0)]);
+\<close>
+
 
 text \<open>A clause that gives not the whole view but the node of its node equation: the node has
   two names, ordered_group.ord (ee.v X) and ee.od X, and the source is recorded by both.\<close>
@@ -616,7 +652,9 @@ ML \<open>
 
 text \<open>An instance that gives the ordered group of the ee of gw by a parameter: the source at gw.w
   needs concept G, so the source that the order od of the ee gets, moved to the order of gw.w,
-  is stored below it.  Simp reaches that order whenever it cannot prove concept G.\<close>
+  is stored below it.  Simp reaches that order whenever it cannot prove concept G.  Where the
+  clause ends, at the upper name of the ordered group, the node equation of gw comes before the
+  source of the clause, so both names of the ordered group reach one term without concept G.\<close>
 
 setup \<open>I.def_sub ("gw", "k") \<^type_name>\<open>gw\<close> "'a ordered_group" [("c.v", "G")] [] #> snd\<close>
 
@@ -624,12 +662,15 @@ lemma "ee.od (gw.c (gw.k G H)) = ordered_group.ord G" by simp
 lemma "ordered_group.ord (ee.v (gw.c (gw.k G H))) = ordered_group.ord G" by simp
 lemma "ordered_group.ord (gw.w (gw.k G H)) = ordered_group.ord G" by simp
 lemma "concept G \<Longrightarrow> gw.w (gw.k G H) = G" by simp
+lemma "gw.w (gw.k G H) = ee.v (gw.c (gw.k G H))" by simp
 
 ML \<open>
   val _ =
-    \<^assert> (map #path (#sources (the (Concept_Type.get_instance \<^theory> \<^const_name>\<open>gw.k\<close>))) =
-      [[\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>gw.w\<close>],
-       [\<^const_name>\<open>gw.w\<close>, \<^const_name>\<open>ordered_group.ord\<close>]]);
+    \<^assert> (stores \<^theory> \<^const_name>\<open>gw.k\<close>
+      [([\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], \<^term>\<open>G :: 'a ordered_group\<close>, 1),
+       ([\<^const_name>\<open>gw.w\<close>], \<^term>\<open>G :: 'a ordered_group\<close>, 1),
+       ([\<^const_name>\<open>gw.w\<close>, \<^const_name>\<open>ordered_group.ord\<close>],
+         \<^term>\<open>ordered_group.ord (G :: 'a ordered_group)\<close>, 0)]);
 \<close>
 
 text \<open>A source made below a source of an alias: the header of kc gives the monoid of q2 as that of
@@ -837,6 +878,45 @@ ML \<open>
     \<^assert> (paths \<^const_name>\<open>gp.of2\<close> =
       [[h, \<^const_name>\<open>group_hom.GA\<close>], [h, \<^const_name>\<open>group_hom.GB\<close>], [G], [H],
        [G, monoid], [H, monoid]]);
+\<close>
+
+text \<open>Where the clauses of gp.of2 end, at the upper names of the endpoints, the node equations of
+  gp.h come before the sources of the clauses, whose premises simp cannot prove here: both names
+  of an endpoint reach one term without concept K, and the step there comes from the concept, in
+  the selector Simpset too.  So a simp rule on an endpoint by its lower name applies at the
+  upper name; one written by its upper name is stored by its lower name, and so applies at both.
+  The instance stores its sources at both names of each endpoint and at their monoids, each with
+  its premise\<close>
+
+definition gp_tag :: "'a group \<Rightarrow> bool" where "gp_tag G = True"
+
+lemma gp_tag_G [simp]: "gp_tag (gp.G S)" by (simp add: gp_tag_def)
+
+lemma "group_hom.GA (gp.h (gp.of2 K L)) = gp.G (gp.of2 K L)" by simp
+lemma "group_hom.GB (gp.h (gp.of2 K L)) = gp.H (gp.of2 K L)" by simp
+lemma "gp_tag (group_hom.GA (gp.h (gp.of2 K L)))" by simp
+lemma gp_tag_GB [simp]: "gp_tag (group_hom.GB (gp.h (gp.of2 K L)))" by (simp add: gp_tag_def)
+lemma "gp_tag (gp.H (gp.of2 K L))" by simp
+lemma "gp_tag (group_hom.GB (gp.h (gp.of2 K L)))" by simp
+lemma "concept K \<Longrightarrow> group_hom.GA (gp.h (gp.of2 K L)) = K" by simp
+
+ML \<open>
+  val _ =
+    let
+      val ctxt = \<^context>;
+      val upper = "group_hom.GA (gp.h (gp.of2 (K :: 'a group) (L :: 'b group)))";
+      val lower = "gp.G (gp.of2 (K :: 'a group) (L :: 'b group))";
+      val k = \<^term>\<open>K :: 'a group\<close> and l = \<^term>\<open>L :: 'b group\<close>;
+      val GA = \<^const_name>\<open>group_hom.GA\<close> and GB = \<^const_name>\<open>group_hom.GB\<close>;
+    in
+      U.expect_at_head ctxt upper
+        (SOME (lower, Concept_Type.Comes_From_Concept \<^type_name>\<open>gp\<close>));
+      U.becomes_in ctxt upper lower;
+      \<^assert> (stores \<^theory> \<^const_name>\<open>gp.of2\<close>
+        [([h, GA], k, 1), ([h, GB], l, 1), ([G], k, 1), ([H], l, 1),
+         ([G, monoid], \<^term>\<open>group.monoid (K :: 'a group)\<close>, 1),
+         ([H, monoid], \<^term>\<open>group.monoid (L :: 'b group)\<close>, 1)])
+    end;
 \<close>
 
 text \<open>What is stored does not depend on the order of the clauses: both instances store the same
@@ -1142,8 +1222,9 @@ ML \<open>
 text \<open>The equations of an instance with its sources (instance_equations), for the completion
   of the intro table: for each source, in the order stored, the equation that the selector
   simproc makes at the views of its path on the instance; for a source of the type of the
-  instance, at the view of the major parent of that type, where it has one.  Each premise is
-  concept _, and the parameters are schematic\<close>
+  instance, at the view of the major parent of that type, where it has one; none where the
+  simproc takes a node equation there.  Each premise is concept _, and the parameters are
+  schematic\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -1227,6 +1308,21 @@ ML \<open>
   val _ =
     \<^assert> (instance_equations_are \<^const_name>\<open>og.r\<close>
       ["concept (G :: 'a order) \<Longrightarrow> ordered_group.ord (og.r G (H :: 'a set)) = G"]);
+  (*a source that a clause gives at the upper name of a node is left out: the selector simproc
+    takes the node equation there.  The sources of that node by its lower name stay*)
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>gp.of2\<close>
+      ["concept (K :: 'a group) \<Longrightarrow> gp.G (gp.of2 K (L :: 'b group)) = K",
+       "concept (L :: 'b group) \<Longrightarrow> gp.H (gp.of2 (K :: 'a group) L) = L",
+       "concept (K :: 'a group) \<Longrightarrow> " ^
+       "group.monoid (gp.G (gp.of2 K (L :: 'b group))) = group.monoid K",
+       "concept (L :: 'b group) \<Longrightarrow> " ^
+       "group.monoid (gp.H (gp.of2 (K :: 'a group) L)) = group.monoid L"]);
+  val _ =
+    \<^assert> (instance_equations_are \<^const_name>\<open>gw.k\<close>
+      ["concept (G :: 'a ordered_group) \<Longrightarrow> gw.w (gw.k G (H :: 'a set)) = G",
+       "ordered_group.ord (gw.w (gw.k (G :: 'a ordered_group) (H :: 'a set))) = " ^
+       "ordered_group.ord G"]);
   val _ =
     \<^assert> (map (map Thm.nprems_of o Concept_Type.instance_equations thy)
         [\<^const_name>\<open>grp.res\<close>, \<^const_name>\<open>grp.res2\<close>, \<^const_name>\<open>og.r\<close>] =

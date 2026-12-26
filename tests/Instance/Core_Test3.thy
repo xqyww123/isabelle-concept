@@ -1141,6 +1141,10 @@ definition under :: "'a group \<Rightarrow> 'a monoid" where "under G = group.mo
 text \<open>a concept whose header gives the monoid part of a view as a whole: a node equation\<close>
 concept 'a gview = mpart: "'a monoid" + gpart: "'a group" where monoid = mpart
 
+text \<open>one whose header gives a view of a view with a qualifier: a clause hp.part of an instance
+  is a source at the upper name of that node\<close>
+concept 'a hview = mp: "'a monoid" + hp: "'a holder" where part = mp
+
 ML \<open>
   val thy = \<^theory>;
   fun declaration opening concept clauses eq =
@@ -1325,6 +1329,46 @@ ML \<open>
   val _ =
     check (declared "" "gview" " where gpart = zg (transparent)" "gview.mpart e = zr")
       (conflict "gview.mpart e = zr" "mpart\<^bsub>e\<^esub> = group.monoid zg" "the concept \"gview\"⌂");
+  (*at the upper name of a node, the node equation is the step at the head: it comes from the
+    concept, and the existing rewriting is the lower name as read.  A clause that ends on the
+    major chain, gpart.monoid, gives no source there; hp.part does.  Under a condition the lower
+    name stays, the premise of its source not closed, so the restatement at the upper name is
+    refused and the same at the lower name is kept*)
+  val msg =
+    declared "" "gview"
+      " where gpart.monoid = zint (transparent)  gpart.inv = \"uminus\" (transparent)"
+      "group.monoid (gview.gpart e) = zr";
+  val _ =
+    check msg
+      (conflict "group.monoid (gview.gpart e) = zr"
+        "group.monoid gpart\<^bsub>e\<^esub> = mpart\<^bsub>e\<^esub>" "the concept \"gview\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>gview\<close>);
+  val msg =
+    declared "" "hview" " where hp.part = zint (transparent)" "holder.part (hview.hp e) = zr";
+  val _ =
+    check msg
+      (conflict "holder.part (hview.hp e) = zr" "part\<^bsub>hview.hp e\<^esub> = zint"
+        "the concept \"hview\"⌂");
+  val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>hview\<close>);
+  fun on_view_param concept clauses eq =
+    complaint thy ("concept_instance e: \"'a " ^ concept ^ "\" where " ^ clauses ^ "\n\
+      \  rewrites \"" ^ eq ^ "\"\n  if K: \"'a group\"");
+  val gview_param =
+    "gpart.monoid = \"group.monoid K\" (transparent)  gpart.inv = \"group.inv K\" (transparent)";
+  val _ =
+    check (on_view_param "gview" gview_param "group.monoid (gview.gpart (e L)) = group.monoid L")
+      (conflict "group.monoid (gview.gpart (e L)) = group.monoid L"
+        "group.monoid gpart\<^bsub>e L\<^esub> = mpart\<^bsub>e L\<^esub>"
+        "the concept \"gview\"⌂");
+  val _ =
+    check (warned (on_view_param "gview" gview_param) "gview.mpart (e L) = group.monoid L") "";
+  val hview_param = "hp.part = \"group.monoid K\" (transparent)";
+  val _ =
+    check (on_view_param "hview" hview_param "holder.part (hview.hp (e L)) = group.monoid L")
+      (conflict "holder.part (hview.hp (e L)) = group.monoid L"
+        "part\<^bsub>hview.hp (e L)\<^esub> = mp\<^bsub>e L\<^esub>" "the concept \"hview\"⌂");
+  val _ =
+    check (warned (on_view_param "hview" hview_param) "hview.mp (e L) = group.monoid L") "";
   val msg =
     complaint thy
       ("concept_instance e: \"int group\"" ^ group_fields ^ "\n\

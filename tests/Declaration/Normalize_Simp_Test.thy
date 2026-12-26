@@ -505,12 +505,11 @@ lemma b1 [simp]: "tag_r (mon.carrier mon0)" sorry
 
 ML_val \<open>\<^assert> (N.has_simp \<^context> "tag_r (mon.carrier mon0)")\<close>
 
-text \<open>a view with a source, where there is a node equation too: the source
-  comes first, as in the selector simproc, so that the term stays as it is
-  written.  g0, gh0 and he0 are global instances, so that the source equation
-  has no premise: a conditional one is not applied in any case, as the simpset
-  of node_leaf_conv proves no premise concept _, and this test would not tell
-  the check of the source apart\<close>
+text \<open>a view with a source, where there is a node equation too: the node
+  equation comes first, as in the selector simproc, so that the term is stored
+  by the lower name of the node, and the source, an equation of the instance,
+  is not used.  he0 is a global instance, so that its source has no premise:
+  taken first, it would give tag_h gh0\<close>
 
 concept ('a, 'b) hw = h: "('a, 'b) ghom"
 concept ('a, 'b) he = d: "('a, 'b) ghom" + v: "('a, 'b) hw" where h = d
@@ -527,7 +526,10 @@ axiomatization tag_h :: "('a, 'b) ghom \<Rightarrow> bool"
 
 lemma h0 [simp]: "tag_h (hw.h (he.v he0))" sorry
 
-ML_val \<open>\<^assert> (N.has_simp \<^context> "tag_h (hw.h (he.v he0))")\<close>
+ML_val \<open>
+  \<^assert> (N.has_simp \<^context> "tag_h (he.d he0)");
+  \<^assert> (not (N.has_simp \<^context> "tag_h (hw.h (he.v he0))"))
+\<close>
 
 
 section \<open>The test whether node_leaf_conv may rewrite a theorem\<close>

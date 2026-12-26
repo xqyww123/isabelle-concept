@@ -2928,8 +2928,9 @@ fun map_read f (Read a) = Read (f a)
   sources are closed under both.  One path may be made several times, with other terms;
   which of them is stored is decided once all are made (kept_sources).  So the sources made
   follow the routes to a path, not the paths: headers that give two nodes by one, k of them
-  one inside another, make 2^(k + 1) - 2 where k are stored.  The closure ends: each pull or
-  move replaces a view with a qualifier by views declared before it*)
+  one inside another, make 2^(k + 1) - 2 where k are stored.  These are made on terms; of an
+  instance only those stored are proved (prove_sources).  The closure ends: each pull or move
+  replaces a view with a qualifier by views declared before it*)
 fun closed_sources thy given =
   let
     fun moved_to i (views, K) =
@@ -2959,7 +2960,7 @@ fun closed_sources thy given =
           in with_derived (done @ [source]) (rest @ further) end;
   in with_derived [] given end;
 
-(*Of a closure of the sources of a structure x, each with its theorem, the ones stored, in
+(*Of a closure of the sources of a structure x, the ones stored, in
   order: those that are given; of those that are made, the ones at a node by the name that the
   selector Simpset gives it, where no source of the closure at a proper, non-empty prefix of
   the path has an equation without premise on x: whose term and whose path applied to x both
@@ -2998,17 +2999,20 @@ fun kept_sources ctxt x closure =
   in filter kept candidates end;
 
 (*concept nx ==> concept s ==> nx = s for views nx of an instance x that is entered in the theory
-  and their sources s, each with the way to its leaf equations, a source after the one that it
-  is pulled from.  Proved together in one goal, forked like any proof; agreed: the equations
-  of the values of x that were compared the same, but not as they stand.  What an accessor
-  makes of nx and of a source s that is read is one term, an anonymous leaf through its view*)
-fun prove_sources _ _ _ [] = []
-  | prove_sources ctxt x agreed sources =
+  and their sources s: of a closure of sources, each with the way to its leaf equations, a
+  source after the one that it is pulled from, those at the positions kept, in order.  The leaf
+  equations of a source are made only where one kept is made of it, in any number of steps.
+  Proved together in one goal, forked like any proof; agreed: the equations of the values of x
+  that were compared the same, but not as they stand.  What an accessor makes of nx and of a
+  source s that is read is one term, an anonymous leaf through its view*)
+fun prove_sources _ _ _ _ [] = []
+  | prove_sources ctxt x agreed sources kept =
       let
         val thy = Proof_Context.theory_of ctxt;
         val concept_prop = HOLogic.mk_Trueprop o mk_concept;
+        val nx_ss = map (#2 o nth sources) kept;
         val props =
-          sources |> map (fn (_, (nx, s)) =>
+          nx_ss |> map (fn (nx, s) =>
             Logic.list_implies ([concept_prop nx, concept_prop s], mk_prop_eq (nx, s)));
       in
         Goal.prove_sorry ctxt [] [] (Logic.mk_conjunction_balanced props)
@@ -3025,23 +3029,26 @@ fun prove_sources _ _ _ [] = []
                             Thm.reflexive
                       | _ => folded ctxt');
                 in leaf_equations ctxt' (K same) (nx, s) end;
-              (*the leaf equations of each source, after those of the sources before it*)
-              fun equations (Read origin, nx_s) eqss = eqss @ [read origin nx_s]
+              (*the leaf equations of each source, from those of the sources before it, made
+                where they are asked for*)
+              fun equations (Read origin, nx_s) eqss =
+                    eqss @ [Lazy.lazy (fn () => read origin nx_s)]
                 | equations (Pulled (i, N', node), _) eqss =
                     eqss @
-                     [nth eqss i |> Option.map (fn eqs =>
-                        pulled_equations ctxt' N' node eqs (#2 (nth sources i)))]
+                     [nth eqss i |> Lazy.map (Option.map (fn eqs =>
+                        pulled_equations ctxt' N' node eqs (#2 (nth sources i))))]
                 | equations (Moved (i, n, node), _) eqss =
                     eqss @
-                     [nth eqss i |> Option.map (fn eqs =>
-                        moved_equations ctxt' n node eqs (#1 (#2 (nth sources i))))];
-              val eqss = fold equations sources [];
+                     [nth eqss i |> Lazy.map (Option.map (fn eqs =>
+                        moved_equations ctxt' n node eqs (#1 (#2 (nth sources i)))))];
+              val all_eqss = fold equations sources [];
+              val eqss = map (Lazy.force o nth all_eqss) kept;
             in
               if forall is_some eqss then
                 SOLVED'
                   (resolve_tac ctxt'
                     [Conjunction.intr_balanced
-                      (map2 (fn (_, nx_s) => source_of_leaves ctxt' nx_s o the) sources eqss)]
+                      (map2 (fn nx_s => source_of_leaves ctxt' nx_s o the) nx_ss eqss)]
                     THEN_ALL_NEW assume_tac ctxt') 1
               else no_tac
             end)
@@ -3258,8 +3265,9 @@ fun concept_equations thy name =
   table (7.2 of the design of the type layer), each as the selector simproc makes it at the term
   that it rewrites (source_equation): the views of each source stored on c ?xs, in order; for a
   source of the type of the instance, the view of the major parent of that type on c ?xs, where
-  it has one.  Views above these follow by congruence and are left out.  Each premise is
-  concept _; the parameters are schematic.  None for a name that is no instance constant*)
+  it has one.  Not where that term has a node equation, which the simproc takes there instead.
+  Views above these follow by congruence and are left out.  Each premise is concept _; the
+  parameters are schematic.  None for a name that is no instance constant*)
 fun instance_equations thy name =
   (case get_instance_entry thy name of
     NONE => []
@@ -3270,7 +3278,9 @@ fun instance_equations thy name =
           let val t = lhs_of (stored_prop equation)
           in if null path then major_step thy t else SOME t end;
       in
-        map_filter rewritten sources |> map_filter (source_equation ctxt)
+        map_filter rewritten sources
+        |> filter_out (is_some o node_at thy)
+        |> map_filter (source_equation ctxt)
       end);
 
 (*The equations of the leaves of an instance on c ?xs, the values that its declaration gives
@@ -3594,7 +3604,8 @@ fun equal_parts thy name =
 
 (*a named leaf on a structure is its value there; so is a leaf that is a function, on a
   structure and the arguments of the function, where the value begins with a pattern; views of
-  an instance are their source; views of a view are what its header gives their node as*)
+  a view are what its header gives their node as, on an instance too; other views of an
+  instance are their source*)
 fun selector_proc ctxt ct =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -3605,9 +3616,9 @@ fun selector_proc ctxt ct =
         (case get_kind thy c of
           SOME (Leaf_Sel _) => select ctxt ct
         | SOME (View_Const _) =>
-            (case source_equation ctxt t of
+            (case node_equation ctxt t of
               SOME th => SOME (mk_meta_eq th)
-            | NONE => Option.map mk_meta_eq (node_equation ctxt t))
+            | NONE => Option.map mk_meta_eq (source_equation ctxt t))
         | _ => NONE)
     | (Const (c, _), _ :: _ :: _) =>
         (case get_kind thy c of
@@ -3683,10 +3694,12 @@ fun rewrite_at_head ctxt t =
       (case get_kind thy c of
         SOME (Leaf_Sel k) => of_leaf k (hd args)
       | _ =>
-          (case source_at thy u of
-            SOME (x, At_Views source) => of_source x source
-          | SOME (x, Of_Whole source) => of_source x source
-          | NONE => of_view (#1 (the (node_at thy u)))));
+          (case node_at thy u of
+            SOME (v, _) => of_view v
+          | NONE =>
+              (case the (source_at thy u) of
+                (x, At_Views source) => of_source x source
+              | (x, Of_Whole source) => of_source x source)));
     fun step c n =
       if n > length args then NONE
       else
@@ -3724,17 +3737,15 @@ fun on_view thy w =
   | _ => false);
 
 (*The equations of this layer that need no context and are fixed before a
-  term with their left side can be written: the node equation of a view that
-  has no source; the value of a leaf on a view with a qualifier.  Whether t is
-  where the selector simproc looks for one of the two, by the theory alone.
-  Not a leaf applied to further arguments, which the simproc reduces at
-  constructor arguments*)
+  term with their left side can be written: the node equation of a view; the
+  value of a leaf on a view with a qualifier.  Whether t is where the selector
+  simproc looks for one of the two, by the theory alone.  Not a leaf applied to
+  further arguments, which the simproc reduces at constructor arguments*)
 fun node_leaf_redex thy t =
   (case t of
     Const (c, _) $ w =>
       (case get_kind thy c of
-        SOME (View_Const _) =>
-          is_some (node_at thy t) andalso is_none (source_at thy t)
+        SOME (View_Const _) => is_some (node_at thy t)
       | SOME (Leaf_Sel _) => on_view thy w
       | _ => false)
   | _ => false);
@@ -5658,9 +5669,9 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         val thy2 = put_instance (entry [] NONE []) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
         (*the sources that the clauses and the family give, then those that node equations make
-          of them, on terms; their equations are proved together, then those kept are stored.
-          Each with whether the user's simp uses it, and whether it is a source of the instance
-          as an alias; a made one as the one it is made of*)
+          of them, on terms; those kept are chosen on the terms, and their equations are proved
+          together and stored.  Each with whether the user's simp uses it, and whether it is a
+          source of the instance as an alias; a made one as the one it is made of*)
         val all_sources =
           closed_sources thy2
             (sourced |> map (fn s as ((views, t, origin), (_, alias)) =>
@@ -5673,19 +5684,22 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
               | Pulled (i, _, _) => nth simps i
               | Moved (i, _, _) => nth simps i)])
             all_sources [];
-        fun proved leaves_sources =
+        fun proved leaves_sources positions =
           prove_sources ctxt2 lhs agreed'
             (leaves_sources |> map (fn (leaves, (views, t)) =>
               (leaves, (apply_views thy2 views lhs, t))))
+            positions
           |> map (store o Drule.export_without_context);
+        (*each with its position in the closure*)
         val kept =
           kept_sources ctxt2 lhs
-            (map2 (fn (source, (in_simp, alias)) => fn th => ((source, in_simp), (th, alias)))
-              (all_sources ~~ all_simps) (proved (map (apfst (map_read #1)) all_sources)));
+            (map_index (fn (i, (source, (in_simp, alias))) => ((source, in_simp), (i, alias)))
+              (all_sources ~~ all_simps));
         (*each with its equation: forward being NONE and ctxt2 assuming no implication, it has
           no hypothesis*)
         val sources =
-          kept |> map (fn (((leaves, (views, t)), in_simp), (th, _)) =>
+          kept ~~ proved (map (apfst (map_read #1)) all_sources) (map (#1 o #2) kept)
+          |> map (fn ((((leaves, (views, t)), in_simp), _), th) =>
             let
               (*the view c of the node equation N (c ?S) = r that made it*)
               fun made node = Made (hd (#1 (strip_views thy2 (lhs_of (Thm.prop_of node)))));
@@ -5713,7 +5727,7 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
           whole_term |> Option.map (fn ((t, pos), _) =>
             let
               val origin = From_Clause pos;
-              val fields = the_single (proved [(Read origin, ([], t))]);
+              val fields = the_single (proved [(Read origin, ([], t))] [0]);
             in
               {path = [], term = t, fields = fields,
                equation = stored_equation ctxt2 lhs [] fields NONE, forward = NONE,
