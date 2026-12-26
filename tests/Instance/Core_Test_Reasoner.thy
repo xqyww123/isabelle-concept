@@ -1094,8 +1094,10 @@ lemma "monoid (group.monoid (vqf2 vqx)) \<Longrightarrow> concept (vqf2 vqx)" by
 lemma "monoid vqfoo \<Longrightarrow> concept (vqf2 vqx)" by concept_fact
 lemma "monoid (group.monoid (vqf3 vqx)) \<Longrightarrow> concept (vqf3 vqx)" by concept_fact
 
-text \<open>An equation on bool that its attributes make a meta equation between propositions is stored
-  as it is.\<close>
+text \<open>An equation on bool that its attributes make a meta equation between propositions: the
+  constant at the head of its left side is Trueprop, whose argument the selector Simpset rewrites
+  as any such argument.  vqp has nothing to rewrite, so the equation is stored as its attributes
+  leave it.\<close>
 
 axiomatization vqp vqq :: bool
   where vqp_eq: "vqp = vqq"
@@ -1110,6 +1112,32 @@ ML \<open>
     \<^assert>
       (Thm.prop_of @{thm vqi3.e} aconv Logic.mk_equals (\<^prop>\<open>vqp\<close>, \<^prop>\<open>vqq\<close>));
 \<close>
+
+text \<open>A meta equation whose left side has a view with a source: the view is said of its source
+  before the equation is stored, as in an equation of HOL, so that simp uses it.\<close>
+
+concept_instance meqn: monoid
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)"  one = "0" (transparent)
+  by (auto simp: algebra_simps)
+
+concept_instance meqh: group
+  where monoid = meqn (transparent)  inv = "uminus" (transparent)
+  by (auto simp: meqn.mult)
+
+concept_instance meqi: monoid
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
+  rewrites e [THEN eq_reflection]: "monoid.mult (group.monoid meqh) x y = x + y"
+  by (auto simp: algebra_simps meqn.mult)
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (case Thm.prop_of @{thm meqi.e} of
+        Const (\<^const_name>\<open>Pure.eq\<close>, _) $ (_ $ m $ _ $ _) $ _ => m aconv \<^term>\<open>meqn\<close>
+      | _ => false);
+\<close>
+
+lemma "monoid.mult (group.monoid meqh) a b = a + b" by simp
 
 text \<open>Two equations: the first takes vqm0 to the monoid part of vqf vqx, which the equation of
   vqi takes to vqfoo.  A fact written on vqm0 gives concept (vqf vqx).\<close>

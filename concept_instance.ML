@@ -521,23 +521,26 @@ fun read_concept ctxt b s : Concept_Type.parent =
 datatype condition = Structure of typ * Concept_Type.parent | Stated of string;
 
 (*an if clause is read as a type first, and as a proposition where it is none.  The type names
-  a concept as it is written.  The approved texts*)
+  a concept as it is written.  The trial reading is not visible: a proposition is reported only
+  as a proposition.  The approved texts*)
 fun read_if ctxt (a, s) =
   let
     val thy = Proof_Context.theory_of ctxt;
     val clause = Binding.name_of a ^ ": " ^ quoted s;
   in
-    (case try (Proof_Context.read_typ_abbrev ctxt) s of
+    (case try (Proof_Context.read_typ_abbrev (Context_Position.set_visible false ctxt)) s of
       NONE => Stated s
-    | SOME T =>
-        (case Concept_Package.dest_written thy T of
-          SOME (Ts, C) => Structure (T, (map (Proof_Context.cert_typ ctxt) Ts, C))
-        | NONE =>
-            (case abbreviation_of ctxt T of
-              SOME (c, _, T') => no_concept_named clause c (Syntax.string_of_typ ctxt T')
-            | NONE =>
-                error (clause ^ " is not a valid assumption. If you meant to declare a " ^
-                  "variable, write: for " ^ Binding.name_of a ^ " :: " ^ quote (as_written s)))))
+    | SOME _ =>
+        let val T = Proof_Context.read_typ_abbrev ctxt s in
+          (case Concept_Package.dest_written thy T of
+            SOME (Ts, C) => Structure (T, (map (Proof_Context.cert_typ ctxt) Ts, C))
+          | NONE =>
+              (case abbreviation_of ctxt T of
+                SOME (c, _, T') => no_concept_named clause c (Syntax.string_of_typ ctxt T')
+              | NONE =>
+                  error (clause ^ " is not a valid assumption. If you meant to declare a " ^
+                    "variable, write: for " ^ Binding.name_of a ^ " :: " ^ quote (as_written s))))
+        end)
   end;
 
 (*the concept that a term is of the type of, at type arguments of its own: parameters of type
@@ -800,8 +803,8 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     (*A member that continues another has every node from that node on from it.  A clause
       whose path walks the major chain only gives such a node: read as any term is, at the type
       of that node where it fits, it must be the constant of the node that the path names on the
-      parameters of the member, as that constant takes them; the clause then says nothing.  Else
-      the approved text*)
+      parameters of the member, as that constant takes them, up to eta; the clause then says
+      nothing.  Else the approved text*)
     val param_names = map (#1 o dest_Free) params;
     fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
       let
@@ -818,8 +821,8 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
         val restates =
           (case own of
             SOME c =>
-              read aconv
-                check_at (list_comb (Const (c, dummyT), Concept_Type.passed_to thy c params))
+              Envir.aeconv (read,
+                check_at (list_comb (Const (c, dummyT), Concept_Type.passed_to thy c params)))
           | NONE => false);
         val xname = member_name a D;
       in
@@ -863,12 +866,12 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
 
 (* the premise table (5.2) *)
 
-(*an entry: the name of its destruction lemma; the premise as it is stated; atom: prop ==
-  Trueprop of the formula of HOL that the hidden field stores for it*)
-type premise = {name: string, prop: term, atom: thm};
+(*an entry: the binding of its destruction lemma, as written; the premise as it is stated; atom:
+  prop == Trueprop of the formula of HOL that the hidden field stores for it*)
+type premise = {binding: binding, prop: term, atom: thm};
 
 fun premise ctxt (a, prop) : premise =
-  {name = Binding.name_of a, prop = prop, atom = #2 (Concept_Package.atomize ctxt a prop)};
+  {binding = a, prop = prop, atom = #2 (Concept_Package.atomize ctxt a prop)};
 
 fun formula ({atom, ...}: premise) = HOLogic.dest_Trueprop (Thm.term_of (Thm.rhs_of atom));
 
@@ -945,18 +948,19 @@ fun given_from ctxt eq (premises as {host, written}: premises) concept_x =
 
 
 (*a theorem with those of its premises proved that are among the facts*)
-fun discharge_some ctxt facts th =
+fun discharge_some facts th =
   let
-    val prems = map (Thm.cterm_of ctxt) (Thm.prems_of th);
-    fun proved cp = find_first (fn fact => Thm.prop_of fact aconv Thm.term_of cp) facts;
+    val found =
+      Thm.cprems_of th |> map (fn cp =>
+        (cp, find_first (fn fact => Thm.prop_of fact aconv Thm.term_of cp) facts));
   in
-    Drule.implies_elim_list th (map (fn cp => the_default (Thm.assume cp) (proved cp)) prems)
-    |> Drule.implies_intr_list (filter (is_none o proved) prems)
+    Drule.implies_elim_list th (map (fn (cp, fact) => the_default (Thm.assume cp) fact) found)
+    |> Drule.implies_intr_list (map_filter (fn (cp, NONE) => SOME cp | _ => NONE) found)
   end;
 
 (*a theorem with its premises proved from the facts; none where a premise is none of them*)
-fun discharge ctxt facts th =
-  let val th' = discharge_some ctxt facts th
+fun discharge facts th =
+  let val th' = discharge_some facts th
   in if Thm.no_prems th' then SOME th' else NONE end;
 
 (*Trueprop (concept t) == Trueprop (concept u), u being t below the views of major parents*)
@@ -993,11 +997,11 @@ fun implications thy x (given: premise list) {ancestor} : implication list =
       Logic.mk_implies
         (apply2 (HOLogic.mk_Trueprop o Concept_Package.holds base)
           (x, Concept_Type.below_major_views thy u));
-    fun from_premise {name, prop, atom = _} =
+    fun from_premise ({binding, prop, ...}: premise) =
       (case try HOLogic.dest_Trueprop prop of
         SOME (Const (Q, _) $ u) =>
           if Q = base orelse is_some (Concept_Package.get_concept thy Q)
-          then SOME {origin = Premise name, prop = to u} else NONE
+          then SOME {origin = Premise (Binding.name_of binding), prop = to u} else NONE
       | _ => NONE);
   in
     (map_filter from_premise given @
@@ -1071,7 +1075,7 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
       else NONE;
     (*x = s for that s, under the premise concept s unless the hidden field of s is True: a rule
       of one call of the selector Simpset*)
-    val to_source = Option.map (discharge_some ctxt [concept_x]) source;
+    val to_source = Option.map (discharge_some [concept_x]) source;
     (*x = s with D s, for that s*)
     val source_statement =
       source |> Option.map (fn eq =>
@@ -1084,7 +1088,7 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
         val cds = Thm.cterm_of ctxt ds;
         val head = Thm.cterm_of ctxt (Term.head_of (Concept_Package.holds D x));
       in
-        discharge ctxt [concept_x, concept_below ctxt (Thm.assume cds)] eq
+        discharge [concept_x, concept_below ctxt (Thm.assume cds)] eq
         |> Option.map (fn xs =>
           Thm.implies_intr cds
             (Thm.equal_elim
@@ -1213,6 +1217,10 @@ fun pretty_member thy {family = a, concept = D, continued = c_P} fact =
         Thm.pretty_thm ctxt fact]]
   end;
 
+(*the binding a of a fact, under the binding b of the instance, where a is written*)
+fun fact_binding b a =
+  Binding.new_pos (Binding.pos_of a) (Binding.qualify_name true b (Binding.name_of a));
+
 (*Facts with what their attributes declare.  They are bound in the theory, not through the
   target of a host; at every level of a block they are declared too, without a name, so that
   the rest of the block has what they declare, as it has for any fact of Isabelle*)
@@ -1234,13 +1242,17 @@ fun declare_everywhere declaration =
 (*An equation of rewrites as it is stored, but for its premise: the arguments of the constant
   at the head of its left side are rewritten by the selector Simpset of ctxt, the context of the
   obligation, where concept t is a fact.  There the equation meets what simp makes of a term.
-  The rewriting may use any fact of that context, so the equation comes back under the
-  assumptions of the context*)
+  The equation is of either kind, = or ==, as Concept_Reasoner.left_side reads it.  The
+  rewriting may use any fact of that context, so the equation comes back under the assumptions
+  of the context*)
 fun stored_equation ctxt =
   let
-    val conv = Concept_Type.selector_conv ctxt;
-    val left = Conv.concl_conv ~1 (HOLogic.Trueprop_conv (Conv.arg1_conv (args_conv conv)));
-  in Conv.fconv_rule (Conv.try_conv left) end;
+    val left = Conv.arg1_conv (args_conv (Concept_Type.selector_conv ctxt));
+    fun equation ct =
+      (case Thm.term_of ct of
+        Const (\<^const_name>\<open>Pure.eq\<close>, _) $ _ $ _ => left ct
+      | _ => HOLogic.Trueprop_conv left ct);
+  in Conv.fconv_rule (Conv.try_conv (Conv.concl_conv ~1 equation)) end;
 
 (*the name of the part that a left side under views of major parents is, in the texts on it:
   the owner concept of its type*)
@@ -1311,15 +1323,18 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
           val groups =
             Concept_Package.evaluate ctxt
               (map2 (fn ((a, atts), _) => fn th =>
-                ((if Binding.is_empty a then a else Binding.qualify_name true b (Binding.name_of a),
-                  atts @ [simp]), [([Thm.implies_elim th premise], [])])) bindings proved);
+                ((if Binding.is_empty a then a else fact_binding b a, atts @ [simp]),
+                  [([Thm.implies_elim th premise], [])])) bindings proved);
+          (*each theorem with how it is stored*)
+          val groups' = map (Attrib.map_thms (fn th => (th, stored_equation ctxt th))) groups;
           (*a theorem in quotes, its variables renumbered, as an attribute may have raised them*)
           val shown =
             quote o Syntax.string_of_term (Config.put show_question_marks false ctxt) o
               Thm.prop_of o Drule.zero_var_indexes;
-          (*th: what the attributes atts of the equation written s leave of it*)
-          fun check_result ((_, atts), s) th =
-            let val stored = Drule.zero_var_indexes (stored_equation ctxt th) in
+          (*th: what the attributes atts of the equation written s leave of it, stored as
+            stored0*)
+          fun check_result ((_, atts), s) (th, stored0) =
+            let val stored = Drule.zero_var_indexes stored0 in
               (case try Concept_Reasoner.left_side stored of
                 SOME lhs =>
                   check_variable_left_side ctxt
@@ -1337,7 +1352,7 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
                   end)
             end;
           val _ =
-            (bindings ~~ groups) |> List.app (fn (binding, group) =>
+            (bindings ~~ groups') |> List.app (fn (binding, group) =>
               List.app (check_result binding) (maps #1 (#2 (List.last group))));
           (*The equations leave first, with no hyps and no fixed variables, so that the morphism
             moves the arguments alone.  A fact among them that the rule for existing facts does
@@ -1352,7 +1367,7 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
                     term = [K (Morphism.term to_theory)], fact = [K (map leave)]},
                  as_it_is = Variable.export_morphism ctxt thy_ctxt}
                |> Morphism.set_context thy)
-              (Attrib.map_thms (leave o stored_equation ctxt) (flat groups));
+              (Attrib.map_thms (leave o #2) (flat groups'));
           val (stored, lthy1) =
             lthy |> Local_Theory.raw_theory_result
               (Concept_Package.Global_Facts.store "" global);
@@ -1418,7 +1433,7 @@ fun finish lthy
       ambient first where there is a host*)
     val given = given_from ctxt eq premises cx;
     val destructions =
-      map (fn ({name, ...}: premise, th) => (name, export (from_concept th))) given;
+      map (fn ({binding, ...}: premise, th) => (binding, export (from_concept th))) given;
     (*what is proved under the assumptions of the context, which are what the instance gives,
       holds under concept x in their place*)
     fun under_concept th =
@@ -1449,7 +1464,9 @@ fun finish lthy
       implications |> map (fn {origin, ...} =>
         export (from_concept (concept_below ctxt
           (case origin of
-            Premise a => #2 (the (find_first (fn ({name, ...}: premise, _) => name = a) given))
+            Premise a =>
+              #2 (the (find_first (fn ({binding, ...}: premise, _) => Binding.name_of binding = a)
+                given))
           | Ancestor => under_concept (the ancestor_holds)))));
 
     (*an equation of rewrites, or a condition given as an argument of its attributes, as it leaves
@@ -1463,8 +1480,8 @@ fun finish lthy
     val intro = if conditional then Classical.unsafe_intro NONE else Classical.safe_intro NONE;
     val (stored, lthy1) =
       lthy |> note_facts
-        (destructions @ [("of_concept", export of_concept_x)] |> map (fn (a, th) =>
-          ((Binding.qualify_name true b a, []), [([th], [])])));
+        ((destructions @ [(Binding.name "of_concept", export of_concept_x)])
+          |> map (fn (a, th) => ((fact_binding b a, []), [([th], [])])));
     val (destructions', of_concept) = split_last (map (the_single o #2) stored);
     (*the rule as it is noted, with its name where it has one, which the intro table records*)
     val (noted_rule, lthy2) =
@@ -1472,7 +1489,8 @@ fun finish lthy
       |> Local_Theory.raw_theory (fn thy =>
           thy
           |> Concept_Package.add_instance_facts c
-              {destructions = map #1 destructions ~~ destructions', of_concept = of_concept}
+              {destructions = map (Binding.name_of o #1) destructions ~~ destructions',
+               of_concept = of_concept}
           |> fold (Concept_Type.add_implication c) handed)
       |> note_facts
           (if null table then [((b, []), [([fact], [intro])])]
@@ -1601,9 +1619,10 @@ fun existing_origin ctxt own origin =
   end;
 
 (*The approved error where the type layer rewrites left, the left side of the equation s of
-  rewrites as it is stored, at its head, to a term whose form is not right, the form of the right
-  side (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7); form makes a form in the context judging.  The
-  premises of the equation of the type layer do not count: judging may not close them*)
+  rewrites as it is stored, at its head, to a term whose selector-normalized form is not right,
+  that of the right side, up to eta (CONCEPT_DESIGN_C_INSTANCE.md 8.2, 16.7); form makes the
+  selector-normalized form in the context judging.  The premises of the equation of the type
+  layer do not count: judging may not close them*)
 fun check_conflict ctxt own judging form s (left, right) =
   (case Concept_Type.rewrite_at_head judging left of
     SOME (th, origin) =>
@@ -1612,7 +1631,7 @@ fun check_conflict ctxt own judging form s (left, right) =
         val (u, r) = Logic.dest_equals (Thm.concl_of th);
         val existing = form (betapplys (r, drop (length (Term.args_of u)) (Term.args_of left)));
       in
-        if existing aconv right then ()
+        if Envir.aeconv (existing, right) then ()
         else
           error ("The rewriting " ^ quoted s ^ " conflicts with the existing rewriting " ^
             quote (Syntax.string_of_term ctxt (HOLogic.mk_eq (left, existing))) ^
@@ -1635,8 +1654,8 @@ fun constrain_instance t ctxt =
   equation under premises is refused, and so is one whose left side is a part of a variable
   (check_variable_left_side).  Each is judged on its whole left side as it is stored, in the
   context judging (CONCEPT_DESIGN_C_INSTANCE.md 8.2): redundant where the selector Simpset brings
-  its two sides to the same term, the approved warning, and the equation is left out; else
-  refused where it conflicts with the type layer (check_conflict); else kept.  own: as
+  its two sides to the same term up to eta, the approved warning, and the equation is left out;
+  else refused where it conflicts with the type layer (check_conflict); else kept.  own: as
   existing_origin takes it*)
 fun read_rewrites ctxt own judging rewrites =
   let
@@ -1660,7 +1679,7 @@ fun read_rewrites ctxt own judging rewrites =
         val _ = check_conjoined ctxt s prop;
         val right = form rhs;
       in
-        if form left aconv right then
+        if Envir.aeconv (form left, right) then
           (warning ("The rewriting " ^ quoted s ^ " is redundant and thus ignored"); NONE)
         else
           (check_conflict ctxt own judging form s (left, right);

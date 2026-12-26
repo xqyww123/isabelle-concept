@@ -408,6 +408,26 @@ ML \<open>
         "The monoid part of \"s.ptd_b\" must be \"s.monoid G H\"");
 \<close>
 
+text \<open>The constant up to eta, also by an abbreviation: its parameter is a function.\<close>
+
+concept_family fe
+
+concept_instance fe: monoid
+  where carrier = "{f}" (transparent)  mult = "\<lambda>x y. x" (transparent)  one = "f" (transparent)
+  for f :: "nat \<Rightarrow> nat"
+  by auto
+
+abbreviation fem where "fem f \<equiv> fe.monoid (\<lambda>x. f x)"
+
+ML \<open>
+  val thy = \<^theory>;
+  fun new_member rhs =
+    complaint thy ("concept_instance fe: ptd_b\n  where monoid = \"" ^ rhs ^
+      "\"  pb = \"f\"\n  for f :: \"nat \<Rightarrow> nat\"");
+  val _ = check (new_member "fe.monoid (\<lambda>x. f x)") "no error";
+  val _ = check (new_member "fem f") "no error";
+\<close>
+
 text \<open>A member of a refinement with a condition defines its constant, of the type of the
   member that it continues.  What its concept says of its parent is said of that member,
   which is the premise.\<close>
@@ -1150,8 +1170,9 @@ ML \<open>
 
   (*redundant: the source of the view, also through several views and a composite name, also
     under a condition; the source of another instance; a leaf, also a function applied to its
-    arguments; a left side that another equation of rewrites rewrites; a nested instance; a
-    member that defines no constant, whose structure term is the member that it continues*)
+    arguments, and up to eta; a left side that another equation of rewrites rewrites; a nested
+    instance; a member that defines no constant, whose structure term is the member that it
+    continues*)
   val _ = check (warned on_zint "group.monoid e = zint") (redundant "group.monoid e = zint");
   val _ =
     check (warned on_marked "group.monoid (marked.group e) = zint")
@@ -1164,6 +1185,14 @@ ML \<open>
   val _ = check (warned on_leaves "monoid.carrier e = UNIV") (redundant "monoid.carrier e = UNIV");
   val _ =
     check (warned on_leaves "monoid.mult e x y = x + y") (redundant "monoid.mult e x y = x + y");
+  (*up to eta, either way round*)
+  val _ =
+    check (warned on_leaves "monoid.mult e = (\<lambda>x y. x + y)")
+      (redundant "monoid.mult e = (\<lambda>x y. x + y)");
+  val on_long_leaves =
+    declared "" "\"int monoid\"" (" where carrier = \"UNIV\" (transparent)  " ^
+      "mult = \"\<lambda>x y. x + y\" (transparent)  one = \"0\" (transparent)");
+  val _ = check (warned on_long_leaves "monoid.mult e = (+)") (redundant "monoid.mult e = (+)");
   val _ = check (warned on_ints "dbl zr x = 2 * x") (redundant "dbl zr x = 2 * x");
   (*left out: the axioms of a group but the three on UNIV, and no obligation on the equation*)
   val _ = check (leaves 4 "group.monoid zh2 = zint") "no error";
@@ -1460,6 +1489,15 @@ ML \<open>
   val _ =
     check (turned "[symmetric, THEN eq_reflection]")
       (every_variable "group.monoid G \<equiv> vbase G" "G" "int group");
+  (*a meta equality whose left side is such a part only as stored: the selector Simpset takes
+    marked.group (vm K) to K, where the condition holds*)
+  val msg =
+    complaint thy ("concept_instance e: \"'a group\" where monoid = \"group.monoid K\" (transparent)  inv = \"group.inv K\" (transparent)\n\
+      \  rewrites [symmetric, THEN eq_reflection]: \"vbase K = group.monoid (marked.group (vm K))\"\n\
+      \  if K: \"'a group\"\n\
+      \  using K by (auto simp: vbase_def group.inv_closed group.l_inv)");
+  val _ = check msg (every_variable "group.monoid K \<equiv> vbase K" "K" "'a group");
+  val _ = \<^assert> (#2 (marks msg) = ["2"]);
   (*no equation after the attribute, or the attributes: the equation as written, and what is
     left of it*)
   val msg = turned "[THEN in_singleton]";

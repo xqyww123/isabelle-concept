@@ -388,6 +388,23 @@ concept_instance capr: monoid
 
 lemma "concept (capr n) \<Longrightarrow> dbl (capr n) y = y" by (rule capr.d)
 
+text \<open>The names of an equation and of a condition are bound where they are written; those that
+  the package makes, at the name of the instance.\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  fun fact_line name =
+    Position.line_of (Name_Space.the_entry_pos (Global_Theory.fact_space thy)
+      (Global_Theory.intern_fact thy name));
+  fun lines_below c n =
+    Option.map (fn l => l + n)
+      (Position.line_of (Name_Space.the_entry_pos (Sign.const_space thy) c));
+  val _ = \<^assert> (fact_line "capr.d" = lines_below \<^const_name>\<open>capr\<close> 2);
+  val _ = \<^assert> (fact_line "capr.nonneg" = lines_below \<^const_name>\<open>capr\<close> 3);
+  val _ = \<^assert> (fact_line "capr.rewrites" = lines_below \<^const_name>\<open>capr\<close> 0);
+  val _ = \<^assert> (fact_line "capr.of_concept" = lines_below \<^const_name>\<open>capr\<close> 0);
+\<close>
+
 text \<open>An equation whose two sides are the same once the part is said of its source is
   left out: no obligation, no name.\<close>
 
