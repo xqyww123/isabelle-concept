@@ -25,6 +25,7 @@ sig
   val atomize_conv: Proof.context -> conv
   val is_iff: term -> bool
   val iff_rule: Proof.context -> int option -> thm -> thm
+  val keep_cases: Proof.context -> thm -> (int * int) list -> thm -> thm
   val xOF: params -> Proof.context -> (thm * Position.T) option list -> thm -> thm
 end;
 
@@ -149,6 +150,59 @@ fun iff_rule ctxt count th =
 
 
 
+(** case tags **)
+
+(*where premise p of a rule is after premise j is filled with m premises more in its place, for
+  each (j, m) of fills, from right to left as OF fills them*)
+fun moved fills p = p + fold (fn (j, m) => fn s => if j < p then s + m else s) fills 0;
+
+(*The case tags of rule (Rule_Cases) on filled, which is rule, without tags, with premise j filled
+  and m premises more in its place, for each (j, m) of fills.  A consumed premise filled lowers
+  the count by one and the premises in its place are consumed; a premise after the consumed ones
+  filled loses its case, and the premises in its place take the name "", which makes no case
+  (Proof_Context.update_cases).  The count is stored where rule stores it, or where filled read
+  without it would consume other premises*)
+fun keep_cases ctxt rule fills filled =
+  let
+    val tags = Thm.get_tags rule;
+    val counted = AList.defined (op =) tags "consumes";
+    val named = AList.defined (op =) tags "case_names";
+    val kept = Rule_Cases.save rule filled;
+  in
+    if not counted andalso not named then kept
+    else
+      let
+        val {consumes = k, positions, cases, ...} = Rule_Cases.concept_get ctxt rule;
+        val {consumes = read_as, positions = positions', ...} = Rule_Cases.concept_get ctxt filled;
+        val k' = moved fills (k + 1) - 1;
+        (*the own premises after the consumed ones, those of the cases (Rule_Cases.concept_get)*)
+        fun case_prems k ps th =
+          filter (fn p => p > k andalso not (member (op =) ps p)) (1 upto Thm.nprems_of th);
+        val old = case_prems k positions rule;
+        val at =
+          map_filter (fn (p, c) =>
+              if AList.defined (op =) fills p then NONE else SOME (moved fills p, c))
+            (take (length cases) old ~~ take (length old) cases) @
+          maps (fn (j, m) =>
+              if j > k then map (rpair (("", []), [])) (moved fills j upto moved fills j + m)
+              else [])
+            fills;
+        val cases' =
+          case_prems k' positions' filled
+          |> map (AList.lookup (op =) at) |> take_prefix is_some |> map the
+          |> drop_suffix (fn ((a, _), _) => a = "");
+        fun put_names th =
+          the (#2 (Rule_Cases.cases_hyp_names (map (#1 o #1) cases') (map (#2 o #1) cases')
+            (Context.Proof ctxt, th)));
+      in
+        kept
+        |> (counted orelse k' <> read_as) ? Rule_Cases.put_consumes (SOME k')
+        |> named ? put_names
+      end
+  end;
+
+
+
 (** xOF **)
 
 local
@@ -197,22 +251,22 @@ fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
     (* filling one position *)
 
     (*the fact at position i fills premise number at of the rule: as it is, read as a rule, or
-      by the premise that prove_premise proves from it*)
+      by the premise that prove_premise proves from it; the case tags kept*)
     fun discharge (i, (fact, pos)) at current =
       let
         fun fail () =
           error (unfilled ctxt
             {rule = rule, read = read, facts = args, i = i, fact = fact, pos = pos,
              current = current, at = at});
-      in
-        fact RSN (at, current)
-        handle THM _ =>
-          (Object_Logic.rulify ctxt fact RSN (at, current)
-            handle THM _ =>
-              (case prove_premise ctxt fact (Thm.prem_of current at) of
-                SOME proved => (proved RSN (at, current) handle THM _ => fail ())
-              | NONE => fail ()))
-      end;
+        val th =
+          fact RSN (at, current)
+          handle THM _ =>
+            (Object_Logic.rulify ctxt fact RSN (at, current)
+              handle THM _ =>
+                (case prove_premise ctxt fact (Thm.prem_of current at) of
+                  SOME proved => (proved RSN (at, current) handle THM _ => fail ())
+                | NONE => fail ()));
+      in keep_cases ctxt current [(at, Thm.nprems_of th - Thm.nprems_of current)] th end;
 
     (* the plain positions: all at once by OF, else from right to left, so that each fact meets
        its premise as read *)
@@ -221,11 +275,14 @@ fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
     val (filled, added) =
       if null plain then (read, [])
       else
-        (read OF
-            map (fn j =>
-              (case AList.lookup (op =) plain j of SOME (fact, _) => fact | NONE => Drule.asm_rl))
-              (1 upto fold (Integer.max o #1) plain 0),
-          map (fn (j, (fact, _)) => (j, Thm.nprems_of fact - 1)) plain)
+        let val added = map (fn (j, (fact, _)) => (j, Thm.nprems_of fact - 1)) plain in
+          ((read OF
+              map (fn j =>
+                (case AList.lookup (op =) plain j of SOME (fact, _) => fact | NONE => Drule.asm_rl))
+                (1 upto fold (Integer.max o #1) plain 0))
+            |> keep_cases ctxt read added,
+           added)
+        end
         handle THM _ =>
           fold_rev (fn arg as (j, _) => fn (current, added) =>
               let val current' = discharge arg j current
@@ -233,7 +290,7 @@ fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
             plain (read, []);
     (*where premise j of read now is: positions are filled from right to left, so only those left
       of it move it*)
-    fun now j = j + fold (fn (p, m) => fn s => if p < j then s + m else s) added 0;
+    val now = moved added;
 
     (* the concept positions: k last, by the copy of the rule at its fact *)
 

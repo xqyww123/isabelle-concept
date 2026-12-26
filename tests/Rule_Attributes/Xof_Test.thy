@@ -310,6 +310,163 @@ lemma
   shows "5 + 0 = (5::int)"
   by (rule monoid.r_one'[xOF gz h])
 
+
+section \<open>Case tags\<close>
+
+text \<open>kept as of keeps them: a consumed premise filled lowers what is consumed by one, the
+  premises of its fact are consumed; a case premise filled loses its case, the premises of its
+  fact are named ""\<close>
+
+ML \<open>
+(*what the theorem of this name consumes, and its cases with the names of their hypotheses,
+  NONE where it names none*)
+fun cases_of ctxt name =
+  let
+    val th = the_single (Proof_Context.get_thms ctxt name);
+    val cases =
+      if AList.defined (op =) (Thm.get_tags th) "case_names"
+      then SOME (map #1 (#1 (Rule_Cases.get th))) else NONE;
+    val _ =
+      Test.out ("  " ^ name ^ ": consumes " ^ string_of_int (Rule_Cases.get_consumes th) ^
+        ", cases " ^ \<^make_string> cases);
+  in (Rule_Cases.get_consumes th, cases) end;
+\<close>
+
+consts Sc :: "nat set" pc :: "nat \<Rightarrow> bool" pz :: "'a \<Rightarrow> bool"
+
+lemma tb [consumes 1, case_names yes [hy] no [hn]]:
+  "x \<in> Sc \<Longrightarrow> (pc x \<Longrightarrow> R) \<Longrightarrow> (\<not> pc x \<Longrightarrow> R) \<Longrightarrow> R" sorry
+lemma s0: "0 \<in> Sc" sorry
+lemma ds0: "D \<Longrightarrow> 0 \<in> Sc" sorry
+lemma all_sc: "\<forall>x. x \<in> Sc" sorry
+lemma cb: "C \<Longrightarrow> B" sorry
+lemma cdb: "C \<Longrightarrow> D \<Longrightarrow> B" sorry
+lemma tagged_all [consumes 1, case_names one]: "A \<Longrightarrow> \<forall>x. P x \<longrightarrow> Q x" sorry
+lemma tc [consumes 1]:
+  "x \<in> Sc \<Longrightarrow> (pc x \<Longrightarrow> R) \<Longrightarrow> (\<not> pc x \<Longrightarrow> R) \<Longrightarrow> R" sorry
+lemma tf [consumes 1, case_names yes]:
+  "x \<in> Sc \<Longrightarrow> (pc x \<Longrightarrow> R) \<Longrightarrow> (\<not> pc x \<Longrightarrow> R) \<Longrightarrow> R" sorry
+lemma tcc [consumes 1, case_names yes no, case_conclusion yes a1 a2]:
+  "x \<in> Sc \<Longrightarrow> (pc x \<Longrightarrow> R) \<Longrightarrow> (\<not> pc x \<Longrightarrow> R) \<Longrightarrow> R" sorry
+
+lemmas tb_major = tb[xOF s0]
+lemmas tb_major_prem = tb[xOF ds0]
+lemmas tb_by_rule = tb[xOF all_sc]
+lemmas tb_case = tb[xOF _ b]
+lemmas tb_case_prem = tb[xOF _ cb]
+lemmas tb_last_case = tb[xOF _ _ b]
+lemmas tagged_all_read = tagged_all[xOF a p0]
+lemmas tb_both_cases = tb[xOF _ cb b]
+lemmas tb_left_moves = tb[xOF s0 cb]
+lemmas tb_two_prems = tb[xOF s0 cdb]
+lemmas tb_one_by_one = tb[xOF all_sc cb]
+lemmas tc_major = tc[xOF s0]
+lemmas tf_case = tf[xOF _ b]
+lemmas tf_unnamed = tf[xOF _ _ cb]
+lemmas tcc_major = tcc[xOF s0]
+
+ML \<open>
+val _ = Test.check "a consumed premise filled: one fewer consumed, the cases kept"
+  (cases_of \<^context> "tb_major" = (0, SOME [("yes", ["hy"]), ("no", ["hn"])]));
+val _ = Test.check "a consumed premise filled by a fact with a premise: that premise consumed"
+  (cases_of \<^context> "tb_major_prem" = (1, SOME [("yes", ["hy"]), ("no", ["hn"])]));
+val _ = Test.check "a consumed premise filled by a fact read as a rule"
+  (cases_of \<^context> "tb_by_rule" = (0, SOME [("yes", ["hy"]), ("no", ["hn"])]));
+val _ = Test.check "a case premise filled: its case gone"
+  (cases_of \<^context> "tb_case" = (1, SOME [("no", ["hn"])]));
+val _ = Test.check "a case premise filled by a fact with a premise: that premise named \"\""
+  (cases_of \<^context> "tb_case_prem" = (1, SOME [("", []), ("no", ["hn"])]));
+val _ = Test.check "the last case premise filled"
+  (cases_of \<^context> "tb_last_case" = (1, SOME [("yes", ["hy"])]));
+val _ = Test.check "a rule without case tags gets none" (cases_of \<^context> "skip_second" = (0, NONE));
+val _ = Test.check "the conclusion read as a rule: no premises, no case tags"
+  (Test.fact \<^context> "tagged_all_read" "Q 0" andalso
+    cases_of \<^context> "tagged_all_read" = (0, NONE));
+val _ = Test.check "both case premises filled, the first by a fact with a premise: no case"
+  (cases_of \<^context> "tb_both_cases" = (1, SOME []));
+val _ = Test.check "a consumed premise and a case premise filled at once"
+  (cases_of \<^context> "tb_left_moves" = (0, SOME [("", []), ("no", ["hn"])]));
+val _ = Test.check "a case premise filled by a fact with two premises"
+  (cases_of \<^context> "tb_two_prems" = (0, SOME [("", []), ("", []), ("no", ["hn"])]));
+val _ = Test.check "two premises filled one by one, the fact of the first read as a rule"
+  (cases_of \<^context> "tb_one_by_one" = (0, SOME [("", []), ("no", ["hn"])]));
+val _ = Test.check "a count without case names" (cases_of \<^context> "tc_major" = (0, NONE));
+val _ = Test.check "fewer names than cases: the named one filled"
+  (cases_of \<^context> "tf_case" = (1, SOME []));
+val _ = Test.check "fewer names than cases: an unnamed one filled"
+  (cases_of \<^context> "tf_unnamed" = (1, SOME [("yes", [])]));
+val _ = Test.check "the conclusions of a case kept"
+  (cases_of \<^context> "tcc_major" = (0, SOME [("yes", []), ("no", [])]) andalso
+    map #2 (#1 (Rule_Cases.get (the_single (Proof_Context.get_thms \<^context> "tcc_major")))) =
+      [["a1", "a2"], []]);
+\<close>
+
+text \<open>the cases of the rule filled, in a proof\<close>
+
+lemma "A"
+proof (cases rule: tb[xOF s0])
+  case yes
+  from \<open>pc 0\<close> show ?thesis sorry
+next
+  case no
+  from \<open>\<not> pc 0\<close> show ?thesis sorry
+qed
+
+lemma "B"
+  using s0
+proof (cases rule: tb[xOF _ cb])
+  show "pc 0 \<Longrightarrow> C" sorry
+next
+  case no
+  then show ?thesis sorry
+qed
+
+text \<open>concept premises: the first by the copy, a second along parent edges, a plain one
+  consumed\<close>
+
+lemma two_cases [case_names yes no]:
+  "monoid M \<Longrightarrow> monoid N \<Longrightarrow> (P2 M N \<Longrightarrow> R) \<Longrightarrow> (\<not> P2 M N \<Longrightarrow> R) \<Longrightarrow> R"
+  sorry
+
+lemma two_mc [consumes 1, case_names yes no]:
+  "monoid M \<Longrightarrow> monoid N \<Longrightarrow> x \<in> Sc \<Longrightarrow> (P2 M N \<Longrightarrow> R) \<Longrightarrow> (\<not> P2 M N \<Longrightarrow> R) \<Longrightarrow> R"
+  sorry
+
+lemma mz_if: "A \<Longrightarrow> monoid zint" sorry
+
+lemma (in monoid) mc [consumes 1, case_names yes no]:
+  "x \<in> carrier \<Longrightarrow> (pz x \<Longrightarrow> R) \<Longrightarrow> (\<not> pz x \<Longrightarrow> R) \<Longrightarrow> R"
+  sorry
+
+lemmas two_cases_both = two_cases[xOF gz mz]
+lemmas two_cases_prem = two_cases[xOF mz mz_if]
+lemmas two_mc_concepts = two_mc[xOF gz mz]
+lemmas two_mc_all = two_mc[xOF gz mz s0]
+lemmas mc_concept = monoid.mc[xOF gz]
+lemmas mc_both = monoid.mc[xOF gz h3]
+
+ML \<open>
+val _ = Test.check "two concept premises in front, cases named, no count stored"
+  (cases_of \<^context> "two_cases" = (0, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "both concept premises filled, the second along parent edges"
+  (cases_of \<^context> "two_cases_both" = (0, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "no count stored, a premise in front by a fact: the count stored"
+  (cases_of \<^context> "two_cases_prem" = (1, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "two concept premises and an own one counted"
+  (cases_of \<^context> "two_mc" = (3, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "both concept premises filled, the count lowered by two"
+  (cases_of \<^context> "two_mc_concepts" = (1, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "all consumed premises filled"
+  (cases_of \<^context> "two_mc_all" = (0, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "a rule of a concept, its concept premise counted"
+  (cases_of \<^context> "monoid.mc" = (2, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "its concept premise filled by the copy, which prunes the premise become True"
+  (Test.fact \<^context> "mc_concept" "\<lbrakk>pz ?x \<Longrightarrow> ?R; \<not> pz ?x \<Longrightarrow> ?R\<rbrakk> \<Longrightarrow> ?R" andalso
+    cases_of \<^context> "mc_concept" = (0, SOME [("yes", []), ("no", [])]));
+val _ = Test.check "the concept premise and a consumed own premise filled"
+  (cases_of \<^context> "mc_both" = (0, SOME [("yes", []), ("no", [])]));
+\<close>
+
 ML \<open>Test.finish ()\<close>
 
 end

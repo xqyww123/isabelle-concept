@@ -1394,14 +1394,17 @@ fun iff_premise_count ctxt th =
     | _ => NONE)
   end;
 
-(*a concept premise filled along parent edges; the approved text where the fact is of no
-  descendant of the concept of the premise*)
+(*a concept premise filled along parent edges, the case tags kept; the approved text where the
+  fact is of no descendant of the concept of the premise*)
 val _ =
   Theory.setup
    (Context.theory_map
      (Concept.Fill_Premise.add 0 (fn {context, fact, i, pos} => fn rule =>
         (case fill_concept_premise context i rule fact of
-          SOME th => raise Concept.Fill_Premise.Success th
+          SOME th =>
+            raise Concept.Fill_Premise.Success
+              (Rule_Attributes.keep_cases context rule
+                [(i, Thm.nprems_of th - Thm.nprems_of rule)] th)
         | NONE => (refuse_fill context {first = false} pos i rule fact; rule))) #>
       Concept.Iff_Premise_Count.add 0 (fn (ctxt, th) => fn count =>
         if is_some count then count else iff_premise_count ctxt th)));
