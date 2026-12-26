@@ -137,6 +137,7 @@ sig
     keys: (string * string list) list}
   val unmarked_structures: Proof.context -> (string * term list) list -> unmarked_structure list
   val unmarked_structure_warning: bool Config.T
+  val unmarked_structure_hint: bool Config.T
   val refuse_structure_in_for: Proof.context -> string -> (binding * string option * mixfix) list -> unit
   val setup: theory -> theory
 end;
@@ -4898,11 +4899,15 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
 
 fun unmarked_structures ctxt fields = map #1 (unmarked_structures' ctxt fields);
 
-(*whether a check says what the judgment finds (9.5, 12.2): by default in interactive mode, as
-  Pure's show_markup*)
+(*whether a check says what the judgment finds (9.5, 12.2).  At a statement that reads, as a
+  warning: by default in interactive mode, as Pure's show_markup*)
 val unmarked_structure_warning =
   Attrib.setup_config_bool \<^binding>\<open>concept_unmarked_structure_warning\<close>
     (fn _ => Interactive.enabled ());
+
+(*at a statement that the check refuses, on its error*)
+val unmarked_structure_hint =
+  Attrib.setup_config_bool \<^binding>\<open>concept_unmarked_structure_hint\<close> (K true);
 
 (*the warning of an unmarked structure (12.2)*)
 fun unmarked_warning_text ctxt
@@ -4922,27 +4927,53 @@ fun unmarked_warning_text ctxt
       (case keys of [_] => " or " | _ => ", or ") ^ Concept_Type.commas_and subscripted
   end;
 
+(*what the judgment finds on a batch (9.5): for each structure the text of its warning, in the
+  order of the text*)
+fun unmarked_texts ctxt written =
+  unmarked_structures' ctxt [("", written)]
+  |> sort (Position.ord o apply2 (#fact_pos o #2))
+  |> map (unmarked_warning_text ctxt);
+
+(*Around the stages of a term check in a visible context (9.5).  At a statement that the stages
+  refuse, the texts follow the message of the error; at one that reads, each is a warning.
+  Each where its option is on; trial readings are not visible.  The batch is as the stages get
+  it: prepared, the position types appended (Syntax_Phases.check_terms_marks); preparing it
+  again, as the judgment does, changes nothing.*)
+fun say_unmarked_structures (ctxt, written) run () =
+  if not (Context_Position.is_visible ctxt) then run ()
+  else
+    let
+      val result =
+        run () handle exn as ERROR msg =>
+          (case
+            if Config.get ctxt unmarked_structure_hint then unmarked_texts ctxt written else []
+           of
+            [] => Exn.reraise exn
+          | lines => error (cat_lines (msg :: lines)));
+      val _ =
+        if Config.get ctxt unmarked_structure_warning
+        then List.app warning (unmarked_texts ctxt written) else ();
+    in result end;
+
+(*at the package's refusal of a clause that its check has read: the texts follow its message, as
+  at a refusal of the check.  The propositions are as given to the check, constrained to prop as
+  Syntax.check_props does; judged outside the check, so without positions and in the order of
+  the judgment*)
+fun clause_refused (ctxt, props) msg =
+  if Context_Position.is_visible ctxt andalso Config.get ctxt unmarked_structure_hint
+  then cat_lines (msg :: unmarked_texts ctxt (map (Type.constraint propT) props)) else msg;
+
 
 (* the term check *)
 
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
-  around it (SPEC_v4 3.4): first, where the option is on and the context visible, a warning for
-  each structure that the batch leaves unmarked, in the order of the text (9.5); composite names
-  and propositions expanded; A0, the types written on binders copied; zone D's reading, the marks
-  first; A4, the views inserted, by the concepts of the variables in the batch as zone D left it.
+  around it (SPEC_v4 3.4): composite names and propositions expanded; A0, the types written on
+  binders copied; zone D's reading, the marks first; A4, the views inserted, by the concepts of
+  the variables in the batch as zone D left it.
   It is registered through Syntax_Phases.marks_term_check, which runs it once per check.  Level 3
   holds for the rest of the check (Statement_Sources).*)
 fun check written ctxt =
   let
-    (*the batch as the stages get it: prepared, the position types appended
-      (Syntax_Phases.check_terms_marks); preparing it again, as the judgment does, changes
-      nothing*)
-    val _ =
-      if Context_Position.is_visible ctxt andalso Config.get ctxt unmarked_structure_warning then
-        unmarked_structures' ctxt [("", written)]
-        |> sort (Position.ord o apply2 (#fact_pos o #2))
-        |> List.app (warning o unmarked_warning_text ctxt)
-      else ();
     val ctxt1 =
       if is_some (Statement_Sources.get ctxt) then ctxt
       else Statement_Sources.put (SOME (Parsed (Lazy.lazy (fn () => parsed_sources ctxt)))) ctxt;
@@ -6524,6 +6555,7 @@ val setup =
     Concept_Type.Where_Reading.add 0 where_reading #>
     Concept_Package.Header_Reading.add 0 header_reading #>
     Concept_Package.Header_Checked.add 0 header_checked #>
+    Concept_Package.Clause_Refused.add 0 clause_refused #>
     Concept_Package.For_Variables.add 0 (fn (ctxt, keyword, vars) => fn () =>
       (refuse_structure_in_for ctxt keyword vars; refuse_index_in_for ctxt vars)) #>
     Local_Theory.Local_Notation.add 0 (fn lthy => fn declare =>
@@ -6537,6 +6569,7 @@ val setup =
     Syntax.New_Mixfix.add 0 (fn (ctxt, decls) => fn () => check_obsolete_usage ctxt decls) #>
     Proof_Context.Printable_Const.add 0 printable_const #>
     Proof_Context.Short_Name_Consts.add 0 short_name_consts #>
+    Syntax_Phases.Term_Check_Stages.add 0 say_unmarked_structures #>
     Syntax_Phases.marks_term_check ~200 "concept_notation" check #>
     Syntax_Phases.term_check' ~1 "concept_placeholder" placeholder_check #>
     Syntax_Phases.term_uncheck 2 "concept_notation" uncheck)

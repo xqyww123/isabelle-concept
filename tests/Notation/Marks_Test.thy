@@ -2821,15 +2821,18 @@ val _ = entries_are "a concept fact in the argument of a composite name"
 \<close>
 
 
-section \<open>Isabelle's warning of structures left unmarked (9.5, 12.2)\<close>
+section \<open>What Isabelle says of structures left unmarked (9.5, 12.2)\<close>
 
-text \<open>Zone D's check judges its batch first and warns of each structure left unmarked, where the
-  option concept_unmarked_structure_warning is on and the context is visible; unset, the option
-  is on in interactive mode only.  The commands of a text run from line 1, in interactive mode
-  unless said otherwise; the warnings are compared word for word.  A check before every other
-  counts the checks of batches with a mark: the judgment's trial readings, of which the reading
-  as written only where the statement writes a mark; the texts of commands counted here write
-  none, so their own checks are not counted.\<close>
+text \<open>Around the stages of a check in a visible context the batch is judged, and for each
+  structure left unmarked its text is said.  At a statement that reads it is a warning, where the
+  option concept_unmarked_structure_warning is on; unset, the option is on in interactive mode
+  only.  At a statement that the check refuses, the texts follow the message of the error, each
+  after a line break, where the option concept_unmarked_structure_hint is on, as it is unset;
+  there is no warning.  The commands of a text run from line 1, in interactive mode unless said
+  otherwise; the texts are compared word for word.  A check before every other counts the checks
+  of batches with a mark: the judgment's trial readings, of which the reading as written only
+  where the statement writes a mark; the texts of commands counted here write none, so their own
+  checks are not counted.\<close>
 
 ML_file "../thread_messages.ML"
 
@@ -2840,42 +2843,81 @@ val thy = \<^theory>;
 val ctxt = \<^context>;
 val S_ctxt =
   #2 (Proof_Context.add_fixes [(\<^binding>\<open>S\<close>, SOME \<^typ>\<open>'a smon\<close>, NoSyn)] ctxt);
-(*the warnings of 9.5 that the commands of a text give, its positions from line 1, in
-  interactive mode or not; and whether it fails*)
+(*what the commands of a text give, its positions from line 1, in interactive mode or not: the
+  message of its error, and the warnings of 9.5*)
 fun said interactive thy text =
   let
     val (failed, ws) =
       Thread_Messages.warnings (fn () =>
         Interactive.setmp interactive (run_from (Position.put_id "0" Position.start) thy) text);
-  in (is_some failed, filter (String.isPrefix "The structure ") ws) end;
+  in (failed, filter (String.isPrefix "The structure ") ws) end;
+val warning_off = "declare [[concept_unmarked_structure_warning = false]] ";
+val hint_off = "declare [[concept_unmarked_structure_hint = false]] ";
+val says_structure = String.isSubstring "The structure ";
+(*the message of a command's error with the texts after the message of the check: before the
+  last n lines, which the command adds; the last one names the command*)
+fun with_texts_before n msg texts =
+  let
+    val lines = split_lines msg;
+    val (checked, added) = chop (length lines - n) lines;
+  in cat_lines (checked @ texts @ added) end;
+val with_texts = with_texts_before 1;
+(*a statement that reads: the texts are its warnings.  One that is refused: no warning, and the
+  texts follow the message that the check has with the option of the error off*)
 fun says name text (refused, expected) =
-  let val (failed, ws) = said true thy text in
-    check (name ^ (if failed then ", refused" else "") ^ ", got:\n" ^ cat_lines ws)
-      (failed = refused andalso ws = expected)
+  let
+    val (failed, ws) = said true thy text;
+    val plain = if refused then #1 (said true thy (hint_off ^ text)) else NONE;
+  in
+    check (name ^ ", got:\n" ^ cat_lines (ws @ the_list failed))
+      (case (failed, plain) of
+        (NONE, NONE) => not refused andalso ws = expected
+      | (SOME msg, SOME msg0) =>
+          null ws andalso not (says_structure msg0) andalso msg = with_texts msg0 expected
+      | _ => false)
   end;
-fun warns name text expected =
-  let val (_, ws) = said true thy text
-  in check (name ^ ", got:\n" ^ cat_lines ws) (ws = expected) end;
 (*12.2 with one key: the structure s, its concept fact C s as written, on line l, and the key as
   messages quote it, its occurrence that counts on line k; one_key, both on line 1*)
-fun one_key_at (k, l) s fact key =
-  let fun line n = " (line " ^ string_of_int n ^ ")" in
-    cat_lines
-     ["The structure " ^ quote s ^ " does not provide " ^ quote key ^ line k ^ " here, as " ^
-        quote fact ^ line l ^ " is not marked as an implicit structure",
-      "If " ^ quote s ^ " is meant, please write " ^ quote (fact ^ " \<lbrakk>structure\<rbrakk>") ^
-        " or " ^ quote (key ^ "\<^bsub>" ^ fact ^ "\<^esub>")]
-  end;
+fun one_key_text (at_key, at_fact) s fact key =
+  cat_lines
+   ["The structure " ^ quote s ^ " does not provide " ^ quote key ^ at_key ^ " here, as " ^
+      quote fact ^ at_fact ^ " is not marked as an implicit structure",
+    "If " ^ quote s ^ " is meant, please write " ^ quote (fact ^ " \<lbrakk>structure\<rbrakk>") ^
+      " or " ^ quote (key ^ "\<^bsub>" ^ fact ^ "\<^esub>")];
+fun one_key_at (k, l) =
+  let fun line n = " (line " ^ string_of_int n ^ ")" in one_key_text (line k, line l) end;
 val one_key = one_key_at (1, 1);
+(*of a text without positions*)
+val one_key_bare = one_key_text ("", "");
 val on_S = one_key "S" "smon S" "*";
 val on_G = one_key "G" "grp G" "\<otimes>";
 val fix_S = "lemma fixes S :: \"'a smon\" ";
 val fix_G = "lemma fixes G :: \"'a grp\" ";
 val S_untyped = fix_S ^ "assumes \"smon S\" shows \"x * y = y * x\" oops";
+val S_typed = fix_S ^ "and x y :: 'a assumes \"smon S\" shows \"x * y = y * x\" oops";
+val G_typed = fix_G ^ "and x y :: 'a assumes \"grp G\" shows \"x \<otimes> y = y \<otimes> x\" oops";
 
-val _ = says "typed operands: the warning, then Isabelle's error"
-  (fix_S ^ "and x y :: 'a assumes \"smon S\" shows \"x * y = y * x\" oops") (true, [on_S]);
+val _ = says "typed operands: Isabelle's error, then the text" S_typed (true, [on_S]);
 val _ = says "untyped operands: the warning, the statement read by times" S_untyped (false, [on_S]);
+(*the whole message: Isabelle's ends with a line break of its own*)
+val _ =
+  let val (failed, ws) = said true thy S_typed in
+    check ("refused by type inference: the whole message, got:\n" ^
+        cat_lines (ws @ the_list failed))
+      (null ws andalso failed = SOME (cat_lines
+        ["Type unification failed: Variable 'a::type not of sort times", "",
+         "Type error in application: incompatible operand type", "",
+         "Operator:  (*) :: ??'a \<Rightarrow> ??'a \<Rightarrow> ??'a", "Operand:   x :: 'a", "",
+         on_S, "At command \"lemma\" (line 1)"]))
+  end;
+val _ =
+  let val (failed, ws) = said true thy G_typed in
+    check ("refused by zone D: the whole message, got:\n" ^ cat_lines (ws @ the_list failed))
+      (null ws andalso failed = SOME (cat_lines
+        ["Notation \"\<otimes>\" (line 1) cannot be resolved: no implicit structure here provides it",
+         "Please write \"\<otimes>\<^bsub>the structure\<^esub>\" to say which structure is meant",
+         on_G, "At command \"lemma\" (line 1)"]))
+  end;
 val _ = says "a name that Isabelle reads as a free variable"
   (fix_G ^ "and x :: 'a assumes \"grp G\" shows \"x \<in> carrier\" oops")
   (false, [one_key "G" "grp G" "carrier"]);
@@ -2885,11 +2927,11 @@ val _ = says "G marked, H unmarked, of one type: nothing"
   ("lemma fixes G H :: \"'a grp\" and x y :: 'a " ^
     "assumes \"grp G \<lbrakk>structure\<rbrakk>\" and \"grp H\" shows \"x \<otimes> y = y \<otimes> x\" oops")
   (false, []);
-val _ = says "G marked, H unmarked, of two types: H's warning"
+val _ = says "G marked, H unmarked, of two types: H's text"
   (fix_G ^ "and H :: \"'b grp\" and x y :: 'b " ^
     "assumes \"grp G \<lbrakk>structure\<rbrakk>\" and \"grp H\" shows \"x \<otimes> y = y \<otimes> x\" oops")
   (true, [one_key "H" "grp H" "\<otimes>"]);
-val _ = says "both unmarked, of two types: two warnings, in the order of the text"
+val _ = says "both unmarked, of two types: two texts, in the order of the text"
   (fix_G ^ "and H :: \"'b grp\" and x y :: 'a and u v :: 'b assumes \"grp G\" and \"grp H\" " ^
     "shows \"x \<otimes> y = y \<otimes> x \<and> u \<otimes> v = v \<otimes> u\" oops")
   (true, [on_G, one_key "H" "grp H" "\<otimes>"]);
@@ -2933,6 +2975,10 @@ val _ = says "a concept fact that is a view written out (5.10)"
         "\"\<otimes>\<^bsub>mon G\<^esub>\""]]);
 val _ = says "a text with two parse trees: one warning, from the command's check"
   (fix_S ^ "shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (false, [on_S]);
+(*alone the conclusion reads by times; with the other propositions x is of type 'a*)
+val _ = says "a text with two parse trees, the one left refused by the command's check: once"
+  (fix_S ^ "and a :: 'a assumes \"smon S\" and \"x = a\" shows \"PICK (x * y, 0::nat)\" oops")
+  (true, [on_S]);
 val _ = says "a text whose parse trees all fail: nothing (design D 14, item 106)"
   (fix_S ^ "and x y :: 'a shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (true, []);
 
@@ -2993,24 +3039,103 @@ val _ = says "a concept fact that writes a composite name: quoted as its chain o
   (true, [one_key "grp.mon D" "mon D" "\<otimes>"]);
 
 (*the checks of commands other than lemma*)
-val _ = warns "a proposition of a header: on a structure that is no variable"
-  "concept 'a uw2 = uN :: \"'a set\" + ua :: 'a + assumes h: \"smon (smq uN) \<Longrightarrow> ua * ua = ua\""
-  [one_key "smq uN" "smon (smq uN)" "*"];
+val header =
+  "concept 'a uw2 = uN :: \"'a set\" + ua :: 'a + assumes h: \"smon (smq uN) \<Longrightarrow> ua * ua = ua\"";
+val _ = says "a proposition of a header: on a structure that is no variable" header
+  (true, [one_key "smq uN" "smon (smq uN)" "*"]);
 val _ = says "an assumption of a header that is wholly a concept fact: nothing"
   ("concept 'a uw1 = uN :: \"'a set\" + ua :: 'a + assumes q: \"smon (smq uN)\" and " ^
     "e: \"ua * ua = ua\"")
   (false, []);
-val _ = warns "a clause of inductive"
+val _ = says "a clause of inductive"
   "inductive ui :: \"'a \<Rightarrow> bool\" for S :: \"'a smon\" where \"smon S \<Longrightarrow> ui (x * y)\""
-  [on_S];
-val _ = warns "a value of concept_instance"
+  (true, [on_S]);
+val _ = says "a value of concept_instance"
   "concept_instance ci: \"'a smon\" where smult = \"\<lambda>(x::'a) y. x * y\" if k: \"smon K\" for K"
-  [one_key "K" "smon K" "*"];
-val _ = warns "a statement of have"
+  (true, [one_key "K" "smon K" "*"]);
+val _ = says "a statement of have"
   "notepad begin fix S :: \"'a smon\" and x y :: 'a have \"smon S \<Longrightarrow> x * y = y * x\""
-  [on_S];
+  (true, [on_S]);
+(*typedef adds a line to the error of its check (cat_error)*)
+val _ =
+  let
+    val text =
+      "typedef 'a ut = \"{x::'a. \<forall>S::'a smon. smon S \<longrightarrow> x * x = x}\"";
+    val (failed, ws) = said true thy text;
+    val plain = the (#1 (said true thy (hint_off ^ text)));
+  in
+    check ("the lines that a command adds to the error come after the texts, got:\n" ^
+        cat_lines (ws @ the_list failed) ^ "\nwithout:\n" ^ plain)
+      (null ws andalso
+        String.isPrefix "The error(s) above occurred" (nth (rev (split_lines plain)) 1) andalso
+        failed = SOME (with_texts_before 2 plain [on_S]))
+  end;
+(*A proposition that its check reads, by times at a type of its own, and that the package then
+  refuses for that type: the warning from the check, and the texts after the package's message,
+  without positions as the judgment is made outside a check (hint_on_error.md 11)*)
+val _ =
+  let
+    fun header_of name prop =
+      "concept 'a " ^ name ^ " = uN :: \"'a set\" + assumes h: \"" ^ prop ^ "\"";
+    val warned = one_key "smq uN" "smon (smq uN)" "*";
+    val text = one_key_bare "smq uN" "smon (smq uN)" "*";
+    fun refused name decl expected_start =
+      let
+        val got = said true thy decl;
+        val got_tat = said true thy (warning_off ^ decl);
+        val got_off = said true thy (hint_off ^ decl);
+        fun show (failed, ws) = cat_lines (ws @ the_list failed);
+      in
+        check (name ^ ", got:\n" ^ show got ^ "\nwarning off:\n" ^ show got_tat ^
+            "\nhint off:\n" ^ show got_off)
+          (case (got, got_tat, got_off) of
+            ((SOME msg, ws), (SOME msg_tat, []), (SOME msg0, ws0)) =>
+              ws = [warned] andalso ws0 = [warned] andalso
+              String.isPrefix expected_start msg0 andalso not (says_structure msg0) andalso
+              msg = with_texts msg0 [text] andalso msg_tat = msg
+          | _ => false)
+      end;
+    fun unchanged name decl =
+      let val (got, got_off) = (said true thy decl, said true thy (hint_off ^ decl)) in
+        check (name ^ ", got:\n" ^ cat_lines (#2 got @ the_list (#1 got)))
+          (is_some (#1 got) andalso null (#2 got) andalso got = got_off)
+      end;
+  in
+    refused "a proposition that reads and whose type the package cannot determine"
+      (header_of "uw3" "smon (smq uN) \<Longrightarrow> x * y = y * x")
+      "The assumption \"h\" (line 1) needs a type annotation on the term \"x\"";
+    refused "a proposition that reads and has an extra type variable"
+      (header_of "uw4" "smon (smq uN) \<Longrightarrow> x * y = y * x \<and> (z::'b) = z")
+      "Extra type variable 'b in concept \"uw4\"";
+    unchanged "a proposition without a key that the package refuses: its message as it is"
+      (header_of "uw5" "x = x");
+    (*judged in full: the fact is marked*)
+    unchanged "a proposition that the package refuses with nothing unmarked: its message as it is"
+      (header_of "uw6"
+        "smon (smq uN) \<lbrakk>structure\<rbrakk> \<Longrightarrow> x * y = y * x \<and> z = z")
+  end;
 
 (*read in ML, without positions*)
+val S_typed_props = ["smon S", "(x::'a) * y = y * x"];
+val _ =
+  let
+    val text =
+      cat_lines
+       ["The structure \"S\" does not provide \"*\" here, as \"smon S\" is not marked as an " ^
+          "implicit structure",
+        "If \"S\" is meant, please write \"smon S \<lbrakk>structure\<rbrakk>\" or " ^
+          "\"*\<^bsub>smon S\<^esub>\""];
+    fun refused ctxt' = message (fn () => Syntax.read_props ctxt' S_typed_props);
+    val plain = refused (Config.put Concept_Notation.unmarked_structure_hint false S_ctxt);
+  in
+    check "a refused text without positions: the text without them"
+      (not (says_structure plain) andalso refused S_ctxt = cat_lines [plain, text]);
+    check "a refused text in a context that is not visible: the error as it is"
+      (refused (Context_Position.set_visible false S_ctxt) = plain);
+    check "the error of a refused check is an ERROR with the text"
+      (not (can (Syntax.read_props S_ctxt) S_typed_props) andalso
+        ((Syntax.read_props S_ctxt S_typed_props; false) handle ERROR msg => says_structure msg))
+  end;
 val _ =
   let
     fun warnings_of ctxt' =
@@ -3037,31 +3162,46 @@ val _ =
           [("G", \<^typ>\<open>'a cgrp\<close>), ("x", \<^typ>\<open>'a\<close>), ("y", \<^typ>\<open>'a\<close>),
            ("z", \<^typ>\<open>'a\<close>)])
         ctxt);
-    val ws =
-      #2 (Thread_Messages.warnings (fn () =>
-        Interactive.setmp true (try (Syntax.read_props G_ctxt))
-          ["cgrp G", "x \<otimes> y \<odot> z = z"]))
-      |> filter (String.isPrefix "The structure ");
+    val msg = message (fn () => Syntax.read_props G_ctxt ["cgrp G", "x \<otimes> y \<odot> z = z"]);
   in
-    check ("a text without positions: the keys in the order of the entry, got:\n" ^ cat_lines ws)
-      (ws =
-        [cat_lines
-          ["The structure \"G\" does not provide \"\<odot>\" and \"\<otimes>\" here, as \"cgrp G\" is " ^
-            "not marked as an implicit structure",
+    check ("a text without positions: the keys in the order of the entry, got:\n" ^ msg)
+      (String.isSuffix
+        (cat_lines
+          ["", "The structure \"G\" does not provide \"\<odot>\" and \"\<otimes>\" here, as " ^
+            "\"cgrp G\" is not marked as an implicit structure",
            "If \"G\" is meant, please write \"cgrp G \<lbrakk>structure\<rbrakk>\", or " ^
-            "\"\<odot>\<^bsub>cgrp G\<^esub>\" and \"\<otimes>\<^bsub>cgrp G\<^esub>\""]])
+            "\"\<odot>\<^bsub>cgrp G\<^esub>\" and \"\<otimes>\<^bsub>cgrp G\<^esub>\""]) msg)
   end;
 
-(*the option (unmarked_hint_cost.md 11)*)
-val declare_on = "declare [[concept_unmarked_structure_warning]] ";
-val declare_off = "declare [[concept_unmarked_structure_warning = false]] ";
-val _ = check "the option unset in a batch build: nothing" (said false thy S_untyped = (false, []));
-val _ = check "the option set in a batch build: the warning"
-  (said false thy (declare_on ^ S_untyped) = (false, [on_S]));
-val _ = check "the option unset in interactive mode: the warning"
-  (said true thy S_untyped = (false, [on_S]));
-val _ = check "the option false in interactive mode: nothing"
-  (said true thy (declare_off ^ S_untyped) = (false, []));
+(*the option of the warning (unmarked_hint_cost.md 11)*)
+val warning_on = "declare [[concept_unmarked_structure_warning]] ";
+val _ = check "the warning's option unset in a batch build: nothing"
+  (said false thy S_untyped = (NONE, []));
+val _ = check "the warning's option set in a batch build: the warning"
+  (said false thy (warning_on ^ S_untyped) = (NONE, [on_S]));
+val _ = check "the warning's option unset in interactive mode: the warning"
+  (said true thy S_untyped = (NONE, [on_S]));
+val _ = check "the warning's option false in interactive mode: nothing"
+  (said true thy (warning_off ^ S_untyped) = (NONE, []));
+
+(*the option of the error: on unless set, in a batch build too; each option governs its own
+  message (hint_on_error.md 3)*)
+val S_refused = the (#1 (said true thy (hint_off ^ S_typed)));
+val with_text = (SOME (with_texts S_refused [on_S]), []: string list);
+val _ = check "the error's option unset in a batch build: the text on the error"
+  (said false thy S_typed = with_text);
+val _ = check "the warning's option false, the error's unset: the text on the error"
+  (said true thy (warning_off ^ S_typed) = with_text);
+val _ = check "the error's option false, the warning's on: the error as it is, no warning"
+  (said true thy (warning_on ^ hint_off ^ S_typed) = (SOME S_refused, []));
+val _ = check "both options false: the error as it is; a statement that reads, nothing"
+  (said true thy (warning_off ^ hint_off ^ S_typed) = (SOME S_refused, []) andalso
+    said true thy (warning_off ^ hint_off ^ S_untyped) = (NONE, []));
+val _ = check "the warning's option false: the text on the error of a header's proposition"
+  (case (said true thy (warning_off ^ header), said true thy (warning_off ^ hint_off ^ header)) of
+    ((SOME msg, []), (SOME msg0, [])) =>
+      msg = with_texts msg0 [one_key "smq uN" "smon (smq uN)" "*"]
+  | _ => false);
 
 (*the batch as a check hands it to its stages, with the position types appended
   (Syntax_Phases.check_terms_marks): the judgment in the check prepares it again*)
@@ -3092,10 +3232,12 @@ fun trials_of interactive text =
     val _ = trials := 0;
     val _ = said interactive (Context.theory_map count_trials thy) text;
   in ! trials end;
-val _ = check "the option unset in a batch build: no trial reading"
-  (trials_of false S_untyped = 0 andalso trials_of false (declare_on ^ S_untyped) > 0);
-val _ = check "the option false in interactive mode: no trial reading"
-  (trials_of true (declare_off ^ S_untyped) = 0 andalso trials_of true S_untyped > 0);
+val _ = check "the warning's option unset in a batch build: no trial reading"
+  (trials_of false S_untyped = 0 andalso trials_of false (warning_on ^ S_untyped) > 0);
+val _ = check "the warning's option false in interactive mode: no trial reading"
+  (trials_of true (warning_off ^ S_untyped) = 0 andalso trials_of true S_untyped > 0);
+val _ = check "the error's option false: no trial reading at a refused statement"
+  (trials_of true (hint_off ^ S_typed) = 0 andalso trials_of false S_typed > 0);
 (*a statement parsed as above, judged: its entries and the trial readings*)
 fun judged fixes prems concl =
   let

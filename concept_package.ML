@@ -139,6 +139,8 @@ sig
     where type arg =
       {context: Proof.context, concept: string, S: term, assumptions: (binding * term list) list}
     and type state = unit
+  structure Clause_Refused: HOOKS
+    where type arg = Proof.context * term list and type state = string
   type read_assumption =
    {name: binding, undeclared: string list list, unused_for: string list list,
     added: Token.src list}
@@ -437,6 +439,11 @@ structure Header_Checked =
       {context: Proof.context, concept: string, S: term, assumptions: (binding * term list) list}
     type state = unit);
 
+(*the message of the refusal of a clause that its check has read, with the context of that check
+  and the propositions as given to it: zone D adds what it says of structures left unmarked
+  (CONCEPT_DESIGN_D_NOTATION.md 9.5)*)
+structure Clause_Refused = Hooks(type arg = Proof.context * term list type state = string);
+
 (*the variables of a for fixed as in a proof body (Variable.focus_params): a variable of the for
   hides a name of the header, as \<And> does*)
 fun fix_for vars ctxt =
@@ -589,9 +596,9 @@ fun read_assumptions thy name inherited elems =
               | NONE => a)
             | a => a);
         (*each proposition is a statement of its own (CONCEPT_DESIGN_A_DECLARATION.md 2.2)*)
-        val checked =
-          Syntax.check_props (Proof_Context.separate_statements clause_ctxt)
-            (map rename (maps #2 asms));
+        val check_ctxt = Proof_Context.separate_statements clause_ctxt;
+        val parsed = map rename (maps #2 asms);
+        val checked = Syntax.check_props check_ctxt parsed;
         (*the variables of the for with the types that the check gave them, each bound by the
           name that the user wrote (Proof.gen_assume)*)
         val params =
@@ -599,17 +606,20 @@ fun read_assumptions thy name inherited elems =
             (fold Variable.declare_term checked clause_ctxt));
         val close = Logic.close_prop (map (Binding.name_of o #1) vars ~~ map Free params) [];
         val propss = unflat closed (map close checked);
+        fun refuse msg =
+          error (Clause_Refused.invoke (Context.Proof check_ctxt) (check_ctxt, parsed) msg);
         val _ = (assumes ~~ propss) |> List.app (fn ((a, _), props) =>
           props |> List.app (fn prop =>
             (case subtract (op =) determined (Term.add_tfrees prop []) of
               [] => ()
             | extra =>
-                (case filter (member (op =) written o #1) extra of
-                  [] =>
-                    error ("The assumption " ^ quoted_name (#1 a) ^ " " ^
-                      Undetermined_Types.message checking_ctxt
-                        (Undetermined_Types.to_annotate determined prop))
-                | named => Concept_Type.extra_type_variables cname named))));
+                refuse
+                  (case filter (member (op =) written o #1) extra of
+                    [] =>
+                      "The assumption " ^ quoted_name (#1 a) ^ " " ^
+                        Undetermined_Types.message checking_ctxt
+                          (Undetermined_Types.to_annotate determined prop)
+                  | named => Concept_Type.extra_type_variables_message cname named))));
         (*per proposition: the variables that the command closed by itself, the head binders of
           the checked proposition that bind a name the user wrote: those of the close, since
           the user's own outermost \<And> binds its name everywhere, but in the text that a where
