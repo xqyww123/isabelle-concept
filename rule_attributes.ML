@@ -295,7 +295,7 @@ fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
     (* the concept positions: k last, by the copy of the rule at its fact *)
 
     fun by hook (j, (fact, pos)) =
-      hook {context = ctxt, fact = fact, i = now j, pos = pos}
+      hook {context = ctxt, rule = rule, fact = fact, i = now j, pos = pos}
         (fn ({i, ...}: Concept.fill) => discharge (j, (fact, pos)) i);
     val result =
       fold_rev (by Concept.fill_premise) others filled

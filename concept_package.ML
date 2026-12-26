@@ -1399,7 +1399,7 @@ fun iff_premise_count ctxt th =
 val _ =
   Theory.setup
    (Context.theory_map
-     (Concept.Fill_Premise.add 0 (fn {context, fact, i, pos} => fn rule =>
+     (Concept.Fill_Premise.add 0 (fn {context, fact, i, pos, ...} => fn rule =>
         (case fill_concept_premise context i rule fact of
           SOME th =>
             raise Concept.Fill_Premise.Success
