@@ -22,10 +22,11 @@ sig
     rewrite them, UNIV left aside; fact: the theorem that the attribute
     concept_fact gives for "concept part".  estimate: none where that does not hold, or where the
     copy says nothing, each atom of its conclusion True or an equation with two equal sides, or
-    nothing new; else prop, about what the copy states, whether an atom of its conclusion, the
-    left side of an equation, may unify with a subterm of the goal, and the size of prop.  The
-    atoms of a conclusion: the conclusions that the simplifier of HOL takes out of it for rewrite
-    rules (Simpdata.mk_atomize); True and False, which mk_atomize drops, are atoms*)
+    nothing new; else prop, about what the copy states, whether an atom of its conclusion that says
+    something, the left side of an equation and P of \<not> P, may unify with a subterm of the goal,
+    and the size of prop.  The atoms of a conclusion: the conclusions that the simplifier of HOL
+    takes out of it for rewrite rules (Simpdata.mk_atomize); True and False, which mk_atomize
+    drops, are atoms*)
   type match =
     {goal_structure: goal_structure, concept: string, part: term, missing: int, fact: thm lazy,
      estimate: {prop: term, applies: bool, size: int} option lazy}
@@ -292,13 +293,18 @@ fun says_nothing atom =
   | \<^Const_>\<open>Pure.eq _ for t u\<close> => t aconv u
   | _ => false);
 
-(*the left side of an atom that is an equation, unless it has a variable at its head; else the
-  atom*)
+(*the left side of an atom that is an equation, and P of an atom \<not> P, which the simplifier of
+  HOL takes as P = False, unless that has a variable at its head; else the atom*)
 fun conclusion_pattern atom =
   (case atom of
-    \<^Const_>\<open>Trueprop for \<open>t as \<^Const_>\<open>HOL.eq _ for l _\<close>\<close>\<close> =>
-      if is_Var (Term.head_of l) then t else l
-  | \<^Const_>\<open>Trueprop for t\<close> => t
+    \<^Const_>\<open>Trueprop for t\<close> =>
+      let
+        val u =
+          (case t of
+            \<^Const_>\<open>HOL.eq _ for l _\<close> => l
+          | \<^Const_>\<open>Not for P\<close> => P
+          | _ => t);
+      in if is_Var (Term.head_of u) then t else u end
   | t => t);
 
 (*To be applied to the goal and its structures once, and what it gives to every rule: what a rule
@@ -411,9 +417,9 @@ fun matches _ {structures = [], ...} = K []
                     Term.betapplys (types statement, part :: map #written read)
                     |> Envir.beta_norm |> rewritten |> Concept_Type.meta_true_term thy
                     |> Envir.beta_eta_contract;
-                  val concls = atoms thy prop;
+                  val concls = filter_out says_nothing (atoms thy prop);
                 in
-                  if forall says_nothing concls orelse
+                  if null concls orelse
                     not (Concept_Import.is_changed thy {general = rule, copy = prop})
                   then NONE
                   else SOME {prop = prop, applies = applies concls, size = Term.size_of_term prop}

@@ -435,8 +435,9 @@ val _ = targets "a carrier UNIV" at_int @{thm monoid.in_carrier} [("int.monoid",
 
 text \<open>A conclusion is taken apart into atoms as the simplifier of HOL takes a theorem apart for
   rewrite rules, at \<longrightarrow>, \<and>, \<forall>, bounded \<forall> and if, a variable that \<forall> opens apart from those
-  of the conclusion: the estimate applies where one atom does, and says nothing where every atom
-  does\<close>
+  of the conclusion: the estimate applies where one atom that says something does, and says nothing
+  where every atom does.  An atom \<not> P applies where P may be a subterm of the goal: the simplifier
+  takes it as P = False\<close>
 
 context monoid
 begin
@@ -451,6 +452,8 @@ lemma refl_all: "\<forall>x. mult x one = mult x one" sorry
 lemma refl_imp: "x \<in> carrier \<longrightarrow> mult x one = mult x one" sorry
 lemma refl_if: "if x \<in> carrier then mult x one = mult x one else True" sorry
 lemma refl_conj: "mult x one = mult x one \<and> mult x one = x" sorry
+lemma refl_one_in: "mult x one = mult x one \<and> one \<in> carrier" sorry
+lemma infinite: "\<not> finite carrier" sorry
 end
 
 ML \<open>
@@ -468,6 +471,12 @@ val _ = targets "\<forall> of t = t" par_one @{thm monoid.refl_all} [("par 3", "
 val _ = targets "\<longrightarrow> to t = t" par_one @{thm monoid.refl_imp} [("par 3", "1-")];
 val _ = targets "if of t = t and True" par_one @{thm monoid.refl_if} [("par 3", "1-")];
 val _ = targets "\<and> of t = t and an equation" par_one @{thm monoid.refl_conj} [("par 3", "0*")];
+val _ =
+  targets "\<and> of t = t, t in the goal, and an atom that does not apply" par_one
+    @{thm monoid.refl_one_in} [("par 3", "1")];
+val _ = at_par "finite gc \<longrightarrow> P" @{thm monoid.infinite} [("par 3", "0*")];
+val _ = at_par "\<not> finite gc" @{thm monoid.infinite} [("par 3", "0*")];
+val _ = at_par "gc = {}" @{thm monoid.infinite} [("par 3", "0")];
 \<close>
 
 text \<open>An equation pow scale n x = int n * x of rewrites is there where the goal has its right side
