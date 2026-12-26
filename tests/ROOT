@@ -558,3 +558,14 @@ session Concept_Match_Test in "Match" = Concept +
   theories
     Values_Test
     Match_Test
+
+session Concept_Dynamic_Import_Test in "Dynamic_Import" = Concept +
+  description "
+    Zone E: the copies of rules that are made on demand for Sledgehammer, and what is remembered
+    of them (concept_import_trigger.ML, concept_import_cache.ML;
+    ai-artifacts/CONCEPT_E_DYNAMIC_IMPORT_PLAN.md).  Every proof of the test world is sorry.  Each
+    check is an assertion, which fails the build; no NAME.out is written.
+  "
+  options [quick_and_dirty, parallel_proofs = 0]
+  theories
+    Dynamic_Import_Test

@@ -29,6 +29,7 @@ sig
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
   val is_changed: theory -> {general: term, copy: term} -> bool
   val is_imported: thm -> bool
+  val says_something_new: theory -> {general: thm, copy: thm} -> bool
   val add_handler: xstring -> handler -> Context.generic -> Context.generic
   datatype id = Own of serial | Made of string * id
   type note =
@@ -42,6 +43,7 @@ sig
   val concept_premise: theory -> thm -> int
   val name_of_copy: theory -> int -> thm -> term -> Thm_Name.T option
   val copy_at: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> thm option
+  val of_concept_copy: Proof.context -> Position.T -> thm -> thm -> thm
   val import_facts: (binding option * Position.T * thm) list ->
     Proof.context -> (string * thm list) list * Proof.context
   val use_concept: (binding option * term) list -> Proof.state -> Proof.state
@@ -511,6 +513,10 @@ fun without_concept_premises thy prop =
   premises*)
 fun is_changed thy {general, copy} =
   not (Pattern.matches thy (apply2 (without_concept_premises thy) (general, copy)));
+
+fun says_something_new thy {general, copy} =
+  not (is_trivial_or_empty copy) andalso
+    is_changed thy {general = Thm.prop_of general, copy = Thm.prop_of copy};
 
 (*A view replaces the host premise. A Body puts it before the premise of its instance,
   if any. Only one Body can occur on the way to a note.*)
@@ -2647,6 +2653,16 @@ val _ = Theory.setup (Context.theory_map (Concept_Package.Noted.add 0 noted));
 (*whether the copies of a site are under its premise*)
 fun under_premise theorem = Thm.nprems_of theorem > 0;
 
+(*Where a concept fact, of the proposition fact, fills premise i of a rule, a concept on a
+  variable: the concept A of the premise, the concept D of the fact, and the structure term of A
+  that the lookup chain of the fact gives*)
+fun filled_by thy i rule fact =
+  (case (dest_fact thy (Thm.prem_of rule i), dest_fact thy (Logic.strip_imp_concl fact)) of
+    (SOME (A, Var _), SOME (D, t)) =>
+      find_first (fn (A', _, _) => A' = A) (group_terms thy (D, t))
+      |> Option.map (fn (_, u, _) => (A, D, u))
+  | _ => NONE);
+
 (*The site that holds, or has by a name, the copy of a rule that a concept fact means, with the
   key of the copy (5.3, "the details of of_concept", step 2): a copy of this rule on one of the
   structure terms that given finds for its concept from the concept fact of the site.  A copy
@@ -2656,15 +2672,12 @@ fun under_premise theorem = Thm.nprems_of theorem > 0;
   the one whose structure term is an instance of the others; none where there is no such one.
   A stored copy fills the first concept premise of its rule: none where i is another*)
 fun site_of_copy thy given i rule fact : (site * term) option =
-  (case
-    (dest_fact thy (Thm.prem_of rule i), dest_fact thy (Logic.strip_imp_concl fact),
-      Termtab.lookup (Index.get thy) (Thm.prop_of rule))
-   of
-    (SOME (A, Var _), SOME (D, t), SOME candidates) =>
+  (case Termtab.lookup (Index.get thy) (Thm.prop_of rule) of
+    SOME candidates =>
       if i <> concept_premise thy rule then NONE else
-      (case find_first (fn (A', _, _) => A' = A) (group_terms thy (D, t)) of
+      (case filled_by thy i rule fact of
         NONE => NONE
-      | SOME (_, u, _) =>
+      | SOME (A, D, u) =>
           let
             (*a copy that the fact means is on a term of which u is an instance: that is
               matched first, as it rules out most sites at little cost*)
@@ -2747,6 +2760,43 @@ fun of_concept_copy ctxt pos fact rule =
     | NONE => fact RSN (i, rule))
   end;
 
+(*A proof text has used the copy of a rule at the concept fact that fills its premise i.  It is
+  recorded where the tools would not find the copy: not one that has a name at a site, or that
+  says nothing new.  Only for the first concept premise of a rule that the text names, perhaps
+  instantiated, on a structure that is no variable; not where a proof is tried out of sight.  Not
+  is_really_visible: the facts after simp add: and the like are evaluated once, and not really.
+  rule: as it is given to the attribute; its first concept premise, on a variable, and the name of
+  the copy are read from it, as xOF may instantiate that variable by filling another premise first.
+  filled: as it is where the fact fills its premise i*)
+fun record_use ctxt {rule, filled, i, fact} copy =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val fact = Raw_Simplifier.norm_hhf ctxt fact;  (*as copy_at reads it*)
+    val name = Concept_Package.name_hint rule;
+    val j = concept_premise thy rule;
+    fun names_rule () =
+      (case try (Global_Theory.get_thm_name thy) (name, Position.none) of
+        SOME general => Pattern.matches thy (apply2 Thm.prop_of (general, rule))
+      | NONE => false);
+    val given =
+      if Config.get ctxt Concept_Import_Cache.enabled andalso
+        Context_Position.is_visible ctxt andalso
+        j > 0 andalso i > 0 andalso i = concept_premise thy filled
+      then filled_by thy j rule (Thm.prop_of fact)
+      else NONE;
+  in
+    (case given of
+      SOME (A, _, u) =>
+        if not (Concept_Type.skeleton_is_variable thy u) andalso
+          says_something_new thy {general = filled, copy = copy} andalso
+          is_none (name_of_copy thy j rule (Thm.prop_of fact)) andalso names_rule ()
+        then
+          Concept_Import_Cache.record_use ctxt
+            {rule = name, concept = A, term = Concept_Type.selector_form ctxt u}
+        else ()
+    | NONE => ())
+  end;
+
 (*The concept fact that r[of_concept _] means for the rule r (5.3, "sites and triggers"): in the
   block of a concept its assumption.  In the context of an instance with the term t: where the
   first concept premise of r is concept _, concept t, which the context assumes, or the type
@@ -2810,12 +2860,20 @@ val _ =
           (Scan.lift (Scan.option (Parse.underscore >> K NONE || Parse.embedded_input >> SOME))
             >> (fn arg =>
               Thm.rule_attribute [] (fn context => fn rule =>
-                let val ctxt = Context.proof_of context in
+                let
+                  val ctxt = Context.proof_of context;
+                  (*the copy, a use of the rule*)
+                  fun copy pos fact =
+                    of_concept_copy ctxt pos fact rule
+                    |> tap (record_use ctxt
+                      {rule = rule, filled = rule,
+                       i = concept_premise (Proof_Context.theory_of ctxt) rule, fact = fact});
+                in
                   (case arg of
                     SOME (SOME source) =>
-                      of_concept_copy ctxt (Input.pos_of source)
+                      copy (Input.pos_of source)
                         (Concept_Fact.prove_proposition ctxt
-                          (Syntax.implode_input source, Input.pos_of source)) rule
+                          (Syntax.implode_input source, Input.pos_of source))
                   (*a rule without a concept premise, or a copy that the instance has by a name,
                     is in the form of this context already; like every copy that of_concept
                     gives, it has no mark*)
@@ -2827,7 +2885,7 @@ val _ =
                         if concept_premise (Proof_Context.theory_of ctxt) rule = 0 orelse
                           is_own_copy ctxt rule
                         then Thm.untag_rule importedN rule
-                        else of_concept_copy ctxt pos fact rule
+                        else copy pos fact
                       end)
                 end))) src)
       "the copy of a rule of a concept at a concept fact" #> #2);
@@ -3049,14 +3107,17 @@ val _ =
 
 (** xOF **)
 
-(*the copy of a rule at the concept fact that fills its premise i*)
+(*the copy of a rule at the concept fact that fills its premise i, which is a use of the rule as it
+  was given*)
 val _ =
   Theory.setup
     (Context.theory_map
-      (Concept.Copy_Rule.add 0 (fn {context, fact, i, pos, ...} => fn rule =>
-        (case copy_at context {first = false} pos i rule fact of
-          SOME th => raise Concept.Copy_Rule.Success th
-        | NONE => rule))));
+      (Concept.Copy_Rule.add 0 (fn {context, rule, fact, i, pos} => fn filled =>
+        (case copy_at context {first = false} pos i filled fact of
+          SOME copy =>
+            (record_use context {rule = rule, filled = filled, i = i, fact = fact} copy;
+             raise Concept.Copy_Rule.Success copy)
+        | NONE => filled))));
 
 
 end;
