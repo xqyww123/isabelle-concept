@@ -919,6 +919,92 @@ ML \<open>
     end;
 \<close>
 
+text \<open>A view given by a clause, beside a view recognised of others = t, not transparent, which
+  simp does not use: dq8 gives the group GA of its homs h and k by its G; its m2 gives its hom as
+  h, and m the monoid of G.  dq8.x gives m2 and the monoid of m by clauses and the rest by
+  others = dq8.y M.  At G the closure makes GA (dq8.k (dq8.y M)) of the view k recognised of
+  others first, and GA (hw.h M) of the clause m2 after it; the one that simp uses is stored, so
+  every way of writing G and its monoid reaches one term.  dq8.x2 gives GA of h by K beside
+  others = dq8.y2 K L, whose own G is K: the source of the clause at G needs concept K and is
+  stored, not the one made of others, whose hidden field is True\<close>
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>monwrap\<close>, args = [a],
+    parent = NONE, items = [view "mon" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>) []]} #> snd\<close>
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>dq8\<close>, args = [a, b], parent = NONE,
+    items =
+     [view "G" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) [],
+      view "h" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) [("GA", "G")],
+      view "k" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>group_hom\<close>) [("GA", "G")],
+      view "m2" ([\<^typ>\<open>'a\<close>, \<^typ>\<open>'b\<close>], \<^type_name>\<open>hw\<close>) [("h", "h")],
+      view "m" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monwrap\<close>) [("mon", "group.monoid G")]]}
+  #> snd\<close>
+
+ML \<open>
+  (*an instance dq8.name with parameters of these names and types; each clause with whether it
+    is transparent*)
+  fun dq8_instance name params clauses thy =
+    let
+      val ctxt = Proof_Context.init_global thy |> fold (Variable.declare_typ o TFree) [a, b];
+      val Ts = map (Syntax.read_typ ctxt o #2) params;
+      val (xs, ctxt) =
+        Proof_Context.add_fixes
+          (map2 (fn (x, _) => fn T => (Binding.name x, SOME T, NoSyn)) params Ts) ctxt;
+    in
+      Concept_Type.define_instance ctxt
+        {family = NONE, name = I.qb "dq8" name, define = true,
+         concept = ([TFree a, TFree b], \<^type_name>\<open>dq8\<close>), params = map Free (xs ~~ Ts),
+         where_ = map (apsnd (apfst I.path)) clauses, premises = []} thy |> snd
+    end;
+\<close>
+
+setup \<open>
+  let
+    val M = [("M", "('a, 'b) hw")] and KL = [("K", "'a group"), ("L", "'b group")];
+    val monoid = "group.monoid (group_hom.GA (hw.h M))";
+    val undef = "\<lambda>x. undefined";
+  in
+    dq8_instance "y" M [(true, ("m2", "M")), (true, ("m.mon", monoid)), (true, ("k", "hw.h M"))] #>
+    dq8_instance "x" M
+      [(true, ("m2", "M")), (true, ("m.mon", monoid)), (false, ("others", "dq8.y M"))] #>
+    dq8_instance "y2" KL
+      [(true, ("G", "K")), (true, ("h.GB", "L")), (true, ("h.map", undef)),
+       (true, ("k.GB", "L")), (true, ("k.map", undef))] #>
+    dq8_instance "x2" KL [(true, ("h.GA", "K")), (false, ("others", "dq8.y2 K L"))]
+  end\<close>
+
+lemma "dq8.G (dq8.x M) = group_hom.GA (hw.h M)" by simp
+lemma "group_hom.GA (dq8.k (dq8.x M)) = group_hom.GA (hw.h M)" by simp
+lemma "group.monoid (dq8.G (dq8.x M)) = monoid_hom.MA (group_hom.monoid_hom (hw.h M))" by simp
+lemma "monwrap.mon (dq8.m (dq8.x M)) = monoid_hom.MA (group_hom.monoid_hom (hw.h M))" by simp
+lemma "concept K \<Longrightarrow> dq8.G (dq8.x2 K L) = K" by simp
+lemma "concept K \<Longrightarrow> group_hom.GA (dq8.h (dq8.x2 K L)) = K" by simp
+
+ML \<open>
+  val _ =
+    let
+      val thy = \<^theory>;
+      val ctxt = \<^context>;
+      (*the source stored at G: its term and whether simp uses it*)
+      fun at_G c =
+        the (find_first (fn {path, ...} => path = [\<^const_name>\<open>dq8.G\<close>])
+          (#sources (the (Concept_Type.get_instance thy c))))
+        |> (fn {term, in_simp, ...} => (term, in_simp));
+      val (t, in_simp) = at_G \<^const_name>\<open>dq8.x\<close>;
+      val (t2, in_simp2) = at_G \<^const_name>\<open>dq8.x2\<close>;
+      fun simp s =
+        Thm.term_of (Thm.rhs_of
+          (Simplifier.rewrite ctxt (Thm.cterm_of ctxt (Syntax.read_term ctxt s))));
+      val M = "(M :: ('a, 'b) hw)";
+    in
+      \<^assert> (t aconv \<^term>\<open>group_hom.GA (hw.h (M :: ('a, 'b) hw))\<close> andalso in_simp);
+      \<^assert> (t2 aconv \<^term>\<open>K :: 'a group\<close> andalso in_simp2);
+      \<^assert> (simp ("monwrap.mon (dq8.m (dq8.x " ^ M ^ "))") aconv
+        \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (hw.h (M :: ('a, 'b) hw)))\<close>)
+    end;
+\<close>
+
 text \<open>What is stored does not depend on the order of the clauses: both instances store the same
   sources, whichever of the two clauses comes first.  The sources at d and at mh, Hm and its
   monoid_hom, need concept Hm, so the sources made below them, at GA of d and at MA of mh, are

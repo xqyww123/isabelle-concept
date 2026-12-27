@@ -61,6 +61,7 @@ sig
   val is_composite_name: theory -> string -> bool
   val strip_major_views: theory -> term -> term list * term
   val below_major_views: theory -> term -> term
+  val concept_below_views_conv: Proof.context -> conv
   val concept_below_views: Proof.context -> term -> thm
   val concept_at: Proof.context -> term -> thm -> thm
   val dest_view: theory -> term -> term option
@@ -796,9 +797,9 @@ fun strip_major_views thy t =
 (*a structure term below the views of major parents at its head*)
 fun below_major_views thy = #2 o strip_major_views thy;
 
-(*concept (V t) == concept t, for V t a term under views of major parents V: such a view keeps
-  the hidden field*)
-fun concept_below_views ctxt t =
+(*concept (V t) == concept t, for concept (V t) with V t a term under views of major parents V:
+  such a view keeps the hidden field*)
+fun concept_below_views_conv ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun kept c =
@@ -811,7 +812,9 @@ fun concept_below_views ctxt t =
             SOME eq => (Conv.rewr_conv eq then_conv conv) ct
           | NONE => Conv.all_conv ct)
       | _ => Conv.all_conv ct);
-  in conv (Thm.cterm_of ctxt (mk_concept t)) end;
+  in conv end;
+
+fun concept_below_views ctxt t = concept_below_views_conv ctxt (Thm.cterm_of ctxt (mk_concept t));
 
 
 (** texts **)
@@ -2969,9 +2972,10 @@ fun closed_sources thy given =
   term that passes its path, and never reaches the node below it; it reaches that node below
   any other source whenever it cannot prove that source's premise.  At a declaration no node
   equation has a premise: the made ones stored are those that lie below no other.
-  Where several are made for one path, with other terms: the first whose term needs no
-  condition, its hidden field being True, else the first.  So where some source of the closure
-  at a path has no premise, the one stored there has none, which the rule above relies on.
+  Where several are made for one path, with other terms: of those that the user's simp uses,
+  where there is one, the first whose term needs no condition, its hidden field being True,
+  else the first.  So where some source of the closure that simp uses at a path has no
+  premise, the one stored there is used by simp and has none, which the rule above relies on.
   The order of the clauses decides only between terms of which all need a condition, or none.
   Only a source that the user's simp uses (the bool with each) stops simp at its path*)
 fun kept_sources ctxt x closure =
@@ -2992,9 +2996,11 @@ fun kept_sources ctxt x closure =
     fun kept (((source as (_, (path, t))), _), _) =
       not (made source) orelse
       let
-        val terms =
-          candidates |> map_filter (fn ((source' as (_, (path', t')), _), _) =>
-            if made source' andalso path' = path then SOME t' else NONE);
+        (*the terms made for this path: those that simp uses, where there is one*)
+        val made_here =
+          candidates |> map_filter (fn ((source' as (_, (path', t')), in_simp), _) =>
+            if made source' andalso path' = path then SOME (in_simp, t') else NONE);
+        val terms = map #2 (case filter #1 made_here of [] => made_here | used => used);
       in t aconv the_default (hd terms) (find_first (is_some o concept_holds ctxt) terms) end;
   in filter kept candidates end;
 
