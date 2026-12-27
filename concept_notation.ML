@@ -2300,6 +2300,16 @@ fun remaining thy (cands: candidate list) tau =
 (*g matches T: T is an instance of its pattern, the variables of T taken as fixed*)
 fun matches thy T (g: candidate) = instance thy (T, pattern_of g);
 
+(*k reads where h does at an occurrence of type tau, env being what unifier gives for tau and the
+  pattern of h: k matches the type that h gives the occurrence, and where both are wrapped (5.10)
+  also the type of the structure that h gives there*)
+fun covers thy tau env (k: candidate) (h: candidate) =
+  matches thy (Envir.norm_type env tau) k andalso
+  (case (#wrapped k, #wrapped h) of
+    (SOME (t, _), SOME (u, _)) =>
+      instance thy (Envir.norm_type env (apart tau (fastype_of u)), fastype_of t)
+  | _ => true);
+
 (*E2: the occurrence is decided as g where every completion of its type that has a reading
   reads it as g*)
 fun examine thy key (cands: candidate list) tau =
@@ -2309,10 +2319,8 @@ fun examine thy key (cands: candidate list) tau =
     fun cannot_win g (h: candidate) =
       (case unifier thy (tau, pattern_of h) of
         SOME (env, _) =>
-          let val sigma = Envir.norm_type env tau in
-            exists (fn (_, k) =>
-              precedes thy key k h andalso same_or_instance k g andalso matches thy sigma k) rest
-          end
+          exists (fn (_, k) =>
+            precedes thy key k h andalso same_or_instance k g andalso covers thy tau env k h) rest
       | NONE => true);
     fun decides (_, g) = forall (fn (_, h) => same_or_instance h g orelse cannot_win g h) rest;
   in
@@ -2795,11 +2803,24 @@ fun final_message ctxt
         val copy_open =
           not (exists_subtype is_TVar operand_type) andalso
           is_some (Option.mapPartial open_copy_at (find_first (not o matches thy tau) rest));
-        (*a line at the type of the occurrence; one that does not match says which type its
-          copy would need (one that matches instantiates nothing of tau), the type variables
-          left in it written "_"*)
+        (*the unifier of tau and the pattern of a remaining candidate*)
+        fun env_at (g: candidate) = #1 (the (unifier thy (tau, pattern_of g)));
+        (*two wrapped candidates, neither of which reads where the other does: the structures
+          they give differ in type (5.10)*)
+        val wrapped_apart =
+          let
+            val wrapped = filter (is_some o #wrapped) matching;
+            fun covered k h = precedes thy key k h andalso covers thy tau (env_at h) k h;
+          in
+            exists (fn g => exists (fn h =>
+              not (#term g aconv #term h) andalso not (covered g h) andalso not (covered h g))
+              wrapped) wrapped
+          end;
+        (*a line at the type that the occurrence has where it reads as the candidate; one that
+          does not match says which type its copy would need (one that matches instantiates
+          nothing of tau), the type variables left in it written "_"*)
         fun at_occurrence (g: candidate) =
-          (operand_type,
+          (Envir.norm_type (env_at g) operand_type,
            open_copy_at g |> Option.map (fn (k, T) =>
              "if " ^ line_of_term lines_ctxt (nth copies_written k) ^ " :: " ^
                string_of_type lines_ctxt {sorts = true} (Term.map_atyps (fn TVar _ => dummyT | U => U) T)));
@@ -2844,24 +2865,29 @@ fun final_message ctxt
         val shared =
           operands > 0 andalso forall (fn T => T = hd argTs) argTs andalso
           exists_subtype is_TVar (hd argTs);
+        (*a name with a wrapped candidate takes the lines of a symbol: a type written on the name
+          turns the wrapping off (5.10)*)
         val hint =
-          if not symbol then "Please annotate " ^ quote key ^ " with its type"
+          if not symbol andalso not (exists (is_some o #wrapped) rest) then
+            "Please annotate " ^ quote key ^ " with its type"
           else if operands = 0 then "Please annotate it with its type"
           else if shared andalso operands = 1 then "Please annotate the operand with its type"
           else if shared then "Please annotate an operand with its type"
           else "Please annotate its operands";
       in
-        if copy_open then
+        if copy_open orelse wrapped_apart then
           let
             val to_copy = map (fn g => (g, text_to_copy g)) rest;
+            (*where wrapped candidates are apart, no type written at the occurrence decides
+              between them (5.10): the last line only asks to copy*)
+            val unreadable = if wrapped_apart then [] else map #1 (filter_out (#2 o #2) to_copy);
             val request =
-              (case map #1 (filter_out (#2 o #2) to_copy) of
-                [] => "Please write one of the above terms"
-              | unreadable =>
-                  let val (k, _) = the (get_first open_copy_at (unreadable @ rest)) in
-                    "Please annotate " ^ quote (line_of_term lines_ctxt (nth copies_written k)) ^
-                      Position.here (nth (copy_positions ()) k) ^ " with its type"
-                  end);
+              if null unreadable then "Please write one of the above terms"
+              else
+                let val (k, _) = the (get_first open_copy_at (unreadable @ rest)) in
+                  "Please annotate " ^ quote (line_of_term lines_ctxt (nth copies_written k)) ^
+                    Position.here (nth (copy_positions ()) k) ^ " with its type"
+                end;
           in
             cat_lines ((what ^ quote written ^ here) ::
               candidate_lines lines_ctxt at_occurrence to_copy @ [request])

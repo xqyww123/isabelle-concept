@@ -1109,7 +1109,37 @@ val _ =
        "Candidates:",
        "  \<lambda>x0a. Instance_Test.group (group.sub (group.sub G x0) x0a)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group (sub\<^bsub>G\<^esub> x0)\")",
        "  \<lambda>x0. Instance_Test.group (group.sub G2 x0)                  : 'b set \<Rightarrow> bool    (from \"Instance_Test.group G2\")",
+       "Please annotate the operand with its type"]);
+\<close>
+
+text \<open>A type on the name turns the wrapping off (5.10), so the last line of a name with a
+  wrapped candidate is that of a symbol: a type on the operand reads (12.2).  Not at the whole
+  of a proposition the name keeps its own last line, which there can be followed.\<close>
+
+ML \<open>
+val two = "group (group.sub G x0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group G2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> ";
+fun reads_as s t = Syntax.read_prop ctxt (two ^ s) aconv Syntax.read_prop ctxt (two ^ t);
+fun type_clash T s =
+  (case message (fn () => Syntax.read_prop ctxt (two ^ s)) of
+    SOME msg => String.isPrefix ("Type unification failed: Clash of types \"_ " ^ T ^ "\" and \"bool\"") msg
+  | NONE => false);
+val _ = check "the last line followed: a type on the operand"
+  (reads_as "sub (K :: 'b set)" "Instance_Test.group (group.sub G2 (K :: 'b set))" andalso
+   reads_as "sub (K :: 'a set)" "Instance_Test.group (group.sub (group.sub G x0) (K :: 'a set))");
+val _ = check "a type on the name, the type of the line or of the instance: Isabelle's type error"
+  (type_clash "group" "(sub :: 'b set \<Rightarrow> bool) K" andalso
+   type_clash "group" "(sub :: 'b set \<Rightarrow> 'b group) K");
+val not_whole = the_default "(none)" (message (fn () => Syntax.read_prop ctxt (two ^ "P (sub K)")));
+val _ =
+  check ("not at the whole of a proposition, got:\n" ^ not_whole)
+    (not_whole = cat_lines
+      ["Ambiguous name \"sub\"",
+       "Candidates:",
+       "  group.sub (group.sub G x0)  : 'a set \<Rightarrow> 'a group    (from \"Instance_Test.group (sub\<^bsub>G\<^esub> x0)\")",
+       "  group.sub G2                : 'b set \<Rightarrow> 'b group    (from \"Instance_Test.group G2\")",
        "Please annotate \"sub\" with its type"]);
+val _ = check "there a type on the name reads"
+  (reads_as "P ((sub :: 'b set \<Rightarrow> 'b group) K)" "P (group.sub G2 K)");
 \<close>
 
 ML \<open>
@@ -1137,9 +1167,135 @@ val _ = copied "\<lambda>x0. Instance_Test.group (group.sub G2 x0)"
   "Instance_Test.group (group.sub G2 (K::'a set))";
 \<close>
 
+text \<open>A wrapped candidate beside one that is not takes the same last line.  Two wrapped
+  candidates are told apart by the types of the structures they give, as in the \<open>C e\<close> written
+  out: where those differ and the operands do not tell them apart, an ambiguity, not the earlier
+  mark (5.10).\<close>
+
+concept 'a wp1 = wp1_c :: "'a set" + assumes wp1_triv: "True"
+concept_instance (in wp1) wsub: wp1 where wp1_c = "H" (transparent) for H :: "'a set" by -
+concept_instance (in wp1) wfull: wp1 where wp1_c = "UNIV" (transparent) by -
+concept_instance (in wp1) wsame: wp1 where wp1_c = "wp1.wp1_c \<S>" (transparent) by -
+concept_instance (in wp1) wnat: wp1
+  where wp1_c = "if n = 0 then wp1.wp1_c \<S> else {}" (transparent) for n :: nat by -
+concept 'a wp2 = wsub :: "'a list \<Rightarrow> bool" + assumes wp2_triv: "True"
+concept 'a wp3 = wp3_c :: "'a set" + wsame :: bool + assumes wp3_triv: "True"
+concept 'a wp4 = wp4_c :: "'a set" + assumes wp4_triv: "True"
+concept_instance (in wp4) wsame: wp1 where wp1_c = "UNIV" (transparent) by -
+concept_instance (in wp1) wany: wp1
+  where wp1_c = "if x = x then wp1.wp1_c \<S> else {}" (transparent) for x :: 'd by -
+concept 'a wp5 = wp5_c :: "'a set" + wany :: "nat \<Rightarrow> bool" + assumes wp5_triv: "True"
+
+ML \<open>
+val ctxt0 = \<^context>;
+val ([_, _, _, _, _, _, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>A\<close>, SOME \<^typ>\<open>'a wp1\<close>, NoSyn), (\<^binding>\<open>A2\<close>, SOME \<^typ>\<open>'b wp1\<close>, NoSyn),
+     (\<^binding>\<open>A3\<close>, SOME \<^typ>\<open>'a wp1\<close>, NoSyn), (\<^binding>\<open>B\<close>, SOME \<^typ>\<open>'b wp2\<close>, NoSyn),
+     (\<^binding>\<open>C\<close>, SOME \<^typ>\<open>'c wp3\<close>, NoSyn), (\<^binding>\<open>D\<close>, SOME \<^typ>\<open>'a wp4\<close>, NoSyn),
+     (\<^binding>\<open>E\<close>, SOME \<^typ>\<open>'c wp5\<close>, NoSyn)]
+    (Variable.set_body true \<^context>);
+fun marked ms = implode (map (fn m => m ^ " \<lbrakk>structure\<rbrakk> \<Longrightarrow> ") ms);
+fun said s = the_default "(none)" (message (fn () => Syntax.read_prop ctxt s));
+fun same ms s t = Syntax.read_prop ctxt (marked ms ^ s) aconv Syntax.read_prop ctxt (marked ms ^ t);
+val beside = said (marked ["wp1 A", "wp2 B"] ^ "wsub K");
+val _ =
+  check ("a wrapped candidate beside one that is not, got:\n" ^ beside)
+    (beside = cat_lines
+      ["Ambiguous name \"wsub\"",
+       "Candidates:",
+       "  \<lambda>x0. wp1 (wp1.wsub A x0)  : 'a set \<Rightarrow> bool     (from \"wp1 A\")",
+       "  wp2.wsub B                : 'b list \<Rightarrow> bool    (from \"wp2 B\")",
+       "Please annotate the operand with its type"]);
+val _ = check "there the operand annotated"
+  (same ["wp1 A", "wp2 B"] "wsub (K :: 'b list)" "wp2.wsub B K" andalso
+   same ["wp1 A", "wp2 B"] "wsub (K :: 'a set)" "wp1 (wp1.wsub A K)");
+fun apart_rows name rows = cat_lines
+  (("Ambiguous name " ^ quote name) :: "Candidates:" :: rows @ ["Please write one of the above terms"]);
+val apart = said (marked ["wp1 A", "wp1 A2"] ^ "wsame");
+val _ =
+  check ("two wrapped candidates whose structures differ in type, got:\n" ^ apart)
+    (apart = apart_rows "wsame"
+      ["  wp1 (wp1.wsame A)   : bool    (from \"wp1 A\")",
+       "  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")"]);
+val _ = check "the marks in the other order: the rows in that order"
+  (said (marked ["wp1 A2", "wp1 A"] ^ "wsame") = apart_rows "wsame"
+    ["  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")",
+     "  wp1 (wp1.wsame A)   : bool    (from \"wp1 A\")"]);
+val _ = check "the structure written"
+  (same ["wp1 A", "wp1 A2"] "wsame\<^bsub>A2\<^esub>" "wp1 (wp1.wsame A2)");
+val with_operand = said (marked ["wp1 A", "wp1 A2"] ^ "wnat n");
+val _ =
+  check ("an operand whose type does not tell them apart, got:\n" ^ with_operand)
+    (with_operand = apart_rows "wnat"
+      ["  \<lambda>x0. wp1 (wp1.wnat A x0)   : nat \<Rightarrow> bool    (from \"wp1 A\")",
+       "  \<lambda>x0. wp1 (wp1.wnat A2 x0)  : nat \<Rightarrow> bool    (from \"wp1 A2\")"]);
+val _ = check "a line copied"
+  (same ["wp1 A", "wp1 A2"] "(\<lambda>x0. wp1 (wp1.wnat A2 x0)) n" "wp1 (wp1.wnat A2 n)");
+(*each line shows the type that the occurrence has where it reads as its candidate*)
+val beside_apart = said (marked ["wp1 A", "wp1 A2", "wp5 E"] ^ "wany y");
+val _ =
+  check ("a line that does not match the occurrence beside them, got:\n" ^ beside_apart)
+    (beside_apart = apart_rows "wany"
+      ["  \<lambda>x0. wp1 (wp1.wany A x0)   : ?'a \<Rightarrow> bool    (from \"wp1 A\")",
+       "  \<lambda>x0. wp1 (wp1.wany A2 x0)  : ?'a \<Rightarrow> bool    (from \"wp1 A2\")",
+       "  wp5.wany E                 : nat \<Rightarrow> bool    (from \"wp5 E\")"]);
+val _ = check "that line copied"
+  (same ["wp1 A", "wp1 A2", "wp5 E"] "wp5.wany E y" "wp5.wany E (y :: nat)");
+val _ = check "the lines that match: the type of the occurrence"
+  (said (marked ["wp1 A", "wp1 A2", "wp5 E"] ^ "wany (y :: int)") = apart_rows "wany"
+    ["  \<lambda>x0. wp1 (wp1.wany A x0)   : int \<Rightarrow> bool    (from \"wp1 A\")",
+     "  \<lambda>x0. wp1 (wp1.wany A2 x0)  : int \<Rightarrow> bool    (from \"wp1 A2\")"]);
+(*the C e written out, a mark after e, and elsewhere: the ambiguity of the candidates unwrapped*)
+val unwrapped = cat_lines
+  ["Ambiguous name \"wsame\"",
+   "Candidates:",
+   "  wp1.wsame A   : 'a wp1    (from \"wp1 A\")",
+   "  wp1.wsame A2  : 'b wp1    (from \"wp1 A2\")",
+   "Please annotate \"wsame\" with its type"];
+val _ = check "C e written out, a mark after e, not at the whole of a proposition"
+  (forall (fn s => said (marked ["wp1 A", "wp1 A2"] ^ s) = unwrapped)
+    ["wp1 wsame", "wsame \<lbrakk>structure\<rbrakk> \<Longrightarrow> True",
+     "wp1 wsame \<lbrakk>structure\<rbrakk> \<Longrightarrow> True", "P wsame"]);
+val _ = check "inside C e a type on the name reads"
+  (same ["wp1 A", "wp1 A2"] "wp1 (wsame :: 'b wp1)" "wp1 (wp1.wsame A2)");
+val _ = check "a type on e: Isabelle's type error"
+  (String.isPrefix "Type unification failed: Clash of types \"_ wp1\" and \"bool\""
+    (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1)")));
+(*the earlier mark where its entry matches the type of the structure that the later one gives*)
+val _ = check "an earlier candidate whose structure is more general: the earlier mark"
+  (same ["wp4 D", "wp1 A2"] "wsame" "wp1 (wp4.wsame D)");
+val _ = check "the more general one later: the ambiguity"
+  (said (marked ["wp1 A2", "wp4 D"] ^ "wsame") = apart_rows "wsame"
+    ["  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")",
+     "  wp1 (wp4.wsame D)   : bool    (from \"wp4 D\")"]);
+(*structures not declared: types not written are not the same*)
+val _ = check "structures not declared: the ambiguity"
+  (the_default "(none)" (message (fn () =>
+    Syntax.read_prop ctxt0 (marked ["wp1 A", "wp1 A2"] ^ "wsame"))) = apart_rows "wsame"
+    ["  wp1 (wp1.wsame A)   : bool    (from \"wp1 A\")",
+     "  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")"]);
+val _ = check "structures not declared, written at the same type: the earlier mark"
+  (Syntax.read_prop ctxt0 (marked ["wp1 (A :: 'a wp1)", "wp1 (A2 :: 'a wp1)"] ^ "wsame") aconv
+    Syntax.read_prop ctxt0 (marked ["wp1 (A :: 'a wp1)", "wp1 (A2 :: 'a wp1)"] ^ "wp1 (wp1.wsame A)"));
+(*key coincidence (4.7): the later candidate is left out before examining*)
+val _ = check "an instance whose type does not follow its structure's: the earlier mark"
+  (same ["wp1 A", "wp1 A2"] "wfull" "wp1 (wp1.wfull A)" andalso
+   same ["wp1 A2", "wp1 A"] "wfull" "wp1 (wp1.wfull A2)");
+val _ = check "marks of the same type: the earlier mark"
+  (same ["wp1 A", "wp1 A3"] "wsame" "wp1 (wp1.wsame A)" andalso
+   same ["wp1 A3", "wp1 A"] "wsame" "wp1 (wp1.wsame A3)");
+(*a wrapped candidate and one that is not: the order of 5.6*)
+val _ = check "a wrapped candidate beside a proposition not wrapped: the earlier one"
+  (same ["wp1 A", "wp3 C"] "wsame" "wp1 (wp1.wsame A)" andalso
+   same ["wp3 C", "wp1 A"] "wsame" "wp3.wsame C");
+\<close>
+
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
 
-text \<open>No candidate is preferred by its order: the mark is refused.\<close>
+text \<open>No candidate is preferred by its order: the mark is refused.  Without the mark, the
+  instances of the two concepts at the whole of a proposition are an ambiguity too, as the types
+  of their structures differ.\<close>
 
 concept 'a pt0 = pt0_c :: "'a set" + assumes pt0_triv: "True"
 
@@ -1154,6 +1310,20 @@ val _ = check "candidates of two concepts: no concept fact"
       Protocol_Message.clean_output (Runtime.exn_message exn) =
         "The term \"sub K\" marked as an implicit structure must be a concept fact"
   | Exn.Res _ => false);
+val ([_], ctxt) =
+  Proof_Context.add_fixes [(\<^binding>\<open>P\<close>, SOME \<^typ>\<open>'a pt0\<close>, NoSyn)]
+    (Variable.set_body true \<^context>);
+val two_concepts =
+  the_default "(none)" (message (fn () =>
+    Syntax.read_prop ctxt "pt0 P \<lbrakk>structure\<rbrakk> \<Longrightarrow> sub (K::'a set)"));
+val _ =
+  check ("instances of two concepts at the whole of a proposition: no order, got:\n" ^ two_concepts)
+    (two_concepts = cat_lines
+      ["Ambiguous name \"sub\"",
+       "Candidates:",
+       "  \<lambda>x0. pt0 (pt0.sub P x0)                    : 'a set \<Rightarrow> bool    (from \"pt0 P\")",
+       "  \<lambda>x0. Instance_Test.group (group.sub \<S> x0)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group \<S>\")",
+       "Please write one of the above terms"]);
 \<close>
 end
 
