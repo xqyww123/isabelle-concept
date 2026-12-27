@@ -4439,6 +4439,39 @@ val _ = Test.check "um.ucen: by the short name, uc_cancel is the copy"
 \<close>
 end
 
+text \<open>the membership rule of a substructure, at a view: the variable of its concept premise is
+  given by a premise of the rule's own before it, which simp solves first, from a fact; so the
+  copy is declared.  The same rule with the concept premise first is not\<close>
+
+concept 'a sg5 = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+
+concept_instance (in sg5) ssub: sg5
+  where carrier = H (transparent)  mult = "sg5.mult \<S>" (transparent)
+  if subset: "H \<subseteq> sg5.carrier \<S>"
+  for H :: "'a set"
+  sorry
+
+consts stag :: "'a \<Rightarrow> 'a set \<Rightarrow> bool"
+
+lemma (in sg5) smem [simp]: "x \<in> H \<Longrightarrow> concept (sg5.ssub \<S> H) \<Longrightarrow> x \<in> sg5.carrier \<S>"
+  sorry
+lemma (in sg5) stagged [simp]:
+  "concept (sg5.ssub \<S> H) \<Longrightarrow> x \<in> H \<Longrightarrow> stag x (sg5.carrier \<S>)"
+  sorry
+
+concept 'a sr5 = carrier :: "'a set" + radd :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + rmul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  + add: "'a sg5" where carrier = carrier  mult = radd
+
+ML \<open>
+val _ = Test.check "sr5.add: the membership rule is declared, and simp proves its goal"
+  (length (Test.simp_rules \<^context> "concept (sg5.ssub (sr5.add ?\<S>) ?H)" |>
+      filter (String.isSubstring "?x \<in> sr5.carrier ?\<S> \<equiv> True")) = 1 andalso
+    Test.by_simp \<^context>
+      "sr5 (R :: 'a sr5) \<Longrightarrow> x \<in> A \<Longrightarrow> concept (sg5.ssub (sr5.add R) A) \<Longrightarrow> x \<in> sr5.carrier R");
+val _ = Test.check "sr5.add: with the concept premise first, not declared"
+  (null (Test.simp_rules \<^context> "stag ?x (sr5.carrier"));
+\<close>
+
 
 section \<open>concept_import_simp in a block\<close>
 

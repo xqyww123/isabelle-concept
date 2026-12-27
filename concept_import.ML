@@ -587,10 +587,11 @@ fun restates_original ctxt original (note: note) in_front fixed holds =
   end;
 
 (*Whether a copy may get an addition (5 of CONCEPT_DESIGN_E_IMPORT.md): where the concept
-  premises of a rule that the tool makes of it have a variable, a match of the rule binds all
-  their variables and shows a structure.  Else the tool would look for a structure, or try any
-  term of the right type as one: \<open>0 \<in> ?H\<close> at the subgroups of the integers.  A concept premise
-  without variables asks the same at every match*)
+  premises of a rule that the tool makes of it have a variable, each of their variables is bound
+  by a match of the rule or is in a premise of the rule's own before that concept premise, which
+  the tool solves first, from a fact; and the match shows a structure.  Else the tool would look
+  for a structure, or try any term of the right type as one: \<open>0 \<in> ?H\<close> at the subgroups of
+  the integers.  A concept premise without variables asks the same at every match*)
 fun shows_structure ctxt ({rules, ...}: handler) copy =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -600,16 +601,22 @@ fun shows_structure ctxt ({rules, ...}: handler) copy =
         Abs (_, T, body) => has_structure (T :: Ts) body
       | f $ x => has_structure Ts f orelse has_structure Ts x
       | _ => false);
+    fun within ts t =
+      subset (op =) (Term.add_vars t [], fold Term.add_vars ts []) andalso
+      subset (op =) (Term.add_tvars t [], fold Term.add_tvars ts []);
   in
     rules ctxt copy |> forall (fn {prems, bound} =>
       let
-        val concept_prems = filter (Concept_Reasoner.is_concept_premise thy) prems;
-        val vars = fold Term.add_vars concept_prems [];
-        val tvars = fold Term.add_tvars concept_prems [];
+        (*the concept premises, each with the terms whose variables have values when the tool
+          comes to it: what a match binds, and the premises of the rule's own before it*)
+        val (concept_prems, _) =
+          fold (fn prem => fn (cps, given) =>
+              if Concept_Reasoner.is_concept_premise thy prem then ((prem, given) :: cps, given)
+              else (cps, prem :: given))
+            prems ([], bound);
       in
-        null vars andalso null tvars orelse
-        subset (op =) (vars, fold Term.add_vars bound []) andalso
-        subset (op =) (tvars, fold Term.add_tvars bound []) andalso
+        forall (within [] o #1) concept_prems orelse
+        forall (fn (prem, given) => within given prem) concept_prems andalso
         exists (has_structure []) bound
       end)
   end;
