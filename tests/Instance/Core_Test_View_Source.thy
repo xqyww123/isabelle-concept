@@ -403,16 +403,38 @@ ML \<open>
 
   (*a declaration in a block waits at the place of the block: satisfies_concept_axioms there
     takes it, though one of the theory is more recent, which then waits on*)
-  val places =
+  val bq =
     "concept_instance (in group) bq: monoid\n" ^
     "  where carrier = \"monoid.carrier (group.monoid \<S>)\"\n" ^
     "    mult = \"monoid.mult (group.monoid \<S>)\"  one = \"monoid.one (group.monoid \<S>)\"\n" ^
-    "    carrier = \"monoid.carrier (group.monoid \<S>) \<union> {}\" by simp\n" ^
-    waiting "e1" ^
+    "    carrier = \"monoid.carrier (group.monoid \<S>) \<union> {}\" by simp\n";
+  val places =
+    bq ^ waiting "e1" ^
     "satisfies_concept_axioms (in group)\n" ^
     "  by (simp_all add: monoid.closed monoid.assoc group_axiom group.monoid[OF group_axiom])\n";
   val _ = check (complaint \<^theory> (places ^ "thm group.bq")) "no error";
   val _ = check (complaint \<^theory> (places ^ axioms ^ "\nthm e1")) "no error";
+
+  (*the declarations that wait where a command would stand after a text, by their names, the
+    most recent first: at the theory, in a block, where those of the theory do not count, and
+    the other way round; none where concept_instance cannot stand*)
+  fun waiting_after text =
+    Concept_Instance.waiting_here (Toplevel.generic_theory_of (state_after \<^theory> text));
+  val base_names = map Long_Name.base_name o waiting_after;
+  val _ = \<^assert> (base_names (waiting "e1" ^ waiting "e2") = ["e2", "e1"]);
+  val _ = \<^assert> (base_names (waiting "e1" ^ waiting "e2" ^ axioms) = ["e1"]);
+  val _ = \<^assert> (null (waiting_after (waiting "e" ^ axioms)));
+  val _ = \<^assert> (base_names (bq ^ waiting "e" ^ "context group begin") = ["bq"]);
+  val _ = \<^assert> (null (waiting_after (waiting "e" ^ "context group begin")));
+  val _ = \<^assert> (base_names (bq ^ waiting "e") = ["e"]);
+  val _ = \<^assert> (null (waiting_after (waiting "e" ^ "context semigroup begin")));
+  (*the name is the one the declaration has once it is done*)
+  val _ =
+    let val name = the_single (waiting_after (waiting "e")) in
+      \<^assert> (member (op =)
+        (map #name (Concept_Instance.declared_instances
+          (Toplevel.theory_of (state_after \<^theory> (waiting "e" ^ axioms))))) name)
+    end;
 
   (*in a theory that imports one where a declaration waits, nothing waits*)
   val waits = Toplevel.theory_of (state_after \<^theory> (waiting "e"));
@@ -970,6 +992,11 @@ ML \<open>
     capturing "" (complaint \<^theory>)
       ("concept_instance " ^ fs2 ^ " by (simp add: pickg_def)\nsatisfies_concept_axioms .");
   val _ = check msg "no error";
+  val _ =
+    \<^assert>
+      (Concept_Instance.waiting_here (Toplevel.generic_theory_of
+        (state_after \<^theory> ("concept_instance " ^ fs2 ^ " by (simp add: pickg_def)"))) =
+        ["fs.sg2"]);
   val _ =
     check (cat_lines printed)
       (cat_lines

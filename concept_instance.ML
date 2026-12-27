@@ -13,6 +13,8 @@ sig
     if_: (binding * string) list, for_: (binding * string option * mixfix) list}
   val spec: spec parser
   val instance_cmd: spec -> local_theory -> Proof.state
+  val axioms_cmd: local_theory -> Proof.state
+  val waiting_here: Context.generic -> string list
   val is_family: theory -> string -> bool
   val declare_family: binding -> theory -> theory
   val members_of_family: theory -> string -> string list
@@ -1760,9 +1762,9 @@ fun defines_none thy ({concept = (_, D), conditions, member, ...}: reading) =
 
 (*A declaration whose values gave equalities, which the user has proved, its constant defined:
   state stating the rest of its obligation in the local theory of satisfies_concept_axioms.  With
-  the place of the declaration, the concept of its block or none for the theory.  The most recent
-  first; none at the beginning of each theory*)
-type waiting = {place: string option, state: local_theory -> Proof.state};
+  its name, as Declarations will have it, and the place of the declaration, the concept of its
+  block or none for the theory.  The most recent first; none at the beginning of each theory*)
+type waiting = {name: string, place: string option, state: local_theory -> Proof.state};
 
 structure Waiting = Theory_Data
 (
@@ -1775,11 +1777,11 @@ val _ =
   Theory.setup (Theory.at_begin (fn thy =>
     if null (Waiting.get thy) then NONE else SOME (Waiting.put [] thy)));
 
-(*What a declaration gives once its constant is defined.  shown: the name of the instance as
-  it is shown; defined: what is printed of the definition; now: what states the rest of the
-  obligation in the local theory of the definition; later: the same in a local theory of a later
-  command, which makes its context again*)
-type defining = {shown: string, defined: Pretty.T list, now: local_theory -> Proof.state,
+(*What a declaration gives once its constant is defined.  name: that of the instance, as
+  Declarations will have it; defined: what is printed of the definition; now: what states the
+  rest of the obligation in the local theory of the definition; later: the same in a local
+  theory of a later command, which makes its context again*)
+type defining = {name: string, defined: Pretty.T list, now: local_theory -> Proof.state,
   later: local_theory -> Proof.state};
 
 (*The obligation of a declaration, from the equalities of the values that were not found the
@@ -1794,16 +1796,32 @@ fun obligation_of place equalities ctxt
     ctxt
     |> Proof.theorem NONE (fn proved => fn _ =>
         let
-          val ({shown, defined, later, ...}, lthy') = define (flat proved) lthy;
-          val _ = write_result (Proof_Context.theory_of lthy') (defined @ pretty_waiting shown);
-        in lthy' |> Local_Theory.raw_theory (Waiting.map (cons {place = place, state = later})) end)
+          val ({name, defined, later, ...}, lthy') = define (flat proved) lthy;
+          val _ =
+            write_result (Proof_Context.theory_of lthy')
+              (defined @ pretty_waiting (extern_instance lthy' name));
+          val waiting = {name = name, place = place, state = later};
+        in lthy' |> Local_Theory.raw_theory (Waiting.map (cons waiting)) end)
       (map (fn prop => [(prop, [])]) equalities);
+
+fun place_here lthy = Option.map #1 (host_of "satisfies_concept_axioms" lthy);
+
+(*the declarations that wait for satisfies_concept_axioms where it would stand in the context
+  of a command, as Toplevel.generic_theory_of gives it, by their names, the most recent first;
+  none where concept_instance cannot stand*)
+fun waiting_here context =
+  let val lthy = Context.cases Named_Target.theory_init I context in
+    (case try place_here lthy of
+      SOME place =>
+        map #name (filter (fn w => #place w = place) (Waiting.get (Proof_Context.theory_of lthy)))
+    | NONE => [])
+  end;
 
 (*satisfies_concept_axioms: the obligation of the most recent declaration of this theory and this
   place that still waits for it*)
-fun conformance_cmd lthy =
+fun axioms_cmd lthy =
   let
-    val place = Option.map #1 (host_of "satisfies_concept_axioms" lthy);
+    val place = place_here lthy;
     val waiting = Waiting.get (Proof_Context.theory_of lthy);
   in
     (case find_index (fn w => #place w = place) waiting of
@@ -1817,7 +1835,7 @@ fun conformance_cmd lthy =
 val _ =
   Outer_Syntax.local_theory_to_proof \<^command_keyword>\<open>satisfies_concept_axioms\<close>
     "prove the concept fact of the last instance declared here whose values gave equalities"
-    (Scan.succeed conformance_cmd);
+    (Scan.succeed axioms_cmd);
 
 fun member_cmd rewrites
     (reading as {context, remake, binding = b', concept as (_, D), params, wheres, written,
@@ -1892,7 +1910,9 @@ fun member_cmd rewrites
           state_in defined
             (assumed, Proof_Context.transfer (Proof_Context.theory_of lthy2) ctxt0) lthy2;
         fun state_later lthy2 = state_in [] (obligation_context (remake lthy2)) lthy2;
-      in ({shown = member_name a D, defined = defined, now = state_now, later = state_later}, lthy')
+      in
+        ({name = member_name a D, defined = defined, now = state_now, later = state_later},
+          lthy')
       end;
   in obligation_of NONE equalities ctxt0 defining lthy end;
 
@@ -2010,8 +2030,7 @@ fun defined_cmd rewrites
                |> assume_conditions
                |> Context_Position.restore_visible lthy2)) lthy2;
       in
-        ({shown = Proof_Context.extern_const lthy' c, defined = defined, now = state_now,
-          later = state_later}, lthy')
+        ({name = c, defined = defined, now = state_now, later = state_later}, lthy')
       end;
   in obligation_of (Option.map #1 host) equalities assumed defining lthy end;
 
