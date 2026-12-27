@@ -207,7 +207,8 @@ setup \<open>
     (Concept_Import.add_handler "arg_term_h"
       {needed = K (K true), declare = Concept_Import.apply_attribute, gathered = false,
        part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
-       at_own = Concept_Import.Itself, at_sites = true, deletion_where_added = false})
+       at_own = Concept_Import.Itself, at_sites = true, deletion_where_added = false,
+       pruned_on_hold = false})
 \<close>
 
 

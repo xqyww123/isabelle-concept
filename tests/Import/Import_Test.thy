@@ -2714,7 +2714,7 @@ val _ =
         {needed = K (K true), declare = fn _ => fn _ => error "boom", gathered = true,
          part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
          at_own = Concept_Import.Nothing, at_sites = true,
-         deletion_where_added = false}))
+         deletion_where_added = false, pruned_on_hold = false}))
 \<close>
 
 text \<open>into a member of a family that defines no constant: its position is that of its own
@@ -2809,7 +2809,7 @@ val _ =
          rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
          known_by = fn _ => fn th => [Thm.full_prop_of th],
          at_own = Concept_Import.Itself, at_sites = true,
-         deletion_where_added = false}))
+         deletion_where_added = false, pruned_on_hold = false}))
 \<close>
 
 ML \<open>
@@ -3829,7 +3829,7 @@ setup \<open>
        rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
        known_by = fn _ => fn th => [Thm.full_prop_of th],
        at_own = Concept_Import.Nothing, at_sites = true,
-       deletion_where_added = false})
+       deletion_where_added = false, pruned_on_hold = false})
 \<close>
 
 concept 'a ngm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a

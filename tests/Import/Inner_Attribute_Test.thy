@@ -731,7 +731,8 @@ setup \<open>
     (Concept_Import.add_handler "arg_term_h"
       {needed = K (K true), declare = Concept_Import.apply_attribute, gathered = false,
        part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
-       at_own = Concept_Import.Itself, at_sites = true, deletion_where_added = false})
+       at_own = Concept_Import.Itself, at_sites = true, deletion_where_added = false,
+       pruned_on_hold = false})
 \<close>
 
 lemma (in ghom7) t7g [arg_term_h "mon7.one (grp7.mon7 (ghom7.GA \<S>))", concept_export [count7]]:
@@ -833,7 +834,7 @@ val _ =
           | NONE => context),
          gathered = false, part = K (K []), rules = K (K []),
          known_by = fn _ => fn th => [Thm.full_prop_of th], at_own = Concept_Import.Nothing,
-         at_sites = true, deletion_where_added = false}))
+         at_sites = true, deletion_where_added = false, pruned_on_hold = false}))
 \<close>
 
 ML \<open>
@@ -1276,7 +1277,8 @@ setup \<open>
     (Concept_Import.add_handler "rec_term_h"
       {needed = K (K true), declare = Concept_Import.apply_attribute, gathered = false,
        part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
-       at_own = Concept_Import.Itself, at_sites = true, deletion_where_added = false})
+       at_own = Concept_Import.Itself, at_sites = true, deletion_where_added = false,
+       pruned_on_hold = false})
 \<close>
 
 lemma (in pm) one_one7: "pm.mult \<S> (pm.one \<S>) (pm.one \<S>) = pm.one \<S>"

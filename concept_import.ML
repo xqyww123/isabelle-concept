@@ -25,7 +25,7 @@ sig
     part: Proof.context -> thm -> term list,
     rules: Proof.context -> thm -> {prems: term list, bound: term list} list,
     known_by: Proof.context -> thm -> term list,
-    at_own: at_own, at_sites: bool, deletion_where_added: bool}
+    at_own: at_own, at_sites: bool, deletion_where_added: bool, pruned_on_hold: bool}
   val is_deletion: Token.src -> bool
   val apply_attribute: declaration list -> Context.generic -> Context.generic
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
@@ -113,13 +113,15 @@ type judged =
   propositions by which the tool knows a rule, so that a deletion finds it.  at_own: what it
   does at the concept's own structure variable (5.3, "the block imports into its own structure
   variable"): nothing; Itself, as at a site, the value for a handler of another tool; what
-  another handler does, of which only needed, declare, gathered and deletion_where_added
-  are read.  at_sites: it declares its additions at every import site; else there only a note
-  marked concept_export gets them, and a site other than a view makes no copy for them (4.1,
-  4.3 of CONCEPT_DESIGN_E_IMPORT.md).
+  another handler does, of which only needed, declare, gathered, deletion_where_added and
+  pruned_on_hold are read.  at_sites: it declares its additions at every import site; else
+  there only a note marked concept_export gets them, and a site other than a view makes no copy
+  for them (4.1, 4.3 of CONCEPT_DESIGN_E_IMPORT.md).
   deletion_where_added: a site hands a deletion the copies held under a key only where it has
   declared an addition of the same attribute under the key, not those held for other
-  declarations (4.6 of CONCEPT_DESIGN_E_IMPORT.md); else every copy held under the key*)
+  declarations (4.6 of CONCEPT_DESIGN_E_IMPORT.md); else every copy held under the key.
+  pruned_on_hold: an addition is on hold (Hold) where the copy has lost every premise of the
+  rule that the tool matches, as the tool would then try it on every goal or fact*)
 datatype at_own = Nothing | Itself | Another of handler
 withtype handler =
  {needed: Proof.context -> judged -> bool,
@@ -128,7 +130,7 @@ withtype handler =
   part: Proof.context -> thm -> term list,
   rules: Proof.context -> thm -> {prems: term list, bound: term list} list,
   known_by: Proof.context -> thm -> term list,
-  at_own: at_own, at_sites: bool, deletion_where_added: bool};
+  at_own: at_own, at_sites: bool, deletion_where_added: bool, pruned_on_hold: bool};
 
 
 (* sites *)
@@ -845,12 +847,12 @@ fun as_rewritten ctxt th =
 
 (*an addition that declare declares on a copy where needed_by_part part and needed say so;
   addition: by the attribute itself*)
-fun addition_by declare at_own part rules known_by needed : handler =
+fun addition_by declare pruned_on_hold at_own part rules known_by needed : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part part ctxt arg andalso needed ctxt arg,
    declare = declare, gathered = false, part = part, rules = rules,
    known_by = known_by, at_own = at_own, at_sites = true,
-   deletion_where_added = false};
+   deletion_where_added = false, pruned_on_hold = pruned_on_hold};
 
 val addition = addition_by apply_attribute;
 
@@ -877,7 +879,7 @@ fun simp_needed ctxt ({original, copy, ...}: judged) =
 
 (*at the concept's own structure variable none: there the simpset has the rule in the writing
   that simp gives (5.3, "the block imports into its own structure variable")*)
-val simp_handler = addition Nothing left_sides rewrites as_rewritten simp_needed;
+val simp_handler = addition false Nothing left_sides rewrites as_rewritten simp_needed;
 
 (*for a tool that uses a theorem as it is and matches its part*)
 fun as_it_is part ctxt th = [{prems = Thm.prems_of th, bound = part ctxt th}];
@@ -900,23 +902,23 @@ val iff_classical_handler : handler =
       Thm.attribute_declaration (Attrib.attribute_syntax Clasimp.iff_classical source) copy),
    gathered = false, part = iff_left, rules = as_it_is iff_left, known_by = as_stated,
    at_own = Itself,
-   at_sites = true, deletion_where_added = false};
+   at_sites = true, deletion_where_added = false, pruned_on_hold = false};
 
 (*iff del removes the rule from the claset and from the simpset*)
 val iff_handler =
-  addition (Another iff_classical_handler) left_sides rewrites
+  addition false (Another iff_classical_handler) left_sides rewrites
     (fn ctxt => fn th => as_stated ctxt th @ as_rewritten ctxt th) simp_needed;
 
 val intro_handler =
-  addition Itself matching_position (as_it_is matching_position) as_stated (fn _ => fn arg =>
+  addition true Itself matching_position (as_it_is matching_position) as_stated (fn _ => fn arg =>
     no_premise_is_conclusion (#copy arg));
 
 val elim_handler =
-  addition Itself matching_position (as_it_is matching_position) as_stated (fn _ => fn arg =>
+  addition true Itself matching_position (as_it_is matching_position) as_stated (fn _ => fn arg =>
     Thm.nprems_of (#copy arg) > 0);
 
 val dest_handler =
-  addition Itself first_premise (as_it_is first_premise) as_stated (fn _ => fn arg =>
+  addition true Itself first_premise (as_it_is first_premise) as_stated (fn _ => fn arg =>
     Thm.nprems_of (#copy arg) > 0 andalso no_premise_is_conclusion (#copy arg));
 
 (*Whether a rule of Calculation in the context gives the conclusion of the copy from its part
@@ -942,7 +944,7 @@ fun calculation_handler rules part =
     (fold (fn declaration as {copy, source, ...} => fn context =>
       if not (is_deletion source) andalso covered rules part (Context.proof_of context) copy
       then context else apply_attribute [declaration] context))
-    Itself part (as_it_is part) as_stated (fn _ => fn arg =>
+    false Itself part (as_it_is part) as_stated (fn _ => fn arg =>
       no_premise_is_conclusion (#copy arg));
 
 val trans_handler = calculation_handler Calculation.get_trans_rules first_two_premises;
@@ -953,7 +955,7 @@ val none_handler : handler =
   {needed = K (K false), declare = apply_attribute, gathered = false,
    part = K (K []), rules = K (K []), known_by = as_stated, at_own = Itself,
    at_sites = true,
-   deletion_where_added = false};
+   deletion_where_added = false, pruned_on_hold = false};
 
 (*the relation of a theorem shaped as an extended cong rule, registered or not: it is read as
   [cong "R"] reads it (4.4 of CONCEPT_DESIGN_E_IMPORT.md); NONE: by the registered relations*)
@@ -992,7 +994,7 @@ val cong_handler : handler =
       end),
    gathered = false, part = cong_left, rules = cong_rules, known_by = as_stated,
    at_own = Itself,
-   at_sites = true, deletion_where_added = false};
+   at_sites = true, deletion_where_added = false, pruned_on_hold = false};
 
 (*At sites only a note marked concept_export gets its concept_intro: deeper combinations
   than the completion of the intro table gives are made on request only.  In use_concept
@@ -1026,7 +1028,7 @@ val concept_intro_handler : handler =
     in context |> not (null additions) ? put |> apply_attribute deletions end,
    gathered = true, part = conclusion_form, rules = K (K []),
    known_by = fn _ => fn th => [Concept_Reasoner.rule_prop th], at_own = Nothing,
-   at_sites = false, deletion_where_added = true};
+   at_sites = false, deletion_where_added = true, pruned_on_hold = false};
 
 val _ =
   Theory.setup (Context.theory_map
@@ -1555,18 +1557,19 @@ datatype step =
 (*what a site does with a declaration of a note: an addition goes to its handler, a deletion
   to its handler on the copy that the site holds, an attribute without a handler is applied
   as it is.  Hold: an addition, also where the note is marked, not declared because the copy
-  has lost every premise that its tool matches (matched_pruned), which were True (6.4, step 3):
-  it would be tried on every goal or fact.  The site holds the copy all the same; a view
-  passes no such declaration to the host, as the premises are lost at every instance (5 of
-  CONCEPT_DESIGN_E_IMPORT.md).  Unshown: an addition that the handler needs, not declared because
-  a match shows no structure or an intro rule leaves a variable without value, or withheld, but
-  not once the structure variable of the host has a term.  A host gets it all the same: its own
-  instances may have no variable left in those premises, and put a term for that variable.
-  Stay: an addition that is not declared, and that no host gets, a view's neither: the place has
-  its own copy of a rule with which the site that made the note compares the rule of the note
-  (has_own_copy), or it is withheld, also once the structure variable of the host has a term.
-  A site of the host puts nothing for another variable, so a judgement there could only repeat
-  this one or miss it (3.4, 3.5 of CONCEPT_DESIGN_E_IMPORT.md)*)
+  has lost every premise that its tool matches (matched_pruned), which were True (6.4, step 3),
+  where the handler says so (pruned_on_hold): it would be tried on every goal or fact.  The site
+  holds the copy all the same; a view passes no such declaration to the host, as the premises
+  are lost at every instance (5 of CONCEPT_DESIGN_E_IMPORT.md).  Unshown: an addition that the
+  handler needs, not declared because a match shows no structure or an intro rule leaves a
+  variable without value, or withheld, but not once the structure variable of the host has a
+  term.  A host gets it all the same: its own instances may have no variable left in those
+  premises, and put a term for that variable.  Stay: an addition that is not declared, and that
+  no host gets, a view's neither: the place has its own copy of a rule with which the site that
+  made the note compares the rule of the note (has_own_copy), or it is withheld, also once the
+  structure variable of the host has a term.  A site of the host puts nothing for another
+  variable, so a judgement there could only repeat this one or miss it (3.4, 3.5 of
+  CONCEPT_DESIGN_E_IMPORT.md)*)
 datatype action = Add | Delete | Attribute | Hold | Unshown | Stay | Skip;
 
 fun under (segments: (string * bool) list) b =
@@ -1693,8 +1696,8 @@ fun import_notes thy
           (if at_view then is_some (handler source) else declares_here source))
         sources;
     (*whether a copy has lost, pruned, every own premise of the rule that the tool of a handler
-      matches, as its part gives them: those of elim, dest, trans and sym, and of intro where
-      its conclusion is a variable alone (5 of CONCEPT_DESIGN_E_IMPORT.md)*)
+      matches, as its part gives them: those of elim and dest, and of intro where its
+      conclusion is a variable alone (5 of CONCEPT_DESIGN_E_IMPORT.md)*)
     fun matched_pruned ({part, ...}: handler) rule pruned =
       let
         val parts = part ctxt rule;
@@ -1795,9 +1798,12 @@ fun import_notes thy
           fun decide as_marked source (compared, (general, shown)) =
             (case (handler source, is_deletion source, copy) of
               (SOME _, true, _) => Delete
-            | (SOME (h as {needed, ...}), false, SOME {copy, fixed, pruned, hosted, ...}) =>
+            | (SOME (h as {needed, pruned_on_hold, ...}), false,
+               SOME {copy, fixed, pruned, hosted, ...}) =>
                 if not (as_marked orelse declares_here source) then Skip
-                else if not (null pruned) andalso matched_pruned h rule pruned then Hold
+                else if pruned_on_hold andalso not (null pruned) andalso
+                  matched_pruned h rule pruned
+                then Hold
                 else if at_site andalso #1 (Token.name_of_src source) = concept_intro_name andalso
                   Concept_Reasoner.leaves_variable_without_value thy copy
                 then Unshown

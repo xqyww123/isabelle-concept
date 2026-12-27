@@ -672,14 +672,73 @@ lemma (in rel) c16m [concept_export, trans]:
   "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> r x y \<Longrightarrow> s y z \<Longrightarrow> s x z"
   sorry
 
+text \<open>a copy of trans or sym whose conditions in front are all pruned begins with the premises that
+  also and symmetric fill: it is not on hold\<close>
+
 ML \<open>
-val _ = CTest.check "C16 i1: on hold: held and named, no rule"
-  (CTest.undeclared \<^context> "trans" "i1.c16" andalso
+val _ = CTest.check "C16 i1: held, named and a rule"
+  (CTest.declared \<^context> "trans" "i1.c16" andalso
     CTest.holds \<^context> "i1" (the (CTest.named \<^context> "i1.c16")));
-val _ = CTest.check "C16 i1: marked, on hold all the same"
-  (CTest.undeclared \<^context> "trans" "i1.c16m" andalso
+val _ = CTest.check "C16 i1: marked, the same"
+  (CTest.declared \<^context> "trans" "i1.c16m" andalso
     CTest.holds \<^context> "i1" (the (CTest.named \<^context> "i1.c16m")));
 \<close>
+
+lemma c16_also: assumes "myr a b" "mys b c" shows "mys a c"
+proof -
+  note assms(1) also note assms(2) also
+  ML_val \<open>
+    val _ = CTest.check "C16 i1: also gives mys a c by the copy of c16m"
+      (case @{thms calculation} of
+        [th] => Thm.prop_of th aconv \<^prop>\<open>mys a c\<close>
+      | _ => false);
+  \<close>
+  show ?thesis by (fact calculation)
+qed
+
+text \<open>a relation whose rules are all written with a condition in front: at an instance where the
+  conditions are True, also and symmetric work with the copies\<close>
+
+concept 'a rel16 = carrier :: "'a set" + r16 :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in rel16) t16 [trans]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> r16 x y \<Longrightarrow> r16 y z \<Longrightarrow> r16 x z"
+  sorry
+lemma (in rel16) s16 [sym]: "x \<in> carrier \<Longrightarrow> r16 x y \<Longrightarrow> r16 y x"
+  sorry
+
+consts myr16 :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+
+concept_instance i16: rel16
+  where carrier = "UNIV :: nat set" (transparent)  r16 = myr16 (transparent)
+  sorry
+
+ML \<open>
+val _ = CTest.check "C16 i16: both copies are rules"
+  (CTest.declared \<^context> "trans" "i16.t16" andalso CTest.declared \<^context> "sym" "i16.s16");
+\<close>
+
+lemma c16_symmetric: assumes "myr16 a b" shows "myr16 b a"
+proof -
+  ML_val \<open>
+    val th = #1 (Thm.apply_attribute Calculation.symmetric @{thm assms} (Context.Proof \<^context>));
+    val _ = CTest.check "C16 i16: symmetric turns a fact of myr16"
+      (Thm.prop_of th aconv \<^prop>\<open>myr16 b a\<close>);
+  \<close>
+  show ?thesis by (rule assms[symmetric])
+qed
+
+lemma c16_chain: assumes "myr16 a b" "myr16 b c" shows "myr16 a c"
+proof -
+  note assms(1) also note assms(2) also
+  ML_val \<open>
+    val _ = CTest.check "C16 i16: also gives myr16 a c"
+      (case @{thms calculation} of
+        [th] => Thm.prop_of th aconv \<^prop>\<open>myr16 a c\<close>
+      | _ => false);
+  \<close>
+  show ?thesis by (fact calculation)
+qed
 
 
 section \<open>C17: a copy with a premise equal to its conclusion\<close>
