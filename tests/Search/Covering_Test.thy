@@ -439,8 +439,9 @@ ML \<open>
   end
 \<close>
 
-text \<open>In the context the limit has stopped prod_fst at the fact grp (gprod zc zd).  Taking the
-  premise of rel_cgrp apart comes to that fact by rel_prod, and the work goes on: so grp zc is
+text \<open>In the context the limit has stopped prod_fst at grp (gprod zc zd), which rel_prod gives of
+  the fact relc Ho (at the fact itself prod_fst would begin whatever the limit).  Taking the
+  premise of rel_cgrp apart comes to that node by rel_prod, and the work goes on: so grp zc is
   at hand, by prod_fst from the fact that the context had.\<close>
 
 ML \<open>
@@ -452,7 +453,7 @@ ML \<open>
       |> Config.put R.extraction_limit 1 |> Context_Position.set_visible false;
     val (facts, ctxt') =
       Assumption.add_assumes
-        [Thm.cterm_of ctxt (Syntax.read_prop ctxt "grp (gprod zc zd)")] ctxt;
+        [Thm.cterm_of ctxt (Syntax.read_prop ctxt "relc Ho")] ctxt;
     val stopped = R.extract_concepts facts ctxt';
   in
     val _ = check_is "the limit has stopped work in the context"

@@ -482,10 +482,12 @@ end
 
 text \<open>A fact capped on a level and taken in again at a higher limit (block_deletion_plan.md 4.2,
   4.3).  The instance su of group in cgu takes the fact group (cgu.su zk Hk) apart into cgu zk,
-  whose list reaches what Ecg stores at cg zk.  At the limit 1 that step is refused and the fact
-  is capped, after Ecg stored them.  Taken in again at the limit 100 in a nested block before
-  Ecg is deleted there, the fact reaches them by what was given, which keeps them.  Taken in
-  again only after the deletion, it puts them anew: they have left its snapshot too\<close>
+  whose list reaches what Ecg stores at cg zk.  That fact is a node below the fact handed over,
+  the relation rgr (cgu.su zk Hk), for at the fact itself the taking apart begins whatever the
+  limit.  At the limit 1 it is refused and the fact handed over is capped, after Ecg stored
+  them.  Taken in again at the limit 100 in a nested block before Ecg is deleted there, the fact
+  reaches them by what was given, which keeps them.  Taken in again only after the deletion, it
+  puts them anew: they have left its snapshot too\<close>
 
 concept_instance (in cgu) su: group
   where carrier = "H" (transparent)
@@ -495,9 +497,12 @@ concept_instance (in cgu) su: group
   for H :: "'a set"
   sorry
 
-axiomatization Hk :: "int set"
-lemma gsu: "group (cgu.su zk Hk)" sorry
-lemma gsu_any: "group (cgu.su zk H)" for H :: "int set" sorry
+axiomatization Hk :: "int set" and rgr :: "'a group \<Rightarrow> bool"
+  where rgr_group: "rgr G \<Longrightarrow> group G"
+lemma gsu: "rgr (cgu.su zk Hk)" sorry
+lemma gsu_any: "rgr (cgu.su zk H)" for H :: "int set" sorry
+
+declare rgr_group [concept_extraction]
 
 declare Ecg [concept_intro]
 

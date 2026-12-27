@@ -99,14 +99,16 @@ text \<open>For the again path through the rule at the put (code review ruling 1
 
 axiomatization where fv: "comm_monoid (un M) \<Longrightarrow> monoid M"
 
-text \<open>For the checks by the limit: a fact handed over in a conjunction with one whose instance
-  term is taken apart, a counted step of the first stage after the entry of the first; it begins
-  where the count, with what waits in the estimate, is below the limit (13.2)\<close>
+text \<open>For the checks by the limit: a fact handed over in a conjunction with one, the relation
+  rgr (group.sub zg Hg), whose product by rgr_group of Late_Blocks has its instance term taken
+  apart, a counted step of the first stage after the entry of the first; it begins where the
+  count, with what waits in the estimate, is below the limit (13.2).  At the part itself the
+  step would begin whatever the limit\<close>
 
 axiomatization zg :: "int group" and Hg :: "int set"
-  where cj_un: "comm_monoid (un zm) \<and> group (group.sub zg Hg)"
-    and cj_zu: "comm_monoid zu \<and> group (group.sub zg Hg)"
-    and cj_mixed: "cgu zq \<Longrightarrow> comm_monoid (un zm) \<and> group (group.sub zg Hg)"
+  where cj_un: "comm_monoid (un zm) \<and> rgr (group.sub zg Hg)"
+    and cj_zu: "comm_monoid zu \<and> rgr (group.sub zg Hg)"
+    and cj_mixed: "cgu zq \<Longrightarrow> comm_monoid (un zm) \<and> rgr (group.sub zg Hg)"
 
 ML \<open>
 structure Put =

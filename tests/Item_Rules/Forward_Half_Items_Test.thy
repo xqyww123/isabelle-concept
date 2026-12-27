@@ -300,13 +300,16 @@ ML_val \<open>
 
 text \<open>Counted: qr Zr' and qr Zr read the rows of qr on one form each, so the second relation
   uses no rule again; the extraction rule p_group at P 0, after them, is refused at the same
-  limits as after qr Zr twice.\<close>
+  limits as after qr Zr twice.  P 0 is a node below, which pq_p gives of Pq 0, the third part:
+  at a part of the fact itself its rules would begin whatever the limit.\<close>
 
 concept 'a ru = "'a ring" + assumes ru_i: "Items_Base.group (mark_w Zm)"
 
-axiomatization where qr_ru: "qr R \<Longrightarrow> comm_group (ring.add R) \<Longrightarrow> ru R"
+axiomatization Pq :: "nat \<Rightarrow> bool"
+  where qr_ru: "qr R \<Longrightarrow> comm_group (ring.add R) \<Longrightarrow> ru R"
+    and pq_p: "Pq n \<Longrightarrow> P n"
 
-declare qr_ru [concept_extraction]
+declare qr_ru [concept_extraction] and pq_p [concept_extraction]
 
 ML_val \<open>
   val {check, finish, ...} = IT.checker \<^theory> "forward_half_relation_counted.out";
@@ -317,13 +320,13 @@ ML_val \<open>
   val limits = 0 upto 20;
   val _ = check "after qr Zr' and qr Zr, P 0 is refused exactly where after qr Zr twice"
     (forall (fn n =>
-        refused "qr Zr' \<and> qr Zr \<and> P 0" n = refused "qr Zr \<and> qr Zr \<and> P 0" n) limits andalso
-      exists (refused "qr Zr \<and> qr Zr \<and> P 0") limits andalso
-      exists (not o refused "qr Zr \<and> qr Zr \<and> P 0") limits);
+        refused "qr Zr' \<and> qr Zr \<and> Pq 0" n = refused "qr Zr \<and> qr Zr \<and> Pq 0" n) limits andalso
+      exists (refused "qr Zr \<and> qr Zr \<and> Pq 0") limits andalso
+      exists (not o refused "qr Zr \<and> qr Zr \<and> Pq 0") limits);
   val _ = finish ();
 \<close>
 
-declare qr_ru [concept_extraction del]
+declare qr_ru [concept_extraction del] and pq_p [concept_extraction del]
 
 section \<open>A second rule fetched at the conclusion of the first (31.4)\<close>
 

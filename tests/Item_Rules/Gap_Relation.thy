@@ -3,14 +3,15 @@
   an arbitrary structure whose premise 1 is the relation qx, is read at qx zx and gives gmove zx,
   whose activation, with premises, stores the item that the selector Simpset moves (mv to
   group.sub); the limit refuses the taking apart of its instance term.  No fact on zx is walked on
-  this route: the entries of the stand-in gmove zx \<Longrightarrow> gmove zx head the chain of the activation,
-  at a place below the relation (run_extra), so that the work is named under them and reaches the
-  fact.  For a relation root and a relation part of a conjunction, checked: in a block, (a) the
-  fact capped, (b) one limit line, (c) handed over again at 100, the work done, the contents of
-  the fact handed over once at 100, and no warning; the other fact, which walks the same
-  gmove zx, continues the piece at the stand-in; in a theory, the piece
-  kept, under the item's entry alone, one limit line, and declared again at 100, the work begun,
-  the table of the fact declared once at 100, and no warning.  Noted: the warnings of the setup,
+  this route: the entries of the product put, monoid (group.monoid zx) \<Longrightarrow> gmove zx, and of the
+  stand-in gmove zx \<Longrightarrow> gmove zx head the chain of the activation, at a place below the relation
+  (run_extra), so that the work is named under them and reaches the fact.  For a relation root
+  and a relation part of a conjunction, checked: in a block, (a) the fact capped, (b) one limit
+  line, (c) handed over again at 100, the work done, the contents of the fact handed over once
+  at 100, and no warning; the other fact, which walks the same gmove zx, meets the piece at the
+  product put and continues it; in a theory, the piece kept, under the entries of the item and
+  of the product put, one limit line, and declared again at 100, the work begun, the table of
+  the fact declared once at 100, and no warning.  Noted: the warnings of the setup,
   and the other fact at the limit 1 (34: a full count may meet the piece)*)
 theory Gap_Relation
   imports Gap_Second_Stop
@@ -82,15 +83,15 @@ local
         commas (map (fn p => show p ^ ": " ^ Value.print_bool (found ctxt p)) ps);
   val rows = length (Concept_Reasoner.activation_rules ctxt0 \<^const_name>\<open>qx\<close>);
   fun traced ctxt = Config.put Concept_Reasoner.extraction_trace true ctxt;
-  (*the stand-in gmove zx \<Longrightarrow> gmove zx, as the trace prints an entry; whether the trace of a
-    hand-over says that it continued one piece met at the stand-in*)
-  val stand_in =
-    let val p = prop "gmove zx"
-    in Protocol_Message.clean_output (Syntax.string_of_term ctxt0 (Logic.mk_implies (p, p))) end;
-  fun met_at_stand_in said =
+  (*the product put monoid (group.monoid zx) \<Longrightarrow> gmove zx, as the trace prints an entry; whether
+    the trace of a hand-over says that it continued one piece met at the product put*)
+  val product_put =
+    Protocol_Message.clean_output
+      (Syntax.string_of_term ctxt0 (prop "monoid (group.monoid zx) \<Longrightarrow> gmove zx"));
+  fun met_at_product_put said =
     exists (fn w =>
       String.isSubstring "continued 1 piece of work" w andalso
-      String.isSubstring ("entry: " ^ stand_in) w) said;
+      String.isSubstring ("entry: " ^ product_put) w) said;
 
   (*the setup, then at the least limit (a), (b), and (c) against the reference; then the other
     fact after it*)
@@ -148,9 +149,9 @@ local
              "only in the reference: " ^ Put_Blocks.apart ctxt0 r a];
           S1.pass thy (null again_said)
             [label, "(c) handed over again at 100: no warning", Gap.print_said again_said];
-          S1.pass thy (met_at_stand_in later_said andalso null (item_pieces later))
+          S1.pass thy (met_at_product_put later_said andalso null (item_pieces later))
             [label, "the other fact, which walks the same gmove zx, handed over at 100 after " ^
-              "it: it meets the piece at the stand-in and continues it",
+              "it: it meets the piece at the product put and continues it",
              "pieces: " ^ print_pieces later, Gap.print_said later_said];
           note [label, "the other fact handed over at the limit 1 after it, with the trace " ^
               "(34: a full count may meet the piece and not begin it): the other fact " ^
@@ -182,6 +183,7 @@ local
       Put.extracted th (Config.put_global Concept_Reasoner.extraction_limit n thy));
 
   val base = Put.made world "Gap_Relation_Theory" [];
+  val product_put = S1.prop ctxt0 "monoid (group.monoid zx) \<Longrightarrow> gmove zx";
 
   (*the pieces that the theory keeps and base does not; those below the item*)
   fun ids thy =
@@ -242,11 +244,13 @@ local
           val (again, again_said) = declared 100 th thy;
         in
           S1.pass world
-            (forall (fn {names, ...} => forall (Rel.concludes ctxt0 Gap.outer) names)
+            (forall (fn {names, ...} =>
+                member (op aconv) names product_put andalso
+                forall (fn p => Rel.concludes ctxt0 Gap.outer p orelse p aconv product_put) names)
               (item_pieces thy))
-            [label, "in the theory, (a) " ^ at_n ^ ": the piece kept, named under the item's " ^
-              "entry alone: the theory keeps only names that are its entries, and the stand-in " ^
-              "is none", "pieces: " ^ print_pieces thy];
+            [label, "in the theory, (a) " ^ at_n ^ ": the piece kept, named under the entries " ^
+              "of the item and of the product put: the theory keeps only names that are its " ^
+              "entries, and the stand-in is none", "pieces: " ^ print_pieces thy];
           S1.pass world (Gap.limit_line_alone n said)
             [label, "in the theory, (b) " ^ at_n ^ ": the declaration prints one limit line",
              Gap.print_said said];

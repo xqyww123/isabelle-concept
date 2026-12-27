@@ -263,9 +263,18 @@ proof -
   show True ..
 qed
 
-text \<open>The limit 1 refuses the batch of kc at comm_group G, so that the entry has not had kc.
-  cyc G walks comm_group G, where kc is left out as the table has it; there it meets the entry, and
-  the stopped batch goes on (4A.5).\<close>
+text \<open>The limit 1 refuses the batch of kc at comm_group G, so that the entry has not had kc: there
+  comm_group G is a node below, which hkc gives of the relation hk G handed over, for at the fact
+  itself the batch begins whatever the limit.  cyc G walks comm_group G, where kc is left out as
+  the table has it; there it meets the entry, and the stopped batch goes on (4A.5).  The other way
+  round, cyc G at the limit 1 leaves the batch at the walked comm_group G, whose entry is not put;
+  comm_group G handed over then meets that entry, new as it is, and continues the batch, at the
+  limit 1 and at 100 alike (25).\<close>
+
+axiomatization hk :: "'a group \<Rightarrow> bool"
+  where hkc: "hk G \<Longrightarrow> comm_group G"
+
+declare hkc [concept_extraction]
 
 lemma
   fixes G :: "'a group"
@@ -274,7 +283,7 @@ proof -
   ML_val \<open>
     val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_meets.out";
     val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
-    val stopped_ctxt = FU.handed_at 1 traced "comm_group G";
+    val stopped_ctxt = FU.handed_at 1 traced "hk G";
     val _ = check "at the limit 1: the batch at comm_group G is stopped work"
       (IT.has stopped_ctxt "comm_group G" andalso not (null (FU.stopped stopped_ctxt)));
     val _ = check "at the limit 1: no relk G" (not (FU.in_hand stopped_ctxt "relk G"));
@@ -284,12 +293,33 @@ proof -
       (exists (String.isSubstring "continued 1 piece") at_meeting);
     val _ = check "... and kc acts in it: relk G" (FU.in_hand met "relk G");
     val _ = check "... no work is left" (null (FU.stopped met));
+    val walked_ctxt = FU.handed_at 1 traced "cyc G";
+    val entry = IT.prop \<^context> "comm_group G";
+    fun at_entry ctxt = filter (fn (key, _) => key aconv entry) (FU.stopped ctxt);
+    fun print_pieces ctxt =
+      "pieces: " ^ commas (map (IT.show \<^context> o #1) (FU.stopped ctxt));
+    val _ = note ("cyc G at the limit 1, " ^ print_pieces walked_ctxt);
+    val _ = check "cyc G at the limit 1: the batch at the walked comm_group G is stopped work"
+      (not (null (at_entry walked_ctxt)) andalso not (FU.in_hand walked_ctxt "relk G"));
+    val _ = [1, 100] |> List.app (fn n =>
+      let
+        val at = " at the limit " ^ string_of_int n;
+        val (walked, said) = IT.warned (FU.handed_at n walked_ctxt) "comm_group G";
+        val _ = List.app note said;
+        val _ = note ("comm_group G handed over" ^ at ^ ", " ^ print_pieces walked);
+      in
+        check ("comm_group G handed over" ^ at ^ ": it meets its new entry, the piece is continued")
+          (exists (String.isSubstring "continued 1 piece") said);
+        check ("comm_group G handed over" ^ at ^ ": relk G, no work left at it, no limit line")
+          (FU.in_hand walked "relk G" andalso null (at_entry walked) andalso
+            not (exists (String.isPrefix "concept extraction stopped at its limit") said))
+      end);
     val _ = finish ();
   \<close>
   show True ..
 qed
 
-declare ccg [concept_intro del] and kc [concept_extraction del]
+declare ccg [concept_intro del] and kc [concept_extraction del] and hkc [concept_extraction del]
 
 
 section \<open>A rule whose first premise names a part (DECISION.md 5.8)\<close>
@@ -304,7 +334,10 @@ text \<open>qa's first premise is on ring.add.  1: on the variable R the fast st
   was (4A.5): the batch is made anew and the piece left before is dropped, not continued.  The
   piece is continued where another fact meets it: cring R, whose activation passes over the
   same item, which reaches the entries that the piece is named under; the batch that cring R
-  makes there comes first, so that the piece finds qa used.\<close>
+  makes there comes first, so that the piece finds qa used.  So does the item itself, handed
+  over, whose entry the table does not have (25): it continues the piece whatever the limit, and
+  the continuation counts 1 and gives nothing, so that at the limit 3 qs_qr is refused at qr R,
+  and at 4 it acts.\<close>
 
 concept 'a kk = M: "'a comm_group" + r: "'a ring" where add = M
 
@@ -374,10 +407,60 @@ proof -
       (exists (String.isSubstring "continued 1 piece") at_meeting);
     val _ = check "cring R: qr R, from its own batch at the item" (FU.in_hand met "qr R");
     val _ = check "cring R meets the piece: no work is left" (null (FU.stopped met));
+    (*the item handed over itself after ring R at 1: it meets its entry, new as it is (25)*)
+    val _ = [1, 3, 4, 100] |> List.app (fn n =>
+      let
+        val at = " at the limit " ^ string_of_int n;
+        val (item, said) = IT.warned (FU.handed_at n stopped_ctxt) "comm_group (ring.add R)";
+        val _ = List.app note said;
+        val line = exists (String.isPrefix "concept extraction stopped at its limit") said;
+      in
+        check ("the item handed over" ^ at ^ ": it continues the piece; qr R")
+          (exists (String.isSubstring "continued 1 piece") said andalso FU.in_hand item "qr R");
+        if n >= 4 then
+          check ("the item handed over" ^ at ^ ": qs R, no work is left, no warning")
+            (FU.in_hand item "qs R" andalso null (FU.stopped item) andalso not line)
+        else
+          check ("the item handed over" ^ at ^ ": no qs R, and the warning" ^
+              (if n = 3 then ", for the continued piece counts 1" else ""))
+            (not (FU.in_hand item "qs R") andalso line)
+      end);
     val _ = finish ();
   \<close>
   show True ..
 qed
+
+text \<open>A rule gives the item: of pq R, pqa makes comm_group (ring.add R), whose entry the table does
+  not have; after ring R at the limit 1 that fact, handed over at 100, meets its entry and the
+  piece is continued (25)\<close>
+
+axiomatization pq :: "'a ring \<Rightarrow> bool"
+  where pqa: "pq R \<Longrightarrow> comm_group (ring.add R)"
+
+declare pqa [concept_extraction]
+
+lemma
+  fixes R :: "'a ring"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_part_given.out";
+    val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
+    val stopped_ctxt = FU.handed_at 1 traced "ring R";
+    val (given, said) = IT.warned (FU.handed_at 100 stopped_ctxt) "pq R";
+    val _ = List.app note said;
+    val _ = check "the item given by pqa meets its new entry: the piece is continued"
+      (exists (String.isSubstring "continued 1 piece") said);
+    val _ = check "... qr R and qs R, no work is left, no warning"
+      (FU.in_hand given "qr R" andalso FU.in_hand given "qs R" andalso
+        null (FU.stopped given) andalso
+        not (exists (String.isPrefix "concept extraction stopped at its limit") said));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare pqa [concept_extraction del]
 
 text \<open>cring_field has a premise besides its concept fact, and field's list has no concept fact
   that cring's does not give: on the variable R its row takes no item (31.2), so that qa acts on
@@ -452,45 +535,51 @@ declare cv [concept_extraction del]
 
 section \<open>The count, the limit and the root (28, 31.5)\<close>
 
-text \<open>bag's list is empty, so that nothing waits in the estimate.  pb and bq act on
-  bag (bprod Ba Bb) in one batch, which counts 1; their product bag Ba counts 1 as a fact, and bq
-  acts on it in the next round, at the limit 4.  The table of the theory has bag (bprod Bc Bd),
-  and from pb, declared after it, bag Bc (32.5).  bag (bprod Bc Bd), handed over, is not
-  activated, but the forward-use rules act on it as the root of the traversal.  A batch refused at
-  the fact handed over is made anew where that fact is handed over again at a higher limit: the
-  fact is taken apart again (4A.5).  Where pb gives that fact from bag (bprod (bprod Ba Bb) Bc),
-  it is passed over and only meets its entry, and the piece is continued: bag Ba comes from the
-  piece alone.\<close>
+text \<open>bag's list is empty, so that nothing waits in the estimate.  The relation
+  rbag (bprod Ba Bb), handed over, gives bag (bprod Ba Bb) by rbag_bag, its own step, which counts
+  nothing: bag (bprod Ba Bb) is a node below, and counts 1 as a fact.  pb and bq act on it in one
+  batch, which counts 1; their product bag Ba counts 1 as a fact, and bq acts on it in the next
+  round, at the limit 4.  The table of the theory has bag (bprod Bc Bd), and from pb, declared
+  after it, bag Bc (32.5).  bag (bprod Bc Bd), handed over, is not activated, but the forward-use
+  rules act on it as the root of the traversal, whatever the limit: their batch is a step at the
+  fact itself.  A batch refused at the node below is made anew where the relation fact is handed
+  over again at a higher limit: the fact is taken apart again (4A.5).  Where pb gives that node
+  from bag (bprod (bprod Ba Bb) Bc), it is not activated and only meets its entry, and the piece
+  is continued: bag Ba comes from the piece alone.\<close>
 
 concept 'a bag = elems :: "'a set"
 concept 'a bag2 = "'a bag" + assumes b2: "elems \<noteq> {}"
 
 axiomatization bprod :: "'a bag \<Rightarrow> 'b bag \<Rightarrow> ('a \<times> 'b) bag"
-  and relb :: "'a bag \<Rightarrow> bool" and fin2 :: "'a bag \<Rightarrow> bool"
+  and relb :: "'a bag \<Rightarrow> bool" and fin2 :: "'a bag \<Rightarrow> bool" and rbag :: "'a bag \<Rightarrow> bool"
   where pb: "bag (bprod B C) \<Longrightarrow> bag B"
     and bq: "bag B \<Longrightarrow> relb B"
     and pb2: "bag2 (bprod B C) \<Longrightarrow> bag2 B"
     and bI: "bag B \<Longrightarrow> fin2 B \<Longrightarrow> bag2 B"
+    and rbag_bag: "rbag B \<Longrightarrow> bag B"
 
 axiomatization Ba :: "int bag" and Bb :: "int bag" and Bc :: "int bag" and Bd :: "int bag"
   where bcd: "bag (bprod Bc Bd)"
 
 declare bcd [concept_intro]
 declare pb [concept_extraction] and bq [concept_extraction] and pb2 [concept_extraction]
+  and rbag_bag [concept_extraction]
 
 ML_val \<open>
   val {check, note, finish} = IT.checker \<^theory> "forward_use_count.out";
   val ctxt0 = \<^context>;
-  val fact = "bag (bprod Ba Bb)";
+  val fact = "rbag (bprod Ba Bb)";
   val on_fact = FU.least_in_hand ctxt0 "relb (bprod Ba Bb)" fact;
   val on_product = FU.least_in_hand ctxt0 "relb Ba" fact;
   val _ = note ("the least limits: relb (bprod Ba Bb) " ^ IT.limit_text on_fact ^ ", relb Ba " ^
     IT.limit_text on_product);
-  val _ = check "the fact counts 1 and its batch 1: relb (bprod Ba Bb) at 2" (on_fact = SOME 2);
+  val _ = check "the node below counts 1 and its batch 1: relb (bprod Ba Bb) at 2"
+    (on_fact = SOME 2);
   val _ = check "the product bag Ba counts 1: relb Ba at 4" (on_product = SOME 4);
   val root = FU.least_in_hand ctxt0 "relb (bprod Bc Bd)" "bag (bprod Bc Bd)";
   val _ = note ("the root that the table has: the least limit " ^ IT.limit_text root);
-  val _ = check "a root whose entry is not new: its batch is made, and counts 1" (root = SOME 2);
+  val _ = check "a root whose entry is not new: its batch, a step at the fact itself, is made at 0"
+    (root = SOME 0);
   val _ = check "pb has walked the entry that the theory had before it: bag Bc"
     (IT.has ctxt0 "bag Bc");
   val traced = Config.put Concept_Reasoner.extraction_trace true ctxt0;
@@ -517,9 +606,9 @@ ML_val \<open>
   val _ = finish ();
 \<close>
 
-text \<open>A batch refused at a fact with premises is kept on the stand-in
-  bag (bprod Ba Bb) ==> bag (bprod Ba Bb) (31.5): continued where a part of another fact meets
-  it, it gives bag (bprod Ba Bb) ==> bag Ba.\<close>
+text \<open>A batch refused at a node below with premises, Q \<Longrightarrow> bag (bprod Ba Bb), which rbag_bag gives
+  of Q \<Longrightarrow> rbag (bprod Ba Bb), is kept on the stand-in bag (bprod Ba Bb) ==> bag (bprod Ba Bb) (31.5):
+  continued where a part of another fact meets it, it gives bag (bprod Ba Bb) ==> bag Ba.\<close>
 
 lemma
   fixes Q :: bool
@@ -527,7 +616,7 @@ lemma
 proof -
   ML_val \<open>
     val {check, note, finish} = IT.checker \<^theory> "forward_use_premises_limit.out";
-    val stopped_ctxt = IT.assumed_at_limit 1 \<^context> "Q \<Longrightarrow> bag (bprod Ba Bb)";
+    val stopped_ctxt = IT.assumed_at_limit 1 \<^context> "Q \<Longrightarrow> rbag (bprod Ba Bb)";
     val _ = check "at the limit 1 the batch at a fact with premises is refused"
       (not (null (FU.stopped stopped_ctxt)) andalso null (FU.concluding stopped_ctxt "bag Ba"));
     val met =
@@ -542,17 +631,18 @@ proof -
   show True ..
 qed
 
-text \<open>The theory keeps the batch that the limit 1 refuses at the declaration of a1, on the
-  stand-in and named under a1's entry.  The batch at a2, whose fact has the same stand-in, is
-  the continuation of that piece.  Its product serves a1 and a2, so it is on the stand-in, and
-  not under the premise Hf of a2.\<close>
+text \<open>The theory keeps the batch that the limit 1 refuses where a1, a relation, is declared
+  extract_concepts, at the node below He \<Longrightarrow> bag (bprod Be Bf), on the stand-in and named under
+  that entry.  The batch at a2, whose fact has the same stand-in, is the continuation of that
+  piece.  Its product serves both, so it is on the stand-in, and not under the premise Hf of
+  a2.\<close>
 
 axiomatization Be :: "int bag" and Bf :: "int bag" and He :: bool and Hf :: bool
-  where a1: "He \<Longrightarrow> bag (bprod Be Bf)"
+  where a1: "He \<Longrightarrow> rbag (bprod Be Bf)"
     and a2: "Hf \<Longrightarrow> bag (bprod Be Bf)"
 
 declare [[concept_extraction_limit = 1]]
-declare a1 [concept_intro]
+declare a1 [extract_concepts]
 declare [[concept_extraction_limit = 100]]
 declare a2 [concept_intro]
 
@@ -566,16 +656,17 @@ ML_val \<open>
   val _ = finish ();
 \<close>
 
-text \<open>A forward-use rule declared late reaches the piece that the limit 1 left at a3: its late
-  pass continues the piece, so that pb, whose batch was refused, gives its product with that of
-  the new rule pc, both on the stand-in (31.5, 32.5).\<close>
+text \<open>A forward-use rule declared late reaches the piece that the limit 1 left at the node below
+  a3, declared extract_concepts, Hg \<Longrightarrow> bag (bprod Bg Bi): its late pass continues the piece, so
+  that pb, whose batch was refused, gives its product with that of the new rule pc, both on the
+  stand-in (31.5, 32.5).\<close>
 
 axiomatization Bg :: "int bag" and Bi :: "int bag" and Hg :: bool
-  where a3: "Hg \<Longrightarrow> bag (bprod Bg Bi)"
+  where a3: "Hg \<Longrightarrow> rbag (bprod Bg Bi)"
     and pc: "bag (bprod B C) \<Longrightarrow> bag C"
 
 declare [[concept_extraction_limit = 1]]
-declare a3 [concept_intro]
+declare a3 [extract_concepts]
 declare [[concept_extraction_limit = 100]]
 
 ML \<open>
@@ -664,7 +755,7 @@ ML_val \<open>
 
 declare bI [concept_intro del]
 declare pb [concept_extraction del] and bq [concept_extraction del]
-  and pb2 [concept_extraction del]
+  and pb2 [concept_extraction del] and rbag_bag [concept_extraction del]
 
 
 section \<open>A rule that comes back to itself goes round once (28)\<close>
@@ -901,7 +992,9 @@ section \<open>A root on an instance term; the premises of the theorem in the re
 
 text \<open>The table of the theory has ring (zz 0): handed over, alone or as a part of a
   conjunction, it is not activated, but uz acts on it as a fact that came in, and its instance
-  term is still taken apart, which gives Pz 0.  The table has cring zc, which takes the place of
+  term is still taken apart, which gives Pz 0; both are steps at the fact itself, which begin
+  whatever the limit, so that at the limits 0 and 1 nothing is stopped and handed over again at
+  100 it is passed over.  The table has cring zc, which takes the place of
   ring zc (strengthen), and uz acts on ring zc all the same.  qu_ufield's row under qu walks
   ufield Rr with the stand-in ufield Rr ==> ufield Rr, where uz is used first, through the
   definition of ufield; ufield Rr itself, without premises, still gets qz Rr.  So with a row:
@@ -952,13 +1045,19 @@ proof -
       (FU.in_hand full "Pz 0");
     val _ = check "a part of a conjunction that the table has: uz acts on it"
       (FU.in_hand (FU.handed ["ring (zz 0) \<and> ring Rr"] ctxt0) "qz (zz 0)");
-    val stopped_ctxt = FU.handed_at 1 ctxt0 "ring (zz 0)";
-    val _ = check "at the limit 1: no qz (zz 0)" (not (FU.in_hand stopped_ctxt "qz (zz 0)"));
-    val _ = check "at the limit 1: no Pz 0" (not (FU.in_hand stopped_ctxt "Pz 0"));
-    val _ = check "at the limit 1: stopped work" (not (null (FU.stopped stopped_ctxt)));
-    val again = FU.handed_at 100 stopped_ctxt "ring (zz 0)";
-    val _ = check "handed over again: qz (zz 0)" (FU.in_hand again "qz (zz 0)");
-    val _ = check "handed over again: Pz 0" (FU.in_hand again "Pz 0");
+    val traced = Config.put Concept_Reasoner.extraction_trace true ctxt0;
+    val _ = [0, 1] |> List.app (fn n =>
+      let
+        val at = "at the limit " ^ string_of_int n;
+        val low = FU.handed_at n traced "ring (zz 0)";
+        val (again, said) = IT.warned (FU.handed_at 100 low) "ring (zz 0)";
+      in
+        check (at ^ ": qz (zz 0), Pz 0, no stopped work")
+          (FU.in_hand low "qz (zz 0)" andalso FU.in_hand low "Pz 0" andalso null (FU.stopped low));
+        check (at ^ ", then handed over again at 100: nothing more is done")
+          (not (exists (String.isPrefix "concept extraction") said) andalso
+            FU.in_hand again "qz (zz 0)" andalso FU.in_hand again "Pz 0")
+      end);
     val _ = check "a root that the companion of its instance replaces: uz acts on it"
       (FU.in_hand (FU.handed ["ring zc"] ctxt0) "qz zc");
     val _ = check "a use under the stand-in does not keep uz from ufield Rr itself"
@@ -1082,6 +1181,11 @@ fun run text thy =
 fun like_gp C =
   run ("concept 'a " ^ C ^ " = a: \"'a group\" + b: \"'a group\" + " ^
     "assumes ab: \"comm_group (gprod a b)\"");
+(*the same with the item one product deeper, comm_group (gprod (gprod a b) b): gf acts at its item
+  rule and again at its product*)
+fun like_gn C =
+  run ("concept 'a " ^ C ^ " = a: \"'a group\" + b: \"'a group\" + " ^
+    "assumes ab: \"comm_group (gprod (gprod a b) b)\"");
 
 (*the equation of this name fed as this declaration feeds it*)
 fun feed declaration name thy =
@@ -1288,8 +1392,10 @@ section \<open>The beginning of a theory (32.6; DECISION.md 4.7, 6.6)\<close>
 
 text \<open>gf in one parent and the concept in the other: the beginning of the child walks the item
   rule for gf.  Where one parent has the concept after gf, the child walks nothing: that is seen
-  with a parent that sets the limit to 0, which the merge keeps as it stands first, for a walk
-  would leave its batch as stopped work; the control, where no parent has done it, does.  Then a
+  with a parent that sets the limit to 0, which the merge keeps as it stands first, and the
+  concept gn, whose item gf takes apart in two steps; a walk would begin its own step at the item
+  rule whatever the limit, and leave the batch at the product below as stopped work; the control,
+  where no parent has done it, does, and has the first product.  Then a
   parent that has deleted gf and then registered walked, beside one that keeps gf: the child has
   gf back, and its product on walked.  Last, chained in both parents, of which one has done ccg
   there and the other gf: neither has done both, so the child walks chained for the two together,
@@ -1311,18 +1417,24 @@ ML_val \<open>
         check (order ^ ": " ^ product) (FC.given_alone thy product);
         check (order ^ ": the indexes agree") (FC.R.index_agrees thy)
       end);
-  val finished = IT.child "FC_Done" [base] (gf #> gm);
+  val gn = FC.like_gn "gn";
+  val (first_n, second_n) =
+    ("gn ?S \<Longrightarrow> comm_group (gprod (gn.a ?S) (gn.b ?S))", "gn ?S \<Longrightarrow> comm_group (gn.a ?S)");
+  val with_gn = IT.child "FC_Concept_N" [base] gn;
+  val finished = IT.child "FC_Done" [base] (gf #> gn);
   val low = IT.child "FC_Low" [base] (FC.limit 0);
   val low_gf = IT.child "FC_Low_Rule" [base] (FC.limit 0 #> gf);
   val skipped = IT.child "FC_Skip" [low, finished] I;
-  val control = IT.child "FC_Control" [low_gf, with_gm] I;
+  val control = IT.child "FC_Control" [low_gf, with_gn] I;
   val _ = check "the merges keep the limit 0"
     (forall (fn thy => Config.get_global thy FC.R.extraction_limit = 0) [skipped, control]);
   val _ = check "a parent has done gf at the item rule: no walk, no stopped batch"
-    (FC.has skipped product andalso FC.batches finished "gm" = 0 andalso
-      FC.batches skipped "gm" = 0);
-  val _ = check "the control, no parent has done it: the batch of the walk is stopped"
-    (FC.batches with_gm "gm" = 0 andalso FC.batches control "gm" = 1);
+    (FC.has skipped second_n andalso FC.batches finished "gn" = 0 andalso
+      FC.batches skipped "gn" = 0);
+  val _ = check "the control, no parent has done it: the batch below the walk is stopped"
+    (FC.batches with_gn "gn" = 0 andalso FC.batches control "gn" = 1);
+  val _ = check "the control: the walk's own step begins at the limit 0, the first product"
+    (FC.has control first_n andalso not (FC.has control second_n));
   val on_walked = "Pw \<Longrightarrow> comm_group (Items_Base.units Mw)";
   val deleted =
     IT.child "FC_Deleted" [with_gf]
@@ -1401,26 +1513,30 @@ ML_val \<open>
 
 section \<open>The limit at the declaration of a concept (32.4; DECISION.md 4.7, test 7)\<close>
 
-text \<open>At the limit 0 the declaration of gm prints two limit lines more than without gf (13.4):
-  one for the item rule of gm, the row that the theory walks for gf, and one for the fact gm \<S>
-  of the block that the command opens as it ends, also without "begin".  gf is refused in both at
-  the item comm_group (gprod a b); the trace names the two facts, the first with the premise
-  gm \<S>.  The theory keeps the batch at the item rule.  gf, declared again at the limit 100, walks
-  the item rule again.  A fact of a proof of which gf gives the proposition of the item rule again
-  meets its entry, and the batch is continued, on the stand-in (31.5).\<close>
+text \<open>At the limit 0 the declaration of gn, whose item comm_group (gprod (gprod a b) b) gf takes
+  apart in two steps, prints two limit lines more than without gf (13.4): one for the item rule
+  of gn, the row that the theory walks for gf, and one for the fact gn \<S> of the block that the
+  command opens as it ends, also without "begin".  At the item rule, the root of the walk, gf
+  begins whatever the limit and gives comm_group (gprod (gn.a \<S>) (gn.b \<S>)) under gn \<S>, where it
+  is refused; at the fact gn \<S> it is refused at the item, a node below.  The trace names the two
+  facts, the first with the premise gn \<S>.  The theory keeps the batch at the first product.  gf,
+  declared again at the limit 100, walks the item rule again.  A fact of a proof of which gf gives
+  the proposition of the first product meets its entry, and the batch is continued, on the
+  stand-in (31.5).\<close>
 
 ML_val \<open>
   val {check, note, finish} = IT.checker \<^theory> "forward_use_late_limit.out";
   val base = \<^theory>;
-  val product = "gm ?S \<Longrightarrow> comm_group (gm.a ?S)";
+  val first = "gn ?S \<Longrightarrow> comm_group (gprod (gn.a ?S) (gn.b ?S))";
+  val product = "gn ?S \<Longrightarrow> comm_group (gn.a ?S)";
   val line = "concept extraction stopped at its limit (concept_extraction_limit = 0)";
   val traced = Config.put_global FC.R.extraction_trace;
-  (*the theory with gm, declared at the limit 0, and what the command warns of: the limit lines,
+  (*the theory with gn, declared at the limit 0, and what the command warns of: the limit lines,
     and the trace of each fact on which the limit has stopped work*)
-  fun declare_gm what thy =
+  fun declare_gn what thy =
     let
-      val (thy', warnings) = IT.warned (FC.like_gp "gm") (thy |> FC.limit 0 |> traced true);
-      val _ = note ("the declaration of gm " ^ what ^ " warns:");
+      val (thy', warnings) = IT.warned (FC.like_gn "gn") (thy |> FC.limit 0 |> traced true);
+      val _ = note ("the declaration of gn " ^ what ^ " warns:");
       val _ = List.app note warnings;
       fun those s = filter (String.isSubstring s) warnings;
     in
@@ -1428,30 +1544,31 @@ ML_val \<open>
        {lines = length (those line),
         facts = those "concept extraction stopped the work on a fact at its limit (0)"})
     end;
-  val (with_gf, {lines, facts}) = declare_gm "with gf" (FC.extraction "gf" base);
-  val (without, {lines = lines0, facts = facts0}) = declare_gm "without gf" base;
+  val (with_gf, {lines, facts}) = declare_gn "with gf" (FC.extraction "gf" base);
+  val (without, {lines = lines0, facts = facts0}) = declare_gn "without gf" base;
   val _ = note ("limit lines: with gf " ^ string_of_int lines ^ ", without " ^
     string_of_int lines0);
   val _ = check "two limit lines more with gf: for the item rule and for the fact of the block"
     (lines = lines0 + 2);
   val _ = check "without gf the limit stops nothing" (lines0 = 0 andalso null facts0);
-  val _ = check "with gf it stops work on two facts: first on the item rule, then on gm \<S>"
+  val _ = check "with gf it stops work on two facts: first on the item rule, then on gn \<S>"
     (map (String.isSubstring "\<Longrightarrow>") facts = [true, false]);
-  val _ = check "the theory keeps the batch at the item rule, without gf none"
-    (FC.batches with_gf "gm" = 1 andalso FC.batches without "gm" = 0);
-  val _ = check "no product" (not (FC.has with_gf product));
+  val _ = check "the theory keeps the batch at the first product, without gf none"
+    (FC.batches with_gf "gn" = 1 andalso FC.batches without "gn" = 0);
+  val _ = check "at the item rule gf begins whatever the limit: the first product, not the second"
+    (FC.has with_gf first andalso not (FC.has with_gf product));
   val again =
     with_gf |> FC.limit 100 |> FC.declared "concept_extraction del" "gf" |> FC.extraction "gf";
   val _ = check "gf declared again at the limit 100: the product" (FC.has again product);
-  (*gf gives the proposition of the item rule again, whose entry the theory has: the product
-    comes from the work named under that entry alone, on the stand-in*)
+  (*gf gives the proposition of the first product again, whose entry the theory has: the product
+    on the stand-in comes from the work named under that entry alone*)
   val continued =
     Config.put FC.R.extraction_limit 100 (Proof_Context.init_global with_gf)
     |> FC.R.extract_concepts
-      [IT.fake with_gf "gm S \<Longrightarrow> comm_group (gprod (gprod (gm.a S) (gm.b S)) (gm.b S))"];
-  val _ = check "a later fact that meets the item rule continues the batch"
-    (IT.has_rule continued "comm_group (gm.a ?S)"
-      "comm_group (gprod (gm.a ?S) (gm.b ?S)) \<Longrightarrow> comm_group (gm.a ?S)");
+      [IT.fake with_gf "gn S \<Longrightarrow> comm_group (gprod (gprod (gn.a S) (gn.b S)) (gn.a S))"];
+  val _ = check "a later fact that meets the first product continues the batch"
+    (IT.has_rule continued "comm_group (gn.a ?S)"
+      "comm_group (gprod (gn.a ?S) (gn.b ?S)) \<Longrightarrow> comm_group (gn.a ?S)");
   val _ = check "no work is left" (null (FU.stopped continued));
   val _ = finish ();
 \<close>

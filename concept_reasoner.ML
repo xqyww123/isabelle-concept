@@ -3175,7 +3175,8 @@ datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure;
 (*The two limits, in the words of their documentation (the owner, 2026-12-03 07:55:39 UTC; the
   sentence on what counts, 2026-12-05 06:55:16 UTC; the defaults, 2026-12-05 13:49:33 UTC; the
   first text shortened a little, its round one of steps by rules or by definitions, by a Fable
-  agent, to whom the owner left it, 2026-12-23 15:10:15 UTC):*)
+  agent, to whom the owner left it, 2026-12-23 15:10:15 UTC; the sentence on the fact itself,
+  2026-12-27 05:27:20 UTC):*)
 
 (*concept_extraction_limit (default 100)
   How much work concept extraction does on one fact handed to it or declared in a theory,
@@ -3183,7 +3184,9 @@ datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure;
   fact worked out from the definition of a concept; a fact that a rule of the concept gives
   anyway is not worked out and counts nothing.  Each further fact that an extraction rule is
   applied to counts 1.  No extraction rule is applied to a proposition more than this many
-  symbols larger than the fact.
+  symbols larger than the fact.  The rules that fit the fact itself are applied to it
+  whatever the limit; the limit stops only the work on the facts obtained from it, those
+  worked out from the definition of a concept included.
 
   At the limit, concept extraction keeps what it has found and warns.  Prove a missing
   concept fact with the attribute extract_concepts, or raise the limit and state the fact
@@ -5025,7 +5028,8 @@ fun path_asked thy path (C, t) =
   | NONE => false);
 
 (*The fact root, in beta-eta normal form and without outer quantifiers, is taken apart in ctxt0.
-  limit: of its count, and by how many symbols a proposition may be larger than the fact.
+  limit: of its count, and by how many symbols a proposition may be larger than the fact; the
+  steps at the fact itself (stated), on its own fact, begin whatever the limit (13.2).
   recorder: the key of the fact.  own_variables: the variables of a rule that is registered in
   a theory, fixed for this traversal; a fact on such a variable is put and not activated: where
   the rule is used the variable is schematic, and a proof that has the same theorem makes
@@ -5099,7 +5103,8 @@ fun traverse
     fun fact_size ({table, ...}: node) = the (Inttab.lookup (! fact_sizes) table);
     (*a step may begin: the count, with what waits (to_form), is below the limit, and the theorem
       that the step is applied to is not more than the limit larger than its fact, whose size is
-      given*)
+      given.  A step at the fact itself begins whatever this says (visit_relation,
+      visit_entries, fetch_at, continue)*)
     fun fits size n = not (full ()) andalso n <= size + limit;
     fun may_begin size step = fits size (size_of (step_thm Form.thm_of step));
 
@@ -5267,6 +5272,9 @@ fun traverse
       Unsynchronized.change appeared
         (Inttab.map_default (table, Termset.empty) (Termset.insert key));
     fun entries_at ({id, ...}: node) = these (Inttab.lookup (! entries) id);
+    (*the fact itself: the propositions of the stated nodes and of their entries*)
+    fun stated_props () =
+      filter #stated (! nodes) |> maps (fn nd: node => #key nd :: entries_at nd);
 
 
     (* nodes *)
@@ -5791,8 +5799,8 @@ fun traverse
       (run_extra, 31.2).  path: that of the fact (31.4); source: that of what is stored, none
       on a road of a late pass, where nothing is counted or stored, the entries are met as by
       an item not stored, and only an item that the pass looks at fetches (32.5); fetch:
-      whether rules are fetched at the fact itself, forward_use: whether the forward-use rules
-      are, as in fetch_at; steps: the chain of the detection*)
+      whether rules are fetched at that fact, forward_use: whether the forward-use rules are,
+      as in fetch_at; steps: the chain of the detection*)
     fun activate items
         {at = {form, premised, thm}, node = nd, chain, path, source, fetch, forward_use, steps} =
       let
@@ -6097,12 +6105,14 @@ fun traverse
       (31.5).  The forward-use rules (28) whose first premise A t matches, for K and its
       ancestors A, are in the same batch.  A batch with a forward-use rule or a repeat counts 1
       and is begun or refused whole, at a node of its place; else it is neither counted nor
-      refused.  Where a kept piece is at the batch's place, the batch runs at that piece's
+      refused.  A batch is never refused where it is a step at the fact itself: the theorem at
+      the place is that of a stated node or of one of its entries, whichever node has come to
+      it.  Where a kept piece is at the batch's place, the batch runs at that piece's
       continuation (continuing).  resume: the batch continues a stopped one; the keys withheld
-      then are left out, and neither the detection, the count, the limit nor the kept pieces are
-      asked.  road: the fact is on a road of a late pass (32.5): unless a kept piece is at its
-      place, a rule of the pass is new work, a row whose D s reaches one of them a road, and the
-      others are dropped.  rows: whether the rows are fetched; forward_use: whether the
+      then are left out, and neither the detection, the count, the limit nor the kept pieces
+      are asked.  road: the fact is on a road of a late pass (32.5): unless a kept piece is at
+      its place, a rule of the pass is new work, a row whose D s reaches one of them a road, and
+      the others are dropped.  rows: whether the rows are fetched; forward_use: whether the
       forward-use rules are, asked where one matches.  It gives the path of a later item, made
       where it is read*)
     and fetch_at
@@ -6288,14 +6298,24 @@ fun traverse
           ([], []) |> fold inspect fetched_rows
           |> fold inspect_use (if uses_asked then matching else []);
         val counted = is_none resume andalso exists #1 ready;
+        (*a step at the fact itself, whichever node has come to it*)
+        fun own () = member (op aconv) (stated_props ()) (canonical (Thm.prop_of (thm ())));
         fun batch () =
           let
             val fact = Form.formed ctxt (piece_thm ());
             val place = place_node nd chain path fact;
-            val _ = set_entry_props place (entries_of ctxt fact);
+            (*a stand-in stands for the theorem at the place: the place has the entries of that
+              theorem too, so that an item with premises, handed over, meets what the limit
+              stops here, as one without premises does (13.3)*)
+            val _ =
+              set_entry_props place
+                (entries_of ctxt fact @
+                  (if premised then entries_of ctxt (Form.formed ctxt (thm ())) else []));
           in (place, Forward_Batch (fact, held, steps ())) end;
       in
-        if counted andalso not (fits (fact_size nd) (Term.size_of_term prop)) then
+        if counted andalso not (fits (fact_size nd) (Term.size_of_term prop)) andalso
+          not (own ())
+        then
           let val (place, step) = batch () in refuse place step end
         else if null ready then ()
         else
@@ -6382,11 +6402,12 @@ fun traverse
                 own
               end;
             (*On the relation route (walked = NONE, never a road), where no fact on s was walked,
-              the entries of the stand-in D s ==> D s head the chain of the activation: what the
-              limit stops below it is named under them, and the place, which has them, links it
-              to the root (refused_below).  Elsewhere a D s without premises meets its entry at
-              its first walk, as an item does: what the limit stopped there goes on, where asked
-              leaves out the forward-use rules that the entry has had (28, 31.4)*)
+              the entries of the stand-in D s ==> D s head the chain of the activation, before
+              those of the product put, which visit_relation hands in with the chain: what the
+              limit stops below it is named under both, and the place, which has the stand-in's,
+              links it to the root (refused_below).  Elsewhere a D s without premises meets its
+              entry at its first walk, as an item does: what the limit stopped there goes on,
+              where asked leaves out the forward-use rules that the entry has had (28, 31.4)*)
             val chain' =
               (case walked of
                 NONE => place_entries () @ chain
@@ -6410,14 +6431,15 @@ fun traverse
           end
       end;
 
-    (*The entries of a fact put, recorded and entered, and its instance term taken apart.  At a
-      place (at_place, 31.2) the fact itself is not put, the estimates of the entries are entered
-      here, where no count_fact has entered them, and no safe intro rule is added.  A fact whose
-      entry is not new is not activated, unless it is there only by the rules of the two kinds
-      (activates), each entry that strengthening adds judged by its own sources; such an entry is
-      met all the same, and its estimate entered again where store has let it go.  At one that
-      came in, or a part of it (stated), whose entry is not activated, the forward-use rules are
-      then fetched alone: a fact whose entry the table has is skipped, but for the root (28).
+    (*The entries of a fact put, recorded, met and entered, and its instance term taken apart,
+      whatever the limit at one that came in, or a part of it (stated).  At a place (at_place,
+      31.2) the fact itself is not put, the estimates of the entries are entered here, where no
+      count_fact has entered them, and no safe intro rule is added.  Every entry is met, a new one
+      too (25).  A fact whose entry is not new is not activated, unless it is there only by the
+      rules of the two kinds (activates), each entry that strengthening adds judged by its own
+      sources; the estimate of such an entry is entered again where store has let it go.  At a
+      stated fact whose entry is not activated, the forward-use rules are then fetched alone,
+      whatever the limit: a fact whose entry the table has is skipped, but for the root (28).
       Another that they could act on stays out of the set (withheld_at).  So either, handed over
       again, gives the next round*)
     fun visit_entries (nd: node) fact =
@@ -6434,7 +6456,7 @@ fun traverse
         val _ = set_entries nd (map #1 results);
         val chain = entries_at nd @ #chain nd;
         val _ = results ~~ activated |> List.app (fn ((fact', new), (_, activating)) =>
-          (if new then () else meet nd (entry_prop fact');
+          (meet nd (entry_prop fact');
            if not activating orelse on_own_variable fact' then ()
            else
              (if new then () else estimate_entry (fact', true);
@@ -6470,7 +6492,8 @@ fun traverse
           (case taken_by nd First of
             SOME first => (skip nd first; [])
           | NONE =>
-              if may_begin (fact_size nd) (Take_Apart fact) then take_apart nd fact
+              if #stated nd orelse may_begin (fact_size nd) (Take_Apart fact) then
+                take_apart nd fact
               else (refuse nd (Take_Apart fact); []))
       end;
 
@@ -6506,10 +6529,12 @@ fun traverse
       premises give is nothing.  Not counted, neither taken apart nor activated: the stand-in of
       run_extra is.  Its place has its entries and meets one that the table had, as a stored
       item does (13.3, 25).  Not on a variable of the rule registered, nor where the path has
-      D s*)
+      D s.  It gives the entries of its place, none where nothing is put: what the limit stops
+      below the stand-in is named under them too (run_extra), so that the product handed over
+      meets it*)
     fun put_product (nd: node) (_, rule, L, _, (row, _)) =
       let val (D, _, s) = fact_of (Logic.strip_imp_concl row) in
-        if on_own_term s orelse path_has thy (#path nd) (D, s) then ()
+        if on_own_term s orelse path_has thy (#path nd) (D, s) then []
         else
           (case step_leaf (! context) (elim_first (! context) rule (#thm nd)) of
             Concept_Fact product =>
@@ -6520,15 +6545,18 @@ fun traverse
               in
                 set_entries place (map #1 results);
                 results |> List.app (fn (fact', new) =>
-                  if new then () else meet place (entry_prop fact'))
+                  if new then () else meet place (entry_prop fact'));
+                entries_at place
               end
-          | _ => ())
+          | _ => [])
       end;
 
     (*The detection is asked before the limit: a node all of whose rules are withheld makes no
-      batch, is not counted and is not refused; it counts as taken apart.  The rows of the rules
-      about an arbitrary structure read at the relation run whether or not the limit refuses
-      the extraction rules, and make no batch: only the items they form count (31.3, 31.5)*)
+      batch, is not counted and is not refused; it counts as taken apart.  At the fact itself
+      (stated) the extraction rules begin whatever the limit.  The rows of the rules about an
+      arbitrary structure read at the relation run whether or not the limit refuses the
+      extraction rules, and make no batch: only the items they form count (31.3, 31.5); each
+      runs with the entries of its product put at the head of the chain (put_product)*)
     fun visit_relation (nd: node) =
       let
         val rules = extractions_for thy (Thm.concl_of (#thm nd));
@@ -6549,15 +6577,15 @@ fun traverse
                   else if null rules' then apply_rules nd held []
                   else
                     let val step = Apply_Rules (#thm nd, held, chain_of nd) in
-                      if may_begin (fact_size nd) step then
+                      if #stated nd orelse may_begin (fact_size nd) step then
                         (if #derived nd then ignore (Unsynchronized.inc count) else ();
                          apply_rules nd held rules')
                       else (refuse nd step; [])
                     end;
-                val _ = List.app (put_product nd) rows;
-                val more = rows |> maps (fn (name, rule, L, step_key, read) =>
+                val heads = map (put_product nd) rows;
+                val more = (rows ~~ heads) |> maps (fn ((name, rule, L, step_key, read), head) =>
                   (case
-                    run_extra false nd (#chain nd) (#path nd) NONE NONE (name, step_key)
+                    run_extra false nd (head @ #chain nd) (#path nd) NONE NONE (name, step_key)
                       (chain_of nd)
                       rule L read
                    of
@@ -6645,11 +6673,12 @@ fun traverse
           else (refuse rn (Further_Work work); ([], [])));
 
     (*The pieces named under an entry that a node has met are continued (4A.5): each counts 1
-      and redoes its refused step in a table of its own; a piece that may not begin stays.  A
-      step of rules or of an instance gives nodes for the first stage of the coming round; a
-      supplementary activation is made at once.  Its nodes have the path of the meeting node,
-      which holds the facts before it, as every path does (31.4), and no way: the piece is of a
-      fact that the context had before*)
+      and redoes its refused step in a table of its own; a piece that may not begin stays, but
+      one stopped earlier at the fact itself, which begins whatever the limit.  A step of rules
+      or of an instance gives nodes for the first stage of the coming round; a supplementary
+      activation is made at once.  Its nodes have the path of the meeting node, which holds the
+      facts before it, as every path does (31.4), and no way: the piece is of a fact that the
+      context had before*)
     fun continue {pieces, at = nd: node, entry} =
       let
         fun redo ({step, size, names, ...}: stopped) =
@@ -6691,12 +6720,22 @@ fun traverse
                 let val (children, supplements) = further_work (fact_node (#fact work)) work
                 in List.app (fn run => run ()) supplements; children end)
           end;
+        (*the keys of the pieces at the fact itself: the key of a stated node or one of its
+          entries, or the stand-in of any of these with premises, whichever node met the piece*)
+        val own_keys =
+          let val props = stated_props () in
+            props @
+            map (standing_key true o Logic.strip_imp_concl)
+              (filter (fn prop => Logic.count_prems prop > 0) props)
+          end;
         (*whether the piece is begun, with the nodes that it gives; nothing where the step of a
           node has been its continuation since it was scheduled (continuing), and the context
           keeps it no more*)
         fun one (piece: stopped) =
           if not (member same_stopped (#stopped (Destruction.get (! context))) piece) then NONE
-          else if not (may_begin (#size piece) (#step piece)) then SOME (false, [])
+          else if not (member (op aconv) own_keys (#key piece) orelse
+            may_begin (#size piece) (#step piece))
+          then SOME (false, [])
           else
             (context := map_stopped (remove same_stopped piece) (! context);
              ignore (Unsynchronized.inc count);

@@ -84,26 +84,38 @@ declare Ecg [concept_intro del]
 ML \<open>Blocks.check_held \<^context> "G1 (b), after the deletion" true Blocks.on_zq\<close>
 end
 
+text \<open>Relations whose extraction rules give the facts of three tests below as nodes below the fact
+  handed over, where the limit can stop work: at the fact itself every step begins whatever the
+  limit\<close>
+
+axiomatization rmo :: "'a monoid \<Rightarrow> bool" and rcm :: "'a monoid \<Rightarrow> bool"
+  where rmo_monoid: "rmo M \<Longrightarrow> monoid M" and rcm_cm: "rcm M \<Longrightarrow> comm_monoid M"
+
+axiomatization where rmo_zm: "rmo (comm_monoid.msub (un zm) Hm)" and rcm_zm: "rcm (un zm)"
+
+declare rmo_monoid [concept_extraction] and rcm_cm [concept_extraction]
+
 text \<open>A fact capped on a level whose fact comes by notes, Ecg declared before the block, taken in
-  again at a higher limit (4.2): its continuation takes the instance term of
-  monoid (comm_monoid.msub (un zm) Hm) apart into comm_monoid (un zm), a fact of the first stage
-  that the theory has only by Ecg, written and activated with semigroup zs.  The merge takes in
-  what the run added; after Ecg is deleted in the block the level holds both\<close>
+  again at a higher limit (4.2): rmo_zm, whose product is monoid (comm_monoid.msub (un zm) Hm).
+  Its continuation takes the instance term of that product apart into comm_monoid (un zm), a
+  fact of the first stage that the theory has only by Ecg, written and activated with
+  semigroup zs.  The merge takes in what the run added; after Ecg is deleted in the block the
+  level holds both\<close>
 
 declare Ecg [concept_intro]
 
 context notes [[auto_concept_extraction]] notes [[concept_extraction_limit = 1]]
-  notes msub_fact = msub_zm
+  notes msub_fact = rmo_zm
 begin
 ML \<open>
-  val key = S1.prop \<^context> "monoid (comm_monoid.msub (un zm) Hm)";
+  val key = S1.prop \<^context> "rmo (comm_monoid.msub (un zm) Hm)";
   val {capped, ...} = Concept_Reasoner.destruction_state \<^context>;
   val _ = S1.pass \<^theory> (exists (fn (key', n) => key' aconv key andalso n = 1) capped)
     ["a capped fact taken in again", "the fact is capped at the limit 1",
      "capped: " ^
        commas (map (fn (key', n) => S1.show \<^context> key' ^ " at " ^ string_of_int n) capped)];
 \<close>
-context notes [[concept_extraction_limit = 100]] notes msub_again = msub_zm
+context notes [[concept_extraction_limit = 100]] notes msub_again = rmo_zm
 begin
 ML \<open>Blocks.check_level \<^context> "a capped fact taken in again, before the deletion"
   (true, true) Blocks.on_zq\<close>
@@ -302,13 +314,14 @@ end
 declare cmun [concept_intro del]
 
 text \<open>The again path through the rule at the put (code review ruling 1; 4.2): Ecg, Lt and the
-  forward-use rule fv declared before the block.  cmun handed over at a low limit: its first run
-  finds comm_monoid (un zm), which the theory has only by Ecg, and activates it (4.0).  There fv
-  makes the batch of the activation counted, and the limit refuses the batch, Lt's rows with it,
-  work named under comm_monoid (un zm); the fact is capped.  Taken in again at the limit 100, the
-  private run starts from the rows of the snapshot, so that it activates the entry again and the
-  batch is done: the level then holds what a level that takes the fact in at 100 holds, among it
-  Lt's product on un zm.  The setup is found by the limit and checked\<close>
+  forward-use rule fv declared before the block.  rcm_zm handed over at a low limit: its first
+  run finds comm_monoid (un zm), its product, which the theory has only by Ecg, and activates it
+  (4.0).  There fv makes the batch of the activation counted, and the limit refuses the batch,
+  Lt's rows with it, work named under comm_monoid (un zm); the fact handed over is capped.
+  Taken in again at the limit 100, the private run starts from the rows of the snapshot, so that
+  it activates the entry again and the batch is done: the level then holds what a level that
+  takes the fact in at 100 holds, among it Lt's product on un zm.  The setup is found by the
+  limit and checked\<close>
 
 declare Ecg [concept_intro] and Lt [concept_intro] and fv [concept_extraction]
 
@@ -318,12 +331,13 @@ ML \<open>
   local
     val ctxt0 = \<^context>;
     val entry = S1.prop ctxt0 "comm_monoid (un zm)";
-    fun at n = Concept_Reasoner.extract_concepts @{thms cmun} o
+    val fact = S1.prop ctxt0 "rcm (un zm)";
+    fun at n = Concept_Reasoner.extract_concepts @{thms rcm_zm} o
       Config.put Concept_Reasoner.extraction_limit n;
     (*the fact capped, with work stopped under the entry*)
     fun set_up ctxt =
       let val {capped, stopped} = Concept_Reasoner.destruction_state ctxt in
-        exists (fn (key, _) => key aconv entry) capped andalso
+        exists (fn (key, _) => key aconv fact) capped andalso
         exists (fn (_, names) => member (op aconv) names entry) stopped
       end;
     val first =
@@ -332,7 +346,8 @@ ML \<open>
     val label = "the again path through the rule at the put";
   in
     val _ = S1.pass \<^theory> (is_some first)
-      [label, "the setup: comm_monoid (un zm) capped, with work stopped under it, at the limit " ^
+      [label, "the setup: rcm (un zm) capped, with work stopped under comm_monoid (un zm), " ^
+        "at the limit " ^
         (case first of SOME (n, _) => string_of_int n | NONE => "none up to 10")];
     val _ = first |> Option.app (fn (_, capped) =>
       let
@@ -361,26 +376,29 @@ end
 
 text \<open>The snapshot of a capped fact at a deletion (code review, re-review of ruling 1; 4.3):
   the level's activation of cg zgp has Ecg store comm_monoid (un zmp) and semigroup zsp there,
-  with Rule Ecg as their only rows.  cm_zmp, handed over at the limit 1, writes Given there,
-  activates comm_monoid (un zmp) by the trigger, and the limit refuses the batch of fv and Lt;
-  the fact is capped.  Ecg deleted in the block: the level keeps both places by Given, and they
-  leave the rows and the contextual part of the snapshot, which was taken before.  Taken in
-  again at the limit 100, the private run finds comm_monoid (un zmp) new and does the batch: the
-  level holds what a block opened at 100 after the deletion holds\<close>
+  with Rule Ecg as their only rows.  cm_zmp, handed over at the limit 1, gives
+  comm_monoid (un zmp), writes Given there, activates it by the trigger, and the limit refuses
+  the batch of fv and Lt; the fact handed over is capped.  Ecg deleted in the block: the level
+  keeps both places by Given, and they leave the rows and the contextual part of the snapshot,
+  which was taken before.  Taken in again at the limit 100, the private run finds
+  comm_monoid (un zmp) new and does the batch: the level holds what a block opened at 100 after
+  the deletion holds\<close>
 
-lemma cm_zmp: "comm_monoid (un zmp)" sorry
+lemma cm_zmp: "rcm (un zmp)" sorry
 
 context notes [[auto_concept_extraction]] notes zgp_fact = cg_zgp
   notes [[concept_extraction_limit = 1]] notes zmp_fact = cm_zmp
 begin
 ML \<open>
   val entry = S1.prop \<^context> "comm_monoid (un zmp)";
+  val fact = S1.prop \<^context> "rcm (un zmp)";
   val {capped, stopped} = Concept_Reasoner.destruction_state \<^context>;
   val _ = S1.pass \<^theory>
-    (exists (fn (key, _) => key aconv entry) capped andalso
+    (exists (fn (key, _) => key aconv fact) capped andalso
       exists (fn (_, names) => member (op aconv) names entry) stopped)
     ["the snapshot at a deletion",
-     "the setup: comm_monoid (un zmp) capped at the limit 1, with work stopped under it"];
+     "the setup: rcm (un zmp) capped at the limit 1, with work stopped under " ^
+       "comm_monoid (un zmp)"];
 \<close>
 declare Ecg [concept_intro del]
 ML \<open>Blocks.check_level \<^context> "the snapshot at a deletion, after the deletion of Ecg"
@@ -390,7 +408,7 @@ begin
 ML \<open>
   val _ = Put_Blocks.seen := Put_Blocks.contents \<^context>;
   (*Ecg's put in the activation of cg zgp filed a given row at comm_monoid (un zmp), which its
-    place keeps; beside the stated row of cm_zmp it is not offered*)
+    place keeps; no stated row stands beside it, cm_zmp being the relation, so it is offered*)
   val _ = Late.note_line \<^theory>
     ["the snapshot at a deletion", "the rows of the level that context_facts does not offer: " ^
       Put_Blocks.apart \<^context> (Put_Blocks.all_contents \<^context>) (! Put_Blocks.seen)];

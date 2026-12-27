@@ -428,6 +428,13 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Late_Trigger
     Gap_Second_Stop
     Gap_Relation
+    Own_Steps_Base
+    Own_Steps_Fact
+    Own_Steps_Item
+    Own_Steps_Extra
+    Own_Steps_Deep
+    Own_Steps_Relation
+    Own_Steps_Companion
     Late_Block_Warn
     Late_Compare
     Items_Further

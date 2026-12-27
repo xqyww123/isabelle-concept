@@ -14,11 +14,13 @@ ML_file "../thread_messages.ML"
 
 ML \<open>S1.start \<^theory>\<close>
 
-text \<open>Two nested subgroups.  nested_zx, handed over at the limit 1, has its instance term not
-  taken apart: piece 1, named under its entry.  Continued, it gives group (group.sub zx hn1),
-  whose instance term the limit may refuse in turn: piece 2.  gnest has nested_zx's proposition
-  as an item, which its activation on zx does not store; gmove has an item that the selector
-  Simpset moves onto it (mv to group.sub), which its activation stores: the control\<close>
+text \<open>Two nested subgroups.  nested_zx, the relation rgr of Late_Blocks, handed over at the limit
+  1, gives group (group.sub (group.sub zx hn1) hn2), whose instance term is not taken apart:
+  piece 1, named under that entry (at the fact handed over itself the step would begin whatever
+  the limit).  Continued, it gives group (group.sub zx hn1), whose instance term the limit may
+  refuse in turn: piece 2.  gnest has that product as an item, which its activation on zx does
+  not store; gmove has an item that the selector Simpset moves onto it (mv to group.sub), which
+  its activation stores: the control\<close>
 
 consts hn1 :: "'a set" hn2 :: "'a set" mv :: "'a group \<Rightarrow> 'a group"
 
@@ -27,7 +29,7 @@ concept 'a gmove = "'a group" + assumes gm: "group (mv \<S>)"
 
 axiomatization zx :: "int group"
   where mvs: "mv G = group.sub (group.sub G hn1) hn2"
-    and nested_zx: "group (group.sub (group.sub zx hn1) hn2)"
+    and nested_zx: "rgr (group.sub (group.sub zx hn1) hn2)"
     and gnest_zx: "gnest zx"
     and gmove_zx: "gmove zx"
 setup \<open>Context.theory_map
@@ -37,9 +39,11 @@ ML \<open>
 structure Gap =
 struct
 
-(*the keys of the two pieces: the facts whose instance terms the limit refuses*)
+(*the keys of the two pieces: the facts whose instance terms the limit refuses; the fact
+  handed over that gives the first*)
 val outer = "group (group.sub (group.sub zx hn1) hn2)";
 val inner = "group (group.sub zx hn1)";
+val nested = "rgr (group.sub (group.sub zx hn1) hn2)";
 
 (*the warnings of a hand-over, each on one line*)
 fun print_said [] = "none"
@@ -166,9 +170,10 @@ local
 in
 
 val _ =
-  S1.pass thy (capped_at outer stated = SOME 1 andalso named_under outer outer stated)
-    ["the setup", "piece 1: nested_zx at the limit 1 is capped, its instance term not taken " ^
-      "apart, with work named under its entry", "pieces: " ^ print_pieces stated];
+  S1.pass thy (capped_at (prop Gap.nested) stated = SOME 1 andalso named_under outer outer stated)
+    ["the setup", "piece 1: nested_zx at the limit 1 is capped, the instance term of its " ^
+      "product not taken apart, with work named under the product's entry",
+     "pieces: " ^ print_pieces stated];
 val _ = note ["the setup", "nested_zx at the limit 1, the warnings", Gap.print_said stated_said];
 
 val _ = report "gnest, the item not stored" @{thm gnest_zx} "gnest zx" false;
@@ -249,8 +254,9 @@ val _ =
   S1.pass world
     (exists (fn {names, ...} => member (op aconv) names outer) (kept_at outer stated) andalso
       not (begun_at outer stated))
-    ["the setup, in the theory", "piece 1: nested_zx declared at the limit 1, its instance " ^
-      "term not taken apart: the theory keeps the piece, named under its entry"];
+    ["the setup, in the theory", "piece 1: nested_zx declared at the limit 1, the instance " ^
+      "term of its product not taken apart: the theory keeps the piece, named under the " ^
+      "product's entry"];
 val _ =
   note ["the setup, in the theory", "nested_zx declared at the limit 1, the warnings",
     Gap.print_said stated_said];

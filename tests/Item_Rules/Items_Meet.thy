@@ -36,13 +36,24 @@ axiomatization fg :: "'a group \<Rightarrow> 'a set \<Rightarrow> 'a group"
 
 declare fg_rule [concept_intro]
 
+text \<open>At the fact handed over itself the instance term is taken apart whatever the limit; so the
+  fact whose taking apart the limit refuses below is the product of a relation, by one of these
+  extraction rules\<close>
+
+axiomatization rgroup :: "'a group \<Rightarrow> bool" and rcomm :: "'a group \<Rightarrow> bool"
+  where rgroup_group: "rgroup G \<Longrightarrow> Items_Base.group G"
+    and rcomm_comm: "rcomm G \<Longrightarrow> Items_Base.comm_group G"
+
+declare rgroup_group [concept_extraction] and rcomm_comm [concept_extraction]
+
 section \<open>In a proof\<close>
 
-text \<open>A premise Pp on both facts: s, stated at the limit 1, has its taking apart of group.sub ...
-  refused and recorded under its entry Pp \<Longrightarrow> group (group.sub (xs1.G X) (xs1.H X)); the activation
-  of Pp \<Longrightarrow> xs1 X meets that entry and the work goes on, so nothing stays stopped.  The observable
-  is destruction_state: stopped work after s, none after x.  Mutation: name_key reading only C t
-  (the key of every name with premises is "?", never met): the piece stays stopped.\<close>
+text \<open>A premise Pp on both facts: s, stated at the limit 1, gives
+  Pp \<Longrightarrow> group (group.sub (xs1.G X) (xs1.H X)), whose taking apart of group.sub ... is refused and
+  recorded under its entry; the activation of Pp \<Longrightarrow> xs1 X meets that entry and the work goes on,
+  so nothing stays stopped.  The observable is destruction_state: stopped work after s, none
+  after x.  Mutation: name_key reading only C t (the key of every name with premises is "?",
+  never met): the piece stays stopped.\<close>
 
 ML \<open>
   val meet_out = Path.append (Resources.master_directory \<^theory>) (Path.basic "meet_proof_p.out");
@@ -60,10 +71,10 @@ axiomatization Pp :: bool
 
 lemma
   fixes X :: "'a xs1"
-  shows "(Pp \<Longrightarrow> Items_Base.group (group.sub (xs1.G X) (xs1.H X))) \<Longrightarrow> (Pp \<Longrightarrow> xs1 X) \<Longrightarrow> True"
+  shows "(Pp \<Longrightarrow> rgroup (group.sub (xs1.G X) (xs1.H X))) \<Longrightarrow> (Pp \<Longrightarrow> xs1 X) \<Longrightarrow> True"
 proof -
   note [[concept_extraction_limit = 1]]
-  assume s [extract_concepts]: "Pp \<Longrightarrow> Items_Base.group (group.sub (xs1.G X) (xs1.H X))"
+  assume s [extract_concepts]: "Pp \<Longrightarrow> rgroup (group.sub (xs1.G X) (xs1.H X))"
   ML_val \<open>\<^assert> (not (null (meet_note \<^context> "after s")))\<close>
   note [[concept_extraction_limit = 100]]
   assume x [extract_concepts]: "Pp \<Longrightarrow> xs1 X"
@@ -73,14 +84,14 @@ qed
 
 section \<open>In the theory\<close>
 
-text \<open>A premise Pp0 on both facts: s0, declared at the limit 1, leaves a piece named under
-  Pp0 \<Longrightarrow> group (group.sub (xs1.G X0) (xs1.H X0)) in the theory (stored_work); the activation of
-  Pp0 \<Longrightarrow> xs1 X0 in a proof meets it, so the piece is taken in (taken_pieces) and goes on (nothing
-  stays stopped).  Mutation: name_key reading only C t (the key of the name is "?"): no piece is
-  kept.\<close>
+text \<open>A premise Pp0 on both facts: s0, declared at the limit 1, gives
+  Pp0 \<Longrightarrow> group (group.sub (xs1.G X0) (xs1.H X0)) and leaves a piece named under it in the theory
+  (stored_work); the activation of Pp0 \<Longrightarrow> xs1 X0 in a proof meets it, so the piece is taken in
+  (taken_pieces) and goes on (nothing stays stopped).  Mutation: name_key reading only C t (the
+  key of the name is "?"): no piece is kept.\<close>
 
 axiomatization Pp0 :: bool and X0 :: "nat xs1"
-  where s0: "Pp0 \<Longrightarrow> Items_Base.group (group.sub (xs1.G X0) (xs1.H X0))"
+  where s0: "Pp0 \<Longrightarrow> rgroup (group.sub (xs1.G X0) (xs1.H X0))"
 
 declare [[concept_extraction_limit = 1]]
 declare s0 [extract_concepts]
@@ -115,9 +126,9 @@ section \<open>A moved item that is stored\<close>
 text \<open>The item comm_group (twin.a (mtw3 H G)) of twin is moved by the selector Simpset to
   comm_group (group.sub G H), so the activation of Pp \<Longrightarrow> twin (mtw3 H G) stores it as the item
   rule of twin on mtw3 H G (26 of CONCEPT_DESIGN_B_REASONING.md), a new entry.  It still meets
-  the item on the fact, Pp \<Longrightarrow> comm_group (group.sub G H), under which s1 left its piece
-  (4A.5): so nothing stays stopped, in a proof as in the theory.  The equation is in the
-  selector Simpset alone, as in Items_Moved.\<close>
+  the item on the fact, Pp \<Longrightarrow> comm_group (group.sub G H), which s1 gives and under which it
+  left its piece (4A.5): so nothing stays stopped, in a proof as in the theory.  The equation is
+  in the selector Simpset alone, as in Items_Moved.\<close>
 
 axiomatization mtw3 :: "'a set \<Rightarrow> 'a group \<Rightarrow> 'a twin"
   where tw3: "twin.a (mtw3 H G) = group.sub G H"
@@ -126,11 +137,11 @@ setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.a
 
 lemma
   fixes G :: "'a group" and H :: "'a set"
-  shows "(Pp \<Longrightarrow> Items_Base.comm_group (group.sub G H)) \<Longrightarrow>
+  shows "(Pp \<Longrightarrow> rcomm (group.sub G H)) \<Longrightarrow>
     (Pp \<Longrightarrow> twin (mtw3 H G)) \<Longrightarrow> True"
 proof -
   note [[concept_extraction_limit = 1]]
-  assume s1 [extract_concepts]: "Pp \<Longrightarrow> Items_Base.comm_group (group.sub G H)"
+  assume s1 [extract_concepts]: "Pp \<Longrightarrow> rcomm (group.sub G H)"
   ML_val \<open>\<^assert> (not (null (meet_note \<^context> "moved, after s1")))\<close>
   note [[concept_extraction_limit = 100]]
   assume x1 [extract_concepts]: "Pp \<Longrightarrow> twin (mtw3 H G)"
@@ -139,7 +150,7 @@ proof -
 qed
 
 axiomatization Pp1 :: bool and G1 :: "nat group" and H1 :: "nat set"
-  where s1t: "Pp1 \<Longrightarrow> Items_Base.comm_group (group.sub G1 H1)"
+  where s1t: "Pp1 \<Longrightarrow> rcomm (group.sub G1 H1)"
 
 declare [[concept_extraction_limit = 1]]
 declare s1t [extract_concepts]
