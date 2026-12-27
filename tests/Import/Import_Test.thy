@@ -1220,6 +1220,14 @@ ML \<open>
 val _ = Test.check "pn7: the two copies are simp rules"
   (length (Test.simp_rules \<^context> "tagc {..7} 3") = 1 andalso
     length (Test.simp_rules \<^context> "tagc {x. x \<le> 7} 3") = 1);
+(*test 16 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md: a name bound before the equation counts*)
+val _ = Test.check "pn7: name_of_copy gives the name bound by the first note"
+  (case Concept_Import.name_of_copy \<^theory> 1 @{thm pointed.car_simp} \<^prop>\<open>pointed pn7\<close> of
+    SOME (name, i) =>
+      (Test.out ("  the name: " ^ name ^ " " ^ string_of_int i);
+       Test.fact \<^context> name "tagc {..7} 3" andalso
+       try (Test.meant \<^context>) "pn7.car_simp" = SOME name)
+  | NONE => (Test.out "  no name"; false));
 \<close>
 
 declare (in pointed) car_simp [simp del]
@@ -4047,7 +4055,539 @@ ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"
   (null (Test.simp_rules \<^context> "+ 2 * 3 - 2 * 3 \<equiv>"));
 val _ = Test.dump \<^context> ["monoid", "group", "order", "preorder", "comm_monoid", "pointed", "wrap", "r0", "r1", "r2", "m4", "w4", "b0"];
-val _ = Test.finish ();
 \<close>
+
+
+section \<open>The fixes of the audits (test 18 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md)\<close>
+
+text \<open>I1: a copy's key and group land on the term that the fact gives, not on its frozen form.
+  An instance whose parameter has the name of that of monoid.sub declares, its copies of the
+  shape of those of one whose parameter has another name; a proof at an instance whose parameter
+  has the name of that of an instance in the concept gains no rule of that instance\<close>
+
+concept_instance hk18: "'b set monoid"
+  where carrier = "Pow K" (transparent)  mult = "(\<union>)" (transparent)  one = "{}" (transparent)
+  for K :: "'b set"
+  sorry
+
+ML \<open>
+local
+  val thy = \<^theory>;
+  (*hp18 is declared in a copy of the theory, so that where it fails this one goes on*)
+  val hp_text =
+    "concept_instance hp18: \"'b set monoid\" where carrier = \"Pow H\" (transparent)  " ^
+    "mult = \"(\<union>)\" (transparent)  one = \"{}\" (transparent)  for H :: \"'b set\" sorry";
+  fun run [] st = SOME (Toplevel.theory_of st)
+    | run (tr :: trs) st =
+        (case Toplevel.command_errors tr st of
+          ([], SOME st') => run trs st'
+        | _ => NONE);
+  val hp_thy =
+    run (Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start hp_text)
+      (Toplevel.make_state (SOME (Context.Theory thy)));
+  val _ = Test.error_of thy hp_text;
+  fun site_copies thy' name =
+    (case Test.site (Proof_Context.init_global thy') name of
+      SOME full => map #copy (Concept_Import.copies_at thy' full)
+    | NONE => []);
+  val hk = site_copies thy "hk18";
+  val hp = (case hp_thy of SOME thy' => site_copies thy' "hp18" | NONE => []);
+  val as_hk =
+    Term.map_aterms (fn Const (c, T) =>
+        if Long_Name.base_name c = "hp18" then Const (Sign.intern_const thy "hk18", T)
+        else Const (c, T)
+      | t => t);
+  val _ = Test.out ("  copies at hk18: " ^ string_of_int (length hk) ^ "; at hp18: " ^
+    string_of_int (length hp));
+in
+  val _ = Test.check "I1: hp18, its parameter named H, declares; its copies have the shape of hk18's"
+    (not (null hp) andalso length hp = length hk andalso
+      forall (fn th =>
+        exists (fn th' => Pattern.equiv thy (as_hk (Thm.prop_of th), Thm.prop_of th')) hk) hp);
+end
+\<close>
+
+text \<open>I1, a second case (zone E): an instance of a concept with two views whose parameter K has the
+  name, at another type, of the parameter of an instance in a concept that it reaches by a view\<close>
+
+concept 'a bm18 = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+
+lemma (in bm18) bm18_closed [simp]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y \<in> carrier"
+  sorry
+
+concept ('a, 'b) bmap18 = S: "'a bm18" + T: "'b bm18" + h :: "'a \<Rightarrow> 'b"
+
+concept_instance (in bm18) cut: bm18
+  where carrier = "K \<inter> carrier" (transparent)  mult = mult (transparent)  one = one (transparent)
+  if h: "one \<in> K"
+  for K :: "'a set"
+  sorry
+
+ML \<open>
+val _ = Test.check "I1: hb18 of bmap18, its parameter K named as that of bm18.cut, declares"
+  (Test.error_of \<^theory>
+    ("concept_instance hb18: \"('a, 'b) bmap18\" where S = G  T = K  h = f (transparent)  " ^
+     "if hom: \"bm18 G \<and> bm18 K\"  for G :: \"'a bm18\" and K :: \"'b bm18\" and " ^
+     "f :: \"'a \<Rightarrow> 'b\" sorry") = "no error");
+\<close>
+
+consts tag_s18 :: "'b \<Rightarrow> 'a \<Rightarrow> bool"
+
+concept 'a m18 = carrier :: "'a set" + one :: 'a
+
+concept 'a r18 = "'a m18" + zero :: 'a + rv: "'a m18" where carrier = carrier
+
+lemma (in r18) s_rule18 [simp]: "tag_s18 \<S> (r18.zero \<S>) = True"
+  sorry
+
+concept_instance (in r18) rs: r18
+  where carrier = H (transparent)  one = "m18.one (r18.m18 \<S>)" (transparent)
+    zero = "r18.zero \<S>" (transparent)  rv.one = "m18.one (r18.rv \<S>)" (transparent)
+  if h: "r18.zero \<S> \<in> H"
+  for H :: "'a set"
+  sorry
+
+concept_instance hr18: r18
+  where carrier = H (transparent)  one = x (transparent)  zero = x (transparent)
+    rv.one = x (transparent)
+  for H :: "'a set" and x :: 'a
+  sorry
+
+lemma True
+proof -
+  fix A0 :: "nat set" and x0 :: nat
+  use_concept "r18 (hr18 A0 x0)" sorry
+  ML_val \<open>
+    val rules =
+      Simplifier.dest_simps (simpset_of \<^context>) |> map #2 |> filter (fn th =>
+        Term.exists_subterm (fn Free (n, _) => String.isPrefix "A0" n | _ => false)
+          (Thm.prop_of th));
+    val _ = List.app (fn th => Test.out ("  simp rule with A0: " ^ Test.shown \<^context> th)) rules;
+    val _ = Test.check "I1: use_concept at hr18, its parameter named as that of r18.rs: no rule of rs"
+      (null rules);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>I2: facts that differ in the names of their schematic variables are of the same group; a
+  more general fact does not cover its instances (zone E's Fable, 2026-12-26)\<close>
+
+axiomatization foo18 :: "int \<Rightarrow> int monoid" where foo18_monoid: "monoid (foo18 k)"
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  fun bound_by ctxt b th = Concept_Import.import_facts [(SOME b, Position.none, th)] ctxt;
+  fun renamed a b th =
+    Drule.infer_instantiate ctxt [((a, 0), Thm.cterm_of ctxt (Var ((b, 0), \<^typ>\<open>int\<close>)))] th;
+  fun show label bound = Test.out ("  " ^ label ^ ": " ^ commas (map #1 bound));
+  val th_n =
+    Concept_Fact.prove_proposition ctxt ("monoid (shifted n)", Position.none)
+    |> Drule.export_without_context;
+  val th_k = Drule.export_without_context @{thm foo18_monoid};
+  val th_5 = @{thm foo18_monoid[of 5]};
+  val n_bound = #1 (bound_by ctxt \<^binding>\<open>K\<close> th_n);
+  val m_bound = #1 (bound_by ctxt \<^binding>\<open>K\<close> (renamed "n" "m" th_n));
+  val (_, ctxt_k) = bound_by ctxt \<^binding>\<open>K1\<close> th_k;
+  val j_bound = #1 (bound_by ctxt_k \<^binding>\<open>K2\<close> (renamed "k" "j" th_k));
+  val five_bound = #1 (bound_by ctxt_k \<^binding>\<open>K2\<close> th_5);
+  val (first_5, ctxt_5) = bound_by ctxt \<^binding>\<open>K1\<close> th_5;
+  val k_bound = #1 (bound_by ctxt_5 \<^binding>\<open>K2\<close> th_k);
+  val _ = show "shifted ?n" n_bound;
+  val _ = show "shifted ?m" m_bound;
+  val _ = show "foo18 ?j after foo18 ?k" j_bound;
+  val _ = show "foo18 5 after foo18 ?k" five_bound;
+  val _ = show "foo18 5" first_5;
+  val _ = show "foo18 ?k after foo18 5" k_bound;
+in
+  val _ = Test.check "I2: at the site shifted, the fact with ?n and with ?m binds nothing"
+    (null n_bound andalso null m_bound);
+  val _ = Test.check "I2: a second call on foo18 ?j after foo18 ?k binds nothing" (null j_bound);
+  val _ = Test.check "I2: foo18 ?k, then foo18 5: the second binds names" (not (null five_bound));
+  val _ = Test.check "I2: foo18 5, then foo18 ?k: both bind names"
+    (not (null first_5) andalso not (null k_bound));
+end
+\<close>
+
+text \<open>I4: of_concept in the context of an instance takes the fact of the instance by its rule,
+  not by the name of a fact, which a fact of the proof may shadow\<close>
+
+concept_instance zn18: monoid
+  where carrier = "UNIV :: nat set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
+  by (auto simp: algebra_simps)
+
+ML \<open>
+(*the theorem that name[of_concept] gives in the context, or its error*)
+fun of_concept_text ctxt name =
+  (case
+    Exn.result (fn () =>
+      Attrib.eval_thms ctxt
+        [(Facts.named name,
+          [Attrib.check_src ctxt (Token.make_src ("of_concept", Position.none) [])])]) ()
+   of
+    Exn.Res [th] => Test.shown ctxt th
+  | Exn.Res ths => string_of_int (length ths) ^ " theorems"
+  | Exn.Exn exn => "error: " ^ XML.content_of (YXML.parse_body (Runtime.exn_message exn)));
+\<close>
+
+context zint
+begin
+
+ML \<open>
+val i4_zint = of_concept_text \<^context> "monoid.r_one";
+val i4_conj = of_concept_text \<^context> "conjI";
+val _ = Test.out ("  in context zint: monoid.r_one " ^ i4_zint ^ "; conjI " ^ i4_conj);
+val _ = Test.check "I4: in context zint, r_one[of_concept] gives the copy"
+  (not (String.isPrefix "error" i4_zint));
+\<close>
+
+lemma True
+proof -
+  have zint_axiom: "True" by simp
+  ML_val \<open>
+    val r = of_concept_text \<^context> "monoid.r_one";
+    val c = of_concept_text \<^context> "conjI";
+    val _ = Test.out ("  after zint_axiom: True: monoid.r_one " ^ r ^ "; conjI " ^ c);
+    val _ = Test.check "I4: in context zint after a fact zint_axiom: True, r_one[of_concept] as before"
+      (r = i4_zint);
+    val _ = Test.check "I4: there conjI[of_concept] as before" (c = i4_conj);
+  \<close>
+  show True ..
+qed
+
+lemma True
+proof -
+  have zint_axiom: "monoid zn18" sorry
+  ML_val \<open>
+    val r = of_concept_text \<^context> "monoid.r_one";
+    val _ = Test.out ("  after zint_axiom: monoid zn18: monoid.r_one " ^ r);
+    val _ =
+      Test.check "I4: in context zint after a fact zint_axiom: monoid zn18, r_one[of_concept] as before"
+        (r = i4_zint);
+  \<close>
+  show True ..
+qed
+
+end
+
+context cnd
+begin
+
+ML \<open>
+val i4_cnd = of_concept_text \<^context> "monoid.r_one";
+val _ = Test.out ("  in context cnd: monoid.r_one " ^ i4_cnd);
+val _ = Test.check "I4: in context cnd, an instance under a condition, r_one[of_concept] gives the copy"
+  (not (String.isPrefix "error" i4_cnd));
+\<close>
+
+lemma True
+proof -
+  have cnd_axiom: "True" by simp
+  ML_val \<open>
+    val r = of_concept_text \<^context> "monoid.r_one";
+    val _ = Test.out ("  after cnd_axiom: True: monoid.r_one " ^ r);
+    val _ = Test.check "I4: in context cnd after a fact cnd_axiom: True, r_one[of_concept] as before"
+      (r = i4_cnd);
+  \<close>
+  show True ..
+qed
+
+end
+
+text \<open>H1: the premises that the import assumes in a proof are declared in its context.  A procedure
+  of the selector Simpset proves its equation by Goal.prove from a concept fact that
+  concept_fact finds; import_facts at a fact with a premise (zone E's P_H1.thy, case B2)\<close>
+
+concept 'a kc18 = carrier :: "'a set"
+
+consts tag18 :: "'a set \<Rightarrow> bool"
+
+axiomatization vn18 :: "'a kc18 \<Rightarrow> nat" and h18 :: "nat \<Rightarrow> 'a kc18"
+  where vn18_eq: "kc18 K \<Longrightarrow> vn18 K = 0"
+
+lemma (in kc18) rk18 [simp]: "tag18 (kc18.carrier \<S>) = True"
+  sorry
+
+ML \<open>
+(*where concept_fact closes the condition of vn18_eq, the equation, by Goal.prove*)
+fun vn18_value ctxt ct =
+  let
+    val eq = HOLogic.mk_Trueprop (HOLogic.mk_eq (Thm.term_of ct, \<^term>\<open>0 :: nat\<close>));
+    val args =
+      {instantiate = false, conditions = false, max_distance = NONE, warn_goal_limit = false};
+    fun tac context =
+      HEADGOAL (resolve_tac context @{thms vn18_eq} THEN'
+        Concept_Fact.concept_fact_tac args context);
+  in
+    (case SINGLE (tac ctxt) (Goal.init (Thm.cterm_of ctxt eq)) of
+      NONE => NONE
+    | SOME _ =>
+        SOME (Goal.prove ctxt [] [] eq (fn {context, ...} => tac context) RS @{thm eq_reflection}))
+  end;
+\<close>
+
+simproc_setup passive vn18_value ("vn18 K") = \<open>K vn18_value\<close>
+
+setup \<open>
+  Context.theory_map
+    (Concept_Type.map_selector_simpset (Simplifier.add_proc \<^simproc>\<open>vn18_value\<close>))
+\<close>
+
+concept_instance cp18: "'a kc18" where carrier = "kc18.carrier M" (transparent)  if c: "kc18 M"
+  for M :: "'a kc18"
+  sorry
+
+lemma True
+proof -
+  fix K :: "nat kc18"
+  have f: "kc18 K \<Longrightarrow> kc18 (cp18 (h18 (vn18 K)))" sorry
+  ML_val \<open>
+    val result =
+      Exn.result (fn () =>
+        Concept_Import.import_facts [(NONE, Position.none, @{thm f})] \<^context>) ();
+    val _ =
+      Test.out ("  import_facts at f: " ^
+        (case result of
+          Exn.Res _ => "no error"
+        | Exn.Exn exn => XML.content_of (YXML.parse_body (Runtime.exn_message exn))));
+    val _ = Test.check "H1: import_facts at a fact with a premise, a procedure proving by Goal.prove"
+      (case result of Exn.Res _ => true | Exn.Exn _ => false);
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>of_concept where the condition left stands under a wrapper: the premises of the fact are
+  assumed as they stand (concept B1, 2026-12-26)\<close>
+
+axiomatization qk18 :: "nat kc18 \<Rightarrow> bool" and qR18 qH18 :: "nat \<Rightarrow> bool" and qs18 :: "nat kc18"
+    and qt18 :: "nat \<Rightarrow> nat kc18"
+  where quse18: "kc18 S \<Longrightarrow> qk18 S"
+    and qsI18: "(\<And>x. qH18 x \<Longrightarrow> kc18 (qt18 x)) \<Longrightarrow> kc18 qs18"
+    and qtI18: "qR18 x \<Longrightarrow> kc18 (qt18 x)"
+
+declare qsI18 [concept_intro!] and qtI18 [concept_intro!]
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  val src =
+    Attrib.check_src ctxt
+      (Token.make_src ("of_concept", Position.none) [Token.make_string ("kc18 qs18", Position.none)]);
+  val result = Exn.result (fn () => Attrib.eval_thms ctxt [(Facts.named "quse18", [src])]) ();
+  val _ =
+    Test.out ("  quse18[of_concept \"kc18 qs18\"]: " ^
+      (case result of
+        Exn.Res ths => commas (map (Test.shown ctxt) ths)
+      | Exn.Exn exn => XML.content_of (YXML.parse_body (Runtime.exn_message exn))));
+in
+  val _ = Test.check "of_concept under a wrapper: the copy, the condition left as its premise"
+    (case result of
+      Exn.Res [th] =>
+        Test.shown ctxt th = "(\<And>x. qH18 x \<Longrightarrow> qR18 x) \<Longrightarrow> qk18 qs18"
+    | _ => false);
+end
+\<close>
+
+text \<open>of_concept and xOF at a proposition with a parameter that leaves a condition: the condition
+  keeps its own parameter (concept B1, 2026-12-27)\<close>
+
+axiomatization qm18 :: "(nat \<Rightarrow> nat) \<Rightarrow> nat kc18" and qQ18 :: "(nat \<Rightarrow> nat) \<Rightarrow> bool"
+    and qU18 :: "nat \<Rightarrow> bool" and qg18 :: "nat \<Rightarrow> nat \<Rightarrow> nat" and qtag18 :: "nat kc18 \<Rightarrow> bool"
+  where qmI18: "qQ18 g \<Longrightarrow> kc18 (qm18 g)"
+    and qtg18: "kc18 M \<Longrightarrow> qtag18 M"
+
+declare qmI18 [concept_intro!]
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  fun eval text =
+    let
+      val toks = Token.explode (Thy_Header.get_keywords' ctxt) Position.none text |> filter Token.is_proper;
+      val refs = the (Scan.read Token.stopper Parse.thms1 toks);
+    in Exn.result (fn () => Attrib.eval_thms ctxt refs) () end;
+  fun probe text expected =
+    let
+      val result = eval text;
+      val _ =
+        Test.out ("  " ^ text ^ ": " ^
+          (case result of
+            Exn.Res ths => commas (map (Test.shown ctxt) ths)
+          | Exn.Exn exn => XML.content_of (YXML.parse_body (Runtime.exn_message exn))));
+    in
+      Test.check ("a parameter that leaves a condition: " ^ text)
+        (case result of Exn.Res [th] => Test.shown ctxt th = expected | _ => false)
+    end;
+  val prop = "\<And>j. qU18 j \<Longrightarrow> kc18 (qm18 (qg18 j))";
+  val expected =
+    "\<lbrakk>\<And>j. qU18 j \<Longrightarrow> qQ18 (qg18 j); qU18 ?j\<rbrakk> \<Longrightarrow> qtag18 (qm18 (qg18 ?j))";
+in
+  val _ = probe ("qtg18[of_concept \"" ^ prop ^ "\"]") expected;
+  val _ = probe ("qtg18[xOF [[concept_fact \"" ^ prop ^ "\"]]]") expected;
+  val _ =
+    probe "qtg18[of_concept \"\<And>j. kc18 (qm18 (qg18 j))\"]"
+      "(\<And>j. qQ18 (qg18 j)) \<Longrightarrow> qtag18 (qm18 (qg18 ?j))";
+end
+\<close>
+
+text \<open>the case tags of a copy, by Rule_Attributes.keep_cases (design A 8): a pruned case leaves no
+  tags that cannot be read; a rule with case names and no count, filled by a fact with a premise,
+  keeps its cases on its case premises\<close>
+
+axiomatization pa18 :: "'a \<Rightarrow> bool" and P18 :: "'a \<Rightarrow> 'b \<Rightarrow> bool"
+
+lemma (in monoid) r1_18 [case_names "" no, concept_export]:
+  "(pa18 x \<Longrightarrow> P) \<Longrightarrow> monoid.one \<S> \<in> monoid.carrier \<S> \<Longrightarrow> P"
+  sorry
+
+lemma two_cases18 [case_names yes no]:
+  "monoid M \<Longrightarrow> monoid N \<Longrightarrow> (P18 M N \<Longrightarrow> R) \<Longrightarrow> (\<not> P18 M N \<Longrightarrow> R) \<Longrightarrow> R"
+  sorry
+
+lemma mz_if18: "A \<Longrightarrow> monoid zint"
+  sorry
+
+text \<open>a rule with case names, its concept premise second, without a count and with consumes 0:
+  filled by xOF; as a note of the theory, in the note of wrap made at its view m and at zint
+  (not the forms that come through monoid.sub).  Without a count the premises in front of pa18
+  are consumed, as the methods read the rule, and a is on pa18; with consumes 0 the same, the
+  count stored.  The note of pzn18 stores 1; the count is 1 in either order of filling\<close>
+
+axiomatization Pu18 Pz18 :: "'a \<Rightarrow> 'b \<Rightarrow> bool"
+
+lemma pu18 [case_names a]: "pa18 x \<Longrightarrow> monoid M \<Longrightarrow> P18 M x"
+  sorry
+
+lemma pz18 [consumes 0, case_names a]: "pa18 x \<Longrightarrow> monoid M \<Longrightarrow> P18 M x"
+  sorry
+
+lemma pun18 [case_names a, concept_export]: "pa18 x \<Longrightarrow> monoid M \<Longrightarrow> Pu18 M x"
+  sorry
+
+lemma pzn18 [consumes 0, case_names a, concept_export]:
+  "pa18 x \<Longrightarrow> monoid M \<Longrightarrow> Pz18 M x"
+  sorry
+
+lemma pa0_18: "pa18 (0::nat)"
+  sorry
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  (*the cases as Rule_Cases.concept_get reads them, each name with its premise*)
+  fun cases th =
+    let
+      val {cases = infos, positions, own_consumes, ...} = Rule_Cases.concept_get ctxt th;
+      val own = subtract (op =) positions (1 upto Thm.nprems_of th) |> drop own_consumes;
+    in
+      map_index (fn (j, ((name, _), _)) =>
+        (name, if j < length own then SOME (Thm.prem_of th (nth own j)) else NONE)) infos
+    end;
+  fun cases_text th =
+    (case Exn.result cases th of
+      Exn.Res cs =>
+        commas (map (fn (name, prem) =>
+          quote name ^ " = " ^ (case prem of SOME t => Test.shown_term ctxt t | NONE => "none")) cs)
+    | Exn.Exn exn => "error: " ^ XML.content_of (YXML.parse_body (Runtime.exn_message exn)));
+  fun gets th = can Rule_Cases.get th andalso can (Rule_Cases.concept_get ctxt) th;
+  (*the count as the methods read it (Rule_Cases.concept_get)*)
+  fun read_count th = Option.map #consumes (try (Rule_Cases.concept_get ctxt) th);
+  fun count_text th =
+    string_of_int (Rule_Cases.get_consumes th) ^
+      (if AList.defined (op =) (Thm.get_tags th) "consumes" then "" else " (none stored)") ^
+      ", read " ^ (case read_count th of SOME k => string_of_int k | NONE => "error");
+  val r1 = @{thm zint.r1_18};
+  val filled = @{thm two_cases18[xOF mz_if18]};
+  val _ = Test.out ("  zint.r1_18: " ^ Test.shown ctxt r1 ^ "; cases " ^ cases_text r1 ^
+    "; consumes " ^ count_text r1);
+  val _ = Test.out ("  two_cases18[xOF mz_if18]: " ^ Test.shown ctxt filled ^ "; cases " ^
+    cases_text filled ^ "; consumes " ^ count_text filled);
+  fun has c th = Term.exists_Const (fn (c', _) => Long_Name.base_name c' = c) (Thm.prop_of th);
+  fun hosted c =
+    (case
+      filter (fn {rule, origin, ...} => is_some origin andalso has c rule andalso
+        not (has "sub" rule)) (Test.notes ctxt "wrap")
+     of
+      [{rule, ...}] => SOME rule
+    | notes =>
+        (Test.out ("  notes of wrap with " ^ c ^ ": " ^ string_of_int (length notes)); NONE));
+  fun at_zint c =
+    (case Test.site ctxt "zint" of
+      SOME full =>
+        (case
+          filter (fn {copy, ...} => has c copy andalso not (has "sub" copy))
+            (Concept_Import.copies_at \<^theory> full)
+         of
+          [{copy, ...}] => SOME copy
+        | es => (Test.out ("  zint " ^ c ^ ": " ^ string_of_int (length es) ^ " entries"); NONE))
+    | NONE => NONE);
+  (*without a count: the premises in front of pa18 consumed, a on pa18*)
+  fun front_consumed th =
+    let
+      val k =
+        find_index (Term.exists_Const (fn (c, _) => Long_Name.base_name c = "pa18"))
+          (Thm.prems_of th);
+    in
+      k >= 0 andalso read_count th = SOME k andalso
+        (case Exn.result cases th of
+          Exn.Res [("a", SOME t)] => t aconv nth (Thm.prems_of th) k
+        | _ => false)
+    end;
+  val untagged =
+    [("pu18[xOF _ mz_if18]", SOME @{thm pu18[xOF _ mz_if18]}),
+     ("pun18 in the note of wrap", hosted "Pu18"),
+     ("pun18 at zint", at_zint "Pu18")];
+  val zero =
+    [("pz18[xOF _ mz_if18]", SOME @{thm pz18[xOF _ mz_if18]}),
+     ("pzn18 in the note of wrap", hosted "Pz18"),
+     ("pzn18 at zint", at_zint "Pz18")];
+  val own_note =
+    (case
+      filter (fn {rule, origin, ...} => is_none origin andalso has "Pz18" rule)
+        (Test.notes ctxt "monoid")
+     of
+      [{rule, ...}] => SOME rule
+    | notes => (Test.out ("  own notes with Pz18: " ^ string_of_int (length notes)); NONE));
+  val orders =
+    [("pz18[xOF pa0_18 mz_if18]", @{thm pz18[xOF pa0_18 mz_if18]}),
+     ("pz18[xOF _ mz_if18, xOF _ pa0_18]", @{thm pz18[xOF _ mz_if18, xOF _ pa0_18]})];
+  val _ = (untagged @ zero @ [("pzn18, its own note", own_note)] @ map (apsnd SOME) orders)
+    |> List.app (fn (label, th) =>
+    Test.out ("  " ^ label ^ ": " ^
+      (case th of
+        SOME th => Test.shown ctxt th ^ "; cases " ^ cases_text th ^ "; consumes " ^ count_text th
+      | NONE => "none")));
+in
+  val _ = Test.check "tags: zint.r1_18, its case no pruned, reads its cases" (gets r1);
+  val _ = Test.check "tags: two_cases18[xOF mz_if18] has yes and no on its two case premises"
+    (case Exn.result cases filled of
+      Exn.Res [("yes", SOME t), ("no", SOME u)] =>
+        forall (Term.exists_Const (fn (c, _) => Long_Name.base_name c = "P18")) [t, u]
+    | _ => false);
+  val _ = Test.check "tags: two_cases18[xOF mz_if18] consumes 2 (design A 8)"
+    (Rule_Cases.get_consumes filled = 2);
+  val _ = untagged |> List.app (fn (label, th) =>
+    Test.check ("tags: " ^ label ^ ", no count: the premises in front of pa18 consumed, a on it")
+      (case th of SOME th => front_consumed th | NONE => false));
+  val _ = (untagged ~~ zero) |> List.app (fn ((_, u), (label, z)) =>
+    Test.check ("tags: " ^ label ^ ", consumes 0: as without a count, the count stored")
+      (case (u, z) of
+        (SOME u, SOME z) =>
+          front_consumed z andalso read_count z = read_count u andalso
+            cases_text z = cases_text u andalso
+            AList.lookup (op =) (Thm.get_tags z) "consumes" =
+              Option.map string_of_int (read_count z)
+      | _ => false));
+  val _ = Test.check "tags: the note of pzn18 stores consumes 1"
+    (case own_note of
+      SOME rule => AList.lookup (op =) (Thm.get_tags rule) "consumes" = SOME "1"
+    | NONE => false);
+  val _ = Test.check "tags: pz18 filled in either order consumes 1"
+    (forall (fn (_, th) => Rule_Cases.get_consumes th = 1 andalso read_count th = SOME 1) orders);
+end
+\<close>
+
+ML \<open>Test.finish ()\<close>
 
 end

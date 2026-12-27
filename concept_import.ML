@@ -34,7 +34,7 @@ sig
   datatype id = Own of serial | Made of string * id
   type note =
    {id: id, rule: thm, sources: Token.src list, through_body: bool, binding: binding option,
-    marked: bool, origin: (thm * term) option}
+    marked: bool, inner: Token.src list, states: bool, origin: (thm * term) option}
   val notes_of: theory -> string -> note list  (*for tests*)
   type copy = {copy: thm, held: thm list, sources: Token.src list}
   val site_names: theory -> string list  (*for tests*)
@@ -72,17 +72,21 @@ structure Idtab = Table(type key = id val ord = id_ord);
   declarations as they are written, a deletion among them is one whose first argument is del;
   through_body: a note made at an instance in a concept, or made of such a note: no instance in
   a concept takes it; binding: the name of its fact below the concept, by which a site binds its
-  copy; marked: by concept_export, so that every site binds it; origin: of a note made at a
-  site, the rule of the concept that it comes from and the term on which that rule stands in
-  it, in the variables of the note*)
+  copy; marked: by concept_export, so that every site binds it; inner: the attributes written
+  inside concept_export, which act on the copy after the declarations (2 of
+  CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md); states: the command of the note states the fact,
+  so that what its inner attributes leave of the copy is bound by the name; origin: of a note
+  made at a site, the rule of the concept that it comes from and the term on which that rule
+  stands in it, in the variables of the note*)
 type note =
  {id: id, rule: thm, sources: Token.src list, through_body: bool, binding: binding option,
-  marked: bool, origin: (thm * term) option};
+  marked: bool, inner: Token.src list, states: bool, origin: (thm * term) option};
 
 
 (* handlers *)
 
-(*a declaration of a copy.  source: its values as they go with the copy (carried_source);
+(*a declaration of a copy, or, for an inner attribute, of the theorem that the attributes before
+  it have left of the copy.  source: its values as they go with the copy (carried_source);
   through_body: the copy is made at an instance in a concept, or of a note made at one*)
 type declaration = {copy: thm, source: Token.src, through_body: bool};
 
@@ -127,7 +131,8 @@ withtype handler =
 
 (*What a site holds of a rule on a structure term.  copy: the copy made last, which is what
   of_concept gives; held: every copy that the site has held for it, the copy among them: a
-  deletion reaches them all; declarations: what they got, by the note that gave it*)
+  deletion reaches them all; declarations: what they got, by the note that gave it, the inner
+  attributes among them.  Nothing that an inner attribute gives is kept*)
 type site_copy = {copy: thm, held: thm list, declarations: (id * Token.src list) list};
 
 (*what a site holds, as it is shown*)
@@ -157,8 +162,8 @@ fun at_body_instance (Body _) = true
   what is recorded of their groups, see by_one_way; copies: what it holds, not what it only
   binds by a name, by the structure term and the proposition of the rule of the concept; made:
   the notes made there for the host, by the same key, each as its rule and the term of its
-  origin; named: the names by which it has bound copies, each with the concept of the table of
-  their rules and their keys*)
+  origin; named: the names by which it has bound copies, or what the inner attributes of a note
+  left of them, each with the concept of the table of their rules and their keys*)
 type site =
  {name: string, theorem: thm, kind: kind, prefix: (string * bool) list,
   processed: unit Idtab.table, passed: unit Idtab.table, copies: site_copy Termtab.table,
@@ -173,9 +178,11 @@ fun dest_key key = apfst Logic.dest_term (Logic.dest_implies key);
 
 (* data *)
 
-fun trim_note ({id, rule, sources, through_body, binding, marked, origin}: note) : note =
+fun trim_note ({id, rule, sources, through_body, binding, marked, inner, states, origin}: note)
+    : note =
   {id = id, rule = Thm.trim_context rule, sources = (map o map) Token.trim_context sources,
    through_body = through_body, binding = binding, marked = marked,
+   inner = (map o map) Token.trim_context inner, states = states,
    origin = Option.map (apfst Thm.trim_context) origin};
 
 fun trim_copy ({copy, held, declarations}: site_copy) : site_copy =
@@ -303,9 +310,9 @@ structure Index = Theory_Data
 
 fun notes_of thy C : note list =
   these (Symtab.lookup (#tables (Data.get thy)) C)
-  |> map (fn {id, rule, sources, through_body, binding, marked, origin} =>
+  |> map (fn {id, rule, sources, through_body, binding, marked, inner, states, origin} =>
       {id = id, rule = Thm.transfer thy rule, sources = sources, through_body = through_body,
-       binding = binding, marked = marked,
+       binding = binding, marked = marked, inner = inner, states = states,
        origin = Option.map (apfst (Thm.transfer thy)) origin});
 
 fun add_notes notes =
@@ -859,23 +866,14 @@ val taking_apart =
 fun holds_at thy (props: term list lazy) (context: Proof.context lazy) : term -> bool =
   let
     val known = Lazy.lazy (fn () => given_by thy (Lazy.force props));
-    val answers = Synchronized.var "Concept_Import.holds_at" (Termtab.empty: bool Termtab.table);
-    fun search goal =
+    val search = Termtab.term_cache (fn goal =>
       let val {context = ctxt, fix, ...} = Concept_Type.fix_schematics (Lazy.force context) [goal]
       in
         is_some
           (Concept_Search.search_unconditional (Concept_Fact.bounded_simplifier ctxt) ctxt
             (fix goal))
-      end;
-  in
-    fn goal =>
-      member (op aconv) (Lazy.force known) goal orelse
-      (case Termtab.lookup (Synchronized.value answers) goal of
-        SOME answer => answer
-      | NONE =>
-          let val answer = search goal
-          in Synchronized.change answers (Termtab.update (goal, answer)); answer end)
-  end;
+      end);
+  in fn goal => member (op aconv) (Lazy.force known) goal orelse search goal end;
 
 (*What gives the concept fact of a site, or the concept fact that of_concept is given.
   theorem: prems ==> D t; a site has at most one premise, q.  view: the premise is that of the
@@ -923,7 +921,7 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
         SOME fact => fact
       | NONE => raise THM ("No concept fact to import at", 0, [theorem]));
     val cprems = Thm.cprems_of theorem';
-    val (prems, ctxt2) = Assumption.add_assumes cprems ctxt1;
+    val (prems, ctxt2) = fold_map Thm.assume_hyps cprems ctxt1;
     val assumed = cprems ~~ prems;
     val fact = Drule.implies_elim_list theorem' prems;
     val base = Concept_Type.base_name thy;
@@ -953,8 +951,9 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
         (Lazy.value (Thm.prop_of fact :: map (Thm.term_of o #1) assumed @ the_list ambient'))
         (Lazy.lazy (fn () =>
           let
-            val ctxt = Lazy.force apart;
-            val concept_prem = map (Thm.assume o Thm.cterm_of ctxt) (the_list ambient');
+            val ctxt' = Lazy.force apart;
+            val (concept_prem, ctxt) =
+              fold_map (Thm.assume_hyps o Thm.cterm_of ctxt') (the_list ambient') ctxt';
           in
             ctxt
             |> taking_apart Concept_Reasoner.Host_Premise concept_prem
@@ -1039,23 +1038,20 @@ fun settled {all} eqs th =
           else @{thm refl} RSN (k + 1, th))
     end) eqs th;
 
-(*a rule without the cases at these positions: the names of the cases and of their hypotheses
-  are lists by ";" in its tags (Rule_Cases)*)
-fun drop_cases [] th = th
-  | drop_cases ks th =
-      Thm.map_tags (map (fn (tag, value) =>
-        if tag = "case_names" orelse tag = "cases_hyp_names" then
-          (tag,
-            space_explode ";" value |> map_index I |> filter_out (member (op =) ks o #1)
-            |> map #2 |> space_implode ";")
-        else (tag, value))) th;
+(*the rule with premise i, from 0, in front, its tags kept: a stored count that does not reach it
+  grows by one, also from 0 (7.2 of the fact plan): in front it is consumed, as a rule read
+  without a count counts it (Rule_Cases.concept_get)*)
+fun premise_in_front i rule =
+  Drule.rearrange_prems [i] rule
+  |> Rule_Cases.save rule
+  |> i >= Rule_Cases.get_consumes rule ? Concept_Package.shift_consumes 1;
 
 (*The copy of a rule (5.3, "the function"), made in the context ctxt of the place: its first
   concept premise filled by the fact of its group, its own variables fixed, rewritten once by
   the selector Simpset (for a cong rule with a subscript premise, the first form that is still a
   cong rule: see rewritten), True taken out of the inside of each premise and the premises then
-  True pruned (6.4, step 3), exported.  The tags of the rule are kept, with what it consumes
-  less the premises that are gone, without the cases of the pruned premises, and its name
+  True pruned (6.4, step 3), exported.  The tags of the rule are kept as xOF keeps them, by
+  Rule_Attributes.keep_cases on the rule with premise i in front, and so is its name
   hint.  Where the steps of the rewriting do not suffice it leaves the rule as filled.  i: the
   number of the concept premise that is filled, the first for a note.  u: the term on which the
   rule of the concept stands there; for a note made at a site it is given in the variables of
@@ -1146,42 +1142,32 @@ fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: p
         where a subscript premise has become equations)*)
       val own = map (not o Concept_Reasoner.is_concept_premise thy) (Thm.prems_of rewritten);
       val pruned = filter (nth own) true_at |> map (fn k => length (filter I (take k own)));
-      val in_rule = map (fn k => if k < i - 1 then k else k + 1) true_at;
-      (*what a rule consumes is counted from the front, the concept premises among them (7.2
-        of the fact plan): a positive count loses the filled premise and the pruned ones where
-        it counts them, and gains the premises in front.  The cases are those of the own
-        premises after the own ones that it consumes (Rule_Cases.concept_get)*)
-      val n = Rule_Cases.get_consumes rule;
-      val shift =
-        if n < 1 then 0
-        else in_front - (if i <= n then 1 else 0) - length (filter (fn p => p < n) in_rule);
-      val own_consumes = #own_consumes (Rule_Cases.concept_get ctxt rule);
-      val unnamed =
-        map_filter (fn k => if k < own_consumes then NONE else SOME (k - own_consumes)) pruned;
-      fun tagged by =
-        Rule_Cases.save rule
-        #> Concept_Package.shift_consumes by
-        #> drop_cases unnamed
+      (*the rule with premise i in front, as concept_premise_in_front moves it: the copy fills it
+        with the premises in front, the pruned ones by TrueI*)
+      val rule' = premise_in_front (i - 1) rule;
+      fun tagged front =
+        Rule_Attributes.keep_cases ctxt rule' ((1, front - 1) :: map (fn k => (k + 2, ~1)) true_at)
         #> Concept_Package.save_hint rule;
       (*the variables from zero, those of the term and of the terms with them; the tags*)
-      fun normal by th =
-        let
-          val ths =
-            Conjunction.intr_balanced
+      fun normal front th =
+        let val term_of = Thm.term_of o Drule.dest_term in
+          (case
+            Drule.zero_var_indexes_list
               (th :: map (Drule.mk_term o Thm.cterm_of ctxt o thaw) (u' :: rewritten_terms))
-            |> Drule.zero_var_indexes
-            |> Conjunction.elim_balanced (length rewritten_terms + 2);
-          val term_of = Thm.term_of o Drule.dest_term;
-        in (tagged by (hd ths), term_of (nth ths 1), map term_of (drop 2 ths)) end;
+           of
+            th' :: tm :: tms => (tagged front th', term_of tm, map term_of tms)
+          | _ => raise Match)
+        end;
       val exported = export within;
-      val (copy, landing, terms'') = normal shift exported;
+      val (copy, landing, terms'') = normal in_front exported;
     in
       {copy = copy, terms = terms'',
-       fixed = fn () => tagged shift (discharge within),
+       fixed = fn () => tagged in_front (discharge within),
        hosted =
         (case ambient of
           NONE => Lazy.value (copy, landing, terms'')
-        | SOME prem => Lazy.lazy (fn () => normal (shift + 1) (Thm.implies_intr prem exported))),
+        | SOME prem =>
+            Lazy.lazy (fn () => normal (in_front + 1) (Thm.implies_intr prem exported))),
        pruned = pruned}
     end)
   end;
@@ -1252,9 +1238,10 @@ fun proof_holds ctxt ({thaw, ...}: prepared) fact =
           let
             val {context = ctxt', freeze, ...} = Lazy.force fixing;
             val fact' = freeze fact;
-            val prems = map (Thm.assume o Thm.cterm_of ctxt') (Thm.prems_of fact');
+            val (prems, ctxt'') =
+              fold_map (Thm.assume_hyps o Thm.cterm_of ctxt') (Thm.prems_of fact') ctxt';
           in
-            ctxt'
+            ctxt''
             |> taking_apart Concept_Reasoner.Internal_Call
                 (Drule.implies_elim_list fact' prems :: prems)
             |> Concept_Search.with_premises prems
@@ -1298,11 +1285,24 @@ fun proof_copy ({prepared, whole, apart, ...}: parts) i arg terms rule : made op
 
 (** a call **)
 
+(*An inner attribute as a site has judged it: one with a handler, which the handler declares on
+  the theorem at hand; a deletion with a handler, with the copies held under the key that it
+  reaches, which it is handed where the theorem at hand states the copy; one without a handler,
+  applied itself*)
+datatype inner_item =
+  Declared of handler * Token.src |
+  Deleted of handler * Token.src * thm list |
+  Applied of Token.src;
+
 (*what a call declares, in the order in which it takes effect: the declarations of a handler,
-  one for a handler that is not gathered; or the attribute itself on a copy.  Each declaration
-  goes with the rule of the concept that it imports, which an error names*)
+  one for a handler that is not gathered; or the attribute itself on a copy; or the inner
+  attributes of a note on its copy, each on what the one before left (By_Inner).  Each goes with
+  the rule of the concept that it imports, which an error names.  named: the note, where what
+  its inner attributes leave is bound by the name of its fact*)
 datatype step =
-  By_Handler of handler * (thm * declaration) list | By_Attribute of thm * declaration;
+  By_Handler of handler * (thm * declaration) list | By_Attribute of thm * declaration |
+  By_Inner of
+   {rule: thm, copy: thm, through_body: bool, items: inner_item list, named: id option};
 
 (*what a site does with a declaration of a note: an addition goes to its handler, a deletion
   to its handler on the copy that the site holds, an attribute without a handler is applied
@@ -1315,8 +1315,6 @@ datatype step =
   it all the same: its own instances may have no variable left in those premises*)
 datatype action = Add | Delete | Attribute | Hold | Unshown | Skip;
 
-fun written_name b = Long_Name.implode (map #1 (Binding.path_of b) @ [Binding.name_of b]);
-
 fun under (segments: (string * bool) list) b =
   fold_rev (fn (qualifier, mandatory) => Binding.qualify mandatory qualifier) segments b;
 
@@ -1327,10 +1325,12 @@ fun structure_of thy prop = #2 (the (dest_fact thy prop));
 fun note_structure thy = structure_of thy o Thm.major_prem_of;
 
 (*the term on which the rule of the concept stands for a note made at a site, where the first
-  premise of the note is filled on the structure term u: the landing of the note, its structure
-  term s so instantiated*)
+  premise of the note is filled on the structure term u, in schematic variables: the landing of
+  the note, its structure term s so instantiated, the variables of the note apart from those of u*)
 fun landing_on thy (s, landing) u =
-  Envir.subst_term (Pattern.match thy (s, u) (Vartab.empty, Vartab.empty)) landing;
+  let val apart = Logic.incr_indexes ([], Term.maxidx_of_term u + 1) in
+    Envir.subst_term (Pattern.match thy (apart s, u) (Vartab.empty, Vartab.empty)) (apart landing)
+  end;
 
 (*the concept of the table of a rule: that of its first premise*)
 fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
@@ -1343,15 +1343,21 @@ fun concept_premise thy rule =
   the notes in the order of the tables, the root first, each with its concept, the structure
   term of its group and the fact of the group; concepts: those of the groups, the root first.
   A note gets a copy where it has an addition whose handler declares at the place (at a view,
-  any addition with a handler), or is marked; the copies are all made from the
-  theory as it is, then the declarations follow in the order of the notes (5.3, "the order of
-  the declarations of a call").  A trivial or empty copy is as none, also where it is marked:
-  it gets no declaration and no name, and the host no note.  An addition may be on hold
+  any addition with a handler), is marked, or has inner attributes; the copies are all made
+  from the theory as it is, then the declarations follow in the order of the notes (5.3, "the
+  order of the declarations of a call").  A trivial or empty copy is as none, also where it is
+  marked: it gets no declaration and no name, and the host no note.  An addition may be on hold
   (Hold).  A deletion gets no copy: it acts on every copy held under its key, those that this
   call has declared before among them, or, for a handler with deletion_where_added, only where
   the key got its attribute.
   An addition is declared where its handler needs it and the copy shows its structure
   (shows_structure).
+  The inner attributes of a note follow its declarations, the first on the copy, each on what
+  the one before left (2 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md); one with a handler is
+  judged as one beside the mark, on the copy, and declared on the theorem at hand; a deletion
+  among them is handed every copy held under the key where the theorem at hand states the copy,
+  else that theorem.  Of the notes of a fact by one name, what the inner attributes of the one
+  whose command states the fact leave is bound by the name, else the copy.
   prefix: the segments under which copies are bound by names; with it, a note marked by
   concept_export gets its copy whatever the handlers say, with every declaration of the note
   but those on hold, and the copies of a fact are bound together by its name, as full_name and
@@ -1407,23 +1413,27 @@ fun import_notes thy
       in not (null matched) andalso subset (op =) (matched, pruned) end;
     (*for each note: its key; whether it is marked here, and the name of its fact, none in a call
       without names; the rule of the concept; its copy here, none where it gets none or it is
-      trivial or empty; whether the copy gives its fact the name; what is done with each of its
-      declarations*)
+      trivial or empty; whether the copy gives its fact the name; whether what it leaves is named:
+      what its inner attributes leave, bound by that name as its command states the fact; what is
+      done with each of its declarations and of its inner attributes, these judged as beside the
+      mark*)
     val judged =
-      todo |> map (fn (A, u, fact, note as {rule, sources, origin, ...}: note) =>
+      todo |> map (fn (A, u, fact, note as {rule, sources, inner, origin, ...}: note) =>
         let
           (*the rule of the concept, and the term on which it stands here: for a note made
             at a site, that of the note as the fact instantiates it*)
+          val u0 = #thaw prepared u;
           val (original, u') =
             (case origin of
-              NONE => (rule, u)
+              NONE => (rule, u0)
             | SOME (original, landing) =>
-                (original, landing_on thy (note_structure thy rule, landing) u));
+                (original, landing_on thy (note_structure thy rule, landing) u0));
           val marked = is_some prefix andalso #marked note;
           val binding = if is_some prefix then #binding note else NONE;
-          val terms = values_of sources;
+          val written = sources @ inner;
+          val terms = values_of written;
           val copy =
-            if not (marked orelse adds_here sources) then NONE
+            if not (marked orelse adds_here sources orelse not (null inner)) then NONE
             else
               (case origin of
                 NONE => make 1 (u, false, Lazy.force fact) terms rule
@@ -1435,7 +1445,7 @@ fun import_notes thy
             arguments)*)
           val theorem_copies =
             Lazy.lazy (fn () =>
-              theorems_of sources |> map (fn th =>
+              theorems_of written |> map (fn th =>
                 (th, Lazy.lazy (fn () =>
                   (case concept_premise thy th of
                     0 => NONE
@@ -1453,7 +1463,7 @@ fun import_notes thy
                 in carried_source (fn () => terms ~~ #2 (form made)) copy_of source end
             | NONE => source);
           val shown =
-            sources |> map (fn source =>
+            written |> map (fn source =>
               Lazy.lazy (fn () =>
                 (case (handler source, copy) of
                   (SOME h, SOME {copy, ...}) => shows_structure ctxt h copy
@@ -1470,21 +1480,22 @@ fun import_notes thy
             the note; or that of the concept, where the site that made the note has not declared
             the rule of the note, as a match of it shows no structure*)
           val generals =
-            sources |> map (fn source =>
+            written |> map (fn source =>
               Lazy.lazy (fn () =>
                 (case (origin, handler source) of
                   (SOME _, SOME h) => if shows_structure ctxt h rule then rule else original
                 | _ => rule)));
-          fun decide source (general, shown) =
+          val (beside, within) = chop (length sources) (generals ~~ shown);
+          fun decide as_marked source (general, shown) =
             (case (handler source, is_deletion source, copy) of
               (SOME _, true, _) => Delete
             | (SOME (h as {needed, ...}), false, SOME {copy, fixed, pruned, ...}) =>
-                if not (marked orelse declares_here source) then Skip
+                if not (as_marked orelse declares_here source) then Skip
                 else if not (null pruned) andalso matched_pruned h rule pruned then Hold
                 else if at_site andalso #1 (Token.name_of_src source) = concept_intro_name andalso
                   Concept_Reasoner.leaves_variable_without_value thy copy
                 then Unshown
-                else if marked then Add
+                else if as_marked then Add
                 else if Lazy.force restates then Skip
                 else if
                   needed ctxt
@@ -1492,7 +1503,7 @@ fun import_notes thy
                      holds = holds}
                 then if Lazy.force shown then Add else Unshown
                 else Skip
-            | (NONE, _, SOME _) => if marked then Attribute else Skip
+            | (NONE, _, SOME _) => if as_marked then Attribute else Skip
             | _ => Skip);
           val earns =
             (case (binding, copy) of
@@ -1504,12 +1515,14 @@ fun import_notes thy
                     is_changed thy
                       {general = Thm.prop_of (Lazy.force general), copy = Thm.prop_of copy} andalso
                     Lazy.force shown)
-                  (sources ~~ (generals ~~ shown))
+                  (sources ~~ beside)
             | _ => false);
         in
-          {concept = A, key = copy_key (#thaw prepared u', Thm.prop_of original), note = note,
+          {concept = A, key = copy_key (u', Thm.prop_of original), note = note,
            marked = marked, binding = binding, original = original, copy = copy, earns = earns,
-           decided = sources ~~ map2 decide sources (generals ~~ shown), carried = carried}
+           left_named = is_some binding andalso #states note andalso not (null inner),
+           decided = sources ~~ map2 (decide marked) sources beside,
+           decided_inner = inner ~~ map2 (decide true) inner within, carried = carried}
         end);
 
     (* the named copies *)
@@ -1530,16 +1543,21 @@ fun import_notes thy
     fun same_rule ((SOME h, _), (SOME h', _)) = h = h'
       | same_rule _ = false;
     (*the facts: the notes of a concept with a copy by the name of their fact, in the order of
-      the notes, each with the copies that get the name, all or none, by their keys; for a rule
-      that is noted twice, the copy of the later note takes the place of the first*)
+      the notes, each with the copies that get the name, all or none, by their keys, and the
+      note whose inner attributes give the theorem bound instead of the copy; for a rule that is
+      noted twice, the copy of the later note takes the place of the first, and that note stays
+      the one whose command states the fact*)
     val facts =
-      fold (fn {concept = A, key, binding, original, copy, earns, ...} =>
+      fold (fn {concept = A, key, note = {id, ...}: note, binding, original, copy, earns,
+          left_named, ...} =>
         (case (binding, copy) of
           (SOME b, SOME {copy, ...}) =>
-            AList.map_default (op =) ((A, written_name b), (b, []))
+            AList.map_default (op =) ((A, Binding.long_name_of b), (b, []))
               (apsnd
-                (AList.map_default same_rule ((hint original, original), (copy, key, false))
-                  (fn (_, _, earned) => (copy, key, earned orelse earns))))
+                (AList.map_default same_rule
+                  ((hint original, original), (copy, key, false, NONE))
+                  (fn (_, _, earned, by) =>
+                    (copy, key, earned orelse earns, if left_named then SOME id else by))))
         | _ => I)) judged []
       |> rev |> map (fn ((A, _), (b, rules)) =>
           let
@@ -1548,7 +1566,8 @@ fun import_notes thy
             val named = map #2 (if several then filter (meant o #2 o #1) rules' else rules');
           in
             (A, b,
-              if exists #3 named then map (fn (copy, key, _) => (copy, key)) named else [])
+              if exists #3 named then map (fn (copy, key, _, by) => (copy, key, by)) named
+              else [])
           end);
     fun position A = find_index (fn A' => A' = A) concepts;
     (*The segment of the concept must be written where the name without it means a fact of
@@ -1560,9 +1579,12 @@ fun import_notes thy
       |-> fold (fn (A, b, copies) => fn (taken, segments) =>
         let
           val under_prefix = Long_Name.implode (map #1 (the prefix));
-          val short = Long_Name.append under_prefix (written_name b);
+          val short = Long_Name.append under_prefix (Binding.long_name_of b);
           fun means_another q =
-            let val current = Facts.intern stored_facts (Long_Name.append q (written_name b)) in
+            let
+              val current =
+                Facts.intern stored_facts (Long_Name.append q (Binding.long_name_of b));
+            in
               Facts.defined stored_facts current andalso
                 (case Symtab.lookup named current of
                   SOME (A', _) => position A' > position A
@@ -1573,11 +1595,12 @@ fun import_notes thy
         in
           (*an entry without copies leaves the short name to the next*)
           ((not mandatory andalso not (null copies)) ? cons short) taken
-          |> rpair (((A, written_name b), mandatory) :: segments)
+          |> rpair (((A, Binding.long_name_of b), mandatory) :: segments)
         end);
     fun segment A b =
-      (Long_Name.base_name A, the (AList.lookup (op =) segments (A, written_name b)));
-    (*a name that is bound already stays as it is, and the copy has none*)
+      (Long_Name.base_name A, the (AList.lookup (op =) segments (A, Binding.long_name_of b)));
+    (*a name that is bound already stays as it is, and the copy has none.  Each copy bound
+      with the note whose inner attributes give the theorem bound instead (bound_theorems)*)
     val (bound, named') =
       (facts, ([], named)) |-> fold (fn (A, b, copies) => fn (bound, named) =>
         let
@@ -1587,7 +1610,7 @@ fun import_notes thy
           if null copies orelse Facts.defined stored_facts name orelse Symtab.defined named name
           then (bound, named)
           else
-            ((binding, map (mark_imported o #1) copies) :: bound,
+            ((binding, map (fn (copy, _, by) => (mark_imported copy, by)) copies) :: bound,
               Symtab.update (name, (A, map #2 copies)) named)
         end);
 
@@ -1621,20 +1644,24 @@ fun import_notes thy
       end;
     val ((copies', made', rev_notes), (gathered, steps)) =
       ((copies, made, []), ([], []))
-      |> fold (fn {concept = A, key, note = {id, sources, through_body, ...}: note, marked,
-          binding, original, copy, decided, carried, ...} =>
+      |> fold (fn {concept = A, key, note = {id, sources, inner, states, through_body, ...}: note,
+          marked, binding, original, copy, left_named, decided, decided_inner, carried, ...} =>
         fn ((copies, made, rev_notes), pending) =>
           let
             val through_body' = at_body_instance kind orelse through_body;
             val additions =
               map_filter (fn (source, action) =>
-                if action = Add orelse action = Attribute then SOME source else NONE) decided;
-            val on_hold = exists (fn (_, action) => action = Hold) decided;
-            (*the site holds what it declares, is marked, or is on hold, and not what it only
-              binds by a name: of_concept makes that at the structure that it is asked for.  Under
-              the key every copy stays, also when a later note of the same rule comes*)
+                if action = Add orelse action = Attribute then SOME source else NONE)
+                (decided @ decided_inner);
+            val on_hold = exists (fn (_, action) => action = Hold) (decided @ decided_inner);
+            (*the site holds what it declares, is marked, is on hold, or has inner attributes,
+              and not what it only binds by a name: of_concept makes that at the structure that
+              it is asked for.  Under the key every copy stays, also when a later note of the
+              same rule comes*)
             val copies' =
-              (case (not (null additions) orelse on_hold orelse marked, copy) of
+              (case
+                (not (null additions) orelse on_hold orelse marked orelse not (null inner), copy)
+               of
                 (true, SOME {copy, ...}) =>
                   copies
                   |> Termtab.map_default (key, {copy = copy, held = [], declarations = []})
@@ -1643,6 +1670,12 @@ fun import_notes thy
                        {copy = copy, held = insert Thm.eq_thm_prop copy held,
                         declarations = declarations @ [(id, additions)]})
               | _ => copies);
+            (*the copies held under the key that a deletion reaches*)
+            fun reached source =
+              (case Termtab.lookup copies' key of
+                SOME {held, declarations, ...} =>
+                  if reaches source declarations then map (Thm.transfer thy) held else []
+              | NONE => []);
             val pending' =
               pending |> fold (fn (source, action) =>
                 (case action of
@@ -1650,15 +1683,9 @@ fun import_notes thy
                 | Hold => I
                 | Unshown => I
                 | Delete =>
-                    (case Termtab.lookup copies' key of
-                      SOME {held, declarations, ...} =>
-                        if not (reaches source declarations) then I
-                        else
-                          fold (fn th => declare original Delete source
-                              {copy = Thm.transfer thy th, source = source,
-                               through_body = through_body'})
-                            held
-                    | NONE => I)
+                    fold (fn th => declare original Delete source
+                        {copy = th, source = source, through_body = through_body'})
+                      (reached source)
                 | _ =>
                     (case copy of
                       SOME {copy, ...} =>
@@ -1666,24 +1693,57 @@ fun import_notes thy
                           {copy = mark_imported copy, source = carried at_place source,
                            through_body = through_body'}
                     | NONE => I))) decided;
+            (*the inner attributes on the copy, after its declarations; the additions that wait
+              are handed over before inner attributes with a deletion*)
+            val pending'' =
+              (case (inner, copy) of
+                (_ :: _, SOME {copy, ...}) =>
+                  let
+                    val items =
+                      decided_inner |> map_filter (fn (source, action) =>
+                        (case action of
+                          Add => SOME (Declared (the (handler source), carried at_place source))
+                        | Delete => SOME (Deleted (the (handler source), source, reached source))
+                        | Attribute => SOME (Applied (carried at_place source))
+                        | _ => NONE));
+                    val step =
+                      By_Inner
+                       {rule = original, copy = mark_imported copy, through_body = through_body',
+                        items = items, named = if left_named then SOME id else NONE};
+                  in
+                    pending'
+                    |> exists (fn Deleted _ => true | _ => false) items ? flush
+                    |> apsnd (cons step)
+                  end
+              | _ => pending');
             fun sources_but actions =
               map_filter (fn (source, action) =>
-                if member (op =) actions action then NONE else SOME source) decided;
-            (*what the note of the host has of the declarations, and whether the site makes
-              its rule now: a view from every copy where an addition not on hold is left or it
-              is marked, an instance in a concept from a copy with an addition that it declares
-              or that is Unshown, or marked.  A note without a copy gives the host its deletions
-              only*)
-            val (kept, makes) =
+                if member (op =) actions action then NONE else SOME source);
+            (*what the note of the host has of the declarations and the inner attributes, and
+              whether the site makes its rule now: a view from every copy where an addition not
+              on hold is left, an inner attribute is left, or it is marked, an instance in a
+              concept from a copy with an addition that it declares or that is Unshown, with an
+              inner attribute left, or marked.  A note without a copy gives the host its
+              deletions only*)
+            val (kept, kept_inner, makes) =
               (case (kind, copy) of
                 (View _, SOME _) =>
-                  let val kept = sources_but [Hold]
-                  in (kept, marked orelse adds_here kept) end
-              | (View _, NONE) => (filter is_deletion sources, false)
+                  let
+                    val kept = sources_but [Hold] decided;
+                    val kept_inner = sources_but [Hold] decided_inner;
+                  in (kept, kept_inner, marked orelse adds_here kept orelse not (null kept_inner))
+                  end
+              | (View _, NONE) => (filter is_deletion sources, [], false)
               | (Body _, _) =>
-                  let val kept = sources_but [Skip, Hold]
-                  in (kept, marked orelse exists (not o is_deletion) kept) end
-              | _ => ([], false));
+                  let
+                    val kept = sources_but [Skip, Hold] decided;
+                    val kept_inner =
+                      if is_some copy then sources_but [Skip, Hold] decided_inner else [];
+                  in
+                    (kept, kept_inner,
+                      marked orelse exists (not o is_deletion) kept orelse not (null kept_inner))
+                  end
+              | _ => ([], [], false));
             val made' =
               (case (makes, copy) of
                 (true, SOME {hosted, ...}) =>
@@ -1699,16 +1759,19 @@ fun import_notes thy
             (*the note for the host, its sources as they go with its rule; for a note of
               deletions alone its rule is that of the note that the site has made under the key*)
             val rev_notes' =
-              (case (not (null kept) orelse marked andalso is_some copy,
-                  Termtab.lookup made' key) of
+              (case
+                (not (null kept) orelse not (null kept_inner) orelse marked andalso is_some copy,
+                  Termtab.lookup made' key)
+               of
                 (true, SOME (th, landing)) =>
                   trim_note
                    {id = Made (name, id), rule = th, sources = map (carried for_host) kept,
                     through_body = through_body',
                     binding = binding', marked = marked,
+                    inner = map (carried for_host) kept_inner, states = states,
                     origin = SOME (original, landing)} :: rev_notes
               | _ => rev_notes);
-          in ((copies', made', rev_notes'), pending') end) judged;
+          in ((copies', made', rev_notes'), pending'') end) judged;
     (*the keys under which a copy is held or has a name since this call*)
     val keys =
       map_filter (fn {key, ...} =>
@@ -1753,7 +1816,7 @@ fun group_of thy (prepared: prepared) (A, u, _: thm lazy, {rule, origin, ...}: n
     NONE => (A, #thaw prepared u)
   | SOME (original, landing) =>
       (table_concept thy original,
-        #thaw prepared (landing_on thy (note_structure thy rule, landing) u)));
+        landing_on thy (note_structure thy rule, landing) (#thaw prepared u)));
 
 fun find_group thy groups (A, u) =
   find_first (fn (A', u', _: way) => A = A' andalso Pattern.equiv thy (u', u)) groups;
@@ -2040,7 +2103,7 @@ fun site_text thy ({name, kind, prefix, ...}: site) ctxt =
         val {pos, ...} =
           the (find_first (fn declared => #name declared = name)
             (Concept_Instance.declared_instances thy));
-      in "the instance " ^ quote (space_implode "." (map #1 prefix)) ^ Position.here pos end);
+      in "the instance " ^ quote (Long_Name.implode (map #1 prefix)) ^ Position.here pos end);
 
 (*the line under an error of a step (10.1).  into: the place of its call*)
 fun importing ctxt step into =
@@ -2048,7 +2111,8 @@ fun importing ctxt step into =
     val rules =
       (case step of
         By_Handler (_, declarations) => map #1 declarations
-      | By_Attribute (th, _) => [th])
+      | By_Attribute (th, _) => [th]
+      | By_Inner {rule, ...} => [rule])
       |> distinct Thm.eq_thm_prop |> map (rule_text ctxt);
   in
     "The above error occurred while importing " ^
@@ -2056,23 +2120,56 @@ fun importing ctxt step into =
       " into " ^ into ctxt
   end;
 
-(*the steps of calls on a theory, a level of an open block, or the context of a proof, each
+(*the inner attributes of a note as attributes on the theorem at hand: a deletion is handed the
+  copies held where that theorem states the copy, else that theorem (5 of
+  CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md)*)
+fun inner_attribute copy through_body item : attribute =
+  let fun declaration source th = {copy = th, source = source, through_body = through_body} in
+    (case item of
+      Declared ({declare, ...}, source) =>
+        Thm.declaration_attribute (fn th => declare [declaration source th])
+    | Deleted ({declare, ...}, source, held) =>
+        Thm.declaration_attribute (fn th =>
+          declare (map (declaration source) (if Thm.eq_thm_prop (th, copy) then held else [th])))
+    | Applied source => fn (context, th) =>
+        Attrib.attribute (Context.proof_of context) source (context, th))
+  end;
+
+(*The steps of calls on a theory, a level of an open block, or the context of a proof, each
   call with its place, as the line under an error names it; no position is shown, as where a
-  locale is activated.  Not visible, the steps are also neither warned of nor refused where they
-  take no effect (Concept_Reasoner.on_theory)*)
+  locale is activated.  The line follows every failure of a step, an interrupt aside, under what
+  the toplevel prints for it.  Not visible, the steps are also neither warned of nor refused
+  where they take no effect (Concept_Reasoner.on_theory).  It gives, for each call, what the
+  inner attributes of each named note have left*)
 fun apply_steps (calls: ((Proof.context -> string) * step list) list) context =
   let
-    fun apply into step context =
+    fun run step context =
       (case step of
-        By_Handler ({declare, ...}, declarations) => declare (map #2 declarations)
-      | By_Attribute (_, declaration) => apply_attribute [declaration]) context
-      handle ERROR msg => cat_error msg (importing (Context.proof_of context) step into);
+        By_Handler ({declare, ...}, declarations) => ([], declare (map #2 declarations) context)
+      | By_Attribute (_, declaration) => ([], apply_attribute [declaration] context)
+      | By_Inner {copy, through_body, items, named, ...} =>
+          fold (uncurry o Thm.apply_attribute o inner_attribute copy through_body) items
+            (copy, context)
+          |>> (fn th => map (rpair th) (the_list named)));
+    fun apply into step (left, context) =
+      (case Exn.result (run step) context of
+        Exn.Res (left', context') => (left' @ left, context')
+      | Exn.Exn exn =>
+          let val ctxt = Context.proof_of context in
+            cat_error (Runtime.exn_message (Runtime.exn_context (SOME ctxt) exn))
+              (importing ctxt step into)
+          end);
   in
     context
     |> Context_Position.set_visible_generic false
-    |> fold (fn (into, steps) => fold (apply into) steps) calls
-    |> Context_Position.restore_visible_generic context
+    |> fold_map (fn (into, steps) => fn context' => fold (apply into) steps ([], context')) calls
+    ||> Context_Position.restore_visible_generic context
   end;
+
+(*the theorems of a name: each copy, or what the inner attributes of the note with it have left
+  in the call (apply_steps)*)
+fun bound_theorems left =
+  map (fn (copy, NONE) => copy | (_, SOME id) => mark_imported (the (AList.lookup (op =) left id)));
 
 fun number_of_groups taken = Symtab.fold (fn (_, groups) => fn n => n + length groups) taken 0;
 
@@ -2125,10 +2222,10 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
     val made =
       results |> maps (fn {site = {kind, ...}: site, notes, ...} =>
         (case host_of kind of SOME C => map (pair C) notes | NONE => []));
-    (*the round is stored and its copies are bound before its declarations take effect; the
-      notes made for the hosts go in after them and are left to the next round here, whose steps
-      reach the levels of an open block*)
-    val thy' =
+    (*the round is stored, its declarations take effect, and then its copies, or what their
+      inner attributes have left, are bound; the notes made for the hosts go in after them and
+      are left to the next round here, whose steps reach the levels of an open block*)
+    val (left, thy0) =
       thy
       |> map_data (fn (handlers, tables, sites, order) =>
           (handlers, tables,
@@ -2141,12 +2238,15 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
               Termtab.insert_list (fn ((a, t), (b, u)) => a = b andalso t aconv u)
                 (prop, (#name site, u))
             end) keys) results)
-      |> fold (fn {site, bound, ...} =>
+      |> Context.Theory |> apply_steps calls ||> Context.the_theory;
+    val thy' =
+      thy0
+      |> fold2 (fn {site, bound, ...} => fn left' =>
           not (null bound) ?
             (fold (fn (binding, copies) =>
-              Global_Theory.note_thms "" ((binding, []), [(copies, [])]) #> #2) bound
-             #> record_prefixes site)) results
-      |> Context.theory_map (apply_steps calls)
+              Global_Theory.note_thms "" ((binding, []), [(bound_theorems left' copies, [])])
+              #> #2) bound
+             #> record_prefixes site)) results left
       |> add_notes made;
   in
     if null made andalso number_of_groups taken = number_of_groups (Groups.get thy)
@@ -2201,13 +2301,18 @@ fun own_text thy C ctxt =
   structure variable"): at each concept one call, with no site, of its notes that have a
   declaration whose handler does something there and that an equation needing no context may
   rewrite (Concept_Type.has_node_leaf_redex); each declaration by the handler that it has there.
-  The copies are made as for a call in a proof.  No note, no name.  It gives the steps of the
-  calls, which it has declared in the theory, for the levels of an open block*)
+  The copies are made as for a call in a proof, without the inner attributes of the notes,
+  which act at sites and in proofs only.  No note, no name.  It gives the steps of the calls,
+  which it has declared in the theory, for the levels of an open block*)
 fun import_at_own (notes: (string * note) list) thy =
   let
     fun taken ({rule, sources, ...}: note) =
       exists (is_some o handler_at_own thy) sources andalso
       Concept_Type.has_node_leaf_redex thy (Thm.prop_of rule);
+    fun without_inner ({id, rule, sources, through_body, binding, marked, states, origin, ...}:
+        note) : note =
+      {id = id, rule = rule, sources = sources, through_body = through_body, binding = binding,
+       marked = marked, inner = [], states = states, origin = origin};
     val by_concept =
       fold (fn (C, note) => taken note ? AList.map_default (op =) (C, []) (cons note)) notes []
       |> rev |> map (apsnd rev);
@@ -2219,7 +2324,8 @@ fun import_at_own (notes: (string * note) list) thy =
           import_notes thy
            {prepared = prepared, make = proof_copy parts,
             holds = #holds parts, handler = handler_at_own thy,
-            todo = map (fn note => (C, #term prepared, fact, note)) notes', concepts = [C],
+            todo = map (fn note => (C, #term prepared, fact, without_inner note)) notes',
+            concepts = [C],
             kind = No_Site, name = "", prefix = NONE, prefixes = [],
             stored_facts = Global_Theory.facts_of thy,
             full_name = Sign.full_name thy, named = Symtab.empty,
@@ -2233,11 +2339,12 @@ fun import_at_own (notes: (string * note) list) thy =
       (calls,
         thy
         |> Own_Copies.map (fold Symtab.update held)
-        |> Context.theory_map (apply_steps calls))
+        |> Context.theory_map (#2 o apply_steps calls))
   end;
 
 (*after a command has recorded notes: their copies at the concept's own structure variable,
-  then every site completed; what both declare reaches the levels of an open block*)
+  then every site completed; what both declare reaches the levels of an open block, where what
+  inner attributes leave is not bound*)
 fun complete_recorded notes lthy =
   let
     val (calls, lthy') =
@@ -2246,7 +2353,7 @@ fun complete_recorded notes lthy =
         in complete_theory thy' |>> append own_calls end);
   in
     lthy' |> exists (not o null o #2) calls ?
-      Local_Theory.map_contexts (K (Context.proof_map (apply_steps calls)))
+      Local_Theory.map_contexts (K (Context.proof_map (#2 o apply_steps calls)))
   end;
 
 val complete = complete_recorded [];
@@ -2285,11 +2392,12 @@ fun body_theorem thy C rule =
     val S = Var (("S", Thm.maxidx_of rule + 1), T);
     val rule' = Thm.instantiate (TVars.empty, Vars.make [((xi, T), Thm.cterm_of ctxt S)]) rule;
   in
-    Conjunction.intr rule'
-      (Drule.mk_term (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds C S))))
-    |> Drule.zero_var_indexes
-    |> Conjunction.elim
-    ||> (Thm.term_of o Drule.dest_term)
+    (case
+      Drule.zero_var_indexes_list
+        [rule', Drule.mk_term (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds C S)))]
+     of
+      [th, tm] => (th, Thm.term_of (Drule.dest_term tm))
+    | _ => raise Match)
   end;
 
 (*An instance that is an import site is one from its declaration on, every kind alike (with or
@@ -2322,15 +2430,35 @@ val _ =
 (* the notes that a concept gets *)
 
 (*concept_export marks the rules of the facts a concept stores: the attribute itself does
-  nothing*)
+  nothing.  The attributes written inside it act at the copies (2 of
+  CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md); here each is checked and applied once to the free
+  dummy theorem: what it reads stays in the mark's tokens, which the application of the mark
+  closes (in a block, partial evaluation; at theory level, rule 10); what it gives is not
+  looked at*)
 val export_name = Sign.full_name \<^theory> \<^binding>\<open>concept_export\<close>;
+
+fun read_inner context src =
+  ignore (Attrib.attribute_cmd (Context.proof_of context) src (context, Drule.free_dummy_thm));
 
 val _ =
   Theory.setup
-    (Attrib.setup \<^binding>\<open>concept_export\<close> (Scan.succeed (Thm.declaration_attribute (K I)))
-      "marking a rule of a concept: every site binds its copy by a name");
+    (Attrib.setup \<^binding>\<open>concept_export\<close>
+      (Scan.peek (fn context => Parse.opt_attribs >> List.app (read_inner context)) >>
+        K (Thm.declaration_attribute (K I)))
+      "A lemma with attribute [concept_export [attributes]] instructs the concept system to \
+      \instantiate the lemma on the concept instances that need instantiations, apply the \
+      \attributes to the result, and bind it to the name <instance>.<lemma>. A concept instance \
+      \typically does not need an instantiation because the lemma should generally cover the \
+      \instances. Example: a lemma about `monoid.mult ?S ?x ?y` covers an instance about \
+      \`monoid.mult (group.monoid S) x y`. An exception is that an instance can declare \
+      \transparent component definitions like `mult = a_const`, in which case \
+      \`monoid.mult ?S ?x ?y` doesn't cover `a_const x y`, and this is where an instantiation \
+      \is required to transform the original lemma about `monoid.mult ?S` into `a_const`.");
 
 fun is_export (source: Token.src) = #1 (Token.name_of_src source) = export_name;
+
+(*the attributes written inside a mark, as an application of the mark has read them*)
+fun inner_of ctxt mark = Token.read ctxt Parse.opt_attribs mark;
 
 (*The name of the fact of a theorem th of the concept C as it is stored: its binding; where that
   is empty, as in a later declare, the last segment of the name that the theorem has.  Of a fact
@@ -2359,16 +2487,19 @@ fun fact_binding thy C {marked} (b, ths) th =
       | NONE => NONE)
   end;
 
-(*an own note of C; binding: the name of its fact; marked: by concept_export, only with a name*)
-fun own_note C rule binding marked sources =
+(*an own note of C; binding: the name of its fact; marked: by concept_export, only with a name;
+  inner, states: see note*)
+fun own_note C rule binding marked sources inner states =
   (C,
     trim_note
      {id = Own (serial ()), rule = rule, sources = sources, through_body = false,
-      binding = binding, marked = marked andalso is_some binding, origin = NONE});
+      binding = binding, marked = marked andalso is_some binding, inner = inner, states = states,
+      origin = NONE});
 
 (*The theorems of facts as they are stored that have a declaration or the mark concept_export,
   each with its fact (binding and theorems), its declarations and marks, and its note, if it is
-  one: a note of the concept of its first premise (first_note_concept)*)
+  one: a note of the concept of its first premise (first_note_concept), with the attributes
+  written inside the marks*)
 fun theorems_of_facts thy (facts: Attrib.fact list) =
   facts |> maps (fn ((b, sources), args) =>
     let val fact = (b, maps #1 args) in
@@ -2376,6 +2507,7 @@ fun theorems_of_facts thy (facts: Attrib.fact list) =
         let
           val (marks, declarations) = List.partition is_export (sources @ sources');
           val marked = not (null marks);
+          val inner = if marked then maps (inner_of (Proof_Context.init_global thy)) marks else [];
         in
           if not marked andalso null declarations then []
           else
@@ -2384,7 +2516,7 @@ fun theorems_of_facts thy (facts: Attrib.fact list) =
                 first_note_concept thy th
                 |> Option.map (fn C =>
                   own_note C th (fact_binding thy C {marked = marked} fact th) marked
-                    declarations)))
+                    declarations inner (not (Binding.is_empty b)))))
         end)
     end);
 
@@ -2392,6 +2524,11 @@ fun notes_of_facts thy facts = map_filter #4 (theorems_of_facts thy facts);
 
 
 (* a concept is declared *)
+
+(*the attributes that the package attaches, checked in its own context*)
+val simp_src = Attrib.check_src \<^context> (Token.make_src ("simp", Position.none) []);
+val extract_src =
+  Attrib.check_src \<^context> (Token.make_src ("extract_concepts", Position.none) []);
 
 (*Its views with a qualifier are sites; that of the major parent is none.
   The assumptions of its header that have a declaration are notes of it, by the names written in
@@ -2401,9 +2538,7 @@ fun notes_of_facts thy facts = map_filter #4 (theorems_of_facts thy facts);
   variable.  It runs after the reasoner has put the rules of the views*)
 fun concept_declared C thy =
   let
-    val simp =
-      Attrib.check_src (Proof_Context.init_global thy)
-        (Token.make_src ("simp", Position.none) []);
+    val simp = simp_src;
     val assumes =
       Concept_Package.header_assumes thy C
       |> (map o apfst o apfst) (Binding.name o Binding.name_of);
@@ -2441,17 +2576,7 @@ fun concept_premise_in_front thy th =
       [(i, prem)] =>
         (case note_concept thy prem of
           SOME C =>
-            let
-              val n = Rule_Cases.get_consumes th;
-              val moved =
-                if i = 0 then th
-                else
-                  th
-                  |> Drule.rearrange_prems [i]
-                  |> Rule_Cases.save th
-                  |> (n > 0 andalso i >= n) ? Concept_Package.shift_consumes 1
-                  |> Concept_Package.save_hint th;
-            in SOME (C, moved) end
+            SOME (C, if i = 0 then th else premise_in_front i th |> Concept_Package.save_hint th)
         | NONE => NONE)
     | _ => NONE)
   end;
@@ -2491,7 +2616,7 @@ fun deletion_notes thy th sources =
         (true, SOME handler) =>
           (case deleted_notes thy ctxt handler th of
             SOME (C, notes) =>
-              map (fn {rule, ...}: note => own_note C rule NONE false [source]) notes
+              map (fn {rule, ...}: note => own_note C rule NONE false [source] [] false) notes
           | NONE => [])
       | _ => []))
   end;
@@ -2543,12 +2668,13 @@ fun note_already thy th =
   deletion, a note of each rule that it takes back; the additions and the mark, a note of the rule
   with its concept premise in front, or, where it is an own note already, of the rule as it is
   (note_already), with the name of its fact, the mark, and the additions that a copy can take and
-  that the concept does not have already, every addition where the note is marked.  The notes,
-  and the theory with them*)
+  that the concept does not have already, every addition where the note is marked, and the
+  attributes written inside the marks.  The notes, and the theory with them*)
 fun theorem_notes fact sources th thy =
   let
     val ctxt = Proof_Context.init_global thy;
     val (marks, declarations) = List.partition is_export sources;
+    val inner = maps (inner_of ctxt) marks;
     val additions = filter_out is_deletion declarations;
     val taken_back = deletion_notes thy th declarations;
     val thy' = add_notes taken_back thy;
@@ -2574,8 +2700,8 @@ fun theorem_notes fact sources th thy =
                       not (added_already thy' C rule source)
                   | NONE => false));
           in
-            if null kept andalso not marked then []
-            else [own_note C rule binding marked kept]
+            if null kept andalso not marked andalso null inner then []
+            else [own_note C rule binding marked kept inner (not (Binding.is_empty (#1 fact)))]
           end
       | NONE => []);
   in (taken_back @ added, add_notes added thy') end;
@@ -2583,13 +2709,20 @@ fun theorem_notes fact sources th thy =
 (*At the hook of the theory target: the notes of the theorems that a theory states, as it stores
   them, for their declarations that have a handler and for the mark concept_export (5.3, "the
   rules written in a theory"); then their copies at the concept's own structure variable, and
-  every site is completed, in the same command*)
-fun theory_noted {kind = _, facts, stored} lthy =
+  every site is completed, in the same command.  The mark as the store has read it, the other
+  sources as written*)
+fun theory_noted {kind = _, facts, stored, read} lthy =
   let
     val thy = Proof_Context.theory_of lthy;
     fun counted source = is_export source orelse is_some (get_handler thy source);
+    fun as_read source source' = if is_export source then source' else source;
+    val facts' =
+      map2 (fn ((b, sources), args) => fn ((_, sources'), args') =>
+          ((b, map2 as_read sources sources'),
+            map2 (fn (ths, srcs) => fn (_, srcs') => (ths, map2 as_read srcs srcs')) args args'))
+        facts read;
     val items =
-      Concept_Package.as_stored facts stored |> maps (fn ((b, sources), args) =>
+      Concept_Package.as_stored facts' stored |> maps (fn ((b, sources), args) =>
         args |> map_filter (fn (ths, sources') =>
           (case filter counted (sources @ sources') of
             [] => NONE
@@ -2716,14 +2849,27 @@ fun stored_copy thy i rule fact =
 (*The name of that copy at its site, fact being the proposition of the concept fact: a copy that
   the site holds may have none, as where the name was taken, and one with a name may be held by
   no site.  Also where it came through a view with a qualifier; one that came through an instance
-  in a concept has the premise of that instance and does not count*)
+  in a concept has the premise of that instance and does not count.  A name counts where the
+  theorem bound by it states a copy that the site holds under the key, up to the names of
+  schematic variables, or where the site holds none: inner attributes may have bound another
+  theorem by it*)
 fun name_of_copy thy i rule fact =
   site_of_copy thy (Concept_Package.along_parent_edges_to thy) i rule fact
-  |> Option.mapPartial (fn ({named, ...}, key) =>
-      named |> Symtab.get_first (fn (name, (_, keys)) =>
-        (case find_index (fn key' => key' aconv key) keys of
-          ~1 => NONE
-        | k => SOME (name, if length keys = 1 then 0 else k + 1))));
+  |> Option.mapPartial (fn ({named, copies, ...}, key) =>
+      let
+        val held = (case Termtab.lookup copies key of SOME {held, ...} => held | NONE => []);
+        fun states thm_name =
+          null held orelse
+            let val th = Global_Theory.get_thm_name thy (thm_name, Position.none)
+            in exists (fn h => Pattern.equiv thy (Thm.prop_of h, Thm.prop_of th)) held end;
+      in
+        named |> Symtab.get_first (fn (name, (_, keys)) =>
+          (case find_index (fn key' => key' aconv key) keys of
+            ~1 => NONE
+          | k =>
+              let val thm_name = (name, if length keys = 1 then 0 else k + 1)
+              in if states thm_name then SOME thm_name else NONE end))
+      end);
 
 (*The copy of a rule at a concept fact that fills its concept premise i, for of_concept and
   xOF: the copy that a site holds, else the copy made now, by the function that makes every
@@ -2800,8 +2946,9 @@ fun record_use ctxt {rule, filled, i, fact} copy =
 (*The concept fact that r[of_concept _] means for the rule r (5.3, "sites and triggers"): in the
   block of a concept its assumption.  In the context of an instance with the term t: where the
   first concept premise of r is concept _, concept t, which the context assumes, or the type
-  layer gives where the hidden field of t is True; else D t, bound in the context.  The approved
-  text elsewhere*)
+  layer gives where the hidden field of t is True; else D t, by the rule of the instance and the
+  condition that the context assumes, not by the name of a fact, which a fact of the proof may
+  shadow.  The approved text elsewhere*)
 fun own_fact ctxt pos rule =
   let val thy = Proof_Context.theory_of ctxt in
     (case Concept_Package.place_of ctxt of
@@ -2815,9 +2962,14 @@ fun own_fact ctxt pos rule =
     | Concept_Package.In_Instance x =>
         let
           val base = Concept_Type.base_name thy;
+          val {rule = instance_rule, ...} = Concept_Instance.instance_elements thy x;
           val given =
-            Proof_Context.get_thm ctxt
-              (Binding.name_of (#axiom (Concept_Instance.instance_elements thy x)));
+            (case Thm.prems_of instance_rule of
+              [] => instance_rule
+            | A :: _ =>
+                Thm.implies_elim instance_rule
+                  (the (find_first (fn th => Thm.prop_of th aconv A)
+                    (Assumption.all_prems_of ctxt))));
           val t = structure_of thy (Thm.prop_of given);
           val i = concept_premise thy rule;
           val wants_base =
@@ -2901,7 +3053,7 @@ structure Taken = Proof_Data
   fun init _ = {groups = [], read = []};
 );
 
-fun same_group ((A, u), (A', u')) = A = A' andalso u aconv u';
+fun same_group thy ((A, u), (A', u')) = A = A' andalso Pattern.equiv thy (u, u');
 
 (*the sites of the theory that reach a group: each has the concept on the structure term of
   the group, or, where its copies are without a premise, on a term of which that one is an
@@ -2925,7 +3077,7 @@ fun sites_of_group thy (A, u) =
               else
                 group_terms thy (D', t') |> map_filter (fn (A', u', _) =>
                   if A' <> A then NONE
-                  else if u' aconv u then SOME (site, u', true)
+                  else if Pattern.equiv thy (u', u) then SOME (site, u', true)
                   else if Pattern.matches thy (u', u) andalso not (under_premise theorem)
                   then SOME (site, u', false)
                   else NONE)
@@ -2935,28 +3087,25 @@ fun sites_of_group thy (A, u) =
 
 (*Whether a call in a proof leaves a note out because a site above has declared it (5.3, "the
   import in a proof", what is not taken, the second case): the site holds the copy of the note
-  with every declaration of the note that a handler adds.  What the site has declared applies
-  on the instance, and for a rule of the concept of_concept gives that copy.  A declaration
+  with every declaration of the note that a handler adds, the inner ones among them.  What the
+  site has declared applies on the instance, and for a rule of the concept of_concept gives
+  that copy.  A declaration
   that the site has not made is one that its handler did not need there: judged with the
   parameters as variables (a copy that is no simp rule in that form may be one on the
   instance), or one that the handler makes at no such site; such a note is taken.  A
   note with a deletion is taken, so that the deletion acts on what the call has declared
   before it; in a call with a name a marked note is taken, for its name.  above: sites with
   their terms, see sites_of_group*)
-fun declared_above thy named above ({id, rule, sources, marked, origin, ...}: note) =
+fun declared_above thy named above ({id, rule, sources, inner, marked, origin, ...}: note) =
   let
-    val handled = filter (is_some o get_handler thy) sources;
+    val handled = filter (is_some o get_handler thy) (sources @ inner);
     (*the key under which a site on the term u' holds the copy: for a note made at a site the
       term of its origin there, the variables of the note apart from those of u'*)
     fun key u' =
       (case origin of
         NONE => copy_key (u', Thm.prop_of rule)
       | SOME (original, landing) =>
-          let val apart = Logic.incr_indexes ([], Term.maxidx_of_term u' + 1) in
-            copy_key
-              (landing_on thy (apart (note_structure thy rule), apart landing) u',
-                Thm.prop_of original)
-          end);
+          copy_key (landing_on thy (note_structure thy rule, landing) u', Thm.prop_of original));
   in
     not (exists is_deletion handled) andalso not (named andalso marked) andalso
     above |> exists (fn (site: site, u') =>
@@ -2988,7 +3137,7 @@ fun import_at (prefix, pos, fact) ctxt =
       | Var _ => []
       | _ =>
           group_terms thy (D, t) |> map_filter (fn (A, u, _) =>
-            if member same_group read (A, u) then NONE
+            if member (same_group thy) read (A, u) then NONE
             else
               let val sites = sites_of_group thy (A, u) in
                 if exists #3 sites then NONE
@@ -3002,7 +3151,7 @@ fun import_at (prefix, pos, fact) ctxt =
         let
           val parts = proof_parts ctxt [] fact;
           val prepared = #prepared parts;
-          fun above (A, u) = AList.lookup same_group waiting (A, #thaw prepared u);
+          fun above (A, u) = AList.lookup (same_group thy) waiting (A, #thaw prepared u);
           val groups =
             groups thy prepared |> filter (fn (A, u, _) => is_some (above (A, u)));
           (*of the ways by which the rules of one group come, the first, as at a site, also
@@ -3032,11 +3181,13 @@ fun import_at (prefix, pos, fact) ctxt =
           fun into ctxt' =
             "the fact " ^ quote (one_line ctxt' (Thm.prop_of fact)) ^
               Position.here pos;
+          val (left, ctxt') =
+            Context.Proof ctxt |> apply_steps [(into, steps)] ||> Context.the_proof;
         in
-          ctxt
-          |> Context.proof_map (apply_steps [(into, steps)])
+          ctxt'
           |> fold_map (fn (binding, copies) =>
-              Proof_Context.note_thms "" ((binding, []), [(copies, [])])) bound
+              Proof_Context.note_thms "" ((binding, []), [(bound_theorems (flat left) copies, [])]))
+            bound
           ||> Taken.put {groups = taken @ new, read = read @ map #1 waiting}
         end)
   end;
@@ -3060,8 +3211,7 @@ val use_syntax =
   also govern the text after it, to the end of the block*)
 fun gen_use_concept have prep_att pos_of items state =
   let
-    val extract =
-      prep_att (Proof.context_of state) (Token.make_src ("extract_concepts", Position.none) []);
+    val extract = prep_att (Proof.context_of state) extract_src;
     val shows =
       items |> map (fn (b, prop) => ((the_default Binding.empty b, [extract]), [(prop, [])]));
     fun after_qed (result_ctxt, results) state' =

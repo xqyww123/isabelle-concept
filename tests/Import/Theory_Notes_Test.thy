@@ -155,8 +155,8 @@ ML_val \<open>
 
 text \<open>what a rule consumes: the attribute consumes counts the premises that are not concept
   premises and stores the number of premises before the next such premise.  A premise put in
-  front adds one where the moved premise was not counted; where it was counted, or nothing is
-  counted, the number stays.  flipE9 stores 2, its concept premise counted; flipE9' stores 1,
+  front adds one where the moved premise was not counted; where it was counted, or no count is
+  stored, the number stays.  flipE9 stores 2, its concept premise counted; flipE9' stores 1,
   its concept premise after the second premise that is not one\<close>
 
 lemma flipE9 [consumes 1, elim]:
