@@ -75,6 +75,8 @@ sig
     reading: ('g, 'w, 's) reading, judged: judgment -> unit, trace: bool,
     unconditional: 'g -> bool}
   type limits = {max_search_distance: int, max_leaps: int, max_solution_number: int}
+  val clean_conj: ('g, 'w, 's) reading -> ('w, 's) literal list -> ('w, 's) literal list ->
+    ('w, 's) literal list
   val count: ('w, 's) literal list -> int
   val conditions: ('g, 'w, 's) reading -> ('g, 'r, 's) derivation -> ('w, 's) literal list
   type ('g, 'r) unproved = {goal: 'g, needs: {rule: 'r, premise: 'g} list}
@@ -2851,9 +2853,97 @@ fun closes prop th =
   let val n = Thm.nprems_of th - Logic.count_prems prop
   in n >= 0 andalso funpow n (#2 o Logic.dest_implies) (Thm.prop_of th) aconv prop end;
 
+(*Whether one choice of terms for the schematic variables of the propositions ts makes each of
+  them one of props, by pattern matching.  The variables of fixed, and every type variable,
+  stand for themselves: each starts bound to itself, and Pattern.match compares with the term of
+  a variable up to eta.  The propositions that share variables still without a term, directly or
+  through others, are matched together, each time the one first that fewest of props can be, and
+  apart from the rest: the tries multiply only among them*)
+fun matches_among thy fixed props ts =
+  let
+    fun without_term (_, tenv) t = filter_out (Vartab.defined tenv) (Term.add_var_names t []);
+    (*each group with these variables of its propositions*)
+    fun groups env ts =
+      fold_rev (fn t => fn groups =>
+        let
+          val vs = without_term env t;
+          val (linked, others) =
+            List.partition (fn (vs', _) => exists (member (op =) vs) vs') groups;
+        in (fold (union (op =) o #1) linked vs, t :: maps #2 linked) :: others end) ts [];
+    fun envs_of env t = map_filter (fn prop => try (Pattern.match thy (t, prop)) env) props;
+    fun all env ts = forall (together env o #2) (groups env ts)
+    and together env ts =
+      let val tried = sort (int_ord o apply2 (length o #1)) (map (`(envs_of env)) ts)
+      in exists (fn env' => all env' (map #2 (tl tried))) (#1 (hd tried)) end;
+    (*each of these variables bound to itself*)
+    val themselves =
+      (Vartab.build (fold Term.add_tvars ts [] |> fold (fn (ai, S) =>
+         Vartab.update (ai, (S, TVar (ai, S))))),
+       Vartab.build (fold Term.add_vars fixed [] |> fold (fn (xi, T) =>
+         Vartab.update (xi, (T, Var (xi, T))))));
+  in all themselves ts end;
+
+(*The literals of a conjunction without the redundant branches of its disjunctions.  A branch b
+  is redundant beside another branch c of its disjunction where one choice of terms for the
+  variables of c makes each literal of c, as its proposition, one of b: pattern matching of the
+  whole branch, since a variable is one term in all that its solution leaves.  Of two that are
+  so beside each other the earlier stays.
+
+  A type variable always stands for itself: a term can be chosen by cases (if P then s else t,
+  at every type of sort type; a variable of any other type is matched all the same), so that c
+  holds at some terms wherever b or c does, but a type cannot, and without b the user would have
+  more to prove.  A variable stands for itself where it stands around the disjunction too: in
+  around, in a literal beside it, or in a hypothesis of a wrapper around it.  One that only
+  another branch has too does not: where b holds, no other branch is needed.
+
+  Under a wrapper with parameters (params: those of all the wrappers around) an alternative is
+  chosen for each value of them, but a variable is one term for all values.  So no term speaks
+  of a parameter.  Where c speaks of one, b gives c only at the values at which b holds, and at
+  the others another branch may be needed: then the variables of the literals of c that speak of
+  a parameter, and those of the other branches, stand for themselves too.  For the same reason
+  those of the other branches do so inside a branch*)
+fun without_redundant thy =
+  let
+    val props = map literal_prop;
+    fun each_with_others xs = map_index (fn (i, x) => (x, nth_drop i xs)) xs;
+
+    fun conj params around lits =
+      each_with_others lits |> maps (fn (lit, others) => literal params (props others @ around) lit)
+    and literal _ _ (lit as Kernel.Cond _) = [lit]
+      | literal params around (Kernel.Under (w as {params = params', hyps}: wrapper, lit)) =
+          map (fn lit' => Kernel.Under (w, lit')) (literal (params @ params') (hyps @ around) lit)
+      | literal params around (Kernel.Or branches) =
+          let
+            fun inside (b, others) =
+              conj params (if null params then around else maps props others @ around) b;
+            fun speaks t = exists (fn (_, v) => Logic.occs (Free v, t)) params;
+            (*each as a proposition under the parameters: so no term for a variable speaks of one*)
+            val bound = map (Intro.under {params = params, hyps = []});
+            (*others: the branches beside b and c*)
+            fun redundant b (c, others) =
+              let
+                val ts = props c;
+                val of_params = filter speaks ts;
+                val fixed =
+                  if null of_params then around else of_params @ maps props others @ around;
+              in matches_among thy fixed (bound (props b)) (bound ts) end;
+            (*from the last branch on, each beside those that are still there*)
+            fun needed [] later = later
+              | needed (b :: earlier) later =
+                  needed earlier
+                    (if exists (redundant b) (each_with_others (earlier @ later)) then later
+                     else b :: later);
+          in
+            (case needed (rev (map inside (each_with_others branches))) [] of
+              [b] => b
+            | bs => [Kernel.Or bs])
+          end;
+  in conj [] end;
+
 (*The conditions that a derivation leaves, made simpler (4.3 of the search plan), without
-  those that are closed, each as a proposition for the user in the order in which the
-  derivation has them, and the theorem R1 ==> ... ==> Rr ==> conditions_of the derivation.
+  those that are closed and, among the others, without the redundant branches
+  (without_redundant), each as a proposition for the user in the order in which the derivation
+  has them, and the theorem R1 ==> ... ==> Rr ==> conditions_of the derivation.
 
   The theorem is built along the derivation, with what holds at each place: the literals of the
   conditions, each with the theorem of its formula.  Under a wrapper, what the conditions have
@@ -2881,7 +2971,8 @@ fun closes prop th =
      by such a goal, and under each branch of the kept one, one alternative of that goal has
      what it needs.  A goal with one alternative never needs this itself, only the goals below
      it may: only a disjunction is dropped against a kept one, so every condition it looks up
-     is in hand without taking one apart.
+     is in hand without taking one apart.  A redundant branch is not missed: each of the
+     others is still what one alternative needs.
 
   3. A premise under a wrapper, once proved, is stored with its theorem until the theorem of
      tidy is made.  Where the same premise comes again, it is not walked again if every
@@ -2903,12 +2994,27 @@ fun closes prop th =
   no such premise reads a disjunction at another opening, a goal with alternatives that is not
   proved and fails under the first choice of branches is walked once more with its subtree: in
   all at most the size of the derivation times its depth*)
-fun tidy ctxt ({derivation, closed}: found) =
+fun tidy ctxt ({derivation as Intro.Goal {goal = top, ...}, closed}: found) =
   let
     val read = reading I;
-    val conj = Kernel.conditions read (kernel_of no_wrapper derivation);
     val formula = literal_formula and prop = literal_prop;
     fun closed_by lit = find_first (closes (prop lit)) closed;
+    val (closed_lits, open_lits) =
+      List.partition (is_some o closed_by)
+        (Kernel.conditions read (kernel_of no_wrapper derivation));
+    (*without the redundant branches, made simpler again after each time that some are dropped*)
+    fun needed lits =
+      if Kernel.count lits = 1 then lits
+      else
+        let
+          (*the premises in force have no schematic variable: each is assumed (Thm.assume)*)
+          val around = top :: map prop closed_lits;
+          val lits' = without_redundant (Proof_Context.theory_of ctxt) around lits;
+        in
+          if Kernel.count lits' = Kernel.count lits then lits
+          else needed (Kernel.clean_conj read closed_lits lits')
+        end;
+    val conj = closed_lits @ needed open_lits;
     (*the same proposition once*)
     val conditions =
       distinct (op aconv) (map prop (filter_out (is_some o closed_by) conj));
