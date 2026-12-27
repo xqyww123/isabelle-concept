@@ -925,16 +925,18 @@ text \<open>Views given by clauses beside views recognised of others = t: a sour
   gives m2 and mon of m by clauses and the rest by others = dq8.y M, not transparent, which simp
   does not use.  At G the clause of m2 makes GA (hw.h M), and the view k recognised of others
   GA (dq8.k (dq8.y M)); the one that simp uses is stored, so every way of writing G and its
-  monoid reaches one term.  No field of G has a name, since simp uses the source stored there;
-  the other fields of the views recognised of others keep theirs.  dq8.x2 gives GA of h by K
-  beside others = dq8.y2 K L, whose own G is K: the sources made of the clause at G and at its
-  monoid need concept K and are stored, not those made of others, whose hidden field is True.
+  monoid reaches one term.  No field of G has a name, since the source stored there is made of
+  a clause, not of others; the other fields of the views recognised of others keep theirs.
+  dq8.x2 gives GA of h by K beside others = dq8.y2 K L, whose own G is K: the sources made of
+  the clause at G and at its monoid need concept K and are stored, not those made of others,
+  whose hidden field is True.
   A request for dq8.x2 also reads its views recognised of others: there GA of k reaches G of
   dq8.y2 K L, while G, whose source needs concept K, stays.  dq8.xd gives h of m2 as the view k
   of dq8.y M, beside others = dq8.y M, and dq8.xc gives GA of h of m2 as GA of that view: the
   clause and the view k recognised of others make one source at G, made of the clause, so simp
-  uses it.  dq8.xt gives m2 by a clause and the rest by others = dq8.y M, transparent: the
-  source stored at G is made of the clause, so no field of G has a name\<close>
+  uses it and no field of G has a name.  dq8.xt gives m2 by a clause and the rest by
+  others = dq8.y M, transparent: simp uses both terms at G, but those made of others come last,
+  so the one stored is made of the clause and no field of G has a name\<close>
 
 setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>monwrap\<close>, args = [a],
@@ -1052,6 +1054,8 @@ ML \<open>
       \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.x\<close> = hom "k" false);
       \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.x2\<close> = hom "h" false @ hom "k" false);
       \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xt\<close> = hom "k" true);
+      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xd\<close> = hom "k" false);
+      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xc\<close> = hom "h" false @ hom "k" false);
       \<^assert> (simp "monwrap.mon (dq8.m (dq8.x (M :: ('a, 'b) hw)))" aconv
         \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (hw.h (M :: ('a, 'b) hw)))\<close>);
       U.becomes_in request
