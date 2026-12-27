@@ -3396,7 +3396,7 @@ fun solutions solver on_give_up ctxt ({fix, thaw_thm, ...}: Concept_Type.fixing)
     Goal.init (Thm.cterm_of ctxt (fix (Logic.mk_conjunction_balanced parts)))
     |> (Goal.precise_conjunction_tac (n + k) 1 THEN
         REPEAT_DETERM_N k (resolve0_tac [Drule.termI] (n + 1)) THEN
-        ALLGOALS (rewrite_goal_tac ctxt Drule.norm_hhf_eqs) THEN
+        ALLGOALS (Goal.norm_hhf_tac ctxt) THEN
         ALLGOALS (TRY o REPEAT_ALL_NEW (match_tac ctxt @{thms conjI})) THEN
         DEPTH_SOLVE (distinct_closings solver_tac 1) THEN
         flexflex_tac ctxt)

@@ -564,11 +564,17 @@ proof -
       ("a closing with a bound counts on its own counter alone",
         "closed; the counter around counted nothing",
         C.around C.simp ctxt [] "distinct [1::nat, 2, 3, 4, 5, 6, 7, 8]"),
-      (*the HHF normal form of the subgoal is made inside the run: under a premise in force a
-        condition with a parameter of its own is rewritten for it, and that step is the run's*)
+      (*the parameters of a condition go in front of the premises in force without a step*)
+      ("the parameters of a condition take no step",
+        "closed; the counter around counted nothing",
+        C.around C.lookup ctxt ["(0::nat) < 1", "\<And>i::nat. i < 3 \<Longrightarrow> i < 5"]
+          "\<And>i::nat. i < 3 \<Longrightarrow> i < 5"),
+      (*the HHF normal form of the subgoal is made inside the run: a premise in force that is
+        not in it is rewritten, and that step is the run's*)
       ("the HHF normal form of a subgoal counts inside the run",
         "closed; the counter around counted nothing",
-        C.around C.simp ctxt ["(0::nat) < 1"] "\<And>i::nat. i < 3 \<Longrightarrow> i < 5"),
+        C.around C.simp ctxt ["(0::nat) < 1 \<Longrightarrow> (\<And>j::nat. 0 \<le> j)"]
+          "\<And>i::nat. i < 3 \<Longrightarrow> i < 5"),
       (*at the step the closing of trucond (lg G 0) reaches its bound; the selector Simpset
         then makes the condition true, so that nothing is left*)
       ("a condition made true after its closing reached the bound",
