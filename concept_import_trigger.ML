@@ -74,9 +74,10 @@ fun candidates ctxt goal facts =
                   prop);
             fun make () =
               let
-                val copy =
-                  Concept_Import.of_concept_copy ctxt Position.none (Lazy.force fact) rule;
-                val new = Concept_Import.says_something_new thy {general = rule, copy = copy};
+                val th = Lazy.force fact;
+                val copy = Concept_Import.of_concept_copy ctxt Position.none th rule;
+                val new =
+                  Concept_Import.says_something_new ctxt {general = rule, copy = copy, fact = th};
                 val _ =
                   Concept_Import_Cache.record_copy ctxt place rule
                     (if new then SOME copy else NONE);
@@ -137,7 +138,8 @@ fun copy_at ctxt {rule, concept_fact} =
           attribute = NONE}
     | NONE =>
         let val copy = Concept_Import.of_concept_copy ctxt Position.none fact rule in
-          if Concept_Import.says_something_new thy {general = rule, copy = copy} then
+          if Concept_Import.says_something_new ctxt {general = rule, copy = copy, fact = fact}
+          then
             attribute_of ctxt concept_fact |> Option.map (fn attribute =>
               {copy = copy, name = Concept_Package.name_hint rule, attribute = SOME attribute})
           else NONE

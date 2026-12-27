@@ -419,8 +419,12 @@ fun matches _ {structures = [], ...} = K []
                     |> Envir.beta_eta_contract;
                   val concls = filter_out says_nothing (atoms thy prop);
                 in
+                  (*fact holds; another concept fact is asked only where the copy says what the
+                    rule says on another structure term*)
                   if null concls orelse
-                    not (Concept_Import.is_changed thy {general = rule, copy = prop})
+                    not (Concept_Import.is_changed thy
+                      {general = rule, copy = prop,
+                       holds = fn prop' => prop' aconv fact orelse holds_at prop'})
                   then NONE
                   else SOME {prop = prop, applies = applies concls, size = Term.size_of_term prop}
                 end;

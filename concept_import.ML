@@ -28,9 +28,9 @@ sig
   val is_deletion: Token.src -> bool
   val apply_attribute: declaration list -> Context.generic -> Context.generic
   val needed_by_part: (Proof.context -> thm -> term list) -> Proof.context -> judged -> bool
-  val is_changed: theory -> {general: term, copy: term} -> bool
+  val is_changed: theory -> {general: term, copy: term, holds: term -> bool} -> bool
   val is_imported: thm -> bool
-  val says_something_new: theory -> {general: thm, copy: thm} -> bool
+  val says_something_new: Proof.context -> {general: thm, copy: thm, fact: thm} -> bool
   val add_handler: xstring -> handler -> Context.generic -> Context.generic
   datatype id = Own of serial | Made of string * id
   type note =
@@ -478,28 +478,31 @@ fun marked_parts part ctxt general =
       | unmark t = t;
   in (map (Term.map_aterms unmark) (part ctxt marked), C) end;
 
-(*Whether some part of the copy, as part gives them, is an instance of parts of the general form
-  only where they put the structure term ?S of the rule on terms w where C w does not hold:
-  there the rule as it is does not apply (5.3, "the criterion").  The fact that fills the rule
-  holds there, so a part on its structure term counts*)
-fun on_other_structure part ctxt ({general, fixed, holds, ...}: judged) =
+(*Whether one of the parts ts of a copy is an instance of the parts of the general form only
+  where they put the structure term ?S of the rule on terms w where C w does not hold: there the
+  rule as it is does not apply (5.3, "the criterion").  marked: those parts with ?S marked, and
+  C.  The fact that fills the rule holds there, so a part on its structure term counts*)
+fun elsewhere_only thy holds (marked, C) ts =
   let
-    val thy = Proof_Context.theory_of ctxt;
     (*of a part of the copy that the general form matches only where it puts ?S on a term,
       these terms*)
-    fun elsewhere generals t =
+    fun elsewhere t =
       let
         val ons =
-          generals |> map_filter (fn g =>
+          marked |> map_filter (fn g =>
             try (Pattern.match thy (g, t)) (Vartab.empty, Vartab.empty)
             |> Option.map (fn (_, tenv) =>
                 Option.map #2 (Vartab.lookup tenv (structure_marker, 0))));
       in if exists is_none ons then NONE else SOME (map the ons) end;
-    val (generals, C) = marked_parts part ctxt general;
   in
-    part ctxt (fixed ()) |> map_filter (elsewhere generals)
+    ts |> map_filter elsewhere
     |> exists (forall (fn w => not (holds (HOLogic.mk_Trueprop (Concept_Type.holds C w)))))
   end;
+
+(*of the parts of the copy, as part gives them*)
+fun on_other_structure part ctxt ({general, fixed, holds, ...}: judged) =
+  elsewhere_only (Proof_Context.theory_of ctxt) holds (marked_parts part ctxt general)
+    (part ctxt (fixed ()));
 
 (*A copy is needed where some part of it is an instance of no part of the general form, or
   on_other_structure.  The plain comparison comes first: it decides most judgements without the
@@ -519,14 +522,21 @@ fun without_concept_premises thy prop =
     (filter_out (Concept_Reasoner.is_concept_premise thy) (Logic.strip_imp_prems prop),
       Logic.strip_imp_concl prop);
 
-(*whether a copy states something that the general form does not, each without all its concept
-  premises*)
-fun is_changed thy {general, copy} =
-  not (Pattern.matches thy (apply2 (without_concept_premises thy) (general, copy)));
-
-fun says_something_new thy {general, copy} =
-  not (is_trivial_or_empty copy) andalso
-    is_changed thy {general = Thm.prop_of general, copy = Thm.prop_of copy};
+(*Whether a copy states something that the general form does not (3.2 of
+  CONCEPT_DESIGN_E_IMPORT.md): needed_by_part with the whole statement as the part, each without
+  all its concept premises.  ?S is that of the first concept premise C ?S of the general form;
+  holds: whether a concept fact in the variables of the copy holds where it is made, the fact
+  that fills the general form among them*)
+fun is_changed thy {general, copy, holds} =
+  let val statement = without_concept_premises thy in
+    not (Pattern.matches thy (statement general, statement copy)) orelse
+    (case find_first (Concept_Reasoner.is_concept_premise thy) (Logic.strip_imp_prems general)
+        |> Option.mapPartial (dest_fact thy) of
+      SOME (C, S as Var (_, T)) =>
+        let val mark = Term.map_aterms (fn t => if t = S then Var ((structure_marker, 0), T) else t)
+        in elsewhere_only thy holds ([statement (mark general)], C) [statement copy] end
+    | _ => false)
+  end;
 
 (*A view replaces the host premise. A Body puts it before the premise of its instance,
   if any. Only one Body can occur on the way to a note.*)
@@ -1088,6 +1098,17 @@ fun holds_at thy (props: term list lazy) (context: Proof.context lazy) : term ->
             (fix goal))
       end);
   in fn goal => member (op aconv) (Lazy.force known) goal orelse search goal end;
+
+(*of a copy made in a proof at the concept fact fact, which fills the general form: neither
+  trivial nor empty, and changed, where a concept fact holds that fact gives or that a search
+  without conditions finds in the context*)
+fun says_something_new ctxt {general, copy, fact} =
+  let val thy = Proof_Context.theory_of ctxt in
+    not (is_trivial_or_empty copy) andalso
+      is_changed thy
+        {general = Thm.prop_of general, copy = Thm.prop_of copy,
+         holds = holds_at thy (Lazy.value [Thm.concl_of fact]) (Lazy.value ctxt)}
+  end;
 
 (*What gives the concept fact of a site, or the concept fact that of_concept is given.
   theorem: prems ==> D t; a site has at most one premise, q.  view: the premise is that of the
@@ -1796,13 +1817,14 @@ fun import_notes thy
             | _ => Skip);
           val earns =
             (case (binding, copy) of
-              (SOME _, SOME {copy, ...}) =>
+              (SOME _, SOME {fixed, ...}) =>
                 marked orelse
                 not (Lazy.force restates) andalso
                 exists (fn (source, (general, shown)) =>
                     not (is_deletion source) andalso declares_here source andalso
                     is_changed thy
-                      {general = Thm.prop_of (Lazy.force general), copy = Thm.prop_of copy} andalso
+                      {general = Thm.prop_of (Lazy.force general), copy = Thm.prop_of (fixed ()),
+                       holds = holds} andalso
                     Lazy.force shown)
                   (sources ~~ beside)
             | _ => false);
@@ -3218,7 +3240,7 @@ fun record_use ctxt {rule, filled, i, fact} copy =
     (case given of
       SOME (A, _, u) =>
         if not (Concept_Type.skeleton_is_variable thy u) andalso
-          says_something_new thy {general = filled, copy = copy} andalso
+          says_something_new ctxt {general = filled, copy = copy, fact = fact} andalso
           is_none (name_of_copy thy j rule (Thm.prop_of fact)) andalso names_rule ()
         then
           Concept_Import_Cache.record_use ctxt

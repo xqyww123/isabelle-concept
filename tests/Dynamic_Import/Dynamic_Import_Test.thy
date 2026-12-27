@@ -261,6 +261,11 @@ proof -
         ["monoid.mult M x y \<in> H"]
       [("r_one", "(sub\<^bsub>M\<^esub> H)"), ("closed", "(sub\<^bsub>M\<^esub> H)")];
   \<close>
+  ML_val \<open>
+    val _ = check "of the proof: no copy for a tool of what the rule says of M"
+      (is_none (Concept_Import_Trigger.copy_at \<^context>
+        {rule = @{thm monoid.l_one}, concept_fact = \<^prop>\<open>monoid (monoid.sub M H)\<close>}));
+  \<close>
   show ?thesis ..
 qed
 
@@ -324,13 +329,14 @@ lemma cm_one [concept_import_simp]: "monoid.one cm = e"
   sorry
 
 lemma
-  assumes [extract_concepts]: "monoid cm"
+  assumes a [extract_concepts]: "monoid cm"
   shows True
 proof -
   note copy = monoid.l_one[of_concept "monoid cm"]
   ML_val \<open>
     val _ = check "not recorded at a variable, though the copy says something new"
-      (Concept_Import.says_something_new \<^theory> {general = @{thm monoid.l_one}, copy = @{thm copy}}
+      (Concept_Import.says_something_new \<^context>
+          {general = @{thm monoid.l_one}, copy = @{thm copy}, fact = @{thm a}}
         andalso not (used \<^term>\<open>cm\<close> "l_one"));
   \<close>
   show ?thesis ..
@@ -619,6 +625,148 @@ val _ =
       | _ => false);
     check "two calls give the same list" (#2 first = #2 second)
   end;
+\<close>
+
+
+section \<open>A copy that says what the rule says on another structure term\<close>
+
+text \<open>At an instance in a concept whose fields are those of the host, and at a global instance on
+  the fields of another, which do not unfold, the copy of a rule of \<open>dcm\<close> says what the rule
+  says on the host, where \<open>dcm\<close> does not hold: it is changed (3.2 of CONCEPT_DESIGN_E_IMPORT.md),
+  so there is an estimate.  At the instance with another carrier it is changed anyway\<close>
+
+concept 'a dm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+consts dU :: "'a dm \<Rightarrow> 'a set"
+concept 'a dcm = "'a dm"
+  + assumes dcm_comm: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y = mult y x"
+lemma (in dcm) d_cancel [simp]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult y x = mult z x \<longleftrightarrow> y = z"
+  sorry
+
+concept_instance (in dm) dcen: dcm
+  where carrier = carrier (transparent)  mult = mult (transparent)  one = one (transparent)
+  sorry
+concept_instance (in dm) dcenU: dcm
+  where carrier = "dU \<S>" (transparent)  mult = mult (transparent)  one = one (transparent)
+  sorry
+
+typedecl dtk
+consts dkc :: "dtk set"  dkm :: "dtk \<Rightarrow> dtk \<Rightarrow> dtk"  dk1 :: dtk
+concept_instance dg1: dm where carrier = dkc  mult = dkm  one = dk1
+  sorry
+concept_instance dg2: dcm
+  where carrier = "dm.carrier dg1" (transparent)  mult = "dm.mult dg1" (transparent)
+    one = "dm.one dg1" (transparent)
+  sorry
+
+ML \<open>
+val d_cancel = @{thm dcm.d_cancel};
+fun d_estimates ctxt facts goal =
+  let val goal' = map (Syntax.read_prop ctxt) goal in
+    Concept_Match.matches ctxt
+      {goal = goal', structures = Concept_Match.structures ctxt {goal = goal', facts = facts}}
+      d_cancel
+    |> map (fn {part, estimate, ...} => (part, Option.map #prop (Lazy.force estimate)))
+  end;
+\<close>
+
+lemma
+  fixes S :: "'a dm"
+  assumes a: "concept (dm.dcen S)" and b: "concept (dm.dcenU S)"
+  shows True
+proof -
+  note c [extract_concepts] = dm.dcen.of_concept[OF a]
+  note d [extract_concepts] = dm.dcenU.of_concept[OF b]
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val goal = ["dm.mult S y x = dm.mult S z x \<longleftrightarrow> y = z"];
+    val estimates = d_estimates ctxt @{thms c d} goal;
+    fun estimate t = the (AList.lookup (op aconv) estimates (Syntax.read_term ctxt t));
+    val _ = check "an estimate at dm.dcen S, where the copy says what the rule says on S"
+      (case estimate "dm.dcen S" of
+        SOME prop =>
+          Pattern.equiv \<^theory> (prop, Thm.prop_of @{thm dcm.d_cancel[of_concept "dcm (dm.dcen S)"]})
+      | NONE => false);
+    val _ = check "an estimate at dm.dcenU S, whose carrier is another"
+      (is_some (estimate "dm.dcenU S"));
+    val _ = check_offered "offered at both" ctxt (d_cancel :: @{thms c d}) goal
+      [("d_cancel", "dcm dcen\<^bsub>S\<^esub>"), ("d_cancel", "dcm dcenU\<^bsub>S\<^esub>")];
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>at \<open>dg2\<close> the site's copy has a name, so the trigger does not offer it, though there is an
+  estimate\<close>
+
+lemma
+  assumes a [extract_concepts]: "dcm dg2"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val goal = ["x \<in> dm.carrier dg2 \<Longrightarrow> dm.mult dg1 y x = dm.mult dg1 z x \<longleftrightarrow> y = z"];
+    val _ = check "dg2: the copy has a name"
+      (is_some (Concept_Import.name_of_copy \<^theory> 1 d_cancel \<^prop>\<open>dcm dg2\<close>));
+    val _ = check "dg2: an estimate"
+      (AList.lookup (op aconv) (d_estimates ctxt @{thms a} goal) \<^term>\<open>dg2\<close>
+        |> Option.join |> is_some);
+    val _ = check_offered "dg2: not offered, nor at dg1" ctxt (d_cancel :: @{thms a}) goal [];
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>at \<open>dm.dcen dg1\<close>, which no site names, the copy that the first call makes is kept, so the
+  next call offers it too; the concept fact is proved, not assumed, as a copy with a hypothesis is
+  not kept\<close>
+
+lemma True
+proof -
+  have a [extract_concepts]: "dcm (dm.dcen dg1)" by concept_fact
+  ML_val \<open>
+    val _ = Concept_Import_Cache.reset ();
+    val goal = ["dm.mult dg1 y x = dm.mult dg1 z x \<longleftrightarrow> y = z"];
+    val _ = check_offered "dm.dcen dg1: offered" \<^context> (d_cancel :: @{thms a}) goal
+      [("d_cancel", "dcm dcen\<^bsub>dg1\<^esub>")];
+    val _ = check "dm.dcen dg1: the copy made is kept"
+      (case
+        Concept_Import_Cache.copy_made \<^context>
+          {rule = ("Dynamic_Import_Test.dcm.d_cancel", 0), concept = "Dynamic_Import_Test.dcm",
+           term = Concept_Type.selector_form \<^context> \<^term>\<open>dm.dcen dg1\<close>} d_cancel
+       of
+        SOME (SOME _) => true
+      | _ => false);
+    val _ = check_offered "dm.dcen dg1: offered again, by the copy kept" \<^context>
+      (d_cancel :: @{thms a}) goal [("d_cancel", "dcm dcen\<^bsub>dg1\<^esub>")];
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>at \<open>dm.dcen dg1\<close> also a use is recorded, and the copy for a tool that shows it is by the
+  attribute\<close>
+
+ML \<open>
+val _ = Concept_Import_Cache.reset ();
+val _ = check "dm.dcen dg1: the copy for a tool, by the attribute"
+  (case
+    Concept_Import_Trigger.copy_at \<^context>
+      {rule = d_cancel, concept_fact = \<^prop>\<open>dcm (dm.dcen dg1)\<close>}
+   of
+    SOME {attribute = SOME _, ...} => true
+  | _ => false);
+\<close>
+
+lemma True
+proof -
+  note dcm.d_cancel[of_concept "dcm (dm.dcen dg1)"]
+  show ?thesis ..
+qed
+
+ML \<open>
+val _ = check "dm.dcen dg1: the use is recorded"
+  (Concept_Import_Cache.is_used \<^context>
+    {rule = ("Dynamic_Import_Test.dcm.d_cancel", 0), concept = "Dynamic_Import_Test.dcm",
+     term = Concept_Type.selector_form \<^context> \<^term>\<open>dm.dcen dg1\<close>});
+val _ = Concept_Import_Cache.reset ();
 \<close>
 
 end

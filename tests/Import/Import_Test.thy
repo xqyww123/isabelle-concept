@@ -4099,6 +4099,105 @@ lemma "rm.mult rzm x (rm.mult (rgp.rm rza) y z) =
        rm.mult (rgp.rm rza) (rm.mult rzm x y) (rm.mult rzm x z)"
   by simp
 
+text \<open>A copy that says what the rule says, but on a structure term other than the one filled in,
+  where the concept of the rule does not hold, is changed: the rule does not apply there, so the
+  fact gets its name (3.2 of CONCEPT_DESIGN_E_IMPORT.md).  So at an instance in a concept whose
+  fields are all those of the host, at a view of the same kind and at a global instance on the
+  fields of another that do not unfold.  Not where the concept holds on that term, nor where a
+  copy is the rule on its own structure term written otherwise\<close>
+
+concept 'a um = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+consts uP :: "'a \<Rightarrow> bool"  uQ :: "'a \<Rightarrow> bool"
+concept 'a ucm = "'a um"
+  + assumes ucm_comm: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y = mult y x"
+
+lemma (in ucm) uc_cancel [simp]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult y x = mult z x \<longleftrightarrow> y = z"
+  sorry
+lemma (in ucm) uc_sq [intro]: "x \<in> carrier \<Longrightarrow> uP (mult x x)"
+  sorry
+text \<open>its conclusion does not mention the structure\<close>
+lemma (in ucm) uc_q [intro]: "x \<in> carrier \<Longrightarrow> uQ x"
+  sorry
+
+concept_instance (in um) ucen: ucm
+  where carrier = carrier (transparent)  mult = mult (transparent)  one = one (transparent)
+  sorry
+
+concept 'a uvh = "'a um" + uv: "'a ucm" where carrier = carrier  mult = mult  one = one
+
+typedecl utk
+consts ukc :: "utk set"  ukm :: "utk \<Rightarrow> utk \<Rightarrow> utk"  uk1 :: utk
+concept_instance ug1: um where carrier = ukc  mult = ukm  one = uk1
+  sorry
+concept_instance ug2: ucm
+  where carrier = "um.carrier ug1" (transparent)  mult = "um.mult ug1" (transparent)
+    one = "um.one ug1" (transparent)
+  sorry
+
+text \<open>the host is a child of the concept, which holds there\<close>
+
+concept 'a ucm2 = "'a ucm" + assumes ucm2_ne: "carrier \<noteq> {}"
+concept_instance (in ucm2) ucen2: ucm
+  where carrier = carrier (transparent)  mult = mult (transparent)  one = one (transparent)
+  sorry
+
+text \<open>a part that simp rewrites to the instance that it is taken from\<close>
+
+concept 'a upm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+concept 'a upg = "'a upm" + uinv :: "'a \<Rightarrow> 'a"
+lemma (in upm) upr_one [simp]: "x \<in> carrier \<Longrightarrow> mult x one = x"
+  sorry
+lemma (in upg) upr_inv [simp]: "uinv (uinv x) = x"
+  sorry
+concept_instance uzm: upm where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
+  sorry
+concept_instance uzg: upg where upm = uzm  uinv = "uminus" (transparent)
+  sorry
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+in
+val _ = Test.check "um.ucen: the copies of the simp rule and of the intro rule are declared"
+  (Test.simp_copy ctxt "um.ucen"
+      "\<lbrakk>concept (um.ucen ?S); ?x \<in> um.carrier ?S; ?y \<in> um.carrier ?S; ?z \<in> um.carrier ?S\<rbrakk> \<Longrightarrow> (um.mult ?S ?y ?x = um.mult ?S ?z ?x) = (?y = ?z)" andalso
+    length (Test.classical_rules ctxt
+      "\<lbrakk>concept (um.ucen ?S); ?x \<in> um.carrier ?S\<rbrakk> \<Longrightarrow> uP (um.mult ?S ?x ?x)") = 1);
+val _ = Test.check "um.ucen: their facts are named, though they say what the rules say on ?S"
+  (Test.fact ctxt "um.ucen.uc_cancel" "(um.mult ?S ?y ?x = um.mult ?S ?z ?x) = (?y = ?z)" andalso
+    Test.fact ctxt "um.ucen.uc_sq" "uP (um.mult ?S ?x ?x)");
+val _ = Test.check "um.ucen.uc_q: no name, as no tool is shown its structure"
+  (Test.unnamed ctxt "um.ucen.uc_q");
+val _ = Test.check "name_of_copy: the copy at um.ucen, which says what the rule says on ?S"
+  (Concept_Import.name_of_copy \<^theory> 1 @{thm ucm.uc_cancel} (Thm.prop_of @{thm um.ucen.of_concept}) =
+    SOME ("Import_Test.um.ucen.ucm.uc_cancel", 0));
+val _ = Test.check "uvh.uv: named the same; uc_q not"
+  (Test.fact ctxt "uvh.uv.uc_cancel" "(um.mult ?\<S> ?y ?x = um.mult ?\<S> ?z ?x) = (?y = ?z)" andalso
+    Test.fact ctxt "uvh.uv.uc_sq" "uP (um.mult ?\<S> ?x ?x)" andalso Test.unnamed ctxt "uvh.uv.uc_q");
+val _ = Test.check "ug2: declared and named on the fields of ug1"
+  (Test.simp_copy ctxt "ug2"
+      "\<lbrakk>?x \<in> um.carrier ug1; ?y \<in> um.carrier ug1; ?z \<in> um.carrier ug1\<rbrakk> \<Longrightarrow> (um.mult ug1 ?y ?x = um.mult ug1 ?z ?x) = (?y = ?z)" andalso
+    Test.fact ctxt "ug2.uc_cancel" "um.mult ug1 ?y ?x" andalso
+    Test.fact ctxt "ug2.uc_sq" "uP (um.mult ug1 ?x ?x)");
+val _ = Test.check "ug2.uc_q: named, its statement being changed, and not held by the site"
+  (Test.fact ctxt "ug2.uc_q" "?x \<in> um.carrier ug1 \<Longrightarrow> uQ ?x" andalso
+    not (Test.has ctxt "ug2" "uQ"));
+val _ = Test.check "ucm2.ucen2: the rules apply on the host: no copy, no name"
+  (null (Test.copies ctxt "ucm2.ucen2") andalso Test.unnamed ctxt "ucm2.ucen2.uc_cancel" andalso
+    Test.unnamed ctxt "ucm2.ucen2.uc_sq");
+val _ = Test.check "uzg: upr_one is the rule on uzm written otherwise: no name; upr_inv has one"
+  (Test.unnamed ctxt "uzg.upr_one" andalso Test.fact ctxt "uzg.upr_inv" "- (- ?x) = ?x");
+end
+\<close>
+
+context um.ucen begin
+ML \<open>
+val _ = Test.check "um.ucen: by the short name, uc_cancel is the copy"
+  (Thm.eq_thm_prop (Proof_Context.get_thm \<^context> "uc_cancel", @{thm um.ucen.uc_cancel}));
+\<close>
+end
+
 
 section \<open>concept_import_simp in a block\<close>
 
