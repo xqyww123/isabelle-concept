@@ -109,6 +109,8 @@ sig
   val meta_true_term: theory -> term -> term
   val selector_simplify: Proof.context -> thm -> thm option
   val selector_rewrite_rules: Proof.context -> thm -> (term * thm) list
+  val is_concept_condition: theory -> term -> bool
+  val simp_solvers_tac: Proof.context -> int -> tactic
   val selector_simpset_of: Proof.context -> simpset
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
   val rewrite_by_rule: Proof.context -> term -> term option
@@ -1915,6 +1917,19 @@ fun value_body ts v =
     | _ => NONE)
   end;
 
+(*whether a subgoal is a condition that the solver concept_condition takes: a fact of the base
+  concept without schematic variables*)
+fun is_concept_condition thy goal =
+  (case goal of
+    \<^Const_>\<open>Trueprop for \<open>Const (c, _) $ _\<close>\<close> =>
+      c = base_name thy andalso not (Term.exists_subterm is_Var goal)
+  | _ => false);
+
+(*the unsafe solvers of ctxt as generic_simp_tac tries them after its rewriting: from the last
+  of their list*)
+fun simp_solvers_tac ctxt =
+  FIRST' (map (Simplifier.solver ctxt) (rev (#1 (Simplifier.solvers ctxt))));
+
 (*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
   the entries to run it, each within a bound.  A procedure that the selector Simpset calls
   gets a context with the counters of the entry*)
@@ -2006,20 +2021,31 @@ fun with_heads own ss =
   theory would prove conditions and facts of their own, as linear arithmetic does.  The
   selector simprocs are added to it.  Under these congruence rules the simplifier assumes one
   side while it rewrites the other, and what it assumes becomes rewrite rules there, as in
-  simp.  Its subgoaler is HOL's, asm_simp_tac, with each call noted (unless_prover_called).
-  Its rules are a fixed set of HOL's that take away UNIV, which values give, and the True and
-  False this leaves (6.6 of CONCEPT_DESIGN_E_IMPORT.md).  The selector Simpset starts as this;
+  simp.  Its subgoaler notes each call (unless_prover_called); a condition that
+  concept_condition takes (is_concept_condition) it closes by a premise of the simplifier that
+  states it, else hands it to the solvers as written, as asm_simp_tac hands them a subgoal
+  after its rewriting; every other condition it hands to HOL's subgoaler, asm_simp_tac.  Its
+  rules are a fixed set of HOL's that take away UNIV, which values give, and the True and False
+  this leaves (6.6 of CONCEPT_DESIGN_E_IMPORT.md).  The selector Simpset starts as this;
   concept_import_simp adds rules to it and deletes rules from it, the fixed ones included*)
 val selector_simpset_init =
   let
     val ctxt = Context.the_local_context ();
     val congs =
       filter rewrites_all_args (map #2 (Simplifier.dest_congs (Simplifier.simpset_of ctxt)));
+    fun subgoaler ctxt' =
+      (note_prover ctxt';
+       SUBGOAL (fn (goal, i) =>
+         if is_concept_condition (Proof_Context.theory_of ctxt') goal
+         then
+           (SOLVED' (match_tac ctxt' (Simplifier.prems_of ctxt')) ORELSE'
+             simp_solvers_tac (Concept.simp_entry ctxt')) i
+         else Simplifier.asm_simp_tac ctxt' i));
   in
     Simplifier.clear_simpset ctxt
     |> Simplifier.set_safe_solver Simpdata.safe_solver
     |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
-    |> Simplifier.set_subgoaler (fn ctxt' => (note_prover ctxt'; Simplifier.asm_simp_tac ctxt'))
+    |> Simplifier.set_subgoaler subgoaler
     |> fold Simplifier.add_eqcong congs
     |> Simplifier.add_simps
       @{thms UNIV_I subset_UNIV not_top_less ball_UNIV bex_UNIV UNIV_not_empty empty_not_UNIV
@@ -2215,8 +2241,9 @@ fun selector_full_conv ctxt ct =
       (fn ctxt' => Simplifier.full_rewrite (put_selector_simpset ctxt') ct) ctxt);
 
 (*subgoal i simplified by the selector Simpset with the rules, which are added for this call
-  only; its premises are assumed, as in asm_full_simp_tac.  The subgoal stays as it is where
-  the steps do not suffice*)
+  only; its premises are assumed, as in asm_full_simp_tac.  The rules rewrite the subgoal, not
+  a condition that the subgoaler hands to the solvers as written (selector_simpset_init).  The
+  subgoal stays as it is where the steps do not suffice*)
 fun selector_simp_tac ctxt rules i st =
   (case
     bounded (fn () => Logic.get_goal (Thm.prop_of st) i) (fn ctxt' =>

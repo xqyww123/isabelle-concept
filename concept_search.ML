@@ -3917,7 +3917,7 @@ fun subgoal_by_state table level counted ctxt i st =
   subgoal that it makes*)
 fun simp_end_tac ctxt0 i =
   let val ctxt = Concept.simp_entry ctxt0 in
-    FIRST' (map (Simplifier.solver ctxt) (rev (#1 (Simplifier.solvers ctxt)))) i ORELSE
+    Concept_Type.simp_solvers_tac ctxt i ORELSE
     TRY ((Simplifier.loop_tac ctxt THEN_ALL_NEW Simplifier.asm_full_simp_tac ctxt) i)
   end;
 
