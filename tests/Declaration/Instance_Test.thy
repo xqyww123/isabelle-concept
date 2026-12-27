@@ -7,13 +7,21 @@ structure I =
 struct
   fun path s = map (rpair Position.none) (space_explode "." s);
   fun qb q n = Binding.qualify true q (Binding.name n);
+  (*equalities as printed*)
+  fun stated thy = map (Protocol_Message.clean_output o Syntax.string_of_term_global thy);
+  (*raised where step one of define_instance gives equalities to prove, as printed*)
+  exception Equalities of string list;
+  (*define of step one, which is to give no equalities to prove*)
+  fun no_equalities thy {equalities = [], define} = define [] thy
+    | no_equalities thy {equalities, ...} = raise Equalities (stated thy equalities);
   (*an instance q.n without parameters, outside any family or a member of the family q; each
     clause with whether it is transparent*)
   fun def_marks family (q, n) p wh thy =
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = if family then SOME q else NONE, name = qb q n, define = true, concept = p,
        params = [], where_ = map (apsnd (apfst path)) wh,
-       premises = [], conditions = NONE} thy;
+       premises = [], conditions = NONE} thy
+    |> no_equalities thy;
   (*the same, every clause transparent*)
   fun def family qn p wh = def_marks family qn p (map (pair true) wh);
   val def_global = def false;
@@ -33,14 +41,20 @@ struct
          concept = ([a], concept), params = [Free (g, GT), Free (h, HT)],
          where_ = map (apsnd (apfst path)) wh, premises = map (Syntax.read_term ctxt) prems,
          conditions = NONE} thy
+      |> no_equalities thy
     end;
   fun def_params family qn concept types wh =
     def_params_marks family qn concept types (map (pair true) wh);
   fun def_sub qn concept GT = def_params false qn concept (GT, "'a set");
   fun error_of f thy = (f thy; "no error") handle ERROR msg => Protocol_Message.clean_output msg;
+  (*the equalities that f gives to prove, as printed: the goals that a declaration leaves*)
+  fun equalities_of f thy = (ignore (f thy); []) handle Equalities eqs => eqs;
   (*the text is the expected one; else it is shown*)
   fun check actual expected =
     if actual = expected then () else error ("Unexpected text:\n" ^ actual);
+  (*the equalities are the expected ones; else they are shown*)
+  fun expect_equalities actual expected =
+    if actual = expected then () else error (cat_lines ("Unexpected equalities:" :: actual));
 end
 \<close>
 
@@ -575,15 +589,14 @@ ML \<open>
   val one_missing =
     I.error_of (I.def_global ("int", "m2") monoid [("carrier", "UNIV"), ("mult", "(+)")]) thy;
   val _ = \<^assert> (one_missing = "This component of \"int.m2\" is not specified:\n  one :: \"int\"");
-  val differ =
-    I.error_of
-      (I.def_global ("int", "m2") monoid
-        [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("one", "1")]) thy;
-  val _ = writeln differ;
+  (*two values of a field not found the same: no complaint, the equality is left to prove (the
+    section on the equalities to prove below)*)
   val _ =
-    \<^assert> (differ =
-      "The same component \"one\" of \"int.m2\" is given different values\n  one = 0\n  one = 1\n" ^
-      "The specifications must be identical in term");
+    I.expect_equalities
+      (I.equalities_of
+        (I.def_global ("int", "m2") monoid
+          [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("one", "1")]) thy)
+      ["0 = 1"];
   (*the same value written twice is no error*)
   val _ =
     I.def_global ("int", "m2") monoid
@@ -1135,6 +1148,188 @@ ML \<open>
   val _ =
     \<^assert> (exists (is_some o Concept_Type.whole_equation ctxt) wholes andalso
       forall (same Concept_Type.whole_equation) (wholes @ map_filter at_ground wholes));
+\<close>
+
+subsection \<open>Values not found the same: the equalities to prove\<close>
+
+text \<open>A value given to a field that is not found the same as the one stored is no error:
+  define_instance gives the equality stored = given (CONCEPT_DESIGN_C_INSTANCE.md 5), each side
+  as compared where the selector Simpset changes it by more than beta-eta, else as it stands, both
+  as they stand where the steps do not suffice; the fields in their order, for one field the
+  clauses in theirs, aconv duplicates once.  define makes the instance with theorems of them,
+  proved where the conditions are assumed; each counts as a value agreed under the conditions\<close>
+
+ML \<open>
+structure EQ =
+struct
+  (*step one of an instance q.n of a concept on the parameters fixes under the premises, outside
+    any family or a member of the family q, each clause transparent; where conditional, compared
+    again in a context that assumes the one premise, as concept_instance assumes a condition.
+    With the context that the equalities are proved in*)
+  fun start conditional family define (q, n) concept fixes wh prems thy =
+    let
+      val ctxt0 = Proof_Context.init_global thy |> Variable.declare_typ I.a;
+      val (_, ctxt) =
+        Proof_Context.add_fixes
+          (map (fn (x, T) => (Binding.name x, SOME (Syntax.read_typ ctxt0 T), NoSyn)) fixes) ctxt0;
+      val premises = map (Syntax.read_term ctxt) prems;
+      val (_, assumed) =
+        Proof_Context.add_assms Assumption.assume_export
+          [((Binding.empty, []), map (rpair [] o HOLogic.mk_Trueprop) premises)] ctxt;
+      val {equalities, define} =
+        Concept_Type.define_instance ctxt
+          {family = if family then SOME q else NONE, name = I.qb q n, define = define,
+           concept = concept, params = map (Syntax.read_term ctxt o #1) fixes,
+           where_ = map (pair true o apfst I.path) wh, premises = premises,
+           conditions =
+            if conditional then
+              SOME {assumed = SOME assumed, given = fn eq => fn cx => [@{thm iffD1} OF [eq, cx]]}
+            else NONE} thy;
+    in (equalities, define, if conditional then assumed else ctxt) end;
+  (*the equalities read in the context of step one*)
+  fun expect (equalities, _, ctxt) props =
+    \<^assert> (eq_list (op aconv) (equalities, map (Syntax.read_prop ctxt) props));
+  (*define with each equality proved by tac in that context*)
+  fun finish tac (equalities, define, ctxt) =
+    define (map (fn prop => Goal.prove ctxt [] [] prop (tac o #context)) equalities);
+  fun auto ctxt = Clasimp.auto_tac (Simplifier.add_simps @{thms fun_eq_iff add.commute} ctxt);
+  val monoid = ([I.intT], \<^type_name>\<open>monoid\<close>);
+end
+\<close>
+
+text \<open>several values of a field: the stored one as rewritten where the selector Simpset reads it
+  (eqw.m), the given one as it stands where only eta changes it (eqw.e); the fields before the
+  clauses; the same equality once; none for a value written twice\<close>
+
+setup \<open>fn thy =>
+  let
+    fun monoid n wh = EQ.start false false true ("eqw", n) EQ.monoid [] wh [] thy;
+    val step =
+      monoid "m"
+        [("carrier", "UNIV"), ("mult", "monoid.mult int.monoid"), ("one", "0"),
+         ("mult", "\<lambda>x y. y + x"), ("carrier", "{x. True}"), ("carrier", "{x. True}")];
+    val _ = EQ.expect step ["UNIV = {x :: int. True}", "(+) = (\<lambda>x y :: int. y + x)"];
+    val _ =
+      EQ.expect (monoid "n" [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("one", "0")]) [];
+  in #2 (EQ.finish EQ.auto step thy) end\<close>
+
+setup \<open>fn thy =>
+  let
+    val step =
+      EQ.start false false true ("eqw", "e") EQ.monoid []
+        [("carrier", "UNIV"), ("mult", "\<lambda>x y. y + x"), ("one", "0"),
+         ("mult", "\<lambda>x y. x + y")] [] thy;
+    val _ = EQ.expect step ["(\<lambda>x y :: int. y + x) = (\<lambda>x y. x + y)"];
+  in #2 (EQ.finish EQ.auto step thy) end\<close>
+
+lemma "monoid.carrier eqw.m = UNIV" by simp
+lemma "monoid.mult eqw.m = (+)" by simp
+lemma "monoid.mult eqw.e x y = y + x" by simp
+
+text \<open>two values that the steps do not suffice to compare: as they stand\<close>
+
+setup \<open>fn thy =>
+  let
+    val endless_set = "{x. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < (x :: int)}";
+    val step =
+      EQ.start false false true ("equ", "m") EQ.monoid []
+        [("carrier", endless_set), ("mult", "(+)"), ("one", "0"),
+         ("carrier", endless_set ^ " \<inter> UNIV")] [] thy;
+    val _ = EQ.expect step [endless_set ^ " = " ^ endless_set ^ " \<inter> UNIV"];
+  in
+    #2 (EQ.finish (fn ctxt => resolve_tac ctxt @{thms Int_UNIV_right [symmetric]} 1) step thy)
+  end\<close>
+
+text \<open>a value of the member that the instance continues: without define, the member comes back
+  and the theory is not changed; with define, the instance takes the value over\<close>
+
+setup \<open>
+  I.def true ("eqf", "monoid") EQ.monoid [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")]
+  #> snd\<close>
+
+setup \<open>fn thy =>
+  let
+    val group = ([I.intT], \<^type_name>\<open>group\<close>);
+    val step =
+      EQ.start false true false ("eqf", "monoid2") EQ.monoid [] [("carrier", "{x. True}")] [] thy;
+    val _ = EQ.expect step ["UNIV = {x :: int. True}"];
+    val ({instance = {name, ...}, term}, thy') = EQ.finish EQ.auto step thy;
+    val _ = \<^assert> (name = \<^const_name>\<open>eqf.monoid\<close> andalso term aconv \<^term>\<open>eqf.monoid\<close>);
+    val _ = \<^assert> (length (Concept_Type.instances thy') = length (Concept_Type.instances thy));
+    val step =
+      EQ.start false true true ("eqf", "group") group []
+        [("carrier", "{x. True}"), ("inv", "uminus")] [] thy;
+    val _ = EQ.expect step ["UNIV = {x :: int. True}"];
+  in #2 (EQ.finish EQ.auto step thy) end\<close>
+
+lemma "group.monoid eqf.group = eqf.monoid" by simp
+lemma "monoid.carrier (group.monoid eqf.group) = UNIV" by simp
+
+text \<open>A source that rests on an equality proved has the premise concept x, none where the
+  hidden field of x is True (eqo.a), also where nothing is assumed and the proof uses nothing
+  (eqo.b).  Under the conditions (eqo.c), the hypothesis of the theorem becomes concept x.
+  Without such an equality, the equation at ord has concept H alone (og.r in the section on
+  sources)\<close>
+
+setup \<open>fn thy =>
+  let
+    val og = ([I.a], \<^type_name>\<open>ordered_group\<close>);
+    val fixes = [("G", "'a group"), ("H", "'a order")];
+    val clauses =
+      [("carrier", "order.carrier H \<union> order.carrier H"),
+       ("mult", "monoid.mult (group.monoid G)"), ("one", "monoid.one (group.monoid G)"),
+       ("inv", "group.inv G"), ("ord", "H"), ("norm", "\<lambda>x. 0")];
+    fun unconditional n prems thy =
+      let val step = EQ.start false false true ("eqo", n) og fixes clauses prems thy in
+        EQ.expect step ["order.carrier H \<union> order.carrier H = order.carrier H"];
+        #2 (EQ.finish (fn ctxt => asm_full_simp_tac ctxt 1) step thy)
+      end;
+    fun by_premise ctxt =
+      Method.insert_tac ctxt (Assumption.all_prems_of ctxt) 1 THEN asm_full_simp_tac ctxt 1;
+    fun conditional thy =
+      let
+        val step =
+          EQ.start true false true ("eqo", "c") og fixes
+            [("group", "G"), ("ord", "H"), ("norm", "\<lambda>x. 0")]
+            ["order.carrier H = monoid.carrier (group.monoid G)"] thy;
+      in
+        EQ.expect step ["monoid.carrier (group.monoid G) = order.carrier H"];
+        #2 (EQ.finish by_premise step thy)
+      end;
+  in
+    thy
+    |> unconditional "a" []
+    |> unconditional "b" ["finite (order.carrier H)"]
+    |> conditional
+  end\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  (*the equation stored for the source at ord, and the one that source_equation gives*)
+  fun at_ord n =
+    let
+      val thy = Proof_Context.theory_of ctxt;
+      val {sources, ...} = the (Concept_Type.get_instance thy (Sign.full_name thy (I.qb "eqo" n)));
+      val stored =
+        the_single (filter (fn {path, ...} => path = [\<^const_name>\<open>ordered_group.ord\<close>]) sources);
+      val nx = Syntax.read_term ctxt ("ordered_group.ord (eqo." ^ n ^ " (G :: 'a group) H)");
+    in
+      (Thm.prop_of (#equation stored), Thm.prop_of (the (Concept_Type.source_equation ctxt nx)))
+    end;
+  fun expect n prop =
+    let val (stored, at) = at_ord n in
+      \<^assert> (stored aconv Logic.varify_global (Syntax.read_prop ctxt prop) andalso
+        at aconv Syntax.read_prop ctxt prop)
+    end;
+  val _ = expect "a" "concept (H :: 'a order) \<Longrightarrow> ordered_group.ord (eqo.a (G :: 'a group) H) = H";
+  val _ =
+    expect "b"
+      ("concept (eqo.b (G :: 'a group) H) \<Longrightarrow> concept (H :: 'a order) \<Longrightarrow> " ^
+        "ordered_group.ord (eqo.b G H) = H");
+  val _ =
+    expect "c"
+      ("concept (eqo.c (G :: 'a group) H) \<Longrightarrow> concept (H :: 'a order) \<Longrightarrow> " ^
+        "ordered_group.ord (eqo.c G H) = H");
 \<close>
 
 end

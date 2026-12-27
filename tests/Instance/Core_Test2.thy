@@ -901,26 +901,28 @@ ML \<open>
       (error_of "e: \"'a monoid\" where others = K if K: \"'a monoid\" for K") then ()
     else error "Unexpected text";
 
-  (*what a finished declaration in a concept prints: the name under that of the host*)
-  val _ =
-    (case take 4 (split_lines (shown \<^const_name>\<open>group.sub\<close> @{thm group.sub})) of
-      ["Defined the new constant",
-       "  group.sub :: \"'a group \<Rightarrow> 'a set \<Rightarrow> 'a group\"", "Proved the concept fact", fact] =>
-        if String.isPrefix "  group.sub: " fact then () else error ("Unexpected text:\n" ^ fact)
-    | lines => error ("Unexpected text:\n" ^ cat_lines lines));
-
-  (*the same through the command, for an instance with a condition*)
-  val (msg, printed) =
-    capturing "Defined" (complaint thy)
-      ("declare [[show_results]]\n" ^
-       "concept_instance capm: monoid where carrier = \"{0..n}\"  mult = \"max\"  one = \"0\"\n" ^
-       "  if nonneg: \"0 \<le> n\" for n :: int\n" ^
-       "  using nonneg by (auto simp: max_def)");
-  val _ = check msg "no error";
-  val _ = check (cat_lines printed)
-    (cat_lines
-      ["Defined the new constant", "  capm :: \"int \<Rightarrow> int monoid\"",
-       "Proved the concept fact", "  capm: Core_Test.monoid (capm ?n) = (0 \<le> ?n)"]);
+  (*what a finished declaration in a concept prints, through the command, with (in group) and in
+    the block: the name under that of the host*)
+  fun in_concept text =
+    let val (msg, printed) = capturing "Defined" (complaint thy) text in
+      (case split_lines (cat_lines printed) of
+        ["Defined the new constant", const, "Proved the concept fact", fact] => (const, fact)
+      | lines => error ("Unexpected text:\n" ^ cat_lines lines ^ "\n" ^ msg))
+    end;
+  val (const, fact) =
+    in_concept
+      ("declare [[show_results]]\nconcept_instance (in group) samep: group = \"\<S>\" (transparent)\n" ^
+       "  done");
+  val _ = check const "  group.samep :: \"'a group \<Rightarrow> 'a group\"";
+  val _ = \<^assert> (String.isPrefix "  group.samep: " fact);
+  val (const, fact) =
+    in_concept
+      ("declare [[show_results]]\ncontext group begin\n" ^
+       "concept_instance sameb: \"'a group\"\n" ^
+       "  where monoid = \"\<S>\" (transparent)  inv = \"group.inv \<S>\" (transparent)\n" ^
+       "  by (simp_all add: group.inv_closed group.l_inv group_axiom)\nend");
+  val _ = check const "  group.sameb :: \"'a group \<Rightarrow> 'a group\"";
+  val _ = \<^assert> (String.isPrefix "  group.sameb: " fact);
 
   (*an equation of rewrites that is redundant: the approved warning, one for each, at the
     equation; none is an error*)

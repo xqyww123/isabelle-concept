@@ -593,6 +593,7 @@ setup \<open>fn thy =>
          where_ =
           map (fn (mark, (x, t)) => (mark, ([(x, Position.none)], t))) wh,
          premises = [], conditions = NONE} thy
+      |> (fn {define, ...} => define [] thy)
       |> snd;
   in
     thy

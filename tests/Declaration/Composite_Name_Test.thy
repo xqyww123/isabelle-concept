@@ -159,6 +159,7 @@ setup \<open>fn thy =>
          where_ =
           map (pair true o apfst (fn p => [(p, Position.none)])) wh,
          premises = [], conditions = NONE} thy
+      |> (fn {define, ...} => define [] thy)
       |> snd;
   in
     thy

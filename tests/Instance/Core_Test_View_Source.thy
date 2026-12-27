@@ -302,26 +302,142 @@ ML \<open>
   val _ = check (error_of ("e: ordered_group" ^ fields ^
     "  ord = ioc  ord.carrier = \"UNIV\" by (auto simp: algebra_simps)")) "no error";
 
-  (*equal in HOL, but not by the selector Simpset; a leaf of ord that differs*)
-  val _ = check (error_of ("e: ordered_group" ^ fields ^
-      "  ord.carrier = \"{x. True}\"  ord.le = \"(\<le>)\""))
-    ("The same component \"carrier\" of \"e\" is given different values\n" ^
-      "  carrier⌂ = UNIV\n  ord.carrier⌂ = {x. True}\n" ^
-      "The specifications must be identical in term");
-  val _ = check (error_of ("e: ordered_group" ^ fields ^ "  ord = ioc  ord.le = \"(<)\""))
-    ("The same component \"ord.le\" of \"e\" is given different values\n" ^
-      "  ord.le⌂ = (\<le>)\n  ord.le⌂ = (<)\n" ^
-      "The specifications must be identical in term");
+  (*Values that the comparison does not find the same are no error: concept_instance asks for
+    the equality of the value stored and the other one alone (CONCEPT_DESIGN_C_INSTANCE.md 5).
+    Equal in HOL, but not by the selector Simpset; a field of ord that differs*)
+  val _ = check (the_goal thy ("e: ordered_group" ^ fields ^
+      "  ord.carrier = \"{x. True}\"  ord.le = \"(\<le>)\"")) "UNIV = {x. True}";
+  val _ = check (the_goal thy ("e: ordered_group" ^ fields ^ "  ord = ioc  ord.le = \"(<)\""))
+    "(\<le>) = (<)";
 
-  (*the example of the plan: the value written is stored, and each mark points at its clause*)
-  val msg = error_of ("e: ordered_group where mult = \"(+)\"  one = \"0\"  inv = \"uminus\"\n" ^
-    "  carrier = \"{x :: int. True}\"\n  ord = ioc");
-  val _ = check msg
-    ("The same component \"carrier\" of \"e\" is given different values\n" ^
-      "  carrier⌂ = {x. True}\n  ord.carrier⌂ = UNIV\n" ^
-      "The specifications must be identical in term");
-  val _ = \<^assert> (places_of msg = ["2", "3"]);
+  (*the example of the design: the value written is stored (CONCEPT_DESIGN_C_INSTANCE.md 2.1)*)
+  val _ =
+    check (the_goal thy
+        ("e: ordered_group where mult = \"(+)\"  one = \"0\"  inv = \"uminus\"\n" ^
+          "  carrier = \"{x :: int. True}\"\n  ord = ioc"))
+      "{x. True} = UNIV";
 \<close>
+
+text \<open>Two clauses that write one field: concept_instance asks for their equality and defines the
+  constant at the end of its proof; satisfies_concept_axioms proves the concept fact.  In between,
+  the constant and the names of its fields are there, its fact is not.\<close>
+
+concept_instance oge2: ordered_group
+  where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
+    ord.carrier = "{x. True}"  ord.le = "(\<le>)"
+  by auto
+
+ML \<open>
+  val _ = \<^assert> (can (Proof_Context.read_const {proper = true, strict = true} \<^context>) "oge2");
+  val _ = \<^assert> (can (Proof_Context.get_thm \<^context>) "oge2.carrier");
+  val _ = \<^assert> (not (can (Proof_Context.get_thm \<^context>) "oge2"));
+\<close>
+
+satisfies_concept_axioms
+  by (auto simp: algebra_simps)
+
+lemma "ordered_group oge2"
+  by (rule oge2)
+
+text \<open>The example of the design declared: ord still has its source ioc, which rests on the
+  equality proved; afterwards simp rewrites ord of the instance to ioc, as where the values
+  agree.\<close>
+
+concept_instance oge: ordered_group
+  where mult = "(+)"  one = "0"  inv = "uminus"  carrier = "{x :: int. True}"  ord = ioc
+  by auto
+satisfies_concept_axioms
+  by (auto simp: algebra_simps)
+
+lemma "ordered_group.ord oge = ioc"
+  by simp
+
+ML \<open>
+  (*a declaration whose values give an equality, with the proof of concept_instance*)
+  fun waiting x =
+    "concept_instance " ^ x ^ ": ordered_group where carrier = \"UNIV :: int set\"\n" ^
+    "  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"  ord.carrier = \"{x. True}\"\n" ^
+    "  ord.le = \"(\<le>)\" by auto\n";
+  val axioms = "satisfies_concept_axioms by (auto simp: algebra_simps)";
+
+  (*the texts at the ends of the two commands*)
+  val printed = #2 (capturing "" (complaint \<^theory>) (waiting "e" ^ axioms));
+  val _ =
+    check (cat_lines printed)
+      (cat_lines
+        ["Defined the new constant\n  e :: \"int ordered_group\"\n" ^
+          "Please prove the concept fact of \"e\" with satisfies_concept_axioms",
+         "Proved the concept fact\n  e: ordered_group e"]);
+
+  (*nothing waits here: in this theory, oge2 is done; in a block, at another place, a declaration
+    of the theory does not count*)
+  val nothing = "No concept_instance here is waiting for satisfies_concept_axioms";
+  val _ = check (complaint \<^theory> axioms) nothing;
+  val _ =
+    check (complaint \<^theory> (waiting "e" ^ "context group begin\n" ^ axioms ^ "\nend")) nothing;
+
+  (*where concept_instance cannot stand, neither can this command, also while a declaration of
+    the theory waits*)
+  val _ =
+    check (complaint \<^theory> (waiting "e" ^ "context semigroup begin\n" ^ axioms))
+      "satisfies_concept_axioms⌂ cannot be used inside the locale \"semigroup\"";
+
+  (*two wait: the more recent is taken, and only its fact is bound; a second
+    satisfies_concept_axioms takes the earlier*)
+  val two = waiting "e1" ^ waiting "e2" ^ axioms;
+  val _ = check (complaint \<^theory> (two ^ "\nthm e2")) "no error";
+  val _ =
+    \<^assert> (String.isPrefix "Undefined fact" (complaint \<^theory> (two ^ "\nthm e1")));
+  val _ = check (complaint \<^theory> (two ^ "\n" ^ axioms ^ "\nthm e1")) "no error";
+
+  (*satisfies_concept_axioms does not read the types of the for variables again: a type name
+    hidden between the two commands does not matter*)
+  val _ =
+    check
+      (complaint \<^theory>
+        ("type_synonym myint = int\n" ^
+          "concept_instance e: ordered_group where carrier = \"UNIV :: int set\"\n" ^
+          "  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"  ord.carrier = \"{x. n = n}\"\n" ^
+          "  ord.le = \"(\<le>)\" for n :: myint by auto\nhide_type myint\n" ^ axioms))
+      "no error";
+
+  (*a declaration in a block waits at the place of the block: satisfies_concept_axioms there
+    takes it, though one of the theory is more recent, which then waits on*)
+  val places =
+    "concept_instance (in group) bq: monoid\n" ^
+    "  where carrier = \"monoid.carrier (group.monoid \<S>)\"\n" ^
+    "    mult = \"monoid.mult (group.monoid \<S>)\"  one = \"monoid.one (group.monoid \<S>)\"\n" ^
+    "    carrier = \"monoid.carrier (group.monoid \<S>) \<union> {}\" by simp\n" ^
+    waiting "e1" ^
+    "satisfies_concept_axioms (in group)\n" ^
+    "  by (simp_all add: monoid.closed monoid.assoc group_axiom group.monoid[OF group_axiom])\n";
+  val _ = check (complaint \<^theory> (places ^ "thm group.bq")) "no error";
+  val _ = check (complaint \<^theory> (places ^ axioms ^ "\nthm e1")) "no error";
+
+  (*in a theory that imports one where a declaration waits, nothing waits*)
+  val waits = Toplevel.theory_of (state_after \<^theory> (waiting "e"));
+  val _ = check (complaint waits axioms) "no error";
+  val _ =
+    check (complaint (Theory.begin_theory ("Waiting_Below", Position.none) [waits]) axioms)
+      nothing;
+\<close>
+
+text \<open>A split declaration with rewrites: they are read and judged at the end of the first
+  proof, stated with the concept fact, and bound after it.\<close>
+
+concept_instance rwq: monoid
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
+    carrier = "{x. True}"
+  rewrites r: "dbl rwq x = 2 * x"
+  by auto
+
+ML \<open>val _ = \<^assert> (not (can (Proof_Context.get_thm \<^context>) "rwq.r"))\<close>
+
+satisfies_concept_axioms
+  by (auto simp: algebra_simps dbl_def)
+
+lemma "dbl rwq y = 2 * y" by (rule rwq.r)
+lemma "dbl rwq 3 = 6" by simp
 
 text \<open>A leaf whose value is a lambda with pattern matching, given by the clause on group and
   written again: the comparison reads it back as it was written, which the selector Simpset
@@ -338,12 +454,9 @@ concept_instance pgc2: ordered_group
   done
 
 ML \<open>
-  val _ = check (complaint \<^theory> ("concept_instance e: ordered_group where group = pgc  " ^
+  val _ = check (the_goal \<^theory> ("e: ordered_group where group = pgc  " ^
       "mult = \"\<lambda>(a, b) (c, d). (a + c, b - d)\"  ord.le = \"\<lambda>_ _. True\""))
-    ("The same component \"mult\" of \"e\" is given different values\n" ^
-      "  group.mult⌂ = \<lambda>(a, b) (c, d). (a + c, b + d)\n" ^
-      "  mult⌂ = \<lambda>(a, b) (c, d). (a + c, b - d)\n" ^
-      "The specifications must be identical in term");
+    "(\<lambda>(a, b) (c, d). (a + c, b + d)) = (\<lambda>(a, b) (c, d). (a + c, b - d))";
 \<close>
 
 text \<open>In a family, the value that a member continues is compared with the value that a view
@@ -362,20 +475,33 @@ concept_instance fic: ringm where add = iac (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
-text \<open>The same with another carrier: the value that the member continues is reported.\<close>
+text \<open>The same with another carrier: concept_instance asks for its equality with the value that
+  the member continues; the member, which defines its constant, is in the family once that proof
+  ends, and has its fact after satisfies_concept_axioms.\<close>
 
 concept_family fic0
 
-concept_instance fic0: monoid where carrier = "{0 :: int..}" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
+concept_instance fic0: monoid where carrier = "{x :: int. True}" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by (auto simp: algebra_simps)
 
 ML \<open>
-  val _ = check (complaint \<^theory> "concept_instance fic0: ringm where add = iac")
-    ("The component \"carrier\" of \"fic0.ringm\" has been defined as \"{0..}\", " ^
-      "but here you specified a different value \"UNIV\"\n" ^
-      "The value comes from \"add\"⌂. The concept \"ringm\" itself specifies \"add.carrier\" as " ^
-      "\"carrier\"");
+  val _ = check (the_goal \<^theory> "fic0: ringm where add = iac") "{x. True} = UNIV";
 \<close>
+
+concept_instance fic0: ringm where add = iac
+  by auto
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (sort_strings (Concept_Instance.members_of_family \<^theory> "fic0") =
+        ["fic0.monoid", "fic0.ringm"]);
+  val _ = \<^assert> (not (can (Proof_Context.get_thm \<^context>) "fic0.ringm"));
+\<close>
+
+satisfies_concept_axioms .
+
+lemma "ringm fic0.ringm" by (rule fic0.ringm)
 
 text \<open>others is never compared.  The carrier comes from add; where the carrier of the term of
   others is another, its node is not recognised and the user proves the axioms of a monoid.\<close>
@@ -488,14 +614,13 @@ concept_instance zs: "'a sx" where S = "sxf (wrapg.G (idw K))"  S = "sxf K"  if 
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
+text \<open>Without the condition the equality is left to the user.\<close>
+
 ML \<open>
   val _ =
-    check (complaint \<^theory>
-        ("concept_instance e: \"'a sx\" where S = \"sxf (wrapg.G (idw K))\"  S = \"sxf K\" " ^
-          "for K :: \"'a group\""))
-      ("The same component \"S\" of \"e\" is given different values\n" ^
-        "  S⌂ = sxf G\<^bsub>idw K\<^esub>\n  S⌂ = sxf K\n" ^
-        "The specifications must be identical in term");
+    check (the_goal \<^theory>
+        ("e: \"'a sx\" where S = \"sxf (wrapg.G (idw K))\"  S = \"sxf K\" for K :: \"'a group\""))
+      "sxf G\<^bsub>idw K\<^esub> = sxf K";
 \<close>
 
 text \<open>The same with one group written through two views of x3: G of x3 has the source K, which
@@ -526,12 +651,10 @@ concept_instance zx: "'a sx" where S = "sxf (gh2.G (x3 K L))"  S = "sxf (ghom.GA
 
 ML \<open>
   val _ =
-    check (complaint \<^theory>
-        ("concept_instance e: \"'a sx\" where S = \"sxf (gh2.G (x3 K L))\"  " ^
+    check (the_goal \<^theory>
+        ("e: \"'a sx\" where S = \"sxf (gh2.G (x3 K L))\"  " ^
           "S = \"sxf (ghom.GA (gh2.h (x3 K L)))\" for K :: \"'a group\" and L :: \"'b group\""))
-      ("The same component \"S\" of \"e\" is given different values\n" ^
-        "  S⌂ = sxf G\<^bsub>x3 K L\<^esub>\n  S⌂ = sxf GA\<^bsub>gh2.h (x3 K L)\<^esub>\n" ^
-        "The specifications must be identical in term");
+      "sxf G\<^bsub>x3 K L\<^esub> = sxf G\<^bsub>y2 K L\<^esub>";
   (*the constants at the heads of the structures of the premises of an equation; of the equation
     of the source of c at the path*)
   fun heads th =
@@ -546,25 +669,66 @@ ML \<open>
     \<^assert> (null (premise_heads \<^theory> \<^const_name>\<open>x3\<close> [\<^const_name>\<open>gh2.h\<close>]));
 \<close>
 
-text \<open>Where two values differ under the conditions as well, the complaint prints them as the
-  comparison under the conditions rewrote them: there G of idw K is K.\<close>
+text \<open>Where two values are not found the same under the conditions either, the equality is
+  stated of the values as the comparison under the conditions rewrote them: there G of idw K is
+  K.\<close>
 
 definition pickg :: "'a group \<Rightarrow> 'a group" where "pickg K = K"
 
 ML \<open>
   fun inv_twice suffix =
-    complaint \<^theory>
-      ("concept_instance e: \"'a wrapg\" where G.inv = \"group.inv K\"  " ^
+    the_goal \<^theory>
+      ("e: \"'a wrapg\" where G.inv = \"group.inv K\"  " ^
         "G = \"pickg (wrapg.G (idw K))\" " ^ suffix);
-  fun differing shown =
-    "The same component \"G.inv\" of \"e\" is given different values\n" ^
-      "  G.inv⌂ = inv\<^bsub>K\<^esub>\n  G.inv⌂ = " ^ shown ^ "\n" ^
-      "The specifications must be identical in term";
-  val _ = check (inv_twice "if K: \"'a group\"") (differing "inv\<^bsub>pickg K\<^esub>");
+  val _ =
+    check (inv_twice "if K: \"'a group\"") "inv\<^bsub>K\<^esub> = inv\<^bsub>pickg K\<^esub>";
   val _ =
     check (inv_twice "for K :: \"'a group\"")
-      (differing "inv\<^bsub>pickg (wrapg.G (idw K))\<^esub>");
+      "inv\<^bsub>K\<^esub> = inv\<^bsub>pickg (wrapg.G (idw K))\<^esub>";
 \<close>
+
+text \<open>Declared under the condition: the source of G rests on the equality proved, so its equation
+  has the premise of the instance besides that of the source.\<close>
+
+concept_instance wie: "'a wrapg" where G.inv = "group.inv K"  G = "pickg (wrapg.G (idw K))"
+  if K: "'a group"
+  by (simp add: pickg_def)
+satisfies_concept_axioms
+  using K
+  by (simp_all add: pickg_def monoid.closed monoid.assoc group.inv_closed group.l_inv
+    group.monoid)
+
+text \<open>The fact bound for a declaration with a condition.\<close>
+
+lemma "wrapg (wie K) = group K"
+  by (rule wie)
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>wie\<close> [\<^const_name>\<open>wrapg.G\<close>] =
+        [\<^const_name>\<open>wie\<close>, \<^const_name>\<open>pickg\<close>]);
+\<close>
+
+text \<open>As wie, where the proof of the equality needs the condition and the source, ioc, needs no
+  premise: the equation of the source of ord has the premise of the instance only.\<close>
+
+concept_instance ogh: ordered_group
+  where mult = "(+)"  one = "0"  inv = "uminus"  carrier = "A :: int set"  ord = ioc
+  if h: "UNIV \<subseteq> A" for A
+  using h by blast
+satisfies_concept_axioms
+  using h by (auto simp: algebra_simps)
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>ogh\<close> [\<^const_name>\<open>ordered_group.ord\<close>] =
+        [\<^const_name>\<open>ogh\<close>]);
+\<close>
+
+lemma "concept (ogh A) \<Longrightarrow> ordered_group.ord (ogh A) = ioc"
+  by simp
 
 text \<open>In the block of a concept the comparison is under the fact of the block.  The value of
   G.inv written agrees with the inverse of pickg \<S> only there, so the source of G rests on it:
@@ -794,12 +958,24 @@ concept_instance fs: "'a sg" where S = "sxf K" (transparent)  G = K (transparent
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
   done
 
+text \<open>A member that defines no constant: concept_instance asks for the equality of the value
+  written with that of the member continued, and the proved equality is used no further.\<close>
+
 ML \<open>
+  val fs2 = "fs: \"'a sg2\" where S = \"sxf (pickg K)\" for K :: \"'a group\"";
+  val _ = check (the_goal \<^theory> fs2) "sxf K = sxf (pickg K)";
+  (*the texts at the ends of the two commands: by the name of the member, not of the member
+    continued*)
+  val (msg, printed) =
+    capturing "" (complaint \<^theory>)
+      ("concept_instance " ^ fs2 ^ " by (simp add: pickg_def)\nsatisfies_concept_axioms .");
+  val _ = check msg "no error";
   val _ =
-    check (complaint \<^theory>
-        "concept_instance fs: \"'a sg2\" where S = \"sxf (pickg K)\" for K :: \"'a group\"")
-      ("The component \"S\" of \"fs.sg2\" has been defined as \"sxf K\", " ^
-        "but here you specified a different value \"sxf (pickg K)\"");
+    check (cat_lines printed)
+      (cat_lines
+        ["Defined no new constant: sg2 shares the type of sg, so the existing fs.sg is used\n" ^
+          "Please prove the concept fact of \"fs.sg2\" with satisfies_concept_axioms",
+         "Proved the concept fact\n  fs.sg2: concept (fs.sg ?K) \<Longrightarrow> sg2 (fs.sg ?K)"]);
 \<close>
 
 concept_instance fs: "'a sg2" where S = "sxf (sg.G (fs.sg K))"  for K :: "'a group"

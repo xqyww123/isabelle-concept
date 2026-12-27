@@ -58,6 +58,7 @@ setup \<open>fn thy =>
             map (pair true o apfst I.path)
              [("carrier", "UNIV"), ("mult", mult), ("one", "(0, 0)")],
            premises = [], conditions = NONE} thy
+        |> I.no_equalities thy
         |> #2
       end;
   in

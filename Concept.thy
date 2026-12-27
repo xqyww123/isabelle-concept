@@ -2,6 +2,7 @@ theory Concept
   imports Main Performant_Isabelle_ML.Performant_Isabelle_ML
   keywords "concept" :: thy_decl_block
     and "concept_instance" :: thy_goal_defn
+    and "satisfies_concept_axioms" :: thy_goal
     and "concept_family" :: thy_decl
     and "print_instances_of_concept" "print_instances_of_family" "print_concept_notations"
       "print_concept" :: diag

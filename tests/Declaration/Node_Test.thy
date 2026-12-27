@@ -81,7 +81,8 @@ setup \<open>fn thy =>
        where_ =
         map (pair true o apfst I.path)
          [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined")],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 lemma "concept G \<Longrightarrow> group_hom.GA (gh.of G H) = G" by simp
@@ -205,7 +206,8 @@ setup \<open>fn thy =>
         map (pair true o apfst I.path)
          [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined"),
           ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid G) x y")],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 lemma "concept G \<Longrightarrow> monoid_hom.MA (group_hom.monoid_hom (gh.of2 G H)) = group.monoid G" by simp
@@ -240,7 +242,8 @@ setup \<open>fn thy =>
         map (pair true o apfst I.path)
          [("OA", "G"), ("OB", "H"), ("map", "\<lambda>x. undefined"),
           ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group G)) x y")],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 lemma "concept G \<Longrightarrow> og_hom.OA (oh.of G H) = G" by simp
@@ -303,7 +306,8 @@ setup \<open>fn thy =>
          [("QA", "G"), ("QB", "H"), ("map", "\<lambda>x. undefined"),
           ("MA.mult",
            "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group (og3.ordered_group G))) x y")],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 setup \<open>
@@ -381,7 +385,8 @@ setup \<open>fn thy =>
     Concept_Type.define_instance ctxt
       {family = NONE, name = I.qb "he" "of", define = true,
        concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (k, KT)],
-       where_ = [(true, (I.path "v", "K"))], premises = [], conditions = NONE} thy |> snd
+       where_ = [(true, (I.path "v", "K"))], premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 lemma "concept K \<Longrightarrow> he.v (he.of K) = K" by simp
@@ -450,7 +455,8 @@ lemma "two_orders.o2 (eo2.v S) = eo2.od S" by simp
 lemma "eo2.od (eo2.of G H) = two_orders.o2 G" by simp
 
 text \<open>Two nodes of the view given by one node of the structure: that node gets one source, of
-  the first of the two.  The view cannot be given by a term whose two nodes differ\<close>
+  the first of the two.  Where the view is given by a term whose views o1 and o2 are not found
+  the same, the equalities of their fields are left to prove\<close>
 
 setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>pair_order\<close>, args = [a], parent = NONE,
@@ -474,19 +480,13 @@ ML \<open>
   val sources = #sources (the (Concept_Type.get_instance thy \<^const_name>\<open>int.eo3\<close>));
   val _ = \<^assert> (map #path sources = [[\<^const_name>\<open>eo3.v\<close>], [\<^const_name>\<open>eo3.od\<close>]]);
   val _ = \<^assert> (#term (nth sources 1) aconv \<^term>\<open>pair_order.o1 int.po\<close>);
-  val refused =
-    I.error_of (I.def_sub ("eo3", "of") \<^type_name>\<open>eo3\<close> "'a pair_order" [("v", "G")] []) thy;
   val _ =
-    I.check refused
-      ("The same component \"od.carrier\" of \"eo3.of\" is given different values\n" ^
-       "  v.o1.carrier = order.carrier (pair_order.o1 G)\n" ^
-       "  v.o2.carrier = order.carrier (pair_order.o2 G)\n" ^
-       "The specifications must be identical in term\n" ^
-       "The same component \"od.le\" of \"eo3.of\" is given different values\n" ^
-       "  v.o1.le = order.le (pair_order.o1 G)\n" ^
-       "  v.o2.le = order.le (pair_order.o2 G)\n" ^
-       "The specifications must be identical in term");
-  (*nor can a header give the view by a view whose two nodes may differ: the closure of its
+    I.expect_equalities
+      (I.equalities_of
+        (I.def_sub ("eo3", "of") \<^type_name>\<open>eo3\<close> "'a pair_order" [("v", "G")] []) thy)
+      ["order.carrier (pair_order.o1 G) = order.carrier (pair_order.o2 G)",
+       "order.le (pair_order.o1 G) = order.le (pair_order.o2 G)"];
+  (*a header, however, cannot give v by a view whose o1 and o2 may differ: the closure of its
     node equations would reach od by two terms*)
   val twice =
     error_of thy
@@ -574,7 +574,8 @@ setup \<open>fn thy =>
        where_ =
         map (pair true o apfst I.path)
          [("v.h.GA", "G"), ("v.h.GB", "H"), ("v.h.map", "\<lambda>x. undefined")],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 ML \<open>
@@ -672,6 +673,30 @@ ML \<open>
        ([\<^const_name>\<open>gw.w\<close>, \<^const_name>\<open>ordered_group.ord\<close>],
          \<^term>\<open>ordered_group.ord (G :: 'a ordered_group)\<close>, 0)]);
 \<close>
+
+text \<open>The ordered group of the ee of gw given by int.og after a carrier not found the same as
+  its own: the source of that clause rests on the equality proved, but the hidden field of the
+  instance is True, so its equation has no premise concept x, nor has the source moved to gw.w.
+  As for int.gw, the order of gw.w is reached only through that source and nothing is stored
+  there.\<close>
+
+setup \<open>fn thy =>
+  let
+    val step =
+      EQ.start false false true ("eqn", "gw") ([I.intT], \<^type_name>\<open>gw\<close>) []
+        [("c.v.carrier", "{x. True}"), ("c.v", "int.og")] [] thy;
+    val _ = EQ.expect step ["{x :: int. True} = UNIV"];
+  in #2 (EQ.finish EQ.auto step thy) end\<close>
+
+ML \<open>
+  val _ =
+    \<^assert> (stores \<^theory> \<^const_name>\<open>eqn.gw\<close>
+      [([\<^const_name>\<open>gw.c\<close>, \<^const_name>\<open>ee.v\<close>], \<^term>\<open>int.og\<close>, 0),
+       ([\<^const_name>\<open>gw.w\<close>], \<^term>\<open>int.og\<close>, 0)]);
+\<close>
+
+lemma "ee.od (gw.c eqn.gw) = int.order" by simp
+lemma "ordered_group.ord (gw.w eqn.gw) = int.order" by simp
 
 text \<open>A source made below a source of an alias: the header of kc gives the monoid of q2 as that of
   the group of q.  ku and km are given by q2 = int.group and others = kt.kc, recognised as a
@@ -851,7 +876,8 @@ ML \<open>
         {family = NONE, name = I.qb "gp" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>gp\<close>), params = map Free (xs ~~ Ts),
          where_ = map (pair true o apfst I.path) clauses,
-         premises = [], conditions = NONE} thy |> snd
+         premises = [], conditions = NONE} thy
+      |> I.no_equalities thy |> snd
     end;
 \<close>
 
@@ -965,7 +991,8 @@ ML \<open>
       Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "dq8" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>dq8\<close>), params = map Free (xs ~~ Ts),
-         where_ = map (apsnd (apfst I.path)) clauses, premises = [], conditions = NONE} thy |> snd
+         where_ = map (apsnd (apfst I.path)) clauses, premises = [], conditions = NONE} thy
+      |> I.no_equalities thy |> snd
     end;
 \<close>
 
@@ -1080,7 +1107,8 @@ ML \<open>
         {family = NONE, name = I.qb "he" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (m, T)],
          where_ = map (pair true o apfst I.path) clauses,
-         premises = [], conditions = NONE} thy |> snd
+         premises = [], conditions = NONE} thy
+      |> I.no_equalities thy |> snd
     end;
 \<close>
 
@@ -1502,7 +1530,8 @@ ML \<open>
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
        where_ =
         map (pair true o apfst I.path) [("inv", "uminus"), ("one", "0")],
-       premises = [], conditions = NONE} thy;
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy;
   val _ = \<^assert> (no_equations thy' (Sign.full_name thy' (I.qb "z" "group2")));
 \<close>
 
@@ -1523,7 +1552,8 @@ setup \<open>fn thy =>
         map (pair true o apfst I.path)
          [("MA", "monoid_hom.MA (F 0)"), ("MB", "monoid_hom.MB (F 0)"),
           ("map", "monoid_hom.map (F 0)")],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> I.no_equalities thy |> snd
   end\<close>
 
 setup \<open>
@@ -1544,7 +1574,7 @@ text \<open>Values compared under the conditions of the instance (CONCEPT_DESIGN
   that of pickg8 K, which G = pickg8 K gives.  The source of G rests on that agreement: its
   equation has the premise concept (wg8.wt ?K) besides concept (pickg8 ?K).  The twin, whose
   inverse is that of pickg8 K up to eta, agrees without conditions and has only the second.
-  Without the conditions the declaration is refused\<close>
+  Without the conditions the equality of the two inverses is left to prove\<close>
 
 consts pickg8 :: "'a group \<Rightarrow> 'a group"
 
@@ -1580,6 +1610,7 @@ ML \<open>
           if conditional then
             SOME {assumed = SOME assumed, given = fn eq => fn cx => [@{thm iffD1} OF [eq, cx]]}
           else NONE} thy
+      |> I.no_equalities thy
       |> snd
     end;
   val written = [("G.inv", "group.inv (pickg8 (wg8.G (wg8.idw K)))"), ("G", "pickg8 K")];
@@ -1608,8 +1639,8 @@ ML \<open>
       [\<^const_name>\<open>wg8.wt\<close>, \<^const_name>\<open>pickg8\<close>]);
   val _ = \<^assert> (premises_at_G \<^const_name>\<open>wg8.wtt\<close> = [\<^const_name>\<open>pickg8\<close>]);
   val _ =
-    \<^assert> (String.isPrefix "The same component \"G.inv\" of \"wg8.wn\" is given different values"
-      (I.error_of (wg8_instance false "wn" written) thy));
+    I.expect_equalities (I.equalities_of (wg8_instance false "wn" written) thy)
+      ["group.inv (pickg8 (wg8.G (wg8.idw K))) = group.inv (pickg8 K)"];
 \<close>
 
 end

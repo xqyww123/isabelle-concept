@@ -3,6 +3,8 @@ theory Core_Test
   imports Concept.Concept
 begin
 
+ML_file "../thread_messages.ML"
+
 concept 'a monoid = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
   + assumes closed: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y \<in> carrier"
     and assoc: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult (mult x y) z = mult x (mult y z)"
@@ -73,24 +75,28 @@ ML \<open>
     in #1 (fold run trs ([], SOME (Toplevel.make_state (SOME (Context.Theory thy))))) end;
   fun complaint thy text =
     (case errors_of thy text of [] => "no error" | msgs => cat_lines msgs);
-  (*what f does, with the warnings and the lines written meanwhile that begin so; every
-    message goes on to where it went*)
+  (*the state that the commands of a text leave, which are run from the theory*)
+  fun state_after thy text =
+    fold Toplevel.command_exception
+      (Outer_Syntax.parse_text thy (fn () => {skip_theory = false, theory = thy})
+        Position.start text)
+      (Toplevel.make_state (SOME (Context.Theory thy)));
+  (*the subgoals that the commands of a text leave: of a declaration, what it hands to the
+    user*)
+  fun goals_of thy text =
+    let val {context = ctxt, goal, ...} = Proof.goal (Toplevel.proof_of (state_after thy text))
+    in map (shown_text o Syntax.string_of_term ctxt) (Thm.prems_of goal) end;
+  (*the one subgoal of a declaration, the text after concept_instance*)
+  fun the_goal thy s =
+    (case goals_of thy ("concept_instance " ^ s) of
+      [goal] => goal
+    | goals => error ("Unexpected subgoals:\n" ^ cat_lines goals));
+  (*what f does, with the warnings and the lines written meanwhile that begin so*)
   fun capturing prefix f x =
     let
-      val seen = Synchronized.var "seen" ([]: string list);
-      (*the output functions are shared by the theories that run at the same time: only this
-        thread's messages.  Two captures must not overlap in time, as each puts back the
-        functions that it found; they do not, as only theories of one chain of imports capture*)
-      val me = Isabelle_Thread.self ();
-      fun also old ss =
-        (if Isabelle_Thread.is_self me
-         then Synchronized.change seen (fn msgs => msgs @ [shown_text (implode ss)]) else ();
-         old ss);
-      val warn = ! Private_Output.warning_fn and write = ! Private_Output.writeln_fn;
-      val result =
-        Unsynchronized.setmp Private_Output.warning_fn (also warn)
-          (Unsynchronized.setmp Private_Output.writeln_fn (also write) f) x;
-    in (result, filter (String.isPrefix prefix) (Synchronized.value seen)) end;
+      val ((result, warnings), writelns) =
+        Thread_Messages.writelns (fn () => Thread_Messages.warnings (fn () => f x));
+    in (result, filter (String.isPrefix prefix) (warnings @ writelns)) end;
   fun destruction_names thy c = map #1 (#destructions (the (Concept_Package.instance_facts thy c)));
   fun sources thy c = #sources (the (Concept_Type.get_instance thy c));
   (*the terms of the sources of c at a path*)
@@ -499,17 +505,31 @@ text \<open>The predicates monoid and group are printed with the name of the the
 
 ML \<open>
   val thy = \<^theory>;
-  fun shown c fact =
-    Protocol_Message.clean_output
-      (Pretty.string_of (Concept_Instance.pretty_result thy c fact));
-  val _ = check (shown \<^const_name>\<open>zint\<close> @{thm zint})
-    (cat_lines
-      ["Defined the new constant", "  zint :: \"int monoid\"", "Proved the concept fact",
-       "  zint: Core_Test.monoid zint"]);
-  val _ = check (shown \<^const_name>\<open>capped\<close> @{thm capped})
-    (cat_lines
-      ["Defined the new constant", "  capped :: \"int \<Rightarrow> int monoid\"",
-       "Proved the concept fact", "  capped: Core_Test.monoid (capped ?n) = (0 \<le> ?n)"]);
+  (*what the command prints at the end of the declaration of a text, which has no complaint*)
+  fun shown text =
+    let
+      val (msg, lines) =
+        capturing "Defined" (complaint thy) ("declare [[show_results]]\n" ^ text);
+      val _ = check msg "no error";
+    in lines end;
+  val _ =
+    check
+      (cat_lines (shown
+        ("concept_instance zint2: monoid where carrier = \"UNIV :: int set\" (transparent)\n" ^
+         "  mult = \"(+)\" (transparent)  one = \"0\" (transparent)\n" ^
+         "  by (auto simp: algebra_simps)")))
+      (cat_lines
+        ["Defined the new constant", "  zint2 :: \"int monoid\"", "Proved the concept fact",
+         "  zint2: Core_Test.monoid zint2"]);
+  val _ =
+    check
+      (cat_lines (shown
+        ("concept_instance capm: monoid where carrier = \"{0..n}\" (transparent)\n" ^
+         "  mult = \"max\" (transparent)  one = \"0\" (transparent)\n" ^
+         "  if nonneg: \"0 \<le> n\" for n :: int\n  using nonneg by (auto simp: max_def)")))
+      (cat_lines
+        ["Defined the new constant", "  capm :: \"int \<Rightarrow> int monoid\"",
+         "Proved the concept fact", "  capm: Core_Test.monoid (capm ?n) = (0 \<le> ?n)"]);
 \<close>
 
 end

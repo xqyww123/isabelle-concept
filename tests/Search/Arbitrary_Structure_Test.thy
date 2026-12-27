@@ -52,7 +52,8 @@ setup \<open>fn thy =>
     #2 (Concept_Type.define_instance ctxt
       {family = NONE, name = Binding.name "mkw", define = true,
        concept = ([Syntax.read_typ_global thy "'a"], Sign.intern_const thy "wrap"), params = [R],
-       where_ = [(true, ([("r", Position.none)], "R"))], premises = [], conditions = NONE} thy)
+       where_ = [(true, ([("r", Position.none)], "R"))], premises = [], conditions = NONE} thy
+      |> (fn {define, ...} => define [] thy))
   end\<close>
 axiomatization wfoo :: "'a wrap \<Rightarrow> bool" where wfoo_dom: "wfoo W \<Longrightarrow> domain (wrap.r W)"
 declare wfoo_dom [concept_intro]

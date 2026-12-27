@@ -212,7 +212,8 @@ setup \<open>fn thy =>
        concept = ([a], \<^type_name>\<open>two\<close>), params = [Free (A, T), Free (B, T)],
        where_ =
         [(true, ([("l", Position.none)], "A")), (true, ([("r", Position.none)], "B"))],
-       premises = [], conditions = NONE} thy |> snd
+       premises = [], conditions = NONE} thy
+    |> (fn {define, ...} => define [] thy) |> snd
   end\<close>
 
 axiomatization top :: "'a kc \<Rightarrow> 'a kc \<Rightarrow> 'a kc" and wish :: "'a kc \<Rightarrow> bool"
@@ -279,15 +280,15 @@ concept 'a yy = "'a y2" + assumes yy_cc: "cc \<S>"
 
 setup \<open>fn thy =>
   let
-    fun instance (q, n) concept =
+    fun instance (q, n) concept thy' =
       Concept_Type.define_instance (Proof_Context.init_global thy)
         {family = NONE, name = Binding.qualify true q (Binding.name n), define = true,
          concept = ([\<^typ>\<open>nat\<close>], concept), params = [],
          where_ =
           map (fn (x, t) => (true, ([(x, Position.none)], t)))
            [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")],
-         premises = [], conditions = NONE}
-      #> snd;
+         premises = [], conditions = NONE} thy'
+      |> (fn {define, ...} => define [] thy') |> snd;
   in
     (*the type of a refinement is an abbreviation: the concept is named by its full name*)
     thy |> instance ("nx", "xm") "Search_Written_Test.xm"

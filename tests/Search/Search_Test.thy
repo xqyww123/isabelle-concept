@@ -152,7 +152,8 @@ struct
         {family = SOME q, name = Binding.qualify true q (Binding.name n), define = true,
          concept = ([a], concept), params = [Free (g, GT), Free (h, HT)],
          where_ = map (pair true o apfst path) wh,
-         premises = map (Syntax.read_term ctxt) prems, conditions = NONE} thy |> snd
+         premises = map (Syntax.read_term ctxt) prems, conditions = NONE} thy
+      |> (fn {define, ...} => define [] thy) |> snd
     end;
 end
 \<close>

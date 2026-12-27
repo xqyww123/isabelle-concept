@@ -84,16 +84,6 @@ ML \<open>
   val thy = \<^theory>;
   val _ = \<^assert> (not (Sign.declared_const thy "Core_Test3.z.comm_group"));
   val _ = \<^assert> (members thy "z" = ["z.comm_group", "z.group", "z.monoid"]);
-  val _ =
-    check
-      (Protocol_Message.clean_output (Pretty.string_of
-        (Concept_Instance.pretty_member thy
-          {family = "z", concept = \<^const_name>\<open>comm_group\<close>,
-           continued = \<^const_name>\<open>z.group\<close>} @{thm z.comm_group})))
-      (cat_lines
-        ["Defined no new constant: comm_group shares the type of group, " ^
-          "so the existing z.group is used",
-         "Proved the concept fact", "  z.comm_group: comm_group z.group"]);
 \<close>
 
 text \<open>A clause on the major parent that gives the constant of the node says nothing: the
@@ -358,6 +348,27 @@ text \<open>The member that is continued has conditions: that its concept holds 
   simplifier does not close is left, after the axioms.
   The type of H is not written: it comes from the member that is continued, which takes the
   structure under the view of the major parent.\<close>
+
+definition pick :: "'a \<Rightarrow> 'a" where "pick x = x"
+
+ML \<open>
+  (*the same declared with a value of inv that gives an equality: satisfies_concept_axioms states
+    what the declaration without it states, the ancestor among it*)
+  fun decl extra =
+    "concept_instance s: group\n  where inv = \"group.inv G\" (transparent)" ^ extra ^ "\n" ^
+    "  if G: \"'a group\"\n" ^
+    "    and closed: \"\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid G) x y \<in> H\"\n" ^
+    "    and one_in: \"monoid.one (group.monoid G) \<in> H\"\n" ^
+    "    and inv_in: \"\<And>x. x \<in> H \<Longrightarrow> group.inv G x \<in> H\"\n" ^
+    "    and subset: \"H \<subseteq> monoid.carrier (group.monoid G)\"\n" ^
+    "  for H\n";
+  val _ =
+    \<^assert>
+      (goals_of \<^theory>
+          (decl "  inv = \"pick (group.inv G)\"" ^ "  by (simp add: pick_def)\n" ^
+            "satisfies_concept_axioms") =
+        goals_of \<^theory> (decl ""));
+\<close>
 
 concept_instance s: group
   where inv = "group.inv G" (transparent)
@@ -821,14 +832,10 @@ ML \<open>
          "  the monoid part of s.pointed :: \"'a monoid \<Rightarrow> 'a list \<Rightarrow> 'a monoid\"",
          "Please check your type declarations"]);
 
-  (*a value that differs from that of the member that is continued; also for a member that
-    defines no constant*)
-  val _ = check (error_of "u: group where one = \"1\"  inv = \"uminus\"")
-    ("The component \"one\" of \"u.group\" has been defined as \"0\", but here you specified " ^
-      "a different value \"1\"");
-  val _ = check (error_of "u: comm_monoid where one = \"1\"")
-    ("The component \"one\" of \"u.comm_monoid\" has been defined as \"0\", but here you " ^
-      "specified a different value \"1\"");
+  (*a value that differs from that of the member that is continued is no error: concept_instance
+    asks for the equality of the two alone; also for a member that defines no constant*)
+  val _ = check (the_goal thy "u: group where one = \"1\"  inv = \"uminus\"") "0 = 1";
+  val _ = check (the_goal thy "u: comm_monoid where one = \"1\"") "0 = 1";
 
   (*others = t whose leaf at a path of the concept has another type: the declaration is read
     without what the paths say of the types, and the type layer reports the leaf*)

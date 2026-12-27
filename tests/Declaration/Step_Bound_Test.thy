@@ -4,9 +4,9 @@ begin
 
 ML_file "../thread_messages.ML"
 
-text \<open>The messages about several values of one field of an instance; the bound on the
-  simplifier steps in each unit of work of the type layer; where a rewrite of the selector
-  simproc comes from.\<close>
+text \<open>The equalities left to prove where one field of an instance has several values; the
+  bound on the simplifier steps in each unit of work of the type layer; where a rewrite of the
+  selector simproc comes from.\<close>
 
 ML \<open>
 structure B =
@@ -15,13 +15,17 @@ struct
   val clauses =
     map_index (fn (i, (path, rhs)) =>
       (map (rpair (Position.line (i + 1))) (space_explode "." path), rhs));
-  (*an instance q.n of a concept at int, in the family q or outside any family; f changes the
-    context that the definition is made in; each clause with whether it is transparent*)
-  fun def_marks_in f family define (q, n) c wh thy =
+  (*step one of an instance q.n of a concept at int, in the family q or outside any family; f
+    changes the context that the definition is made in; each clause with whether it is
+    transparent*)
+  fun step_one_in f family define (q, n) c wh thy =
     Concept_Type.define_instance (f (Proof_Context.init_global thy))
       {family = if family then SOME q else NONE, name = I.qb q n, define = define,
        concept = ([I.intT], c), params = [],
        where_ = map #1 wh ~~ clauses (map #2 wh), premises = [], conditions = NONE} thy;
+  (*the instance*)
+  fun def_marks_in f family define qn c wh thy =
+    step_one_in f family define qn c wh thy |> I.no_equalities thy;
   (*the same, every clause transparent*)
   fun def_in f family define qn c wh = def_marks_in f family define qn c (map (pair true) wh);
   fun def family = def_in I family true;
@@ -37,6 +41,8 @@ struct
   (*the texts are the expected ones; else they are all shown*)
   fun expect msgs expected =
     if msgs = expected then () else error (cat_lines ("Unexpected texts:" :: msgs));
+  (*the equalities that f gives to prove, one per line*)
+  fun equalities f thy = cat_lines (I.equalities_of f thy);
   val monoid = \<^type_name>\<open>monoid\<close> and group_c = \<^type_name>\<open>group\<close>
   and order = \<^type_name>\<open>order\<close> and og = \<^type_name>\<open>ordered_group\<close>;
 end
@@ -52,39 +58,24 @@ setup \<open>
   (B.def true ("sbq", "monoid") B.monoid
     [("carrier", B.endless_set), ("mult", "(+)"), ("one", "0")] #> snd)\<close>
 
-text \<open>a field whose value the family has: one line, and where the other value comes from
-  unless its clause is written at the path of the field\<close>
+text \<open>a field whose value the family has: the equality of that value with the one given is left
+  to prove, by whichever path the given one comes\<close>
 ML \<open>
   val thy = \<^theory>;
-  val msgs =
+  val eqs =
    [(*through the mapping of a header: the clause gives a node; a leaf by another path*)
-    I.error_of (B.def true ("sbf", "og") B.og [("ord", "sbz.order"), B.norm]) thy,
-    I.error_of (B.def true ("sbf", "og") B.og
+    B.equalities (B.def true ("sbf", "og") B.og [("ord", "sbz.order"), B.norm]) thy,
+    B.equalities (B.def true ("sbf", "og") B.og
       [("ord.le", "(\<le>)"), ("ord.carrier", "{0}"), B.norm]) thy,
     (*by another path without a mapping; at the path of the field*)
-    I.error_of (B.def true ("sbf", "og") B.og
+    B.equalities (B.def true ("sbf", "og") B.og
       [("ord", "int.order"), ("group.carrier", "{0}"), B.norm]) thy,
-    I.error_of (B.def true ("sbf", "og") B.og
+    B.equalities (B.def true ("sbf", "og") B.og
       [("ord", "int.order"), B.norm, ("carrier", "{0}")]) thy,
-    (*a value that its clause wrote is shown as written, not as it is compared*)
-    I.error_of (B.def true ("sbf", "og") B.og
+    (*a value that its clause wrote is shown as compared*)
+    B.equalities (B.def true ("sbf", "og") B.og
       [("ord", "int.order"), B.norm, ("carrier", "order.carrier sbz.order")]) thy];
-  val _ = B.expect msgs
-   ["The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
-      "different value \"{0}\"\n" ^
-    "The value comes from \"ord\" (line 1). The concept \"ordered_group\" itself specifies " ^
-      "\"ord.carrier\" as \"carrier\"",
-    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
-      "different value \"{0}\"\n" ^
-    "The value comes from \"ord.carrier\" (line 2). The concept \"ordered_group\" itself " ^
-      "specifies \"ord.carrier\" as \"carrier\"",
-    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
-      "different value \"{0}\"\n" ^
-    "The value comes from \"group.carrier\" (line 2)",
-    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
-      "different value \"{0}\"",
-    "The component \"carrier\" of \"sbf.og\" has been defined as \"UNIV\", but here you specified a " ^
-      "different value \"order.carrier sbz.order\""];
+  val _ = B.expect eqs (replicate 5 "UNIV = {0}");
 \<close>
 
 text \<open>a path that passes the mappings of two headers: ee maps the field x of its view w, of
@@ -110,106 +101,73 @@ setup \<open>fn thy =>
 ML \<open>
   val thy = \<^theory>;
   (*the member of the family is given again, without a constant of its own*)
-  val msgs =
-   [I.error_of (B.def_in I true false ("sbe", "ee") (Sign.full_name thy (Binding.name "ee"))
-      [("w.v", "sbp.pair")]) thy];
-  val _ = B.expect msgs
-   ["The component \"y\" of \"sbe.ee\" has been defined as \"1\", but here you specified a " ^
-      "different value \"5\"\n" ^
-    "The value comes from \"w.v\" (line 1). The concept \"dd\" itself specifies \"v.a\" as " ^
-      "\"x\". The concept \"ee\" itself specifies \"w.x\" as \"y\""];
+  val _ =
+    B.expect
+     [B.equalities (B.def_in I true false ("sbe", "ee") (Sign.full_name thy (Binding.name "ee"))
+        [("w.v", "sbp.pair")]) thy]
+     ["1 = 5"];
 \<close>
 
-text \<open>a field whose values all come from the clauses: the value stored, then those that differ
-  from it, each with the mark of its clause\<close>
+text \<open>a field whose values all come from the clauses: the value stored = each value not found
+  the same, in the order of the clauses\<close>
 consts eta_ord :: "int set \<Rightarrow> int order"
 ML \<open>
   val thy = \<^theory>;
   fun og n wh = B.def false (n, "og") B.og (wh @ B.group @ [B.norm]);
-  val msgs =
-   [I.error_of (og "sbw1" [("carrier", "{x. True}"), ("ord", "int.order")]) thy,
-    (*three values, one of them the same as the one stored: not listed*)
-    I.error_of (og "sbw2"
+  val eqs =
+   [B.equalities (og "sbw1" [("carrier", "{x. True}"), ("ord", "int.order")]) thy,
+    (*three values, one of them the same as the one stored: no equality for it*)
+    B.equalities (og "sbw2"
       [("ord", "int.order"), ("carrier", "UNIV"), ("ord.carrier", "{0}"),
        ("group.carrier", "{1}")]) thy,
-    (*the value stored is one that its clause wrote: shown as written*)
-    I.error_of (og "sbw3" [("carrier", "order.carrier sbz.order"), ("ord", "int.order")]) thy,
+    (*the value stored is one that its clause wrote: shown as compared*)
+    B.equalities (og "sbw3" [("carrier", "order.carrier sbz.order"), ("ord", "int.order")]) thy,
     (*a value read from a node that the selector Simpset changes only by beta-eta: shown as it
       stands, not with Collect ((\<le>) 0)*)
-    I.error_of (og "sbw4" [("carrier", "{x. True}"), ("ord", "eta_ord {x. 0 \<le> x}")]) thy];
-  val _ = B.expect msgs
-   ["The same component \"carrier\" of \"sbw1.og\" is given different values\n" ^
-    "  carrier (line 1) = {x. True}\n" ^
-    "  ord.carrier (line 2) = UNIV\n" ^
-    "The specifications must be identical in term",
-    "The same component \"carrier\" of \"sbw2.og\" is given different values\n" ^
-    "  carrier (line 2) = UNIV\n" ^
-    "  ord.carrier (line 3) = {0}\n" ^
-    "  group.carrier (line 4) = {1}\n" ^
-    "The specifications must be identical in term",
-    "The same component \"carrier\" of \"sbw3.og\" is given different values\n" ^
-    "  carrier (line 1) = order.carrier sbz.order\n" ^
-    "  ord.carrier (line 2) = UNIV\n" ^
-    "The specifications must be identical in term",
-    "The same component \"carrier\" of \"sbw4.og\" is given different values\n" ^
-    "  carrier (line 1) = {x. True}\n" ^
-    "  ord.carrier (line 2) = order.carrier (eta_ord {x. 0 \<le> x})\n" ^
-    "The specifications must be identical in term"];
+    B.equalities (og "sbw4" [("carrier", "{x. True}"), ("ord", "eta_ord {x. 0 \<le> x}")]) thy];
+  val _ =
+    B.expect eqs
+     ["{x. True} = UNIV",
+      "UNIV = {0}\nUNIV = {1}",
+      "{0} = UNIV",
+      "{x. True} = order.carrier (eta_ord {x. 0 \<le> x})"];
 \<close>
 
-text \<open>two values that the steps do not suffice to compare: neither the same nor different\<close>
+text \<open>two values that the steps do not suffice to compare: their equality is left to prove, both
+  as they stand\<close>
 ML \<open>
   val thy = \<^theory>;
-  val msgs =
-   [I.error_of (og "sbu1" [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")]) thy,
+  val eqs =
+   [B.equalities (og "sbu1" [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")]) thy,
     (*three values*)
-    I.error_of (og "sbu2"
+    B.equalities (og "sbu2"
       [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("group.carrier", "{0}"),
        ("ord.le", "(\<le>)")]) thy,
     (*a value of the family*)
-    I.error_of (B.def true ("sbq", "group") B.group_c [("carrier", "UNIV"), ("inv", "uminus")]) thy,
-    (*one value differs, another cannot be compared: the difference is reported*)
-    I.error_of (og "sbu3"
+    B.equalities (B.def true ("sbq", "group") B.group_c [("carrier", "UNIV"), ("inv", "uminus")]) thy,
+    (*one value differs, another cannot be compared: an equality for each*)
+    B.equalities (og "sbu3"
       [("carrier", "UNIV"), ("ord.carrier", B.endless_set), ("group.carrier", "{0}"),
        ("ord.le", "(\<le>)")]) thy,
-    (*one field cannot be compared, another has two values: one message*)
-    I.error_of (og "sbu4"
+    (*one field cannot be compared, another has two values*)
+    B.equalities (og "sbu4"
       [("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)"),
        ("ord.le", "(<)")]) thy,
-    (*a value read from a node is shown as written here, not as it is compared*)
-    I.error_of (og "sbu5" [("carrier", B.endless_set), ("ord", "int.order")]) thy,
+    (*a value read from a view, as it stands*)
+    B.equalities (og "sbu5" [("carrier", B.endless_set), ("ord", "int.order")]) thy,
     (*so is the value stored, read from a node*)
-    I.error_of (og "sbu6" [("ord", "int.order"), ("ord.le", B.endless_le)]) thy];
+    B.equalities (og "sbu6" [("ord", "int.order"), ("ord.le", B.endless_le)]) thy];
   val endless_set = "{x. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x}";
   val endless_le = "\<lambda>x y. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x";
-  val _ = B.expect msgs
-   ["Cannot tell whether the two values of the component \"carrier\" of \"sbu1.og\" are the same\n" ^
-    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
-    "  ord.carrier (line 2) = UNIV",
-    "Cannot tell whether the values of the component \"carrier\" of \"sbu2.og\" are the same\n" ^
-    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
-    "  ord.carrier (line 2) = UNIV\n" ^
-    "  group.carrier (line 3) = {0}",
-    "Cannot tell whether the two values of the component \"carrier\" of \"sbq.group\" are the same\n" ^
-    "  carrier = " ^ endless_set ^ "\n" ^
-    "  carrier (line 1) = UNIV",
-    "The same component \"carrier\" of \"sbu3.og\" is given different values\n" ^
-    "  carrier (line 1) = UNIV\n" ^
-    "  group.carrier (line 3) = {0}\n" ^
-    "The specifications must be identical in term",
-    "Cannot tell whether the two values of the component \"carrier\" of \"sbu4.og\" are the same\n" ^
-    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
-    "  ord.carrier (line 2) = UNIV\n" ^
-    "The same component \"ord.le\" of \"sbu4.og\" is given different values\n" ^
-    "  ord.le (line 3) = (\<le>)\n" ^
-    "  ord.le (line 4) = (<)\n" ^
-    "The specifications must be identical in term",
-    "Cannot tell whether the two values of the component \"carrier\" of \"sbu5.og\" are the same\n" ^
-    "  carrier (line 1) = " ^ endless_set ^ "\n" ^
-    "  ord.carrier (line 2) = order.carrier int.order",
-    "Cannot tell whether the two values of the component \"ord.le\" of \"sbu6.og\" are the same\n" ^
-    "  ord.le (line 1) = order.le int.order\n" ^
-    "  ord.le (line 2) = " ^ endless_le];
+  val _ =
+    B.expect eqs
+     [endless_set ^ " = UNIV",
+      endless_set ^ " = UNIV\n" ^ endless_set ^ " = {0}",
+      endless_set ^ " = UNIV",
+      "UNIV = " ^ endless_set ^ "\nUNIV = {0}",
+      endless_set ^ " = UNIV\n(\<le>) = (<)",
+      endless_set ^ " = order.carrier int.order",
+      "order.le int.order = (" ^ endless_le ^ ")"];
 \<close>
 
 
@@ -378,11 +336,14 @@ ML \<open>
     ("a theorem", [stopped "B \<Longrightarrow> R (grow 0)"],
       fn () => ignore (Concept_Type.selector_simplify (on growing)
         (Skip_Proof.make_thm thy (Syntax.read_prop ctxt "B \<Longrightarrow> R (grow 0)")))),
-    (*the comparison is the unit, not the conversions of the two values within it*)
+    (*the comparison is the unit, not the conversions of the two values within it; the values
+      are not found the same, so step one gives an equality to prove*)
     ("two values of a field", [stopped "{x. \<forall>a f h. (\<forall>y. f y = h (f (Suc y))) \<longrightarrow> f a < x} = UNIV"],
-      fn () => ignore (I.error_of (B.def_in on false true ("sbt", "og") B.og
-        ([("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")] @ B.group @
-          [B.norm])) thy))]
+      fn () =>
+        \<^assert> (not (null (#equalities (B.step_one_in on false true ("sbt", "og") B.og
+          (map (pair true)
+            ([("carrier", B.endless_set), ("ord.carrier", "UNIV"), ("ord.le", "(\<le>)")] @
+              B.group @ [B.norm])) thy)))))]
     |> map (fn (name, expected, f) => (name, expected, traced f));
   val _ =
     (case filter (fn (_, expected, actual) => actual <> expected) results of
@@ -530,15 +491,13 @@ setup \<open>fn thy =>
 
 ML \<open>
   val thy = \<^theory>;
-  val differs =
-    I.error_of (B.def_marks false ("sbm", "gg") (Sign.full_name thy (Binding.name "gg"))
-      [(false, ("z", "gg.z sbh.gg")), (false, ("z", "8")), (false, ("u.a", "9")),
-       (false, ("t.b", "11"))]) thy;
-  val _ = writeln differs;
+  (*z of sbh as the comparison reads it, which differs from 8*)
   val _ =
-    B.expect [differs]
-      ["The same component \"z\" of \"sbm.gg\" is given different values\n" ^
-       "  z (line 1) = gg.z sbh.gg\n  z (line 2) = 8\nThe specifications must be identical in term"];
+    B.expect
+     [B.equalities (B.def_marks false ("sbm", "gg") (Sign.full_name thy (Binding.name "gg"))
+        [(false, ("z", "gg.z sbh.gg")), (false, ("z", "8")), (false, ("u.a", "9")),
+         (false, ("t.b", "11"))]) thy]
+     ["7 = 8"];
 \<close>
 
 end

@@ -274,9 +274,8 @@ concept_instance rw1: monoid where carrier = "UNIV :: int set"  mult = "(+)"  on
 
 ML \<open>
   val _ =
-    \<^assert> (String.isPrefix "The same component \"carrier\" of \"e\" is given different values"
-      (complaint \<^theory>
-        "concept_instance e: group where monoid = rw1  carrier = \"UNIV :: int set\"  inv = \"uminus\""));
+    check (the_goal \<^theory> "e: group where monoid = rw1  carrier = \"UNIV :: int set\"  inv = \"uminus\"")
+      "{x. True} = UNIV";
 \<close>
 
 

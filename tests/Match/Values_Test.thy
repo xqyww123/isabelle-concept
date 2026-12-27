@@ -167,6 +167,7 @@ setup \<open>fn thy =>
         {family = NONE, name = Binding.name n, define = true, concept = ([\<^typ>\<open>int\<close>], concept),
          params = [], where_ = map (apsnd (apfst path)) wh, premises = [], conditions = NONE}
         thy
+      |> (fn {define, ...} => define [] thy)
       |> snd;
     val monoid = [("carrier", "UNIV"), ("mult", "um"), ("one", "uo")];
   in

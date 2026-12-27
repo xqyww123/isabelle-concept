@@ -1,8 +1,8 @@
 (*  Title:      concept_instance.ML
 
-The commands on instances: concept_instance, concept_family, print_instances_of_concept and
-print_instances_of_family.  Here are their syntax, the families, the declaration of an instance
-and what is printed of the instances.
+The commands on instances: concept_instance, satisfies_concept_axioms, concept_family,
+print_instances_of_concept and print_instances_of_family.  Here are their syntax, the families,
+the declaration of an instance and what is printed of the instances.
 *)
 
 signature CONCEPT_INSTANCE =
@@ -12,9 +12,6 @@ sig
     where_: (Concept_Package.clause * bool) list, rewrites: (Attrib.binding * string) list,
     if_: (binding * string) list, for_: (binding * string option * mixfix) list}
   val spec: spec parser
-  val pretty_result: theory -> string -> thm -> Pretty.T
-  val pretty_member: theory -> {family: string, concept: string, continued: string} -> thm ->
-    Pretty.T
   val instance_cmd: spec -> local_theory -> Proof.state
   val is_family: theory -> string -> bool
   val declare_family: binding -> theory -> theory
@@ -593,9 +590,12 @@ type membership =
   propositions, in the order written; written: the declaration as it is written; clauses:
   each where clause, by the position under which the type layer records what it gives, a
   source or the value of a component, as the texts quote it.  The context holds the marks of
-  the declaration: every later reading of it is made from this context*)
+  the declaration: every later reading of it is made from this context.  remake: the same
+  context made in another local theory of the same place, for satisfies_concept_axioms: a
+  context does not pass from one command to another*)
 type reading =
- {context: Proof.context, binding: binding, host: (string * term) option,
+ {context: Proof.context, remake: local_theory -> Proof.context, binding: binding,
+  host: (string * term) option,
   concept: Concept_Type.parent, params: term list, conditions: (binding * term) list,
   wheres: Concept_Type.wheres, written: written, clauses: (Position.T * string) list,
   member: membership option};
@@ -645,7 +645,9 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     (* the parameters *)
 
     val (for_plain, for_marked) = Proof_Context.take_structure_vars lthy for_;
-    val (for_names, ctxt1) = Proof_Context.add_fixes_cmd for_plain lthy;
+    (*read once: remake fixes them again as read*)
+    val for_read = #1 (fold_map Proof_Context.read_var for_plain lthy);
+    val (for_names, ctxt1) = Proof_Context.add_fixes for_read lthy;
     val ifs = map (fn (a, s) => (a, read_if ctxt1 (a, s))) if_;
     val _ =
       Concept_Package.check_assumption_names
@@ -655,8 +657,8 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val structures =
       map_filter (fn (a, Structure (T, _)) => SOME (a, Proof_Context.cert_typ ctxt1 T) | _ => NONE)
         ifs;
-    val (structure_names, ctxt2) =
-      Proof_Context.add_fixes (map (fn (a, T) => (a, SOME T, NoSyn)) structures) ctxt1;
+    val structure_vars = map (fn (a, T) => (a, SOME T, NoSyn)) structures;
+    val (structure_names, ctxt2) = Proof_Context.add_fixes structure_vars ctxt1;
     val Ks = map2 (fn x => fn (_, T) => Free (x, T)) structure_names structures;
     (*the marks on the parameters, in the order of reading (marks plan 4.1): the structures of
       the if clauses with (structure), then the for variables with it; each of the concept that
@@ -794,11 +796,19 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val params = the_list (Option.map #2 host) @ Ks @ for_vars;
     (*the list is printed for the context that the command hands on: its marks are outer,
       after the bracket, as in its proof*)
-    val context =
-      ctxt2 |> Proof_Context.store_marks marks |> Proof_Context.merge_marks
+    fun marked_context ctxt =
+      ctxt |> Proof_Context.store_marks marks |> Proof_Context.merge_marks
       |> fold Variable.declare_term (params @ map #2 conditions)
       |> fold Variable.declare_typ args_D'
       |> not (null marks) ? Proof_Context.new_marks;
+    val context = marked_context ctxt2;
+    (*the parameters fixed again as read, without reports: their positions are in this command*)
+    fun remake lthy' =
+      lthy'
+      |> Context_Position.set_visible false
+      |> Proof_Context.add_fixes (for_read @ structure_vars) |> #2
+      |> Context_Position.restore_visible lthy'
+      |> marked_context;
 
     (* the clauses whose path walks the major chain only, in a family *)
 
@@ -852,7 +862,8 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
           kept |> map_filter (fn (path, rhs) =>
             if major_only path then SOME (map #1 path, as_written rhs) else NONE)});
   in
-    {context = context, binding = b', host = host, concept = p_D', params = params,
+    {context = context, remake = remake, binding = b', host = host, concept = p_D',
+     params = params,
      conditions = conditions,
      wheres = map swap marked_kept,
      written =
@@ -1190,34 +1201,39 @@ fun stage_two ctxt =
 
 (* what the finished proof gives (step 7) *)
 
-(*the approved text: the constant, and the fact on the name of the instance*)
-fun pretty_result thy c fact =
-  let val ctxt = Proof_Context.init_global thy in
-    Pretty.chunks
-     [Pretty.str "Defined the new constant",
-      Concept_Package.pretty_constant thy c,
-      Pretty.str "Proved the concept fact",
-      Pretty.block
-       [Pretty.str "  ", Pretty.str (Proof_Context.extern_const ctxt c ^ ":"), Pretty.brk 1,
-        Thm.pretty_thm ctxt fact]]
+(*The approved texts at the end of a declaration (CONCEPT_DESIGN_C_INSTANCE.md 16.2): what is
+  defined, then the fact on the name of the instance.  A declaration whose values gave
+  equalities prints the first part at the end of concept_instance, with the line that asks for
+  satisfies_concept_axioms, and the second at the end of that command*)
+
+(*the constant*)
+fun pretty_defined thy c =
+  [Pretty.str "Defined the new constant", Concept_Package.pretty_constant thy c];
+
+(*for a member that defines no constant: the member of the concept D in the family, on the
+  member that it continues, by its constant*)
+fun pretty_no_constant thy {family = a, concept = D, continued = c_P} =
+  let val {concept = (_, P), ...} = the (Concept_Type.get_instance thy c_P) in
+    [Pretty.str
+      ("Defined no new constant: " ^ Long_Name.base_name D ^ " shares the type of " ^
+        Long_Name.base_name P ^ ", so the existing " ^ member_name a c_P ^ " is used")]
   end;
 
-(*the approved text for a member that defines no constant: the member of the concept D in the
-  family, on the member that it continues, by its constant*)
-fun pretty_member thy {family = a, concept = D, continued = c_P} fact =
-  let
-    val ctxt = Proof_Context.init_global thy;
-    val {concept = (_, P), ...} = the (Concept_Type.get_instance thy c_P);
-  in
-    Pretty.chunks
-     [Pretty.str
-        ("Defined no new constant: " ^ Long_Name.base_name D ^ " shares the type of " ^
-          Long_Name.base_name P ^ ", so the existing " ^ member_name a c_P ^ " is used"),
-      Pretty.str "Proved the concept fact",
-      Pretty.block
-       [Pretty.str "  ", Pretty.str (member_name a D ^ ":"), Pretty.brk 1,
-        Thm.pretty_thm ctxt fact]]
-  end;
+(*the fact, by the name of the instance as it is shown*)
+fun pretty_proved thy shown fact =
+  [Pretty.str "Proved the concept fact",
+   Pretty.block
+    [Pretty.str "  ", Pretty.str (shown ^ ":"), Pretty.brk 1,
+     Thm.pretty_thm (Proof_Context.init_global thy) fact]];
+
+(*the line after what is defined, where the rest of the obligation waits*)
+fun pretty_waiting shown =
+  [Pretty.str
+    ("Please prove the concept fact of " ^ quote shown ^ " with satisfies_concept_axioms")];
+
+fun write_result thy prts =
+  if Config.get_global thy Proof_Display.show_results then Pretty.writeln (Pretty.chunks prts)
+  else ();
 
 (*the binding a of a fact, under the binding b of the instance, where a is written*)
 fun fact_binding b a =
@@ -1396,12 +1412,13 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
   concept_x: concept x from the premises of the table, which the context of the obligation
   assumes; bindings: the name and the attributes of each equation of rewrites that is kept, with
   the equation as it is written; implications: what the type layer gets once the proof is
-  finished; written: the declaration as it is written*)
+  finished; written: the declaration as it is written; defined: what is printed of the
+  definition before the fact, nothing where concept_instance has printed it*)
 type obligation =
  {binding: binding, concept: string, instance: Concept_Type.instance, x: term,
   premises: premises, conditional: bool, eq: thm, concept_x: thm,
   bindings: (Attrib.binding * string) list, implications: implication list,
-  written: written};
+  written: written, defined: Pretty.T list};
 
 (*the host of an instance in a concept: the concept of the conclusion of its destruction lemma
   ambient*)
@@ -1414,7 +1431,8 @@ fun host_concept thy x =
   that is kept, D x ==> the equation; all in the context of the obligation*)
 fun finish lthy
     ({binding = b, concept = D, instance = {name = c, ...}, x, premises, conditional, eq,
-      concept_x, bindings, implications, written}: obligation) (leading, proved_equations) ctxt =
+      concept_x, bindings, implications, written, defined}: obligation)
+    (leading, proved_equations) ctxt =
   let
     val (dx, ancestor_holds) =
       (case leading of
@@ -1514,25 +1532,24 @@ fun finish lthy
           {name = c, binding = b, theorem = of_concept, has_rewrites = not (null bindings)};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
-      if Config.get_global thy' Proof_Display.show_results
-      then Pretty.writeln (pretty_result thy' c fact) else ();
+      write_result thy' (defined @ pretty_proved thy' (Proof_Context.extern_const lthy' c) fact);
   in lthy' end;
 
 (*A member that defines no constant (5.6), with what its obligation is stated from.  binding:
-  its name, by its family and its concept; continued: the constant of the member that it
-  continues; assumed: concept s, for that member s on the parameters, as the context of the
-  obligation assumes it; none where the hidden field of s is True; bindings, written: as for
-  an instance whose constant is defined*)
+  its name, by its family and its concept; assumed: concept s, for the member s that it
+  continues on the parameters, as the context of the obligation assumes it; none where the
+  hidden field of s is True; bindings, written, defined: as for an instance whose constant is
+  defined*)
 type member_obligation =
- {binding: binding, family: string, concept: string, continued: string, assumed: thm option,
-  bindings: (Attrib.binding * string) list, written: written};
+ {binding: binding, family: string, concept: string, assumed: thm option,
+  bindings: (Attrib.binding * string) list, written: written, defined: Pretty.T list};
 
 (*leading: D s; proved_equations: for each equation of rewrites that is kept, D s ==> the
   equation; in the context of the obligation.  The fact, under the premise concept s where
   that is assumed, is bound by the name of the member; of_concept and destruction lemmas
   there are none*)
 fun finish_member lthy
-    ({binding = b, family, concept = D, continued, assumed, bindings, written}: member_obligation)
+    ({binding = b, family, concept = D, assumed, bindings, written, defined}: member_obligation)
     (leading, proved_equations) ctxt =
   let
     val ds = the_single leading;
@@ -1563,10 +1580,7 @@ fun finish_member lthy
           {name = name, binding = b, theorem = fact, has_rewrites = not (null bindings)};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
-      if Config.get_global thy' Proof_Display.show_results then
-        Pretty.writeln
-          (pretty_member thy' {family = family, concept = D, continued = continued} fact)
-      else ();
+      write_result thy' (defined @ pretty_proved thy' name fact);
   in lthy' end;
 
 
@@ -1742,9 +1756,72 @@ fun name_leaves b x thy =
 fun defines_none thy ({concept = (_, D), conditions, member, ...}: reading) =
   is_some member andalso null conditions andalso refinement thy D;
 
+(* declarations that wait for satisfies_concept_axioms (CONCEPT_DESIGN_C_INSTANCE.md 2.1) *)
+
+(*A declaration whose values gave equalities, which the user has proved, its constant defined:
+  state stating the rest of its obligation in the local theory of satisfies_concept_axioms.  With
+  the place of the declaration, the concept of its block or none for the theory.  The most recent
+  first; none at the beginning of each theory*)
+type waiting = {place: string option, state: local_theory -> Proof.state};
+
+structure Waiting = Theory_Data
+(
+  type T = waiting list;
+  val empty = [];
+  fun merge _ = [];
+);
+
+val _ =
+  Theory.setup (Theory.at_begin (fn thy =>
+    if null (Waiting.get thy) then NONE else SOME (Waiting.put [] thy)));
+
+(*What a declaration gives once its constant is defined.  shown: the name of the instance as
+  it is shown; defined: what is printed of the definition; now: what states the rest of the
+  obligation in the local theory of the definition; later: the same in a local theory of a later
+  command, which makes its context again*)
+type defining = {shown: string, defined: Pretty.T list, now: local_theory -> Proof.state,
+  later: local_theory -> Proof.state};
+
+(*The obligation of a declaration, from the equalities of the values that were not found the
+  same, which are stated in ctxt; define defines the constant from their theorems.  Without
+  equalities the rest is stated at once; else the equalities are, and at the end of their proof
+  the rest waits for satisfies_concept_axioms*)
+fun obligation_of place equalities ctxt
+    (define: thm list -> local_theory -> defining * local_theory) lthy =
+  if null equalities then
+    let val ({now, ...}, lthy') = define [] lthy in now lthy' end
+  else
+    ctxt
+    |> Proof.theorem NONE (fn proved => fn _ =>
+        let
+          val ({shown, defined, later, ...}, lthy') = define (flat proved) lthy;
+          val _ = write_result (Proof_Context.theory_of lthy') (defined @ pretty_waiting shown);
+        in lthy' |> Local_Theory.raw_theory (Waiting.map (cons {place = place, state = later})) end)
+      (map (fn prop => [(prop, [])]) equalities);
+
+(*satisfies_concept_axioms: the obligation of the most recent declaration of this theory and this
+  place that still waits for it*)
+fun conformance_cmd lthy =
+  let
+    val place = Option.map #1 (host_of "satisfies_concept_axioms" lthy);
+    val waiting = Waiting.get (Proof_Context.theory_of lthy);
+  in
+    (case find_index (fn w => #place w = place) waiting of
+      ~1 => error "No concept_instance here is waiting for satisfies_concept_axioms"
+    | i =>
+        lthy
+        |> Local_Theory.raw_theory (Waiting.put (nth_drop i waiting))
+        |> #state (nth waiting i))
+  end;
+
+val _ =
+  Outer_Syntax.local_theory_to_proof \<^command_keyword>\<open>satisfies_concept_axioms\<close>
+    "prove the concept fact of the last instance declared here whose values gave equalities"
+    (Scan.succeed conformance_cmd);
+
 fun member_cmd rewrites
-    (reading as {context, binding = b', concept as (_, D), params, wheres, written, member, ...}:
-      reading) lthy =
+    (reading as {context, remake, binding = b', concept as (_, D), params, wheres, written,
+      member, ...}: reading) lthy =
   let
     val thy = Proof_Context.theory_of lthy;
     val base = Concept_Type.base_name thy;
@@ -1756,131 +1833,187 @@ fun member_cmd rewrites
       on the parameters as it takes them, the term that the type layer gives back below, as the
       member continued has the type of the layer *)
 
-    val (assumed, ctxt0) =
-      (case try (Syntax.check_term context) (member_on thy layer concept c_P params) of
+    fun obligation_context ctxt =
+      (case
+        try (Syntax.check_term ctxt)
+          (member_on (Proof_Context.theory_of ctxt) layer concept c_P params)
+       of
         SOME s =>
-          if is_some (Concept_Type.concept_holds context s) then (NONE, context)
+          if is_some (Concept_Type.concept_holds ctxt s) then (NONE, ctxt)
           else
-            context
+            ctxt
             |> assume_all
                 [((Binding.empty, []),
                   [(HOLogic.mk_Trueprop (Concept_Package.holds base s), [])])]
             |>> (fn [(_, [th])] => SOME th | _ => NONE)
-      | NONE => (NONE, context));
+      | NONE => (NONE, ctxt));
+    val (assumed, ctxt0) = obligation_context context;
 
-    (* the values given are compared with those of the member (step 2), which comes back on
-      the parameters as it takes them, again under concept s where they differ; the name is
-      entered *)
+    (* the values given are compared with those of the member (step 2), again under concept s
+      where they differ: the equalities of those not found the same are proved first.  The
+      member comes back on the parameters as it takes them; the name is entered *)
 
-    val (s, lthy') =
-      lthy |> Local_Theory.raw_theory_result (fn thy =>
-        thy
-        |> Concept_Type.define_instance context
-            {family = SOME a, name = b', define = false, concept = concept, params = params,
-             where_ = wheres, premises = [],
-             conditions = SOME {assumed = Option.map (K ctxt0) assumed, given = K (K [])}}
-        |> (fn ({term, ...}, thy') =>
-            (term, enter_member reading (Concept_Type.Continued c_P) thy')));
-    val ctxt = Proof_Context.transfer (Proof_Context.theory_of lthy') ctxt0 |> constrain_instance s;
-    val concept_s =
-      (case assumed of SOME th => th | NONE => the (Concept_Type.concept_holds ctxt s));
-    val equations = read_rewrites ctxt NONE ctxt rewrites;
-    val ds = HOLogic.mk_Trueprop (Concept_Package.holds D s);
-  in
-    ctxt |> state_obligation
-     {leading = [ds], dt = ds, equations = map #2 equations,
-      stage = {concept = D, x = s, concept_x = concept_s, role = On_Continued}}
-     (finish_member lthy'
-       {binding = b', family = a, concept = D, continued = c_P, assumed = assumed,
-        bindings = map #1 equations, written = written})
-  end;
+    val {equalities, define} =
+      Concept_Type.define_instance context
+        {family = SOME a, name = b', define = false, concept = concept, params = params,
+         where_ = wheres, premises = [],
+         conditions = SOME {assumed = Option.map (K ctxt0) assumed, given = K (K [])}}
+        thy;
+    fun defining agreed lthy =
+      let
+        val (s, lthy') =
+          lthy |> Local_Theory.raw_theory_result (fn thy =>
+            define agreed thy
+            |> (fn ({term, ...}, thy') =>
+                (term, enter_member reading (Concept_Type.Continued c_P) thy')));
+        val ctxt =
+          Proof_Context.transfer (Proof_Context.theory_of lthy') ctxt0 |> constrain_instance s;
+        val equations = read_rewrites ctxt NONE ctxt rewrites;
+        val ds = HOLogic.mk_Trueprop (Concept_Package.holds D s);
+        val defined =
+          pretty_no_constant (Proof_Context.theory_of lthy')
+            {family = a, concept = D, continued = c_P};
+        (*the rest of the obligation stated in the context of the obligation, with concept s
+          as it assumes it*)
+        fun state_in defined (assumed, ctxt) lthy2 =
+          let
+            val ctxt' = constrain_instance s ctxt;
+            val concept_s =
+              (case assumed of SOME th => th | NONE => the (Concept_Type.concept_holds ctxt' s));
+          in
+            ctxt' |> state_obligation
+             {leading = [ds], dt = ds, equations = map #2 equations,
+              stage = {concept = D, x = s, concept_x = concept_s, role = On_Continued}}
+             (finish_member lthy2
+               {binding = b', family = a, concept = D, assumed = assumed,
+                bindings = map #1 equations, written = written, defined = defined})
+          end;
+        fun state_now lthy2 =
+          state_in defined
+            (assumed, Proof_Context.transfer (Proof_Context.theory_of lthy2) ctxt0) lthy2;
+        fun state_later lthy2 = state_in [] (obligation_context (remake lthy2)) lthy2;
+      in ({shown = member_name a D, defined = defined, now = state_now, later = state_later}, lthy')
+      end;
+  in obligation_of NONE equalities ctxt0 defining lthy end;
 
 fun defined_cmd rewrites
-    (reading as {context, binding = b', concept as (_, D), params, conditions, wheres, written,
-      clauses, member, ...}: reading) lthy =
+    (reading as {context, remake, binding = b', host, concept as (_, D), params, conditions,
+      wheres, written, clauses, member, ...}: reading) lthy =
   let
     val premises = read_premises reading;
     val table = table_of premises;
-    (*the context of the obligation (step 3), with the conditions assumed*)
-    val assumed =
-      context |> assume_all (map (fn (a, prop) => ((a, []), [(prop, [])])) conditions) |> #2;
+    (*the context of the obligation (step 3) made of a context of the declaration: the
+      conditions assumed*)
+    val assume_conditions =
+      assume_all (map (fn (a, prop) => ((a, []), [(prop, [])])) conditions) #> #2;
+    val assumed = assume_conditions context;
 
     (* the constant (step 2): of the theory, under the name of the host or of the family; values
-      that differ are compared again under the conditions *)
+      that differ are compared again under the conditions: the equalities of those not found
+      the same are proved first, in the context of the obligation, and the constant is defined
+      from their theorems *)
 
-    val ((instance, x), lthy1) =
-      lthy |> Local_Theory.raw_theory_result (fn thy =>
-        thy
-        |> Concept_Type.define_instance context
-            {family = Option.map #family member, name = b', define = true, concept = concept,
-             params = params, where_ = wheres, premises = map formula table,
-             conditions =
-              SOME
-               {assumed = if null conditions then NONE else SOME assumed,
-                given = fn eq => map #2 o given_from context eq premises}}
-        |> (fn ({instance, term}, thy') =>
-            ((instance, term),
-             thy'
-             |> enter_member reading (Concept_Type.Own (#name instance))
-             |> name_leaves b' (#name instance))));
-    (*before the proof, zone D checks the name of the constant (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
-    val lthy' = Defined.invoke (Context.Proof lthy1) (#name instance) lthy1;
+    val {equalities, define} =
+      Concept_Type.define_instance context
+        {family = Option.map #family member, name = b', define = true, concept = concept,
+         params = params, where_ = wheres, premises = map formula table,
+         conditions =
+          SOME
+           {assumed = if null conditions then NONE else SOME assumed,
+            given = fn eq => map #2 o given_from context eq premises}}
+        (Proof_Context.theory_of lthy);
+    fun defining agreed lthy =
+      let
+        val ((instance, x), lthy1) =
+          lthy |> Local_Theory.raw_theory_result (fn thy =>
+            define agreed thy
+            |> (fn ({instance, term}, thy') =>
+                ((instance, term),
+                 thy'
+                 |> enter_member reading (Concept_Type.Own (#name instance))
+                 |> name_leaves b' (#name instance))));
+        (*before the proof, zone D checks the name of the constant
+          (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
+        val lthy' = Defined.invoke (Context.Proof lthy1) (#name instance) lthy1;
 
-    (* the obligation (step 3) *)
+        (* the obligation (step 3) *)
 
-    val ctxt0 =
-      Proof_Context.transfer (Proof_Context.theory_of lthy') assumed |> constrain_instance x;
-    val thy' = Proof_Context.theory_of ctxt0;
-    val eq = concept_eq_at ctxt0 x (#concept_eq instance);
-    val concept_x =
-      concept_from eq table (map (Thm.assume o Thm.cterm_of ctxt0 o #prop) table);
-    (*concept x is a fact of the context of the obligation: by it the conditions concept x of
-      the equations of x are closed, and what is left at the bottom of stage one*)
-    val ctxt = ctxt0 |> Concept_Reasoner.extract_concepts [concept_x];
-    (*The member s that the instance continues is its source.  Where the hidden field of s is
-      not True, the command states A ==> D x and then A, which says the concept of that
-      member of s (5.6): the conditions of that member are proved under A, and the
-      implication concept x ==> concept s for the type layer comes of A*)
-    val continued_source =
-      (case member of
-        SOME {continued = SOME (layer, {concept = (_, P), ...}), ...} =>
+        (*of the context with the conditions assumed, in a theory with x: concept x = the hidden
+          field, and concept x, which is a fact of the context of the obligation: by it the
+          conditions concept x of the equations of x are closed, and what is left at the bottom
+          of stage one; with that context*)
+        fun with_concept assumed =
           let
-            val views =
-              map dest_Const_name (the (Concept_Type.views_to thy' (fastype_of x) layer));
-          in
-            (case find_first (fn {path, ...}: Concept_Type.source => path = views)
-                (#sources instance) of
-              SOME {term = s, ...} =>
-                if is_none (Concept_Type.concept_holds ctxt s) then SOME (P, s) else NONE
-            | NONE => NONE)
-          end
-      | _ => NONE);
-    val ancestor =
-      continued_source |> Option.map (fn (P, s) => HOLogic.mk_Trueprop (Concept_Package.holds P s));
-    val implications =
-      implications thy' x (given_of premises)
-       {ancestor = Option.map #2 continued_source};
+            val ctxt0 = constrain_instance x assumed;
+            val eq = concept_eq_at ctxt0 x (#concept_eq instance);
+            val concept_x =
+              concept_from eq table (map (Thm.assume o Thm.cterm_of ctxt0 o #prop) table);
+          in (eq, concept_x, Concept_Reasoner.extract_concepts [concept_x] ctxt0) end;
+        val (eq, concept_x, ctxt) =
+          with_concept (Proof_Context.transfer (Proof_Context.theory_of lthy') assumed);
+        val thy' = Proof_Context.theory_of ctxt;
+        (*The member s that the instance continues is its source.  Where the hidden field of s is
+          not True, the command states A ==> D x and then A, which says the concept of that
+          member of s (5.6): the conditions of that member are proved under A, and the
+          implication concept x ==> concept s for the type layer comes of A*)
+        val continued_source =
+          (case member of
+            SOME {continued = SOME (layer, {concept = (_, P), ...}), ...} =>
+              let
+                val views =
+                  map dest_Const_name (the (Concept_Type.views_to thy' (fastype_of x) layer));
+              in
+                (case find_first (fn {path, ...}: Concept_Type.source => path = views)
+                    (#sources instance) of
+                  SOME {term = s, ...} =>
+                    if is_none (Concept_Type.concept_holds ctxt s) then SOME (P, s) else NONE
+                | NONE => NONE)
+              end
+          | _ => NONE);
+        val ancestor =
+          continued_source
+          |> Option.map (fn (P, s) => HOLogic.mk_Trueprop (Concept_Package.holds P s));
+        val implications =
+          implications thy' x (given_of premises)
+           {ancestor = Option.map #2 continued_source};
 
-    (* the equations of rewrites (step 3) *)
+        (* the equations of rewrites (step 3) *)
 
-    (*the context that judges an equation assumes the implications which the type layer gets
-      after the proof*)
-    val judging = ctxt |> Concept_Type.assume_implications (map #prop implications);
-    val equations = read_rewrites ctxt (SOME (#name instance, clauses)) judging rewrites;
+        (*the context that judges an equation assumes the implications which the type layer gets
+          after the proof*)
+        val judging = ctxt |> Concept_Type.assume_implications (map #prop implications);
+        val equations = read_rewrites ctxt (SOME (#name instance, clauses)) judging rewrites;
 
-    val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
-  in
-    ctxt |> state_obligation
-     {leading = (case ancestor of SOME A => [Logic.mk_implies (A, dx), A] | NONE => [dx]),
-      dt = dx, equations = map #2 equations,
-      stage =
-       {concept = D, x = x, concept_x = concept_x,
-        role = Declared}}
-     (finish lthy'
-       {binding = b', concept = D, instance = instance, x = x, premises = premises,
-        conditional = not (null conditions), eq = eq, concept_x = concept_x,
-        bindings = map #1 equations, implications = implications, written = written})
-  end;
+        val dx = HOLogic.mk_Trueprop (Concept_Package.holds D x);
+        val c = #name instance;
+        val defined = pretty_defined (Proof_Context.theory_of lthy') c;
+        fun state_in defined (eq, concept_x, ctxt) lthy2 =
+          ctxt |> state_obligation
+           {leading = (case ancestor of SOME A => [Logic.mk_implies (A, dx), A] | NONE => [dx]),
+            dt = dx, equations = map #2 equations,
+            stage =
+             {concept = D, x = x, concept_x = concept_x,
+              role = Declared}}
+           (finish lthy2
+             {binding = b', concept = D, instance = instance, x = x, premises = premises,
+              conditional = not (null conditions), eq = eq, concept_x = concept_x,
+              bindings = map #1 equations, implications = implications, written = written,
+              defined = defined});
+        fun state_now lthy2 =
+          state_in defined
+            (eq, concept_x, Proof_Context.transfer (Proof_Context.theory_of lthy2) ctxt) lthy2;
+        fun state_later lthy2 =
+          state_in []
+            (with_concept
+              (remake lthy2
+               |> Context_Position.set_visible false
+               |> assume_conditions
+               |> Context_Position.restore_visible lthy2)) lthy2;
+      in
+        ({shown = Proof_Context.extern_const lthy' c, defined = defined, now = state_now,
+          later = state_later}, lthy')
+      end;
+  in obligation_of (Option.map #1 host) equalities assumed defining lthy end;
 
 fun instance_cmd (spec as {rewrites, ...}: spec) lthy : Proof.state =
   let

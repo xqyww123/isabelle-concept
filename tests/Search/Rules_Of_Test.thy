@@ -469,7 +469,8 @@ setup \<open>fn thy =>
     #2 (Concept_Type.define_instance ctxt
       {family = NONE, name = Binding.name "mkw", define = true,
        concept = ([Syntax.read_typ_global thy "'a"], Sign.intern_const thy "wrap"), params = [G],
-       where_ = [(true, ([("r", Position.none)], "G"))], premises = [], conditions = NONE} thy)
+       where_ = [(true, ([("r", Position.none)], "G"))], premises = [], conditions = NONE} thy
+      |> (fn {define, ...} => define [] thy))
   end\<close>
 
 lemma wr_cgrp: "fin (wrap.r W) \<Longrightarrow> cgrp (wrap.r W)" sorry

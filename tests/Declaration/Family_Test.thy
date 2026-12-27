@@ -88,21 +88,19 @@ text \<open>without define no constant is made: the values are checked against t
 
 ML \<open>
   val thy = \<^theory>;
-  fun again wh =
+  fun again wh thy =
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = SOME "z", name = I.qb "z" "group2", define = false,
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
-       where_ = map (pair true o apfst I.path) wh, premises = [], conditions = NONE};
+       where_ = map (pair true o apfst I.path) wh, premises = [], conditions = NONE} thy
+    |> I.no_equalities thy;
   val ({instance = {name, ...}, term}, thy') = again [("inv", "uminus"), ("one", "0")] thy;
   val _ = \<^assert> (name = \<^const_name>\<open>z.group\<close>);
   (*the structure that the declaration stands for: the member*)
   val _ = \<^assert> (term aconv \<^term>\<open>z.group\<close>);
   val _ = \<^assert> (length (Concept_Type.instances thy') = length (Concept_Type.instances thy));
-  val differs = I.error_of (again [("one", "1")]) thy;
-  val _ = writeln differs;
-  val _ =
-    \<^assert> (differs =
-      "The component \"one\" of \"z.group2\" has been defined as \"0\", but here you specified a different value \"1\"");
+  (*a value that differs from the member's: the equality member's = given is left to prove*)
+  val _ = I.expect_equalities (I.equalities_of (again [("one", "1")]) thy) ["0 = 1"];
 \<close>
 
 text \<open>a value of the member that the selector Simpset changes only by beta-eta is shown as it
@@ -113,16 +111,15 @@ setup \<open>
     [("carrier", "{x :: int. 0 \<le> x}"), ("mult", "(+)"), ("one", "0")] #> snd\<close>
 
 ML \<open>
-  val differs =
-    I.error_of (Concept_Type.define_instance (Proof_Context.init_global \<^theory>)
-      {family = SOME "zn", name = I.qb "zn" "monoid2", define = false,
-       concept = ([I.intT], \<^type_name>\<open>monoid\<close>), params = [],
-       where_ = [(true, (I.path "carrier", "UNIV"))],
-       premises = [], conditions = NONE}) \<^theory>;
-  val _ = writeln differs;
   val _ =
-    \<^assert> (differs =
-      "The component \"carrier\" of \"zn.monoid2\" has been defined as \"{x. 0 \<le> x}\", but here you specified a different value \"UNIV\"");
+    I.expect_equalities
+      (I.stated \<^theory> (#equalities (Concept_Type.define_instance
+        (Proof_Context.init_global \<^theory>)
+        {family = SOME "zn", name = I.qb "zn" "monoid2", define = false,
+         concept = ([I.intT], \<^type_name>\<open>monoid\<close>), params = [],
+         where_ = [(true, (I.path "carrier", "UNIV"))],
+         premises = [], conditions = NONE} \<^theory>)))
+      ["{x. 0 \<le> x} = UNIV"];
 \<close>
 
 text \<open>a value of the member that the selector Simpset changes is shown as it is changed: \<open>z.og\<close>
@@ -130,16 +127,15 @@ text \<open>a value of the member that the selector Simpset changes is shown as 
   \<open>order.le int.order\<close>\<close>
 
 ML \<open>
-  val differs =
-    I.error_of (Concept_Type.define_instance (Proof_Context.init_global \<^theory>)
-      {family = SOME "z", name = I.qb "z" "og2", define = false,
-       concept = ([I.intT], \<^type_name>\<open>ordered_group\<close>), params = [],
-       where_ = [(true, (I.path "ord.le", "(<)"))],
-       premises = [], conditions = NONE}) \<^theory>;
-  val _ = writeln differs;
   val _ =
-    \<^assert> (differs =
-      "The component \"ord.le\" of \"z.og2\" has been defined as \"(\<le>)\", but here you specified a different value \"(<)\"");
+    I.expect_equalities
+      (I.stated \<^theory> (#equalities (Concept_Type.define_instance
+        (Proof_Context.init_global \<^theory>)
+        {family = SOME "z", name = I.qb "z" "og2", define = false,
+         concept = ([I.intT], \<^type_name>\<open>ordered_group\<close>), params = [],
+         where_ = [(true, (I.path "ord.le", "(<)"))],
+         premises = [], conditions = NONE} \<^theory>)))
+      ["(\<le>) = (<)"];
 \<close>
 
 text \<open>others = t that gives a leaf of a member, every leaf being stored as it is read of t: the
@@ -227,7 +223,8 @@ ML \<open>
       {family = SOME "sub", name = I.qb "sub" name, define = define,
        concept = ([I.a], \<^type_name>\<open>group\<close>), params = params,
        where_ = map (pair true o apfst I.path) wh,
-       premises = [read "H \<subseteq> monoid.carrier (group.monoid G)"], conditions = NONE} thy;
+       premises = [read "H \<subseteq> monoid.carrier (group.monoid G)"], conditions = NONE} thy
+    |> I.no_equalities thy;
   val ({instance = {name, ...}, term}, _) = declared "group3" false [];
   val _ = \<^assert> (name = \<^const_name>\<open>sub.group\<close> andalso term aconv read "sub.group G H");
   val ({instance = {name, ...}, term}, _) = declared "group4" true [("inv", "group.inv G")];
@@ -310,11 +307,11 @@ ML \<open>
        "  the group part of z.g3 :: \"nat group\"\n" ^
        "Please check your type declarations");
   (*a value that differs from the one taken over*)
-  val differs =
-    I.error_of (F.member ("y", "g4") ([I.intT], group) [("one", "1"), ("inv", "uminus")]) thy_y;
   val _ =
-    I.check differs
-      "The component \"one\" of \"y.g4\" has been defined as \"0\", but here you specified a different value \"1\"";
+    I.expect_equalities
+      (I.equalities_of (F.member ("y", "g4") ([I.intT], group) [("one", "1"), ("inv", "uminus")])
+        thy_y)
+      ["0 = 1"];
   (*the major parent by its name in place of the member: the member is not the source*)
   val (_, thy') =
     F.member ("y", "g5") ([I.intT], group) [("monoid", "int2.monoid"), ("inv", "uminus")] thy_y;
