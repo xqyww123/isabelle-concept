@@ -919,14 +919,22 @@ ML \<open>
     end;
 \<close>
 
-text \<open>A view given by a clause, beside a view recognised of others = t, not transparent, which
-  simp does not use: dq8 gives the group GA of its homs h and k by its G; its m2 gives its hom as
-  h, and m the monoid of G.  dq8.x gives m2 and the monoid of m by clauses and the rest by
-  others = dq8.y M.  At G the closure makes GA (dq8.k (dq8.y M)) of the view k recognised of
-  others first, and GA (hw.h M) of the clause m2 after it; the one that simp uses is stored, so
-  every way of writing G and its monoid reaches one term.  dq8.x2 gives GA of h by K beside
-  others = dq8.y2 K L, whose own G is K: the source of the clause at G needs concept K and is
-  stored, not the one made of others, whose hidden field is True\<close>
+text \<open>Views given by clauses beside views recognised of others = t: a source made both of a
+  clause and of a view recognised of others is made of the clause.  dq8 says that GA of its
+  views h and k is its view G, that h of m2 is h, and that mon of m is the monoid of G.  dq8.x
+  gives m2 and mon of m by clauses and the rest by others = dq8.y M, not transparent, which simp
+  does not use.  At G the clause of m2 makes GA (hw.h M), and the view k recognised of others
+  GA (dq8.k (dq8.y M)); the one that simp uses is stored, so every way of writing G and its
+  monoid reaches one term.  No field of G has a name, since simp uses the source stored there;
+  the other fields of the views recognised of others keep theirs.  dq8.x2 gives GA of h by K
+  beside others = dq8.y2 K L, whose own G is K: the sources made of the clause at G and at its
+  monoid need concept K and are stored, not those made of others, whose hidden field is True.
+  A request for dq8.x2 also reads its views recognised of others: there GA of k reaches G of
+  dq8.y2 K L, while G, whose source needs concept K, stays.  dq8.xd gives h of m2 as the view k
+  of dq8.y M, beside others = dq8.y M, and dq8.xc gives GA of h of m2 as GA of that view: the
+  clause and the view k recognised of others make one source at G, made of the clause, so simp
+  uses it.  dq8.xt gives m2 by a clause and the rest by others = dq8.y M, transparent: the
+  source stored at G is made of the clause, so no field of G has a name\<close>
 
 setup \<open>
   Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>monwrap\<close>, args = [a],
@@ -971,7 +979,11 @@ setup \<open>
     dq8_instance "y2" KL
       [(true, ("G", "K")), (true, ("h.GB", "L")), (true, ("h.map", undef)),
        (true, ("k.GB", "L")), (true, ("k.map", undef))] #>
-    dq8_instance "x2" KL [(true, ("h.GA", "K")), (false, ("others", "dq8.y2 K L"))]
+    dq8_instance "x2" KL [(true, ("h.GA", "K")), (false, ("others", "dq8.y2 K L"))] #>
+    dq8_instance "xd" M [(true, ("m2.h", "dq8.k (dq8.y M)")), (false, ("others", "dq8.y M"))] #>
+    dq8_instance "xc" M
+      [(true, ("m2.h.GA", "group_hom.GA (dq8.k (dq8.y M))")), (false, ("others", "dq8.y M"))] #>
+    dq8_instance "xt" M [(true, ("m2", "M")), (true, ("others", "dq8.y M"))]
   end\<close>
 
 lemma "dq8.G (dq8.x M) = group_hom.GA (hw.h M)" by simp
@@ -980,28 +992,71 @@ lemma "group.monoid (dq8.G (dq8.x M)) = monoid_hom.MA (group_hom.monoid_hom (hw.
 lemma "monwrap.mon (dq8.m (dq8.x M)) = monoid_hom.MA (group_hom.monoid_hom (hw.h M))" by simp
 lemma "concept K \<Longrightarrow> dq8.G (dq8.x2 K L) = K" by simp
 lemma "concept K \<Longrightarrow> group_hom.GA (dq8.h (dq8.x2 K L)) = K" by simp
+lemma "dq8.G (dq8.xd M) = group_hom.GA (hw.h M)" by simp
+lemma "dq8.G (dq8.xd M) = group_hom.GA (dq8.h (dq8.xd M))" by simp
+lemma "dq8.G (dq8.xc M) = group_hom.GA (hw.h M)" by simp
+lemma "group.monoid (dq8.G (dq8.xc M)) = monoid_hom.MA (group_hom.monoid_hom (hw.h M))" by simp
 
 ML \<open>
   val _ =
     let
       val thy = \<^theory>;
       val ctxt = \<^context>;
-      (*the source stored at G: its term and whether simp uses it*)
-      fun at_G c =
-        the (find_first (fn {path, ...} => path = [\<^const_name>\<open>dq8.G\<close>])
-          (#sources (the (Concept_Type.get_instance thy c))))
-        |> (fn {term, in_simp, ...} => (term, in_simp));
-      val (t, in_simp) = at_G \<^const_name>\<open>dq8.x\<close>;
-      val (t2, in_simp2) = at_G \<^const_name>\<open>dq8.x2\<close>;
+      val G = \<^const_name>\<open>dq8.G\<close> and h = \<^const_name>\<open>dq8.h\<close>
+      and k = \<^const_name>\<open>dq8.k\<close> and m2 = \<^const_name>\<open>dq8.m2\<close>
+      and GA = \<^const_name>\<open>group_hom.GA\<close> and hw_h = \<^const_name>\<open>hw.h\<close>;
+      val M = \<^term>\<open>M :: ('a, 'b) hw\<close> and y = \<^term>\<open>dq8.y (M :: ('a, 'b) hw)\<close>
+      and y_k = \<^term>\<open>dq8.k (dq8.y (M :: ('a, 'b) hw))\<close>
+      and M_h = \<^term>\<open>hw.h (M :: ('a, 'b) hw)\<close>
+      and K = \<^term>\<open>K :: 'a group\<close>;
+      (*whether simp uses each source stored*)
+      fun in_simp c = map #in_simp (#sources (the (Concept_Type.get_instance thy c)));
+      (*the fields with a name of the view q, a hom, each with whether it unfolds*)
+      fun hom q unfolds =
+        map (fn f => (q ^ "." ^ f, unfolds)) ["MB.carrier", "MB.mult", "MB.one", "map", "GB.inv"];
       fun simp s =
         Thm.term_of (Thm.rhs_of
           (Simplifier.rewrite ctxt (Thm.cterm_of ctxt (Syntax.read_term ctxt s))));
-      val M = "(M :: ('a, 'b) hw)";
+      val KL = "(K :: 'a group) (L :: 'b group)";
+      val request = U.request [\<^const_name>\<open>dq8.x2\<close>] ctxt;
     in
-      \<^assert> (t aconv \<^term>\<open>group_hom.GA (hw.h (M :: ('a, 'b) hw))\<close> andalso in_simp);
-      \<^assert> (t2 aconv \<^term>\<open>K :: 'a group\<close> andalso in_simp2);
-      \<^assert> (simp ("monwrap.mon (dq8.m (dq8.x " ^ M ^ "))") aconv
-        \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (hw.h (M :: ('a, 'b) hw)))\<close>)
+      \<^assert> (stores thy \<^const_name>\<open>dq8.x\<close>
+        [([m2], M, 1),
+         ([\<^const_name>\<open>dq8.m\<close>, \<^const_name>\<open>monwrap.mon\<close>],
+          \<^term>\<open>group.monoid (group_hom.GA (hw.h (M :: ('a, 'b) hw)))\<close>, 0),
+         ([], y, 0), ([k], y_k, 0), ([h], M_h, 0),
+         ([G], \<^term>\<open>group_hom.GA (hw.h (M :: ('a, 'b) hw))\<close>, 0)]);
+      \<^assert> (in_simp \<^const_name>\<open>dq8.x\<close> = [true, true, false, false, true, true]);
+      \<^assert> (stores thy \<^const_name>\<open>dq8.x2\<close>
+        [([h, GA], K, 1), ([], \<^term>\<open>dq8.y2 (K :: 'a group) (L :: 'b group)\<close>, 0),
+         ([h], \<^term>\<open>dq8.h (dq8.y2 (K :: 'a group) (L :: 'b group))\<close>, 0),
+         ([k], \<^term>\<open>dq8.k (dq8.y2 (K :: 'a group) (L :: 'b group))\<close>, 0),
+         ([m2], \<^term>\<open>dq8.m2 (dq8.y2 (K :: 'a group) (L :: 'b group))\<close>, 0),
+         ([G], K, 1),
+         ([G, \<^const_name>\<open>group.monoid\<close>], \<^term>\<open>group.monoid (K :: 'a group)\<close>, 1)]);
+      \<^assert> (in_simp \<^const_name>\<open>dq8.x2\<close> = [true, false, false, false, false, true, true]);
+      \<^assert> (stores thy \<^const_name>\<open>dq8.xd\<close>
+        [([m2, hw_h], y_k, 0), ([], y, 0), ([k], y_k, 0), ([h], y_k, 0),
+         ([G], \<^term>\<open>group_hom.GA (dq8.k (dq8.y (M :: ('a, 'b) hw)))\<close>, 0)]);
+      \<^assert> (in_simp \<^const_name>\<open>dq8.xd\<close> = [true, false, false, true, true]);
+      \<^assert> (stores thy \<^const_name>\<open>dq8.xc\<close>
+        [([m2, hw_h, GA], \<^term>\<open>group_hom.GA (dq8.k (dq8.y (M :: ('a, 'b) hw)))\<close>, 0),
+         ([], y, 0), ([h], \<^term>\<open>dq8.h (dq8.y (M :: ('a, 'b) hw))\<close>, 0), ([k], y_k, 0),
+         ([m2], \<^term>\<open>dq8.m2 (dq8.y (M :: ('a, 'b) hw))\<close>, 0),
+         ([G], \<^term>\<open>group_hom.GA (dq8.k (dq8.y (M :: ('a, 'b) hw)))\<close>, 0)]);
+      \<^assert> (in_simp \<^const_name>\<open>dq8.xc\<close> = [true, false, false, false, false, true]);
+      \<^assert> (stores thy \<^const_name>\<open>dq8.xt\<close>
+        [([m2], M, 1), ([], y, 0), ([k], y_k, 0), ([h], M_h, 0),
+         ([G], \<^term>\<open>group_hom.GA (hw.h (M :: ('a, 'b) hw))\<close>, 0)]);
+      \<^assert> (in_simp \<^const_name>\<open>dq8.xt\<close> = [true, true, true, true, true]);
+      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.x\<close> = hom "k" false);
+      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.x2\<close> = hom "h" false @ hom "k" false);
+      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xt\<close> = hom "k" true);
+      \<^assert> (simp "monwrap.mon (dq8.m (dq8.x (M :: ('a, 'b) hw)))" aconv
+        \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (hw.h (M :: ('a, 'b) hw)))\<close>);
+      U.becomes_in request
+        ("group_hom.GA (dq8.k (dq8.x2 " ^ KL ^ "))") ("dq8.G (dq8.y2 " ^ KL ^ ")");
+      U.stays_in request ("dq8.G (dq8.x2 " ^ KL ^ ")")
     end;
 \<close>
 

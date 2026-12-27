@@ -797,23 +797,24 @@ fun strip_major_views thy t =
 (*a structure term below the views of major parents at its head*)
 fun below_major_views thy = #2 o strip_major_views thy;
 
-(*concept (V t) == concept t, for concept (V t) with V t a term under views of major parents V:
-  such a view keeps the hidden field*)
+(*concept (V t) == concept t, V the views of major parents at the head of V t: such a view keeps
+  the hidden field.  Any other cterm is left as it is*)
 fun concept_below_views_conv ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun kept c =
       major_view thy c |> Option.mapPartial (#major o the_entry thy)
       |> Option.map (mk_meta_eq o stored_in thy o #concept_eq);
-    fun conv ct =
+    fun step ct =
       (case Thm.term_of ct of
         _ $ (Const (c, _) $ _) =>
           (case kept c of
-            SOME eq => (Conv.rewr_conv eq then_conv conv) ct
-          | NONE => Conv.all_conv ct)
-      | _ => Conv.all_conv ct);
-  in conv end;
+            SOME eq => Conv.rewr_conv eq ct
+          | NONE => Conv.no_conv ct)
+      | _ => Conv.no_conv ct);
+  in Conv.repeat_conv step end;
 
+(*concept_below_views_conv at concept t*)
 fun concept_below_views ctxt t = concept_below_views_conv ctxt (Thm.cterm_of ctxt (mk_concept t));
 
 
@@ -2917,24 +2918,28 @@ fun map_read f (Read a) = Read (f a)
   | map_read _ (Pulled made) = Pulled made
   | map_read _ (Moved made) = Moved made;
 
-(*The closure of the given sources of a structure, the given ones first: of an instance, whose
-  paths start at it; or of c S, the node equations N (c ?S) = r of a view c being its sources,
-  those that the header writes given.  A view c' with a qualifier on the path of a source,
-  where the header of the concept of c' gives a node N below c' as a term r of the structure
-  under views: the node equation takes N of c' to r, so that node has two names, and the
-  selector Simpset writes it by the second.  The path is prefix @ [c'] @ M, the term K.
+(*The closure of the given sources of a structure, each given with what Read carries for it,
+  the given ones first: of an instance, whose paths start at it; or of c S, the node equations
+  N (c ?S) = r of a view c being its sources, those that the header writes given.  A view c'
+  with a qualifier on the path of a source, where the header of the concept of c' gives a node
+  N below c' as a term r of the structure under views: the node equation takes N of c' to r,
+  so that node has two names, and the selector Simpset writes it by the second.  The path is
+  prefix @ [c'] @ M, the term K.
   - Moved: M is N or leads below it, M = N @ M'.  The node of the source is the node M' of r
     by its other name: K is its source there too.
   - Pulled: M ends above N, N = M @ N', N' not empty.  The node of r is the node N' of the
     source: N' of K is its source.
-  And so on from the sources that are made, each after the one that it is made of: the
-  sources are closed under both.  One path may be made several times, with other terms;
-  which of them is stored is decided once all are made (kept_sources).  So the sources made
-  follow the routes to a path, not the paths: headers that give two nodes by one, k of them
-  one inside another, make 2^(k + 1) - 2 where k are stored.  These are made on terms; of an
-  instance only those stored are proved (prove_sources).  The closure ends: each pull or move
-  replaces a view with a qualifier by views declared before it*)
-fun closed_sources thy given =
+  And so on from the sources that are made, breadth-first, each after the one that it is made
+  of: the sources are closed under both.  Those made of a given one for which later holds (at
+  an instance, a source as an alias), in any number of steps, are made after all others, so
+  that a path and term made both ways is made of one of the others.  One path may be made
+  several times, with other terms; which of them is stored is decided once all are made
+  (kept_sources).  So the sources made follow the routes to a path, not the paths: headers
+  that give two nodes by one, k of them one inside another, make 2^(k + 1) - 2 where k are
+  stored.  These are made on terms; of an instance only those stored are proved
+  (prove_sources).  The closure ends: each pull or move replaces a view with a qualifier by
+  views declared before it*)
+fun closed_sources thy later given =
   let
     fun moved_to i (views, K) =
       moved_paths thy views |> map (fn (path, (n, node)) =>
@@ -2947,21 +2952,21 @@ fun closed_sources thy given =
           end
         else NONE);
     fun derived i source = moved_to i source @ pulled_from i source;
-    fun with_derived done [] = done
-      | with_derived done ((source as (_, path_term)) :: rest) =
+    (*a made source gives way to a given one at its path, and to one with its path and its term*)
+    fun known sources (path, t) =
+      sources |> exists (fn (leaves, (path', t')) =>
+        path' = path andalso (case leaves of Read _ => true | _ => t' aconv t));
+    (*the sources made of those at the positions queued, and of those made of them, in turn*)
+    fun with_derived sources [] = sources
+      | with_derived sources (i :: queue) =
           let
-            (*a made source gives way to a given one at its path, and to one with its path and
-              its term*)
-            fun known sources (path, t) =
-              sources |> exists (fn (leaves, (path', t')) =>
-                path' = path andalso (case leaves of Read _ => true | _ => t' aconv t));
-            val further =
-              fold (fn made as (_, path_term') => fn further =>
-                if known (done @ source :: rest @ further) path_term' then further
-                else further @ [made])
-              (derived (length done) path_term) [];
-          in with_derived (done @ [source]) (rest @ further) end;
-  in with_derived [] given end;
+            val sources' =
+              fold (fn made as (_, path_term) => fn sources' =>
+                if known sources' path_term then sources' else sources' @ [made])
+              (derived i (#2 (nth sources i))) sources;
+          in with_derived sources' (queue @ (length sources upto length sources' - 1)) end;
+    val (last, first) = List.partition (later o #1 o nth given) (0 upto length given - 1);
+  in with_derived (with_derived (map (apfst Read) given) first) last end;
 
 (*Of a closure of the sources of a structure x, the ones stored, in
   order: those that are given; of those that are made, the ones at a node by the name that the
@@ -2974,9 +2979,14 @@ fun closed_sources thy given =
   equation has a premise: the made ones stored are those that lie below no other.
   Where several are made for one path, with other terms: of those that the user's simp uses,
   where there is one, the first whose term needs no condition, its hidden field being True,
-  else the first.  So where some source of the closure that simp uses at a path has no
-  premise, the one stored there is used by simp and has none, which the rule above relies on.
-  The order of the clauses decides only between terms of which all need a condition, or none.
+  else the first, in the order of the closure: breadth-first, those made of the sources as an
+  alias last (closed_sources).  So where some source of the closure that simp uses at a path
+  has no premise, the one stored there is used by simp and has none, which the rule above
+  relies on.  The order of the closure decides only between terms of which all need a
+  condition, or none.  A run that reads all values, which uses the sources as an alias too,
+  can split at such a path: where the one stored needs a condition that the run cannot prove
+  and one made of a source as an alias needs none, the node stays by this path, while by
+  another name it is rewritten through that source.
   Only a source that the user's simp uses (the bool with each) stops simp at its path*)
 fun kept_sources ctxt x closure =
   let
@@ -4966,7 +4976,7 @@ fun declare_with_assumptions parse {name = b, args, parent, items, no_type_reuse
               else NONE
             | _ => NONE)
           |> distinct (eq_fst (op =));
-        val closure = closed_sources thy'' (map (pair (Read ())) written);
+        val closure = closed_sources thy'' (K false) (map (pair ()) written);
         fun equation (Read _, (N, r)) eqs =
               let val nx = apply_views thy'' N (c $ S)
               in eqs @ [instantiate_at ctxt'' lhs_of nx (prove_node thy'' [s_name] (nx, r))] end
@@ -5675,13 +5685,14 @@ fun define_instance ctxt {family, name = b, define, concept = p_D, params, where
         val thy2 = put_instance (entry [] NONE []) thy1;
         val ctxt2 = Proof_Context.init_global thy2 |> Variable.declare_term lhs;
         (*the sources that the clauses and the family give, then those that node equations make
-          of them, on terms; those kept are chosen on the terms, and their equations are proved
-          together and stored.  Each with whether the user's simp uses it, and whether it is a
-          source of the instance as an alias; a made one as the one it is made of*)
+          of them, those made of the sources as an alias last, on terms; those kept are chosen
+          on the terms, and their equations are proved together and stored.  Each with whether
+          the user's simp uses it, and whether it is a source of the instance as an alias; a
+          made one as the one it is made of*)
         val all_sources =
-          closed_sources thy2
+          closed_sources thy2 (fn (_, (_, alias)) => alias)
             (sourced |> map (fn s as ((views, t, origin), (_, alias)) =>
-              (Read (origin, (in_simp s, alias)), (views, t))));
+              ((origin, (in_simp s, alias)), (views, t))));
         val all_simps =
           fold (fn (leaves, _) => fn simps =>
             simps @
