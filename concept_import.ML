@@ -998,9 +998,7 @@ val cong_handler : handler =
 
 (*At sites only a note marked concept_export gets its concept_intro: deeper combinations
   than the completion of the intro table gives are made on request only.  In use_concept
-  the handler judges on the form of the conclusion.  No rules for shows_structure: instead
-  the reasoner's variable test applies at sites, marked notes included (B 33.1, E 4.3).*)
-val concept_intro_name = Sign.full_name \<^theory> \<^binding>\<open>concept_intro\<close>;
+  the handler judges on the form of the conclusion.  No rules for shows_structure*)
 val concept_intro_handler : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part conclusion_form ctxt arg,
@@ -1561,15 +1559,14 @@ datatype step =
   where the handler says so (pruned_on_hold): it would be tried on every goal or fact.  The site
   holds the copy all the same; a view passes no such declaration to the host, as the premises
   are lost at every instance (5 of CONCEPT_DESIGN_E_IMPORT.md).  Unshown: an addition that the
-  handler needs, not declared because a match shows no structure or an intro rule leaves a
-  variable without value, or withheld, but not once the structure variable of the host has a
-  term.  A host gets it all the same: its own instances may have no variable left in those
-  premises, and put a term for that variable.  Stay: an addition that is not declared, and that
-  no host gets, a view's neither: the place has its own copy of a rule with which the site that
-  made the note compares the rule of the note (has_own_copy), or it is withheld, also once the
-  structure variable of the host has a term.  A site of the host puts nothing for another
-  variable, so a judgement there could only repeat this one or miss it (3.4, 3.5 of
-  CONCEPT_DESIGN_E_IMPORT.md)*)
+  handler needs, not declared because a match shows no structure, or withheld, but not once the
+  structure variable of the host has a term.  A host gets it all the same: its own instances may
+  have no variable left in those premises, and put a term for that variable.  Stay: an addition
+  that is not declared, and that no host gets, a view's neither: the place has its own copy of a
+  rule with which the site that made the note compares the rule of the note (has_own_copy), or
+  it is withheld, also once the structure variable of the host has a term.  A site of the host
+  puts nothing for another variable, so a judgement there could only repeat this one or miss it
+  (3.4, 3.5 of CONCEPT_DESIGN_E_IMPORT.md)*)
 datatype action = Add | Delete | Attribute | Hold | Unshown | Stay | Skip;
 
 fun under (segments: (string * bool) list) b =
@@ -1804,9 +1801,6 @@ fun import_notes thy
                 else if pruned_on_hold andalso not (null pruned) andalso
                   matched_pruned h rule pruned
                 then Hold
-                else if at_site andalso #1 (Token.name_of_src source) = concept_intro_name andalso
-                  Concept_Reasoner.leaves_variable_without_value thy copy
-                then Unshown
                 else if as_marked then Add
                 else if has_own_copy h (Lazy.force compared) then Stay
                 else if Lazy.force restates then Skip

@@ -955,7 +955,8 @@ val _ = ITest.check "9. [rotated, trans] where it covers the copy only: the rota
   (exists (fn th => Thm.eq_thm_prop (th, @{thm zcr2.tr9})) (trans_rules "rq2"));
 \<close>
 
-text \<open>concept_intro after where: judged on the copy, which leaves ?N without value\<close>
+text \<open>concept_intro after where: judged on the copy, which leaves ?N without value, and declared
+  on the theorem at hand, where N is filled\<close>
 
 concept 'a pmi = carrier :: "'a set" + one :: 'a
 
@@ -981,8 +982,10 @@ fun copies_of ctxt text =
     |> filter (fn {rule, ...} => Thm.prop_of rule aconv prop)
   end;
 val ctxt = \<^context>;
-val _ = ITest.check "9. [where N = zqi, concept_intro]: nothing registered at zqi, the name filled"
-  (null (entries_concluding ctxt "pmi (dbl9 zqi)") andalso
+val _ = ITest.check "9. [where N = zqi, concept_intro]: the theorem at hand registered at zqi, the name filled"
+  ((case entries_concluding ctxt "pmi (dbl9 zqi)" of
+      [{rule, ...}] => Thm.prop_of rule aconv Thm.prop_of @{thm zqi.ci9w}
+    | _ => false) andalso
     ITest.shown ctxt @{thm zqi.ci9w} = "pmi (aux9 zqi zqi) \<Longrightarrow> pmi (dbl9 zqi)");
 \<close>
 

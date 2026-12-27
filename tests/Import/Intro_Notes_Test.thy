@@ -426,8 +426,8 @@ ML_val \<open>
 
 section \<open>A variable occurring only in a concept premise\<close>
 
-text \<open>At a site both marked copies have names but only the rule keeping Y in the conclusion
-  is registered (B 33.1). A proof still registers both. Count exact entries, not more general
+text \<open>At a site both marked copies have names and are registered, also the one that leaves Y
+  without value (B 33.1). A proof registers both too. Count exact entries, not more general
   rules or the entries of completion, which have an extra premise.\<close>
 
 concept 'a tm = carrier :: "'a set"
@@ -451,10 +451,10 @@ fun at_five ctxt entries =
 fun in_proof ctxt = at_five ctxt (#entries (Concept_Reasoner.contextual_contents ctxt));
 val _ =
   let val entries = Concept_Reasoner.theory_propositions \<^theory> in
-    ITest.check "tl_fixed: both named, only the rule keeping Y is registered"
+    ITest.check "tl_fixed: both named and registered"
       (Concept_Reasoner.leaves_variable_without_value \<^theory> @{thm tl_fixed.tlose} andalso
        not (Concept_Reasoner.leaves_variable_without_value \<^theory> @{thm tl_fixed.tkeep}) andalso
-       not (exact \<^context> entries "tm (?Y :: int tm) \<Longrightarrow> tq (twp {7::int})") andalso
+       exact \<^context> entries "tm (?Y :: int tm) \<Longrightarrow> tq (twp {7::int})" andalso
        exact \<^context> entries "tm (?Y :: int tm) \<Longrightarrow> tq (twk {7} ?Y)");
     ITest.check "tl_varying: no concrete theory entry at 5"
       (at_five \<^context> entries = (false, false))

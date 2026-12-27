@@ -380,9 +380,10 @@ proof -
 qed
 
 text \<open>marked, it is a site of its own, and no instance on its term is one.  The handler of
-  concept_intro makes a copy there only of a rule marked concept_export, and does not declare
-  one that leaves a variable without value (33.1 of CONCEPT_DESIGN_B_REASONING.md): the
-  structure of the block where the conclusion has only the subset\<close>
+  concept_intro makes a copy there only of a rule marked concept_export, and declares it as it
+  is written, also one that leaves a variable without value (33.1 of
+  CONCEPT_DESIGN_B_REASONING.md): the structure of the block where the conclusion has only the
+  subset\<close>
 
 concept_instance (in tm) tsub: tm
   where carrier = H (transparent)  mult = "tm.mult \<S>" (transparent)  one = "tm.one \<S>" (transparent)
@@ -401,9 +402,9 @@ val _ = TTest.check "tm.tsub: no copy of a concept_intro rule not marked"
 val _ = TTest.check "tm.tsub: the marked one is held and declared"
   (TTest.has \<^context> "tm.tsub" "tq (twb ?H (tm.one ?S))" andalso
     TTest.has_entry \<^context> "concept (tm.tsub ?S ?H) \<Longrightarrow> tq (twb ?H (tm.one ?S))");
-val _ = TTest.check "tm.tsub: the marked one that leaves the structure without value is held, not declared"
+val _ = TTest.check "tm.tsub: the marked one that leaves the structure without value is held and declared"
   (TTest.has \<^context> "tm.tsub" "tq (twc ?H)" andalso
-    not (TTest.has_entry \<^context> "concept (tm.tsub ?S ?H) \<Longrightarrow> tq (twc ?H)"));
+    TTest.has_entry \<^context> "concept (tm.tsub ?S ?H) \<Longrightarrow> tq (twc ?H)");
 \<close>
 
 
