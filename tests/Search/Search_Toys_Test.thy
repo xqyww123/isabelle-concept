@@ -14,7 +14,10 @@ text \<open>The toys of the measurement of one search (EWC 8.7; concept B2's mea
   the words of its source; the toy's own expectation over the three forms; and what was measured
   at the match (the conditions of a step closed where it is matched), tried at the Done (each
   trying run at the Done of its step), and in one search without the memo used at the match (B2's
-  single+rc; dy3's single).  V1 to V17, JR, F, FJ, A1 and the like name the examples
+  single+rc; dy3's single).  In the measurement a goal that must be solved without conditions had
+  an entry of the table for each distance; it has one for all distances now, and a provisional
+  entry serves them all.  Where that changes what a toy gives, the comment above the toy ends
+  with it.  V1 to V17, JR, F, FJ, A1 and the like name the examples
   of the sources that single_consolidated_spec.md (A.16) lists.  In the running example, (R) is
   the goal of crI, (P1) and (P2) are the goals of ringI, (D) is the goal that c_r solves, and L1,
   L2 are the laws, which are conditions.  The structures are values of the concept tc; the rules
@@ -6723,7 +6726,8 @@ ML \<open>
     closings at_match 1, lazy 1, single 2 (ringI entered again at the second distance).  Measured:
     at the match proved, 7 goals, closings 0 held, 1 open; tried at the Done proved, 9 goals,
     closings 0 held, 1 open; in one search without the memo used at the match proved, 10 goals,
-    closings 0 held, 1 open.  Catches: a provisional entry published.*)
+    closings 0 held, 1 open.  With one entry for all distances: 9 goals, as ringI is not entered
+    again.*)
 
   val _ =
     Toy.check \<^theory> "v13"
@@ -6732,7 +6736,7 @@ ML \<open>
          concl = "tc (v13_a T)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 10; steps 0; closings 0 held, 1 open; searches 1"]);
+        ["proved; goals 9; steps 0; closings 0 held, 1 open; searches 1"]);
 
   (*attack 1 F3(b).  The toy's own expectation: proved x3; closings at_match 2, lazy 2, single 4
     (served refuses a provisional entry).  Measured: at the match proved, 6 goals, closings 2 held,
@@ -6798,8 +6802,8 @@ ML \<open>
 
   (*F finding 1.  The toy's own expectation: proved x3.  Measured: at the match proved, 8 goals,
     closings 2 held, 0 open; tried at the Done proved, 8 goals, closings 2 held, 0 open; in one
-    search without the memo used at the match proved, 11 goals, closings 2 held, 0 open.  Catches: a
-    provisional entry published.*)
+    search without the memo used at the match proved, 11 goals, closings 2 held, 0 open.  With one
+    entry for all distances: 8 goals.*)
 
   val _ =
     Toy.check \<^theory> "f1"
@@ -6808,7 +6812,7 @@ ML \<open>
          concl = "tc (f1_a T)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 11; steps 0; closings 2 held, 0 open; searches 1"]);
+        ["proved; goals 8; steps 0; closings 2 held, 0 open; searches 1"]);
 
   (*F finding 2.  The toy's own expectation: proved x3 (through crI2).  Measured: at the match
     proved, 9 goals, closings 0 held, 1 open; tried at the Done proved, 11 goals, closings 0 held, 1
@@ -6827,7 +6831,7 @@ ML \<open>
   (*F finding 4.  The toy's own expectation: proved x3; single tells about twice the goals of (P1)
     and (P2).  Measured: at the match proved, 7 goals, closings 3 held, 0 open; tried at the Done
     proved, 7 goals, closings 3 held, 0 open; in one search without the memo used at the match
-    proved, 9 goals, closings 3 held, 0 open.  Catches: a provisional entry published.*)
+    proved, 9 goals, closings 3 held, 0 open.  With one entry for all distances: 7 goals.*)
 
   val _ =
     Toy.check \<^theory> "sd"
@@ -6836,7 +6840,7 @@ ML \<open>
          concl = "tc (sd_a T)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 9; steps 0; closings 3 held, 0 open; searches 1"]);
+        ["proved; goals 7; steps 0; closings 3 held, 0 open; searches 1"]);
 
   (*rquot chain, depth 1, only the outermost condition open.  The toy's own expectation: simp: fails
     x3; closings at_match 1, lazy 1, single 1.  Measured: at the match failed, 1 goal, closings 0
@@ -7122,7 +7126,9 @@ ML \<open>
   (*A1 1.3: finding 1's example at the depth bound.  The toy's own expectation: proved at_match and
     lazy; lost at single.  Measured: at the match proved, 8 goals, closings 2 held, 0 open; tried at
     the Done proved, 8 goals, closings 2 held, 0 open; in one search without the memo used at the
-    match failed, 8 goals, closings 0 held, 0 open.  Catches: a provisional entry published.*)
+    match failed, 8 goals, closings 0 held, 0 open.  With one entry for all distances: proved, as
+    the provisional entry of tc (a13_b T), whose steps are made at the depth 1, serves the branch
+    through a13_v, which asks for the goal at the depth 4.*)
 
   val _ =
     Toy.check \<^theory> "a13"
@@ -7132,23 +7138,26 @@ ML \<open>
          method = "simp", config = [("concept_fact_max_search_distance", 4)]}
         cache)
       (SOME
-        ["failed; goals 8; steps 0; closings 0 held, 0 open; searches 1"]);
+        ["proved; goals 8; steps 0; closings 2 held, 0 open; searches 1"]);
 
   (*JR 4.2's depth example.  The toy's own expectation: proved x3 (through hJ and r2).  Measured: at
     the match proved, 14 goals, closings 0 held, 1 open; tried at the Done proved, 14 goals,
     closings 0 held, 2 open; in one search without the memo used at the match proved, 14 goals,
-    closings 0 held, 1 open.  Catches: a take-back that stops at its root; a provisional entry
-    published.*)
+    closings 0 held, 1 open.  With one entry for all distances: failed, 13 goals, as the steps of
+    tc (jr_b T) are made at the depth 9, below jr_k4, where the bound refuses that of jr_r2, and
+    the branch through jr_s6, which asks for the goal at the depth 7, waits in that entry.  The
+    bound 10 does not refuse the step of jr_r2.*)
 
   val _ =
-    Toy.check \<^theory> "jr"
-      (fn cache => Toy.run \<^theory>
-        {facts = ["tc (jr_d T)", "tc (jr_e T)", "jr_L2 T", "tc (jr_rr T)"],
-         concl = "tc (jr_h T)",
-         method = "simp", config = [("concept_fact_max_search_distance", 8)]}
-        cache)
-      (SOME
-        ["proved; goals 14; steps 0; closings 0 held, 1 open; searches 1"]);
+    [("jr", 8, "failed"), ("jr-9", 9, "failed"), ("jr-10", 10, "proved")]
+    |> List.app (fn (name, bound, result) =>
+      Toy.check \<^theory> name
+        (fn cache => Toy.run \<^theory>
+          {facts = ["tc (jr_d T)", "tc (jr_e T)", "jr_L2 T", "tc (jr_rr T)"],
+           concl = "tc (jr_h T)",
+           method = "simp", config = [("concept_fact_max_search_distance", bound)]}
+          cache)
+        (SOME [result ^ "; goals 13; steps 0; closings 0 held, 1 open; searches 1"]));
 
   (*a run for values of a set without a concept premise, in the trying.  The toy's own expectation:
     proved x3.  Measured: at the match proved, 4 goals, closings 0 held, 0 open; tried at the Done
@@ -7739,6 +7748,247 @@ ML \<open>
           " 20000]]\") The following rules may loop: \"\<lbrakk>fj_s1c ?a; tc (fj_f (fj_L ?a))\<rbrakk> \<Longrightarrow> tc" ^
           " (fj_f ?a)\" \"\<lbrakk>fj_s2c ?a; tc (fj_f (fj_R ?a))\<rbrakk> \<Longrightarrow> tc (fj_f ?a)\"; goals 10001;" ^
           " steps 0; closings 0 held, 0 open; searches 1"]);
+\<close>
+
+text \<open>The steps of a goal are made on the branch that first enters it, with the goals under way
+  there.  tc (ew_e T) is entered first below tc (ew_x T).  Its premise tc (ew_w T), whose
+  selector-normalized form is tc (ew_x T), is tried there through that form only, not by its rule
+  ew_wI, and waits for tc (ew_x T).  The branch through ew_y1 and ew_y2, on which tc (ew_x T) is not
+  under way, waits for tc (ew_e T) where it comes to the same entry.\<close>
+
+axiomatization ew_a :: "'a tc \<Rightarrow> 'a tc" and ew_b :: "'a tc \<Rightarrow> 'a tc" and ew_x :: "'a tc \<Rightarrow> 'a tc"
+  and ew_e :: "'a tc \<Rightarrow> 'a tc" and ew_w :: "'a tc \<Rightarrow> 'a tc" and ew_y1 :: "'a tc \<Rightarrow> 'a tc"
+  and ew_y2 :: "'a tc \<Rightarrow> 'a tc" and ew_f :: "'a tc \<Rightarrow> 'a tc" and ew_g :: "'a tc \<Rightarrow> 'a tc"
+  and ew_c :: "'a tc \<Rightarrow> 'a tc" and ew_q :: "'a tc \<Rightarrow> bool"
+
+axiomatization where
+  ew_aX: "tc (ew_x x) \<Longrightarrow> tc (ew_a x)"
+  and ew_aY: "tc (ew_y1 x) \<Longrightarrow> tc (ew_a x)"
+  and ew_bX: "tc (ew_x x) \<Longrightarrow> tc (ew_b x)"
+  and ew_bY: "tc (ew_y1 x) \<Longrightarrow> tc (ew_b x)"
+  and ew_y1I: "tc (ew_y2 x) \<Longrightarrow> tc (ew_y1 x)"
+  and ew_y2I: "tc (ew_e x) \<Longrightarrow> tc (ew_y2 x)"
+  and ew_xI: "tc (ew_e x) \<Longrightarrow> tc (ew_x x)"
+  and ew_eI: "tc (ew_w x) \<Longrightarrow> tc (ew_e x)"
+  and ew_wI: "tc (ew_f x) \<Longrightarrow> tc (ew_w x)"
+  and ew_xN: "tc (ew_g x) \<Longrightarrow> tc (ew_x x)"
+  and ew_eq: "ew_w x = ew_x x"
+  and ew_cI: "ew_q x \<Longrightarrow> tc (ew_c x)"
+  and ew_qI: "tc x \<Longrightarrow> ew_q x"
+
+declare ew_aX [concept_intro] and ew_aY [concept_intro!]
+  and ew_bX [concept_intro!] and ew_bY [concept_intro!]
+  and ew_y1I [concept_intro!] and ew_y2I [concept_intro!] and ew_xI [concept_intro!]
+  and ew_eI [concept_intro!] and ew_wI [concept_intro!] and ew_xN [concept_intro!]
+  and ew_cI [concept_intro!] and ew_qI [simp]
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm ew_eq}))\<close>
+
+ML \<open>
+  fun ew name goal fact method expected =
+    Toy.check \<^theory> name
+      (fn cache => Toy.run \<^theory>
+        {facts = ["tc (" ^ fact ^ " T)"], concl = "tc (" ^ goal ^ " T)", method = method,
+         config = []}
+        cache)
+      (SOME [expected]);
+
+  (*Below tc (ew_a T) the two branches ask for tc (ew_e T) at the distances 1 and 0, below
+    tc (ew_b T) both at the distance 0.  simp solves every goal without conditions, so the goal has
+    one entry in both, and neither is proved.  concept_fact, where goals may leave conditions,
+    enters it at each of the two distances*)
+  val _ =
+    ew "ew-distances" "ew_a" "ew_f" "simp"
+      "failed; goals 9; steps 1; closings 0 held, 0 open; searches 1";
+  val _ =
+    ew "ew-distance" "ew_b" "ew_f" "simp"
+      "failed; goals 9; steps 1; closings 0 held, 0 open; searches 1";
+  val _ =
+    ew "ew-distances-cf" "ew_a" "ew_f" "concept_fact"
+      "proved; goals 10; steps 2; closings 0 held, 0 open; searches 1";
+  (*the goal in a condition: the closing solves it without conditions, so concept_fact leaves the
+    condition*)
+  val _ =
+    Toy.check \<^theory> "ew-condition-cf"
+      (fn cache => Toy.run \<^theory>
+        {facts = ["tc (ew_f T)"], concl = "tc (ew_c (ew_a T))", method = "concept_fact",
+         config = []}
+        cache)
+      (SOME ["left 1: ew_q (ew_a T); goals 19; steps 0; closings 0 held, 2 open; searches 2"]);
+  (*the goal alone is proved*)
+  val _ =
+    ew "ew-alone" "ew_e" "ew_f" "simp"
+      "proved; goals 2; steps 1; closings 0 held, 0 open; searches 1";
+  (*with the rule ew_xN, on the selector-normalized form, in the place of ew_wI*)
+  val _ =
+    ew "ew-form" "ew_a" "ew_g" "simp"
+      "proved; goals 3; steps 0; closings 0 held, 0 open; searches 1";
+\<close>
+
+text \<open>The depth bound is judged where the steps of a goal are made.  tc (dp_g T), which needs three
+  rules more, is met first below three rules that are not safe, at the depth 6 (the distance 3,
+  after 3 steps), then below four safe rules, at the depth 4 (the distance 0, after 4 steps).\<close>
+
+axiomatization dp_t :: "'a tc \<Rightarrow> 'a tc" and dp_u1 :: "'a tc \<Rightarrow> 'a tc" and dp_u2 :: "'a tc \<Rightarrow> 'a tc"
+  and dp_s1 :: "'a tc \<Rightarrow> 'a tc" and dp_s2 :: "'a tc \<Rightarrow> 'a tc" and dp_s3 :: "'a tc \<Rightarrow> 'a tc"
+  and dp_g :: "'a tc \<Rightarrow> 'a tc" and dp_h1 :: "'a tc \<Rightarrow> 'a tc" and dp_h2 :: "'a tc \<Rightarrow> 'a tc"
+  and dp_f :: "'a tc \<Rightarrow> 'a tc"
+
+axiomatization where
+  dp_tU: "tc (dp_u1 x) \<Longrightarrow> tc (dp_t x)"
+  and dp_u1I: "tc (dp_u2 x) \<Longrightarrow> tc (dp_u1 x)"
+  and dp_u2I: "tc (dp_g x) \<Longrightarrow> tc (dp_u2 x)"
+  and dp_tS: "tc (dp_s1 x) \<Longrightarrow> tc (dp_t x)"
+  and dp_s1I: "tc (dp_s2 x) \<Longrightarrow> tc (dp_s1 x)"
+  and dp_s2I: "tc (dp_s3 x) \<Longrightarrow> tc (dp_s2 x)"
+  and dp_s3I: "tc (dp_g x) \<Longrightarrow> tc (dp_s3 x)"
+  and dp_gI: "tc (dp_h1 x) \<Longrightarrow> tc (dp_g x)"
+  and dp_h1I: "tc (dp_h2 x) \<Longrightarrow> tc (dp_h1 x)"
+  and dp_h2I: "tc (dp_f x) \<Longrightarrow> tc (dp_h2 x)"
+
+declare dp_tU [concept_intro] and dp_u1I [concept_intro] and dp_u2I [concept_intro]
+  and dp_tS [concept_intro!] and dp_s1I [concept_intro!] and dp_s2I [concept_intro!]
+  and dp_s3I [concept_intro!] and dp_gI [concept_intro!] and dp_h1I [concept_intro!]
+  and dp_h2I [concept_intro!]
+
+ML \<open>
+  fun near method results =
+    results |> List.app (fn (bound, result) =>
+      Toy.check \<^theory> ("near-" ^ method ^ "-" ^ string_of_int bound)
+        (fn cache => Toy.run \<^theory>
+          {facts = ["tc (dp_f T)"], concl = "tc (dp_t T)", method = method,
+           config = [("concept_fact_max_search_distance", bound)]}
+          cache)
+        (SOME [result ^ "; steps 0; closings 0 held, 0 open; searches 1"]));
+
+  (*simp solves every goal without conditions, so tc (dp_g T) has one entry: its steps are made at
+    the depth 6, and that of tc (dp_h1 T), the last one with a goal, at the depth 7, for the
+    nearer branch too*)
+  val _ = near "simp" [(7, "failed; goals 9"), (8, "proved; goals 10")];
+  (*concept_fact, where goals may leave conditions, enters it at each of the two distances, at the
+    depths 6 and 4*)
+  val _ = near "concept_fact" [(5, "failed; goals 9"), (6, "proved; goals 10")];
+\<close>
+
+text \<open>Loops through a rule that is not safe, which run to the depth bound.\<close>
+
+axiomatization lp_u :: "'a tc \<Rightarrow> 'a tc" and lp_d :: "'a tc \<Rightarrow> 'a tc" and lp_h :: "'a tc \<Rightarrow> 'a tc"
+
+axiomatization where
+  lp_uI: "tc (lp_u (lp_h x)) \<Longrightarrow> tc (lp_u x)"
+  and lp_d1: "tc (lp_d (lp_h x)) \<Longrightarrow> tc (lp_d x)"
+  and lp_d2: "tc (lp_d (lp_h (lp_h x))) \<Longrightarrow> tc (lp_d x)"
+
+declare lp_uI [concept_intro] and lp_d1 [concept_intro!] and lp_d2 [concept_intro]
+
+ML \<open>
+  fun loop name goal goals =
+    Toy.check \<^theory> name
+      (fn cache => Toy.run \<^theory>
+        {facts = [], concl = "tc (" ^ goal ^ " T)", method = "simp", config = []} cache)
+      (SOME
+        ["failed; goals " ^ string_of_int goals ^
+          "; steps 0; closings 0 held, 0 open; searches 1"]);
+
+  (*each step adds one to the distance and one to the number of steps: the goals after 0 to 50
+    steps, one each*)
+  val _ = loop "lu" "lp_u" 51;
+  (*Two rules, one and two lp_h further, the second not safe, that meet the same goals again: a
+    goal with n of them is at the depth n on every branch, at many distances, and has one entry.
+    So the steps are made of those with n up to 99, two of each, and each goal of a step is told,
+    as is the top goal*)
+  val _ = loop "ld" "lp_d" 201;
+\<close>
+
+text \<open>A concept premise at a value that a condition of its rule gives must be solved without
+  conditions, also in a search that may leave conditions.  A fact rv_c y x gives the y of rv_v and
+  of rv_d; rv_l x stays open.\<close>
+
+axiomatization rv_a :: "'a tc \<Rightarrow> 'a tc" and rv_b :: "'a tc \<Rightarrow> 'a tc" and uc_a :: "'a tc \<Rightarrow> 'a tc"
+  and uc_h :: "'a tc \<Rightarrow> 'a tc" and rv_c :: "'a tc \<Rightarrow> 'a tc \<Rightarrow> bool" and rv_l :: "'a tc \<Rightarrow> bool"
+
+axiomatization where
+  rv_v: "rv_c y x \<Longrightarrow> rv_l x \<Longrightarrow> tc (uc_a y) \<Longrightarrow> tc (rv_a x)"
+  and rv_d: "rv_c y x \<Longrightarrow> rv_l x \<Longrightarrow> tc (lp_d y) \<Longrightarrow> tc (rv_b x)"
+  and uc_s: "tc (uc_a x) \<Longrightarrow> tc (uc_a (uc_h x))"
+
+declare rv_v [concept_intro!] and rv_d [concept_intro!] and uc_s [concept_intro]
+
+ML \<open>
+  fun value name goal n bound expected =
+    Toy.check \<^theory> name
+      (fn cache => Toy.run \<^theory>
+        {facts = ["rv_c " ^ funpow n (fn s => "(uc_h " ^ s ^ ")") "T" ^ " T", "tc (uc_a T)"],
+         concl = "tc (" ^ goal ^ " T)", method = "concept_fact",
+         config = [("concept_fact_max_search_distance", bound)]}
+        cache)
+      (SOME [expected]);
+
+  (*the bound counts the distance of such a goal: 40 rules that are not safe stay below it, 60 do
+    not*)
+  val _ =
+    value "rv-40" "rv_a" 40 100
+      "left 1: rv_l T; goals 44; steps 0; closings 0 held, 1 open; searches 1";
+  val _ =
+    value "rv-60" "rv_a" 60 100
+      "failed; goals 55; steps 0; closings 0 held, 0 open; searches 1";
+  (*Such a goal has one entry for all distances: the step of rv_d at the value tells 39 goals of
+    lp_d.  Its step without the value, whose goals may leave conditions and have an entry for each
+    distance, tells 201*)
+  val _ =
+    value "rv-ld" "rv_b" 0 20
+      "failed; goals 243; steps 0; closings 0 held, 0 open; searches 1";
+\<close>
+
+text \<open>A goal that waits after a give-up.  The goals are of the base concept, as the conditions of
+  a selector equation are.  concept (dg_x T) has a rule with a condition that stays open and the
+  premise concept (dg_e T), which needs concept (dg_w T); a selector equation on dg_w has the
+  condition concept (dg_x x).  concept (dg_e T) is entered first below concept (dg_x T): the search
+  for the condition of the equation gives up there, and concept (dg_w T) waits for
+  concept (dg_x T), which is not solved.  The branch through dg_y1 and dg_y2, on which
+  concept (dg_x T) is not under way, waits in concept (dg_e T).\<close>
+
+axiomatization dg_a :: "'a tc \<Rightarrow> 'a tc" and dg_x :: "'a tc \<Rightarrow> 'a tc" and dg_e :: "'a tc \<Rightarrow> 'a tc"
+  and dg_w :: "'a tc \<Rightarrow> 'a tc" and dg_v :: "'a tc \<Rightarrow> 'a tc" and dg_y1 :: "'a tc \<Rightarrow> 'a tc"
+  and dg_y2 :: "'a tc \<Rightarrow> 'a tc" and dg_f :: "'a tc \<Rightarrow> 'a tc" and dg_c :: "'a tc \<Rightarrow> bool"
+
+axiomatization where
+  dg_aX: "concept (dg_x x) \<Longrightarrow> concept (dg_a x)"
+  and dg_aY: "concept (dg_y1 x) \<Longrightarrow> concept (dg_a x)"
+  and dg_y1I: "concept (dg_y2 x) \<Longrightarrow> concept (dg_y1 x)"
+  and dg_y2I: "concept (dg_e x) \<Longrightarrow> concept (dg_y2 x)"
+  and dg_xI: "dg_c x \<Longrightarrow> concept (dg_e x) \<Longrightarrow> concept (dg_x x)"
+  and dg_eI: "concept (dg_w x) \<Longrightarrow> concept (dg_e x)"
+  and dg_wI: "concept (dg_f x) \<Longrightarrow> concept (dg_w x)"
+  and dg_eq: "concept (dg_x x) \<Longrightarrow> dg_w x = dg_v x"
+
+declare dg_aX [concept_intro] and dg_aY [concept_intro!] and dg_y1I [concept_intro!]
+  and dg_y2I [concept_intro!] and dg_xI [concept_intro!] and dg_eI [concept_intro!]
+  and dg_wI [concept_intro!]
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm dg_eq}))\<close>
+
+ML \<open>
+  fun dg name goal method expected =
+    Toy.check \<^theory> name
+      (fn cache => Toy.run \<^theory>
+        {facts = ["concept (dg_f T)"], concl = "concept (" ^ goal ^ " T)", method = method,
+         config = []}
+        cache)
+      (SOME [expected]);
+
+  (*simp solves every goal without conditions, so concept (dg_e T) has one entry*)
+  val _ =
+    dg "dg" "dg_a" "simp"
+      "failed; goals 8; steps 0; closings 0 held, 0 open; searches 2";
+  (*concept_fact, where goals may leave conditions, enters it at the distances 1 and 0*)
+  val _ =
+    dg "dg-cf" "dg_a" "concept_fact"
+      "proved; goals 11; steps 0; closings 0 held, 1 open; searches 3";
+  (*the goal alone is proved*)
+  val _ =
+    dg "dg-alone" "dg_e" "simp"
+      "proved; goals 4; steps 0; closings 0 held, 1 open; searches 2";
 
   val _ = Toy.finish ();
 \<close>

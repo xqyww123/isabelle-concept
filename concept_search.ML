@@ -19,15 +19,16 @@ and a branch that can only end in such solutions is not taken further.  While th
 the one solving a goal, it is set aside, until the goal is waited for or solved.
 
 Branches are taken from a queue by effective distance, then by the number of steps that leave
-conditions, then by the number of steps, then by age.  A table has every goal at its distance:
-being solved, with the branches that wait for it, or solved, with its first solution and the
-solutions recorded after it, which tie with it.  A goal solved without conditions serves at
-every distance.  A recorded solution enters the result once its goal is in the result; the
-result is then evaluated again, unless the conditions of the solution outside every disjunction
-and wrapper show that it says no more than an admitted solution of its entry.  An evaluation
-leaves out each solution that entered without one and still says no more than another admitted
-solution of its entry.  The search gives the result as it was last evaluated: the solutions that
-entered since say no more than another solution of their goal.
+conditions, then by the number of steps, then by age.  A table has every goal at its distance,
+one that must be solved without conditions once for all distances: being solved, with the
+branches that wait for it, or solved, with its first solution and the solutions recorded after
+it, which tie with it.  A goal solved without conditions serves at every distance.  A recorded
+solution enters the result once its goal is in the result; the result is then evaluated again,
+unless the conditions of the solution outside every disjunction and wrapper show that it says no
+more than an admitted solution of its entry.  An evaluation leaves out each solution that entered
+without one and still says no more than another admitted solution of its entry.  The search gives
+the result as it was last evaluated: the solutions that entered since say no more than another
+solution of their goal.
 
 A premise may stand under a wrapper: parameters and hypotheses around its goal.  What a
 solution leaves stands under the wrapper.  The key is the problem's.  In the steps of one goal,
@@ -37,8 +38,8 @@ containment relies on it.
 What a problem tells of a goal, makes of its steps or makes of a condition may take a search of
 its own: the kernel tells it the situation, for that search to go on from.  The key of a goal is
 asked for when a branch takes the goal up, and the branch may have to wait for a goal under way
-on it.  The steps of a goal are made once, where it is entered at its distance, for every branch
-that comes to it there.
+on it.  The steps of a goal are made once for its entry in the table, at the distance and the
+number of steps of the branch that first enters it, and serve every branch that comes to it.
 *)
 
 signature CONCEPT_SEARCH_KERNEL =
@@ -169,15 +170,16 @@ exception ASIDE;
 datatype judgment = Depth of int | Leaps;
 
 (*key: goals of one key are one goal to the table, and in the steps of one goal the premises of
-  one key leave what says the same there; steps: of a goal entered at its distance, in
+  one key leave what says the same there; steps: of a goal, where a branch first enters it, in
   the order in which they are tried; solved: called when a goal is first solved without
   conditions, with what gives its solutions then and later;
   simplify: of a condition as a rule leaves it, the condition as it is given to the user;
   as_written: the same without any work; judged: told each judgment as it is made; trace:
   whether a search that finds no plan hands out the goals that stayed unproved; unconditional:
-  a goal that must be solved without conditions.  key, steps and simplify are told the
-  situation.  A step leaves a condition where it has one that does not hold as written, or,
-  where it has a trying, one that the trying leaves open*)
+  a goal that must be solved without conditions; goals of one key agree in it as long as solved
+  has not been called for one of them.  key, steps and simplify are told the situation.  A step
+  leaves a condition where it has one that does not hold as written, or, where it has a trying,
+  one that the trying leaves open*)
 type ('g, 'w, 'r, 'c, 's) problem =
  {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
   solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
@@ -339,7 +341,8 @@ datatype ('g, 'w, 'r, 's) result =
       count: int, cut_short: bool}
   | Failed of ('g, 'r) failure;
 
-(*the key of a goal with its distance*)
+(*the key of an entry: that of its goal, with the distance of the goal, or with 0 where the goal
+  must be solved without conditions (entry_key)*)
 structure Keytab = Table(type key = int * int val ord = prod_ord int_ord int_ord);
 
 (*the branches waiting, by effective distance, steps that leave conditions, steps, age*)
@@ -381,13 +384,14 @@ type ('g, 'r, 'c, 's) alt =
   lets it go first (a waiting cell; not the cell of a condition)*)
 type ('g, 'r, 'c) waiting_cell = ('g, 'r, 'c) branch * bool Unsynchronized.ref;
 
-(*An entry: a goal at a distance.  solved: the three numbers of its first solution; alts: the
-  first solution, then the recorded ones; waiting: the cells of branches that need the entry
-  before they can go on, the latest first; one that has come back no longer counts, and stays
-  until the next first solution empties the list.  twin: of an entry whose first solution rests
-  on a trying not yet run, or on such an entry, the branch that recorded it, as it stood at its
-  Done item.  An entry is being solved without a solution, provisional with a solution and a
-  twin, settled with a solution and no twin*)
+(*An entry: a goal at a distance, or a goal that must be solved without conditions, for all
+  distances.  solved: the three numbers of its first solution; alts: the first solution, then the
+  recorded ones; waiting: the cells of branches that need the entry before they can go on, the
+  latest first; one that has come back no longer counts, and stays until the next first solution
+  empties the list.  twin: of an entry whose first solution rests on a trying not yet run, or on
+  such an entry, the branch that recorded it, as it stood at its Done item.  An entry is being
+  solved without a solution, provisional with a solution and a twin, settled with a solution and
+  no twin*)
 type ('g, 'r, 'c, 's) entry =
  {solved: (int * int * int) option, alts: ('g, 'r, 'c, 's) alt list,
   waiting: ('g, 'r, 'c) waiting_cell list, twin: ('g, 'r, 'c) branch option};
@@ -420,7 +424,12 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     val trivial = #trivial reading;
     fun holds_all conds = forall (trivial o as_written) conds;
     val {max_search_distance, max_leaps, max_solution_number} = limits;
-    val top_key = (top_id, top_dist);
+    (*the key of the entry of a goal.  One that must be solved without conditions has one entry
+      for all distances, as no solution of it has a condition that a distance would make dearer;
+      max_search_distance judges its steps at the distance and the number of steps of the branch
+      that came first, for a later and nearer branch too*)
+    fun entry_key goal id dist = (id, if unconditional goal then 0 else dist);
+    val top_key = entry_key top top_id top_dist;
 
 
     (* the queue *)
@@ -1079,7 +1088,10 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
               | Park (need, under) => park need under b
               | Go_On => go_on ());
             fun take_up id =
-              let val key = the_default (id, dist) (Inttab.lookup (! unconditional_keys) id) in
+              let
+                val key =
+                  the_default (entry_key goal id dist) (Inttab.lookup (! unconditional_keys) id);
+              in
                 (case Keytab.lookup (! table) key of
                   SOME {solved = SOME (eff1, ncond1, nrules1), ...} =>
                     let
@@ -1094,8 +1106,9 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                     end
                 | SOME _ => wait key b
                 | NONE =>
-                    (*not entered again while the same goal is being solved below on this
-                      branch, at whatever distance*)
+                    (*a goal that may leave conditions is not entered again while the same goal is
+                      being solved below on this branch at another distance; one that must be
+                      solved without conditions has no entry at another distance*)
                     (case find_first (fn (_, k) => #1 k = id) ancestors of
                       SOME (_, k) => wait k b
                     | NONE => expand b key goal dist steps items'))

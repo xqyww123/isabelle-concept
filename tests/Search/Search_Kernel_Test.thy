@@ -405,11 +405,12 @@ ML \<open>
     V.search
      {key = I,
       steps = fn goal =>
+       (Unsynchronized.change expanded (cons goal);
         steps |> map_filter (fn (head, rule, conds, leap, goals) =>
           if head = goal then
             SOME {rule = rule, premises = premises conds goals, leap = leap, tried = NONE,
                   after_unconditional = false}
-          else NONE),
+          else NONE)),
       simplify = I, reading = V.reading (K false)}
      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
         unconditional = true} 0;
@@ -418,6 +419,42 @@ ML \<open>
   val _ = @{assert} (case
     unconditional [(0, 0, [0], 0, []), (0, 1, [], 3, [(1, false)]), (1, 2, [], 0, [])] of
     K.Found {distance = 0, conditions = [], ...} => true | _ => false);
+
+  (*such a goal has one entry for all distances: goal 1 is met at the distance 0 and, through
+    goal 2, at the distance 1, and is expanded once, with the m + 1 goals of the chain below it,
+    which ends without a rule*)
+  fun met_twice m =
+    [(0, 0, [], 0, [(1, false)]), (0, 1, [], 1, [(2, false)]), (2, 2, [], 0, [(1, false)]),
+     (1, 3, [], 0, [(10, false)])] @
+    map (fn goal => (goal, 4, [], 0, [(goal + 1, false)])) (10 upto 9 + m);
+  val _ = [10, 20, 40] |> List.app (fn m =>
+   (expanded := [];
+    @{assert} (case unconditional (met_twice m) of K.Failed (K.No_Plan _) => true | _ => false);
+    @{assert} (length (expansions ()) = m + 4)));
+
+  (*An accepted cost of that: the bound 100 judges the steps of such a goal where the branch that
+    comes first makes them.  The top goal 0 leads to goal 200 by a rule and 30 rules of leap 2, and
+    by one rule that has 40 facts to solve before it.  The long way comes first, at the distance 60
+    after 31 steps, so of the proof of goal 200, a chain of h rules, the last step with a goal is
+    judged at 60 + 31 + h - 2.  With 11 rules it is refused, and the short way, which comes to
+    goal 200 at the distance 0 after 1 step, waits in the same entry: goal 0 is not proved, though
+    it is without the long way*)
+  fun chain leap goals last =
+    map2 (fn goal => fn next => (goal, goal, [], leap, [(next, leap = 0)]))
+      goals (tl goals @ [last]);
+  fun long_way leap = (0, 0, [], 0, [(1, true)]) :: chain leap (1 upto 30) 200;
+  fun short_way h =
+    (0, 400, [], 0, map (rpair true) ((301 upto 340) @ [200])) ::
+    map (fn goal => (goal, goal, [], 0, [])) (301 upto 340) @
+    chain 0 (200 upto 198 + h) (199 + h) @ [(199 + h, 199 + h, [], 0, [])];
+  fun proved steps =
+    (case unconditional steps of
+      K.Found {distance = 0, conditions = [], ...} => true
+    | _ => false);
+  val _ = @{assert} (proved (long_way 2 @ short_way 10));
+  val _ = @{assert} (not (proved (long_way 2 @ short_way 11)));
+  val _ = @{assert} (not (proved (long_way 2 @ short_way 12)));
+  val _ = @{assert} (proved (short_way 12));
 \<close>
 
 text \<open>Conditions are simplified once they are for the user: one that holds as it stands is

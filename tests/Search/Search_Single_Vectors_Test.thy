@@ -79,9 +79,11 @@ local
     entry being solved, which keeps the branches that solve that entry going (284: 131 goals;
     2026: 36).  The count of steps that a branch carries kept at its Done in the place of the
     one read from the table (1180: 19 goals; 2102: 14): the entry closed was solved again by
-    another number of steps, and the branch takes its place in the queue by a stale count*)
+    another number of steps, and the branch takes its place in the queue by a stale count.  The
+    mutations were run when a goal that must be solved without conditions had an entry for each
+    distance, and 130, 39, 20 and 16 goals were told; it has one entry for all distances now*)
   val pinned =
-    [("all", 284, 130), ("all", 2026, 39), ("all", 1180, 20), ("all", 2102, 16)];
+    [("all", 284, 16), ("all", 2026, 37), ("all", 1180, 21), ("all", 2102, 16)];
   val failures = Unsynchronized.ref ([]: string list);
   fun fail msg = Unsynchronized.change failures (cons msg);
   val _ =
