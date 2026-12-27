@@ -469,4 +469,341 @@ ML \<open>
   val _ = \<^assert> (Thm.nprems_of (the (Concept_Type.source_equation assuming t)) = 1);
 \<close>
 
+
+section \<open>Values the same under the conditions\<close>
+
+text \<open>Two values of a component are compared under the conditions of the instance
+  (CONCEPT_DESIGN_C_INSTANCE.md 5): G of idw K is K where K is a group, which the condition
+  K: "'a group" says and the parameter K :: "'a group" does not.  sxf takes the whole group.\<close>
+
+concept 'a sx = S :: "'a set"
+consts sxf :: "'a group \<Rightarrow> 'a set"
+concept 'a wrapg = G: "'a group"
+
+concept_instance idw: "'a wrapg" where G = K (transparent)  if K: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance zs: "'a sx" where S = "sxf (wrapg.G (idw K))"  S = "sxf K"  if K: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val _ =
+    check (complaint \<^theory>
+        ("concept_instance e: \"'a sx\" where S = \"sxf (wrapg.G (idw K))\"  S = \"sxf K\" " ^
+          "for K :: \"'a group\""))
+      ("The same component \"S\" of \"e\" is given different values\n" ^
+        "  S⌂ = sxf G\<^bsub>idw K\<^esub>\n  S⌂ = sxf K\n" ^
+        "The specifications must be identical in term");
+\<close>
+
+text \<open>The same with one group written through two views of x3: G of x3 has the source K, which
+  needs concept K; its view h has the view h of y2 K L, recognised of others, which needs
+  nothing.  The two writings meet at sxf K only where K is a group.\<close>
+
+concept ('a, 'b) ghom = GA: "'a group" + GB: "'b group" + map :: "'a \<Rightarrow> 'b"
+concept ('a, 'b) hw = h: "('a, 'b) ghom"
+concept ('a, 'b) gh2 = G: "'a group" + h: "('a, 'b) ghom" where GA = G
+  + k: "('a, 'b) ghom" where GA = G + m2: "('a, 'b) hw" where h = h
+
+concept_instance y2: "('a, 'b) gh2"
+  where G = K (transparent)  h.GB = L (transparent)  h.map = "\<lambda>x. undefined" (transparent)
+    k.GB = L (transparent)  k.map = "\<lambda>x. undefined" (transparent)
+  if K: "'a group" and L: "'b group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance x3: "('a, 'b) gh2" where G = K (transparent)  others = "y2 K L"
+  if K: "'a group" and L: "'b group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance zx: "'a sx" where S = "sxf (gh2.G (x3 K L))"  S = "sxf (ghom.GA (gh2.h (x3 K L)))"
+  if K: "'a group"  for L :: "'b group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val _ =
+    check (complaint \<^theory>
+        ("concept_instance e: \"'a sx\" where S = \"sxf (gh2.G (x3 K L))\"  " ^
+          "S = \"sxf (ghom.GA (gh2.h (x3 K L)))\" for K :: \"'a group\" and L :: \"'b group\""))
+      ("The same component \"S\" of \"e\" is given different values\n" ^
+        "  S⌂ = sxf G\<^bsub>x3 K L\<^esub>\n  S⌂ = sxf GA\<^bsub>gh2.h (x3 K L)\<^esub>\n" ^
+        "The specifications must be identical in term");
+  (*the constants at the heads of the structures of the premises of an equation; of the equation
+    of the source of c at the path*)
+  fun heads th =
+    map (dest_Const_name o Term.head_of o #2 o Term.dest_comb o HOLogic.dest_Trueprop)
+      (Thm.prems_of th);
+  fun premise_heads thy c path =
+    (case filter (fn {path = path', ...} => path' = path) (sources thy c) of
+      [{equation, ...}] => heads equation
+    | _ => error "Not one source at the path");
+  (*h of x3 agrees with h of y2 K L without the conditions: its source has no premise*)
+  val _ =
+    \<^assert> (null (premise_heads \<^theory> \<^const_name>\<open>x3\<close> [\<^const_name>\<open>gh2.h\<close>]));
+\<close>
+
+text \<open>Where two values differ under the conditions as well, the complaint prints them as the
+  comparison under the conditions rewrote them: there G of idw K is K.\<close>
+
+definition pickg :: "'a group \<Rightarrow> 'a group" where "pickg K = K"
+
+ML \<open>
+  fun inv_twice suffix =
+    complaint \<^theory>
+      ("concept_instance e: \"'a wrapg\" where G.inv = \"group.inv K\"  " ^
+        "G = \"pickg (wrapg.G (idw K))\" " ^ suffix);
+  fun differing shown =
+    "The same component \"G.inv\" of \"e\" is given different values\n" ^
+      "  G.inv⌂ = inv\<^bsub>K\<^esub>\n  G.inv⌂ = " ^ shown ^ "\n" ^
+      "The specifications must be identical in term";
+  val _ = check (inv_twice "if K: \"'a group\"") (differing "inv\<^bsub>pickg K\<^esub>");
+  val _ =
+    check (inv_twice "for K :: \"'a group\"")
+      (differing "inv\<^bsub>pickg (wrapg.G (idw K))\<^esub>");
+\<close>
+
+text \<open>In the block of a concept the comparison is under the fact of the block.  The value of
+  G.inv written agrees with the inverse of pickg \<S> only there, so the source of G rests on it:
+  its equation has the premise of the instance besides that of pickg \<S>.\<close>
+
+concept_instance (in group) wb: "'a wrapg"
+  where G.inv = "group.inv (pickg (wrapg.G (idw \<S>)))"  G = "pickg \<S>"
+  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  by (simp_all add: pickg_def monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
+    group.monoid[OF group_axiom])
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>group.wb\<close> [\<^const_name>\<open>wrapg.G\<close>] =
+        [\<^const_name>\<open>group.wb\<close>, \<^const_name>\<open>pickg\<close>]);
+\<close>
+
+text \<open>The same with a condition from which the fact of the block follows, as the condition of
+  group.part: the concept of the substructure says that \<S> is a group, and the equation of the
+  source of G has the premise of the instance as before.\<close>
+
+concept_instance (in group) wbp: "'a wrapg"
+  where G.inv = "group.inv (pickg (wrapg.G (idw \<S>)))"  G = "pickg \<S>"
+  if s: "group.sub \<S> H" for H
+  apply (tactic \<open>left (7, 0) \<^context>\<close>)
+  by (simp_all add: pickg_def monoid.closed monoid.assoc group.inv_closed group.l_inv group_axiom
+    group.monoid[OF group_axiom])
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>group.wbp\<close> [\<^const_name>\<open>wrapg.G\<close>] =
+        [\<^const_name>\<open>group.wbp\<close>, \<^const_name>\<open>pickg\<close>]);
+\<close>
+
+text \<open>One value agreed only where both \<S>, by the fact of the block, and K, by a condition,
+  are groups: the source of V rests on it, so its equation has the premise of the instance
+  besides that of the source.\<close>
+
+consts mksx :: "'a group \<Rightarrow> 'a group \<Rightarrow> 'a sx"
+concept 'a wsx = V: "'a sx"
+
+concept_instance (in group) wv: "'a wsx"
+  where V.S = "sx.S (mksx K \<S>)"  V = "mksx (wrapg.G (idw K)) (wrapg.G (idw \<S>))"
+  if K: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>group.wv\<close> [\<^const_name>\<open>wsx.V\<close>] =
+        [\<^const_name>\<open>group.wv\<close>, \<^const_name>\<open>mksx\<close>]);
+\<close>
+
+text \<open>As wb, outside a block, where a condition says the concept of the source:
+  concept (pickg K) follows from concept (wk K) by the implication of the instance, so the
+  equation has the premise of the instance only, as a view on the major chain does.  simp
+  rewrites by it where the solver concept_fact cannot prove the premise of the source.\<close>
+
+concept_instance wk: "'a wrapg"
+  where G.inv = "group.inv (pickg (wrapg.G (idw K)))"  G = "pickg K"
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>wk\<close> [\<^const_name>\<open>wrapg.G\<close>] = [\<^const_name>\<open>wk\<close>]);
+\<close>
+
+lemma "concept (wk K) \<Longrightarrow> wrapg.G (wk K) = pickg K"
+  supply [[concept_fact_solver_in_simp = false]] by simp
+
+text \<open>A view recognised of others = t only under the conditions: the fields of G of w2 K are
+  those of G of wr K where K is a group, so G of w2 K is the source of that view, with the premise
+  concept (wr K), and stage one does not take the view apart.  G of w2 has its source by a clause
+  and rests on no value agreed under the conditions: its equation has the premise of the source.\<close>
+
+concept 'a wrap2 = G: "'a group" + n :: nat
+
+concept_instance w2: "'a wrap2" where G = "pickg K" (transparent)  n = "0" (transparent)
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (premise_heads \<^theory> \<^const_name>\<open>w2\<close> [\<^const_name>\<open>wrap2.G\<close>] = [\<^const_name>\<open>pickg\<close>]);
+\<close>
+
+concept_instance wr: "'a wrap2"
+  where n = "1"  G.inv = "group.inv (pickg (wrapg.G (idw K)))"  others = "w2 K"
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>wr\<close> [\<^const_name>\<open>wrap2.G\<close>],
+        [\<^term>\<open>wrap2.G (w2 (K :: 'a group))\<close>]));
+  val _ =
+    \<^assert>
+      (premise_heads thy \<^const_name>\<open>wr\<close> [\<^const_name>\<open>wrap2.G\<close>] = [\<^const_name>\<open>wr\<close>]);
+\<close>
+
+text \<open>Sources made through the header of gh2 of a source that rests on a value agreed only
+  under the conditions.  The source of h of zh rests on such a value (G.inv), so its equation has
+  the premise concept (zh K L), and so has the source of G made of it, GA of h of y3 K L.  As
+  that premise keeps simp from always rewriting h first, the source pickg L that m2.h.GB gives
+  is stored at h.GB as well.  Of the two sources made for G of zk, the one stored needs no
+  condition: GA of h of y3 K L rests on such a value (h.GB.inv), GA of k of y3 K L does not.\<close>
+
+concept_instance y3: "('a, 'b) gh2"
+  where G = "pickg K" (transparent)  h.GB = "pickg L" (transparent)
+    h.map = "\<lambda>x. undefined" (transparent)  k.GB = L (transparent)
+    k.map = "\<lambda>x. undefined" (transparent)
+  if K: "'a group" and L: "'b group" and P: "group (pickg K)" and Q: "group (pickg L)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance zh: "('a, 'b) gh2"
+  where G.inv = "group.inv (pickg (wrapg.G (idw K)))"  m2.h.GB = "pickg L"  h = "gh2.h (y3 K L)"
+    k.GB = L  k.map = "\<lambda>x. undefined"
+  if K: "'a group" and L: "'b group" and P: "group (pickg K)" and Q: "group (pickg L)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance zk: "('a, 'b) gh2"
+  where h.GB.inv = "group.inv (pickg (wrapg.G (idw L)))"  h = "gh2.h (y3 K L)"
+    k = "gh2.k (y3 K L)"
+  if K: "'a group" and L: "'b group" and P: "group (pickg K)" and Q: "group (pickg L)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert>
+      (premise_heads thy \<^const_name>\<open>zh\<close> [\<^const_name>\<open>gh2.h\<close>] = [\<^const_name>\<open>zh\<close>]);
+  val _ =
+    \<^assert>
+      (premise_heads thy \<^const_name>\<open>zh\<close> [\<^const_name>\<open>gh2.G\<close>] = [\<^const_name>\<open>zh\<close>]);
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>zh\<close> [\<^const_name>\<open>gh2.h\<close>, \<^const_name>\<open>ghom.GB\<close>],
+        [\<^term>\<open>pickg (L :: 'b group)\<close>]));
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>zk\<close> [\<^const_name>\<open>gh2.G\<close>],
+        [\<^term>\<open>ghom.GA (gh2.k (y3 (K :: 'a group) (L :: 'b group)))\<close>]));
+  val _ =
+    \<^assert> (null (premise_heads thy \<^const_name>\<open>zk\<close> [\<^const_name>\<open>gh2.G\<close>]));
+\<close>
+
+text \<open>The view of the major parent recognised of others = t only under the conditions: the
+  fields of group of gr agree with those of g0 K where K is a group, so gx.group (g0 K) is the
+  source of that view and no goal is left.  The same for the whole instance, beside the source of
+  group that gw writes: gw K = g0 K holds where both are instances of the concept.\<close>
+
+concept 'a gx = "'a group" + n :: nat
+
+concept_instance g0: "'a gx" where group = "pickg K" (transparent)  n = "0" (transparent)
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance gr: "'a gx"
+  where n = "1"  inv = "group.inv (pickg (wrapg.G (idw K)))"  others = "g0 K"
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+concept_instance gw: "'a gx" where group = "pickg (wrapg.G (idw K))"  others = "g0 K"
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert> (eq_list (op aconv)
+      (sources_at thy \<^const_name>\<open>gr\<close> [\<^const_name>\<open>gx.group\<close>],
+        [\<^term>\<open>gx.group (g0 (K :: 'a group))\<close>]));
+  val gw_K = \<^term>\<open>gw (K :: 'a group)\<close>;
+  val _ =
+    \<^assert>
+      (Option.map heads
+        (Concept_Type.whole_equation (Variable.declare_term gw_K \<^context>) gw_K) =
+        SOME [\<^const_name>\<open>gw\<close>, \<^const_name>\<open>g0\<close>]);
+\<close>
+
+text \<open>Where all fields agree with those of others = t, some only under the conditions, the
+  view recognised is the largest one, the whole instance: the source of gn itself is g0 K, with
+  the premise of the instance besides that of g0 K.\<close>
+
+concept_instance gn: "'a gx"
+  where n = "0"  inv = "group.inv (pickg (wrapg.G (idw K)))"  others = "g0 K"
+  if K: "'a group" and P: "group (pickg K)"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert>
+      (eq_list (op aconv)
+        (sources_at thy \<^const_name>\<open>gn\<close> [], [\<^term>\<open>g0 (K :: 'a group)\<close>]));
+  val _ =
+    \<^assert>
+      (premise_heads thy \<^const_name>\<open>gn\<close> [] = [\<^const_name>\<open>gn\<close>, \<^const_name>\<open>g0\<close>]);
+\<close>
+
+text \<open>A member that defines no constant: its values are compared with those of the member that
+  it continues under the concept of that member, which says that K is a group.\<close>
+
+concept 'a sg = S :: "'a set" + G: "'a group"
+concept 'a sg2 = "'a sg"
+concept_family fs
+
+concept_instance fs: "'a sg" where S = "sxf K" (transparent)  G = K (transparent)  if K: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
+ML \<open>
+  val _ =
+    check (complaint \<^theory>
+        "concept_instance fs: \"'a sg2\" where S = \"sxf (pickg K)\" for K :: \"'a group\"")
+      ("The component \"S\" of \"fs.sg2\" has been defined as \"sxf K\", " ^
+        "but here you specified a different value \"sxf (pickg K)\"");
+\<close>
+
+concept_instance fs: "'a sg2" where S = "sxf (sg.G (fs.sg K))"  for K :: "'a group"
+  apply (tactic \<open>left (0, 0) \<^context>\<close>)
+  done
+
 end

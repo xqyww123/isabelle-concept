@@ -165,7 +165,7 @@ fun inst n Ts C params wh prems thy =
        define = true,
        concept = (map (Syntax.read_typ_global thy) Ts, Sign.intern_const thy C), params = vars,
        where_ = map (pair true o apfst path) wh,
-       premises = map (Syntax.read_term ctxt) prems} thy)
+       premises = map (Syntax.read_term ctxt) prems, conditions = NONE} thy)
   end;
 fun inst_facts c dests of_concept rule thy =
   let val c' = Sign.intern_const thy c in

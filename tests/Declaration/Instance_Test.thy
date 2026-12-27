@@ -13,7 +13,7 @@ struct
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = if family then SOME q else NONE, name = qb q n, define = true, concept = p,
        params = [], where_ = map (apsnd (apfst path)) wh,
-       premises = []} thy;
+       premises = [], conditions = NONE} thy;
   (*the same, every clause transparent*)
   fun def family qn p wh = def_marks family qn p (map (pair true) wh);
   val def_global = def false;
@@ -31,7 +31,8 @@ struct
       Concept_Type.define_instance ctxt
         {family = if family then SOME q else NONE, name = qb q n, define = true,
          concept = ([a], concept), params = [Free (g, GT), Free (h, HT)],
-         where_ = map (apsnd (apfst path)) wh, premises = map (Syntax.read_term ctxt) prems} thy
+         where_ = map (apsnd (apfst path)) wh, premises = map (Syntax.read_term ctxt) prems,
+         conditions = NONE} thy
     end;
   fun def_params family qn concept types wh =
     def_params_marks family qn concept types (map (pair true) wh);

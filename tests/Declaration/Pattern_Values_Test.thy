@@ -57,7 +57,7 @@ setup \<open>fn thy =>
            where_ =
             map (pair true o apfst I.path)
              [("carrier", "UNIV"), ("mult", mult), ("one", "(0, 0)")],
-           premises = []} thy
+           premises = [], conditions = NONE} thy
         |> #2
       end;
   in

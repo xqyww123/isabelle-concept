@@ -592,7 +592,7 @@ setup \<open>fn thy =>
          concept = ([\<^typ>\<open>int\<close>], \<^type_name>\<open>monoid\<close>), params = [],
          where_ =
           map (fn (mark, (x, t)) => (mark, ([(x, Position.none)], t))) wh,
-         premises = []} thy
+         premises = [], conditions = NONE} thy
       |> snd;
   in
     thy

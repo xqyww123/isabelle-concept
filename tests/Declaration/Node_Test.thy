@@ -81,7 +81,7 @@ setup \<open>fn thy =>
        where_ =
         map (pair true o apfst I.path)
          [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined")],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 lemma "concept G \<Longrightarrow> group_hom.GA (gh.of G H) = G" by simp
@@ -205,7 +205,7 @@ setup \<open>fn thy =>
         map (pair true o apfst I.path)
          [("GA", "G"), ("GB", "H"), ("map", "\<lambda>x. undefined"),
           ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid G) x y")],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 lemma "concept G \<Longrightarrow> monoid_hom.MA (group_hom.monoid_hom (gh.of2 G H)) = group.monoid G" by simp
@@ -240,7 +240,7 @@ setup \<open>fn thy =>
         map (pair true o apfst I.path)
          [("OA", "G"), ("OB", "H"), ("map", "\<lambda>x. undefined"),
           ("MA.mult", "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group G)) x y")],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 lemma "concept G \<Longrightarrow> og_hom.OA (oh.of G H) = G" by simp
@@ -303,7 +303,7 @@ setup \<open>fn thy =>
          [("QA", "G"), ("QB", "H"), ("map", "\<lambda>x. undefined"),
           ("MA.mult",
            "\<lambda>x y. monoid.mult (group.monoid (ordered_group.group (og3.ordered_group G))) x y")],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 setup \<open>
@@ -381,7 +381,7 @@ setup \<open>fn thy =>
     Concept_Type.define_instance ctxt
       {family = NONE, name = I.qb "he" "of", define = true,
        concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (k, KT)],
-       where_ = [(true, (I.path "v", "K"))], premises = []} thy |> snd
+       where_ = [(true, (I.path "v", "K"))], premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 lemma "concept K \<Longrightarrow> he.v (he.of K) = K" by simp
@@ -574,7 +574,7 @@ setup \<open>fn thy =>
        where_ =
         map (pair true o apfst I.path)
          [("v.h.GA", "G"), ("v.h.GB", "H"), ("v.h.map", "\<lambda>x. undefined")],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 ML \<open>
@@ -851,7 +851,7 @@ ML \<open>
         {family = NONE, name = I.qb "gp" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>gp\<close>), params = map Free (xs ~~ Ts),
          where_ = map (pair true o apfst I.path) clauses,
-         premises = []} thy |> snd
+         premises = [], conditions = NONE} thy |> snd
     end;
 \<close>
 
@@ -965,7 +965,7 @@ ML \<open>
       Concept_Type.define_instance ctxt
         {family = NONE, name = I.qb "dq8" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>dq8\<close>), params = map Free (xs ~~ Ts),
-         where_ = map (apsnd (apfst I.path)) clauses, premises = []} thy |> snd
+         where_ = map (apsnd (apfst I.path)) clauses, premises = [], conditions = NONE} thy |> snd
     end;
 \<close>
 
@@ -1080,7 +1080,7 @@ ML \<open>
         {family = NONE, name = I.qb "he" name, define = true,
          concept = ([TFree a, TFree b], \<^type_name>\<open>he\<close>), params = [Free (m, T)],
          where_ = map (pair true o apfst I.path) clauses,
-         premises = []} thy |> snd
+         premises = [], conditions = NONE} thy |> snd
     end;
 \<close>
 
@@ -1502,7 +1502,7 @@ ML \<open>
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
        where_ =
         map (pair true o apfst I.path) [("inv", "uminus"), ("one", "0")],
-       premises = []} thy;
+       premises = [], conditions = NONE} thy;
   val _ = \<^assert> (no_equations thy' (Sign.full_name thy' (I.qb "z" "group2")));
 \<close>
 
@@ -1523,7 +1523,7 @@ setup \<open>fn thy =>
         map (pair true o apfst I.path)
          [("MA", "monoid_hom.MA (F 0)"), ("MB", "monoid_hom.MB (F 0)"),
           ("map", "monoid_hom.map (F 0)")],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 setup \<open>
@@ -1537,5 +1537,79 @@ lemma
   "monoid_hom.MA (holder.v (S :: ('a, 'b) holder)) =
     monoid_hom.MA (undefined :: ('a, 'b) monoid_hom)"
   by simp
+
+
+text \<open>Values compared under the conditions of the instance (CONCEPT_DESIGN_C_INSTANCE.md 5).
+  Where the instance assumes concept K, G of wg8.idw K is K, so the inverse written through it is
+  that of pickg8 K, which G = pickg8 K gives.  The source of G rests on that agreement: its
+  equation has the premise concept (wg8.wt ?K) besides concept (pickg8 ?K).  The twin, whose
+  inverse is that of pickg8 K up to eta, agrees without conditions and has only the second.
+  Without the conditions the declaration is refused\<close>
+
+consts pickg8 :: "'a group \<Rightarrow> 'a group"
+
+setup \<open>
+  Concept_Type.declare {no_type_reuse = false, name = \<^binding>\<open>wg8\<close>, args = [a], parent = NONE,
+    items = [view "G" ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>) []]} #> snd\<close>
+
+ML \<open>
+  (*an instance wg8.name on K :: 'a group, each clause transparent; where conditional, with the
+    premise concept K, which a context assumes as concept_instance assumes a condition*)
+  fun wg8_instance conditional name clauses thy =
+    let
+      val T = \<^typ>\<open>'a group\<close>;
+      val (k, ctxt) =
+        Proof_Context.init_global thy |> Variable.declare_typ (TFree a)
+        |> Proof_Context.add_fixes [(Binding.name "K", SOME T, NoSyn)] |>> the_single;
+      val concept_K = HOLogic.mk_Trueprop (Concept_Type.holds \<^const_name>\<open>concept\<close> (Free (k, T)));
+      val (_, assumed) =
+        ctxt
+        |> Config.put Concept_Package.auto_extraction true
+        |> Proof_Context.set_stmt true
+        |> Proof_Context.add_assms Assumption.assume_export
+            [((Binding.empty, []), [(concept_K, [])])]
+        ||> Proof_Context.restore_stmt ctxt
+        ||> Config.restore Concept_Package.auto_extraction ctxt;
+    in
+      Concept_Type.define_instance ctxt
+        {family = NONE, name = I.qb "wg8" name, define = true,
+         concept = ([TFree a], \<^type_name>\<open>wg8\<close>), params = [Free (k, T)],
+         where_ = map (pair true o apfst I.path) clauses,
+         premises = if conditional then [HOLogic.dest_Trueprop concept_K] else [],
+         conditions =
+          if conditional then
+            SOME {assumed = SOME assumed, given = fn eq => fn cx => [@{thm iffD1} OF [eq, cx]]}
+          else NONE} thy
+      |> snd
+    end;
+  val written = [("G.inv", "group.inv (pickg8 (wg8.G (wg8.idw K)))"), ("G", "pickg8 K")];
+\<close>
+
+setup \<open>
+  wg8_instance false "idw" [("G", "K")] #>
+  wg8_instance true "wt" written #>
+  wg8_instance true "wtt" [("G.inv", "\<lambda>x. group.inv (pickg8 K) x"), ("G", "pickg8 K")]\<close>
+
+ML \<open>
+  val thy = \<^theory>;
+  (*the constants at the heads of the structures of the premises of the equation of the source
+    of G*)
+  fun premises_at_G c =
+    (case
+      filter (fn {path, ...} => path = [\<^const_name>\<open>wg8.G\<close>])
+        (#sources (the (Concept_Type.get_instance thy c)))
+     of
+      [{equation, ...}] =>
+        map (dest_Const_name o Term.head_of o #2 o Term.dest_comb o HOLogic.dest_Trueprop)
+          (Thm.prems_of equation)
+    | _ => error "Not one source at G");
+  val _ =
+    \<^assert> (premises_at_G \<^const_name>\<open>wg8.wt\<close> =
+      [\<^const_name>\<open>wg8.wt\<close>, \<^const_name>\<open>pickg8\<close>]);
+  val _ = \<^assert> (premises_at_G \<^const_name>\<open>wg8.wtt\<close> = [\<^const_name>\<open>pickg8\<close>]);
+  val _ =
+    \<^assert> (String.isPrefix "The same component \"G.inv\" of \"wg8.wn\" is given different values"
+      (I.error_of (wg8_instance false "wn" written) thy));
+\<close>
 
 end

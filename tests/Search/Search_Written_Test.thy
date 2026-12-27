@@ -212,7 +212,7 @@ setup \<open>fn thy =>
        concept = ([a], \<^type_name>\<open>two\<close>), params = [Free (A, T), Free (B, T)],
        where_ =
         [(true, ([("l", Position.none)], "A")), (true, ([("r", Position.none)], "B"))],
-       premises = []} thy |> snd
+       premises = [], conditions = NONE} thy |> snd
   end\<close>
 
 axiomatization top :: "'a kc \<Rightarrow> 'a kc \<Rightarrow> 'a kc" and wish :: "'a kc \<Rightarrow> bool"
@@ -286,7 +286,7 @@ setup \<open>fn thy =>
          where_ =
           map (fn (x, t) => (true, ([(x, Position.none)], t)))
            [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0")],
-         premises = []}
+         premises = [], conditions = NONE}
       #> snd;
   in
     (*the type of a refinement is an abbreviation: the concept is named by its full name*)

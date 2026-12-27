@@ -92,7 +92,7 @@ ML \<open>
     Concept_Type.define_instance (Proof_Context.init_global thy)
       {family = SOME "z", name = I.qb "z" "group2", define = false,
        concept = ([I.intT], \<^type_name>\<open>group\<close>), params = [],
-       where_ = map (pair true o apfst I.path) wh, premises = []};
+       where_ = map (pair true o apfst I.path) wh, premises = [], conditions = NONE};
   val ({instance = {name, ...}, term}, thy') = again [("inv", "uminus"), ("one", "0")] thy;
   val _ = \<^assert> (name = \<^const_name>\<open>z.group\<close>);
   (*the structure that the declaration stands for: the member*)
@@ -118,7 +118,7 @@ ML \<open>
       {family = SOME "zn", name = I.qb "zn" "monoid2", define = false,
        concept = ([I.intT], \<^type_name>\<open>monoid\<close>), params = [],
        where_ = [(true, (I.path "carrier", "UNIV"))],
-       premises = []}) \<^theory>;
+       premises = [], conditions = NONE}) \<^theory>;
   val _ = writeln differs;
   val _ =
     \<^assert> (differs =
@@ -135,7 +135,7 @@ ML \<open>
       {family = SOME "z", name = I.qb "z" "og2", define = false,
        concept = ([I.intT], \<^type_name>\<open>ordered_group\<close>), params = [],
        where_ = [(true, (I.path "ord.le", "(<)"))],
-       premises = []}) \<^theory>;
+       premises = [], conditions = NONE}) \<^theory>;
   val _ = writeln differs;
   val _ =
     \<^assert> (differs =
@@ -227,7 +227,7 @@ ML \<open>
       {family = SOME "sub", name = I.qb "sub" name, define = define,
        concept = ([I.a], \<^type_name>\<open>group\<close>), params = params,
        where_ = map (pair true o apfst I.path) wh,
-       premises = [read "H \<subseteq> monoid.carrier (group.monoid G)"]} thy;
+       premises = [read "H \<subseteq> monoid.carrier (group.monoid G)"], conditions = NONE} thy;
   val ({instance = {name, ...}, term}, _) = declared "group3" false [];
   val _ = \<^assert> (name = \<^const_name>\<open>sub.group\<close> andalso term aconv read "sub.group G H");
   val ({instance = {name, ...}, term}, _) = declared "group4" true [("inv", "group.inv G")];

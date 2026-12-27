@@ -571,6 +571,13 @@ fun concept_of_constant thy c =
           (#views (Concept_Type.the_info thy C))
         |> Option.map (#2 o #parent)));
 
+(*the member c of a family on the parameters xs as it takes them, constrained to the type that
+  the concept p_D has at the layer: a term for type inference*)
+fun member_on thy layer p_D c xs =
+  Type.constraint (the (Concept_Type.part_type thy layer p_D))
+    (list_comb (Const (c, dummyT),
+      map (Term.map_types (K dummyT)) (Concept_Type.passed_to thy c xs)));
+
 (*a member of a family.  continued: the member that it continues, with the node;
   major_clauses: the clauses of the declaration whose path walks the major chain only, each by
   its path and its term as they are written*)
@@ -769,12 +776,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
         let
           val reading = Syntax.check_terms link_ctxt (base @ kept1);
           val xs = Ks @ take (length for_names) (drop (length args_D) reading);
-          val node = the (Concept_Type.part_type thy layer p_D);
-        in
-          [Type.constraint node
-            (list_comb (Const (name, dummyT),
-              map (Term.map_types (K dummyT)) (Concept_Type.passed_to thy name xs)))]
-        end);
+        in [member_on thy layer p_D name xs] end);
     val fits = (case member_link of SOME link => reads (kept1 @ link) | NONE => true);
     val kept2 = kept1 @ (if fits then these member_link else []);
     val by_paths =
@@ -1744,35 +1746,42 @@ fun member_cmd rewrites
     (reading as {context, binding = b', concept as (_, D), params, wheres, written, member, ...}:
       reading) lthy =
   let
-    val base = Concept_Type.base_name (Proof_Context.theory_of lthy);
+    val thy = Proof_Context.theory_of lthy;
+    val base = Concept_Type.base_name thy;
     val {family = a, continued, ...} = the member;
-    val (_, {name = c_P, ...}: Concept_Type.instance) = the continued;
+    val (layer, {name = c_P, ...}: Concept_Type.instance) = the continued;
+
+    (* the context of the obligation (step 3): under concept s, unless the hidden field of s is
+      True; nothing where the member does not fit, which the type layer reports.  s: the member
+      on the parameters as it takes them, the term that the type layer gives back below, as the
+      member continued has the type of the layer *)
+
+    val (assumed, ctxt0) =
+      (case try (Syntax.check_term context) (member_on thy layer concept c_P params) of
+        SOME s =>
+          if is_some (Concept_Type.concept_holds context s) then (NONE, context)
+          else
+            context
+            |> assume_all
+                [((Binding.empty, []),
+                  [(HOLogic.mk_Trueprop (Concept_Package.holds base s), [])])]
+            |>> (fn [(_, [th])] => SOME th | _ => NONE)
+      | NONE => (NONE, context));
 
     (* the values given are compared with those of the member (step 2), which comes back on
-      the parameters as it takes them; the name is entered *)
+      the parameters as it takes them, again under concept s where they differ; the name is
+      entered *)
 
     val (s, lthy') =
       lthy |> Local_Theory.raw_theory_result (fn thy =>
         thy
         |> Concept_Type.define_instance context
             {family = SOME a, name = b', define = false, concept = concept, params = params,
-             where_ = wheres, premises = []}
+             where_ = wheres, premises = [],
+             conditions = SOME {assumed = Option.map (K ctxt0) assumed, given = K (K [])}}
         |> (fn ({term, ...}, thy') =>
             (term, enter_member reading (Concept_Type.Continued c_P) thy')));
-
-    (* the obligation (step 3): under concept s, unless the hidden field of s is True *)
-
-    val ctxt0 =
-      Proof_Context.transfer (Proof_Context.theory_of lthy') context |> constrain_instance s;
-    val (assumed, ctxt) =
-      (case Concept_Type.concept_holds ctxt0 s of
-        SOME _ => (NONE, ctxt0)
-      | NONE =>
-          ctxt0
-          |> assume_all
-              [((Binding.empty, []),
-                [(HOLogic.mk_Trueprop (Concept_Package.holds base s), [])])]
-          |>> (fn [(_, [th])] => SOME th | _ => NONE));
+    val ctxt = Proof_Context.transfer (Proof_Context.theory_of lthy') ctxt0 |> constrain_instance s;
     val concept_s =
       (case assumed of SOME th => th | NONE => the (Concept_Type.concept_holds ctxt s));
     val equations = read_rewrites ctxt NONE ctxt rewrites;
@@ -1792,15 +1801,23 @@ fun defined_cmd rewrites
   let
     val premises = read_premises reading;
     val table = table_of premises;
+    (*the context of the obligation (step 3), with the conditions assumed*)
+    val assumed =
+      context |> assume_all (map (fn (a, prop) => ((a, []), [(prop, [])])) conditions) |> #2;
 
-    (* the constant (step 2): of the theory, under the name of the host or of the family *)
+    (* the constant (step 2): of the theory, under the name of the host or of the family; values
+      that differ are compared again under the conditions *)
 
     val ((instance, x), lthy1) =
       lthy |> Local_Theory.raw_theory_result (fn thy =>
         thy
         |> Concept_Type.define_instance context
             {family = Option.map #family member, name = b', define = true, concept = concept,
-             params = params, where_ = wheres, premises = map formula table}
+             params = params, where_ = wheres, premises = map formula table,
+             conditions =
+              SOME
+               {assumed = if null conditions then NONE else SOME assumed,
+                given = fn eq => map #2 o given_from context eq premises}}
         |> (fn ({instance, term}, thy') =>
             ((instance, term),
              thy'
@@ -1812,10 +1829,7 @@ fun defined_cmd rewrites
     (* the obligation (step 3) *)
 
     val ctxt0 =
-      Proof_Context.transfer (Proof_Context.theory_of lthy') context
-      |> constrain_instance x
-      |> assume_all (map (fn (a, prop) => ((a, []), [(prop, [])])) conditions)
-      |> #2;
+      Proof_Context.transfer (Proof_Context.theory_of lthy') assumed |> constrain_instance x;
     val thy' = Proof_Context.theory_of ctxt0;
     val eq = concept_eq_at ctxt0 x (#concept_eq instance);
     val concept_x =

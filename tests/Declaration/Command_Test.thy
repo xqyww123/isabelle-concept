@@ -555,7 +555,7 @@ setup \<open>fn thy =>
     where_ =
       map (pair true o apfst (fn x => [(x, Position.none)]))
        [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("sel", "{0}")],
-    premises = []} thy |> snd\<close>
+    premises = [], conditions = NONE} thy |> snd\<close>
 
 ML \<open>
   val ctxt = \<^context>;

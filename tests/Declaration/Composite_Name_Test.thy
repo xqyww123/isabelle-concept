@@ -158,7 +158,7 @@ setup \<open>fn thy =>
          concept = ([\<^typ>\<open>int\<close>], Sign.full_name thy (Binding.name c)), params = [],
          where_ =
           map (pair true o apfst (fn p => [(p, Position.none)])) wh,
-         premises = []} thy
+         premises = [], conditions = NONE} thy
       |> snd;
   in
     thy
