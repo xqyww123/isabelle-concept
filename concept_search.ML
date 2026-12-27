@@ -1559,13 +1559,13 @@ datatype told =
   | Told of {source: source, around: wrapper};
 
 (*A goal is keyed and matched by its own proposition (4 of the search plan).
-  prop: C t, as a rule or the caller writes it, or the form of such a goal; of_form: for the
-  goal of a form, that form, which is its own; wrapper: its own; outer: the hypotheses in force
-  at the goal it comes from; unconditional: only a solution that leaves no condition is one of
-  it, and so with every goal that comes from it; way: the rules applied on the way from the top
-  goal of the call down to it, each to a premise of the one before or to a goal of a search
-  started by the step of the one before, the last applied first; through_values: it is tried
-  by the entries that match it at its structure positions alone
+  prop: C t, as a rule writes it or as the caller does, in beta-eta normal form, or the form of
+  such a goal; of_form: for the goal of a form, that form, which is its own; wrapper: its own;
+  outer: the hypotheses in force at the goal it comes from; unconditional: only a solution that
+  leaves no condition is one of it, and so with every goal that comes from it; way: the rules
+  applied on the way from the top goal of the call down to it, each to a premise of the one
+  before or to a goal of a search started by the step of the one before, the last applied first;
+  through_values: it is tried by the entries that match it at its structure positions alone
   (CONCEPT_SKELETON_MATCHING_PLAN.md 2.3).
   A search started where a condition is read for the user goes on from the top goal of the
   search that reads it*)
@@ -1798,15 +1798,15 @@ fun hypotheses_in_force ctxt =
   of a fact (the owner's decision of 2026-12-03)*)
 
 (*each state of a sequence once, the first one staying: a later state with the proposition of an
-  earlier one leads where that one leads (Search.DEPTH_FIRST keeps each solution once); the
-  hypotheses of the two may differ*)
+  earlier one, up to eta, leads where that one leads (Search.DEPTH_FIRST keeps each solution
+  once); the hypotheses of the two may differ*)
 fun distinct_states results =
   let
     fun pull seen results =
       Seq.make (fn () =>
         (case Seq.pull results of
           SOME (st, results') =>
-            let val prop = Thm.full_prop_of st in
+            let val prop = Envir.eta_contract (Thm.full_prop_of st) in
               if Termtab.defined seen prop then Seq.pull (pull seen results')
               else SOME (st, pull (Termtab.insert_set prop seen) results')
             end
@@ -2109,9 +2109,10 @@ fun match ctxt trace prop =
   premises at that match is a goal under construction, as their forms tell; a premise is
   compared without its hypotheses, and one under parameters is not compared.  No rule is tried
   and no premise is proved; making a form runs the selector Simpset, which may start a search
-  for a condition of an equation*)
-fun has_applicable_rule ctxt under_construction goal =
+  for a condition of an equation.  The goal is taken in beta-eta normal form, as run takes it*)
+fun has_applicable_rule ctxt under_construction goal0 =
   let
+    val goal = Envir.beta_eta_contract goal0;
     val thy = Proof_Context.theory_of ctxt;
     fun form_of prop = Option.map Intro.form_prop (Intro.form_of_goal ctxt prop);
     val forms = map_filter form_of under_construction;
@@ -2337,8 +2338,11 @@ fun may_close ctxt goal_variable numeral_of eq =
 (*The entries that the goal through value arguments tries (11.4 of the plan): no writing of a
   source that already has a literal step on the goal, neither the source nor its shape; of the
   other sources, none whose forms leave an equation open and that has a shape, which is tried
-  in its place.  literal: the rules of the entries that match the goal literally.  Of the rule
-  of an entry and the forms of its argument equations, whether it is tried*)
+  in its place.  The shape of a source is the one that the record of simplified shapes names,
+  the one written last; an earlier simplified shape stays in the table as an entry of its
+  source, and is tried as any entry without a shape.  literal: the rules of the entries that
+  match the goal literally.  Of the rule of an entry and the forms of its argument equations,
+  whether it is tried*)
 fun tried_through_values ctxt literal =
   let
     val shape = Intro.simplified_shape ctxt;
@@ -3330,7 +3334,7 @@ exception GIVE_UP of mark list;
 (*A solution of the solver on subgoals.  values: of the variables that were not fixed; closed:
   for each subgoal, a theorem of a proposition with the beta-eta normal form of the subgoal at
   the values; key: the watched terms at the values, the same for the solutions that give them
-  the same instances up to the names of the variables that the solutions bring*)
+  the same instances up to eta and the names of the variables that the solutions bring*)
 type solution = {values: typ TVars.table * term Vars.table, closed: thm list, key: term};
 
 (*The solutions of a solver on subgoals together, in the context of a fixing of their schematic
@@ -3379,7 +3383,8 @@ fun solutions solver on_give_up ctxt ({fix, thaw_thm, ...}: Concept_Type.fixing)
         val (valued, watched') = chop (length freeT + length free) rest;
         val key =
           Intro.canonical
-            (Logic.mk_conjunction_list (map (Logic.dest_term o Thm.prop_of) watched'));
+            (Envir.eta_contract
+              (Logic.mk_conjunction_list (map (Logic.dest_term o Thm.prop_of) watched')));
         val (types, terms) =
           chop (length freeT) (map (Logic.dest_term o Thm.prop_of o thaw_thm) valued);
         val instT = TVars.make (freeT ~~ map Logic.dest_type types);
@@ -4971,8 +4976,8 @@ fun cached args (call as {levels, counted, books, ...}: around) ctxt0 prop =
   search is outside the searches noted around it, and enters as a simp call does
   (Concept.simp_entry): the simpset of the context is noted as that of the call where none is,
   and there is a table of the cache for the call where none is open (4.10, 4.13 of the cache
-  plan)*)
-fun run args ctxt0 prop =
+  plan).  The goal is in beta-eta normal form (run)*)
+fun run_normal args ctxt0 prop =
   if is_none (Intro.dest_fact (Proof_Context.theory_of ctxt0) prop) then
     (Intro.Failed Intro.Not_Concept_Goal, {keys = 0, goals = 0, way = []}, K ())
   else
@@ -4989,6 +4994,36 @@ fun run args ctxt0 prop =
           |> (fn (result, goals) =>
                (Option.app (fn counter => counter := ! counter + goals) (Goals_Counter.get ctxt0);
                 Exn.release result)));
+
+(*What a search of the beta-eta normal form of prop has found, as found for prop: with one step
+  more, from that normal form to prop.  The step is outside the kernel: no goal is told for it*)
+fun as_given ctxt prop (Intro.Found {value = {derivation, closed}: found, cut_short}) =
+      Intro.Found
+       {value =
+         {derivation =
+           Intro.Goal
+            {goal = prop,
+             solutions =
+              [Intro.Solution
+                {entry = NONE,
+                 rule =
+                  Lazy.lazy (fn () =>
+                    rule_from_form (Drule.beta_eta_conversion (Thm.cterm_of ctxt prop))),
+                 discharged = [],
+                 premises = [Intro.Concept {params = [], hyps = [], derivation = derivation}]}]},
+          closed = closed},
+        cut_short = cut_short}
+  | as_given _ _ failed = failed;
+
+(*The entrance of every search.  The rules of the table are in beta-eta normal form, so the
+  search is that of the beta-eta normal form of the goal: every goal that it tells, keys, matches,
+  keeps in the cache and shows is beta-eta normal.  A view or an instance on which the goal is
+  written stays.  What it finds proves the goal as it was given (as_given)*)
+fun run args ctxt prop0 =
+  let
+    val prop = Envir.beta_eta_contract prop0;
+    val (result, counts, report) = run_normal args ctxt prop;
+  in (if prop aconv prop0 then result else as_given ctxt prop0 result, counts, report) end;
 
 (*max_distance: the greatest effective distance of a solution; else that of the option
   concept_fact_max_leaps, which is the least one not allowed.  closing: how the conditions are
@@ -5078,8 +5113,8 @@ type rule = {thm: thm, name: Thm_Name.T};
   last one first; its rule; then what each of its premises gives, first those that facts in hand
   have given (discharging).  An entry counts where it is a rule (Concept_Reasoner.is_rule).
   After all of these come the rules on the ways to the other entries (way_to), in the same order
-  of the proof.  The step from the form of a goal gives nothing, nor
-  does a condition: the simplifier has closed it*)
+  of the proof.  A step from the selector-normalized form of a goal, or from its beta-eta normal
+  form (as_given), gives nothing, nor does a condition: the simplifier has closed it*)
 fun rules_taken ctxt way_to ({derivation, ...}: found) : rule list =
   let
     val thy = Proof_Context.theory_of ctxt;

@@ -48,6 +48,7 @@ axiomatization gi_msb :: "'a set \<Rightarrow> 'a mon \<Rightarrow> bool"
     and gi_two :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a grp"
     and gi_fn :: "nat \<Rightarrow> 'a grp"
     and gi_all :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> bool"
+    and gi_fam :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
   where gi_mimg_big: "mon M \<Longrightarrow> gi_msb I M \<Longrightarrow> gi_mbig (gi_mimg I)"
 
 ML \<open>
@@ -134,6 +135,7 @@ fun instantiation_trace f =
 fun exI_conjI ctxt = resolve_tac ctxt @{thms exI} 1 THEN resolve_tac ctxt @{thms conjI} 1;
 
 val one_group = "grp (?G :: 'a grp)";
+val long_and_short = "grp (gi_fam (\<lambda>n. Kn n)) \<Longrightarrow> grp (gi_fam (?F :: nat \<Rightarrow> 'a grp))";
 
 fun run_main ctxt =
   let val st = stating in
@@ -253,6 +255,13 @@ fun run_main ctxt =
       distinct_states removed)*)
     case_of "one instantiation from two sources" (fn () =>
       by_method true (st ["grp H1"] ctxt) ("grp H1 \<Longrightarrow> " ^ one_group));
+    (*the same where the two sources write it eta-long and eta-short, and what the trace says*)
+    case_of "one instantiation from two sources, eta-long and eta-short" (fn () =>
+      by_method true (st ["grp (gi_fam Kn)"] ctxt) long_and_short);
+    case_of "the trace, one instantiation, eta-long and eta-short" (fn () =>
+      let val ctxt' = traced (st ["grp (gi_fam Kn)"] ctxt) in
+        instantiation_trace (fn () => Seq.list_of (method true ctxt' 1 (init ctxt' long_and_short)))
+      end);
     (*the unsafe solver in the user's simp instantiates; the option takes it out*)
     case_of "simp instantiates" (fn () =>
       let val ctxt' = st ["grp H1"] ctxt
@@ -413,6 +422,11 @@ fun check () =
       ("the cache keeps the order of arrival",
         "the same; the premise registrations: done,worked; cgrp H2; grp H1; grp H3"),
       ("one instantiation from two sources", "[grp H1 \<Longrightarrow> grp H1]"),
+      ("one instantiation from two sources, eta-long and eta-short",
+        "[grp (gi_fam Kn) \<Longrightarrow> grp (gi_fam Kn)]"),
+      ("the trace, one instantiation, eta-long and eta-short",
+        trace_line "grp (gi_fam ?F)"
+          "1 instantiation is found: \"?F := Kn\" from the fact \"grp (gi_fam Kn)\""),
       ("simp instantiates", "grp H1"),
       ("simp, the solver switched off", "grp ?G [grp ?G]"),
       ("the trace, one instantiation",

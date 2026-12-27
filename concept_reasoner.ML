@@ -2945,7 +2945,8 @@ fun instantiate_matched ctxt inst ({premises, rule, concept_distance, discharged
 type equation = thm lazy;
 
 (*a solution: a rule and its premises.  entry: that of the table whose rule it is; none
-  for the step from a goal as it was written to the goal of its form, whose rule is F ==> W, and
+  for the step from a goal as it was written to the goal of its form, whose rule is F ==> W, for
+  that from a goal as it was given to its beta-eta normal form (Concept_Search.as_given), and
   for a fact proved in the same call.  discharged: the premises that facts in hand have given, as
   matched has them; neither rule nor premises has them.  The two are read by
   Concept_Search.rules_taken and by tests alone.  A parameter of a premise: the name that its

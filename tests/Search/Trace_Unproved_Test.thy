@@ -138,6 +138,14 @@ ML \<open>
           "which was not proved automatically") l)
       lines);
 
+  (*a goal written eta-long: the lines are those of its beta-eta normal form, and show that*)
+  val long = searched Concept_Search.lookup_only "grp (gprod {i. L i} (\<lambda>i. K i))";
+  val _ = write "a goal written eta-long" long;
+  val _ = \<^assert> (long = searched Concept_Search.lookup_only "grp (gprod (Collect L) K)");
+  val _ =
+    \<^assert> (member (op =) long
+      "concept_fact: the goal \"grp (gprod (Collect L) K)\" has no solution");
+
   (*for a caller that goes on after the search: search_with_way says nothing of finding no
     plan; what it hands back says the same lines, each term shown as the caller tells it*)
   val handed: ((term -> term) -> unit) Unsynchronized.ref = Unsynchronized.ref (K ());

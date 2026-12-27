@@ -741,4 +741,102 @@ proof -
   show ?thesis ..
 qed
 
+
+section \<open>A goal that is written with a redex\<close>
+
+text \<open>A goal on E written with \<open>\<lambda>i. E i\<close>, or with a beta redex.  The search is that of its
+  beta-eta normal form: the same goals, one record of the cache.  What it finds proves the goal
+  as it was given.\<close>
+
+axiomatization jn :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp" and jo :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
+    and jr :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
+    and jp :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> bool" and jq :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> bool"
+    and js :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> nat \<Rightarrow> bool" and jt :: "nat \<Rightarrow> bool"
+    and ju :: "'a grp \<Rightarrow> bool"
+  where jn_p: "jp F \<Longrightarrow> grp (jn F)"
+    and jn_q: "jq F \<Longrightarrow> grp (jn F)"
+    and jo_p: "jp F \<Longrightarrow> grp (jo F)"
+    and jr_st: "js F n \<Longrightarrow> jt n \<Longrightarrow> grp (jr F)"
+    and js_0: "js F 0"
+    and jt_0: "jt 0"
+    and ju_grp: "grp G \<Longrightarrow> ju G"
+
+declare jn_p [concept_intro] and jn_q [concept_intro] and jo_p [concept_intro]
+declare jr_st [concept_intro]
+
+lemma
+  fixes E :: "nat \<Rightarrow> 'a grp"
+  assumes "jp E \<or> jq E"
+  shows "grp (jn (\<lambda>i. E i))"
+  using assms by concept_fact
+
+text \<open>The proof method leaves the two conditions of one solution, which share the variable that
+  the rule leaves.\<close>
+
+lemma
+  fixes E :: "nat \<Rightarrow> 'a grp"
+  shows "grp (jr (\<lambda>i. E i))"
+  apply concept_fact
+   apply (rule js_0)
+  apply (rule jt_0)
+  done
+
+text \<open>The attribute gives the proposition back as it is written, also with a schematic variable,
+  with a parameter, and with a premise that is not in HHF normal form.  So of_concept gives a
+  rule at the structure term as it is written.\<close>
+
+lemma
+  fixes E :: "nat \<Rightarrow> 'a grp" and D :: "nat \<Rightarrow> nat \<Rightarrow> 'a grp"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    (*the theorem is the conditions left, then the proposition*)
+    fun given_back s =
+      let
+        val prop = S.goal ctxt s;
+        val th = Concept_Fact.prove_proposition ctxt (s, Position.none);
+        val n = Thm.nprems_of th - Logic.count_prems prop;
+      in #2 (Logic.strip_prems (n, [], Thm.prop_of th)) aconv prop end;
+    val _ =
+      List.app (fn s => \<^assert> (given_back s))
+       ["grp (jn (\<lambda>i. E i))", "grp (jo (\<lambda>i. E i))", "grp (jr (\<lambda>i. E i))",
+        "grp (jn (\<lambda>i. ?F i))", "grp (jr (\<lambda>i. ?F i))",
+        "\<And>n. jt n \<Longrightarrow> grp (jn (\<lambda>i. D n i))", "\<And>n. jt n \<Longrightarrow> grp (jr (\<lambda>i. D n i))",
+        "(jp E \<Longrightarrow> (\<And>F. jq F)) \<Longrightarrow> grp (jn (\<lambda>i. E i))",
+        "(jp E \<Longrightarrow> (\<And>F. jq F)) \<Longrightarrow> grp (jo (\<lambda>i. E i))"];
+    val _ =
+      \<^assert> (Thm.prop_of @{thm ju_grp [of_concept "grp (jn (\<lambda>i. E i))"]} aconv
+        S.goal ctxt "jp E \<or> jq E \<Longrightarrow> ju (jn (\<lambda>i. E i))");
+    (*the goals told, and the conclusion of what is found, of a search*)
+    val simp = Concept_Search.simplifier (SOME 400);
+    fun searched c goal =
+      (case Concept_Search.search_with_counts {max_distance = NONE, closing = simp} c goal of
+        (Concept_Reasoner.Found {value, ...}, {goals, ...}) =>
+          (goals, Thm.concl_of (Concept_Search.prove c value))
+      | _ => error "not found");
+    (*another writing of the goal short: as many goals, and what is found proves that writing*)
+    fun same_search short goal =
+      let val (n, _) = searched ctxt short and (n', concl) = searched ctxt goal
+      in \<^assert> (n' = n andalso concl aconv goal) end;
+    val short = S.goal ctxt "grp (jn E)";
+    val long = S.goal ctxt "grp (jn (\<lambda>i. E i))";
+    (*a beta redex at the head of the structure term*)
+    val redex =
+      (case short of
+        prop $ (grp $ (jn $ e)) => prop $ (grp $ (Abs ("F", fastype_of e, jn $ Bound 0) $ e))
+      | _ => error "the goal");
+    val _ = List.app (same_search short) [long, redex];
+    val _ = same_search (S.goal ctxt "grp (jn ?F)") (S.goal ctxt "grp (jn (\<lambda>i. ?F i))");
+    (*the writings of one goal have one record of the cache*)
+    val made = Unsynchronized.ref 0;
+    val _ =
+      Concept.with_concept_cache (fn c => fn () =>
+        (List.app (ignore o searched c) [long, short, redex], c))
+        (Concept_Search.count_made_for_tests made ctxt) ();
+    val _ = \<^assert> (! made = 1);
+  \<close>
+  show ?thesis ..
+qed
+
 end

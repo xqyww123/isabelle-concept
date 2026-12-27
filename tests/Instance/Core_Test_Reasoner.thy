@@ -272,6 +272,24 @@ concept_instance (in group) subcg: cgrp
   apply (tactic \<open>left (8, 0) \<^context>\<close>)
   oops
 
+text \<open>A rule whose premise is the subgoal itself cannot be used, and the subgoal is taken apart:
+  only commutativity is left.  The question is asked of the beta-eta normal form of the subgoal,
+  so the answer is the same where the value of the part is written eta-long.\<close>
+
+axiomatization swp :: "(nat \<Rightarrow> 'a) \<Rightarrow> (nat \<Rightarrow> 'a) \<Rightarrow> 'a group"
+  where swp_r: "comm_monoid (group.monoid (swp E F)) \<Longrightarrow> comm_monoid (group.monoid (swp F E))"
+
+declare swp_r [concept_intro]
+
+concept_instance zsw: cgrp = "swp F F" (transparent) if g: "group (swp F F)" for F
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
+concept_instance zsw: cgrp = "swp (\<lambda>n. F n) (\<lambda>n. F n)" (transparent)
+  if g: "group (swp (\<lambda>n. F n) (\<lambda>n. F n))" for F
+  apply (tactic \<open>left (1, 0) \<^context>\<close>)
+  oops
+
 text \<open>A subgoal that has a rule which the second stage cannot use to the end stays as it is.
   Another concept assumes the same of the part, so comm_monoid (group.monoid zh) has a second
   rule, cgrp2 ?S ==> comm_monoid (group.monoid ?S), whose premise cgrp2 zh is no goal under

@@ -57,6 +57,9 @@ axiomatization isom :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
     and lq :: "'a grp \<Rightarrow> bool"
     and gpr :: "nat set \<Rightarrow> (nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
     and ku :: "'a grp \<Rightarrow> 'a grp"
+    and sf :: "'a grp \<Rightarrow> (nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp \<Rightarrow> bool"
+    and gf :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
+    and kfv :: "'a grp \<Rightarrow> 'a grp"
   where iso_cg: "cgrp K \<Longrightarrow> isom K (fq G) \<Longrightarrow> cgrp (fq G)"
     and sb_p: "sb h g \<Longrightarrow> pv g \<Longrightarrow> grp (kp h)"
     and sb_le: "sb h g \<Longrightarrow> lev g g \<Longrightarrow> grp (kl h)"
@@ -94,6 +97,7 @@ axiomatization isom :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
     and kd3_r: "grp (kc3 h) \<Longrightarrow> grp (kd3 h)"
     and kc3_r: "grp (kb3 h) \<Longrightarrow> grp (kc3 h)"
     and ku_eq: "grp (kw x) \<Longrightarrow> ku x = x"
+    and sf_c: "sf h F r \<Longrightarrow> cgrp (gf F) \<Longrightarrow> grp (kfv h)"
 
 declare iso_cg [concept_intro] and sb_p [concept_intro] and sb_le [concept_intro]
 declare gpr_grp [concept_intro] and sb_c [concept_intro] and fw_cg [concept_intro]
@@ -107,6 +111,7 @@ declare two_lq [concept_intro] and two_c [concept_intro]
 declare va2 [concept_intro] and vb2 [concept_intro] and kc2_r [concept_intro]
 declare pv_sb [concept_intro] and wa3 [concept_intro]
 declare vb3 [concept_intro] and kd3_r [concept_intro] and kc3_r [concept_intro]
+declare sf_c [concept_intro]
 declare ku_eq [simp]
 
 text \<open>Rules with a variable P for a premise: a value may make a concept fact of the condition P,
@@ -126,6 +131,16 @@ axiomatization wtn :: "bool \<Rightarrow> bool" and wtk :: "bool \<Rightarrow> '
 
 declare kn_r [concept_intro] and kno_r [concept_intro] and kno_b [concept_intro]
 declare knm_r [concept_intro] and knh_r [concept_intro]
+
+text \<open>Rules on a function: a goal on hh written with \<open>\<lambda>i. hh i\<close> is the goal on hh; the search is
+  that of its beta-eta normal form.\<close>
+
+axiomatization ke :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
+    and ky :: "(nat \<Rightarrow> 'a grp) \<Rightarrow> (nat \<Rightarrow> 'a grp) \<Rightarrow> 'a grp"
+  where ke_r: "sb (ke F) g \<Longrightarrow> grp g \<Longrightarrow> grp (ke F)"
+    and ky_r: "grp (ky E F) \<Longrightarrow> grp (ky F E)"
+
+declare ke_r [concept_intro] and ky_r [concept_intro]
 
 text \<open>A procedure on lq (bad _) that rewrites by lq_loop, without end, and loses what that
   raises: where the steps of a run are bounded, the counter of the run reaches its bound and
@@ -421,6 +436,16 @@ fun run_all ctxt =
       cgrp ?K of the step without values (its condition is tried at its Done), cgrp K1*)
     counted "one value by two facts" simp
       (C.assuming (st ["isom K1 (fq G)", "cgrp K1"] ctxt) ["isom K1 (fq G)"]) "cgrp (fq G)";
+    (*the two facts write the value eta-long and eta-short: one state*)
+    counted "one value by two facts, eta-long and eta-short" simp
+      (C.assuming (st ["sf ta kk tb", "cgrp (gf kk)"] ctxt) ["sf ta (\<lambda>n. kk n) tb"])
+      "grp (kfv ta)";
+    (*two states, which differ in ?r also: no step reads ?r, so the solutions are one*)
+    counted "one value by two solutions, eta-long and eta-short" simp
+      (C.assuming (st ["sf ta kk tb", "cgrp (gf kk)"] ctxt) ["sf ta (\<lambda>n. kk n) tc"])
+      "grp (kfv ta)";
+    counted "one value by two solutions" simp
+      (C.assuming (st ["sf ta kk tb", "cgrp (gf kk)"] ctxt) ["sf ta kk tc"]) "grp (kfv ta)";
     (*a premise that the simplifier has assumed is a premise of the subgoal of a condition and a
       premise of the simplifier: it gives its value once, as a premise put at the entrance of a
       search does.  The top goal, one solution, one step with values, cgrp ?K of the step
@@ -465,6 +490,19 @@ fun run_all ctxt =
       no step.  The top goal, the solution pulled, grp ?g of the step without values*)
     counted "a value at which a premise is the goal itself" simp (st ["sb ta (ks ta)"] ctxt)
       "grp (ks ta)";
+    (*the same on a goal written eta-long: the search is that of its beta-eta normal form, with the
+      same three*)
+    counted "a value at which a premise is the goal itself, written eta-long" simp
+      (st ["sb (ke hh) (ke hh)"] ctxt) "grp (ke (\<lambda>i. hh i))";
+    (*the premise of ky_r is the goal itself without a value: the rule gives no step.  The one
+      goal*)
+    counted "a premise that is the goal itself, written eta-long" simp ctxt
+      "grp (ky (\<lambda>i. hh i) (\<lambda>i. hh i))";
+    (*and it is no rule that can be used on that goal, as concept_instance asks*)
+    guarded "a rule that can be used on such a goal" (fn () =>
+      record "a rule that can be used on such a goal"
+        (Bool.toString (Concept_Search.has_applicable_rule ctxt []
+          (S.goal ctxt "grp (ky (\<lambda>i. hh i) (\<lambda>i. hh i))"))));
     (*two sets, ?r first: every solution of the set of ?g is dropped, so the rule has no step
       with values.  The set of ?r has no concept premise: its run is in the trying of the step,
       which never runs, the step without values not reaching its Done.  The top goal, the one
@@ -521,6 +559,9 @@ fun check () =
     val closed_iso = "found: cgrp (fq G) by iso_cg [(cgrp H by {cgrp H}), cond isom H (fq G) = True]; conditions []";
     val by_k1 =
       "found: cgrp (fq G) by iso_cg [(cgrp K1 by {cgrp K1}), cond isom K1 (fq G) = True]; conditions []";
+    fun by_kk r =
+      "found: grp (kfv ta) by sf_c [cond sf ta kk " ^ r ^ " = True, " ^
+        "(cgrp (gf kk) by {cgrp (gf kk)})]; conditions []";
     val sb_p_open = "found: grp (kp ta) by sb_p [cond sb ta ?g, cond pv ?g]; conditions [sb ta ?g, pv ?g]";
     val sb_p_tc = "found: grp (kp ta) by sb_p [cond sb ta tc = True, cond pv tc = True]; conditions []";
     val expected =
@@ -599,6 +640,9 @@ fun check () =
           "cond isom (wc H0) (fq H0) = True, (cgrp (wc H0) by pc [cond pv H0 = True])]; " ^
           "conditions []; keys 2"),
       ("one value by two facts", by_k1 ^ "; goals 5"),
+      ("one value by two facts, eta-long and eta-short", by_kk "tb" ^ "; goals 5"),
+      ("one value by two solutions, eta-long and eta-short", by_kk "tc" ^ "; goals 6"),
+      ("one value by two solutions", by_kk "tc" ^ "; goals 6"),
       ("a premise in force, counted", closed_iso ^ "; goals 5"),
       ("a premise that the simplifier has assumed", closed_iso ^ "; goals 5"),
       ("a condition made a concept fact",
@@ -627,6 +671,9 @@ fun check () =
       ("a refusal that a procedure loses", "no plan"),
       ("a refusal that a procedure loses, counted", "no plan; goals 3"),
       ("a value at which a premise is the goal itself", "no plan; goals 3"),
+      ("a value at which a premise is the goal itself, written eta-long", "no plan; goals 3"),
+      ("a premise that is the goal itself, written eta-long", "no plan; goals 1"),
+      ("a rule that can be used on such a goal", "false"),
       ("two sets, every solution of one dropped", "no plan; goals 3"),
       ("a run that reached its bound, the result",
         "found: grp (kb2 ta) by sb_lq2 [cond sb ta ?g, cond lq ?g]; conditions [sb ta ?g, lq ?g]"),

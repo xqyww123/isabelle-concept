@@ -442,7 +442,7 @@ fun instantiations ctxt i st
     if Config.get ctxt trace then
       let
         (*each state once, the first one staying, as distinct_states gives them*)
-        val kept = distinct (op aconv o apply2 (Thm.full_prop_of o #1)) (Seq.list_of results);
+        val kept = distinct (Envir.aeconv o apply2 (Thm.full_prop_of o #1)) (Seq.list_of results);
         val items = map (fn (_, item) => item ()) kept;
         val _ = if null items then () else tracing (instantiation_line (show goal) items);
       in Seq.of_list (map #1 kept) end
@@ -867,7 +867,7 @@ fun generate ({new_consts = [], new_accepted = [], ...}: MePo.trigger_input) = [
           let val t = Thm.prop_of th in if Term.is_schematic t then NONE else SOME t end
       | chained _ = NONE;
     val hyps = hyp_ts @ map_filter chained facts;
-    (*structure terms in beta-eta normal form, as the theorem of a search states its goal*)
+    (*structure terms in beta-eta normal form, so that every writing of a goal gives the same ones*)
     val ts = map Envir.beta_eta_contract (concl_t :: hyps);
     val i = fold Term.maxidx_term ts ~1 + 1;
     val initial = null accepted;
