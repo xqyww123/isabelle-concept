@@ -106,7 +106,7 @@ val assumed_by_simp =
   assuming (fn prems =>
     Concept_Type.keep_contextual_simpset
     #> fold (fn prem => #2 o Simplifier.mksimps_context prem) prems
-    #> Simplifier.add_prems (rev prems));
+    #> Simplifier.add_prems prems);
 
 (*how a call closes the conditions of its search, in the context of the search, and how it
   assumes the premises of its subgoal: it gives them assumed, and the context.  from_simp:

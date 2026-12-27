@@ -16,6 +16,7 @@ consts wsw :: "'a grp \<Rightarrow> bool"
   q21 :: "nat \<Rightarrow> bool"
   dqc :: "nat \<Rightarrow> bool"
   w20 :: "'a grp \<Rightarrow> 'a set \<Rightarrow> bool"
+  wput :: "'a grp \<Rightarrow> nat \<Rightarrow> bool"
 
 axiomatization swg :: "'a grp \<Rightarrow> 'a grp"
     and dh :: "nat \<Rightarrow> 'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
@@ -74,6 +75,18 @@ simproc_setup passive w_20 ("w20 G H") = \<open>fn _ => fn ctxt => fn ct =>
     _ $ G $ H =>
       searching (Concept_Search.simplifier NONE) ctxt
         (Const (\<^const_name>\<open>grp\<close>, dummyT) $ (Const (\<^const_name>\<open>sub\<close>, dummyT) $ G $ H))
+  | _ => NONE)\<close>
+
+text \<open>The search of w_r, after each list of put_in_run is put by add_prems, in turn.\<close>
+
+ML \<open>val put_in_run = Unsynchronized.ref ([]: thm list list)\<close>
+
+simproc_setup passive w_put ("wput G n") = \<open>fn _ => fn ctxt => fn ct =>
+  (case Thm.term_of ct of
+    _ $ G $ n =>
+      searching (Concept_Search.simplifier NONE) (fold Simplifier.add_prems (! put_in_run) ctxt)
+        (Const (\<^const_name>\<open>grp\<close>, dummyT) $
+          (Const (\<^const_name>\<open>sub\<close>, dummyT) $ G $ (Const (\<^const_name>\<open>fx\<close>, dummyT) $ n)))
   | _ => NONE)\<close>
 
 ML \<open>
@@ -286,8 +299,10 @@ qed
 
 text \<open>20. Two premises dealt with together by asm_full_simp_tac, and one after the other by
   asm_lr_simp_tac: not given at the other.  21. The two places of the example of 4.9, the
-  premises of the simpset of the call in another order: not given at the other, each with its
-  own result; the same place again: given.\<close>
+  premises of the simpset of the call in other batches: not given at the other, each with its
+  own result; the same place again: given.  Two premises that the simplifier assumed with their
+  rules, and the same assumptions put by add_prems in the same batches during a simp run: not
+  given at the other, each with its own result.\<close>
 
 lemma
   fixes G K :: "'a grp" and L :: "'a set"
@@ -300,7 +315,7 @@ proof -
     val ss20 =
       Simplifier.simpset_of
         (ctxt |> Simplifier.add_proc \<^simproc>\<open>w_20\<close> |> Simplifier.add_proc \<^simproc>\<open>w_r\<close>
-         |> Simplifier.add_simps @{thms p q gc});
+         |> Simplifier.add_proc \<^simproc>\<open>w_put\<close> |> Simplifier.add_simps @{thms p q gc});
     fun in20 c = Concept_Type.note_call_simpset ss20 (put_simpset ss20 c);
     fun with_tac tac s c =
       (seen := [];
@@ -319,7 +334,8 @@ proof -
         (#1 (in_table (fn c => (together c, in_turn c)) ctxt) =
           (together (without_cache ctxt), in_turn (without_cache ctxt)));
 
-    val Q1 = "\<forall>x. p21 x \<longrightarrow> fx x = gx x" and Q2 = "\<forall>x. q21 x \<longrightarrow> fx x = (hx x :: 'a set)";
+    val Q1 = "\<forall>x. p21 x \<longrightarrow> fx x = (gx x :: 'a set)"
+    and Q2 = "\<forall>x. q21 x \<longrightarrow> fx x = (hx x :: 'a set)";
     val first = with_tac asm_full_simp_tac ("(" ^ Q1 ^ ") \<Longrightarrow> (" ^ Q2 ^ ") \<Longrightarrow> wr G 0");
     val second = with_tac asm_full_simp_tac ("(" ^ Q2 ^ ") \<Longrightarrow> (" ^ Q1 ^ ") \<longrightarrow> wr G 0");
     val _ = prems_seen := [];
@@ -328,13 +344,37 @@ proof -
       "\n   the premises of the simplifier: " ^ space_implode "; " (rev (! prems_seen)) ^
       "\n   made " ^ string_of_int n ^ " of " ^ string_of_int (made_by ctxt [ignore o first]) ^ " + " ^
       string_of_int (made_by ctxt [ignore o second]));
-    (*the premises come in other orders; the closing rewrites fx 0 to hx 0 at both places here,
-      so the results are alike, but neither place is given the other's record*)
+    (*the premises are the same list at both places, one batch at the first and two at the
+      second.  Of the two rules for fx x the one inserted first applies: Q1's at the first place,
+      so the closing rewrites fx 0 to gx 0, which gc closes; Q2's at the second, to hx 0, which
+      stays open*)
     val _ =
       expect "21"
         (rs = (first (without_cache ctxt), second (without_cache ctxt)) andalso
          n = made_by ctxt [ignore o first] + made_by ctxt [ignore o second] andalso
          made_by ctxt [ignore o first, ignore o first] = made_by ctxt [ignore o first]);
+
+    (*The second place again, and a third with the same assumptions put by add_prems in the same
+      two batches, Q2 and then Q1, during a simp run: the same goal, the same simpset of the
+      call.  Neither premise gives the handler of simp work.  By reading, every other field of the
+      key is equal at these two places (the premises of the simplifier, those assumed and those of
+      the contextual simpset are Q1, Q2 at both): only the flags of the batches differ.  The
+      closing assumes the hypotheses in force again, with their rules, so a single premise would
+      act alike at both places.  At the third only the closing inserts the rules, Q1's first, so
+      it closes gx 0 by gc where the second place leaves hx 0 open*)
+    val _ = put_in_run := map (fn s => [Thm.assume (Thm.cterm_of ctxt (S.goal ctxt s))]) [Q2, Q1];
+    val put = with_tac asm_full_simp_tac "wput G 0";
+    val (rs, n) = in_table (fn c => (second c, put c)) ctxt;
+    val (a, b) = (made_by ctxt [ignore o second], made_by ctxt [ignore o put]);
+    val _ = out ("21, assumed with their rules: " ^ commas (#1 rs) ^ "\n   put by add_prems: " ^
+      commas (#2 rs) ^ "\n   made " ^ string_of_int n ^ " of " ^ string_of_int a ^ " + " ^
+      string_of_int b);
+    val _ =
+      expect "21, with their rules and put"
+        (#1 rs <> #2 rs andalso
+         rs = (second (without_cache ctxt), put (without_cache ctxt)) andalso
+         a >= 1 andalso b >= 1 andalso n = a + b andalso
+         made_by ctxt [ignore o put, ignore o put] = b);
   \<close>
   show ?thesis ..
 qed

@@ -230,9 +230,11 @@ sig
   val obj_eq: thm -> thm
   val masked_theorem_counts: Proof.context -> int list  (*for tests*)
   val premise_registrations: Proof.context -> (term * string) list  (*for tests*)
+  val simp_premises: Proof.context -> term list * (int * bool) list
   datatype handling = Taken_Apart | Registered_Only | Merged
   type handled =
-    {prop: term, hyps: term list, how: handling, prems: term list, fresh: serial option}
+    {prop: term, hyps: term list, how: handling, prems: term list, batches: (int * bool) list,
+     fresh: serial option}
   val handled_premises: Proof.context -> handled list
   val without_cache_where: bool -> (Proof.context -> 'a -> 'b) -> Proof.context -> 'a -> 'b
   val auto_extraction: bool Config.T
@@ -3533,16 +3535,24 @@ fun enter_lookup th0 ctxt =
   under premises it is a rule whose premises are only sufficient*)
 fun put_safety fact = if Thm.no_prems (Form.thm_of fact) then Safe_By_System else Unsafe;
 
+(*the propositions of the premises of the simplifier of ctxt, and their batches
+  (Simplifier.prem_batches), each as the number of its premises and whether their rewrite rules
+  came with them: the key of the concept cache compares both*)
+fun simp_premises ctxt =
+  let val batches = Simplifier.prem_batches ctxt
+  in (maps (map Thm.prop_of o fst) batches, map (apfst length) batches) end;
+
 (*The premises dealt with in a context, by the handler of simp or held while a fact is brought
   into its form (hold_premises), the latest first: each as the theorem dealt with (its
   proposition and hypotheses), how, and the premises of the simplifier in the context it was
-  dealt with in.  The key of the concept cache reads them (item 7 of 4.3 of the plan of the
-  cache).  fresh: where the work on it started a search inside another one (the simp runs in
-  the work of a search: a closing, or a run of the selector Simpset), a serial of its own, so
-  that it equals no other item*)
+  dealt with in, with their batches (simp_premises).  The key of the concept cache reads them
+  (item 7 of 4.3 of the plan of the cache).  fresh: where the work on it started a search inside
+  another one (the simp runs in the work of a search: a closing, or a run of the selector
+  Simpset), a serial of its own, so that it equals no other item*)
 datatype handling = Taken_Apart | Registered_Only | Merged;
 type handled =
-  {prop: term, hyps: term list, how: handling, prems: term list, fresh: serial option};
+  {prop: term, hyps: term list, how: handling, prems: term list, batches: (int * bool) list,
+   fresh: serial option};
 
 structure Handled = Proof_Data
 (
@@ -3552,10 +3562,12 @@ structure Handled = Proof_Data
 
 (*the work on th, how th is dealt with, and its item*)
 fun deal_with how th work ctxt0 =
-  let val (ctxt, searched) = Concept_Type.noting_searches work ctxt0 in
+  let
+    val (ctxt, searched) = Concept_Type.noting_searches work ctxt0;
+    val (prems, batches) = simp_premises ctxt0;
+  in
     ctxt |> Handled.map (cons
-      {prop = Thm.prop_of th, hyps = Thm.hyps_of th, how = how,
-       prems = map Thm.prop_of (Simplifier.prems_of ctxt0),
+      {prop = Thm.prop_of th, hyps = Thm.hyps_of th, how = how, prems = prems, batches = batches,
        fresh = if searched then SOME (serial ()) else NONE})
   end;
 

@@ -1994,8 +1994,8 @@ val lookup_solver =
   Simplifier.mk_solver "concept_fact lookup" (fn ctxt =>
     let
       (*the premises of the simplifier, each by its parts where opens admits it, the latest
-        premise first: those without premises, then those with; made once in a call, as the
-        solver of HOL reads them, where they are first needed*)
+        batch first, each batch in the order given: those without premises, then those with;
+        made once in a call, as the solver of HOL reads them, where they are first needed*)
       val simp_prems =
         Lazy.lazy (fn () =>
           Simplifier.prems_of ctxt
@@ -3517,17 +3517,17 @@ fun note books book = List.app (fn b => Unsynchronized.change b (join_books book
 (*What the searches of one call from outside share.  levels: of the searches around, the
   innermost first; closing: of the call, with its simpset, made when first needed, and the
   premises of the simplifier around the outermost search, all those of its contextual simpset
-  (call_prems); options: the values of the options that the searches of the call and their
-  work read (option_values), among them the goals that the searches inside one run of the
-  solver of the closing may tell, and whether the variables that a rule leaves get values;
-  counted: the way of the goal told or the step with values that the call counted last; for a
-  solution of a run for values, which counts after the goals that the searches inside the run
-  tell, the way of the last of those goals, else of the run's step; books: of the searches
-  around, the innermost first*)
+  (call_prems), with their batches (call_batches, Intro.simp_premises); options: the values of
+  the options that the searches of the call and their work read (option_values), among them
+  the goals that the searches inside one run of the solver of the closing may tell, and whether
+  the variables that a rule leaves get values; counted: the way of the goal told or the step
+  with values that the call counted last; for a solution of a run for values, which counts
+  after the goals that the searches inside the run tell, the way of the last of those goals,
+  else of the run's step; books: of the searches around, the innermost first*)
 type around =
  {levels: level list, closing: closing, simpset: Concept_Type.closing_simpset lazy,
-  call_prems: term list, options: option_values, counted: Intro.entry list Unsynchronized.ref,
-  books: book Unsynchronized.ref list};
+  call_prems: term list, call_batches: (int * bool) list, options: option_values,
+  counted: Intro.entry list Unsynchronized.ref, books: book Unsynchronized.ref list};
 
 structure Around = Proof_Data
 (
@@ -3546,50 +3546,58 @@ fun around_of ({closing, ...}: search_args) ctxt =
   (case Around.get ctxt of
     SOME around => around
   | NONE =>
-      {levels = [], closing = closing, simpset = Lazy.lazy (fn () => call_simpset ctxt),
-       call_prems =
-        map Thm.prop_of
-          (Simplifier.prems_of
-            (Simplifier.put_simpset (Concept_Type.contextual_simpset ctxt) ctxt)),
-       options = option_values ctxt, counted = Unsynchronized.ref [], books = []});
+      let
+        val (call_prems, call_batches) =
+          Intro.simp_premises
+            (Simplifier.put_simpset (Concept_Type.contextual_simpset ctxt) ctxt);
+      in
+        {levels = [], closing = closing, simpset = Lazy.lazy (fn () => call_simpset ctxt),
+         call_prems = call_prems, call_batches = call_batches, options = option_values ctxt,
+         counted = Unsynchronized.ref [], books = []}
+      end);
 
 (* the key of the cache of the searches (WITH_CONCEPT_CACHE_PLAN.md) *)
 
 (*What a search reads at its place beside its goal, which the search of a record must have read
   too (4.3 of the cache plan): its own parameters, and the values of the options of session
   Concept that it and its work read (option_values); the premises of the slot Premises, all those
-  of the simplifier, and those among them that it has assumed, each as a list; the closing of
-  the call; the premises of the simplifier around the outermost search (call_prems); the
+  of the simplifier with their batches (Intro.simp_premises), and those among them that it has
+  assumed, in the same order, each as a list; the closing of the call; the premises of the
+  simplifier around the outermost search, with their batches (call_prems, call_batches); the
   simpset that the simp call came in with, by identity; whether forms are made there, whether
   its goal comes from simp (goal_from_simp), and the premises dealt with in the context, in their
   order*)
 type cache_key =
  {leaps: int, unconditional: bool, options: option_values, premises: term list,
-  simp_prems: term list, assumed: term list, closing: closing, call_prems: term list,
-  came_in: simpset option, making_form: bool, from_simp: bool, handled: Intro.handled list};
+  simp_prems: term list, simp_batches: (int * bool) list, assumed: term list, closing: closing,
+  call_prems: term list, call_batches: (int * bool) list, came_in: simpset option,
+  making_form: bool, from_simp: bool, handled: Intro.handled list};
 
 fun cache_key_of ({max_leaps, unconditional, ...}: search_args)
-    ({closing, call_prems, options, ...}: around) ctxt =
-  {leaps = max_leaps, unconditional = unconditional, options = options,
-   premises = map Thm.prop_of (Premises.get ctxt),
-   simp_prems = map Thm.prop_of (Simplifier.prems_of ctxt),
-   assumed = map Thm.prop_of (Simplifier.assumed_prems ctxt), closing = closing,
-   call_prems = call_prems, came_in = Concept_Type.call_simpset ctxt,
-   making_form = Concept_Type.making_form ctxt, from_simp = Config.get ctxt goal_from_simp,
-   handled = Intro.handled_premises ctxt}: cache_key;
+    ({closing, call_prems, call_batches, options, ...}: around) ctxt =
+  let val (simp_prems, simp_batches) = Intro.simp_premises ctxt in
+    {leaps = max_leaps, unconditional = unconditional, options = options,
+     premises = map Thm.prop_of (Premises.get ctxt), simp_prems = simp_prems,
+     simp_batches = simp_batches, assumed = map Thm.prop_of (Simplifier.assumed_prems ctxt),
+     closing = closing, call_prems = call_prems, call_batches = call_batches,
+     came_in = Concept_Type.call_simpset ctxt, making_form = Concept_Type.making_form ctxt,
+     from_simp = Config.get ctxt goal_from_simp, handled = Intro.handled_premises ctxt}: cache_key
+  end;
 
 fun same_key (k: cache_key, k': cache_key) =
   let
     val props = eq_list (op aconv);
     fun same_handled (h: Intro.handled, h': Intro.handled) =
       #prop h aconv #prop h' andalso props (#hyps h, #hyps h') andalso #how h = #how h' andalso
-      props (#prems h, #prems h') andalso #fresh h = #fresh h';
+      props (#prems h, #prems h') andalso #batches h = #batches h' andalso #fresh h = #fresh h';
   in
     #leaps k = #leaps k' andalso #unconditional k = #unconditional k' andalso
     #options k = #options k' andalso props (#premises k, #premises k') andalso
-    props (#simp_prems k, #simp_prems k') andalso props (#assumed k, #assumed k') andalso
+    props (#simp_prems k, #simp_prems k') andalso #simp_batches k = #simp_batches k' andalso
+    props (#assumed k, #assumed k') andalso
     Simplifier.eq_solver (#solver (#closing k), #solver (#closing k')) andalso
     #bound (#closing k) = #bound (#closing k') andalso props (#call_prems k, #call_prems k') andalso
+    #call_batches k = #call_batches k' andalso
     eq_option pointer_eq (#came_in k, #came_in k') andalso #making_form k = #making_form k' andalso
     #from_simp k = #from_simp k' andalso eq_list same_handled (#handled k, #handled k')
   end;
@@ -3598,10 +3606,12 @@ fun same_key (k: cache_key, k': cache_key) =
   their free variables and the goal's (4.14 of the cache plan).  Every pattern names all fields:
   one added later must be taken here*)
 fun key_terms
-    ({leaps = _, unconditional = _, options = _, premises, simp_prems, assumed, closing = _,
-      call_prems, came_in = _, making_form = _, from_simp = _, handled}: cache_key) =
+    ({leaps = _, unconditional = _, options = _, premises, simp_prems, simp_batches = _, assumed,
+      closing = _, call_prems, call_batches = _, came_in = _, making_form = _, from_simp = _,
+      handled}: cache_key) =
   premises @ simp_prems @ assumed @ call_prems @
-  maps (fn {prop, hyps, how = _, prems, fresh = _}: Intro.handled => prop :: hyps @ prems) handled;
+  maps (fn {prop, hyps, how = _, prems, batches = _, fresh = _}: Intro.handled =>
+    prop :: hyps @ prems) handled;
 
 
 (*where a run of the solver stands in a situation of a search: the distance, the steps and the
@@ -3726,9 +3736,10 @@ fun fits_closing from subgoal ctxt =
 
 (*ctxt with the book b in front of the books of the searches around (Around)*)
 fun with_book b =
-  Around.map (Option.map (fn {levels, closing, simpset, call_prems, options, counted, books} =>
-    {levels = levels, closing = closing, simpset = simpset, call_prems = call_prems,
-     options = options, counted = counted, books = b :: books}));
+  Around.map (Option.map
+    (fn {levels, closing, simpset, call_prems, call_batches, options, counted, books} =>
+      {levels = levels, closing = closing, simpset = simpset, call_prems = call_prems,
+       call_batches = call_batches, options = options, counted = counted, books = b :: books}));
 
 (*The premise state of the search for the subgoal body, L ==> c, of a closing in context ctxt,
   its parameters fixed there; the search's table, the level of the situation, the way counted
@@ -4122,7 +4133,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
     let
       val id = serial ();
       val around = Around.get ctxt0;
-      val {levels, closing, simpset, call_prems, options, counted, books = books_around} = call;
+      val {levels, closing, simpset, call_prems, call_batches, options, counted,
+        books = books_around} = call;
       (*what this search meets goes into its book and into those of the searches around*)
       val book = Unsynchronized.ref no_book;
       val books = book :: books_around;
@@ -4179,7 +4191,8 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
           |> Around.put
             (SOME
               {levels = level :: levels, closing = closing, simpset = simpset,
-               call_prems = call_prems, options = options, counted = counted, books = books})
+               call_prems = call_prems, call_batches = call_batches, options = options,
+               counted = counted, books = books})
         end;
       fun inside_closing ({bound, ...}: closing) way situation =
         inside way situation
