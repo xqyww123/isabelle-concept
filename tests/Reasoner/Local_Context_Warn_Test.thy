@@ -539,6 +539,51 @@ ML \<open>
         "The ?M in your \"mon ?M\" must not be a variable");
 \<close>
 
+ML \<open>section "s67" (*concept_import_too_general in the theory, in a block, in the block of a
+  concept: 0*)\<close>
+declare [[concept_import_too_general "kc ?var_X"]]
+context
+begin
+declare [[concept_import_too_general "mon.one (kc ?var_X)"]]
+end
+context mon
+begin
+declare [[concept_import_too_general "mon.carrier (kc ?var_X)"]]
+end
+
+ML \<open>section "s68" (*added and deleted in a locale: 2*)\<close>
+locale L15 = fixes c :: nat
+begin
+declare [[concept_import_too_general "kc ?bare_var_X"]]
+declare [[concept_import_too_general del "kc ?var_X"]]
+end
+
+ML \<open>section "s69" (*in a proof: the errors, 0*)\<close>
+ML \<open>
+  val _ =
+    fails \<^theory> "s69, added"
+      "lemma True proof - note [[concept_import_too_general \"kc ?var_X\"]] show True .. qed"
+      "Cannot declare a concept_import_too_general pattern inside a proof context";
+  val _ =
+    fails \<^theory> "s69, deleted"
+      "lemma True proof - note [[concept_import_too_general del \"kc ?var_X\"]] show True .. qed"
+      "Cannot delete a concept_import_too_general pattern inside a proof context";
+\<close>
+
+ML \<open>section "s70" (*through context includes: 1 for each declaration that the bundle stores, 2*)\<close>
+bundle bt =
+  [[concept_import_too_general "kc ?bare_var_Y", concept_import_too_general del "kc ?var_Y"]]
+context includes bt
+begin
+end
+
+ML \<open>section "s71" (*in an Eisbach method: 0 where defined, the error where used*)\<close>
+method m_tg = (rule TrueI [concept_import_too_general "kc ?var_X"])
+ML \<open>
+  val _ = fails \<^theory> "s71" "lemma True by m_tg"
+    "Cannot declare a concept_import_too_general pattern inside a proof context";
+\<close>
+
 ML \<open>section "end"\<close>
 
 ML \<open>
@@ -562,7 +607,7 @@ ML \<open>
      ("s45", 0), ("s46", 1), ("s47", 0), ("s48", 1), ("s49", 0), ("s50", 0), ("s51", 0),
      ("s52", 0), ("s53", 0), ("s54", 1), ("s55", 1), ("s56", 1), ("s57", 0), ("s58", 0),
      ("s59", 1), ("s60", 1), ("s61", 1), ("s62", 1), ("s63", 0), ("s64", 1), ("s65", 1),
-     ("s66", 0)];
+     ("s66", 0), ("s67", 0), ("s68", 2), ("s69", 0), ("s70", 2), ("s71", 0)];
   val _ = expected |> List.app (fn (s, n) =>
     (case AList.lookup (op =) counts s of
       SOME m =>
@@ -571,7 +616,7 @@ ML \<open>
           " warnings, expected " ^ string_of_int n)
     | NONE => error ("local context warning test: no section " ^ s)));
   (*each warning is one of the four approved texts or one in their form (plan 5.3), with the
-    position after "rule", "fact" or "structure"*)
+    position after "rule", "fact", "structure" or "pattern"*)
   val texts =
     [("A concept_intro rule (line ",
       ") cannot be added to a local context; it takes effect only in the theory and in proofs", 24),
@@ -588,7 +633,11 @@ ML \<open>
      ("A concept_import_simp rule (line ",
       ") cannot be added to a local context; it takes effect only in the theory", 2),
      ("A concept_import_simp rule (line ",
-      ") cannot be deleted in a local context; the deletion takes effect only in the theory", 1)];
+      ") cannot be deleted in a local context; the deletion takes effect only in the theory", 1),
+     ("A concept_import_too_general pattern (line ",
+      ") cannot be added to a local context; it takes effect only in the theory", 2),
+     ("A concept_import_too_general pattern (line ",
+      ") cannot be deleted in a local context; the deletion takes effect only in the theory", 2)];
   val warned = filter (String.isSubstring "a local context") lines;
   fun is_text (a, b, _) l = String.isPrefix a l andalso String.isSuffix b l;
   val _ = warned |> List.app (fn l =>

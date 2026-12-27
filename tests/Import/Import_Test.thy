@@ -54,6 +54,11 @@ fun notes ctxt concept =
     Concept_Import.notes_of thy (Sign.intern_const thy concept)
   end;
 
+(*the concept has a note made at a site with this text in it*)
+fun passed_on ctxt concept part =
+  exists (fn {rule, origin, ...}: Concept_Import.note =>
+      is_some origin andalso String.isSubstring part (shown ctxt rule)) (notes ctxt concept);
+
 (*the note of a rule that the package adds for an assumption of a header, or one made of it*)
 fun is_header ctxt ({rule, origin, ...}: Concept_Import.note) =
   let
@@ -412,9 +417,9 @@ val _ = Test.check "fin: opened at its declaration" (Test.is_open \<^context> "f
 
 section \<open>An instance in a concept\<close>
 
-text \<open>opened at its declaration: what it declares is a note of the concept, under the premise of
-  the concept, and reaches the instances of the concept; such a note is not imported at an
-  instance in a concept\<close>
+text \<open>opened at its declaration.  The copy of one_in, about an arbitrary set, is too general: it
+  is not declared and makes no note of the concept, and it has its name.  use_concept at a fixed
+  set declares it\<close>
 
 concept_instance (in monoid) sub: monoid
   where carrier = H (transparent)  mult = "monoid.mult \<S>" (transparent)  one = "monoid.one \<S>" (transparent)
@@ -425,18 +430,33 @@ concept_instance (in monoid) sub: monoid
 
 ML \<open>
 val _ = Test.check "monoid.sub: opened" (Test.is_open \<^context> "monoid.sub");
-val _ = Test.check "monoid.sub: one_in"
-  (Test.has \<^context> "monoid.sub" "concept (monoid.sub ?S ?H) \<Longrightarrow> monoid.one ?S \<in> ?H");
-val _ = Test.check "monoid: the note of one_in at sub, under the premise of monoid"
-  (exists (fn {rule, through_body, ...} =>
-    through_body andalso
-    String.isSubstring "monoid ?S; concept (monoid.sub ?S ?H)\<rbrakk> \<Longrightarrow> monoid.one ?S \<in> ?H"
-      (Test.shown \<^context> rule)) (Test.notes \<^context> "monoid"));
-val _ = Test.check "zint: one_in at sub is not declared, as its match shows no structure"
+val _ = Test.check "monoid.sub: one_in is not declared"
+  (null (Test.classical_rules \<^context> "concept (monoid.sub ?S ?H) \<Longrightarrow> monoid.one ?S \<in> ?H"));
+val _ = Test.check "monoid.sub: and has its name"
+  (Test.fact \<^context> "monoid.sub.monoid.one_in"
+    "concept (monoid.sub ?S ?H) \<Longrightarrow> monoid.one ?S \<in> ?H");
+val _ = Test.check "monoid: no note of one_in at sub"
+  (not (Test.passed_on \<^context> "monoid" "monoid.one ?S \<in> ?H"));
+val _ = Test.check "zint: one_in at sub is not declared, as monoid has no note of it"
   (not (Test.has \<^context> "zint" "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H"));
-val _ = Test.check "monoid.sub: the note made there is not imported there"
-  (not (Test.has \<^context> "monoid.sub" "monoid.sub (monoid.sub"));
 \<close>
+
+lemma
+  fixes M :: "'a monoid" and A :: "'a set"
+  assumes sub [extract_concepts]: "concept (monoid.sub M A)"
+  shows "monoid.one M \<in> A"
+proof -
+  ML_val \<open>
+    val _ = Test.check "a fixed set: no intro rule for the unit"
+      (null (Test.classical_rules \<^context> "monoid.one M \<in> A"));
+  \<close>
+  use_concept "monoid (monoid.sub M A)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "a fixed set: use_concept declares one_in"
+      (not (null (Test.classical_rules \<^context> "monoid.one M \<in> A")));
+  \<close>
+  show ?thesis by blast
+qed
 
 text \<open>an instance in a concept whose copies say only what the rules of the concept say on the
   structure of the block, where the concept holds: it holds no copy and makes no note\<close>
@@ -471,6 +491,9 @@ val _ = Test.check "zg.twice" (Test.fact \<^context> "zg.twice" "0 + (0 + ?x) = 
 val _ = Test.check "shifted.twice" (Test.fact \<^context> "shifted.twice" "?n + (?n + ?x - ?n) - ?n = ?x");
 val _ = Test.check "monoid.sub.twice: where the handlers want no copy"
   (Test.fact \<^context> "monoid.sub.twice" "concept (monoid.sub ?S ?H); ?x \<in> ?H");
+val _ = Test.check "monoid.sub: the note made there is not imported there"
+  (Test.passed_on \<^context> "monoid" "concept (monoid.sub ?S ?H)" andalso
+    not (Test.has \<^context> "monoid.sub" "monoid.sub (monoid.sub"));
 val _ = Test.check "zint.sub.twice: through the instance in the concept"
   (Test.fact \<^context> "zint.sub.twice" "concept (monoid.sub zint ?H); ?x \<in> ?H\<rbrakk> \<Longrightarrow> 0 + (0 + ?x) = ?x");
 val _ = Test.check "zint.monoid.sub.monoid.twice"
@@ -906,6 +929,22 @@ val _ = instance_case \<^context>
           [Test.shown \<^context> assumed]
     end);
 \<close>
+
+text \<open>the unit in the fixed set, whose rule is not declared (5 of CONCEPT_DESIGN_E_IMPORT.md): by
+  the rule made on the structure, and after use_concept\<close>
+
+lemma "monoid.one \<S> \<in> H"
+  by (rule Import_Test.monoid.one_in[of_concept _])
+
+lemma "monoid.one \<S> \<in> H"
+proof -
+  ML_val \<open>
+    val _ = Test.check "context monoid.sub: no intro rule for the unit"
+      (null (Test.classical_rules \<^context> "monoid.one \<S> \<in> H"));
+  \<close>
+  use_concept "monoid (monoid.sub \<S> H)" by concept_fact
+  show ?thesis by blast
+qed
 
 text \<open>a name with its concept is the copy that the instance has by a name, where it has one; with
   its theory it is the fact of the concept (11.5 of CONCEPT_DESIGN_C_INSTANCE.md)\<close>
@@ -3582,23 +3621,54 @@ concept_instance (in ngm) nsub: ngm
   for H :: "'a set"
   sorry
 
+text \<open>an instance whose copies name the structure of the block and the parameter both: they are not
+  too general\<close>
+
+concept_instance (in ngm) ncap: ngm
+  where carrier = "K \<inter> ngm.carrier \<S>" (transparent)  mult = "ngm.mult \<S>" (transparent)
+    one = "ngm.one \<S>" (transparent)
+  if h: "ngm.one \<S> \<in> K"
+  for K :: "'a set"
+  sorry
+
 concept_instance nzi: ngm
   where carrier = "{0::int..9}" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   sorry
 
 ML \<open>
-val _ = Test.check "ngm.nsub: the unit, whose match shows the ambient structure, is an intro rule"
-  (length (Test.classical_rules \<^context>
-    "concept (ngm.nsub ?S ?H) \<Longrightarrow> ngm.one ?S \<in> ?H") = 1);
-val _ = Test.check "ngm.nsub: so is closure"
-  (length (Test.classical_rules \<^context> "\<Longrightarrow> ngm.mult ?S ?x ?y \<in> ?H") = 1);
-val _ = Test.check "ngm.nsub: a rule that leaves the ambient structure open is none"
+val _ = Test.check "ngm.nsub: the unit in an arbitrary set is no intro rule"
+  (null (Test.classical_rules \<^context> "concept (ngm.nsub ?S ?H) \<Longrightarrow> ngm.one ?S \<in> ?H"));
+val _ = Test.check "ngm.nsub: nor is closure"
+  (null (Test.classical_rules \<^context> "\<Longrightarrow> ngm.mult ?S ?x ?y \<in> ?H"));
+val _ = Test.check "ngm.nsub: a rule about the arbitrary set alone is none"
   (null (Test.classical_rules \<^context> "\<Longrightarrow> ?H \<noteq> {}"));
-val _ = Test.check "ngm.nsub: the dest rule is declared"
-  (length (Test.classical_rules \<^context> "ngm.mult ?S ?x ?y \<in> ?H\<rbrakk> \<Longrightarrow> ngr ?y") = 1);
-val _ = Test.check "ngm.nsub: the simp half of iff"
-  (length (Test.simp_rules \<^context> "ngm.mult ?S ?x ?x \<in> ?H") = 1);
-val _ = Test.check "nzi at nsub: no rule whose match shows no structure"
+val _ = Test.check "ngm.nsub: the dest rule is not declared"
+  (null (Test.classical_rules \<^context> "ngm.mult ?S ?x ?y \<in> ?H\<rbrakk> \<Longrightarrow> ngr ?y"));
+val _ = Test.check "ngm.nsub: nor either half of iff"
+  (null (Test.simp_rules \<^context> "ngm.mult ?S ?x ?x \<in> ?H") andalso
+    null (Test.classical_rules \<^context> "ngm.mult ?S ?x ?x \<in> ?H"));
+val _ = Test.check "ngm: no note of what is not declared at nsub"
+  (not (Test.passed_on \<^context> "ngm" "ngm.one ?S \<in> ?H") andalso
+    not (Test.passed_on \<^context> "ngm" "ngm.mult ?S ?x ?y \<in> ?H") andalso
+    not (Test.passed_on \<^context> "ngm" "ngm.mult ?S ?x ?x \<in> ?H"));
+val _ = Test.check "ngm.ncap: the unit is an intro rule"
+  (length (Test.classical_rules \<^context>
+    "concept (ngm.ncap ?S ?K) \<Longrightarrow> ngm.one ?S \<in> ?K \<inter> ngm.carrier ?S") = 1);
+val _ = Test.check "ngm.ncap: so is closure"
+  (length (Test.classical_rules \<^context>
+    "\<Longrightarrow> ngm.mult ?S ?x ?y \<in> ?K \<inter> ngm.carrier ?S") = 1);
+val _ = Test.check "ngm.ncap: the dest rule is declared"
+  (length (Test.classical_rules \<^context>
+    "ngm.mult ?S ?x ?y \<in> ?K \<inter> ngm.carrier ?S\<rbrakk> \<Longrightarrow> ngr ?y") = 1);
+val _ = Test.check "ngm.ncap: the simp half of iff"
+  (length (Test.simp_rules \<^context> "ngm.mult ?S ?x ?x \<in> ?K \<inter> ngm.carrier ?S") = 1);
+val _ = Test.check "ngm: a note of the unit at ncap"
+  (Test.passed_on \<^context> "ngm" "ngm.one ?S \<in> ?K \<inter> ngm.carrier ?S");
+val _ = Test.check "nzi at ncap: neither declared nor named, as a match shows no structure"
+  (null (Test.classical_rules \<^context> "0 \<in> ?K \<inter> {0..9}") andalso
+    null (Test.simp_rules \<^context> "?x + ?x \<in> ?K \<inter> {0..9}") andalso
+    Test.unnamed \<^context> "nzi.ncap.ng_one" andalso Test.unnamed \<^context> "nzi.ncap.ng_closed");
+val _ = Test.check "nzi at nsub: no rule, as ngm has no note of it"
   (null (Test.classical_rules \<^context> "concept (ngm.nsub nzi ?H) \<Longrightarrow> 0 \<in> ?H") andalso
     null (Test.classical_rules \<^context> "\<Longrightarrow> ?x + ?y \<in> ?H") andalso
     null (Test.classical_rules \<^context> "?x + ?y \<in> ?H\<rbrakk>") andalso
@@ -3611,8 +3681,11 @@ val _ = Test.check "nzi: the rules at the instance itself are declared"
 val ng_tool_rules = Named_Theorems.get \<^context> \<^named_theorems>\<open>ng_tool\<close>;
 val _ = Test.out ("  ng_tool: " ^ commas (map (Test.shown \<^context>) ng_tool_rules));
 val _ = Test.check "a handler as of another package: the same is asked"
-  (exists (String.isSubstring "\<Longrightarrow> ngm.one ?S \<in> ?H" o Test.shown \<^context>) ng_tool_rules andalso
-    not (exists (String.isSubstring "0 \<in> ?H" o Test.shown \<^context>) ng_tool_rules));
+  (let fun is_there part = exists (String.isSubstring part o Test.shown \<^context>) ng_tool_rules
+   in
+    is_there "0 \<in> {0..9}" andalso not (is_there "ngm.one ?S \<in> ?H") andalso
+      not (is_there "0 \<in> ?H")
+   end);
 \<close>
 
 text \<open>a copy at an instance in a concept that only leaves the ambient structure open is a note of
@@ -3705,7 +3778,7 @@ qed
 text \<open>names\<close>
 
 ML \<open>
-val _ = Test.check "ngm.nsub: the facts whose rules are declared are named"
+val _ = Test.check "ngm.nsub: the facts whose rules are too general are named"
   (Test.fact \<^context> "ngm.nsub.ng_one" "ngm.one ?S \<in> ?H" andalso
     Test.fact \<^context> "ngm.nsub.ng_closed" "ngm.mult ?S ?x ?y \<in> ?H");
 val _ = Test.check "ngm.nsub.ng_ne: no name, as no tool is shown its structure"
@@ -3909,7 +3982,7 @@ val _ = Test.check "a named copy has the mark"
     forall Concept_Import.is_imported @{thms nzi.ng_two});
 val _ = Test.check "a declared copy has it in the claset and in a collection"
   (let
-    val text = "concept (ngm.nsub ?S ?H) \<Longrightarrow> ngm.one ?S \<in> ?H";
+    val text = "0 \<in> {0..9}";
     val rules =
       Test.classical_thms \<^context> text @
         filter (String.isSubstring text o Test.shown \<^context>) ng_tool_rules;
@@ -4050,6 +4123,922 @@ val _ = Test.check "block: a goal in the shape of the left side of the rule is f
 \<close>
 
 end
+
+section \<open>Copies that are too general\<close>
+
+text \<open>Two tests withhold a declaration (5 of CONCEPT_DESIGN_E_IMPORT.md): the direction check,
+  where the copy is more general than a rule that the tool has; the pattern test, by what a match
+  of the copy binds.  What they withhold goes to the host where, asked with the host's structure
+  variable left out, they withhold it no longer (3.4, 3.5 there).
+
+  A test law that is to be judged by the direction check alone puts the parameter at a place that
+  no pattern names, as in bQ carrier one\<close>
+
+consts bP :: "'a \<Rightarrow> bool"
+consts bM :: "'a \<Rightarrow> 'b \<Rightarrow> bool"
+consts bQ :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+ML \<open>
+fun is_simp ctxt part = not (null (Test.simp_rules ctxt part));
+fun is_intro ctxt part = not (null (Test.classical_rules ctxt part));
+(*one text for both, which must not reach over the = of the law: a simp rule has \<equiv> there*)
+fun withheld declared ctxt name text =
+  Test.fact ctxt name text andalso not (declared ctxt text);
+\<close>
+
+
+subsection \<open>The direction check\<close>
+
+text \<open>a rule of an ancestor, at a nested concept instance with a bare carrier: the copy writes the
+  structure of the ancestor's type with a constant, which no match takes to a variable, so the
+  rule is compared on the structure that the copy writes\<close>
+
+concept 'a bs = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a bm = "'a bs" + one :: 'a
+concept 'a bg = "'a bm" + inv :: "'a \<Rightarrow> 'a"
+
+lemma (in bs) bs_closed [simp]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y \<in> carrier" sorry
+lemma (in bs) bs_Q [intro]: "bQ carrier (mult x y)" sorry
+
+concept_instance (in bg) sub: bg
+  where carrier = H (transparent) mult = mult (transparent) one = one (transparent)
+    inv = inv (transparent)
+  if sub: "H \<subseteq> carrier"
+  for H :: "'a set"
+  sorry
+
+text \<open>a concept with a view of a monoid, and an instance of it with a bare set in a child concept
+  of the monoid: the copy is compared with the rule of the ancestor itself, as the note names the
+  structure by the view\<close>
+
+concept 'a bh = src: "'a bm" + f :: "'a \<Rightarrow> 'a"
+
+concept_instance (in bg) inc: bh
+  where src = "bg.bm (sub H)" f = "\<lambda>x. x"
+  if sub: "bg (sub H)"
+  for H :: "'a set"
+  sorry
+
+ML \<open>
+val _ = Test.check "bg.sub: closure, a rule of an ancestor, is not declared, and has its name"
+  (withheld is_simp \<^context> "bg.sub.bs_closed" "concept (bg.sub ?S ?H)");
+val _ = Test.check "bg.sub: nor is a rule whose place no pattern names"
+  (not (is_intro \<^context> "bQ ?H (bs.mult (bm.bs (bg.bm ?S)) ?x ?y)") andalso
+    Test.fact \<^context> "bg.sub.bs_Q" "bQ ?H" andalso
+    not (Test.passed_on \<^context> "bg" "bQ ?H"));
+val _ = Test.check "bg.inc: the rules that came through a view are not declared, and are named"
+  (not (is_simp \<^context> "concept (bg.inc ?S ?H)") andalso
+    not (is_intro \<^context> "concept (bg.inc ?S ?H)") andalso
+    Test.fact \<^context> "bg.inc.src.bs_closed" "\<in> ?H" andalso
+    Test.fact \<^context> "bg.inc.src.bs_Q" "bQ ?H");
+\<close>
+
+text \<open>rules under a registered relation, at instances with a bare carrier: declared where the
+  instance gives the relation as a constant of its own, withheld where the relation stays\<close>
+
+consts nfold :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in nqm) nfold_cong [cong "nqm.qr \<S>"]:
+  "nqm.qr \<S> x x' \<Longrightarrow> nqm.qr \<S> (nfold (nqm.qc \<S>) x) (nfold (nqm.qc \<S>) x')"
+  sorry
+lemma (in nqm) nfold_idem [simp]: "nqm.qr \<S> (nfold (nqm.qc \<S>) x) x"
+  sorry
+
+concept_instance (in nqm) part: nqm
+  where qc = P (transparent)  qm = "nqm.qm \<S>" (transparent)  qr = "nqm.qr \<S>" (transparent)
+  if h: "P \<subseteq> nqm.qc \<S>"
+  for P :: "'a set"
+  sorry
+
+concept_instance (in nqm) pquot: nqm
+  where qc = P (transparent)  qm = "nqm.qm \<S>" (transparent)  qr = "nrel \<S> N" (transparent)
+  if h: "N \<subseteq> P"
+  for P N :: "'a set"
+  sorry
+
+ML \<open>
+val nqm_congs = extended_congs \<^context>;
+fun is_nqm_cong part = exists (String.isSubstring part) nqm_congs;
+val _ = Test.check "nqm.part: the relation stays, neither rule is declared, both are named"
+  (not (is_nqm_cong "nqm.qr ?S (nfold ?P ?x)") andalso
+    Test.fact \<^context> "nqm.part.nfold_cong" "nqm.qr ?S (nfold ?P ?x) (nfold ?P ?x')" andalso
+    withheld is_simp \<^context> "nqm.part.nfold_idem" "nqm.qr ?S (nfold ?P ?x) ?x");
+val _ = Test.check "nqm.pquot: another relation, both rules are declared"
+  (is_nqm_cong "nrel ?S ?N (nfold ?P ?x) (nfold ?P ?x')" andalso
+    is_simp \<^context> "nrel ?S ?N (nfold ?P ?x) ?x");
+\<close>
+
+text \<open>a copy that names its substructure and its parameter: the rule on that structure ends in the
+  carrier of the substructure, so it is no instance of the copy\<close>
+
+consts ngrep :: "'a ngm \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in ngm) ng_rep [intro]: "ngrep \<S> x \<in> ngm.carrier \<S>"
+  sorry
+
+ML \<open>
+val _ = Test.check "ngm.nsub: a copy that names the instance and its set is declared"
+  (length (Test.classical_rules \<^context> "ngrep (ngm.nsub ?S ?H) ?x \<in> ?H") = 1);
+\<close>
+
+text \<open>a field given as the identity goes out of the copy, which is then more general than the rule
+  on the place's own structure; a match puts no term for a variable of a concept premise: declared\<close>
+
+concept 'a bid = carrier :: "'a set" + f :: "'a \<Rightarrow> 'a" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in bid) bid_f [intro]: "x \<in> carrier \<Longrightarrow> bP (f x)" sorry
+lemma (in bid) bid_op [intro]: "bP (op (f x) (f y))" sorry
+
+concept_instance bidn: bid
+  where carrier = "{2::nat..}" (transparent) f = "\<lambda>x. x" (transparent) op = "(+)" (transparent)
+  sorry
+concept_instance bidp: bid
+  where carrier = "{2::nat..}" (transparent) f = "\<lambda>x. x" (transparent) op = "\<lambda>x y. x + y + n"
+  if c: "n < 100"
+  for n :: nat
+  sorry
+
+ML \<open>
+val _ = Test.check "bidn: a global instance with an identity: declared"
+  (is_intro \<^context> "?x \<in> {2..} \<Longrightarrow> bP ?x");
+val _ = Test.check "bidp: with a parameter and a condition, the operation not unfolded: declared"
+  (is_intro \<^context> "concept (bidp ?n) \<Longrightarrow> bP (bid.op (bidp ?n) ?x ?y)");
+\<close>
+
+text \<open>a host without a field of its own, with a view of a richer concept: the note goes to the
+  host, and its copy at an instance of the host is declared.  The copy of the law at a substructure
+  of the richer concept is compared with the rule made there, by which alone it is withheld; at
+  the global instance it is compared with that rule again, and declared\<close>
+
+concept 'a dm = carrier :: "'a set" + one :: 'a
+concept 'a dg = "'a dm" + inv :: "'a \<Rightarrow> 'a"
+consts dfz :: "'a set \<Rightarrow> 'a"
+lemma (in dg) dz [simp]: "dfz carrier = one" sorry
+concept_instance (in dg) dcut: dg
+  where carrier = "K \<inter> carrier" (transparent) one = one (transparent) inv = inv (transparent)
+  if h: "one \<in> K"
+  for K :: "'a set"
+  sorry
+concept 'a dh = "'a dm" + v: "'a dg" where carrier = carrier one = one inv = "\<lambda>x. x"
+concept_instance dhi: dh where carrier = "UNIV :: int set" one = "0" (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "dh.v: not declared, named, a note of dh"
+  (not (is_simp \<^context> "dfz (dm.carrier ?\<S>)") andalso
+    Test.fact \<^context> "dh.v.dz" "dh ?\<S> \<Longrightarrow> dfz (dm.carrier ?\<S>) = dm.one ?\<S>" andalso
+    Test.passed_on \<^context> "dh" "dfz (dm.carrier ?\<S>) = dm.one ?\<S>");
+val _ = Test.check "dh.v: a rule declared at dg.dcut: the same"
+  (is_simp \<^context> "dfz (?K \<inter> dm.carrier (dg.dm ?S)) \<equiv> dm.one (dg.dm ?S)" andalso
+    withheld is_simp \<^context> "dh.v.dcut.dz" "dfz (?K \<inter> dm.carrier ?\<S>)" andalso
+    Test.passed_on \<^context> "dh" "dfz (?K \<inter> dm.carrier ?\<S>)");
+val _ = Test.check "dhi: declared" (is_simp \<^context> "dfz (dm.carrier dhi) \<equiv> 0");
+val _ = Test.check "dhi: the rule of dg.dcut that came through dh.v: declared"
+  (is_simp \<^context> "dfz (?K \<inter> dm.carrier dhi) \<equiv> 0");
+val _ = Test.check "dhi: and named"
+  (Test.fact \<^context> "dhi.v.dcut.dz" "dfz (?K \<inter> dm.carrier dhi) = 0");
+\<close>
+
+lemma
+  fixes M :: "'a dm"
+  assumes M [extract_concepts]: "dh M"
+  shows "dfz (dm.carrier M) = dm.one M"
+proof -
+  ML_val \<open>
+    val _ = Test.check "a fixed dh: simp does not prove it"
+      (not (Test.by_simp \<^context> "dfz (dm.carrier M) = dm.one M"));
+  \<close>
+  use_concept "dg (dh.v M)" by concept_fact
+  show ?thesis by simp
+qed
+
+
+subsection \<open>The unit group: a declaration that goes to the host\<close>
+
+text \<open>an instance without parameters in a host that is an ancestor of its concept.  The
+  cancellation is written in the host's fields, so on the instance it is the rule of every
+  bg: it takes effect only where a site of the host gives those fields constants of its own\<close>
+
+consts bU :: "'a bm \<Rightarrow> 'a set"
+consts binv :: "'a bm \<Rightarrow> 'a \<Rightarrow> 'a"
+consts bUc :: "'a bm \<Rightarrow> 'a \<Rightarrow> 'a set"
+
+lemma (in bg) cancel [simp]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult x y = mult x z \<longleftrightarrow> y = z" sorry
+lemma (in bg) one_one [simp]: "mult one one = one" sorry
+lemma (in bg) one_Q [simp]: "mult one one = one \<and> bQ carrier one" sorry
+
+typedecl bk
+consts bkc :: "bk set"  bkm :: "bk \<Rightarrow> bk \<Rightarrow> bk"  bk1 :: bk
+concept_instance bkmon: bm
+  where carrier = bkc (transparent) mult = bkm (transparent) one = bk1 (transparent)
+  sorry
+
+concept 'a br = rc :: "'a set" + times :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + runit :: 'a
+  + mul: "'a bm" where carrier = rc mult = times one = runit
+
+concept_instance (in bm) units: bg
+  where carrier = "bU \<S>" (transparent) mult = mult (transparent) one = one (transparent)
+    inv = "binv \<S>" (transparent)
+  sorry
+
+text \<open>the same cut down by a parameter, which no match binds\<close>
+
+concept_instance (in bm) gunits: bg
+  where carrier = "bUc \<S> g" (transparent) mult = mult (transparent) one = one (transparent)
+    inv = "binv \<S>" (transparent)
+  for g :: 'a
+  sorry
+
+text \<open>and with a bare set\<close>
+
+concept_instance (in bm) usub: bg
+  where carrier = H (transparent) mult = mult (transparent) one = one (transparent)
+    inv = "binv \<S>" (transparent)
+  if sub: "H \<subseteq> bU \<S>"
+  for H :: "'a set"
+  sorry
+
+text \<open>sites of the host that come later: a view that keeps the host's writing, a view of a host
+  without a field of its own, a global group, a view of a group\<close>
+
+concept 'a bp = pm: "'a bm" + tag :: 'a
+
+concept 'a bmr = "'a bm" + assumes bmr_ne: "carrier \<noteq> {}"
+concept_instance (in bmr) runits: bg
+  where carrier = "bU \<S>" (transparent) mult = mult (transparent) one = one (transparent)
+    inv = "binv \<S>" (transparent)
+  sorry
+concept 'a bq = "'a bm" + v: "'a bmr" where carrier = carrier mult = mult one = one
+
+text \<open>and a global instance of it, the operation not unfolded: its copy of the cancellation is an
+  instance of the rule of bm.units\<close>
+
+concept_instance bqi: bq
+  where carrier = bkc (transparent) mult = bkm one = bk1 (transparent)
+  sorry
+
+typedecl bl
+consts blc :: "bl set"  blm :: "bl \<Rightarrow> bl \<Rightarrow> bl"  bl1 :: bl  bli :: "bl \<Rightarrow> bl"
+concept_instance blgrp: bg
+  where carrier = blc (transparent) mult = blm (transparent) one = bl1 (transparent)
+    inv = bli (transparent)
+  sorry
+concept 'a bv = vc :: "'a set" + vt :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + vu :: 'a + vi :: "'a \<Rightarrow> 'a"
+  + grp: "'a bg" where carrier = vc mult = vt one = vu inv = vi
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  fun cancels asm units times =
+    Test.by_simp ctxt (asm ^ "a \<in> " ^ units ^ " \<Longrightarrow> b \<in> " ^ units ^ " \<Longrightarrow> c \<in> " ^ units ^
+      " \<Longrightarrow> " ^ times ^ " a b = " ^ times ^ " a c \<longleftrightarrow> b = c");
+in
+val _ = Test.check "bm.units: the cancellation is not declared, has its name, goes to bm"
+  (not (is_simp ctxt "bs.mult (bm.bs ?S) ?x ?y = bs.mult (bm.bs ?S) ?x ?z") andalso
+    Test.fact ctxt "bm.units.cancel" "?x \<in> bU ?S" andalso
+    Test.passed_on ctxt "bm" "concept (bm.units ?S); ?x \<in> bU ?S");
+val _ = Test.check "bm.units: simp does not prove it at an arbitrary bm"
+  (not (cancels "bm M \<Longrightarrow> " "bU M" "bs.mult (bm.bs M)"));
+val _ = Test.check "bkmon, a global instance of the host: declared and named"
+  (cancels "" "bU bkmon" "bkm" andalso Test.fact ctxt "bkmon.units.cancel" "bkm ?x ?y = bkm ?x ?z");
+val _ = Test.check "br.mul, a view with constants of its own: declared and named"
+  (cancels "br R \<Longrightarrow> " "bU (br.mul R)" "br.times R" andalso
+    Test.fact ctxt "br.mul.units.cancel" "br.times ?\<S> ?x ?y = br.times ?\<S> ?x ?z");
+val _ = Test.check "bp.pm, a view that keeps the host's writing: declared and named"
+  (cancels "bp P \<Longrightarrow> " "bU (bp.pm P)" "bs.mult (bm.bs (bp.pm P))" andalso
+    Test.fact ctxt "bp.pm.units.cancel" "bU (bp.pm ?\<S>)");
+val _ = Test.check "bq.v, a view of a host without a field of its own: withheld, named, a note"
+  (withheld is_simp ctxt "bq.v.runits.cancel"
+      "bs.mult (bm.bs ?\<S>) ?x ?y = bs.mult (bm.bs ?\<S>) ?x ?z" andalso
+    Test.passed_on ctxt "bq" "bs.mult (bm.bs ?\<S>) ?x ?y = bs.mult (bm.bs ?\<S>) ?x ?z");
+val _ = Test.check "bqi: a rule withheld at bm.units and again at bq.v: declared and named"
+  (is_simp ctxt
+      "concept (bm.units (bq.v bqi)); ?x \<in> bU (bq.v bqi); ?y \<in> bU (bq.v bqi); ?z \<in>" andalso
+    Test.fact ctxt "bqi.v.units.cancel" "bs.mult (bm.bs bqi) ?x ?y = bs.mult (bm.bs bqi) ?x ?z");
+val _ = Test.check "blgrp, a global group: it has its own copy of the rule; the other is named"
+  (not (is_simp ctxt "?z \<in> bU (bg.bm blgrp)") andalso
+    Test.fact ctxt "blgrp.units.cancel" "blm ?x ?y = blm ?x ?z" andalso
+    cancels "" "blc" "blm" andalso not (cancels "" "bU (bg.bm blgrp)" "blm"));
+val _ = Test.check "bv.grp, a view of a group: the same, no note of bv"
+  (withheld is_simp ctxt "bv.grp.units.cancel" "?z \<in> bU (bg.bm (bv.grp ?\<S>))" andalso
+    not (Test.passed_on ctxt "bv" "?z \<in> bU (bg.bm (bv.grp ?\<S>))") andalso
+    Test.passed_on ctxt "bv" "bv.vt ?\<S> ?x ?y \<in> bU (bg.bm (bv.grp ?\<S>))" andalso
+    cancels "bv V \<Longrightarrow> " "bv.vc V" "bv.vt V");
+val _ = Test.check "bm.gunits: the parameter left open: a note of bm, no declaration, no name at its sites"
+  (Test.passed_on ctxt "bm"
+      "concept (bm.gunits ?S ?g)\<rbrakk> \<Longrightarrow> bs.mult (bm.bs ?S) (bm.one ?S) (bm.one ?S) = bm.one ?S" andalso
+    not (is_simp ctxt "concept (bm.gunits bkmon ?g) \<Longrightarrow> bkm bk1 bk1") andalso
+    Test.unnamed ctxt "bkmon.gunits.one_one" andalso Test.unnamed ctxt "br.mul.gunits.one_one");
+end;
+\<close>
+
+text \<open>a declaration is not split: at the bare set the first rule of one_Q would go to the host, the
+  second not, so the declaration stays\<close>
+
+ML \<open>
+val _ = Test.check "bm.usub: closure stays: named, no note of bm, no name at its sites"
+  (not (is_simp \<^context> "concept (bm.usub ?S ?H)") andalso
+    Test.fact \<^context> "bm.usub.bs_closed" "?x \<in> ?H" andalso
+    not (Test.passed_on \<^context> "bm" "bs.mult (bm.bs ?S) ?x ?y \<in> ?H") andalso
+    Test.unnamed \<^context> "bkmon.usub.bs_closed" andalso
+    Test.unnamed \<^context> "br.mul.usub.bs_closed");
+val _ = Test.check "bm.usub: one_Q, two rules, stays"
+  (not (is_simp \<^context> "bQ ?H (bm.one ?S)") andalso
+    not (Test.passed_on \<^context> "bm" "bQ ?H"));
+val _ = Test.check "bm.units: one_Q goes to the host"
+  (Test.passed_on \<^context> "bm" "bQ (bU ?S)" andalso
+    is_simp \<^context> "bQ (bU bkmon) bk1");
+\<close>
+
+text \<open>use_concept at a structure of the host that is neither a variable nor a site: the
+  cancellation on its units is a simp rule, what stayed at the bare set is none; and at a fixed
+  substructure, where no concept premise has a variable, closure is one\<close>
+
+consts bmk :: "nat \<Rightarrow> 'a bm"
+
+lemma
+  fixes n :: nat and H :: "'a set"
+  assumes M [extract_concepts]: "bm (bmk n :: 'a bm)"
+    and S [extract_concepts]: "bg (bm.usub (bmk n :: 'a bm) H)"
+  shows True
+proof -
+  use_concept "bm (bmk n :: 'a bm)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept at the host: the cancellation on its units"
+      (Test.by_simp \<^context> ("a \<in> bU (bmk n :: 'a bm) \<Longrightarrow> b \<in> bU (bmk n) \<Longrightarrow> c \<in> bU (bmk n) \<Longrightarrow> " ^
+        "bs.mult (bm.bs (bmk n)) a b = bs.mult (bm.bs (bmk n)) a c \<longleftrightarrow> b = c"));
+    val _ = Test.check "use_concept at the host: no rule about an arbitrary set"
+      (not (is_simp \<^context> "concept (bm.usub (bmk n) ?H)"));
+    val _ = Test.check "a fixed substructure: closure is not proved before use_concept"
+      (not (Test.by_simp \<^context>
+        "a \<in> H \<Longrightarrow> b \<in> H \<Longrightarrow> bs.mult (bm.bs (bmk n)) a b \<in> H"));
+  \<close>
+  use_concept K: "bg (bm.usub (bmk n :: 'a bm) H)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "a fixed substructure: use_concept declares closure"
+      (Test.by_simp \<^context> "a \<in> H \<Longrightarrow> b \<in> H \<Longrightarrow> bs.mult (bm.bs (bmk n)) a b \<in> H");
+    val _ = Test.check "a fixed substructure: the cancellation on its units is named, no simp rule"
+      (withheld is_simp \<^context> "K.units.cancel" "?z \<in> bU (bg.bm (bm.usub (bmk n) H))");
+  \<close>
+  show ?thesis ..
+qed
+
+
+subsection \<open>The pattern test: the shipped pattern\<close>
+
+text \<open>at an instance in the host's own constants the direction check has no rule to compare with\<close>
+
+lemma (in bg) neg_law [simp]: "(mult x x \<notin> carrier) = bP x" sorry
+lemma (in bg) conj_law [simp]: "(x \<in> carrier \<and> mult x x \<in> carrier) = bP x" sorry
+lemma (in bg) set_law [simp]: "bP {x \<in> carrier. inv x = x}" sorry
+lemma (in bg) at_unit [simp]: "bQ carrier one" sorry
+
+concept_instance (in br) isub: bm
+  where carrier = I (transparent) mult = times (transparent) one = runit (transparent)
+  if sub: "I \<subseteq> rc"
+  for I :: "'a set"
+  sorry
+concept_instance (in br) gsub: bg
+  where carrier = I (transparent) mult = times (transparent) one = runit (transparent)
+    inv = "binv (br.mul \<S>)" (transparent)
+  if sub: "I \<subseteq> bU (br.mul \<S>)"
+  for I :: "'a set"
+  sorry
+
+ML \<open>
+val _ = Test.check "br.isub: a membership in the bare set: withheld, named, no note of br"
+  (withheld is_simp \<^context> "br.isub.bs_closed" "br.times ?S ?x ?y \<in> ?I" andalso
+    not (Test.passed_on \<^context> "br" "br.times ?S ?x ?y \<in> ?I"));
+val _ = Test.check "br.gsub: under a negation, in a conjunction, under a binder"
+  (withheld is_simp \<^context> "br.gsub.neg_law" "br.times ?S ?x ?x \<notin> ?I" andalso
+    withheld is_simp \<^context> "br.gsub.conj_law" "?x \<in> ?I \<and> br.times ?S ?x ?x \<in> ?I" andalso
+    withheld is_simp \<^context> "br.gsub.set_law" "{x \<in> ?I. binv (br.mul ?S) x = x}");
+val _ = Test.check "br.gsub: a place that no pattern names, and no rule for the check: declared"
+  (is_simp \<^context> "bQ ?I (br.runit ?S)");
+val _ = Test.check "bm.usub: the same place where the check has a rule: withheld"
+  (withheld is_simp \<^context> "bm.usub.at_unit" "bQ ?H (bm.one ?S)");
+\<close>
+
+text \<open>a parameter that a view lays bare\<close>
+
+concept_instance (in bm) cut: bm
+  where carrier = "K \<inter> carrier" (transparent) mult = mult (transparent) one = one (transparent)
+  if h: "one \<in> K"
+  for K :: "'a set"
+  sorry
+concept 'a bw = wt :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + wu :: 'a
+  + all: "'a bm" where carrier = UNIV mult = wt one = wu
+
+ML \<open>
+val _ = Test.check "bm.cut: closure names the parameter and the structure: declared, a note of bm"
+  (is_simp \<^context> "bs.mult (bm.bs ?S) ?x ?y \<in> ?K" andalso
+    Test.passed_on \<^context> "bm" "concept (bm.cut ?S ?K)");
+val _ = Test.check "bw.all: the view lays the parameter bare: withheld, named, no note of bw"
+  (withheld is_simp \<^context> "bw.all.cut.bs_closed" "bw.wt ?\<S> ?x ?y \<in> ?K" andalso
+    not (Test.passed_on \<^context> "bw" "bw.wt ?\<S> ?x ?y \<in> ?K"));
+\<close>
+
+text \<open>the law of a map at a global instance: the parameter is applied to a term.  The first law is
+  that of an ancestor.  The instance gives groups where the laws speak of their monoids, so the
+  direction check has no rule to compare with\<close>
+
+concept ('a, 'b) bmap = S: "'a bm" + T: "'b bm" + h :: "'a \<Rightarrow> 'b"
+concept ('a, 'b) bmapc = "('a, 'b) bmap" + A: "'a bg" where bm = S + B: "'b bg" where bm = T
+lemma (in bmap) map_M [simp]: "bM (h (bm.one S)) (bm.one T)" sorry
+lemma (in bmapc) map_one [intro]: "h (bm.one S) = bm.one T" sorry
+
+concept_instance bhom: "('a, 'b) bmapc"
+  where A = G B = L h = f (transparent)
+  if hom: "bg G \<and> bg L"
+  for G :: "'a bg" and L :: "'b bg" and f :: "'a \<Rightarrow> 'b"
+  sorry
+
+ML \<open>
+val _ = Test.check "bhom: neither law of the map is declared, both have their names"
+  (withheld is_simp \<^context> "bhom.map_M" "bM (?f (bm.one (bg.bm ?G))) (bm.one (bg.bm ?L))" andalso
+    withheld is_intro \<^context> "bhom.map_one" "?f (bm.one (bg.bm ?G)) = bm.one (bg.bm ?L)");
+\<close>
+
+text \<open>a rule of a block with a concept premise of its own, about an arbitrary set there: it is not
+  declared at a view, at a global instance, whose copy has that premise only, nor by use_concept at
+  a fixed structure\<close>
+
+lemma (in bm) own_closed [simp]:
+  "bg (bm.usub \<S> K) \<Longrightarrow> x \<in> K \<Longrightarrow> y \<in> K \<Longrightarrow> mult x y \<in> K" sorry
+
+ML \<open>
+val _ = Test.check "own_closed: not declared at br.mul, where it has its name, nor at bkmon"
+  (Test.fact \<^context> "br.mul.own_closed" "br.times ?\<S> ?x ?y \<in> ?K" andalso
+    not (is_simp \<^context> "br.times ?\<S> ?x ?y \<in> ?K \<equiv>") andalso
+    not (is_simp \<^context> "bkm ?x ?y \<in> ?K \<equiv>"));
+\<close>
+
+lemma
+  fixes R :: "'a br"
+  assumes R [extract_concepts]: "br R"
+  shows True
+proof -
+  use_concept K: "bm (br.mul R)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "own_closed: nor after use_concept at br.mul R, where it has its name"
+      (Test.fact \<^context> "K.own_closed" "br.times R ?x ?y \<in> ?K" andalso
+        not (is_simp \<^context> "br.times R ?x ?y \<in> ?K \<equiv>"));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>clause (b), at an instance in the host's own constants whose inverse is a bare parameter:
+  applied to the bound variable, it is not bare.  And a variable of the law itself, in no concept
+  premise, does not count, whatever its argument is\<close>
+
+concept_instance (in br) finv: bg
+  where carrier = rc (transparent) mult = times (transparent) one = runit (transparent)
+    inv = f (transparent)
+  for f :: "'a \<Rightarrow> 'a"
+  sorry
+concept_instance (in bm) unitp: bg
+  where carrier = "bU \<S>" (transparent) mult = mult (transparent) one = e (transparent)
+    inv = "binv \<S>" (transparent)
+  for e :: 'a
+  sorry
+
+lemma (in bg) inv_set [simp]: "{x \<in> carrier. inv x = inv one} = {one}" sorry
+lemma (in bg) inv_one [simp]: "inv one = one" sorry
+lemma (in bg) app_law [simp]: "bQ carrier (F one)" for F :: "'a \<Rightarrow> 'a" sorry
+
+ML \<open>
+val _ = Test.check "br.finv: the inverse applied to the bound variable too: declared"
+  (is_simp \<^context> "{x \<in> br.rc ?S. ?f x = ?f (br.runit ?S)} \<equiv> {br.runit ?S}");
+val _ = Test.check "br.finv: applied to the unit alone: withheld, named, no note of br"
+  (not (is_simp \<^context> "concept (br.finv ?S ?f) \<Longrightarrow> ?f (br.runit ?S)") andalso
+    Test.fact \<^context> "br.finv.inv_one" "?f (br.runit ?S) = br.runit ?S" andalso
+    not (Test.passed_on \<^context> "br" "?f (br.runit ?S) = br.runit ?S"));
+val _ = Test.check "bm.unitp: the applied variable is in no concept premise: declared"
+  (is_simp \<^context> "bQ (bU ?S) (?F ?e)");
+\<close>
+
+
+subsection \<open>The pattern test: patterns of a user\<close>
+
+text \<open>each pattern has a constant of its own, so that it judges no other copy.  First a pattern with
+  a variable of each prefix, at an instance with a bare carrier and a bare unit, the rest in the
+  host's own constants\<close>
+
+consts bA :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool"
+consts bB :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+consts bC :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+consts bD :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+consts bE :: "'a \<Rightarrow> bool"
+consts bF :: "'a \<Rightarrow> bool"
+consts bL :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+concept_instance (in br) mx: bg
+  where carrier = H (transparent) mult = times (transparent) one = e (transparent)
+    inv = "binv (br.mul \<S>)" (transparent)
+  if sub: "H \<subseteq> rc"
+  for H :: "'a set" and e :: 'a
+  sorry
+
+lemma (in bg) early [simp]: "bA carrier one (inv (inv x))" sorry
+
+declare [[concept_import_too_general "bA ?var_A ?bare_var_B _"]]
+
+lemma (in bg) two_a [simp]: "bA carrier one (inv one)" sorry
+lemma (in bg) two_b [simp]: "bA carrier one (inv x)" sorry
+lemma (in bg) two_c [simp]: "bA carrier x (inv one)" sorry
+lemma (in bg) two_d [simp]: "(x \<in> carrier \<and> bA carrier x (inv one)) = bP x" sorry
+lemma (in bg) two_e [simp]: "(x \<in> carrier \<and> bA carrier one (inv one)) = bP x" sorry
+
+ML \<open>
+val _ = Test.check "a pattern declared after an instance does not change the instance"
+  (is_simp \<^context> "bA ?H ?e (binv (br.mul ?S) (binv (br.mul ?S) ?x))");
+val _ = Test.check "bA, two_a: the unit is not bare: declared"
+  (is_simp \<^context> "bA ?H ?e (binv (br.mul ?S) ?e) \<equiv> True");
+val _ = Test.check "bA, two_b: both conditions hold: withheld, named, no note of br"
+  (withheld is_simp \<^context> "br.mx.two_b" "bA ?H ?e (binv (br.mul ?S) ?x)" andalso
+    not (Test.passed_on \<^context> "br" "bA ?H ?e (binv (br.mul ?S) ?x)"));
+val _ = Test.check "bA, two_c: a variable of no concept premise: declared"
+  (is_simp \<^context> "bA ?H ?x (binv (br.mul ?S) ?e) \<equiv> True");
+val _ = Test.check "two_d: the pattern does not fit, so it names no place of the set: declared"
+  (is_simp \<^context> "?x \<in> ?H \<and> bA ?H ?x (binv (br.mul ?S) ?e)");
+val _ = Test.check "two_e: it fits, does not match, and names the place: the shipped one withholds"
+  (withheld is_simp \<^context> "br.mx.two_e" "?x \<in> ?H \<and> bA ?H ?e (binv (br.mul ?S) ?e)");
+\<close>
+
+text \<open>such a pattern and the host: its variable for the structure gets the host's structure
+  variable, the other a parameter.  With _ for the structure it asks for the parameter alone\<close>
+
+declare [[concept_import_too_general "bB (bU ?var_S) ?bare_var_E",
+  concept_import_too_general "bC (bU _) ?bare_var_E"]]
+
+lemma (in bg) host_law [simp]: "bB carrier one" sorry
+lemma (in bg) stay_law [simp]: "bC carrier one" sorry
+
+ML \<open>
+val _ = Test.check "bB at bm.unitp: withheld, a note of bm, declared at a global instance of it"
+  (not (is_simp \<^context> "bB (bU ?S) ?e") andalso
+    Test.passed_on \<^context> "bm" "bB (bU ?S) ?e" andalso
+    is_simp \<^context> "bB (bU bkmon) ?e");
+val _ = Test.check "bC at bm.unitp: withheld, named, stays"
+  (withheld is_simp \<^context> "bm.unitp.stay_law" "bC (bU ?S) ?e" andalso
+    not (Test.passed_on \<^context> "bm" "bC (bU ?S) ?e") andalso
+    not (is_simp \<^context> "bC (bU bkmon) ?e") andalso
+    Test.unnamed \<^context> "bkmon.unitp.stay_law");
+\<close>
+
+text \<open>a pattern without a variable that asks for something withholds wherever it fits, also where
+  the concept premises have no variable, and the declaration stays\<close>
+
+declare [[concept_import_too_general "bD _ _"]]
+
+lemma (in bg) no_var [simp]: "bD carrier (inv one)" sorry
+lemma (in bm) no_var_v [simp]: "bD carrier one" sorry
+
+ML \<open>
+val _ = Test.check "bD at bm.usub: withheld, named"
+  (withheld is_simp \<^context> "bm.usub.no_var" "bD ?H (binv ?S (bm.one ?S))");
+val _ = Test.check "bD at bkmon, a global instance: withheld, named"
+  (withheld is_simp \<^context> "bkmon.no_var_v" "bD bkc bk1");
+val _ = Test.check "bD at br.mul, a view: withheld, named, no note of br"
+  (not (is_simp \<^context> "bD (br.rc") andalso
+    Test.fact \<^context> "br.mul.no_var_v" "bD (br.rc ?\<S>) (br.runit ?\<S>)" andalso
+    not (Test.passed_on \<^context> "br" "bD (br.rc ?\<S>) (br.runit ?\<S>)"));
+\<close>
+
+concept_instance brglob: br
+  where rc = bkc (transparent) times = bkm (transparent) runit = bk1 (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "bD: at a site of br neither a copy nor a name"
+  (Test.unnamed \<^context> "brglob.mul.no_var_v" andalso
+    not (Test.has \<^context> "brglob" "bD bkc bk1"));
+\<close>
+
+text \<open>a fact of two theorems, the first of which stays at a view: at a site of the host the fact is
+  bound with the second alone, which is the first of the fact there\<close>
+
+lemma (in bm) pair [simp]:
+  "bg (bm.usub \<S> K) \<Longrightarrow> x \<in> K \<Longrightarrow> mult x x \<in> K" "mult one (mult one one) = one" sorry
+
+ML \<open>
+fun theorems name =
+  let val ths = map (Test.shown \<^context>) (these (try (Proof_Context.get_thms \<^context>) name))
+  in Test.out ("  " ^ name ^ ": " ^ space_implode "   and   " ths); ths end;
+val _ = Test.check "br.mul.pair: both theorems" (length (theorems "br.mul.pair") = 2);
+val _ = Test.check "brglob.mul.pair: the second alone"
+  (theorems "brglob.mul.pair" = ["bkm bk1 (bkm bk1 bk1) = bk1"]);
+\<close>
+
+lemma
+  fixes M :: "'a bm" and H :: "'a set"
+  assumes S [extract_concepts]: "bg (bm.usub M H)"
+  shows True
+proof -
+  use_concept K: "bg (bm.usub M H)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "bD after use_concept at a fixed substructure: withheld, named"
+      (not (Test.by_simp \<^context> "bD H (binv M (bm.one M))") andalso
+        Test.fact \<^context> "K.no_var" "bD H (binv M (bm.one M))");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a pattern of one variable at the place of the structure term, with a law of the richer
+  concept written in the host's fields: at the instance without parameters nothing else withholds
+  it and it goes to the host; at the bare set the direction check gives the set a term as well, and
+  it stays\<close>
+
+declare [[concept_import_too_general "bm.one ?var_S"]]
+
+lemma (in bg) unit_law [simp]: "bQ carrier one = bE one" sorry
+
+ML \<open>
+val _ = Test.check "bm.units: withheld at the structure term, declared at bkmon and at bp.pm"
+  (not (is_simp \<^context> "concept (bm.units ?S) \<Longrightarrow> bQ (bU ?S) (bm.one ?S) \<equiv> bE (bm.one ?S)") andalso
+    is_simp \<^context> "bQ (bU bkmon) bk1 \<equiv> bE bk1" andalso
+    is_simp \<^context>
+      "bQ (bU (bp.pm ?\<S>)) (bm.one (bp.pm ?\<S>)) \<equiv> bE (bm.one (bp.pm ?\<S>))");
+val _ = Test.check "bm.usub: it stays"
+  (not (is_simp \<^context> "bQ ?H (bm.one ?S) \<equiv> bE (bm.one ?S)") andalso
+    not (Test.passed_on \<^context> "bm" "bQ ?H (bm.one ?S) = bE (bm.one ?S)") andalso
+    not (is_simp \<^context> "bQ ?H bk1 \<equiv> bE bk1"));
+\<close>
+
+declare [[concept_import_too_general del "bm.one ?var_S"]]
+
+text \<open>a pattern with a binder: _ stands for the body, with the bound variable or without\<close>
+
+declare [[concept_import_too_general "\<forall>x\<in>?var_A. _"]]
+
+lemma (in bg) all_law [simp]: "(\<forall>x\<in>carrier. bP (inv x)) = bF one" sorry
+
+ML \<open>
+val _ = Test.check "br.gsub: a pattern with a binder: withheld, named"
+  (withheld is_simp \<^context> "br.gsub.all_law" "\<forall>x\<in>?I. bP (binv (br.mul ?S) x)");
+\<close>
+
+declare [[concept_import_too_general del "\<forall>y\<in>?var_B. _"]]
+
+text \<open>a variable that asks for a bare one, under the binders of a pattern: _ stands for a larger
+  term with the bound variable, or for the bound variable alone, where the copy is
+  eta-contracted.  The same law about bN', which no pattern names, is declared\<close>
+
+consts bN :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool"
+consts bN' :: "'a set \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool"
+consts bO :: "('a \<Rightarrow> 'a \<Rightarrow> bool) \<Rightarrow> 'a \<Rightarrow> bool"
+
+declare [[concept_import_too_general "bO (\<lambda>x y. bN ?bare_var_A _ _) _"]]
+
+lemma (in bg) under_1 [simp]: "bO (\<lambda>x y. bN carrier (mult x x) y) one" sorry
+lemma (in bg) under_2 [simp]: "bO (\<lambda>x y. bN carrier x y) one" sorry
+lemma (in bg) under_3 [simp]: "bO (\<lambda>x y. bN' carrier x y) one" sorry
+
+ML \<open>
+val _ = Test.check "br.gsub: ?bare_var_ under two binders, _ a larger term: withheld, named"
+  (withheld is_simp \<^context> "br.gsub.under_1" "bN ?I (br.times ?S x x)");
+val _ = Test.check "br.gsub: the same, _ the bound variables alone: withheld, named"
+  (withheld is_simp \<^context> "br.gsub.under_2" "bO (bN ?I) (br.runit ?S)");
+val _ = Test.check "br.gsub: the same law, which no pattern names: declared"
+  (is_simp \<^context> "bO (bN' ?I) (br.runit ?S)");
+\<close>
+
+text \<open>the shipped pattern asks for a bare variable; with ?var_ it is withheld at every variable of a
+  concept premise.  del takes out the pattern that differs in the names of its variables only, the
+  prefix kept, and warns where there is none\<close>
+
+consts bR :: "'a bg \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in bg) rep_1 [intro]: "bR \<S> one \<in> carrier" sorry
+
+declare [[concept_import_too_general "_ \<in> ?var_X"]]
+
+lemma (in bg) rep_2 [intro]: "bR \<S> (inv one) \<in> carrier" sorry
+
+ML \<open>
+val _ = Test.check "bm.usub: the set also stands in the structure term: declared under ?bare_var_"
+  (is_intro \<^context> "bR (bm.usub ?S ?H) (bm.one ?S) \<in> ?H");
+val _ = Test.check "bm.usub: and withheld under ?var_"
+  (withheld is_intro \<^context> "bm.usub.rep_2" "bR (bm.usub ?S ?H) (binv ?S (bm.one ?S)) \<in> ?H");
+
+(*the warnings of a text run on the theory, which must give no error*)
+fun warnings_of text =
+  let
+    val (result, warnings) =
+      Thread_Messages.warnings (fn () => Test.error_of \<^theory> text);
+    val _ = warnings |> List.app (fn s => Test.out ("    warning: " ^ s));
+  in if result = "no error" then warnings else error result end;
+val _ = Test.check "del: no warning for a pattern that is declared by other names"
+  (null (warnings_of "declare [[concept_import_too_general del \"_ \<in> ?var_Y\"]]") andalso
+    null (warnings_of "declare [[concept_import_too_general del \"_ \<in> ?bare_var_A\"]]"));
+val _ = Test.check "del: a warning for one that is not"
+  (warnings_of "declare [[concept_import_too_general del \"_ \<notin> ?var_X\"]]" =
+    ["Not a declared concept_import_too_general pattern:\n_ \<notin> ?var_X"]);
+val _ = Test.check "del in a bundle that is unbundled twice: one warning"
+  (warnings_of ("bundle b = [[concept_import_too_general del \"_ \<notin> ?var_X\"]] " ^
+      "unbundle b unbundle b") =
+    ["Not a declared concept_import_too_general pattern:\n_ \<notin> ?var_X"]);
+\<close>
+
+declare [[concept_import_too_general del "_ \<in> ?bare_var_A"]]
+
+lemma (in bg) rep_3 [intro]: "bR \<S> (inv (inv one)) \<in> carrier" sorry
+
+declare [[concept_import_too_general del "_ \<in> ?var_X"]]
+
+lemma (in bg) closed_4 [simp]: "mult x (mult y z) \<in> carrier" sorry
+
+declare [[concept_import_too_general "_ \<in> ?bare_var_X"]]
+
+ML \<open>
+val _ = Test.check "del of the shipped pattern leaves the other"
+  (not (is_intro \<^context> "bR (bm.usub ?S ?H) (binv ?S (binv ?S (bm.one ?S))) \<in> ?H"));
+val _ = Test.check "br.gsub: without both patterns, closure in the host's own constants is declared"
+  (is_simp \<^context> "br.times ?S ?x (br.times ?S ?y ?z) \<in> ?I");
+\<close>
+
+text \<open>a pattern declared in the block of a concept withholds at a later instance too\<close>
+
+context bg
+begin
+declare [[concept_import_too_general "bL ?var_A _"]]
+end
+
+lemma (in bg) late_law [simp]: "bL carrier (mult one one)" sorry
+
+ML \<open>
+val _ = Test.check "a pattern declared in a block: withheld at br.gsub, named"
+  (not (is_simp \<^context> "bL ?I") andalso
+    Test.fact \<^context> "br.gsub.late_law" "bL ?I (br.times ?S (br.runit ?S) (br.runit ?S))");
+\<close>
+
+text \<open>and what the block fixes is generalised in it: a pattern about the structure of the block
+  withholds at an instance that is another structure of the concept.  The same law about bK',
+  which no pattern names, is declared there\<close>
+
+consts bK :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+consts bK' :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in dm) free_law [simp]: "bK' carrier one" sorry
+
+context dm
+begin
+declare [[concept_import_too_general "bK carrier _"]]
+end
+
+lemma (in dm) fixed_law [simp]: "bK carrier one" sorry
+
+concept_instance dmi: dm where carrier = "UNIV :: int set" one = "0" (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "a pattern about the structure of a block: withheld at dmi, named"
+  (is_simp \<^context> "bK' (dm.carrier dmi) 0" andalso
+    not (is_simp \<^context> "bK (dm.carrier dmi)") andalso
+    Test.fact \<^context> "dmi.fixed_law" "bK (dm.carrier dmi) 0");
+\<close>
+
+text \<open>a pattern deleted between two sites of a host, k1 and k2: what it withheld at the instance in
+  the host does not come back there, and k2 takes the rule of the note for one that was declared
+  there.  Declaring the copy of the instance gives what k2 lacks\<close>
+
+concept 'a em = carrier :: "'a set" + one :: 'a
+concept 'a eg = "'a em" + inv :: "'a \<Rightarrow> 'a"
+
+typedecl ek
+consts eU :: "'a em \<Rightarrow> 'a set"
+consts einv :: "'a em \<Rightarrow> 'a \<Rightarrow> 'a"
+consts eB :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
+consts k1c :: "ek set"  k1o :: ek  k2c :: "ek set"  k2o :: ek
+
+declare [[concept_import_too_general "eB (eU ?var_S) ?bare_var_E"]]
+
+lemma (in eg) e_law [simp]: "eB carrier one" sorry
+
+concept_instance (in em) ue: eg
+  where carrier = "eU \<S>" (transparent) one = e (transparent) inv = "einv \<S>" (transparent)
+  for e :: 'a
+  sorry
+concept_instance k1: em where carrier = k1c (transparent) one = k1o (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "em.ue: withheld, named, a note of em"
+  (withheld is_simp \<^context> "em.ue.e_law" "eB (eU ?S) ?e" andalso
+    Test.passed_on \<^context> "em" "eB (eU ?S) ?e");
+val _ = Test.check "k1, under the pattern: a simp rule" (is_simp \<^context> "eB (eU k1) ?e");
+val _ = Test.check "k1: named" (Test.fact \<^context> "k1.ue.e_law" "eB (eU k1) ?e");
+val _ = Test.check "k1: simp proves the law"
+  (Test.by_simp \<^context> "concept (em.ue k1 E) \<Longrightarrow> eB (eU k1) E");
+\<close>
+
+declare [[concept_import_too_general del "eB (eU ?var_S) ?bare_var_E"]]
+
+concept_instance k2: em where carrier = k2c (transparent) one = k2o (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "k2, after the pattern is deleted: no simp rule"
+  (not (is_simp \<^context> "eB (eU k2) ?e"));
+val _ = Test.check "k2: no name" (Test.unnamed \<^context> "k2.ue.e_law");
+val _ = Test.check "k1 keeps its simp rule" (is_simp \<^context> "eB (eU k1) ?e");
+val _ = Test.check "k1 keeps its name" (Test.fact \<^context> "k1.ue.e_law" "eB (eU k1) ?e");
+val _ = Test.check "em.ue: still no simp rule" (not (is_simp \<^context> "eB (eU ?S) ?e"));
+val _ = Test.check "k2: simp does not prove the law"
+  (not (Test.by_simp \<^context> "concept (em.ue k2 E) \<Longrightarrow> eB (eU k2) E"));
+\<close>
+
+declare em.ue.e_law [simp]
+
+ML \<open>
+val _ = Test.check "k2: simp proves it once the copy of em.ue is declared"
+  (Test.by_simp \<^context> "concept (em.ue k2 E) \<Longrightarrow> eB (eU k2) E");
+\<close>
+
+
+subsection \<open>A rule that comes to a site through two others\<close>
+
+text \<open>the cancellation comes from cbm to kf by the view cm, which declares it, and from there to fr
+  by the instance core, whose copy is more general than the rule of kf.cm, so that it is withheld
+  and goes to the host.  At a site of fr it is compared with the rule of kf.cm.  A global kf has its
+  own copy of that rule, or uses it as it is, and gets no second rule\<close>
+
+concept 'a fm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+consts fU :: "'a fm \<Rightarrow> 'a set"
+consts fi :: "'a fm \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a cbm = "'a fm" + assumes cbm_ne: "carrier \<noteq> {}"
+lemma (in cbm) r_cancel [simp]:
+  "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> mult y x = mult z x \<longleftrightarrow> y = z" sorry
+
+concept 'a fr = rc :: "'a set" + times :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + runit :: 'a
+  + mul: "'a fm" where carrier = rc mult = times one = runit
+concept 'a kf = "'a fr" + rinv :: "'a \<Rightarrow> 'a"
+  + cm: "'a cbm" where carrier = rc mult = times one = runit
+
+concept_instance (in fr) core: kf
+  where rc = "fU (fr.mul \<S>)" (transparent) times = times (transparent)
+    runit = runit (transparent) rinv = "fi (fr.mul \<S>)" (transparent)
+  sorry
+
+text \<open>the sites of fr: a component of another concept; a global fr whose operation is not
+  unfolded; a global kf, all unfolded, and one whose operation is not\<close>
+
+concept 'a fw = r: "'a fr" + wf :: "'a \<Rightarrow> 'a"
+
+typedecl fk
+consts fkc :: "fk set"  fkm :: "fk \<Rightarrow> fk \<Rightarrow> fk"  fk1 :: fk
+concept_instance brg: fr
+  where rc = fkc (transparent) times = fkm runit = fk1 (transparent)
+  sorry
+
+typedecl fl
+consts flc :: "fl set"  flm :: "fl \<Rightarrow> fl \<Rightarrow> fl"  fl1 :: fl  fli :: "fl \<Rightarrow> fl"
+concept_instance kfg: kf
+  where rc = flc (transparent) times = flm (transparent) runit = fl1 (transparent)
+    rinv = fli (transparent)
+  sorry
+concept_instance kfn: kf
+  where rc = flc (transparent) times = flm runit = fl1 (transparent) rinv = fli (transparent)
+  sorry
+
+ML \<open>
+local
+  val ctxt = \<^context>;
+  fun cancels ctxt asm carrier times =
+    Test.by_simp ctxt (asm ^ "a \<in> " ^ carrier ^ " \<Longrightarrow> b \<in> " ^ carrier ^ " \<Longrightarrow> c \<in> " ^ carrier ^
+      " \<Longrightarrow> " ^ times ^ " b a = " ^ times ^ " c a \<longleftrightarrow> b = c");
+in
+val _ = Test.check "kfg: one cancellation rule with this left side"
+  (length (Test.simp_rules ctxt "flm ?y ?x = flm ?z ?x \<equiv> ?y = ?z") = 1);
+val _ = Test.check "kfg: simp cancels in the carrier" (cancels ctxt "" "flc" "flm");
+val _ = Test.check "kfg: and not in the units"
+  (not (cancels ctxt "" "fU (fr.mul (kf.fr kfg))" "flm"));
+val _ = Test.check "kfg: in the units with the copy by its name"
+  (cancels (Simplifier.add_simps (Proof_Context.get_thms ctxt "kfg.core.cm.r_cancel") ctxt)
+    "" "fU (fr.mul (kf.fr kfg))" "flm");
+val _ = Test.check "kfn: the copy through core: named, not declared"
+  (withheld is_simp ctxt "kfn.core.cm.r_cancel"
+    "fr.times (kf.fr kfn) ?y ?x = fr.times (kf.fr kfn) ?z ?x");
+val _ = Test.check "kfn: simp does not cancel in the units"
+  (not (cancels ctxt "" "fU (fr.mul (kf.fr kfn))" "fr.times (kf.fr kfn)"));
+val _ = Test.check "brg: declared"
+  (is_simp ctxt "fr.times brg ?y ?x = fr.times brg ?z ?x \<equiv> ?y = ?z");
+val _ = Test.check "brg: named"
+  (Test.fact ctxt "brg.core.cm.r_cancel" "fr.times brg ?y ?x = fr.times brg ?z ?x");
+val _ = Test.check "brg: simp cancels in the units"
+  (cancels ctxt "" "fU (fr.mul brg)" "fr.times brg");
+val _ = Test.check "fw.r: declared"
+  (is_simp ctxt "fr.times (fw.r ?\<S>) ?y ?x = fr.times (fw.r ?\<S>) ?z ?x \<equiv> ?y = ?z");
+val _ = Test.check "fw.r: named"
+  (Test.fact ctxt "fw.r.core.cm.r_cancel"
+    "fr.times (fw.r ?\<S>) ?y ?x = fr.times (fw.r ?\<S>) ?z ?x");
+val _ = Test.check "fw.r: simp cancels in the units"
+  (cancels ctxt "fw R \<Longrightarrow> " "fU (fr.mul (fw.r R))" "fr.times (fw.r R)");
+end;
+\<close>
+
 
 ML \<open>
 val _ = Test.check "use_concept: after the block the simp rule is gone"

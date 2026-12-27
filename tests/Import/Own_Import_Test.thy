@@ -420,6 +420,41 @@ ML_val \<open>
     (null (OTest.classical_rules \<^context> "tag_h ("));
 \<close>
 
+section \<open>Copies that a site would withhold as too general\<close>
+
+text \<open>neither test of 5 of CONCEPT_DESIGN_E_IMPORT.md is asked at the concept's own structure
+  variable (3.9): the copy is the author's own declaration in the other writing of the structure.
+  The pattern test would withhold the first, about an arbitrary set of a concept premise of the
+  rule; the direction check the second, whose copy has the bare structure\<close>
+
+axiomatization subk7 :: "'a mon7 \<Rightarrow> 'a set \<Rightarrow> 'a mon7"
+
+lemma (in ghom7) own_closed [intro]:
+  "mon7 (subk7 (grp7.mon7 (ghom7.GA \<S>)) K) \<Longrightarrow> x \<in> K \<Longrightarrow> y \<in> K \<Longrightarrow>
+    mon7.mult (grp7.mon7 (ghom7.GA \<S>)) x y \<in> K" sorry
+
+concept 'a dm7 = carrier :: "'a set" + one :: 'a
+concept 'a dg7 = "'a dm7" + inv :: "'a \<Rightarrow> 'a"
+concept 'a dh7 = "'a dm7" + v: "'a dg7" where carrier = carrier one = one inv = "\<lambda>x. x"
+
+axiomatization tag_d :: "'a set \<Rightarrow> bool"
+
+lemma (in dh7) own_view [intro]: "tag_d (dm7.carrier (dg7.dm7 (dh7.v \<S>)))" sorry
+
+ML_val \<open>
+  val ctxt = \<^context>;
+  val _ = OTest.check "a rule about an arbitrary set of its own concept premise has its copy"
+    (OTest.own_has ctxt "ghom7" "mon7.mult (mhom7.MA (ghom7.mhom7");
+  val _ = OTest.check "blast with it on the lower form"
+    (OTest.by_blast ctxt
+      ("ghom7 h \<Longrightarrow> mon7 (subk7 (mhom7.MA (ghom7.mhom7 h)) K) \<Longrightarrow> x \<in> K \<Longrightarrow> y \<in> K \<Longrightarrow> " ^
+        "mon7.mult (mhom7.MA (ghom7.mhom7 h)) x y \<in> K"));
+  val _ = OTest.check "a rule on a view that has the type of the concept has its copy"
+    (OTest.own_has ctxt "dh7" "tag_d (dm7.carrier ?");
+  val _ = OTest.check "blast with it on the structure itself"
+    (OTest.by_blast ctxt "dh7 M \<Longrightarrow> tag_d (dm7.carrier M)");
+\<close>
+
 ML_val \<open>OTest.finish ()\<close>
 
 end

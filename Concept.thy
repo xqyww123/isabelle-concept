@@ -104,6 +104,11 @@ text \<open>An implication and a bounded quantification at the head of a conclus
 
 declare mp [concept_extraction] and bspec [concept_extraction]
 
+text \<open>Membership in a set that is a bare parameter of an instance, as in the closure rules at a
+  substructure, is too general for a declaration that import makes.\<close>
+
+declare [[concept_import_too_general "_ \<in> ?bare_var_X"]]
+
 text \<open>The record that Minilang requests as \<open>Concept.minilang\<close>, without depending on this
   session (INDEX 5.5).  A field whose type changes is registered under a new name.\<close>
 

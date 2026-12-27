@@ -1,6 +1,6 @@
 (*test of the attributes written inside concept_export, which act at the copies
   (ai-artifacts/CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md, its tests 1 to 16; concept B2,
-  2026-12-27)*)
+  2026-12-27), and where a copy is too general (ai-artifacts/CONCEPT_DESIGN_E_IMPORT.md, 5)*)
 theory Inner_Attribute_Test
   imports Concept.Concept
 begin
@@ -1324,6 +1324,79 @@ val _ = ITest.check "rule 7. the note of the host: the terms on the host's varia
     found = [["pre.rel ?\<S>"], ["pre.rel ?\<S>"]]
    end);
 \<close>
+
+
+section \<open>A copy that is too general: withheld beside the mark only where the mark is not read\<close>
+
+text \<open>at pmh.sub the carrier is the variable ?H alone, which the shipped pattern of
+  concept_import_too_general matches.  A declaration of its own is withheld; one written with the
+  mark is made as it is written, beside it and inside it.  use_concept without a name does not
+  read the mark: the declaration beside it is judged, the inner one is made\<close>
+
+axiomatization i1 i2 i3 :: "'a \<Rightarrow> 'a"
+consts zk :: "nat \<Rightarrow> int pmh"
+
+lemma (in pm) i1_in [simp]: "i1 (mult x x) \<in> carrier"
+  sorry
+
+lemma (in pm) i2_in [concept_export [simp]]: "i2 (mult x x) \<in> carrier"
+  sorry
+
+lemma (in pm) i3_in [simp, concept_export [intro]]: "i3 (mult x x) \<in> carrier"
+  sorry
+
+ML \<open>
+fun simp_about ctxt cs =
+  Simplifier.dest_simps (Simplifier.simpset_of ctxt)
+  |> exists (fn (_, th) => forall (fn c => ITest.has_const c th) cs);
+fun intro_about ctxt cs =
+  Classical.dest_decls ctxt (K true)
+  |> exists (fn (th, _) => forall (fn c => ITest.has_const c th) cs);
+
+val ctxt = \<^context>;
+val _ = [("pmh.sub", "sub"), ("zh.sub", "zh")] |> List.app (fn (site, c) =>
+  (ITest.check ("too general, " ^ site ^ ": [simp] alone is withheld")
+    (not (simp_about ctxt ["i1", "sub", c]));
+   ITest.check ("too general, " ^ site ^ ": [concept_export [simp]] is declared and named")
+    (simp_about ctxt ["i2", "sub", c] andalso is_some (ITest.named ctxt (site ^ ".i2_in")));
+   ITest.check ("too general, " ^ site ^ ": [simp, concept_export [intro]]: both, and named")
+    (simp_about ctxt ["i3", "sub", c] andalso intro_about ctxt ["i3", "sub", c] andalso
+      is_some (ITest.named ctxt (site ^ ".i3_in")))));
+val _ = ITest.check "too general, pmh.sub: the copy withheld has its name"
+  (is_some (ITest.named ctxt "pmh.sub.i1_in"));
+\<close>
+
+lemma
+  fixes n :: nat
+  assumes "pmh (zk n)"
+  shows True
+proof -
+  use_concept "pmh (zk n)" by fact
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = ITest.check "too general, use_concept: only the inner declarations"
+      (not (simp_about ctxt ["i1", "zk"]) andalso simp_about ctxt ["i2", "zk"] andalso
+        not (simp_about ctxt ["i3", "zk"]) andalso intro_about ctxt ["i3", "zk"]);
+  \<close>
+  show ?thesis ..
+qed
+
+lemma
+  fixes n :: nat
+  assumes "pmh (zk n)"
+  shows True
+proof -
+  use_concept K: "pmh (zk n)" by fact
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = ITest.check "too general, use_concept K: what is written with the mark, and named"
+      (not (simp_about ctxt ["i1", "zk"]) andalso simp_about ctxt ["i2", "zk"] andalso
+        simp_about ctxt ["i3", "zk"] andalso intro_about ctxt ["i3", "zk"] andalso
+        is_some (ITest.named ctxt "K.sub.i2_in") andalso
+        is_some (ITest.named ctxt "K.sub.i3_in"));
+  \<close>
+  show ?thesis ..
+qed
 
 
 section \<open>zn: an instance declared after the commands\<close>

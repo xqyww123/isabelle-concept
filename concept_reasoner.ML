@@ -176,6 +176,13 @@ sig
   (*a registration that takes effect in the theory alone, at the attribute of position pos*)
   val on_theory: {kind: string, deleted: bool} -> Position.T -> (theory -> theory) ->
     Context.generic -> Context.generic
+  (*the same with the thing named in full in the texts, as "concept_extraction rule" or
+    "concept_import_too_general pattern"*)
+  val on_theory_as: string -> {deleted: bool} -> Position.T -> (theory -> theory) ->
+    Context.generic -> Context.generic
+  (*a deletion: the term tells it from another, the function shows the thing*)
+  val note_deletion_as: string -> Position.T -> term * (theory -> string) -> {found: bool} ->
+    theory -> theory
   (*an attribute whose parser takes the position of its name*)
   val setup_attribute: binding -> (Position.T -> attribute context_parser) -> string -> unit
   val fact_context: Proof.context -> thm -> thm * Proof.context
@@ -3260,30 +3267,31 @@ fun warn_local_context {deleted, in_proofs} what pos =
      else " cannot be added to a local context; it takes effect only in the theory"));
 
 (*What is done in the theory alone: the declaration and the deletion of an extraction rule and
-  of a rule of concept_import_simp, the deletion of an introduction rule, and the declaration of
-  an introduction rule about an arbitrary structure; change: what it does there.  In a proof,
-  and on an assumption of a statement, it is refused where the user writes it.  The application
-  while a locale or a class is read, to an assumption outside a local theory, does nothing: the
-  notes of the locale say so.  pos: where the attribute stands; rule: what the texts call the
-  rule, as "concept_extraction rule"*)
-fun on_theory_as rule {deleted} pos change context =
+  of a rule of concept_import_simp or a pattern of concept_import_too_general, the deletion of an
+  introduction rule, and the declaration of an introduction rule about an arbitrary structure;
+  change: what it does there.  In a proof, and on an assumption of a statement, it is refused
+  where the user writes it.  The application while a locale or a class is read, to an assumption
+  outside a local theory, does nothing: the notes of the locale say so.  pos: where the attribute
+  stands; what: what the texts call the thing, as "concept_extraction rule" or
+  "concept_import_too_general pattern"*)
+fun on_theory_as what {deleted} pos change context =
   (case context of
     Context.Theory thy => Context.Theory (change thy)
   | Context.Proof ctxt =>
       if speaks context then
-        (warn_local_context {deleted = deleted, in_proofs = false} ("A " ^ rule) pos; context)
+        (warn_local_context {deleted = deleted, in_proofs = false} ("A " ^ what) pos; context)
       else if on_level context orelse not (Context_Position.is_visible ctxt) then context
       else if not (Variable.is_body ctxt) andalso Local_Theory.level ctxt = 0 then context
-      else if deleted then error ("Cannot delete a " ^ rule ^ " inside a proof context")
-      else error ("Cannot declare a " ^ rule ^ " inside a proof context"));
+      else if deleted then error ("Cannot delete a " ^ what ^ " inside a proof context")
+      else error ("Cannot declare a " ^ what ^ " inside a proof context"));
 
 fun on_theory {kind, deleted} = on_theory_as (kind ^ " rule") {deleted = deleted};
 
 (*The applications of deletions to the visible theory, each by where the attribute stands and
-  by the proposition.  A deletion written inside a locale is applied to the visible theory once
-  for each interpretation that the locale has there (Locale.add_facts); the later ones of
-  these applications are known by this record.  Nothing after the theory needs it: it is empty
-  at the beginning of each theory*)
+  by the proposition or the pattern.  A deletion written inside a locale is applied to the
+  visible theory once for each interpretation that the locale has there (Locale.add_facts);
+  the later ones of these applications are known by this record.  Nothing after the theory
+  needs it: it is empty at the beginning of each theory*)
 structure Deletions = Theory_Data
 (
   type T = (Position.T * term) list;
@@ -3295,24 +3303,28 @@ val _ =
   Theory.setup (Theory.at_begin (fn thy =>
     if null (Deletions.get thy) then NONE else SOME (Deletions.put [] thy)));
 
-(*A deletion applied to a theory, for the theorem th of the proposition prop.  Where it took
-  nothing out and the theory is visible, it says that th is not declared: so not where a
-  locale that stores the deletion is activated (Locale.activate_facts).  "simp del" says the
-  like of a rule that the simpset has not, in its application to the local theory where the
+(*A deletion applied to a theory.  what: what the text calls the thing deleted, as
+  "concept_intro rule"; key: the term by which Deletions knows it; text: how it is shown.  Where
+  it took nothing out and the theory is visible, it says that the thing is not declared: so not
+  where a locale that stores the deletion is activated (Locale.activate_facts).  "simp del" says
+  the like of a rule that the simpset has not, in its application to the local theory where the
   deletion is written; the rules here are in the theory alone, so three cases differ from it:
   an attribute that ML applies to a theory, and a bundle opened at theory level, warn here and
   not there; a theorem of a locale none of whose instances is declared warns here once for each
   interpretation, there once*)
-fun note_deletion kind pos (prop, th) {found} thy =
+fun note_deletion_as what pos (key, text) {found} thy =
   let val applied = Deletions.get thy in
     if not (Context_Position.is_visible_global thy) orelse
-      member (eq_pair (op =) (op aconv)) applied (pos, prop)
+      member (eq_pair (op =) (op aconv)) applied (pos, key)
     then thy
     else
-     (if found then ()
-      else warning ("Not a declared " ^ kind ^ " rule:\n" ^ Thm.string_of_thm_global thy th);
-      Deletions.put ((pos, prop) :: applied) thy)
+     (if found then () else warning ("Not a declared " ^ what ^ ":\n" ^ text thy);
+      Deletions.put ((pos, key) :: applied) thy)
   end;
+
+(*the same for the theorem th of the proposition prop*)
+fun note_deletion kind pos (prop, th) =
+  note_deletion_as (kind ^ " rule") pos (prop, fn thy => Thm.string_of_thm_global thy th);
 
 
 

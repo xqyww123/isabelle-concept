@@ -4,7 +4,8 @@ The import of the rules of a concept (5.3 of the import plan): a rule of a conce
 variable structure, is copied to a site, an instance, and rewritten to what is written there,
 so that its declarations take effect on that writing.  Here: the notes of the concepts, the
 handlers by which the declarations of a note are judged and declared at a site, the attribute
-concept_import_simp, which changes the selector Simpset, the copy of a rule, the sites with what
+concept_import_simp, which changes the selector Simpset, the attribute concept_import_too_general,
+which declares patterns of copies that get no declaration, the copy of a rule, the sites with what
 they hold, and the calls that keep every site complete.
 
 First version (11.5 of the plan): no case split.
@@ -91,9 +92,9 @@ type note =
 type declaration = {copy: thm, source: Token.src, through_body: bool};
 
 (*What a handler judges at a place: a declaration source of a note on its copy.  general: the
-  rule that the tool has, that of the note or, where its site has not declared it, that of the
-  concept.  fixed: the copy with the variables of the place fixed, which no function renames; holds:
-  whether a concept fact in those variables holds there without a condition*)
+  rule that the tool has, the last on the way to the note that a site could declare
+  (last_declarable).  fixed: the copy with the variables of the place fixed, which no function
+  renames; holds: whether a concept fact in those variables holds there without a condition*)
 type judged =
  {general: thm, copy: thm, source: Token.src, fixed: unit -> thm, holds: term -> bool};
 
@@ -105,7 +106,7 @@ type judged =
   together, before the next deletion and at the end of a call; else one by one, in the order
   of the notes.  part: the part of a rule that the tool matches.  rules: the rules that the tool
   makes of a theorem, each with its premises and the terms that a match binds, by which
-  shows_structure judges a copy; with none every copy passes.  known_by: the
+  shows_structure and withheld judge a copy; with none every copy passes.  known_by: the
   propositions by which the tool knows a rule, so that a deletion finds it.  at_own: what it
   does at the concept's own structure variable (5.3, "the block imports into its own structure
   variable"): nothing; Itself, as at a site, the value for a handler of another tool; what
@@ -141,14 +142,16 @@ type copy = {copy: thm, held: thm list, sources: Token.src list};
 (*Where the copies of a site go as notes.  Global_Instance: nowhere.  View: a view of the
   concept; every copy is a note of the concept.  Body: an instance in the concept; what it
   declares is a note of the concept, under the premise of the concept, which is the term, in
-  the variables of the theorem of the site.  No_Site: a call with no site, in a proof or at the
-  concept's own structure variable; nowhere*)
-datatype kind = Global_Instance | View of string | Body of string * term | No_Site;
+  the variables of the theorem of the site.  No_Site: a call with no site, in a proof; nowhere.
+  Own_Structure: a call with no site, at the concept's own structure variable; nowhere*)
+datatype kind =
+  Global_Instance | View of string | Body of string * term | No_Site | Own_Structure;
 
 fun host_of (View C) = SOME C
   | host_of (Body (C, _)) = SOME C
   | host_of Global_Instance = NONE
-  | host_of No_Site = NONE;
+  | host_of No_Site = NONE
+  | host_of Own_Structure = NONE;
 
 (*a site at an instance in a concept, which takes no note that has been through such an instance*)
 fun at_body_instance (Body _) = true
@@ -595,6 +598,217 @@ fun shows_structure ctxt ({rules, ...}: handler) copy =
         exists (has_structure []) bound
       end)
   end;
+
+
+(* copies that are too general *)
+
+(*The patterns that are declared as too general.  Each is kept beta-eta-contracted, its variables
+  numbered in the order in which they occur and named by what they ask for (asks), so that
+  patterns that differ in the names of variables only are one*)
+structure Too_General = Theory_Data
+(
+  type T = term list;
+  val empty = [];
+  val merge = Library.merge (op aconv);
+);
+
+(*what a variable of a pattern asks for, by its name: ?var_X a variable of a concept premise,
+  ?bare_var_X one that is bare, see too_general; any other nothing*)
+val variableN = "var_";
+val bare_variableN = "bare_var_";
+fun asks x = find_first (fn prefix => String.isPrefix prefix x) [variableN, bare_variableN];
+
+fun stored_pattern pattern =
+  let
+    val pattern' = Envir.beta_eta_contract pattern;
+    val names = rev (Term.add_vars pattern' []) |> map (the_default "x" o asks o #1 o #1);
+  in
+    Concept_Reasoner.canonical pattern'
+    |> Term.map_aterms (fn Var ((_, i), T) => Var ((nth names i, i), T) | t => t)
+  end;
+
+(*a pattern added or deleted, in the theory alone (Concept_Reasoner.on_theory_as).  pos: where
+  the attribute stands*)
+val _ =
+  let
+    fun add pattern = Too_General.map (insert (op aconv) (stored_pattern pattern));
+    (*as "simp del" does, it says so where it takes nothing out*)
+    fun delete pos pattern thy =
+      let
+        val stored = stored_pattern pattern;
+        val found = member (op aconv) (Too_General.get thy) stored;
+      in
+        thy
+        |> found ? Too_General.map (remove (op aconv) stored)
+        |> Concept_Reasoner.note_deletion_as "concept_import_too_general pattern" pos
+            (stored, fn thy => Syntax.string_of_term_global thy (Term.show_dummy_patterns pattern))
+            {found = found}
+      end;
+  in
+    Concept_Reasoner.setup_attribute \<^binding>\<open>concept_import_too_general\<close>
+      (fn pos =>
+        Scan.lift (Args.del >> K true || Scan.option Args.add >> K false) --
+          Args.term_pattern >> (fn (deleted, pattern) =>
+            Thm.declaration_attribute (fn _ =>
+              Concept_Reasoner.on_theory_as "concept_import_too_general pattern"
+                {deleted = deleted} pos ((if deleted then delete pos else add) pattern))))
+      "The concept system copies the rules of a concept to its instances and to the components \
+      \whose type is that concept, and rewrites them into the terms used there; a transparent \
+      \component is replaced by its value. This rewriting can make a rule too general. For \
+      \example, the copy \"group (subgroup ?G ?H) \<Longrightarrow> ?x \<in> ?H \<Longrightarrow> \
+      \?y \<in> ?H \<Longrightarrow> ?x * ?y \<in> ?H\", declared as a simp rule, makes simp try \
+      \to prove \"group (subgroup G H)\" at every goal of the form \"x * y \<in> H\". This \
+      \attribute declares a term pattern: a copy that the pattern matches counts as too general, \
+      \and its declarations (simp, intro, \<dots>) are not applied to it; the copy keeps its \
+      \name. Example: declare [[concept_import_too_general \"_ \<in> ?var_X\"]]. In a pattern, \
+      \a variable named ?var_\<dots> matches only a schematic variable of the copy that occurs \
+      \in one of its concept premises (?H above). A variable named ?bare_var_\<dots> matches \
+      \such a variable only if all its occurrences in the matched part of the rule are at \
+      \positions that declared patterns mark in this way; so it does not match ?H in \
+      \\"rep (subgroup ?G ?H) ?x \<in> ?H\". The system itself declares \"_ \<in> ?bare_var_X\""
+  end;
+
+(*the variables of the concept premises among prems, but those of left_out, by name: a copy, the
+  rules that a tool makes of it and the note for the host differ in the indexes of their
+  variables*)
+fun variables_but left_out thy prems =
+  fold Term.add_vars (filter (Concept_Reasoner.is_concept_premise thy) prems) []
+  |> filter_out (fn ((x, _), _) => member (op =) left_out x);
+
+(*The direction check: whether the tool would try the copy wherever it tries a rule that it has,
+  and ask there for a concept fact about a value that nobody wrote.  So where a rule that the tool
+  makes of the copy is an instance of no rule that it makes of the theorem general, and one of
+  these, as it is or with its structure term ?S on a structure of which the copy speaks, is an
+  instance of it by a match that puts a term that is no variable for a variable of the copy's
+  concept premises: ?H := carrier ?S for ?x \<cdot>\<^bsub>?S\<^esub> ?y \<in> ?H at the subgroups of ?S.
+  What a match binds is compared together*)
+fun more_general ctxt ({rules, ...}: handler) left_out general copy =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val together = Logic.mk_conjunction_list o map Logic.mk_term o #bound;
+    fun bound_of ctxt th = map together (rules ctxt th);
+    val plain = Lazy.lazy (fn () => bound_of ctxt general);
+    val marked = Lazy.lazy (fn () => #1 (marked_parts bound_of ctxt general));
+    fun match p = try (Pattern.match thy p) (Vartab.empty, Vartab.empty);
+    fun widens vars t g =
+      (case match (t, g) of
+        SOME (_, tenv) =>
+          vars |> exists (fn (xi, _) =>
+            (case Vartab.lookup tenv xi of
+              SOME (_, u) => not (is_Var (Envir.beta_eta_contract u))
+            | NONE => false))
+      | NONE => false);
+    (*a rule that the tool has, its variables apart from those of t: as it is, or with ?S on a
+      structure in t; a subterm with a loose bound variable matches no variable*)
+    fun widens_placed vars t g =
+      let val g' = Logic.incr_indexes ([], maxidx_of_term t + 1) g in
+        widens vars t g' orelse
+        Term.add_vars g' [] |> exists (fn v as ((x, _), _) =>
+          x = structure_marker andalso
+          t |> Term.exists_subterm (fn u =>
+            (case match (Var v, u) of
+              SOME env => widens vars t (Envir.subst_term env g')
+            | NONE => false)))
+      end;
+  in
+    rules ctxt copy |> exists (fn rule as {prems, ...} =>
+      let
+        val vars = variables_but left_out thy prems;
+        val t = together rule;
+      in
+        not (null vars) andalso
+        not (exists (fn g => Pattern.matches thy (g, t)) (Lazy.force plain)) andalso
+        exists (widens_placed vars t) (Lazy.force marked)
+      end)
+  end;
+
+(*where a variable stands in what a match binds: at the place of a variable of a declared pattern
+  that asks for something; as the head or an argument of an application of a variable that is no
+  higher-order pattern, which fits any application; elsewhere*)
+datatype place_in_match = Named | Applied | Elsewhere;
+
+(*The pattern test: whether a rule that the tool makes of the copy is too general by what a match
+  of it binds, read alone.  Only the variables of its concept premises count, those of left_out
+  not.  A declared pattern fits a subterm where each of its variables that asks for something gets
+  such a variable; a variable is bare that stands nowhere elsewhere (place_in_match).  The rule is
+  too general where a pattern fits and what asks for a bare variable gets one, or where a bare
+  variable that counts is Applied.  Bound variables are read as fixed ones*)
+fun too_general ctxt ({rules, ...}: handler) left_out copy =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val patterns = Too_General.get thy;
+    fun judge {prems, bound} =
+      let
+        val vars = map Var (variables_but left_out thy prems);
+        (*a pattern that fits t, with what its variables that ask for something get*)
+        fun fit t pattern =
+          (case try (Pattern.match thy (pattern, t)) (Vartab.empty, Vartab.empty) of
+            SOME (_, tenv) =>
+              let
+                val got =
+                  Vartab.dest tenv |> map_filter (fn ((x, _), (_, u)) =>
+                    asks x |> Option.map (rpair (Envir.beta_eta_contract u)));
+              in if forall (member (op =) vars o #2) got then SOME (pattern, got) else NONE end
+          | NONE => NONE);
+        (*the part of a pattern that stands at t, where part stands at the eta-expansion of t*)
+        fun at (Abs _) part = part
+          | at t (Abs (_, _, body)) = (case at t body of part $ _ => part | part => part)
+          | at _ part = part;
+        (*bounds: the bound variables around t, as free ones; applied: t is the head of an
+          application as above, or a variable that is its argument; around: the parts that stand
+          at t of the patterns that fit a term around it*)
+        fun walk bounds applied around t (fits, places) =
+          let
+            val here = map_filter (fit t) patterns;
+            val parts = map (at t) (map #1 here @ around);
+            val fits' = map #2 here @ fits;
+          in
+            (case t of
+              Var _ =>
+                let
+                  val named = exists (fn Var ((x, _), _) => is_some (asks x) | _ => false) parts;
+                  val place = if applied then Applied else if named then Named else Elsewhere;
+                in (fits', (t, place) :: places) end
+            | f $ u =>
+                let
+                  val applied' =
+                    applied orelse
+                    member (op =) vars (head_of t) andalso
+                      not (Pattern.pattern (fold Term.lambda bounds t));
+                in
+                  (fits', places)
+                  |> walk bounds applied' (map_filter (fn p $ _ => SOME p | _ => NONE) parts) f
+                  |> walk bounds (applied' andalso is_Var u)
+                      (map_filter (fn _ $ p => SOME p | _ => NONE) parts) u
+                end
+            | Abs (x, T, body) =>
+                let val (v, body') = Term.dest_abs_global (Abs (Name.internal x, T, body)) in
+                  walk (Free v :: bounds) false
+                    (map_filter (fn Abs (_, _, p) => SOME p | _ => NONE) parts) body'
+                    (fits', places)
+                end
+            | _ => (fits', places))
+          end;
+        val (fits, places) = fold (walk [] false [] o Envir.beta_eta_contract) bound ([], []);
+        fun bare v = not (member (op =) places (v, Elsewhere));
+      in
+        exists (forall (fn (prefix, v) => prefix <> bare_variableN orelse bare v)) fits orelse
+        exists (fn (v, place) => place = Applied andalso member (op =) vars v andalso bare v)
+          places
+      end;
+  in exists judge (rules ctxt copy) end;
+
+(*Whether an addition is withheld from a copy because it is too general, by one of the two tests
+  (5 of CONCEPT_DESIGN_E_IMPORT.md).  generals: the theorems of which the tool has the rules.
+  left_out: names of variables that do not count, so that the answer is for the copy once terms
+  that are no variables are put for them.  Asked of a rule or a copy for a handler that names no
+  rules, the answer is no*)
+fun withheld ctxt handler left_out generals copy =
+  too_general ctxt handler left_out copy orelse
+  exists (fn general => more_general ctxt handler left_out general copy) generals;
+
+
+(* the handlers *)
 
 (*The tag of a copy that an import binds by a name or declares, so that a search can leave it
   out; the copy that a site holds, which of_concept and xOF give, has none*)
@@ -1311,9 +1525,15 @@ datatype step =
   it would be tried on every goal or fact.  The site holds the copy all the same; a view
   passes no such declaration to the host, as the premises are lost at every instance (5 of
   CONCEPT_DESIGN_E_IMPORT.md).  Unshown: an addition that the handler needs, not declared because
-  a match shows no structure or an intro rule leaves a variable without value.  A host gets
-  it all the same: its own instances may have no variable left in those premises*)
-datatype action = Add | Delete | Attribute | Hold | Unshown | Skip;
+  a match shows no structure or an intro rule leaves a variable without value, or withheld, but
+  not once the structure variable of the host has a term.  A host gets it all the same: its own
+  instances may have no variable left in those premises, and put a term for that variable.
+  Stay: an addition that is not declared, and that no host gets, a view's neither: the place has
+  its own copy of a rule with which the site that made the note compares the rule of the note
+  (has_own_copy), or it is withheld, also once the structure variable of the host has a term.
+  A site of the host puts nothing for another variable, so a judgement there could only repeat
+  this one or miss it (3.4, 3.5 of CONCEPT_DESIGN_E_IMPORT.md)*)
+datatype action = Add | Delete | Attribute | Hold | Unshown | Stay | Skip;
 
 fun under (segments: (string * bool) list) b =
   fold_rev (fn (qualifier, mandatory) => Binding.qualify mandatory qualifier) segments b;
@@ -1335,6 +1555,37 @@ fun landing_on thy (s, landing) u =
 (*the concept of the table of a rule: that of its first premise*)
 fun table_concept thy rule = #1 (the (dest_fact thy (Thm.major_prem_of rule)));
 
+(*the table of the note that an identity names, inside a note made of the rule original: that of
+  the rule for a rule of the concept, the host of the site for a note made at a site*)
+fun source_table thy original (Own _) = table_concept thy original
+  | source_table thy _ (Made (name, _)) = the (host_of (#kind (the_site thy name)));
+
+(*The last rule on the way to a note that a site could declare for the tool of h.  The way to a
+  note: the rule of the concept that it comes from, then the rules of the notes made of that in
+  turn at the sites that its identity names, its own the last.  rule: that of the note;
+  compared: see compared_rules.  It is rule where that is the rule of the concept, or shows its
+  structure and is not withheld against compared; else it is the first of compared*)
+fun last_declarable _ _ [] rule = rule
+  | last_declarable ctxt h (compared as general :: _) rule =
+      if shows_structure ctxt h rule andalso not (withheld ctxt h [] compared rule)
+      then rule else general;
+
+(*The rules with which the site that made a note compares the rule of the note for the tool of
+  h: what last_declarable gives for the note that it is made from, and the rule of the concept,
+  original; none for a rule of the concept.  The note is given by its identity*)
+fun compared_rules _ _ _ (Own _) = []
+  | compared_rules ctxt h original (Made (_, id)) =
+      let
+        val thy = Proof_Context.theory_of ctxt;
+        val rule =
+          (case id of
+            Own _ => original
+          | Made _ =>
+              #rule (the (find_first (fn note: note => #id note = id)
+                (notes_of thy (source_table thy original id)))));
+        val general = last_declarable ctxt h (compared_rules ctxt h original id) rule;
+      in distinct Thm.eq_thm_prop [general, original] end;
+
 (*the number of the first concept premise of a rule; 0 for none*)
 fun concept_premise thy rule =
   find_index (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of rule) + 1;
@@ -1350,11 +1601,12 @@ fun concept_premise thy rule =
   (Hold).  A deletion gets no copy: it acts on every copy held under its key, those that this
   call has declared before among them, or, for a handler with deletion_where_added, only where
   the key got its attribute.
-  An addition is declared where its handler needs it and the copy shows its structure
-  (shows_structure).
+  An addition is declared where its handler needs it, it is not withheld (withheld) and the copy
+  shows its structure (shows_structure).
   The inner attributes of a note follow its declarations, the first on the copy, each on what
   the one before left (2 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md); one with a handler is
-  judged as one beside the mark, on the copy, and declared on the theorem at hand; a deletion
+  judged on the copy, as one beside a mark that is read, also in a call without names: neither
+  its need nor whether it is withheld is asked; it is declared on the theorem at hand; a deletion
   among them is handed every copy held under the key where the theorem at hand states the copy,
   else that theorem.  Of the notes of a fact by one name, what the inner attributes of the one
   whose command states the fact leave is bound by the name, else the copy.
@@ -1365,13 +1617,15 @@ fun concept_premise thy rule =
   no names and the mark says nothing.  A copy earns it that is made for an addition anyway, is
   changed, and shows its structure to the tool of one of them, whether the addition is needed
   or not.  prefixes: see site_prefixes.
-  kind: that of the site, No_Site for a call with none.  At a view every copy becomes a note
-  of the host, whether declared there or not, without the declarations on hold, where an
-  addition is left or it is marked; at an instance in a concept, what is declared there or only
-  Unshown, with those declarations, or marked; at both a deletion becomes a note of the host
-  where a note has been made under its key; a site of another kind makes no note.  It gives
-  the steps, the facts to bind, what is held and made and named afterwards, the notes for the
-  host, and the keys of the copies held or named since this call.  A declaration and the note
+  kind: that of the site, No_Site or Own_Structure for a call with none; at Own_Structure nothing
+  is withheld: such a copy is the author's own declaration in another writing of the structure.
+  At a view every copy becomes a note of the host, whether declared there or not, without the
+  declarations on hold and those that Stay, where an addition or an inner attribute is left, or it
+  is marked; at an instance in a concept, what is declared there or only Unshown, with those
+  declarations, has an inner attribute left, or is marked; at both a deletion becomes a note of
+  the host where a note has been made under its key; a site of another kind makes no note.  It
+  gives the steps, the facts to bind, what is held and made and named afterwards, the notes for
+  the host, and the keys of the copies held or named since this call.  A declaration and the note
   for the host get the sources as they go with the copy, or with the rule of that note
   (carried_source).
   make: how a copy is made, as make_copy at the place, given the number of the premise, the
@@ -1388,7 +1642,10 @@ fun import_notes thy
   let
     val ctxt = Proof_Context.init_global thy;
     val at_view = (case kind of View _ => true | _ => false);
-    val at_site = (case kind of No_Site => false | _ => true);
+    val at_own = (case kind of Own_Structure => true | _ => false);
+    val at_site = (case kind of No_Site => false | Own_Structure => false | _ => true);
+    val lookup_chain =
+      Lazy.lazy (fn () => map #1 (group_terms thy (#concept prepared, #term prepared)));
     (*whether the handler of a declaration declares at this place*)
     fun declares_here source =
       (case handler source of
@@ -1418,7 +1675,7 @@ fun import_notes thy
       done with each of its declarations and of its inner attributes, these judged as beside the
       mark*)
     val judged =
-      todo |> map (fn (A, u, fact, note as {rule, sources, inner, origin, ...}: note) =>
+      todo |> map (fn (A, u, fact, note as {id, rule, sources, inner, origin, ...}: note) =>
         let
           (*the rule of the concept, and the term on which it stands here: for a note made
             at a site, that of the note as the fact instantiates it*)
@@ -1476,32 +1733,64 @@ fun import_notes thy
                 (SOME _, SOME {fixed, ...}) =>
                   restates_original ctxt original note (#in_front prepared) fixed holds
               | _ => false));
-          (*the rule that the tool of a declaration has, with which its copy is compared: that of
-            the note; or that of the concept, where the site that made the note has not declared
-            the rule of the note, as a match of it shows no structure*)
-          val generals =
+          (*for each declaration, the rules with which the site that made the note compares the
+            rule of the note*)
+          val compared =
             written |> map (fn source =>
               Lazy.lazy (fn () =>
-                (case (origin, handler source) of
-                  (SOME _, SOME h) => if shows_structure ctxt h rule then rule else original
-                | _ => rule)));
+                (case handler source of
+                  SOME h => compared_rules ctxt h original id
+                | NONE => [])));
+          (*the rule that the tool of a declaration has, with which its copy is compared: the last
+            on the way to the note that a site could declare*)
+          val generals =
+            written ~~ compared |> map (fn (source, compared) =>
+              Lazy.lazy (fn () =>
+                (case handler source of
+                  SOME h => last_declarable ctxt h (Lazy.force compared) rule
+                | NONE => rule)));
+          (*whether the place has its own copy, by its lookup chain, of one of the rules compared,
+            and the rule of the note is more general than that one (step 2 of the order in 5 of
+            CONCEPT_DESIGN_E_IMPORT.md)*)
+          fun has_own_copy h compared =
+            compared |> exists (fn general =>
+              member (op =) (Lazy.force lookup_chain) (table_concept thy general) andalso
+              more_general ctxt h [] general rule);
           val (beside, within) = chop (length sources) (generals ~~ shown);
-          fun decide as_marked source (general, shown) =
+          val (compared_beside, compared_within) = chop (length sources) compared;
+          fun decide as_marked source (compared, (general, shown)) =
             (case (handler source, is_deletion source, copy) of
               (SOME _, true, _) => Delete
-            | (SOME (h as {needed, ...}), false, SOME {copy, fixed, pruned, ...}) =>
+            | (SOME (h as {needed, ...}), false, SOME {copy, fixed, pruned, hosted, ...}) =>
                 if not (as_marked orelse declares_here source) then Skip
                 else if not (null pruned) andalso matched_pruned h rule pruned then Hold
                 else if at_site andalso #1 (Token.name_of_src source) = concept_intro_name andalso
                   Concept_Reasoner.leaves_variable_without_value thy copy
                 then Unshown
                 else if as_marked then Add
+                else if has_own_copy h (Lazy.force compared) then Stay
                 else if Lazy.force restates then Skip
                 else if
                   needed ctxt
                     {general = Lazy.force general, copy = copy, source = source, fixed = fixed,
                      holds = holds}
-                then if Lazy.force shown then Add else Unshown
+                then
+                  let
+                    fun withheld_without left_out =
+                      withheld ctxt h left_out
+                        (distinct Thm.eq_thm_prop [Lazy.force general, original]) copy;
+                    (*a site of the host puts its structure term for the structure variable of the
+                      host, and nothing for another variable*)
+                    fun withheld_at_host () =
+                      let val ((x, _), _) = dest_Var (note_structure thy (#1 (Lazy.force hosted)))
+                      in withheld_without [x] end;
+                  in
+                    if not at_own andalso withheld_without [] then
+                      if is_some (host_of kind) andalso not (withheld_at_host ()) then Unshown
+                      else Stay
+                    else if Lazy.force shown then Add
+                    else Unshown
+                  end
                 else Skip
             | (NONE, _, SOME _) => if as_marked then Attribute else Skip
             | _ => Skip);
@@ -1521,8 +1810,9 @@ fun import_notes thy
           {concept = A, key = copy_key (u', Thm.prop_of original), note = note,
            marked = marked, binding = binding, original = original, copy = copy, earns = earns,
            left_named = is_some binding andalso #states note andalso not (null inner),
-           decided = sources ~~ map2 (decide marked) sources beside,
-           decided_inner = inner ~~ map2 (decide true) inner within, carried = carried}
+           decided = sources ~~ map2 (decide marked) sources (compared_beside ~~ beside),
+           decided_inner = inner ~~ map2 (decide true) inner (compared_within ~~ within),
+           carried = carried}
         end);
 
     (* the named copies *)
@@ -1682,6 +1972,7 @@ fun import_notes thy
                   Skip => I
                 | Hold => I
                 | Unshown => I
+                | Stay => I
                 | Delete =>
                     fold (fn th => declare original Delete source
                         {copy = th, source = source, through_body = through_body'})
@@ -1720,23 +2011,23 @@ fun import_notes thy
               map_filter (fn (source, action) =>
                 if member (op =) actions action then NONE else SOME source);
             (*what the note of the host has of the declarations and the inner attributes, and
-              whether the site makes its rule now: a view from every copy where an addition not
-              on hold is left, an inner attribute is left, or it is marked, an instance in a
-              concept from a copy with an addition that it declares or that is Unshown, with an
-              inner attribute left, or marked.  A note without a copy gives the host its
-              deletions only*)
+              whether the site makes its rule now: a view from every copy where an addition is
+              left that is not on hold and does not Stay, an inner attribute is left, or it is
+              marked, an instance in a concept from a copy with an addition that it declares or
+              that is Unshown, with an inner attribute left, or marked.  A note without a copy
+              gives the host its deletions only*)
             val (kept, kept_inner, makes) =
               (case (kind, copy) of
                 (View _, SOME _) =>
                   let
-                    val kept = sources_but [Hold] decided;
+                    val kept = sources_but [Hold, Stay] decided;
                     val kept_inner = sources_but [Hold] decided_inner;
                   in (kept, kept_inner, marked orelse adds_here kept orelse not (null kept_inner))
                   end
               | (View _, NONE) => (filter is_deletion sources, [], false)
               | (Body _, _) =>
                   let
-                    val kept = sources_but [Skip, Hold] decided;
+                    val kept = sources_but [Skip, Hold, Stay] decided;
                     val kept_inner =
                       if is_some copy then sources_but [Skip, Hold] decided_inner else [];
                   in
@@ -1825,12 +2116,6 @@ fun find_group thy groups (A, u) =
 fun recorded_at thy taken dest on_host =
   these (Symtab.lookup taken dest) |> map (fn (A, g, way) => (A, group_on thy on_host g, way));
 
-(*the table of the note that an identity names, inside a note made of the rule original: that of
-  the rule for a rule of the concept, the host of the site for a note made at a site*)
-fun source_table thy _ original (Own _) = table_concept thy original
-  | source_table _ (sites: site Symtab.table) _ (Made (site, _)) =
-      the (host_of (#kind (the (Symtab.lookup sites site))));
-
 (*Whether a note of the table of the concept C is valid (5.3, "kept complete", what is
   recorded): a rule of the concept is; a note made at a site is where the way by which it has
   come into the table, which is that site and the table of the note that it is made from, is
@@ -1839,7 +2124,7 @@ fun source_table thy _ original (Own _) = table_concept thy original
   is valid or not for every reader alike.  taken: the groups of every destination*)
 fun valid_notes thy taken =
   let
-    val {tables, sites, ...} = Data.get thy;
+    val tables = #tables (Data.get thy);
     val by_id =
       tables |> Symtab.map (fn _ => fn notes: note list =>
         Lazy.lazy (fn () => Idtab.make (map (fn note => (#id note, note)) notes)));
@@ -1851,7 +2136,7 @@ fun valid_notes thy taken =
             val A = table_concept thy original;
             val g = mk_group (SOME (note_structure thy rule), landing);
             (*the table of the note that it is made from*)
-            val B = source_table thy sites original id';
+            val B = source_table thy original id';
             val way: way = (maker, B);
           in
             (case
@@ -1916,7 +2201,6 @@ fun unconditional_instance thy t =
   instance need.  The node equations of a view have no premise*)
 fun provided_elsewhere thy t =
   let
-    val sites = #sites (Data.get thy);
     val name = (case Term.head_of t of Const (c, _) => SOME c | _ => NONE);
     fun counts views =
       (case Option.mapPartial (Concept_Type.get_instance thy) name of
@@ -1942,7 +2226,7 @@ fun provided_elsewhere thy t =
         fun reaches chain [] B _ = member (op =) chain B
           | reaches chain (c :: cs) _ (Made (site, id')) =
               site = c andalso
-                reaches chain cs (source_table thy sites (#1 (the origin)) id') id'
+                reaches chain cs (source_table thy (#1 (the origin)) id') id'
           | reaches _ _ _ _ = false;
       in exists (fn (chain, cs) => reaches chain cs A id) nodes end;
   in excluded end;
@@ -2326,7 +2610,7 @@ fun import_at_own (notes: (string * note) list) thy =
             holds = #holds parts, handler = handler_at_own thy,
             todo = map (fn note => (C, #term prepared, fact, without_inner note)) notes',
             concepts = [C],
-            kind = No_Site, name = "", prefix = NONE, prefixes = [],
+            kind = Own_Structure, name = "", prefix = NONE, prefixes = [],
             stored_facts = Global_Theory.facts_of thy,
             full_name = Sign.full_name thy, named = Symtab.empty,
             copies = the_default Termtab.empty (Symtab.lookup (Own_Copies.get thy) C),
@@ -3092,10 +3376,10 @@ fun sites_of_group thy (A, u) =
   that copy.  A declaration
   that the site has not made is one that its handler did not need there: judged with the
   parameters as variables (a copy that is no simp rule in that form may be one on the
-  instance), or one that the handler makes at no such site; such a note is taken.  A
-  note with a deletion is taken, so that the deletion acts on what the call has declared
-  before it; in a call with a name a marked note is taken, for its name.  above: sites with
-  their terms, see sites_of_group*)
+  instance), one that is withheld or Unshown there, or one that the handler makes at no such
+  site; such a note is taken.  A note with a deletion is taken, so that the deletion acts on what
+  the call has declared before it; in a call with a name a marked note is taken, for its name.
+  above: sites with their terms, see sites_of_group*)
 fun declared_above thy named above ({id, rule, sources, inner, marked, origin, ...}: note) =
   let
     val handled = filter (is_some o get_handler thy) (sources @ inner);
