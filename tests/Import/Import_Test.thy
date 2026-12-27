@@ -2009,13 +2009,251 @@ proof -
   show ?thesis by (rule S.twice[OF xA])
 qed
 
-text \<open>an instance with a parameter and no condition, opened: its site does not declare the
-  copy of a simp rule whose premise has the parameter while its left side has not; a call in
-  a proof on an instance of its term gives that rule, and no note that the site has declared,
-  be it a rule of the concept or a note made at an instance in the concept; of_concept gives
-  the copy that the call has declared, so that it can be deleted.  A rule with such a simp
-  declaration and, in a later note, its deletion beside a declaration that the site makes: the
-  later note is taken too, so the deletion holds\<close>
+text \<open>a simp rule whose premise of its own has a variable that its left side lacks is declared as
+  it is written, at an instance and by use_concept: the simplifier gives that variable its value
+  from the facts at hand, as it does for the rule itself\<close>
+
+concept 'a am = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+
+lemma (in am) am_one_sub [simp]: "x \<in> A \<Longrightarrow> A \<subseteq> carrier \<Longrightarrow> mult x one = x"
+  sorry
+
+concept_instance (in am) asub: am
+  where carrier = H (transparent)  mult = mult (transparent)  one = one (transparent)
+  if h: "H \<subseteq> carrier"
+  for H :: "'a set"
+  sorry
+
+typedecl atk
+consts akc :: "atk set"  akm :: "atk \<Rightarrow> atk \<Rightarrow> atk"  ak1 :: atk
+concept_instance ak: am where carrier = akc (transparent)  mult = akm (transparent)  one = ak1 (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "ak: the copy of a simp rule whose premise has a variable that its left side lacks is declared"
+  (Test.simp_copy \<^context> "ak" "\<lbrakk>?x \<in> ?A; ?A \<subseteq> akc\<rbrakk> \<Longrightarrow> akm ?x ak1 = ?x");
+val _ = Test.check "ak: simp proves the goal of the rule with the facts at hand"
+  (Test.by_simp \<^context> "x \<in> A \<Longrightarrow> A \<subseteq> akc \<Longrightarrow> akm x ak1 = x");
+\<close>
+
+lemma
+  fixes H :: "atk set"
+  assumes h [extract_concepts]: "am (am.asub ak H)"
+  shows True
+proof -
+  use_concept "am (am.asub ak H)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "use_concept: such a copy at a subset of akc is declared"
+      (length (filter (String.isSubstring "\<subseteq> H") (Test.simp_rules \<^context> "ak1 \<equiv>")) = 1);
+    val _ = Test.check "use_concept: simp uses it"
+      (Test.by_simp \<^context> "x \<in> B \<Longrightarrow> B \<subseteq> H \<Longrightarrow> akm x ak1 = x");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a simp or iff copy is not declared where a rewrite rule of it has in its right side a
+  variable that its left side lacks, every such variable in a premise of the rule's own, and no
+  rewrite rule of the rule as it was written has one: the rewriting at the site has taken the
+  variable out of the left side.  The copy keeps its name.  At an instance whose fields drop an
+  argument the left unit becomes such a copy, which would rewrite 0 to a value that the solver
+  finds, and so loop; with a parameter in the premise, no site and no use_concept declares it\<close>
+
+concept 'a lxm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+  + assumes unit [simp]: "one \<in> carrier" "x \<in> carrier \<Longrightarrow> mult one x = x" "x \<in> carrier \<Longrightarrow> mult x one = x"
+
+concept_instance lxz: "'a::zero lxm"
+  where carrier = "{0}" (transparent)  mult = "\<lambda>x y. 0" (transparent)  one = "0" (transparent)
+  by auto
+
+ML \<open>
+val _ = Test.check "lxz: the copy of the left unit is bound by its name, and no simp rule"
+  (exists (fn th => Test.shown \<^context> th = "?x \<in> {0} \<Longrightarrow> 0 = ?x")
+      (Proof_Context.get_thms \<^context> "lxz.lxm.unit") andalso
+    not (Test.has \<^context> "lxz" "= ?x") andalso
+    null (Test.simp_rules \<^context> "\<in> {0} \<Longrightarrow> 0 \<equiv>"));
+val _ = Test.check "lxz: simp proves a goal with a 0"
+  (Test.by_simp \<^context> "(x::int) + 0 = x");
+\<close>
+
+consts lxpc :: "nat \<Rightarrow> nat set"
+
+concept_instance lxp: "nat lxm"
+  where carrier = "lxpc n" (transparent)  mult = "\<lambda>x y. 0" (transparent)  one = "0" (transparent)
+  for n :: nat
+  sorry
+
+ML \<open>
+val _ = Test.check "lxp: with a parameter in the premise, no simp rule at the site"
+  (null (Test.simp_rules \<^context> "\<in> lxpc ?n \<Longrightarrow> 0 \<equiv>"));
+\<close>
+
+lemma True
+proof -
+  use_concept "lxm (lxp 3)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "lxp: none after use_concept either"
+      (null (Test.simp_rules \<^context> "\<in> lxpc 3 \<Longrightarrow> 0 \<equiv>"));
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>a rule written with such a variable keeps its declaration: its copy is a simp rule.  A
+  variable that the site takes out of the left side and that neither side keeps is not looked
+  at: the copy is a simp rule, and simp uses it with a fact at hand\<close>
+
+concept 'a lxg = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a + inv :: "'a \<Rightarrow> 'a"
+  + assumes inv_unique [simp]:
+    "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> mult x y = one \<Longrightarrow> inv x = y"
+
+typedecl lxt
+consts lxt0 :: lxt  lxtp :: "lxt \<Rightarrow> lxt \<Rightarrow> lxt"  lxtn :: "lxt \<Rightarrow> lxt"
+
+concept_instance lxi: "lxt lxg"
+  where carrier = "UNIV" (transparent)  mult = lxtp (transparent)  one = lxt0 (transparent)
+    inv = lxtn (transparent)
+  sorry
+
+concept 'a lxa = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + zero :: 'a
+  + assumes absorb [simp]: "x \<in> carrier \<Longrightarrow> mult zero x = zero"
+
+definition lxkc :: "nat set" where "lxkc = {0, 1}"
+definition lxkz :: "nat \<Rightarrow> nat" where "lxkz n = 0"
+
+concept_instance lxb: "nat lxa"
+  where carrier = "lxkc" (transparent)  mult = "\<lambda>x y. lxkz x" (transparent)  zero = "0" (transparent)
+  by (auto simp: lxkz_def)
+
+ML \<open>
+val _ = Test.check "lxi: the copy of a rule written with such a variable is a simp rule"
+  (Test.simp_copy \<^context> "lxi" "lxtp ?x ?y = lxt0 \<Longrightarrow> lxtn ?x = ?y");
+val _ = Test.check "lxb: a variable left in a premise only: a simp rule"
+  (Test.simp_copy \<^context> "lxb" "?x \<in> lxkc \<Longrightarrow> lxkz 0 = 0");
+val _ = Test.check "lxb: simp uses it with a fact at hand"
+  (Test.by_simp \<^context> "(a::nat) \<in> lxkc \<Longrightarrow> lxkz 0 = 0");
+\<close>
+
+text \<open>through a view whose where clause takes the variable out of the left side: the note goes to
+  the host, and neither the view nor an instance of the host declares it, as the copy is compared
+  with the rule as it was written, not with the view's copy\<close>
+
+concept 'a lxv = carrier :: "'a set" + lk :: 'a
+  + v: "'a lxm" where carrier = carrier  mult = "\<lambda>x y. lk"  one = lk
+
+concept_instance lxvz: "'a::zero lxv"
+  where carrier = "{0}" (transparent)  lk = "0" (transparent)
+  by auto
+
+ML \<open>
+val _ = Test.check "lxv.v: the copy of the left unit goes to the host and is not declared"
+  (Test.passed_on \<^context> "lxv" "= ?x" andalso not (Test.has \<^context> "lxv.v" "= ?x"));
+val _ = Test.check "lxvz: not declared at an instance of the host"
+  (not (Test.has \<^context> "lxvz" "= ?x") andalso
+    null (Test.simp_rules \<^context> "\<in> {0} \<Longrightarrow> 0 \<equiv>"));
+\<close>
+
+text \<open>the copy without a premise: the variable that its left side lacks is in no premise of its
+  own, so it is not of that kind, and it is declared; simp gets no rule that rewrites ()\<close>
+
+concept_instance lxu: "unit lxm"
+  where carrier = "UNIV" (transparent)  mult = "\<lambda>x y. ()" (transparent)  one = "()" (transparent)
+  by auto
+
+ML \<open>
+val _ = Test.check "lxu: the copy without a premise is declared, and simp gets no rule that rewrites ()"
+  (Test.holds \<^context> "lxu" "() = ?x" andalso
+    not (exists (fn (_, th) =>
+        (case try (Logic.dest_equals o Logic.strip_imp_concl o Thm.prop_of) th of
+          SOME (lhs, _) => lhs aconv \<^term>\<open>()\<close>
+        | NONE => false))
+      (Simplifier.dest_simps (Simplifier.simpset_of \<^context>))));
+\<close>
+
+text \<open>a variable of the right side that only a concept premise has is not counted: at a nested
+  concept instance the equation is not declared, as a match shows no structure, it goes to the
+  host, and an instance of the host declares it\<close>
+
+concept 'a lxq = carrier :: "'a set" + lone :: 'a + lpt :: 'a
+  + assumes lone_lpt [simp]: "lone = lpt"
+
+consts lxk0 :: nat  lxf0 :: "'a \<Rightarrow> nat"
+
+concept 'a lxh = carrier :: "'a set" + ltop :: 'a
+
+concept_instance (in lxh) lxn: "nat lxq"
+  where carrier = "{lxk0}" (transparent)  lone = "lxk0" (transparent)
+    lpt = "lxf0 (lxh.ltop \<S>)" (transparent)
+  sorry
+
+concept_instance lxhi: "nat lxh"
+  where carrier = "UNIV" (transparent)  ltop = "7" (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "lxh.lxn: the equation is not declared at the nested concept instance, and goes to the host"
+  (let fun equation s = String.isSubstring "lxk0 = lxf0" s andalso not (String.isSubstring "True" s) in
+    not (exists equation (Test.copies \<^context> "lxh.lxn")) andalso
+    (Test.notes \<^context> "lxh" |> exists (fn {rule, origin, ...} =>
+      is_some origin andalso equation (Test.shown \<^context> rule)))
+  end);
+val _ = Test.check "lxhi: an instance of the host declares it"
+  (length (Test.simp_rules \<^context> "lxk0 \<equiv> lxf0 7") = 1);
+\<close>
+
+text \<open>a rule marked concept_export gets its declaration as written, the user answering for it\<close>
+
+concept 'a lxe = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+
+lemma (in lxe) lx_marked [concept_export, simp]: "x \<in> carrier \<Longrightarrow> mult one (mult one x) = x"
+  sorry
+
+typedecl lxs
+consts lxs0 :: lxs
+
+concept_instance lxem: "lxs lxe"
+  where carrier = "{lxs0}" (transparent)  mult = "\<lambda>x y. lxs0" (transparent)  one = "lxs0" (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "lxem: the marked copy is declared as written"
+  (Test.simp_copy \<^context> "lxem" "?x \<in> {lxs0} \<Longrightarrow> lxs0 = ?x");
+\<close>
+
+text \<open>an iff rule is judged whole: at lxz its copy is bound by its name, and neither half is
+  declared\<close>
+
+lemma (in lxm) lx_iff [iff]: "x \<in> carrier \<Longrightarrow> (mult one x = one) = (x = one)"
+  sorry
+
+ML \<open>
+val _ = Test.check "lxz: the copy of an iff rule is bound by its name, and neither a simp rule nor a classical rule"
+  (Test.fact \<^context> "lxz.lxm.lx_iff" "?x \<in> {0} \<Longrightarrow> (0 = 0) = (?x = 0)" andalso
+    not (Test.has \<^context> "lxz" "(0 = 0) = (?x = 0)") andalso
+    null (Test.simp_rules \<^context> "\<in> {0} \<Longrightarrow> 0 = 0 \<equiv>") andalso
+    null (Test.classical_rules \<^context> "; ?x \<in> {0}\<rbrakk> \<Longrightarrow>"));
+\<close>
+
+text \<open>an instance with a parameter and no condition, opened: its site declares the copy of a simp
+  rule whose premise has the parameter while its left side has not, but not that of a simp rule
+  whose concept premise has the parameter, as a match shows no structure there; a call in a
+  proof on an instance of its term gives that rule, and no note that the site has declared, be
+  it a rule of the concept or a note made at an instance in the concept; of_concept gives the
+  copy that the call has declared, so that it can be deleted.  A rule that the site does not
+  declare, and in a later note its deletion: the call takes the later note too, so the deletion
+  removes the copy that the call has declared\<close>
+
+concept 'a pz = pzv :: "'a set"
+consts pzw :: "'a set \<Rightarrow> 'a pz"
+
+lemma (in monoid) l_one_pz [simp]:
+  "pz (pzw (monoid.carrier \<S>)) \<Longrightarrow> monoid.mult \<S> (monoid.one \<S>) x = x"
+  sorry
+
+lemma (in monoid) l_two_pz [simp]:
+  "pz (pzw (monoid.carrier \<S>)) \<Longrightarrow>
+    monoid.mult \<S> (monoid.one \<S>) (monoid.mult \<S> (monoid.one \<S>) x) = x"
+  sorry
+
+declare (in monoid) l_two_pz [simp del]
 
 lemma (in monoid) l_three [simp]:
   "x \<in> monoid.carrier \<S> \<Longrightarrow>
@@ -2030,8 +2268,10 @@ concept_instance pu: monoid
   sorry
 
 ML \<open>
-val _ = Test.check "pu: the site declares no copy of the simp rule of the left unit"
-  (null (Test.simp_rules \<^context> "\<in> Pow ?A \<Longrightarrow> {} \<union>"));
+val _ = Test.check "pu: the site declares the copy of the simp rule of the left unit"
+  (length (Test.simp_rules \<^context> "\<in> Pow ?A \<Longrightarrow> {} \<union>") = 1);
+val _ = Test.check "pu: the site declares no copy of l_one_pz"
+  (null (Test.simp_rules \<^context> "pz (pzw (Pow ?A))"));
 \<close>
 
 lemma True
@@ -2040,19 +2280,20 @@ proof -
   ML_val \<open>
     val _ = Test.check
       "use_concept on an instance of the term of an opened site: the rule that the site does not declare"
-      (length (Test.simp_rules \<^context> "\<in> Pow {1} \<Longrightarrow> {} \<union>") = 1);
+      (length (Test.simp_rules \<^context> "pz (pzw (Pow {1})) \<Longrightarrow> {} \<union>") = 1);
     val _ = Test.check "and no rule of the concept that the site has declared"
-      (null (Test.simp_rules \<^context> "{} \<in> Pow {1}"));
+      (null (Test.simp_rules \<^context> "{} \<in> Pow {1}") andalso
+        null (Test.simp_rules \<^context> "\<in> Pow {1} \<Longrightarrow> {} \<union>"));
     val _ = Test.check "and no note made at an instance in the concept that the site has declared"
       (null (Test.simp_rules \<^context> "dbl (monoid.sub (pu {1})"));
     val _ = Test.check "and the deletion in a later note of a rule whose simp copy the call has declared holds"
-      (null (Test.simp_rules \<^context> "{} \<union> ({} \<union> ({} \<union>"));
+      (null (Test.simp_rules \<^context> "pz (pzw (Pow {1})) \<Longrightarrow> {} \<union> ({} \<union>"));
     val deleted =
       Context.proof_map
         (Thm.attribute_declaration Simplifier.simp_del
-          @{thm monoid.l_one'[of_concept "monoid (pu {1})"]}) \<^context>;
+          @{thm monoid.l_one_pz[of_concept "monoid (pu {1})"]}) \<^context>;
     val _ = Test.check "and of_concept gives that rule, so it can be deleted"
-      (null (Test.simp_rules deleted "\<in> Pow {1} \<Longrightarrow> {} \<union>"));
+      (null (Test.simp_rules deleted "pz (pzw (Pow {1})) \<Longrightarrow> {} \<union>"));
   \<close>
   show ?thesis ..
 qed
@@ -2086,7 +2327,7 @@ proof -
     val _ = Test.check "use_concept above an opened site, notes made at a view: none that the site has declared"
       (null (Test.simp_rules \<^context> "{} \<in> Pow {1}"));
     val _ = Test.check "use_concept above an opened site, notes made at a view: the rule that the site does not declare"
-      (length (Test.simp_rules \<^context> "\<in> Pow {1} \<Longrightarrow> {} \<union>") = 1);
+      (length (Test.simp_rules \<^context> "pz (pzw (Pow {1})) \<Longrightarrow> {} \<union>") = 1);
   \<close>
   show ?thesis ..
 qed

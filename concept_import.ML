@@ -15,7 +15,8 @@ signature CONCEPT_IMPORT =
 sig
   type declaration = {copy: thm, source: Token.src, through_body: bool}
   type judged =
-   {general: thm, copy: thm, source: Token.src, fixed: unit -> thm, holds: term -> bool}
+   {general: thm, original: thm, copy: thm, source: Token.src, fixed: unit -> thm,
+    holds: term -> bool}
   datatype at_own = Nothing | Itself | Another of handler
   withtype handler =
    {needed: Proof.context -> judged -> bool,
@@ -93,10 +94,12 @@ type declaration = {copy: thm, source: Token.src, through_body: bool};
 
 (*What a handler judges at a place: a declaration source of a note on its copy.  general: the
   rule that the tool has, the last on the way to the note that a site could declare
-  (last_declarable).  fixed: the copy with the variables of the place fixed, which no function
-  renames; holds: whether a concept fact in those variables holds there without a condition*)
+  (last_declarable).  original: the rule of the concept, on which the declaration was written.
+  fixed: the copy with the variables of the place fixed, which no function renames; holds:
+  whether a concept fact in those variables holds there without a condition*)
 type judged =
- {general: thm, copy: thm, source: Token.src, fixed: unit -> thm, holds: term -> bool};
+ {general: thm, original: thm, copy: thm, source: Token.src, fixed: unit -> thm,
+  holds: term -> bool};
 
 (*How the declarations of one attribute are imported.  needed: whether a site needs the
   declaration on the copy; it runs in the context of the theory.  declare: on a theory, on a
@@ -826,18 +829,9 @@ val importedN = "concept_imported";
 val mark_imported = Thm.tag_rule (importedN, "");
 fun is_imported th = Properties.defined (Thm.get_tags th) importedN;
 
-(*not declared though changed: a rewrite rule with the same sides, or with a variable in a
-  premise of its own that a match does not bind; of its concept premises shows_structure asks
-  that*)
+(*not declared though changed: a rewrite rule with the same sides*)
 fun sound_rewrite_rules ctxt copy =
-  let val is_concept_premise = Concept_Reasoner.is_concept_premise (Proof_Context.theory_of ctxt) in
-    rewrite_rules ctxt copy |> forall (fn {prems, lhs, rhs, bound} =>
-      let val own = filter_out is_concept_premise prems in
-        not (lhs aconv rhs) andalso
-        subset (op =) (fold Term.add_vars own [], fold Term.add_vars bound []) andalso
-        subset (op =) (fold Term.add_tvars own [], fold Term.add_tvars bound [])
-      end)
-  end;
+  rewrite_rules ctxt copy |> forall (fn {lhs, rhs, ...} => not (lhs aconv rhs));
 
 (*not declared though changed: a rule that hands the goal back*)
 fun no_premise_is_conclusion copy =
@@ -860,7 +854,26 @@ fun addition_by declare at_own part rules known_by needed : handler =
 
 val addition = addition_by apply_attribute;
 
-fun simp_needed ctxt ({copy, ...}: judged) = sound_rewrite_rules ctxt copy;
+(*whether the simplifier makes of th a rewrite rule with an extra variable on its right side: one
+  that its left side lacks and premises of the rule's own have, without which the simplifier
+  keeps no such rule (mk_rrule of raw_simplifier.ML); of a variable of a concept premise
+  shows_structure asks*)
+fun extra_on_right ctxt th =
+  let val own = filter_out (Concept_Reasoner.is_concept_premise (Proof_Context.theory_of ctxt)) in
+    rewrite_rules ctxt th |> exists (fn {prems, rhs, bound, ...} =>
+      let
+        fun given ts =
+          subset (op =) (Term.add_vars rhs [], fold Term.add_vars ts []) andalso
+          subset (op =) (Term.add_tvars rhs [], fold Term.add_tvars ts []);
+      in not (given bound) andalso given (bound @ own prems) end)
+  end;
+
+(*not declared though changed: also a copy with such a variable where the rule as it was written
+  has none: the rewriting has taken it out of the left side, and the copy would rewrite to a
+  term that no match gives*)
+fun simp_needed ctxt ({original, copy, ...}: judged) =
+  sound_rewrite_rules ctxt copy andalso
+  (not (extra_on_right ctxt copy) orelse extra_on_right ctxt original);
 
 (*at the concept's own structure variable none: there the simpset has the rule in the writing
   that simp gives (5.3, "the block imports into its own structure variable")*)
@@ -1793,8 +1806,8 @@ fun import_notes thy
                 else if Lazy.force restates then Skip
                 else if
                   needed ctxt
-                    {general = Lazy.force general, copy = copy, source = source, fixed = fixed,
-                     holds = holds}
+                    {general = Lazy.force general, original = original, copy = copy,
+                     source = source, fixed = fixed, holds = holds}
                 then
                   let
                     fun withheld_without left_out =
