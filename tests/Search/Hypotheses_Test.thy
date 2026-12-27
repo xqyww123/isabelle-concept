@@ -138,6 +138,82 @@ declare jlt [concept_intro] and jge [concept_intro] and jwr [concept_intro]
 declare hn_kc [concept_intro]
 declare c15 [concept_intro] and r15 [concept_intro] and e15 [concept_intro] and t15 [concept_intro]
 
+text \<open>T11, a variable of functions: the hypothesis of r11f comes back, by r11g and r11h, at the
+  same variable, which is applied to the bound one there.  In r11c to r11e the variable stands
+  alone.\<close>
+
+axiomatization f11 c11 :: "'a kc"
+    and g11 h11 :: "(nat \<Rightarrow> bool) \<Rightarrow> 'a kc"
+    and d11 e11 :: "nat set \<Rightarrow> 'a kc"
+  where r11f: "((\<forall>z. Vf z \<longrightarrow> cQ z) \<Longrightarrow> kc (g11 Vf)) \<Longrightarrow> kc f11"
+    and r11g: "((\<forall>z. Vg z \<longrightarrow> cQ z) \<Longrightarrow> kc (h11 Vg)) \<Longrightarrow> kc (g11 Vg)"
+    and r11h: "((\<forall>z. Vh z \<longrightarrow> cQ z) \<Longrightarrow> kc (g11 Vh)) \<Longrightarrow> kc (h11 Vh)"
+    and r11c: "(Vc \<subseteq> Ai \<Longrightarrow> kc (d11 Vc)) \<Longrightarrow> kc c11"
+    and r11d: "(Vd \<subseteq> Ai \<Longrightarrow> kc (e11 Vd)) \<Longrightarrow> kc (d11 Vd)"
+    and r11e: "(Ve \<subseteq> Ai \<Longrightarrow> kc (d11 Ve)) \<Longrightarrow> kc (e11 Ve)"
+
+declare r11f [concept_intro] and r11g [concept_intro] and r11h [concept_intro]
+declare r11c [concept_intro] and r11d [concept_intro] and r11e [concept_intro]
+
+text \<open>S3, a variable of functions: the hypothesis of xo1_r is that of xo_r at another variable.\<close>
+
+axiomatization xo :: "'a kc" and xo1 xo2 :: "(nat \<Rightarrow> nat) \<Rightarrow> 'a kc"
+  where xo_r: "((\<forall>z. cQ (V z)) \<Longrightarrow> kc (xo1 V)) \<Longrightarrow> kc xo"
+    and xo1_r: "((\<forall>z. cQ (W z)) \<Longrightarrow> kc (xo2 W)) \<Longrightarrow> kc (xo1 V)"
+    and xo2_r: "(\<forall>z. cQ (W z)) \<Longrightarrow> kc (xo2 W)"
+
+declare xo_r [concept_intro] and xo1_r [concept_intro] and xo2_r [concept_intro]
+
+text \<open>More hypotheses that come back at a variable that a rule leaves.  In the constants with x
+  the variable is applied to a bound one, in those with y it stands alone, and both have the
+  same results.
+
+  x16 and y16: two rules lead from kc (xm16 V) back to it, each under a hypothesis of its own,
+  and the proof is by c16, 16 steps away.  Where each round adds its hypothesis again, the
+  search meets the limit on goals before that proof.
+
+  x1tw and y1tw: finite (rtw (qtw 0)) follows from finite Ai and the hypothesis only where one
+  half of the conjunction rewrites the other.  The simplifier does that between two premises,
+  not inside one: it would need the hypothesis twice.  In x2tw and y2tw the halves are two
+  hypotheses.\<close>
+
+axiomatization x16 y16 c16 :: "nat \<Rightarrow> 'a kc"
+    and xm16 :: "(nat \<Rightarrow> nat) \<Rightarrow> 'a kc" and ym16 :: "nat \<Rightarrow> 'a kc"
+  where x16_m: "kc (xm16 V) \<Longrightarrow> kc (x16 n)" and x16_c: "kc (c16 n) \<Longrightarrow> kc (x16 n)"
+    and y16_m: "kc (ym16 v) \<Longrightarrow> kc (y16 n)" and y16_c: "kc (c16 n) \<Longrightarrow> kc (y16 n)"
+    and c16_S: "kc (c16 n) \<Longrightarrow> kc (c16 (Suc n))" and c16_0: "kc (c16 0)"
+    and xm16_P: "((\<forall>z. cP (V z)) \<Longrightarrow> kc (xm16 V)) \<Longrightarrow> kc (xm16 V)"
+    and xm16_Q: "((\<forall>z. cQ (V z)) \<Longrightarrow> kc (xm16 V)) \<Longrightarrow> kc (xm16 V)"
+    and ym16_P: "(cP v \<Longrightarrow> kc (ym16 v)) \<Longrightarrow> kc (ym16 v)"
+    and ym16_Q: "(cQ v \<Longrightarrow> kc (ym16 v)) \<Longrightarrow> kc (ym16 v)"
+
+declare x16_m [concept_intro] and x16_c [concept_intro] and y16_m [concept_intro]
+declare y16_c [concept_intro] and c16_S [concept_intro] and c16_0 [concept_intro]
+declare xm16_P [concept_intro] and xm16_Q [concept_intro]
+declare ym16_P [concept_intro] and ym16_Q [concept_intro]
+
+axiomatization ptw qtw :: "nat \<Rightarrow> nat set" and rtw :: "nat set \<Rightarrow> nat set"
+    and x1tw y1tw x2tw y2tw etw :: "'a kc"
+    and xm1tw xm2tw :: "(nat \<Rightarrow> nat) \<Rightarrow> 'a kc" and ym1tw ym2tw :: "nat \<Rightarrow> 'a kc"
+  where x1tw_r:
+      "((\<forall>z. ptw (V z) = qtw z) \<and> (\<forall>z. rtw (ptw (V z)) = Ai) \<Longrightarrow> kc (xm1tw V)) \<Longrightarrow> kc x1tw"
+    and xm1tw_r:
+      "((\<forall>z. ptw (V z) = qtw z) \<and> (\<forall>z. rtw (ptw (V z)) = Ai) \<Longrightarrow> kc etw) \<Longrightarrow> kc (xm1tw V)"
+    and y1tw_r: "(ptw v = qtw 0 \<and> rtw (ptw v) = Ai \<Longrightarrow> kc (ym1tw v)) \<Longrightarrow> kc y1tw"
+    and ym1tw_r: "(ptw v = qtw 0 \<and> rtw (ptw v) = Ai \<Longrightarrow> kc etw) \<Longrightarrow> kc (ym1tw v)"
+    and x2tw_r:
+      "(\<lbrakk>\<forall>z. ptw (V z) = qtw z; \<forall>z. rtw (ptw (V z)) = Ai\<rbrakk> \<Longrightarrow> kc (xm2tw V)) \<Longrightarrow> kc x2tw"
+    and xm2tw_r:
+      "(\<lbrakk>\<forall>z. ptw (V z) = qtw z; \<forall>z. rtw (ptw (V z)) = Ai\<rbrakk> \<Longrightarrow> kc etw) \<Longrightarrow> kc (xm2tw V)"
+    and y2tw_r: "(\<lbrakk>ptw v = qtw 0; rtw (ptw v) = Ai\<rbrakk> \<Longrightarrow> kc (ym2tw v)) \<Longrightarrow> kc y2tw"
+    and ym2tw_r: "(\<lbrakk>ptw v = qtw 0; rtw (ptw v) = Ai\<rbrakk> \<Longrightarrow> kc etw) \<Longrightarrow> kc (ym2tw v)"
+    and etw_r: "finite (rtw (qtw 0)) \<Longrightarrow> kc etw"
+
+declare x1tw_r [concept_intro] and xm1tw_r [concept_intro]
+declare y1tw_r [concept_intro] and ym1tw_r [concept_intro]
+declare x2tw_r [concept_intro] and xm2tw_r [concept_intro]
+declare y2tw_r [concept_intro] and ym2tw_r [concept_intro] and etw_r [concept_intro]
+
 text \<open>On grp of Search_Test.  T5: sharing across different hypotheses would be wrong, the
   hypothesis first and second.  T6: twin3 and twin4, the two orders of two premises under
   different hypotheses.  T10d: a hypothesis of one premise is not used under another premise of
@@ -257,12 +333,13 @@ fun guarded label f =
 (** the cases **)
 
 (*found: whether a derivation was found, or the tactic gave a state; conditions: those for the
-  user, or the subgoals that the tactic left; keys: of the search, ~1 where not counted;
+  user, or the subgoals that the tactic left; keys, goals: of the search, ~1 where not counted;
   theorem: what prove made of the derivation, or the state; hyps_ok: its hypotheses are among
   the assumptions of the context and the premises of the simplifier there; hhf: its premises
   are in HHF normal form*)
 type seen =
- {found: bool, conditions: string list, keys: int, theorem: string, hyps_ok: bool, hhf: bool};
+ {found: bool, conditions: string list, keys: int, goals: int, theorem: string, hyps_ok: bool,
+  hhf: bool};
 
 val results = Unsynchronized.ref ([]: (string * seen) list);
 
@@ -294,7 +371,7 @@ fun search_case label {closing, unconditional} ctxt s =
           | NONE => (I.Failed I.No_Plan, {keys = ~1, goals = ~1, way = []}))
         else
           Concept_Search.search_with_counts {max_distance = NONE, closing = closing} ctxt goal;
-      val (r, {keys, ...}) = Timeout.apply (Time.fromSeconds 300) search ();
+      val (r, {keys, goals, ...}) = Timeout.apply (Time.fromSeconds 300) search ();
       val _ = out (label ^ ": " ^ S.result ctxt r);
       val seen =
         (case r of
@@ -302,12 +379,12 @@ fun search_case label {closing, unconditional} ctxt s =
             let val th = Concept_Search.prove ctxt value in
               {found = true,
                conditions = map (S.show ctxt) (#conditions (Concept_Search.tidy ctxt value)),
-               keys = keys, theorem = S.show ctxt (Thm.prop_of th), hyps_ok = hyps_ok ctxt th,
-               hhf = hhf th}
+               keys = keys, goals = goals, theorem = S.show ctxt (Thm.prop_of th),
+               hyps_ok = hyps_ok ctxt th, hhf = hhf th}
             end
         | I.Failed _ =>
-            {found = false, conditions = [], keys = keys, theorem = "", hyps_ok = true,
-             hhf = true});
+            {found = false, conditions = [], keys = keys, goals = goals, theorem = "",
+             hyps_ok = true, hhf = true});
     in record label seen end);
 
 (*the proof method on the goal s: the subgoals that it leaves*)
@@ -322,10 +399,10 @@ fun method_case label ctxt s =
       val seen =
         (case result of
           SOME (st', _) =>
-            {found = true, conditions = map (S.show ctxt) (Thm.prems_of st'), keys = ~1,
+            {found = true, conditions = map (S.show ctxt) (Thm.prems_of st'), keys = ~1, goals = ~1,
              theorem = S.show ctxt (Thm.prop_of st'), hyps_ok = hyps_ok ctxt st', hhf = hhf st'}
         | NONE =>
-            {found = false, conditions = [], keys = ~1, theorem = "", hyps_ok = true,
+            {found = false, conditions = [], keys = ~1, goals = ~1, theorem = "", hyps_ok = true,
              hhf = true});
       val _ =
         out (label ^ ": " ^
@@ -338,7 +415,7 @@ fun attribute_case label ctxt s =
     let
       val th = Concept_Fact.prove_proposition ctxt (s, Position.none);
       val seen =
-        {found = true, conditions = map (S.show ctxt) (Thm.prems_of th), keys = ~1,
+        {found = true, conditions = map (S.show ctxt) (Thm.prems_of th), keys = ~1, goals = ~1,
          theorem = S.show ctxt (Thm.prop_of th), hyps_ok = hyps_ok ctxt th, hhf = hhf th};
       val _ = out (label ^ ": premises [" ^ commas (#conditions seen) ^ "]");
     in record label seen end);
@@ -489,6 +566,7 @@ fun run_all ctxt =
       Concept_Type.map_selector_simpset (Simplifier.add_proc \<^simproc>\<open>vn_value\<close>);
     val with_vn_value = Context.proof_map add_vn_value ctxt;
     val thy_with_vn_value = Context.theory_map add_vn_value (Proof_Context.theory_of ctxt);
+    val fourteen = funpow 14 (fn s => "(Suc " ^ s ^ ")") "0";
   in
     (*T9: the goal kc (F5 i) stands under i < n5, which closes the condition of f5: found,
       conditions [], also without conditions and with lookup only.  Without a closing, as before
@@ -553,6 +631,26 @@ fun run_all ctxt =
     (*T11: no plan, at once; 4 keys with one pair, 9 with two (before this design 2 and 3)*)
     search_case "T11, one pair" on ctxt "kc (s11 y)";
     search_case "T11, two pairs" on ctxt "kc (s13 y)";
+    (*T11, a variable of functions, or one that stands alone: no plan, at once; the fourth goal is
+      the second one, its hypothesis a copy: 3 keys, 4 goals*)
+    search_case "T11, a variable of functions" on ctxt "kc f11";
+    search_case "T11, a variable that stands alone" on ctxt "kc c11";
+    (*T11 with two rules and another proof, 16 steps away: found, conditions [], 20 keys,
+      26 goals*)
+    search_case "T11, another proof, a variable of functions" on ctxt
+      ("kc (x16 " ^ fourteen ^ ")");
+    search_case "T11, another proof, a variable that stands alone" on ctxt
+      ("kc (y16 " ^ fourteen ^ ")");
+    (*A copy adds no hypothesis for the closing either: the simplifier has the conjunction once,
+      and the condition is left, shown under both premises; simp leaves the goal.  With the
+      halves as two hypotheses the condition is closed: no subgoal, and simp proves the goal*)
+    List.app (fn (label, s) =>
+        (method_case label ctxt ("finite Ai \<Longrightarrow> " ^ s);
+         simp_case (label ^ ", by simp") Simplifier.asm_full_simp_tac ctxt ("finite Ai \<Longrightarrow> " ^ s)))
+      [("needed twice, a variable of functions", "kc x1tw"),
+       ("needed twice, a variable that stands alone", "kc y1tw"),
+       ("two hypotheses, a variable of functions", "kc x2tw"),
+       ("two hypotheses, a variable that stands alone", "kc y2tw")];
     (*T12: the hypothesis i < ?m keeps its variable; 0 \<le> i is closed for every value: found,
       conditions [], the theorem proved.  i < 5 is not: conditions [\<And>i. i < ?m \<Longrightarrow> i < 5], the
       variable not instantiated*)
@@ -615,6 +713,9 @@ fun run_all ctxt =
     search_case "S2, a solution that rests on no hypothesis" on ctxt "grp (svg G)";
     search_case "S3, a wrapper that is no copy" on ctxt
       "kc (mk5 5 (\<lambda>j. mk5 ?n (\<lambda>i. sq ?n)))";
+    (*S3, a variable of functions: \<forall>z. cQ (?W z) is no copy of \<forall>z. cQ (?V z) in force, so the
+      condition of xo2_r is closed under it: conditions []*)
+    search_case "S3, a variable of functions" on ctxt "kc xo";
     (*W4: the inner wrapper i < n5 has the shape of the outer one, j < n5, but its parameter is
       in the goal kc (F5 i): it is no copy, and the condition i < n5 of f5 is closed under it:
       conditions [].  (A copy may give a value only to a parameter that the goal lacks.)*)
@@ -761,6 +862,28 @@ fun check () =
     found_with "an intersection, lookup only" ["\<And>i. i \<in> Ai \<inter> Bi \<Longrightarrow> i \<in> Ai"];
     no_plan_with "T11, one pair" 4;
     no_plan_with "T11, two pairs" 9;
+    List.app (fn label =>
+        (no_plan_with label 3; expect (label ^ ", its goals") (#goals (seen label) = 4)))
+      ["T11, a variable of functions", "T11, a variable that stands alone"];
+    List.app (fn label =>
+        (found_with label [];
+         expect (label ^ ", its counts")
+          (#keys (seen label) = 20 andalso #goals (seen label) = 26)))
+      ["T11, another proof, a variable of functions",
+       "T11, another proof, a variable that stands alone"];
+    List.app (fn (label, hyp) =>
+        (found_with label
+          ["\<lbrakk>finite Ai; " ^ hyp ^ "; " ^ hyp ^ "\<rbrakk> \<Longrightarrow> finite (rtw (qtw 0))"];
+         expect (label ^ ", by simp")
+          (AList.lookup (op =) (! simps) (label ^ ", by simp") = SOME ("open", "open"))))
+      [("needed twice, a variable of functions",
+        "(\<forall>z. ptw (?V z) = qtw z) \<and> (\<forall>z. rtw (ptw (?V z)) = Ai)"),
+       ("needed twice, a variable that stands alone", "ptw ?v = qtw 0 \<and> rtw (ptw ?v) = Ai")];
+    List.app (fn label =>
+        (found_with label [];
+         expect (label ^ ", by simp")
+          (AList.lookup (op =) (! simps) (label ^ ", by simp") = SOME ("closed", "open"))))
+      ["two hypotheses, a variable of functions", "two hypotheses, a variable that stands alone"];
     found_with "T12, closed" [];
     found_with "T12, left" ["\<And>i. i < ?m \<Longrightarrow> i < 5"];
     found_with "T7, x = y" [];
@@ -794,6 +917,7 @@ fun check () =
     expect "S2, its second premise served"
       (#keys (seen "S2, a solution that rests on no hypothesis") = 2);
     found_with "S3, a wrapper that is no copy" [];
+    found_with "S3, a variable of functions" [];
     found_with "W4, a wrapper of the shape of one in force, its parameter in the goal" [];
     found_with "T7, the equation after the fact" [];
     List.app (fn label =>

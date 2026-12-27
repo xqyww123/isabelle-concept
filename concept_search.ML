@@ -1527,10 +1527,12 @@ fun stands_under thy (outer: wrapper) ({params, hyps}: wrapper) prop : wrapper =
     val idx = fold (Integer.max o Term.maxidx_of_term) (prop :: #hyps outer @ hyps) ~1 + 1;
     val schematic =
       Term.subst_free (map (fn (_, (x, T)) => (Free (x, T), Var ((x, idx), T))) own);
-    (*only the parameters are instantiated: a variable of a rule matches itself*)
+    (*only the parameters are instantiated: a variable of a rule matches itself, up to eta, as
+      Pattern.match binds one that is applied to bound variables*)
     fun only_own (tyenv, tenv) =
       Vartab.forall (fn (v, (S, T)) => T = TVar (v, S)) tyenv andalso
-      Vartab.forall (fn ((x, i), (T, t)) => i = idx orelse t = Var ((x, i), T)) tenv;
+      Vartab.forall (fn ((x, i), (T, t)) =>
+        i = idx orelse Envir.aeconv (t, Var ((x, i), T))) tenv;
     fun onto _ [] = true
       | onto env (h :: hs) =
           exists (fn h' =>
