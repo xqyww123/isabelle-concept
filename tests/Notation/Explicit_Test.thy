@@ -518,4 +518,40 @@ val _ = check ("the columns of a line share the names of the type variables, got
      "Please annotate \"M\" with its type"]));
 \<close>
 
+text \<open>A structure whose type is known only in part is read by the part written, and where no
+  candidate fits, its message is the one for a structure whose type is not known (5.4, 5.5, 12.2;
+  audit N6): all candidates, each with the type it needs for the structure.  So is a variable
+  fixed with such a type.\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val partly_written = message (fn () => Syntax.read_term ctxt "(x::bool) \<oslash>\<^bsub>G::_ om\<^esub> y");
+val _ = keep "a type written in part, no candidate fits" partly_written;
+val _ = check ("a type written in part, no candidate fits: all candidates, got:\n" ^
+    the_default "(none)" partly_written)
+  (partly_written = SOME (cat_lines
+    ["Notation \"\<oslash>\<^bsub>G::_ om\<^esub>\" cannot be resolved: no candidate fits its type \"bool \<Rightarrow> bool \<Rightarrow> bool\"",
+     "Candidates:",
+     "  fto.fop (fof G)  : nat \<Rightarrow> nat \<Rightarrow> nat    (if G :: nat om)",
+     "  fto.fop (fof G)  : int \<Rightarrow> int \<Rightarrow> int    (if G :: int om)",
+     "Please annotate \"G\" with its type"]));
+val partly_nat = Syntax.read_term ctxt "(n::nat) \<oslash>\<^bsub>G::_ om\<^esub> m";
+val _ = check ("a type written in part, the operands decide, got:\n" ^ @{make_string} partly_nat)
+  (partly_nat aconv Syntax.read_term ctxt "fto.fop (fof (G::nat om)) (n::nat) m");
+val ([_], ctxt_partly) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME (Type (\<^type_name>\<open>om\<close>, [dummyT])), NoSyn)] ctxt;
+val fixed_partly =
+  message (fn () => Syntax.read_term ctxt_partly "(x::bool) \<ominus>\<^bsub>G\<^esub> y");
+val _ = keep "a variable fixed with a type written in part, no candidate fits" fixed_partly;
+val _ = check ("a variable fixed with a type written in part: as not fixed, got:\n" ^
+    the_default "(none)" fixed_partly)
+  (fixed_partly = SOME (cat_lines
+    ["Notation \"\<ominus>\<^bsub>G\<^esub>\" cannot be resolved: no candidate fits its type \"bool \<Rightarrow> bool \<Rightarrow> bool\"",
+     "Candidates:",
+     "  intm.bop G  : int \<Rightarrow> int \<Rightarrow> int    (if G :: int om)",
+     "  natm.bop G  : nat \<Rightarrow> nat \<Rightarrow> nat    (if G :: nat om)",
+     "Please annotate \"G\" with its type"]));
+\<close>
+
 end

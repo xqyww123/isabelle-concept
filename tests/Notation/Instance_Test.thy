@@ -1089,8 +1089,9 @@ val _ = check "the type of the structure not known"
 \<close>
 
 text \<open>At the whole of a proposition a candidate is wrapped in its concept (6.11), applied to
-  variables named apart from its own: a variable of a proof named like one of them, \<open>x0__\<close> for
-  \<open>fix x0\<close>, stays in the structure of a line of the message (audit N5).\<close>
+  variables with plain names, named apart from its own: a variable of a proof named like one of
+  them, \<open>fix x0\<close>, stays in the structure of a line of the message, whose binder is then
+  \<open>x0a\<close> (audit N5).  A line to be copied reads back (12.1).\<close>
 
 ML \<open>
 val ([_, _, _], ctxt) =
@@ -1106,9 +1107,34 @@ val _ =
     (two_marks = cat_lines
       ["Ambiguous name \"sub\"",
        "Candidates:",
-       "  \<lambda>x0a__. Instance_Test.group (group.sub (group.sub G x0) x0a__)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group (sub\<^bsub>G\<^esub> x0)\")",
-       "  \<lambda>x0__. Instance_Test.group (group.sub G2 x0__)                  : 'b set \<Rightarrow> bool    (from \"Instance_Test.group G2\")",
+       "  \<lambda>x0a. Instance_Test.group (group.sub (group.sub G x0) x0a)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group (sub\<^bsub>G\<^esub> x0)\")",
+       "  \<lambda>x0. Instance_Test.group (group.sub G2 x0)                  : 'b set \<Rightarrow> bool    (from \"Instance_Test.group G2\")",
        "Please annotate \"sub\" with its type"]);
+\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val marks = "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> group G2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> ";
+val to_copy =
+  the_default "(none)" (message (fn () => Syntax.read_prop ctxt (marks ^ "sub (K::'a set)")));
+val _ =
+  check ("wrapped candidates in lines to be copied, got:\n" ^ to_copy)
+    (to_copy = cat_lines
+      ["Ambiguous name \"sub\"",
+       "Candidates:",
+       "  \<lambda>x0. Instance_Test.group (group.sub G x0)   : 'a set \<Rightarrow> bool    (from \"Instance_Test.group G\", if G :: 'a group)",
+       "  \<lambda>x0. Instance_Test.group (group.sub G2 x0)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group G2\", if G2 :: 'a group)",
+       "Please write one of the above terms"]);
+(*each line, written in place of sub, reads as its candidate*)
+fun copied line expected =
+  let val t = Envir.beta_norm (Syntax.read_prop ctxt (marks ^ "(" ^ line ^ ") (K::'a set)")) in
+    check ("the line " ^ quote line ^ " reads back, got:\n" ^ Syntax.string_of_term ctxt t)
+      (t aconv Syntax.read_prop ctxt (marks ^ expected))
+  end;
+val _ = copied "\<lambda>x0. Instance_Test.group (group.sub G x0)"
+  "Instance_Test.group (group.sub G (K::'a set))";
+val _ = copied "\<lambda>x0. Instance_Test.group (group.sub G2 x0)"
+  "Instance_Test.group (group.sub G2 (K::'a set))";
 \<close>
 
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>

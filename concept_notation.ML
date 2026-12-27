@@ -1575,6 +1575,10 @@ fun is_position (Const ("_type_constraint_", Type ("fun", [T, _]))) =
 fun strip_position (t as c $ u) = if is_position c then strip_position u else t
   | strip_position t = t;
 
+(*a pre-term without the type constraints around it*)
+fun unconstrained (Const ("_type_constraint_", _) $ u) = unconstrained u
+  | unconstrained u = u;
+
 (*parsed terms as a check prepares them before its stages: their sorts, then their positions as
   inference parameters*)
 fun prepare_parsed ctxt =
@@ -2255,7 +2259,7 @@ type placeholder =
   candidates: candidate list, copies: int, copies_written: term list,
   copy_positions: unit -> Position.T list,
   (*the subscript as written, how to print it from the first argument, and whether its
-    type was unknown at lookup (5.4)*)
+    type was not wholly known at lookup (5.4)*)
   form: (term * (term -> term) * bool) form,
   parts: (term -> term -> term) option,
   (*the marks on the written structure, read by type as none of them provides the key (B10): the
@@ -2631,15 +2635,16 @@ fun final_message ctxt
         Explicit_Form w => SOME w
       | Implicit_Form => NONE
       | Emptyset_Index => NONE);
-    (*the written structure is one copy, read by type (R2.3)*)
+    (*the written structure is one copy, read by type, its type not wholly known at -200 (R2.3,
+      5.4)*)
     val whole_copy =
       (case structure_written of
         SOME (_, _, unknown) => unknown
       | _ => false);
     val fitting = filter (is_some o after_copies thy copy_types) candidates;
-    (*R2.3: the structure had no type at -200, and its type now is not one of a candidate: it has
-      no type constructor, or no candidate fits it while one has its type constructor (which then
-      came from the candidates)*)
+    (*R2.3: the structure's type was not wholly known at -200, and its type now is not one of a
+      candidate: it has no type constructor, or no candidate fits it while one has its type
+      constructor (which then came from the candidates or from the part of the type written)*)
     val by_candidates =
       (case structure_type of
         SOME (Type (c, _)) =>
@@ -2670,7 +2675,8 @@ fun final_message ctxt
   in
     if whole_copy andalso by_candidates then
       let
-        val s = #1 (the structure_written);
+        (*the structure without the type written around it, which the first line keeps*)
+        val s = unconstrained (#1 (the structure_written));
         val stock = Config.put folding false ctxt;
         (*a candidate holds for any type arguments: its type variables print as 'a, as in the
           approved text; the parts of a type renamed once, so that the columns share the names*)
@@ -2681,7 +2687,7 @@ fun final_message ctxt
         val rows =
           (if null rest then candidates else rest) |> map (fn {term, ...} =>
             let val pattern' = canonical_tvars (fastype_of term) in
-              (line_of_term stock (Envir.beta_norm (term $ s)),
+              (line_of_term stock (apply [s] term),
                str_free (range_type pattern'),
                "(if " ^ line_of_term ctxt s ^ " :: " ^ str_free (domain_type pattern') ^ ")")
             end)
@@ -3038,11 +3044,12 @@ fun prop_candidate thy n m (cand as {term, source, concept, entry, from, ...}: c
   let
     val copyTs = take n (binder_types (fastype_of term));
     val argTs = take m (drop n (binder_types (fastype_of term)));
-    (*named apart from the frees of term, which Term.lambda would abstract too*)
+    (*plain names, which candidate lines print and the user may write (12.1), named apart from
+      the frees of term, which Term.lambda would abstract too*)
     val (ys, xs) =
       chop (length copyTs) (map Free (Term.variant_bounds term
-        (map_index (fn (i, T) => ("y" ^ string_of_int i ^ "__", T)) copyTs @
-         map_index (fn (i, T) => ("x" ^ string_of_int i ^ "__", T)) argTs)));
+        (map_index (fn (i, T) => ("y" ^ string_of_int i, T)) copyTs @
+         map_index (fn (i, T) => ("x" ^ string_of_int i, T)) argTs)));
     val u = Envir.beta_norm (Term.list_comb (term, ys @ xs));
   in
     (case if length argTs = m then concept_of_application thy u else NONE of
@@ -4107,9 +4114,9 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 val body = close_over I {term = term, copies = pairs} t;
               in Term.betapplys (body, map #2 pairs) end;
           in if null vs then NONE else SOME recover end;
-        fun on_structure put unprovided w S found =
+        fun on_structure put by_type unprovided w S found =
           let val cands = closures S found |> distinct (op aconv o apply2 #term)
-          in resolve (recorded put false) unprovided (parts S cands) (cands, [w]) end;
+          in resolve (recorded put by_type) unprovided (parts S cands) (cands, [w]) end;
         fun by_type unprovided =
           let val S = read_structure ctxt (map #typ (#binders at)) unknown r in
             (case fastype_of (#term S) of
@@ -4144,10 +4151,12 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                       end)
                 end
             | T =>
-                on_structure I unprovided r S (entries_by_type ctxt key (#term S)) (fn () =>
-                  cannot_resolve (message_ctxt ()) ps key (as_written_here r)
-                    (no_concept_provides ctxt key T (Syntax.string_of_typ ctxt T)
-                      (Syntax.string_of_term (message_ctxt ()) (as_written_here r)))))
+                (*a type known only in part, as "_ om": in messages as one not known (5.4, 12.2)*)
+                on_structure I (exists_subtype is_TVar T) unprovided r S
+                  (entries_by_type ctxt key (#term S)) (fn () =>
+                    cannot_resolve (message_ctxt ()) ps key (as_written_here r)
+                      (no_concept_provides ctxt key T (Syntax.string_of_typ ctxt T)
+                        (Syntax.string_of_term (message_ctxt ()) (as_written_here r)))))
           end;
         val same_sources =
           sources |> filter (fn {structure_term, ...} =>
@@ -4206,7 +4215,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 val K' = the_default (#term S) (Concept_Type.under_views_to thy (owner_of thy c) (#term S));
                 fun put u = Const (c, fastype_of (#term S) --> HOLogic.boolT) $ u;
               in
-                on_structure put [] K S (structure_entries ctxt key [c] K') (fn () =>
+                on_structure put false [] K S (structure_entries ctxt key [c] K') (fn () =>
                   cannot_resolve (message_ctxt ()) ps key (as_written_here r)
                     (quote (Long_Name.base_name c) ^ " does not provide " ^ quote (written_key thy key)))
               end
@@ -4549,8 +4558,6 @@ fun whole_statement ctxt t =
       | outside i (Abs (_, _, b)) = outside (i + 1) b
       | outside i (Bound j) = i = j
       | outside _ _ = false;
-    fun unconstrained (Const ("_type_constraint_", _) $ u) = unconstrained u
-      | unconstrained u = u;
     (*a mark means its first argument, as at the exit of a check*)
     fun unmark e =
       (case exact_mark ctxt (unconstrained e) of
