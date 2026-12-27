@@ -2368,7 +2368,9 @@ fun process thy valid (site: site) taken =
              group_of = group_of thy prepared, valid = valid};
         val {steps, bound, copies, made, named, notes, keys} =
           import_notes thy
-           {prepared = prepared, make = make_copy (Lazy.force apart) prepared,
+           {prepared = prepared,
+            (*the fact of the site is taken apart at the first copy of the call*)
+            make = fn i => make_copy (Lazy.force apart) prepared i,
             holds = holds, handler = get_handler thy,
             todo = todo, concepts = map #1 groups,
             kind = #kind site, name = #name site, prefix = SOME (#prefix site),
