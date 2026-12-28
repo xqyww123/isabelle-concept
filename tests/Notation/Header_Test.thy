@@ -10,16 +10,16 @@ ML_file "../thread_messages.ML"
 ML \<open>
 fun check name b = if b then () else error ("Header_Test: failed: " ^ name);
 fun reads ctxt s e = Syntax.read_term ctxt s aconv Syntax.read_term ctxt e;
-(*the commands of a text run on a theory, starting at pos: the error, and the warnings given
-  meanwhile*)
+(*the commands of a text run on a theory, starting at pos: the state after them*)
+fun state_after pos thy text =
+  fold Toplevel.command_exception
+    (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) pos text)
+    (Toplevel.make_state (SOME (Context.Theory thy)));
+(*the same: the error, and the warnings given meanwhile*)
 fun run_at pos thy text =
   let
     val (result, warnings) =
-      Thread_Messages.warnings (fn () =>
-        Exn.result (fn () =>
-          fold Toplevel.command_exception
-            (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) pos text)
-            (Toplevel.make_state (SOME (Context.Theory thy)))) ());
+      Thread_Messages.warnings (fn () => Exn.result (fn () => state_after pos thy text) ());
   in
     ((case result of
         Exn.Res _ => NONE
@@ -460,6 +460,46 @@ val _ = check "5.10: the symbol that it brings, with its structure"
   (stated @{thm ht_ws.c} aconv
     schematic ctxt
       "ht_cg.op5 (ht_host.hpw (hoF (ht_ws.a5 \<S>))) (ht_ws.a5 \<S>) (ht_ws.a5 \<S>) = ht_ws.a5 \<S>");
+\<close>
+
+text \<open>the same with a mark after it, and with the instance's type written around it: the mark
+  finds the head under the type (5.10), so the one with the type is accepted and states what the
+  one without it states.  A probe: each runs on this theory\<close>
+
+ML \<open>
+(*the facts q and c of the concept ht_wy with the assumption q, as stated, and the context they
+  print in; or the error*)
+fun ht_wy q =
+  Exn.result (fn () =>
+    let
+      val ctxt =
+        Proof_Context.init_global (Toplevel.theory_of (state_after Position.none \<^theory>
+          ("concept 'a ht_wy = \"'a ht_magma\" + a5 :: 'a\n" ^
+           "  + assumes q: \"" ^ q ^ "\" and c: \"a5 \<diamond> a5 = a5\"")));
+    in (ctxt, map (stated o Proof_Context.get_thm ctxt) ["ht_wy.q", "ht_wy.c"]) end) ();
+fun shown (Exn.Res (ctxt, ts)) =
+      Protocol_Message.clean_output
+        (cat_lines (map (Print_Mode.setmp [] (Syntax.string_of_term ctxt)) ts))
+  | shown (Exn.Exn exn) = Protocol_Message.clean_output (Runtime.exn_message exn);
+(*the one with the type first: H1.7 below compares each declaration with the last header read
+  under its name, which must not be that of a refused run with the type*)
+val typed = ht_wy "(hpw\<^bsub>hoF a5\<^esub> :: 'a ht_cg) \<lbrakk>structure\<rbrakk>";
+val untyped = ht_wy "hpw\<^bsub>hoF a5\<^esub> \<lbrakk>structure\<rbrakk>";
+val _ =
+  check ("5.10: a type around the instance's name with its structure, a mark after it: as " ^
+      "without the type, got:\n" ^ shown typed ^ "\nwithout the type:\n" ^ shown untyped)
+    (case (typed, untyped) of
+      (Exn.Res (_, ts), Exn.Res (_, us)) => eq_list (op aconv) (ts, us)
+    | _ => false);
+val _ =
+  check ("5.10: the facts with the type, those of ht_ws, got:\n" ^ shown typed)
+    (case typed of
+      Exn.Res (ctxt, ts) =>
+        eq_list (op aconv) (ts, map (schematic ctxt)
+          ["Header_Test.ht_cg (ht_host.hpw (hoF (ht_wy.a5 \<S>)))",
+           "ht_cg.op5 (ht_host.hpw (hoF (ht_wy.a5 \<S>))) (ht_wy.a5 \<S>) (ht_wy.a5 \<S>) = " ^
+             "ht_wy.a5 \<S>"])
+    | Exn.Exn _ => false);
 \<close>
 
 text \<open>the same with the long name of the instance\<close>
@@ -930,6 +970,79 @@ concept 'a ht_c26g = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg ((\<lambd
 concept 'a ht_c26s = "'a ht_magma" + N :: "'a set"
   + op7 :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<boxplus>\<close> 70)
   + assumes q: "ht_cg (hqt (inf (N \<boxplus> N) elems))"
+
+text \<open>a line of 12.2 with an operand, \<open>\<lambda>x0. C (t x0)\<close>, copied as a whole assumption: a redex at
+  the head, refused, the text giving the \<open>C K\<close> to write, which reads; the structure written
+  reads at once.  w3k is an instance of two concepts on \<open>\<S>\<close>, one of them through a class 2
+  assumption.  A line without an operand copies (12.1)\<close>
+
+concept 'a w3b = w3b_c :: "'a set" + assumes w3b_triv: "True"
+concept 'a w3g = "'a w3b" + w3g_d :: "'a set" + assumes w3g_triv: "True"
+concept 'a w3cm = "'a w3b" + assumes w3cm_triv: "True"
+concept_instance (in w3cm) w3k: w3b where w3b_c = "H" (transparent) for H :: "'a set" by -
+concept 'a w3both = "'a w3g" + assumes w3both_ax: "w3cm (w3g.w3b \<S>)"
+concept 'a w3r2 = "'a w3g" + assumes w3r2_triv: "True"
+concept_instance (in w3r2) w3k: w3b where w3b_c = "H \<inter> H" (transparent) for H :: "'a set" by -
+
+ML \<open>
+(*the concept name with a, b of class 2 and the assumption q*)
+fun w3x name q =
+  "concept 'a " ^ name ^ " = \"'a w3g\" + assumes a: \"w3both \<S>\" and b: \"w3r2 \<S>\" and q: \"" ^
+    q ^ "\"";
+val _ =
+  refused \<^theory> "an instance of two concepts on the structure as a whole assumption"
+    (fn msg => msg =
+      cat_lines
+        ["Ambiguous name \"w3k\"",
+         "Candidates:",
+         "  \<lambda>x0. w3b (w3k\<^bsub>w3cm \<S>\<^esub> x0)  : 'a set \<Rightarrow> bool",
+         "  \<lambda>x0. w3b (w3k\<^bsub>w3r2 \<S>\<^esub> x0)  : 'a set \<Rightarrow> bool",
+         "Please write one of the above terms",
+         "At command \"concept\""])
+    (w3x "w3x" "w3k {}");
+val _ =
+  refused \<^theory> "its first line copied: a redex at the head"
+    (fn msg => msg = not_shown "" "q" "w3b (w3k\<^bsub>w3cm \<S>\<^esub> bot)")
+    (w3x "w3x" "(\<lambda>x0. w3b (w3k\<^bsub>w3cm \<S>\<^esub> x0)) {}");
+(*each declares a concept of its own name, as H1.7 below compares each declaration with the last
+  header of its name*)
+fun accepted name text =
+  (case #1 (run \<^theory> text) of
+    NONE => ()
+  | SOME msg => check (name ^ ", got:\n" ^ msg) false);
+val _ = accepted "the text to write" (w3x "w3xa" "w3b (w3k\<^bsub>w3cm \<S>\<^esub> bot)");
+val _ = accepted "the structure written" (w3x "w3xs" "w3k\<^bsub>w3r2 \<S>\<^esub> {}");
+\<close>
+
+concept 'a wp1 = wp1_c :: "'a set" + assumes wp1_triv: "True"
+concept_instance (in wp1) wsame: wp1 where wp1_c = "wp1.wp1_c \<S>" (transparent) by -
+
+text \<open>the two lines of \<open>wsame \<lbrakk>structure: wp1 hB\<rbrakk>\<close>, copied\<close>
+
+concept 'a w3h1 = "'a wp1" + hB :: "'a list wp1"
+  + assumes q: "(wp1 (wp1.wsame hB)) \<lbrakk>structure: wp1 hB\<rbrakk>"
+concept 'a w3h2 = "'a wp1" + hB :: "'a list wp1"
+  + assumes q: "(wp1 (wp1.wsame \<S>)) \<lbrakk>structure: wp1 hB\<rbrakk>"
+
+ML \<open>
+val ctxt = \<^context>;
+fun copied name th expected =
+  check (name ^ ", got: " ^ Syntax.string_of_term ctxt (stated th))
+    (stated th aconv schematic ctxt expected);
+val _ = copied "a line without an operand copied" @{thm w3h1.q} "wp1 (wp1.wsame (w3h1.hB \<S>))";
+val _ = copied "the other line copied" @{thm w3h2.q} "wp1 (wp1.wsame (w3h2.wp1 \<S>))";
+\<close>
+
+text \<open>an instance with an operand as a whole assumption, its type on the head, a mark after it:
+  no class in the header, a concept fact once checked (5.10)\<close>
+
+ML \<open>
+val _ =
+  refused \<^theory> "a whole assumption, the type on the head of an instance with an operand"
+    (fn msg => msg = not_shown "" "q" "ht_cg (hpx N)")
+    ("concept 'a ht_tq = \"'a ht_magma\" + N :: \"'a set\"\n" ^
+     "  + assumes q: \"(hpx :: 'a set \<Rightarrow> 'a ht_cg) N \<lbrakk>structure\<rbrakk>\"");
+\<close>
 
 
 section \<open>7. A qualifier, bare and with a structure\<close>

@@ -2820,6 +2820,56 @@ val _ = entries_are "a concept fact in the argument of a composite name"
   [("Marks_Test.grp", free "G", concept_typ "grp" a, true, otimes)];
 \<close>
 
+text \<open>Two structures of two types, and a name without operands that at the whole of a
+  proposition reads as the one or the other, whichever alone is marked (5.10): an entry each, as
+  for two of one type (design D 14 item 108).  Each followed reads as its structure's.\<close>
+
+concept 'a wp1 = wp1_c :: "'a set" + assumes wp1_triv: "True"
+concept_instance (in wp1) wsub: wp1 where wp1_c = "H" (transparent) for H :: "'a set" by -
+concept_instance (in wp1) wsame: wp1 where wp1_c = "wp1.wp1_c \<S>" (transparent) by -
+
+ML \<open>
+val wp1s = [("A", "'a wp1"), ("A2", "'b wp1")];
+fun on_wp1 x T keys = ("Marks_Test.wp1", free x, concept_typ "wp1" T, true, [("statement", keys)]);
+val each = [on_wp1 "A" a ["wsame"], on_wp1 "A2" b ["wsame"]];
+val _ = entries_are "two structures of two types, a name that reads as each: an entry each"
+  (unmarked \<^context> wp1s [] "wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wsame") each;
+val _ = entries_are "the same as the clause of a lemma"
+  (unmarked \<^context> wp1s ["wp1 A", "wp1 A2"] "wsame") each;
+val _ = entries_are "a name that reads as each, and one that reads as A2's only"
+  (unmarked \<^context> wp1s [] "wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wsame \<Longrightarrow> wsub (K :: 'b set)")
+  [on_wp1 "A" a ["wsame"], on_wp1 "A2" b ["wsame", "wsub"]];
+val _ = entries_are "both marked: no entry"
+  (unmarked \<^context> wp1s []
+    "wp1 A \<lbrakk>structure\<rbrakk> \<Longrightarrow> wp1 A2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> wsame")
+  [];
+(*an entry followed: no entry, read as that structure's*)
+val wp1_ctxt =
+  #2 (Proof_Context.add_fixes
+    [(\<^binding>\<open>A\<close>, SOME \<^typ>\<open>'a wp1\<close>, NoSyn), (\<^binding>\<open>A2\<close>, SOME \<^typ>\<open>'b wp1\<close>, NoSyn)]
+    \<^context>);
+fun followed name s t =
+  let
+    val got =
+      (case Exn.result (Syntax.read_prop wp1_ctxt) s of
+        Exn.Res u =>
+          if u aconv Syntax.read_prop wp1_ctxt t then NONE else SOME (print wp1_ctxt u)
+      | Exn.Exn exn => SOME (Protocol_Message.clean_output (Runtime.exn_message exn)));
+  in
+    entries_are (name ^ ": no entry") (unmarked \<^context> wp1s [] s) [];
+    check (name ^ ": the reading, got:\n" ^ the_default "" got) (is_none got)
+  end;
+val _ = followed "A2 marked"
+  "wp1 A \<Longrightarrow> wp1 A2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> wsame"
+  "wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wp1 (wp1.wsame A2)";
+val _ = followed "A marked"
+  "wp1 A \<lbrakk>structure\<rbrakk> \<Longrightarrow> wp1 A2 \<Longrightarrow> wsame"
+  "wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wp1 (wp1.wsame A)";
+val _ = followed "A2's structure written"
+  "wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wsame\<^bsub>wp1 A2\<^esub>"
+  "wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wp1 (wp1.wsame A2)";
+\<close>
+
 
 section \<open>What Isabelle says of structures left unmarked (9.5, 12.2)\<close>
 
@@ -2973,6 +3023,34 @@ val _ = says "a concept fact that is a view written out (5.10)"
         "as \"grp.mon G\" (line 1) is not marked as an implicit structure",
       "If \"grp.mon G\" is meant, please write \"grp.mon G \<lbrakk>structure\<rbrakk>\" or " ^
         "\"\<otimes>\<^bsub>mon G\<^esub>\""]]);
+(*structures of two types, a name without operands that reads as each alone (5.10, design D 14
+  item 108)*)
+val _ = says "two structures of two types, a name that reads as each: a warning each"
+  ("lemma fixes A :: \"'a wp1\" and A2 :: \"'b wp1\" " ^
+    "shows \"wp1 A \<Longrightarrow> wp1 A2 \<Longrightarrow> wsame\" oops")
+  (false, [one_key "A" "wp1 A" "wsame", one_key "A2" "wp1 A2" "wsame"]);
+val A_marked =
+  message (fn () => Syntax.read_prop wp1_ctxt
+    "wp1 A \<lbrakk>structure\<rbrakk> \<Longrightarrow> wp1 A2 \<Longrightarrow> wsame \<Longrightarrow> wsub (K :: 'b set)");
+val _ =
+  check ("the one of the other type marked: Isabelle's error, then the text of A2, got:\n" ^
+      A_marked)
+    (A_marked = cat_lines
+      ["Type unification failed", "",
+       "Type error in application: incompatible operand type", "",
+       "Operator:  wsub :: 'a set \<Rightarrow> 'a wp1", "Operand:   K :: 'b set", "",
+       one_key_bare "A2" "wp1 A2" "wsub"]);
+val both_marked =
+  message (fn () => Syntax.read_prop wp1_ctxt
+    "wp1 A \<lbrakk>structure\<rbrakk> \<Longrightarrow> wp1 A2 \<lbrakk>structure\<rbrakk> \<Longrightarrow> wsame");
+val _ =
+  check ("both marked: the ambiguity of 5.10, got:\n" ^ both_marked)
+    (both_marked = cat_lines
+      ["Ambiguous name \"wsame\"",
+       "Candidates:",
+       "  wp1 (wp1.wsame A)   : bool    (from \"wp1 A\")",
+       "  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")",
+       "Please write one of the above terms"]);
 val _ = says "a text with two parse trees: one warning, from the command's check"
   (fix_S ^ "shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (false, [on_S]);
 (*alone the conclusion reads by times; with the other propositions x is of type 'a*)

@@ -3090,14 +3090,15 @@ fun prop_candidate thy n m (cand as {term, source, concept, entry, from, ...}: c
   end;
 
 (*The concepts C such that a structure term, read but not as a proposition, reads as C e at the
-  whole e of Trueprop e (6.11 step 2): that of each candidate of the placeholder at its head, or
-  its own.*)
+  whole e of Trueprop e (6.11 step 2): that of each candidate of the placeholder at its head, with
+  the operands applied to it under any written type (5.10), or its own.*)
 fun proposition_concepts thy placeholders e =
   (case strip_comb (Type.strip_constraints e) of
-    (Var (xi, _), _) =>
+    (Var (xi, _), args) =>
       (case Vartab.lookup placeholders xi of
-        SOME ({candidates, copies, operands, ...}: placeholder) =>
-          candidates |> map_filter (Option.map #2 o #wrapped o prop_candidate thy copies operands)
+        SOME ({candidates, copies, ...}: placeholder) =>
+          candidates
+          |> map_filter (Option.map #2 o #wrapped o prop_candidate thy copies (length args - copies))
           |> distinct (op =)
       | NONE => [])
   | _ => the_list (concept_of_application thy e));
@@ -4427,12 +4428,12 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           | NONE => env);
         val copy = is_some number andalso exists (fn {bracket, ...} => bracket = number) (#marks env);
         val a = structure_arg m;
-        (*5.10: after a whole proposition e with a trigger at its head, no C K, the mark is C e,
-          for the concept C that every candidate reading as a concept fact gives, known once e is
-          read*)
+        (*5.10: after a whole proposition e with a trigger at its head under any written type, no
+          C K, the mark is C e, for the concept C that every candidate reading as a concept fact
+          gives, known once e is read*)
         val proposition =
           kind = Mark andalso not (whole m at) andalso is_none (concept_fact thy a) andalso
-          whole_proposition at andalso is_some (dest_trigger_comb a);
+          whole_proposition at andalso is_some (dest_trigger_comb (Type.strip_constraints a));
         val written =
           if proposition then NONE
           else if kind = Bracket orelse whole m at then
