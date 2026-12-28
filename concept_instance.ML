@@ -15,6 +15,9 @@ sig
   val instance_cmd: spec -> local_theory -> Proof.state
   val axioms_cmd: local_theory -> Proof.state
   val waiting_here: Context.generic -> string list
+  datatype assigned = Clause of int | Member of string
+  val equalities_of: Proof.context ->
+    {path: string list, stored: assigned, given: int, routes: (string * string) option} list list
   val is_family: theory -> string -> bool
   val declare_family: binding -> theory -> theory
   val members_of_family: theory -> string -> string list
@@ -594,12 +597,14 @@ type membership =
   source or the value of a component, as the texts quote it.  The context holds the marks of
   the declaration: every later reading of it is made from this context.  remake: the same
   context made in another local theory of the same place, for satisfies_concept_axioms: a
-  context does not pass from one command to another*)
+  context does not pass from one command to another.  numbers: for each of wheres, its number
+  among the clauses as written, the term after = first*)
 type reading =
  {context: Proof.context, remake: local_theory -> Proof.context, binding: binding,
   host: (string * term) option,
   concept: Concept_Type.parent, params: term list, conditions: (binding * term) list,
-  wheres: Concept_Type.wheres, written: written, clauses: (Position.T * string) list,
+  wheres: Concept_Type.wheres, numbers: int list, written: written,
+  clauses: (Position.T * string) list,
   member: membership option};
 
 fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec) lthy : reading =
@@ -848,14 +853,16 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
       end;
     (*where the types of the member that is continued do not fit, the type layer reports
       them, and these clauses are not judged*)
-    val marked_kept =
-      (case (family, continued) of
-        (SOME a, SOME c) =>
-          filter_out (fn (clause as (path, _), _) =>
-            (case major_walk thy D (map #1 path) of
-              SOME (node, _) => not fits orelse says_nothing a c node clause
-            | NONE => false)) marked_clauses
-      | _ => marked_clauses);
+    val numbered = map_index I marked_clauses;
+    val (numbers, marked_kept) =
+      split_list
+        (case (family, continued) of
+          (SOME a, SOME c) =>
+            filter_out (fn (_, (clause as (path, _), _)) =>
+              (case major_walk thy D (map #1 path) of
+                SOME (node, _) => not fits orelse says_nothing a c node clause
+              | NONE => false)) numbered
+        | _ => numbered);
     val kept = map #1 marked_kept;
     val member =
       family |> Option.map (fn a =>
@@ -867,7 +874,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     {context = context, remake = remake, binding = b', host = host, concept = p_D',
      params = params,
      conditions = conditions,
-     wheres = map swap marked_kept,
+     wheres = map swap marked_kept, numbers = numbers,
      written =
       {host = Option.map #1 host, concept = p_D',
        if_ =
@@ -1784,16 +1791,44 @@ val _ =
 type defining = {name: string, defined: Pretty.T list, now: local_theory -> Proof.state,
   later: local_theory -> Proof.state};
 
+(*what an equality is about, for each of its fields: the path of the field; what assigned the
+  value stored, a clause by its number among the clauses as written, the term after = first, or
+  the member continued; the clause of the other value; the routes of the two values where one
+  clause gives both (CONCEPT_DESIGN_C_INSTANCE.md 15)*)
+datatype assigned = Clause of int | Member of string;
+type about = {path: string list, stored: assigned, given: int, routes: (string * string) option};
+
+(*put on the context of the goal of the equalities as stated; the contexts of its proof inherit
+  it*)
+structure Equalities_About = Proof_Data(type T = about list list fun init _ = []);
+val equalities_of = Equalities_About.get;
+
+(*of the equalities of the type layer, for a reading*)
+fun about_of ({numbers, member, ...}: reading) (equalities: Concept_Type.equality list) =
+  equalities |> map (#about #> map (fn {path, stored, given} =>
+    let
+      val (assigned, routes) =
+        (case stored of
+          SOME {clause, route} =>
+            (Clause (nth numbers clause),
+              if clause = #clause given
+              then SOME (apply2 (space_implode ".") (route, #route given)) else NONE)
+        | NONE =>
+            let val {family, continued, ...} = the member
+            in (Member (member_name family (#name (#2 (the continued)))), NONE) end);
+    in {path = path, stored = assigned, given = nth numbers (#clause given), routes = routes} end));
+
 (*The obligation of a declaration, from the equalities of the values that were not found the
-  same, which are stated in ctxt; define defines the constant from their theorems.  Without
-  equalities the rest is stated at once; else the equalities are, and at the end of their proof
-  the rest waits for satisfies_concept_axioms*)
-fun obligation_of place equalities ctxt
+  same, which are stated in ctxt with what they are about; define defines the constant from
+  their theorems.  Without equalities the rest is stated at once; else the equalities are, and
+  at the end of their proof the rest waits for satisfies_concept_axioms*)
+fun obligation_of place reading (equalities: Concept_Type.equality list) ctxt
     (define: thm list -> local_theory -> defining * local_theory) lthy =
   if null equalities then
     let val ({now, ...}, lthy') = define [] lthy in now lthy' end
   else
     ctxt
+    |> Equalities_About.put (about_of reading equalities)
     |> Proof.theorem NONE (fn proved => fn _ =>
         let
           val ({name, defined, later, ...}, lthy') = define (flat proved) lthy;
@@ -1802,7 +1837,7 @@ fun obligation_of place equalities ctxt
               (defined @ pretty_waiting (extern_instance lthy' name));
           val waiting = {name = name, place = place, state = later};
         in lthy' |> Local_Theory.raw_theory (Waiting.map (cons waiting)) end)
-      (map (fn prop => [(prop, [])]) equalities);
+      (map (fn {prop, ...} => [(prop, [])]) equalities);
 
 fun place_here lthy = Option.map #1 (host_of "satisfies_concept_axioms" lthy);
 
@@ -1915,7 +1950,7 @@ fun member_cmd rewrites
         ({name = member_name a D, defined = defined, now = state_now, later = state_later},
           lthy')
       end;
-  in obligation_of NONE equalities ctxt0 defining lthy end;
+  in obligation_of NONE reading equalities ctxt0 defining lthy end;
 
 fun defined_cmd rewrites
     (reading as {context, remake, binding = b', host, concept as (_, D), params, conditions,
@@ -2033,7 +2068,7 @@ fun defined_cmd rewrites
       in
         ({name = c, defined = defined, now = state_now, later = state_later}, lthy')
       end;
-  in obligation_of (Option.map #1 host) equalities assumed defining lthy end;
+  in obligation_of (Option.map #1 host) reading equalities assumed defining lthy end;
 
 fun instance_cmd (spec as {rewrites, ...}: spec) lthy : Proof.state =
   let

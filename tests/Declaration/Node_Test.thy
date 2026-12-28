@@ -486,6 +486,13 @@ ML \<open>
         (I.def_sub ("eo3", "of") \<^type_name>\<open>eo3\<close> "'a pair_order" [("v", "G")] []) thy)
       ["order.carrier (pair_order.o1 G) = order.carrier (pair_order.o2 G)",
        "order.le (pair_order.o1 G) = order.le (pair_order.o2 G)"];
+  (*the two values of one clause, by their routes*)
+  val _ =
+    EQ.expect_about
+      (EQ.start false false true ("eo3", "of2") ([I.a], \<^type_name>\<open>eo3\<close>)
+        [("G", "'a pair_order")] [("v", "G")] [] thy)
+      [[EQ.value_at "od.carrier" (SOME (0, "v.o1.carrier")) (0, "v.o2.carrier")],
+       [EQ.value_at "od.le" (SOME (0, "v.o1.le")) (0, "v.o2.le")]];
   (*a header, however, cannot give v by a view whose o1 and o2 may differ: the closure of its
     node equations would reach od by two terms*)
   val twice =

@@ -440,6 +440,33 @@ ML \<open>
   val _ = named_when_done (waiting "e") (waiting "e" ^ axioms);
   val _ = named_when_done (bq ^ "context group begin") (bq ^ bq_axioms);
 
+  (*what the equalities of the open goal of a text are about: for each subgoal, for each field,
+    what assigned the value stored, the clause of the other value, the routes; clauses by their
+    number among those written, the term after = first; nothing in the usual obligation*)
+  fun about_after thy text =
+    Concept_Instance.equalities_of (Proof.context_of (Toplevel.proof_of (state_after thy text)));
+  fun equalities_after thy =
+    map (map (fn {stored, given, routes, ...} => (stored, given, routes))) o about_after thy;
+  val _ =
+    \<^assert>
+      (equalities_after \<^theory>
+        ("concept_instance e: ordered_group where carrier = \"UNIV :: int set\"\n" ^
+          "  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"  ord.carrier = \"{x. True}\"\n" ^
+          "  ord.le = \"(\<le>)\"") =
+        [[(Concept_Instance.Clause 0, 4, NONE)]]);
+  val _ =
+    \<^assert>
+      (equalities_after \<^theory>
+        ("concept_instance e: ordered_group = oge where carrier = \"UNIV :: int set\"\n" ^
+          "  ord.carrier = \"{x. True}\"") =
+        [[(Concept_Instance.Clause 1, 2, NONE)]]);
+  val _ =
+    \<^assert>
+      (null (equalities_after \<^theory>
+        ("concept_instance e: monoid where carrier = \"UNIV :: int set\"  mult = \"(+)\"\n" ^
+          "  one = \"0\"")));
+  val _ = \<^assert> (null (equalities_after \<^theory> (waiting "e" ^ "satisfies_concept_axioms")));
+
   (*in a theory that imports one where a declaration waits, nothing waits*)
   val waits = Toplevel.theory_of (state_after \<^theory> (waiting "e"));
   val _ = check (complaint waits axioms) "no error";
@@ -978,6 +1005,9 @@ text \<open>A member that defines no constant: its values are compared with thos
 
 concept 'a sg = S :: "'a set" + G: "'a group"
 concept 'a sg2 = "'a sg"
+concept 'a sg3 = "'a sg" + T :: "'a set"
+concept 'a pset = s1 :: "'a set" + s2 :: "'a set"
+concept 'a po2 = c :: "'a set" + p: "'a pset" where s1 = c  s2 = c
 concept_family fs
 
 concept_instance fs: "'a sg" where S = "sxf K" (transparent)  G = K (transparent)  if K: "'a group"
@@ -990,6 +1020,34 @@ text \<open>A member that defines no constant: concept_instance asks for the equ
 ML \<open>
   val fs2 = "fs: \"'a sg2\" where S = \"sxf (pickg K)\" for K :: \"'a group\"";
   val _ = check (the_goal \<^theory> fs2) "sxf K = sxf (pickg K)";
+  (*the value stored is the member's, also where a clause that restates the member is set aside
+    and for a member with a constant*)
+  val _ =
+    \<^assert>
+      (equalities_after \<^theory> ("concept_instance " ^ fs2) = [[(Concept_Instance.Member "fs.sg", 0, NONE)]]);
+  val _ =
+    \<^assert>
+      (equalities_after \<^theory>
+          ("concept_instance fs: \"'a sg2\" where sg = \"fs.sg K\"  S = \"sxf (pickg K)\"\n" ^
+            "  for K :: \"'a group\"") =
+        [[(Concept_Instance.Member "fs.sg", 1, NONE)]]);
+  val _ =
+    \<^assert>
+      (equalities_after \<^theory>
+          ("concept_instance fs: \"'a sg3\" where S = \"sxf (pickg K)\"  T = \"{}\"\n" ^
+            "  for K :: \"'a group\"") =
+        [[(Concept_Instance.Member "fs.sg", 0, NONE)]]);
+  (*one clause gives a field two values: the routes; two subgoals, one list each*)
+  val _ =
+    \<^assert>
+      (map (map (fn {path, stored, given, routes} => (path, stored, given, routes)))
+          (about_after \<^theory> "concept_instance e4: po2 where p = \"P\" for P :: \"nat pset\"") =
+        [[(["c"], Concept_Instance.Clause 0, 0, SOME ("p.s1", "p.s2"))]]);
+  val _ =
+    \<^assert>
+      (equalities_after \<^theory>
+          "concept_instance e5: po2 where c = \"{0::nat}\"  p = \"P\" for P :: \"nat pset\"" =
+        [[(Concept_Instance.Clause 0, 1, NONE)], [(Concept_Instance.Clause 0, 1, NONE)]]);
   (*the texts at the ends of the two commands: by the name of the member, not of the member
     continued*)
   val (msg, printed) =

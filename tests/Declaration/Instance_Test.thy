@@ -8,7 +8,8 @@ struct
   fun path s = map (rpair Position.none) (space_explode "." s);
   fun qb q n = Binding.qualify true q (Binding.name n);
   (*equalities as printed*)
-  fun stated thy = map (Protocol_Message.clean_output o Syntax.string_of_term_global thy);
+  fun stated thy (equalities: Concept_Type.equality list) =
+    map (Protocol_Message.clean_output o Syntax.string_of_term_global thy o #prop) equalities;
   (*raised where step one of define_instance gives equalities to prove, as printed*)
   exception Equalities of string list;
   (*define of step one, which is to give no equalities to prove*)
@@ -1156,8 +1157,10 @@ text \<open>A value given to a field that is not found the same as the one store
   define_instance gives the equality stored = given (CONCEPT_DESIGN_C_INSTANCE.md 5), each side
   as compared where the selector Simpset changes it by more than beta-eta, else as it stands, both
   as they stand where the steps do not suffice; the fields in their order, for one field the
-  clauses in theirs, aconv duplicates once.  define makes the instance with theorems of them,
-  proved where the conditions are assumed; each counts as a value agreed under the conditions\<close>
+  clauses in theirs, aconv duplicates once, each with the values it stands for: the field, and
+  the clause of each value by its number in where_, others counted, with the route to the field
+  through it.  define makes the instance with theorems of them, proved where the conditions are
+  assumed; each counts as a value agreed under the conditions\<close>
 
 ML \<open>
 structure EQ =
@@ -1187,11 +1190,21 @@ struct
             else NONE} thy;
     in (equalities, define, if conditional then assumed else ctxt) end;
   (*the equalities read in the context of step one*)
-  fun expect (equalities, _, ctxt) props =
-    \<^assert> (eq_list (op aconv) (equalities, map (Syntax.read_prop ctxt) props));
+  fun expect (equalities: Concept_Type.equality list, _, ctxt) props =
+    \<^assert> (eq_list (op aconv) (map #prop equalities, map (Syntax.read_prop ctxt) props));
+  (*the values that each equality stands for*)
+  fun expect_about (equalities: Concept_Type.equality list, _, _) abouts =
+    \<^assert> (map #about equalities = abouts);
+  (*a value compared at the field of this path: the clause of the stored one, none where it is
+    taken over, and that of the given one, each by its number with the route through it*)
+  fun value_at path stored given =
+    let fun clause_route (i, route) = {clause = i, route = space_explode "." route} in
+      {path = space_explode "." path, stored = Option.map clause_route stored,
+       given = clause_route given}
+    end;
   (*define with each equality proved by tac in that context*)
-  fun finish tac (equalities, define, ctxt) =
-    define (map (fn prop => Goal.prove ctxt [] [] prop (tac o #context)) equalities);
+  fun finish tac (equalities: Concept_Type.equality list, define, ctxt) =
+    define (map (fn {prop, ...} => Goal.prove ctxt [] [] prop (tac o #context)) equalities);
   fun auto ctxt = Clasimp.auto_tac (Simplifier.add_simps @{thms fun_eq_iff add.commute} ctxt);
   val monoid = ([I.intT], \<^type_name>\<open>monoid\<close>);
 end
@@ -1210,6 +1223,11 @@ setup \<open>fn thy =>
          ("mult", "\<lambda>x y. y + x"), ("carrier", "{x. True}"), ("carrier", "{x. True}")];
     val _ = EQ.expect step ["UNIV = {x :: int. True}", "(+) = (\<lambda>x y :: int. y + x)"];
     val _ =
+      EQ.expect_about step
+        [[EQ.value_at "carrier" (SOME (0, "carrier")) (4, "carrier"),
+          EQ.value_at "carrier" (SOME (0, "carrier")) (5, "carrier")],
+         [EQ.value_at "mult" (SOME (1, "mult")) (3, "mult")]];
+    val _ =
       EQ.expect (monoid "n" [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0"), ("one", "0")]) [];
   in #2 (EQ.finish EQ.auto step thy) end\<close>
 
@@ -1225,6 +1243,17 @@ setup \<open>fn thy =>
 lemma "monoid.carrier eqw.m = UNIV" by simp
 lemma "monoid.mult eqw.m = (+)" by simp
 lemma "monoid.mult eqw.e x y = y + x" by simp
+
+text \<open>the number of a clause in where_ counts others = t\<close>
+
+setup \<open>fn thy =>
+  let
+    val step =
+      EQ.start false false true ("eqw", "o") EQ.monoid []
+        [("others", "eqw.m"), ("carrier", "UNIV"), ("carrier", "{x. True}")] [] thy;
+    val _ = EQ.expect step ["UNIV = {x :: int. True}"];
+    val _ = EQ.expect_about step [[EQ.value_at "carrier" (SOME (1, "carrier")) (2, "carrier")]];
+  in thy end\<close>
 
 text \<open>two values that the steps do not suffice to compare: as they stand\<close>
 
@@ -1253,6 +1282,7 @@ setup \<open>fn thy =>
     val step =
       EQ.start false true false ("eqf", "monoid2") EQ.monoid [] [("carrier", "{x. True}")] [] thy;
     val _ = EQ.expect step ["UNIV = {x :: int. True}"];
+    val _ = EQ.expect_about step [[EQ.value_at "carrier" NONE (0, "carrier")]];
     val ({instance = {name, ...}, term}, thy') = EQ.finish EQ.auto step thy;
     val _ = \<^assert> (name = \<^const_name>\<open>eqf.monoid\<close> andalso term aconv \<^term>\<open>eqf.monoid\<close>);
     val _ = \<^assert> (length (Concept_Type.instances thy') = length (Concept_Type.instances thy));
@@ -1264,6 +1294,18 @@ setup \<open>fn thy =>
 
 lemma "group.monoid eqf.group = eqf.monoid" by simp
 lemma "monoid.carrier (group.monoid eqf.group) = UNIV" by simp
+
+text \<open>a value stored from the clause walking the major chain: its route runs through the clause\<close>
+
+setup \<open>fn thy =>
+  let
+    val step =
+      EQ.start false false true ("eqw", "g") ([I.intT], \<^type_name>\<open>group\<close>) []
+        [("monoid", "eqf.monoid"), ("carrier", "{x. True}"), ("inv", "uminus")] [] thy;
+    val _ = EQ.expect step ["UNIV = {x :: int. True}"];
+    val _ =
+      EQ.expect_about step [[EQ.value_at "carrier" (SOME (0, "monoid.carrier")) (1, "carrier")]];
+  in thy end\<close>
 
 text \<open>A source that rests on an equality proved has the premise concept x, none where the
   hidden field of x is True (eqo.a), also where nothing is assumed and the proof uses nothing

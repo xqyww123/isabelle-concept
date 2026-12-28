@@ -221,12 +221,18 @@ sig
   val get_member: theory -> string -> member option
   val members: theory -> (string * member) list
   val passed_to: theory -> string -> term list -> term list
+  type equality =
+   {prop: term,
+    about:
+     {path: string list, stored: {clause: int, route: string list} option,
+      given: {clause: int, route: string list}} list}
   val define_instance: Proof.context ->
     {family: string option, name: binding, define: bool, concept: parent, params: term list,
      where_: wheres, premises: term list,
      conditions: {assumed: Proof.context option, given: thm -> thm -> thm list} option} ->
     theory ->
-    {equalities: term list, define: thm list -> theory -> {instance: instance, term: term} * theory}
+    {equalities: equality list,
+     define: thm list -> theory -> {instance: instance, term: term} * theory}
 end;
 
 structure Concept_Type: CONCEPT_TYPE =
@@ -1270,10 +1276,10 @@ fun gives_directly _ _ (_, _, Given_Leaf _) _ = true
       is_prefix (op =) (map_filter (fn ((seg, _), m) => if m then NONE else SOME seg)
         (path ~~ major)) (leaf_path thy p j);
 
-(*a value that a where clause of an instance gives a leaf: the clause by its number and its
-  path; directly: as gives_directly says*)
+(*a value that a where clause of an instance gives a field: the clause by its number in read
+  and its path; sub: the path of the field below the clause's; directly: as gives_directly says*)
 type given_value =
- {value: term, clause: int, path: (string * Position.T) list, directly: bool};
+ {value: term, clause: int, path: (string * Position.T) list, sub: string list, directly: bool};
 
 (*the value stored for a leaf of an instance: that of the member of the family that the
   instance continues, or one that a clause gives*)
@@ -5285,6 +5291,13 @@ fun add_implication c th thy =
   whether it is transparent: marked (transparent)*)
 type wheres = (bool * ((string * Position.T) list * string)) list;
 
+(*an equality to prove, with the values it stands for, as define_instance says*)
+type equality =
+ {prop: term,
+  about:
+   {path: string list, stored: {clause: int, route: string list} option,
+    given: {clause: int, route: string list}} list};
+
 (*the constant x :: params => D, its value built from the where clauses, its hidden field the
   conjunction of the premises.  A node that a clause gives as a whole has the term of the
   clause as its source.  The node of the major chain that the instance has a source for is
@@ -5303,8 +5316,10 @@ type wheres = (bool * ((string * Position.T) list * string)) list;
   of the values given to a field that are not found the same as the one stored, each side as
   compared where the selector Simpset changes it by more than beta-eta, else as it stands; both
   as they stand where they are not told apart.  The fields in their order, for one field the
-  clauses in theirs, aconv duplicates once.  define, given theorems of these in their order, does
-  the rest on the same theory.
+  clauses in theirs, aconv duplicates once, each with the values it stands for in that order:
+  the path of the field, and the clause of each value by its number in where_ with the route
+  to the field through it; none for the stored one where it is taken over from a member.
+  define, given theorems of these in their order, does the rest on the same theory.
   Without define, which the caller passes only when a member of the family provides the node
   of D itself and no clause walks the major chain alone, no constant is made: the given values
   are compared with those of that member, which is returned; the theorems are not used.
@@ -5330,10 +5345,13 @@ fun define_instance ctxt
     val xname = Binding.long_name_of b;
     val dname = Long_Name.base_name (#2 p_D);
     val leaves_D = flat_leaves thy p_D;
-    val (marked_others, marked_clauses) =
-      List.partition (fn (_, ([("others", _)], _)) => true | _ => false) where_;
+    fun is_others (_, ([("others", _)], _)) = true
+      | is_others _ = false;
+    val (marked_others, marked_clauses) = List.partition is_others where_;
     val clauses = map #2 marked_clauses;
     val others = map #2 marked_others;
+    (*the number in where_ of each clause, by its number in read*)
+    val numbers = filter_out (is_others o nth where_) (0 upto length where_ - 1);
     (*whether each clause is transparent, by its number in read, and whether others = t is*)
     val marks = map #1 marked_clauses;
     val others_mark = (case marked_others of (mark, _) :: _ => mark | [] => false);
@@ -5368,9 +5386,11 @@ fun define_instance ctxt
     (*the values that the clauses give the leaves, in the order written*)
     val given: (int * given_value) list =
       flat (map_index (fn (i, (entry as (path, _, g), t)) =>
-        map (fn (j, v) =>
-          (j, {value = v, clause = i, path = path, directly = gives_directly thy p_D entry j}))
-          (given_values thy g t)) read);
+        map2 (fn (j, v) => fn (_, sub) =>
+          (j,
+           {value = v, clause = i, path = path, sub = sub,
+            directly = gives_directly thy p_D entry j}))
+          (given_values thy g t) (given_leaves thy g)) read);
 
     (*of the clauses walking the major chain alone, the one with the fewest steps, which covers
       the most of the major chain, the first written among equal ones: its number*)
@@ -5522,19 +5542,29 @@ fun define_instance ctxt
     fun as_compared th =
       if Envir.beta_eta_contract (Thm.term_of (Thm.lhs_of th)) aconv Thm.term_of (Thm.rhs_of th)
       then Thm.reflexive (Thm.lhs_of th) else th;
+    (*the clause of a value by its number in where_, and the route to the field through it*)
+    fun clause_route ({clause, path, sub, ...}: given_value) =
+      {clause = nth numbers clause, route = map #1 path @ sub};
     (*the values that are not found the same as the ones stored, the fields in their order and
       for one field the clauses in theirs: the stored value and the given one, each == itself as
-      the equality to prove states it; as they stand where they are not told apart*)
+      the equality to prove states it; as they stand where they are not told apart.  With the
+      field and the clauses of the two, none for the stored one where it is taken over*)
     val unproved =
-      sort (int_ord o apply2 #1) comparisons |> map_filter (fn (j, ({value, ...}, result)) =>
+      sort (int_ord o apply2 #1) comparisons |> map_filter (fn (j, (v as {value, ...}, result)) =>
         (case result of
           Agree _ => NONE
         | Differ sides => SOME (apply2 as_compared sides)
         | Undecided =>
-            SOME (apply2 (Thm.reflexive o Thm.cterm_of ctxt) (the (stored_term j), value))));
+            SOME (apply2 (Thm.reflexive o Thm.cterm_of ctxt) (the (stored_term j), value)))
+        |> Option.map (rpair
+          {path = leaf_path thy p_D j,
+           stored = (case stored j of SOME (Written u) => SOME (clause_route u) | _ => NONE),
+           given = clause_route v}));
     (*stored = given, the two as stated*)
     val equality = HOLogic.mk_Trueprop o HOLogic.mk_eq o apply2 (Thm.term_of o Thm.rhs_of);
-    val equalities = distinct (op aconv) (map equality unproved);
+    val equalities =
+      map (apfst equality) unproved |> partition_eq (op aconv o apply2 #1)
+      |> map (fn group => {prop = #1 (hd group), about = map #2 group});
     (*the equation of a value that is the same as the one stored, but not as it stands*)
     fun agreed_equation (Agree th) = if Thm.is_reflexive th then NONE else SOME th
       | agreed_equation _ = NONE;
@@ -5713,14 +5743,15 @@ fun define_instance ctxt
           equality as stated*)
         fun agreement (sides as (l, r)) =
           let
-            val proved = the (AList.lookup (op aconv) (equalities ~~ ths) (equality sides));
+            val proved =
+              the (AList.lookup (op aconv) (map #prop equalities ~~ ths) (equality sides));
             val stated =
               Thm.cterm_of ctxt (Logic.mk_equals (apply2 (Thm.term_of o Thm.rhs_of) sides));
           in
             Thm.transitive l
               (Thm.transitive (stating stated (mk_meta_eq proved)) (Thm.symmetric r))
           end;
-        val agreed = agreed @ map agreement unproved;
+        val agreed = agreed @ map (agreement o #1) unproved;
         (*the values agreed; one agreed under conditions under concept x in their place, which
           gives them*)
         val agreed' =
