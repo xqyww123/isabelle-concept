@@ -462,29 +462,39 @@ val _ = check "5.10: the symbol that it brings, with its structure"
       "ht_cg.op5 (ht_host.hpw (hoF (ht_ws.a5 \<S>))) (ht_ws.a5 \<S>) (ht_ws.a5 \<S>) = ht_ws.a5 \<S>");
 \<close>
 
-text \<open>the same with a mark after it, and with the instance's type written around it: the mark
-  finds the head under the type (5.10), so the one with the type is accepted and states what the
-  one without it states.  A probe: each runs on this theory\<close>
+text \<open>the same with a mark after it, and with the instance's type written around it: the head is
+  found under the type (5.10), so the one with the type is accepted and states what the one
+  without it states; without the mark too.  A probe: each runs on this theory\<close>
 
 ML \<open>
-(*the facts q and c of the concept ht_wy with the assumption q, as stated, and the context they
-  print in; or the error*)
-fun ht_wy q =
+(*the facts of the concept of the name that the text declares on thy, as stated, and the context
+  they print in; or the error*)
+fun facts_of thy name text facts =
   Exn.result (fn () =>
     let
-      val ctxt =
-        Proof_Context.init_global (Toplevel.theory_of (state_after Position.none \<^theory>
-          ("concept 'a ht_wy = \"'a ht_magma\" + a5 :: 'a\n" ^
-           "  + assumes q: \"" ^ q ^ "\" and c: \"a5 \<diamond> a5 = a5\"")));
-    in (ctxt, map (stated o Proof_Context.get_thm ctxt) ["ht_wy.q", "ht_wy.c"]) end) ();
+      val ctxt = Proof_Context.init_global (Toplevel.theory_of (state_after Position.none thy text));
+    in (ctxt, map (stated o Proof_Context.get_thm ctxt o prefix (name ^ ".")) facts) end) ();
+(*the facts q and c of the concept of the name with the assumption q*)
+fun ht_w name q =
+  facts_of \<^theory> name
+    ("concept 'a " ^ name ^ " = \"'a ht_magma\" + a5 :: 'a\n" ^
+     "  + assumes q: \"" ^ q ^ "\" and c: \"a5 \<diamond> a5 = a5\"") ["q", "c"];
 fun shown (Exn.Res (ctxt, ts)) =
       Protocol_Message.clean_output
         (cat_lines (map (Print_Mode.setmp [] (Syntax.string_of_term ctxt)) ts))
   | shown (Exn.Exn exn) = Protocol_Message.clean_output (Runtime.exn_message exn);
+(*the facts of the concept of the name are those of ht_ws*)
+fun ht_ws_facts name (Exn.Res (ctxt, ts)) =
+      let val a5 = name ^ ".a5 \<S>" in
+        eq_list (op aconv) (ts, map (schematic ctxt)
+          ["Header_Test.ht_cg (ht_host.hpw (hoF (" ^ a5 ^ ")))",
+           "ht_cg.op5 (ht_host.hpw (hoF (" ^ a5 ^ "))) (" ^ a5 ^ ") (" ^ a5 ^ ") = " ^ a5])
+      end
+  | ht_ws_facts _ (Exn.Exn _) = false;
 (*the one with the type first: H1.7 below compares each declaration with the last header read
   under its name, which must not be that of a refused run with the type*)
-val typed = ht_wy "(hpw\<^bsub>hoF a5\<^esub> :: 'a ht_cg) \<lbrakk>structure\<rbrakk>";
-val untyped = ht_wy "hpw\<^bsub>hoF a5\<^esub> \<lbrakk>structure\<rbrakk>";
+val typed = ht_w "ht_wy" "(hpw\<^bsub>hoF a5\<^esub> :: 'a ht_cg) \<lbrakk>structure\<rbrakk>";
+val untyped = ht_w "ht_wy" "hpw\<^bsub>hoF a5\<^esub> \<lbrakk>structure\<rbrakk>";
 val _ =
   check ("5.10: a type around the instance's name with its structure, a mark after it: as " ^
       "without the type, got:\n" ^ shown typed ^ "\nwithout the type:\n" ^ shown untyped)
@@ -493,13 +503,12 @@ val _ =
     | _ => false);
 val _ =
   check ("5.10: the facts with the type, those of ht_ws, got:\n" ^ shown typed)
-    (case typed of
-      Exn.Res (ctxt, ts) =>
-        eq_list (op aconv) (ts, map (schematic ctxt)
-          ["Header_Test.ht_cg (ht_host.hpw (hoF (ht_wy.a5 \<S>)))",
-           "ht_cg.op5 (ht_host.hpw (hoF (ht_wy.a5 \<S>))) (ht_wy.a5 \<S>) (ht_wy.a5 \<S>) = " ^
-             "ht_wy.a5 \<S>"])
-    | Exn.Exn _ => false);
+    (ht_ws_facts "ht_wy" typed);
+val typed_whole = ht_w "ht_wz" "(hpw\<^bsub>hoF a5\<^esub> :: 'a ht_cg)";
+val _ =
+  check ("5.10: a type around the instance's name with its structure, no mark: the facts of " ^
+      "ht_ws, got:\n" ^ shown typed_whole)
+    (ht_ws_facts "ht_wz" typed_whole);
 \<close>
 
 text \<open>the same with the long name of the instance\<close>
@@ -1033,15 +1042,36 @@ val _ = copied "a line without an operand copied" @{thm w3h1.q} "wp1 (wp1.wsame 
 val _ = copied "the other line copied" @{thm w3h2.q} "wp1 (wp1.wsame (w3h2.wp1 \<S>))";
 \<close>
 
-text \<open>an instance with an operand as a whole assumption, its type on the head, a mark after it:
-  no class in the header, a concept fact once checked (5.10)\<close>
+text \<open>an instance with an operand as a whole assumption, its type on the head, with a mark after
+  it and without: of the class that its check reads, so accepted, and stated as without the type
+  (5.10)\<close>
 
 ML \<open>
+(*the fact q of the concept of the name with the assumption q, with the type on the head and
+  without it: the same, the instance's concept fact; the one with the type declared first, for H1.7
+  below*)
+fun as_without_type name typed untyped =
+  let
+    fun ht_q q =
+      facts_of \<^theory> name
+        ("concept 'a " ^ name ^ " = \"'a ht_magma\" + N :: \"'a set\"\n" ^
+         "  + assumes q: \"" ^ q ^ "\"") ["q"];
+    val (t, u) = (ht_q typed, ht_q untyped);
+    fun fact ctxt =
+      schematic ctxt
+        ("Header_Test.ht_cg (ht_magma.hpx (" ^ name ^ ".ht_magma \<S>) (" ^ name ^ ".N \<S>))");
+  in
+    check (name ^ ": with the type on the head as without it, the instance's concept fact, got:\n" ^
+        shown t ^ "\nwithout the type:\n" ^ shown u)
+      (case (t, u) of
+        (Exn.Res (_, ts), Exn.Res (ctxt, us)) =>
+          eq_list (op aconv) (ts, us) andalso eq_list (op aconv) (us, [fact ctxt])
+      | _ => false)
+  end;
 val _ =
-  refused \<^theory> "a whole assumption, the type on the head of an instance with an operand"
-    (fn msg => msg = not_shown "" "q" "ht_cg (hpx N)")
-    ("concept 'a ht_tq = \"'a ht_magma\" + N :: \"'a set\"\n" ^
-     "  + assumes q: \"(hpx :: 'a set \<Rightarrow> 'a ht_cg) N \<lbrakk>structure\<rbrakk>\"");
+  as_without_type "ht_tq" "(hpx :: 'a set \<Rightarrow> 'a ht_cg) N \<lbrakk>structure\<rbrakk>"
+    "hpx N \<lbrakk>structure\<rbrakk>";
+val _ = as_without_type "ht_tr" "(hpx :: 'a set \<Rightarrow> 'a ht_cg) N" "hpx N";
 \<close>
 
 
@@ -1214,14 +1244,17 @@ definition ht_abel :: bool where "ht_abel = (elems = {})"
 end
 
 ML \<open>
+(*the head is found through a type written on it (5.10)*)
 val _ =
-  refused \<^theory> "12.3: a concept that is also a name, at the head of an assumption"
-    (fn msg => msg =
-      cat_lines
-        ["The assumption \"ab\" applies \"ht_abel\" to \"\<S>\", but \"ht_abel\" is both a concept " ^
-          "and a name in concept \"ht_magma\". Please write \"Header_Test.ht_abel \<S>\" for the concept",
-         "At command \"concept\""])
-    "concept 'a ht_ab9 = \"'a ht_magma\" + assumes ab: \"ht_abel \<S>\"";
+  [("", "ht_abel \<S>"), (", a type on its head", "(ht_abel :: 'a ht_abel \<Rightarrow> bool) \<S>")]
+  |> List.app (fn (what, ab) =>
+    refused \<^theory> ("12.3: a concept that is also a name, at the head of an assumption" ^ what)
+      (fn msg => msg =
+        cat_lines
+          ["The assumption \"ab\" applies \"ht_abel\" to \"\<S>\", but \"ht_abel\" is both a concept " ^
+            "and a name in concept \"ht_magma\". Please write \"Header_Test.ht_abel \<S>\" for the concept",
+           "At command \"concept\""])
+      ("concept 'a ht_ab9 = \"'a ht_magma\" + assumes ab: \"" ^ ab ^ "\""));
 \<close>
 
 

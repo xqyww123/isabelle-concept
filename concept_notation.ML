@@ -1871,6 +1871,12 @@ fun read_structure ctxt bound_types T K : structure_term =
     | _ => {term = whole, copies = [(whole, K)]})
   end;
 
+(*T with its inference parameters ordinary schematic type variables, at indices from i*)
+fun schematic_parameters i =
+  Term.map_atyps (fn U as TVar ((x, j), S) =>
+      if Type_Infer.is_param (x, j) then TVar ((unprefix "?" x, i + j), S) else U
+    | U => U);
+
 (*The structure K of a mark of the concept c, read (R6.1, R6.2): at the type written for it,
   checked, else at the type of c where its type is no more than a variable.  The inference
   parameters that the reading leaves open are schematic type variables: in the structure of a
@@ -1880,11 +1886,7 @@ fun read_mark_structure ctxt bound_types c K written_type =
     val scheme = Logic.varifyT_global (#scheme (Concept_Type.the_info (Proof_Context.theory_of ctxt) c));
     val T = the_default scheme (Option.mapPartial (checked_type ctxt) written_type);
     val {term, copies} = read_structure ctxt bound_types T K;
-    val i = Term.maxidx_of_term term + 1;
-    val schematic =
-      Term.map_types (Term.map_atyps (fn U as TVar ((x, j), S) =>
-          if Type_Infer.is_param (x, j) then TVar ((unprefix "?" x, i + j), S) else U
-        | U => U));
+    val schematic = Term.map_types (schematic_parameters (Term.maxidx_of_term term + 1));
   in {term = schematic term, copies = map (apfst schematic) copies} end;
 
 (*The structures of the block that the context lies in, each with its concept: the structure of
@@ -2003,6 +2005,10 @@ type candidate =
 
 (*the type pattern of a candidate at its position (E2): the type of its term*)
 fun pattern_of (g: candidate) = fastype_of (#term g);
+
+(*a candidate with another term and what it was before 6.11 step 2*)
+fun with_term term wrapped ({source, concept, entry, from, ...}: candidate) : candidate =
+  {term = term, source = source, concept = concept, entry = entry, from = from, wrapped = wrapped};
 
 (*a candidate from the table of a concept, not of an instance*)
 fun of_a_concept thy ({concept, ...}: candidate) =
@@ -2146,9 +2152,7 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
                   if j = own then nth own_types k else Logic.incr_tvar (base + j * step) (fastype_of v))));
           val xss = unflat slots (map Free (Term.variant_bounds term (flat slots)));
           val body = if own >= 0 then Term.betapplys (term, nth xss own) else term;
-          val term' = fold_rev Term.lambda (flat xss) body;
-        in {term = term', source = source, concept = #concept cand, entry = #entry cand,
-              from = #from cand, wrapped = NONE} end;
+        in with_term (fold_rev Term.lambda (flat xss) body) NONE cand end;
     (*The exception of marks plan 4.1, level 6 (6.1 consequence 3), for names: Isabelle's own
       reading of the name comes before the first source where a mark took effect while the name
       did not read so; from there on the sources come one rank later.  Marks of the batch and
@@ -2868,8 +2872,8 @@ fun final_message ctxt
         val shared =
           operands > 0 andalso forall (fn T => T = hd argTs) argTs andalso
           exists_subtype is_TVar (hd argTs);
-        (*a name with a wrapped candidate takes the lines of a symbol: a type written on the name
-          turns the wrapping off (5.10)*)
+        (*a name with a wrapped candidate takes the lines of a symbol: its lines show the type of
+          the whole proposition, which is no type of the name (5.10)*)
         val hint =
           if not symbol andalso not (exists (is_some o #wrapped) rest) then
             "Please annotate " ^ quote key ^ " with its type"
@@ -2881,8 +2885,8 @@ fun final_message ctxt
         if copy_open orelse wrapped_apart then
           let
             val to_copy = map (fn g => (g, text_to_copy g)) rest;
-            (*where wrapped candidates are apart, no type written at the occurrence decides
-              between them (5.10): the last line only asks to copy*)
+            (*where wrapped candidates are apart, no type written on an operand decides between
+              them (5.10): the last line only asks to copy*)
             val unreadable = if wrapped_apart then [] else map #1 (filter_out (#2 o #2) to_copy);
             val request =
               if null unreadable then "Please write one of the above terms"
@@ -3053,6 +3057,30 @@ fun place wrap parts t copies =
 
 (* structure terms as propositions (6.11) *)
 
+(*t through applications and written types, the constraints that is_position refuses (5.10): the
+  application inside the innermost written type, and the rest of the spine from the inside
+  outwards, each written type with the operands applied outside it*)
+fun strip_written_types t =
+  let
+    fun strip (u, spine) =
+      (case strip_comb u of
+        (c as Const ("_type_constraint_", _), v :: args) =>
+          if is_position c then (u, spine) else strip (v, (c, args) :: spine)
+      | _ => (u, spine));
+  in strip (t, []) end;
+
+(*t inside the rest of a spine, as strip_written_types gives it*)
+fun put_written_types spine t =
+  fold (fn (c, args) => fn u => Term.list_comb (c $ u, args)) spine t;
+
+(*the head of a whole e of Trueprop e through written types (5.10): what dest_trigger_comb gives
+  for the trigger with the operands inside the innermost written type, and the rest of the spine
+  (strip_written_types).  A constraint directly around the trigger that is no position is a
+  written type.*)
+fun dest_typed_trigger_comb e =
+  let val (u, spine) = strip_written_types e
+  in Option.map (rpair spine) (dest_trigger_comb u) end;
+
 (*the concept of the structure u, a term or a pre-term, where it is an instance or a view applied
   to all its arguments: by its head alone, under any constraint, a written type included (5.10)*)
 fun concept_of_application thy u =
@@ -3069,7 +3097,7 @@ fun concept_of_application thy u =
 (*A candidate at the whole e of Trueprop e, with m arguments: where it gives an instance or a
   view applied to all its arguments, it reads as the concept C of that structure, C (t as)
   (6.11 step 2); it keeps what it was, to be placed as without this step and wrapped in C.*)
-fun prop_candidate thy n m (cand as {term, source, concept, entry, from, ...}: candidate) =
+fun prop_candidate thy n m (cand as {term, ...}: candidate) =
   let
     val copyTs = take n (binder_types (fastype_of term));
     val argTs = take m (drop n (binder_types (fastype_of term)));
@@ -3083,33 +3111,66 @@ fun prop_candidate thy n m (cand as {term, source, concept, entry, from, ...}: c
   in
     (case if length argTs = m then concept_of_application thy u else NONE of
       SOME C =>
-        {term = fold_rev Term.lambda (ys @ xs) (Const (C, fastype_of u --> HOLogic.boolT) $ u),
-         source = source, concept = concept, entry = entry, from = from,
-         wrapped = SOME (term, C)}
+        with_term (fold_rev Term.lambda (ys @ xs) (Const (C, fastype_of u --> HOLogic.boolT) $ u))
+          (SOME (term, C)) cand
     | NONE => cand)
   end;
 
-(*The concepts C such that a structure term, read but not as a proposition, reads as C e at the
-  whole e of Trueprop e (6.11 step 2): that of each candidate of the placeholder at its head, with
-  the operands applied to it under any written type (5.10), or its own.*)
-fun proposition_concepts thy placeholders e =
-  (case strip_comb (Type.strip_constraints e) of
-    (Var (xi, _), args) =>
-      (case Vartab.lookup placeholders xi of
-        SOME ({candidates, copies, ...}: placeholder) =>
-          candidates
-          |> map_filter (Option.map #2 o #wrapped o prop_candidate thy copies (length args - copies))
-          |> distinct (op =)
-      | NONE => [])
-  | _ => the_list (concept_of_application thy e));
+(*cand, not wrapped, at the written types of spine (5.10): each unified with cand's type after the
+  n copies and the operands inside it, k inside the innermost; NONE where one does not fit*)
+fun at_written_types ctxt n k spine =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    (*checked, a written "_" schematic, not an inference parameter*)
+    fun checked W =
+      checked_type ctxt W |> Option.map (fn U => schematic_parameters (Term.maxidx_of_typ U + 1) U);
+    val written =
+      #1 (fold_map (fn (c, args) => fn i =>
+        ((checked (domain_type (fastype_of c)), n + i), i + length args)) spine k);
+    (*cand's whole type against j new variables, then U apart from the term*)
+    fun fit (SOME U, j) (SOME (cand as {term, wrapped, ...}: candidate)) =
+          let
+            val U' = Logic.incr_tvar (Term.maxidx_of_term term + 1) U;
+            val idx = Int.max (Term.maxidx_of_term term, Term.maxidx_of_typ U') + 1;
+            val Xs = map (fn l => TVar (("'x", idx + l), [])) (0 upto j - 1);
+          in
+            unifier thy (fastype_of term, Xs ---> U') |> Option.map (fn (env, _) =>
+              with_term (Term.map_types (Envir.norm_type env) term) wrapped cand)
+          end
+      | fit _ _ = NONE;
+  in fn cand => fold fit written (SOME cand) end;
 
-(*a trigger in the implicit form at the head of a whole statement, matched as reading matches
-  it: its key and body, and its arguments*)
+(*The concepts C such that a structure term, read but not as a proposition, reads as C e at the
+  whole e of Trueprop e (6.11 step 2): that of each candidate of the placeholder at its head that
+  fits the written types around it (5.10), with all the operands applied to it, or its own.*)
+fun proposition_concepts ctxt placeholders e =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val (u, spine) = strip_written_types e;
+  in
+    (case strip_comb (Type.strip_constraints u) of
+      (Var (xi, _), args) =>
+        (case Vartab.lookup placeholders xi of
+          SOME ({candidates, copies, ...}: placeholder) =>
+            let val k = length args - copies in
+              candidates
+              |> map_filter (at_written_types ctxt copies k spine)
+              |> map_filter (Option.map #2 o #wrapped o
+                  prop_candidate thy copies (k + length (maps #2 spine)))
+              |> distinct (op =)
+            end
+        | NONE => [])
+    | _ => the_list (concept_of_application thy e))
+  end;
+
+(*a trigger in the implicit form at the head of a whole statement, through written types (5.10),
+  matched as reading matches it: its key and body, and the operands of the whole statement in
+  writing order, those inside the written types and outside them*)
 fun implicit_trigger e =
-  (case dest_trigger_comb e of
-    SOME (_, (key, body), args) =>
+  (case dest_typed_trigger_comb e of
+    SOME ((_, (key, body), args), spine) =>
       (case form_of_body body of
-        Implicit_Form => SOME (key, body, args)
+        Implicit_Form => SOME (key, body, args @ maps #2 spine)
       | _ => NONE)
   | NONE => NONE);
 
@@ -4075,39 +4136,55 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         val _ = Unsynchronized.change table (Vartab.update_new ((placeholder_name, i), ph));
       in Term.list_comb (wrap (Term.list_comb (Var ((placeholder_name, i), T), copies)), args) end;
 
-    (*the occurrence at the place; payload: the place of its written structure*)
-    fun occurrence at payload whole constraint key body args =
+    (*the occurrence at the place; payload: the place of its written structure; spine: at the
+      whole e of Trueprop e, the rest of its spine (dest_typed_trigger_comb), the operands read*)
+    fun occurrence at payload whole constraint key body args spine =
       let
         val sources = sources_at thy env at;
         val wrap = (case constraint of SOME c => (fn t => c $ t) | NONE => I);
         val ps = (case constraint of SOME (Const (_, T)) => positions_of ctxt T | _ => []);
-        (*at the whole e of Trueprop e, the candidates over n copies as 6.11 step 2 makes them*)
-        fun at_whole n = if whole then map (prop_candidate thy n (length args)) else I;
+        (*at the whole e, the candidates fitting the written types, wrapped (6.11 step 2), over
+          all operands where one is wrapped (5.10); else all, the written types put back*)
+        fun at_whole n cands =
+          let
+            val outer = maps #2 spine;
+            val fitting =
+              if whole then
+                map_filter (at_written_types ctxt n (length args) spine) cands
+                |> map (prop_candidate thy n (length args + length outer))
+              else [];
+          in
+            if exists (is_some o #wrapped) fitting then (fitting, args @ outer, I)
+            else (cands, args, put_written_types spine)
+          end;
         (*Only supplied operands and an explicit structure are written here (5.3 d).
           The copies of implicit structures are internal to the candidates.*)
         fun resolve form unprovided parts (cands, copies) none =
           (case at_whole (length copies) cands of
-            [] => none ()
-          | cands' as cand :: rest =>
+            ([], _, _) => none ()
+          | (cands' as cand :: rest, args', around) =>
               let
                 val one = forall (fn g => #term g aconv #term cand) rest;
                 fun linear () =
                   (case form of
                     Explicit_Form _ => is_none parts andalso
-                      uses_once 0 (1 + length args) (original cand)
-                  | _ => uses_once (length copies) (length args) (original cand));
+                      uses_once 0 (1 + length args') (original cand)
+                  | _ => uses_once (length copies) (length args') (original cand));
               in
-                if one andalso linear () then
-                  (report_reading ctxt ps key cand; emit wrap cand (fresh_for (#term cand)) copies args)
-                else new_placeholder at wrap ps key form unprovided parts copies args
-                  (if one then [cand] else cands')
+                around
+                  (if one andalso linear () then
+                    (report_reading ctxt ps key cand;
+                     emit wrap cand (fresh_for (#term cand)) copies args')
+                  else
+                    new_placeholder at wrap ps key form unprovided parts copies args'
+                      (if one then [cand] else cands'))
               end);
       in
         (case form_of_body body of
           Implicit_Form =>
             resolve Implicit_Form [] NONE
               (candidates ctxt true (type_own ctxt (is_some (carried_variable body)) key) sources key)
-              (without_candidate at wrap ps key body args)
+              (put_written_types spine o without_candidate at wrap ps key body args)
         | Emptyset_Index =>
             resolve Emptyset_Index [] NONE (symbol_own ctxt key, []) (fn () => no_original ctxt ps key)
         | Explicit_Form r => explicit at sources resolve ps key (walk payload r))
@@ -4301,25 +4378,38 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
       | NONE => plain whole at t)
     and plain whole at t =
       let
-        fun walk_args m j args = map_index (fn (i, a) => walk (comb_place at m (j + i)) a) args;
+        fun walk_args at' m j args =
+          map_index (fn (i, a) => walk (comb_place at' m (j + i)) a) args;
+        (*at the whole e of Trueprop e, through written types (5.10)*)
+        val trigger_comb =
+          if whole then dest_typed_trigger_comb t else Option.map (rpair []) (dest_trigger_comb t);
       in
-        (case (dest_trigger_comb t, strip_comb t) of
-          (SOME (constraint, (key, body), args), _) =>
+        (case (trigger_comb, strip_comb t) of
+          (SOME ((constraint, (key, body), args), spine), _) =>
             let
+              (*the written types from the outside in, each at the place of its application; the
+                trigger's application inside them*)
+              val (outside, at') =
+                fold_map (fn (c, ops) => fn at_c =>
+                  ((c, ops, at_c), comb_place at_c (length ops + 1) 1)) (rev spine) at;
               val m = length args + 1;
               (*the trigger: under its constraint, the first argument; else the head*)
               val trigger_at =
-                if is_some constraint then comb_place at m 1 else funpow (m - 1) fun_place at;
-            in occurrence at (payload_place trigger_at) whole constraint key body (walk_args m 2 args) end
-        (*a type written between Trueprop and a trigger leaves an ordinary occurrence, read by that
-          type (5.10)*)
+                if is_some constraint then comb_place at' m 1 else funpow (m - 1) fun_place at';
+              (*the operands in writing order, then the head, as without written types*)
+              val args' = walk_args at' m 2 args;
+              val spine' =
+                rev outside
+                |> map (fn (c, ops, at_c) => (c, walk_args at_c (length ops + 1) 2 ops));
+            in occurrence at' (payload_place trigger_at) whole constraint key body args' spine' end
         | (NONE, (tp as Const (\<^const_name>\<open>Trueprop\<close>, _), [e])) =>
             tp $ walk_at true (arg_place at) e
         | (NONE, (u as Abs (x, T, b), args)) =>
             let val m = length args in
-              Term.list_comb (Abs (x, T, walk (body_place (funpow m fun_place at) u) b), walk_args m 1 args)
+              Term.list_comb (Abs (x, T, walk (body_place (funpow m fun_place at) u) b),
+                walk_args at m 1 args)
             end
-        | (NONE, (head, args)) => Term.list_comb (head, walk_args (length args) 1 args))
+        | (NONE, (head, args)) => Term.list_comb (head, walk_args at (length args) 1 args))
       end
     and walk at t = walk_at false at t;
   in walk end;
@@ -4428,12 +4518,12 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           | NONE => env);
         val copy = is_some number andalso exists (fn {bracket, ...} => bracket = number) (#marks env);
         val a = structure_arg m;
-        (*5.10: after a whole proposition e with a trigger at its head under any written type, no
-          C K, the mark is C e, for the concept C that every candidate reading as a concept fact
-          gives, known once e is read*)
+        (*5.10: after a whole proposition e with a trigger at its head through written types, no
+          C K, the mark is C e, for the concept C that every candidate fitting those types and
+          reading as a concept fact gives, known once e is read*)
         val proposition =
           kind = Mark andalso not (whole m at) andalso is_none (concept_fact thy a) andalso
-          whole_proposition at andalso is_some (dest_trigger_comb (Type.strip_constraints a));
+          whole_proposition at andalso is_some (dest_typed_trigger_comb a);
         val written =
           if proposition then NONE
           else if kind = Bracket orelse whole m at then
@@ -4449,7 +4539,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
           pending = pending};
         val a' = read_text ctxt seen (SOME ins) next table (arg_place at) a;
         val (c, K) =
-          (case (written, proposition_concepts thy (! table) a') of
+          (case (written, proposition_concepts ctxt (! table) a') of
             (SOME fact, _) => fact
           | (NONE, [C]) => (C, a)
           | (NONE, _) => marked_fact ctxt (named_bounds at) positions a);
@@ -4614,7 +4704,7 @@ fun header_fact ctxt e =
   written: a candidate of class 2, whose concept fact is on the structure under views of major
   parents; a candidate of class 4, whose concept fact is on another structure, with its concept
   fact C K: as written where e is written as one, else expanded (header_fact); a trigger at the
-  head of e; neither*)
+  head of e, through written types (5.10); neither*)
 datatype header_class =
   Class2_Candidate |
   Class4_Candidate of term * (string * term) |
@@ -4630,7 +4720,7 @@ fun header_class ctxt X t =
           SOME (fact as (_, K)) =>
             if same_structure thy (K, structure_of thy X) then Class2_Candidate
             else Class4_Candidate (e, the_default fact (concept_fact thy e))
-        | NONE => if is_some (dest_trigger_comb e) then Trigger_Head e else Neither))
+        | NONE => if is_some (dest_typed_trigger_comb e) then Trigger_Head e else Neither))
   end;
 
 (*Class 2 (6.3.2): a candidate checked alone, in a context without X's table, the views inserted
@@ -5971,7 +6061,7 @@ fun notation_tr' ctxt (Abs (x, _, body) :: args) =
 
 (*a candidate with the copies in their places, each at its type there; "_" for one that cannot be
   typed alone, or has an occurrence that types have not decided*)
-fun place_copies ctxt copies ({term, source, concept, entry, from, wrapped}: candidate) : candidate =
+fun place_copies ctxt copies (cand as {term, wrapped, ...}: candidate) : candidate =
   let
     val ctxt' = Proof_Context.set_mode Proof_Context.mode_schematic ctxt;
     fun typed (u, T) =
@@ -5982,10 +6072,7 @@ fun place_copies ctxt copies ({term, source, concept, entry, from, wrapped}: can
            else try (the_single o Type_Infer_Context.infer_types ctxt') [Type.constraint T u])
           |> the_default (Term.dummy_pattern T));
     val args = map typed (copies ~~ take (length copies) (binder_types (fastype_of term)));
-  in
-    {term = Term.betapplys (term, args), source = source, concept = concept, entry = entry,
-      from = from, wrapped = wrapped}
-  end;
+  in with_term (Term.betapplys (term, args)) wrapped cand end;
 
 (*For each key that a source gives here (names only with names), the candidates of reading it
   here in their order; a key whose only candidate is what the type has of its own is left out.
@@ -6217,23 +6304,27 @@ fun where_reading {concept, assumptions, views} ctxt =
   in put_header concept Where_Right_Side tbl [] ctxt end;
 
 (*6.11 "在 concept 的 header 里": the concepts of the candidates of the trigger at the head of a
-  statement that read as concept facts here.  The trigger is read on its own, its arguments left
-  out; a structure written at it that cannot be read here, as far as it is known without its
-  copies (map_copies), so that the check of the statement alone gives the error*)
+  statement, through written types (5.10), that read as concept facts here.  The trigger is read
+  on its own under its constraint, its arguments left out, the written types kept around them; a
+  structure written at it that cannot be read here, as far as it is known without its copies
+  (map_copies), so that the check of the statement alone gives the error*)
 fun fact_concepts ctxt e =
-  (case dest_trigger_comb e of
-    SOME (_, (key, body), args) =>
+  (case dest_typed_trigger_comb e of
+    SOME ((constraint, (key, body), args), spine) =>
       let
         val ctxt' = Context_Position.set_visible false ctxt;
+        val constrained = (case constraint of SOME c => (fn u => c $ u) | NONE => I);
+        fun dummies ts = map (K Term.dummy) ts;
         fun concepts body' =
           let
             val t =
-              Term.list_comb (trigger key body', map (K Term.dummy) args)
+              Term.list_comb (constrained (trigger key body'), dummies args)
+              |> put_written_types (map (apsnd dummies) spine)
               |> singleton (prepare_parsed ctxt' #> expand_composite_names ctxt');
             val table = Unsynchronized.ref Vartab.empty;
             val next = Unsynchronized.ref (next_index [t]);
             val t' = read_text ctxt' (context_env ctxt') NONE next table (term_place 0 t) t;
-          in proposition_concepts (Proof_Context.theory_of ctxt) (! table) t' end;
+          in proposition_concepts ctxt' (! table) t' end;
         fun known s = #1 (map_copies ctxt' (fn _ => fn _ => pair Term.dummy) s ());
         val bodies =
           body ::

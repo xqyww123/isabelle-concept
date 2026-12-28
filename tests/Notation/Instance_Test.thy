@@ -986,13 +986,18 @@ val _ = check "R3 inside the structure term"
     SOME (cat_lines
      ["The name \"carrier\" cannot be resolved inside \"sub\<^bsub>G\<^esub> (F carrier)\"",
       "Please write its structure: \"carrier\<^bsub>H\<^esub>\"; or if \"carrier\" is meant as a variable, please fix it first"]));
-(*a type written around e: an ordinary occurrence, read by that type*)
-val _ = check "a type written around it"
-  (case message (fn () => Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: 'a group) \<Longrightarrow> True") of
-    SOME msg =>
-      String.isPrefix "Type unification failed: Clash of types \"_ group\" and \"bool\"" msg andalso
-      String.isSubstring "Operand:   sub\<^bsub>G\<^esub> K :: 'a group" msg
-  | NONE => false);
+(*a type written around e or on its head constrains the instance's own type (5.10)*)
+val _ = reads_like ctxt "a type written around it"
+  "(sub\<^bsub>G\<^esub> K :: 'a group) \<Longrightarrow> True" "group (group.sub G K) \<Longrightarrow> True";
+val _ = reads_like ctxt "a type written on its head"
+  "(sub\<^bsub>G\<^esub> :: 'a set \<Rightarrow> 'a group) K \<Longrightarrow> True" "group (group.sub G K) \<Longrightarrow> True";
+(*a type that the instance does not have: Isabelle's type error*)
+val typed_bool =
+  the_default "(none)" (message (fn () =>
+    Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: bool) \<Longrightarrow> True"));
+val _ =
+  check ("another type written around it, no mark: Isabelle's type error, got:\n" ^ typed_bool)
+    (String.isPrefix "Type unification failed: Clash of types \"_ group\" and \"bool\"" typed_bool);
 (*a mark after it: the mark looks at the head alone, the type stays inside C e*)
 val _ = reads_like ctxt "a type written around it, a mark after it"
   "(sub\<^bsub>G\<^esub> K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y"
@@ -1107,6 +1112,17 @@ proof -
   show ?thesis by (rule refl)
 qed
 
+lemma fixes G :: "'a group" assumes k: "(sub\<^bsub>G\<^esub> K :: 'a group)" shows "True"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check ("the same without a mark is the concept fact, got: " ^
+        Syntax.string_of_term ctxt (Thm.prop_of @{thm k}))
+      (Thm.prop_of @{thm k} aconv Syntax.read_prop ctxt "group (group.sub G K)");
+  \<close>
+  show ?thesis by (rule TrueI)
+qed
+
 text \<open>a constant of the same name is a candidate too, and no concept fact\<close>
 
 concept_instance (in group) quotient: group
@@ -1165,8 +1181,9 @@ val _ =
        "Please annotate the operand with its type"]);
 \<close>
 
-text \<open>A type on the name turns the wrapping off (5.10), so the last line of a name with a
-  wrapped candidate is that of a symbol: a type on the operand reads (12.2).  Not at the whole
+text \<open>The last line of a name with a wrapped candidate is that of a symbol: its lines show the
+  type of the whole proposition, which on the name is Isabelle's type error; a type on the
+  operand reads (12.2), and so does the instance's own type on the name (5.10).  Not at the whole
   of a proposition the name keeps its own last line, which there can be followed.\<close>
 
 ML \<open>
@@ -1179,9 +1196,13 @@ fun type_clash T s =
 val _ = check "the last line followed: a type on the operand"
   (reads_as "sub (K :: 'b set)" "Instance_Test.group (group.sub G2 (K :: 'b set))" andalso
    reads_as "sub (K :: 'a set)" "Instance_Test.group (group.sub (group.sub G x0) (K :: 'a set))");
-val _ = check "a type on the name, the type of the line or of the instance: Isabelle's type error"
-  (type_clash "group" "(sub :: 'b set \<Rightarrow> bool) K" andalso
-   type_clash "group" "(sub :: 'b set \<Rightarrow> 'b group) K");
+val _ = check "a type on the name, the type of the line: Isabelle's type error"
+  (type_clash "group" "(sub :: 'b set \<Rightarrow> bool) K");
+val _ = reads_like ctxt "a type on the name, the type of an instance"
+  (two ^ "(sub :: 'b set \<Rightarrow> 'b group) K") (two ^ "Instance_Test.group (group.sub G2 K)");
+val _ = reads_like ctxt "a type on the name, the type of the other instance"
+  (two ^ "(sub :: 'a set \<Rightarrow> 'a group) K")
+  (two ^ "Instance_Test.group (group.sub (group.sub G x0) K)");
 val not_whole = the_default "(none)" (message (fn () => Syntax.read_prop ctxt (two ^ "P (sub K)")));
 val _ =
   check ("not at the whole of a proposition, got:\n" ^ not_whole)
@@ -1322,9 +1343,28 @@ val _ = check "C e written out, a mark after e, not at the whole of a propositio
      "wp1 wsame \<lbrakk>structure\<rbrakk> \<Longrightarrow> True", "P wsame"]);
 val _ = check "inside C e a type on the name reads"
   (same ["wp1 A", "wp1 A2"] "wp1 (wsame :: 'b wp1)" "wp1 (wp1.wsame A2)");
-val _ = check "a type on e: Isabelle's type error"
+(*a type on e: the candidates that have it (5.10)*)
+fun reads_after_two name s t =
+  reads_like ctxt name (marked ["wp1 A", "wp1 A2"] ^ s) (marked ["wp1 A", "wp1 A2"] ^ t);
+val _ = reads_after_two "a type on e" "(wsame :: 'b wp1)" "wp1 (wp1.wsame A2)";
+val _ = reads_after_two "a type on e, the other structure's" "(wsame :: 'a wp1)" "wp1 (wp1.wsame A)";
+val _ = reads_after_two "a type on the head, with an operand" "(wnat :: nat \<Rightarrow> 'b wp1) n"
+  "wp1 (wp1.wnat A2 n)";
+val _ =
+  ["(wtwo :: nat \<Rightarrow> nat \<Rightarrow> 'b wp1) n m", "((wtwo n) :: nat \<Rightarrow> 'b wp1) m",
+   "(wtwo n m :: 'b wp1)"]
+  |> List.app (fn e => reads_after_two ("a type with two operands: " ^ e) e "wp1 (wp1.wtwo A2 n m)");
+val _ =
+  check "a type on e that both candidates have: the ambiguity of wsame"
+    (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: _ wp1)") = apart_rows "wsame"
+      ["  wp1 (wp1.wsame A)   : bool    (from \"wp1 A\")",
+       "  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")"]);
+val _ = check "a type on e that no candidate has: Isabelle's type error"
   (String.isPrefix "Type unification failed: Clash of types \"_ wp1\" and \"bool\""
-    (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1)")));
+    (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'c wp1)")));
+val _ = check "a type on e below a connective: Isabelle's type error"
+  (String.isPrefix "Type unification failed: Clash of types \"_ wp1\" and \"bool\""
+    (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1) \<and> True")));
 (*a mark after e: the last line of the ambiguity followed on e reads as C e*)
 val _ = reads_like ctxt "the last line after a mark followed on e"
   (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")
@@ -1419,13 +1459,20 @@ val _ = the_constant "Instance_Test.wtst (K :: 'a set)" "'a set";
 (*below a connective no candidate is wrapped: only the field is of type bool*)
 val _ = reads_after ["wp1 A", "wp6 F"] "wsub K \<and> True" "wp6.wsub F K \<and> True";
 val _ = reads_after ["wp6 F", "wp1 A"] "wsub K \<and> True" "wp6.wsub F K \<and> True";
+(*a type on the name: the candidates that have it, in either order (5.10)*)
+val _ = [["wp1 A", "wp6 F"], ["wp6 F", "wp1 A"]] |> List.app (fn ms =>
+  (reads_after ms "(wsub :: 'a set \<Rightarrow> 'a wp1) K" "wp1 (wp1.wsub A K)";
+   reads_after ms "(wsub :: 'a set \<Rightarrow> bool) K" "wp6.wsub F K"));
+val _ = reads_after ["wp1 A"] "(wtst :: 'a set \<Rightarrow> 'a wp1) K" "wp1 (wp1.wtst A K)";
+val _ = the_constant "(wtst :: 'a set \<Rightarrow> bool) K" "'a set";
 \<close>
 
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
 
 text \<open>No candidate is preferred by its order: the mark is refused.  Without the mark, the
   instances of the two concepts at the whole of a proposition are an ambiguity too, as the types
-  of their structures differ.\<close>
+  of their structures differ.  A type written on e leaves the candidates that have it, with a
+  mark and without (5.10).\<close>
 
 concept 'a pt0 = pt0_c :: "'a set" + assumes pt0_triv: "True"
 
@@ -1454,13 +1501,21 @@ val _ =
        "  \<lambda>x0. pt0 (pt0.sub P x0)                    : 'a set \<Rightarrow> bool    (from \"pt0 P\")",
        "  \<lambda>x0. Instance_Test.group (group.sub \<S> x0)  : 'a set \<Rightarrow> bool    (from \"Instance_Test.group \<S>\")",
        "Please write one of the above terms"]);
-(*a type written on e does not choose the concept*)
-val typed_two =
-  the_default "(none)" (message (fn () => Syntax.read_prop \<^context>
-    "pt0 (P::'a pt0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
+(*a type written on e leaves the candidates that have it, which give one concept (5.10)*)
 val _ =
-  check ("candidates of two concepts, a type written on e: no concept fact, got:\n" ^ typed_two)
-    (typed_two = "The term \"sub K::'a group\" marked as an implicit structure must be a concept fact");
+  reads_like \<^context> "candidates of two concepts, a type written on e, a mark after it"
+    "pt0 (P::'a pt0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub K :: 'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"
+    ("pt0 (P::'a pt0) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+     "Instance_Test.group (group.sub \<S> K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True");
+(*the same without a mark on e*)
+val _ =
+  reads_like ctxt "candidates of two concepts, a type written on e: the instance of group"
+    "pt0 P \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub K :: 'a group)"
+    "pt0 P \<lbrakk>structure\<rbrakk> \<Longrightarrow> Instance_Test.group (group.sub \<S> K)";
+val _ =
+  reads_like ctxt "candidates of two concepts, a type written on e: the instance of pt0"
+    "pt0 P \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub K :: 'a pt0)"
+    "pt0 P \<lbrakk>structure\<rbrakk> \<Longrightarrow> pt0 (pt0.sub P K)";
 \<close>
 end
 
@@ -1574,10 +1629,11 @@ proof -
 qed
 end
 
-section \<open>A refinement's type written on the e of a mark (5.10)\<close>
+section \<open>A refinement's type written on e (5.10)\<close>
 
-text \<open>The type written on e only constrains, the concept of the mark is the instance's: what a
-  refinement's type gives there, and with the long name.\<close>
+text \<open>The type written on e only constrains, the concept is the instance's: what a refinement's
+  type gives after a mark, with the long name, and without a mark.  A structure whose type is not
+  declared takes the type written on the name.\<close>
 
 concept 'a cgroup = "'a group" + assumes cgroup_triv: "True"
 
@@ -1593,6 +1649,15 @@ val _ =
   reads_like ctxt "the same with the long name"
     "(group.sub G K :: 'a cgroup) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"
     "group (group.sub G K) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True";
+val _ =
+  reads_like ctxt "a refinement's type on e, no mark after it: the instance of group"
+    "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub K :: 'a cgroup)"
+    "group G \<Longrightarrow> group (group.sub G K)";
+(*a structure without a declared type takes the type written on the name*)
+val _ =
+  reads_like \<^context> "a type on the name, the structure's type not declared"
+    "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub :: 'b set \<Rightarrow> 'b group) K"
+    "group (G :: 'b group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group (group.sub G K)";
 \<close>
 
 section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>
