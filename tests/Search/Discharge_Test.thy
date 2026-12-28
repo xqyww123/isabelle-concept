@@ -126,9 +126,11 @@ proof -
       ("a premise with a variable that the rule leaves",
         "found: cgrp (dr G) by dr_r [(grp (fq K) by {grp (fq ?S)}), cond drel K G = True]; " ^
           "conditions []",
-        S.result ctxt
-          (Concept_Search.search {max_distance = NONE, closing = Concept_Search.lookup_only}
-            (stating ["drel K G"] ctxt) (S.goal ctxt "cgrp (dr G)"))),
+        let val ctxt' = stating ["drel K G"] ctxt in
+          S.result ctxt'
+            (Concept_Search.search {max_distance = NONE, closing = Concept_Search.lookup_only}
+              ctxt' (S.goal ctxt' "cgrp (dr G)"))
+        end),
       (*under the wrapper of dw_at the hypothesis grp X \<and> dwc gives grp X, but it is in force at
         that goal only and is no fact in hand: grp X is told as a goal, the third, and nothing
         closes it there*)

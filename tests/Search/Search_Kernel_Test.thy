@@ -41,11 +41,16 @@ struct
         | options (K.Or bs) = absorb (maps dnf bs)
         | options (K.Under (_, l)) = options l;
     in fold (products o options) conj [[]] end;
-  (*the same of a derivation, read off as it stands*)
-  fun dnf_derivation (K.Derivation {solutions, ...}) =
-    absorb (maps (fn {premises, ...} =>
-      fold (fn K.Subgoal d => products (dnf_derivation d) | K.Condition c => products [[c]])
-        premises [[]]) solutions);
+  (*the goal of number n in a derivation, with its solutions*)
+  fun goal_at ({goals, ...}: ('g, 'r, 's) K.derivation) n = the (Inttab.lookup goals n);
+  (*the same sets of a derivation, read off as it stands*)
+  fun dnf_derivation (derivation as {top, ...}) =
+    let
+      fun sets n =
+        absorb (maps (fn {premises, ...} =>
+          fold (fn K.Subgoal (_, m) => products (sets m) | K.Condition c => products [[c]])
+            premises [[]]) (#solutions (goal_at derivation n)));
+    in sets top end;
   fun show sets =
     space_implode ";"
       (sort_strings (map (fn [] => "T" | s => space_implode "," (map string_of_int s)) sets));
@@ -84,18 +89,29 @@ struct
          unconditional = false};
     in (problem, limits, expected, steps) end;
 
-  (*a derivation is a proof by the steps: every solution is a step on its goal, with the
-    premises of the step in their order*)
-  fun proof_by steps (K.Derivation {goal, solutions}) =
-    solutions |> forall (fn {rule, premises} =>
-      let val (head, step: (int, int, int) K.step) = nth steps rule in
-        head = goal andalso
-        map (fn K.Subgoal (K.Derivation {goal = g, ...}) => K.Subgoal g
-          | K.Condition c => K.Condition c) premises =
-        map (fn K.Subgoal (g, _) => K.Subgoal g | K.Condition c => K.Condition c)
-          (#premises step) andalso
-        forall (fn K.Subgoal d => proof_by steps d | K.Condition _ => true) premises
-      end);
+  (*a derivation is a proof of the goal 0 by the steps: every solution is a step on its goal,
+    with the premises of the step in their order; the number of a premise is one of its goal,
+    below that of the goal of the step.  It has no goal that the top goal does not need*)
+  fun proof_by steps (derivation as {top, goals}) =
+    let
+      fun step_on (n, goal) {rule, premises} =
+        let val (head, step: (int, int, int) K.step) = nth steps rule in
+          head = goal andalso
+          map (fn K.Subgoal (g, _) => K.Subgoal g | K.Condition c => K.Condition c) premises =
+          map (fn K.Subgoal (g, _) => K.Subgoal g | K.Condition c => K.Condition c)
+            (#premises step) andalso
+          premises |> forall
+            (fn K.Subgoal (g, m) => m < n andalso #goal (goal_at derivation m) = g
+              | K.Condition _ => true)
+        end;
+      val needed =
+        K.fold_premises (fn K.Subgoal (_, n) => insert (op =) n | K.Condition _ => I)
+          derivation [top];
+    in
+      #goal (goal_at derivation top) = 0 andalso
+      goals |> Inttab.forall (fn (n, {goal, solutions}) => forall (step_on (n, goal)) solutions)
+        andalso eq_set (op =) (Inttab.keys goals, needed)
+    end;
 
   (*under each limit: the distance, the number of solutions and the minimal sets of conditions
     of the model.  Always: the derivation is a proof by the steps, and the conditions are those
@@ -279,7 +295,8 @@ ML \<open>
   (*The search gives the result as it was last evaluated, without the solutions admitted without
     an evaluation that still say no more than another.  The rules of the solutions of the top
     goal in the derivation*)
-  fun top_rules (K.Found {derivation = K.Derivation {solutions, ...}, ...}) = map #rule solutions
+  fun top_rules (K.Found {derivation, ...}) =
+        map #rule (#solutions (V.goal_at derivation (#top derivation)))
     | top_rules (K.Failed _) = [];
   (*rule 1 reaches the condition 1 through goal 1: it says no more than rule 0, enters
     without the result being evaluated again, and is left out of what the search gives*)
@@ -332,19 +349,46 @@ ML \<open>
     K.Failed (K.No_Plan _) => true | _ => false);
 
   (*a goal that two goals need, forty times one below the other: what is built for it is built
-    once (the derivation is not walked here: as a tree it has 2^40 nodes)*)
+    once, and stands in the derivation once*)
   val diamonds =
     maps (fn i =>
       [(3 * i, 3 * i, []: int list, 0, [(3 * i + 1, false), (3 * i + 2, false)]),
        (3 * i + 1, 3 * i + 1, [], 0, [(3 * i + 3, false)]),
        (3 * i + 2, 3 * i + 2, [], 0, [(3 * i + 3, false)])]) (0 upto 39) @
     [(120, 120, [], 0, [])];
-  val _ = @{assert} (found (run diamonds) = SOME (0, "T", false));
+  val r = run diamonds;
+  val _ = @{assert} (found r = SOME (0, "T", false));
+  val _ = @{assert}
+    (case r of K.Found {derivation, ...} => Inttab.size (#goals derivation) = 121 | _ => false);
+\<close>
+
+text \<open>Two goals that need each other, each with a condition of its own, both needed by the top goal:
+  each stands twice in the derivation, once with both solutions and once below the other, where
+  the solution that leads back is left out.\<close>
+ML \<open>
+  val _ = @{assert}
+    (case
+      run [(0, 0, [], 0, [(1, true), (2, true)]), (1, 1, [1], 0, []), (1, 2, [], 0, [(2, true)]),
+        (2, 3, [2], 0, []), (2, 4, [], 0, [(1, true)])]
+     of
+      K.Found {derivation = {top, goals}, ...} =>
+        top = 5 andalso
+        Inttab.dest goals =
+         [(1, {goal = 2, solutions = [{rule = 3, premises = [K.Condition 2]}]}),
+          (2, {goal = 1, solutions =
+            [{rule = 1, premises = [K.Condition 1]}, {rule = 2, premises = [K.Subgoal (2, 1)]}]}),
+          (3, {goal = 1, solutions = [{rule = 1, premises = [K.Condition 1]}]}),
+          (4, {goal = 2, solutions =
+            [{rule = 3, premises = [K.Condition 2]}, {rule = 4, premises = [K.Subgoal (1, 3)]}]}),
+          (5, {goal = 0, solutions =
+            [{rule = 0, premises = [K.Subgoal (1, 2), K.Subgoal (2, 4)]}]})]
+    | _ => false);
 \<close>
 
 text \<open>Two goals of one key are one entry of the table; in the derivation each premise is its
-  own goal.  The second premise is closed by the entry of the first: without conditions (taken
-  from the goals solved without conditions) and with one\<close>
+  own goal, with the number of what was made of the entry.  The second premise is closed by the
+  entry of the first: without conditions (taken from the goals solved without conditions) and
+  with one\<close>
 ML \<open>
   fun premises_of conds =
     (case
@@ -360,11 +404,14 @@ ML \<open>
        {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
         unconditional = false} 0
      of
-      K.Found {derivation = K.Derivation {goal = 0, solutions = [{rule = 0, premises = made}]},
-          ...} =>
-        made |> map
-          (fn K.Subgoal (K.Derivation {goal, solutions = [{rule = 1, premises = made'}]}) =>
-            (@{assert} (made' = premises conds []); goal))
+      K.Found {derivation, ...} =>
+        (case V.goal_at derivation (#top derivation) of
+          {goal = 0, solutions = [{rule = 0, premises = [K.Subgoal (g, n), K.Subgoal (g', n')]}]} =>
+            (@{assert} (n = n');
+             @{assert}
+              (#solutions (V.goal_at derivation n) = [{rule = 1, premises = premises conds []}]);
+             [g, g'])
+        | _ => [])
     | _ => []);
   val _ = @{assert} (premises_of [] = [1, 11]);
   val _ = @{assert} (premises_of [5] = [1, 11]);
@@ -470,9 +517,9 @@ ML \<open>
      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10,
         unconditional = false} 0;
   val _ = @{assert} (case result of
-    K.Found {conditions = [K.Cond 1],
-      derivation = K.Derivation {solutions = [{premises = made, ...}], ...}, ...} =>
-      made = premises [0, 1, 1] []
+    K.Found {conditions = [K.Cond 1], derivation, ...} =>
+      map #premises (#solutions (V.goal_at derivation (#top derivation))) =
+        [premises [0, 1, 1] []]
   | _ => false);
 \<close>
 
@@ -523,11 +570,19 @@ ML \<open>
                | renamed (K.Or branches) = K.Or (map (map renamed) branches)
                | renamed (K.Under (w, l)) = K.Under (w, renamed l);
            in if has_first lit then NONE else SOME (renamed lit) end};
-    fun d goal solutions =
-      K.Derivation
-       {goal = goal, solutions = map (fn premises => {rule = (), premises = premises}) solutions};
-    fun left solutions = K.conditions reading (d 0 solutions);
-    fun under goal solutions = K.Subgoal (d goal solutions);
+    (*a goal with its solutions, put into the table of a derivation below the goals that need it:
+      it gives its number*)
+    fun put goal solutions table =
+      let
+        val (made, table') = fold_map (fold_map (fn premise => premise)) solutions table;
+        val n = Inttab.size table' + 1;
+        val solutions' = map (fn premises => {rule = (), premises = premises}) made;
+      in (n, Inttab.update (n, {goal = goal, solutions = solutions'}) table') end;
+    fun left solutions =
+      let val (top, goals) = put 0 solutions Inttab.empty
+      in K.conditions reading {top = top, goals = goals} end;
+    fun under goal solutions = put goal solutions #>> (fn n => K.Subgoal (goal, n));
+    fun cond c = pair (K.Condition c);
     val x5 = K.Under (("x", 7), K.Cond ("x", 5));
   in
     (*a goal is asked for its wrapper only where it leaves something: not where it has two
@@ -536,27 +591,27 @@ ML \<open>
     val _ = @{assert} (null (left [[under 1 [[], []]]]) andalso ! asked = 0);
     (*two alternatives under wrappers of one class, each with the condition 5 on its own name*)
     val _ = @{assert}
-      (left [[under 1 [[K.Condition ("x", 5)]]], [under 11 [[K.Condition ("y", 5)]]]] = [x5]);
+      (left [[under 1 [[cond ("x", 5)]]], [under 11 [[cond ("y", 5)]]]] = [x5]);
     (*of another class: two alternatives*)
     val _ = @{assert}
-      (left [[under 1 [[K.Condition ("x", 5)]]], [under 21 [[K.Condition ("z", 5)]]]] =
+      (left [[under 1 [[cond ("x", 5)]]], [under 21 [[cond ("z", 5)]]]] =
         [K.Or [[x5], [K.Under (("z", 8), K.Cond ("z", 5))]]]);
     (*what holds under the first holds under the second: its alternative there needs nothing
       more*)
     val _ = @{assert}
       (left
-        [[under 1 [[K.Condition ("x", 5)]],
-          under 11 [[K.Condition ("y", 5)], [K.Condition ("y", 6)]]]] = [x5]);
+        [[under 1 [[cond ("x", 5)]],
+          under 11 [[cond ("y", 5)], [cond ("y", 6)]]]] = [x5]);
     (*what stands under the second and speaks of the name of the first is under the first:
       another condition*)
     val _ = @{assert}
-      (left [[under 1 [[K.Condition ("x", 5)]]], [under 11 [[K.Condition ("x", 5)]]]] =
+      (left [[under 1 [[cond ("x", 5)]]], [under 11 [[cond ("x", 5)]]]] =
         [K.Or [[x5], [K.Under (("y", 7), K.Cond ("x", 5))]]]);
     val _ = @{assert}
-      (left [[under 1 [[K.Condition ("x", 5), under 11 [[K.Condition ("x", 5)]]]]]] =
+      (left [[under 1 [[cond ("x", 5), under 11 [[cond ("x", 5)]]]]]] =
         [x5]);
     val _ = @{assert}
-      (left [[under 1 [[K.Condition ("x", 5), under 11 [[K.Condition ("x", 6)]]]]]] =
+      (left [[under 1 [[cond ("x", 5), under 11 [[cond ("x", 6)]]]]]] =
         [x5, K.Under (("x", 7), K.Under (("y", 7), K.Cond ("x", 6)))]);
   end;
 \<close>
@@ -914,18 +969,20 @@ ML \<open>
       [(0, 0, 0, [(0, (0, 0))]), (1, 1, 1, [(1, (1, 1))])]);
 
   (*a goal that is solved without conditions is announced once, when it is solved, with what
-    gives its solutions, also after the search: here every goal, the innermost first; one
+    gives its derivation, also after the search: here every goal, the innermost first; one
     solved with a condition is not*)
-  fun show_solutions solutions =
-    commas (solutions |> map (fn {rule, premises}: (int, int, int) K.solution =>
-      string_of_int rule ^
-      enclose "[" "]" (commas (premises |> map
-        (fn K.Subgoal (K.Derivation {goal, solutions}) =>
-              string_of_int goal ^ " by " ^ show_solutions solutions
-          | K.Condition c => "cond " ^ string_of_int c)))));
+  fun show_solutions (derivation as {top, ...}: (int, int, int) K.derivation) =
+    let
+      fun show n =
+        commas (#solutions (V.goal_at derivation n) |> map (fn {rule, premises} =>
+          string_of_int rule ^
+          enclose "[" "]" (commas (premises |> map
+            (fn K.Subgoal (goal, m) => string_of_int goal ^ " by " ^ show m
+              | K.Condition c => "cond " ^ string_of_int c)))));
+    in show top end;
   fun announced steps =
     let
-      val solved = Unsynchronized.ref ([]: (int * (unit -> (int, int, int) K.solution list)) list);
+      val solved = Unsynchronized.ref ([]: (int * (unit -> (int, int, int) K.derivation)) list);
       val {key, steps = steps_of, simplify, as_written, reading, judged, trace, unconditional,
         ...} = problem (K I) (K gain) steps;
       val _ =
@@ -933,9 +990,9 @@ ML \<open>
          {key = key, steps = steps_of, simplify = simplify,
           as_written = as_written, reading = reading, judged = judged, trace = trace,
           unconditional = unconditional,
-          solved = fn goal => fn solutions => Unsynchronized.change solved (cons (goal, solutions))}
+          solved = fn goal => fn made => Unsynchronized.change solved (cons (goal, made))}
          (limits 10) top;
-    in rev (! solved) |> map (fn (goal, solutions) => (goal, show_solutions (solutions ()))) end;
+    in rev (! solved) |> map (fn (goal, made) => (goal, show_solutions (made ()))) end;
   val _ = @{assert}
     (announced steps_of_five =
       [(3, "3[]"), (1, "1[3 by 3[]]"), (4, "4[]"), (2, "2[4 by 4[]]"),

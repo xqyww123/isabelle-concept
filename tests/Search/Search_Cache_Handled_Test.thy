@@ -176,7 +176,9 @@ proof -
     val P2 = Thm.assume (Thm.cterm_of ctxt (S.goal ctxt "grp K0"));
     fun dealt ths c =
       c |> fold (fn th => #2 o Simplifier.mksimps_context th) ths |> Simplifier.add_prems [P1, P2];
-    fun asked ths c = [shown c (searched (dealt ths (Concept_Type.note_call_simpset ss5 c)) "grp K0")];
+    fun asked ths c =
+      let val c' = dealt ths (Concept_Type.note_call_simpset ss5 c)
+      in [shown c' (searched c' "grp K0")] end;
     val (f12, f21) = (asked [P1, P2], asked [P2, P1]);
     val (a, b, ab, aa) = (made [f12], made [f21], made [f12, f21], made [f12, f12]);
     val (rs, _) = in_table (fn c => (f12 c, f21 c)) ctxt;

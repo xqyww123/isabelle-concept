@@ -106,6 +106,7 @@ session Concept_Search_Test in "Search" = Concept +
     Wrapper_Gate_Test
     Discharge_Test
     Deferred_Tidy_Test
+    Shared_Goals_Test
     Search_Cache_Test
     Search_Cache_Nested_Test
     Search_Cache_Depth_Test

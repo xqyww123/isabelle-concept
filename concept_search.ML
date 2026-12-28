@@ -56,12 +56,9 @@ sig
    {wrapper: 'g -> 'w option, trivial: 's -> bool, same: 's * 's -> bool,
     at_wrapper: 'w * ('w * ('w, 's) literal) -> ('w, 's) literal option}
   val literal_eq: bool -> ('g, 'w, 's) reading -> ('w, 's) literal * ('w, 's) literal -> bool
-  datatype ('g, 'r, 's) derivation =
-    Derivation of
-     {goal: 'g,
-      solutions: {rule: 'r, premises: (('g, 'r, 's) derivation, 's) premise list} list}
-  type ('g, 'r, 's) solution =
-   {rule: 'r, premises: (('g, 'r, 's) derivation, 's) premise list}
+  type ('g, 'r, 's) solution = {rule: 'r, premises: ('g * int, 's) premise list}
+  type ('g, 'r, 's) derivation =
+   {top: int, goals: {goal: 'g, solutions: ('g, 'r, 's) solution list} Inttab.table}
   type 'g situation =
    {dist: int, steps: int, under_way: ('g * (int * int)) list,
     register: (unit -> bool) -> unit -> bool}
@@ -71,7 +68,7 @@ sig
   datatype judgment = Depth of int | Leaps
   type ('g, 'w, 'r, 'c, 's) problem =
    {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
-    solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
+    solved: 'g -> (unit -> ('g, 'r, 's) derivation) -> unit,
     simplify: 'g situation -> 'c -> 's, as_written: 'c -> 's,
     reading: ('g, 'w, 's) reading, judged: judgment -> unit, trace: bool,
     unconditional: 'g -> bool}
@@ -79,6 +76,7 @@ sig
   val clean_conj: ('g, 'w, 's) reading -> ('w, 's) literal list -> ('w, 's) literal list ->
     ('w, 's) literal list
   val count: ('w, 's) literal list -> int
+  val fold_premises: (('g * int, 's) premise -> 'a -> 'a) -> ('g, 'r, 's) derivation -> 'a -> 'a
   val conditions: ('g, 'w, 's) reading -> ('g, 'r, 's) derivation -> ('w, 's) literal list
   type ('g, 'r) unproved = {goal: 'g, needs: {rule: 'r, premise: 'g} list}
   datatype ('g, 'r) failure =
@@ -135,14 +133,16 @@ type ('g, 'w, 's) reading =
  {wrapper: 'g -> 'w option, trivial: 's -> bool, same: 's * 's -> bool,
   at_wrapper: 'w * ('w * ('w, 's) literal) -> ('w, 's) literal option};
 
-(*what a search finds of a goal: its solutions, alternatives of one another, each a rule with
-  what was found of its goals and with its conditions*)
-datatype ('g, 'r, 's) derivation =
-  Derivation of
-   {goal: 'g,
-    solutions: {rule: 'r, premises: (('g, 'r, 's) derivation, 's) premise list} list};
+(*a solution of a goal in a derivation: a rule with its goals, each with its number, and with
+  its conditions*)
+type ('g, 'r, 's) solution = {rule: 'r, premises: ('g * int, 's) premise list};
 
-type ('g, 'r, 's) solution = {rule: 'r, premises: (('g, 'r, 's) derivation, 's) premise list};
+(*what a search finds of the goal of number top: this goal and those that it needs, each with
+  its solutions, alternatives of one another.  A number is higher than those of the goals that
+  its solutions need.  What the search has made of a goal at one place has one number, however
+  many premises use it; a goal that it has made anew at other places has a number for each*)
+type ('g, 'r, 's) derivation =
+ {top: int, goals: {goal: 'g, solutions: ('g, 'r, 's) solution list} Inttab.table};
 
 (*where the search stands when it asks for the key of a goal, for the steps of a goal, or for a
   condition as it is given to the user.  dist, steps: of that goal, or of the goal whose
@@ -172,7 +172,7 @@ datatype judgment = Depth of int | Leaps;
 (*key: goals of one key are one goal to the table, and in the steps of one goal the premises of
   one key leave what says the same there; steps: of a goal, where a branch first enters it, in
   the order in which they are tried; solved: called when a goal is first solved without
-  conditions, with what gives its solutions then and later;
+  conditions, with what gives its derivation then and later;
   simplify: of a condition as a rule leaves it, the condition as it is given to the user;
   as_written: the same without any work; judged: told each judgment as it is made; trace:
   whether a search that finds no plan hands out the goals that stayed unproved; unconditional:
@@ -182,7 +182,7 @@ datatype judgment = Depth of int | Leaps;
   one that the trying leaves open*)
 type ('g, 'w, 'r, 'c, 's) problem =
  {key: 'g situation -> 'g -> int, steps: 'g situation -> 'g -> ('g, 'r, 'c) step list,
-  solved: 'g -> (unit -> ('g, 'r, 's) solution list) -> unit,
+  solved: 'g -> (unit -> ('g, 'r, 's) derivation) -> unit,
   simplify: 'g situation -> 'c -> 's, as_written: 'c -> 's,
   reading: ('g, 'w, 's) reading, judged: judgment -> unit, trace: bool,
   unconditional: 'g -> bool};
@@ -291,35 +291,51 @@ fun count conj =
       | further (Under (_, l)) = further l;
   in 1 + fold (Integer.add o further) conj 0 end;
 
-(*what the solutions of a goal leave: each what its premises leave in their order, a goal by
-  its own solutions, a condition itself; alternatives of one another; under the wrapper of the
-  goal*)
-fun leave (reading as {wrapper, trivial, ...}: ('g, 'w, 's) reading) goal sols =
+(*what the solutions of a goal leave, alternatives of one another: each what its premises leave
+  in their order, a goal what is given for it, a condition itself*)
+fun leave (reading as {trivial, ...}: ('g, 'w, 's) reading) sols =
   let
     val eq = same_literal reading;
     fun left (Subgoal conj) = conj
       | left (Condition c) = if trivial c then [] else [Cond c];
     fun solution premises = fold (fn premise => fn conj => join eq conj (left premise)) premises [];
-    val conj =
-      (case map solution sols of
-        [conj] => conj
-      | conjs => if forall null conjs then [] else [Or conjs]);
   in
-    if null conj then []
-    else (case wrapper goal of SOME w => map (fn l => Under (w, l)) conj | NONE => conj)
+    (case map solution sols of
+      [conj] => conj
+    | conjs => if forall null conjs then [] else [Or conjs])
   end;
+
+(*what a goal leaves where it stands, under its wrapper, from what its solutions leave*)
+fun under_wrapper ({wrapper, ...}: ('g, 'w, 's) reading) (goal, conj) =
+  if null conj then []
+  else (case wrapper goal of SOME w => map (fn l => Under (w, l)) conj | NONE => conj);
 
 
 
 (** the search **)
 
-(*the conditions that a derivation leaves, made simpler*)
-fun conditions (reading: ('g, 'w, 's) reading) derivation =
+(*f on the premises of a derivation in their order: a premise that is a goal is followed by those
+  of the solutions of the goal, once for each number, at the first premise that has it*)
+fun fold_premises f ({top, goals}: ('g, 'r, 's) derivation) =
   let
-    fun left (Derivation {goal, solutions}) =
-      leave reading goal (solutions |> map (fn {premises, ...} =>
-        map (map_premise left I) premises));
-  in clean reading (left derivation) end;
+    fun goal n (seen, x) =
+      if Inttab.defined seen n then (seen, x)
+      else
+        let val {solutions, ...} = the (Inttab.lookup goals n)
+        in fold (fold premise o #premises) solutions (Inttab.insert_set n seen, x) end
+    and premise p =
+      apsnd (f p) #> (case p of Subgoal (_, n) => goal n | Condition _ => I);
+  in fn x => #2 (goal top (Inttab.empty, x)) end;
+
+(*the conditions that a derivation leaves, made simpler*)
+fun conditions reading ({top, goals}: ('g, 'r, 's) derivation) =
+  let
+    fun left made (goal, n) = under_wrapper reading (goal, the (Inttab.lookup made n));
+    fun make (n, {goal = _, solutions}) made =
+      Inttab.update
+        (n, leave reading (map (map (map_premise (left made) I) o #premises) solutions)) made;
+    val made = Inttab.build (Inttab.fold make goals);
+  in clean reading (left made (#goal (the (Inttab.lookup goals top)), top)) end;
 
 (*An entry that a search without a plan reached, from the top goal down along the proposals of
   entries that stayed unsolved: its goal, and the premises that steps on it proposed, each with
@@ -535,11 +551,13 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       result after it*)
     fun admitted_at admitted key = the_default [0] (Keytab.lookup admitted key);
 
-    (*what the admitted solutions of an entry make of its goal: node makes it of a goal and of
-      its solutions, each a rule with what was made of its goals.  A solution that leads back to
-      an entry under way is left out at that place, and so is one with a premise of which
-      nothing is left*)
-    fun build admitted (node: 'g -> ('r * ('a, ('c, 's) cell) premise list) list -> 'a) =
+    (*What the admitted solutions of an entry make of its goal.  make gives it, from the
+      solutions, each a rule with its premises; for a premise that is a goal stands what use
+      gives, from that goal and what was made of it.  A solution that leads back to an entry
+      under way is left out at that place, and so is one with a premise of which nothing is
+      left.  Where no entry under way was met, what was made serves the other places too*)
+    fun build admitted (make: ('r * ('a, ('c, 's) cell) premise list) list -> 'b)
+        (use: 'g * 'b -> 'a) =
       let
         val memo = Unsynchronized.ref Keytab.empty;
         fun go key under_way =
@@ -551,8 +569,8 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                 let
                   val {alts, ...} = the_entry key;
                   fun premise (Subgoal (g, k)) (SOME made, dep) =
-                        let val (sols, dep') = go k (key :: under_way) in
-                          (Option.map (fn sols => Subgoal (node g sols) :: made) sols,
+                        let val (below, dep') = go k (key :: under_way) in
+                          (Option.map (fn b => Subgoal (use (g, b)) :: made) below,
                             dep orelse dep')
                         end
                     | premise (Condition c) (SOME made, dep) = (SOME (Condition c :: made), dep)
@@ -562,34 +580,46 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                       fold premise premises (SOME [], false)
                       |>> Option.map (fn made => (rule, rev made))
                     end;
-                  val made = map alternative (admitted_at admitted key);
-                  val dep = exists #2 made;
-                  val sols = (case map_filter #1 made of [] => NONE | sols => SOME sols);
+                  val (sols, deps) = split_list (map alternative (admitted_at admitted key));
+                  val dep = exists I deps;
+                  val made = (case map_filter I sols of [] => NONE | sols => SOME (make sols));
                   val _ =
-                    if dep then () else Unsynchronized.change memo (Keytab.update (key, sols));
-                in (sols, dep) end);
-      in fn key => #1 (go key []) end;
+                    if dep then () else Unsynchronized.change memo (Keytab.update (key, made));
+                in (made, dep) end);
+      in fn (goal, key) => use (goal, the (#1 (go key []))) end;
 
     (*a condition as it is given to the user where that has been made, else as written*)
     fun lenient ({raw, simplified, ...}: ('c, 's) cell) =
       (case ! simplified of SOME s => s | NONE => as_written raw);
 
-    (*solutions as they go into a derivation; read: of a condition*)
-    fun solutions read sols : ('g, 'r, 's) solution list =
-      sols |> map (fn (rule, premises) =>
-        {rule = rule,
-         premises = map (map_premise I read) premises});
-    fun derivation read goal sols = Derivation {goal = goal, solutions = solutions read sols};
+    (*The derivation that the admitted solutions of an entry make of its goal.  build may also
+      make something of a goal for a solution that it then leaves out: only what the goal needs
+      is kept, each goal as the first premise with its number writes it*)
+    fun derivation admitted goal_at : ('g, 'r, 's) derivation =
+      let
+        val number = Unsynchronized.ref 0;
+        val made = Unsynchronized.ref Inttab.empty;
+        fun make sols =
+          let
+            val n = Unsynchronized.inc number;
+            fun solution (rule, premises) =
+              {rule = rule, premises = map (map_premise I lenient) premises};
+          in Unsynchronized.change made (Inttab.update (n, map solution sols)); n end;
+        val (_, top) = build admitted make I goal_at;
+        fun keep (goal, n) goals =
+          if Inttab.defined goals n then goals
+          else
+            let val solutions = the (Inttab.lookup (! made) n) in
+              Inttab.update (n, {goal = goal, solutions = solutions}) goals
+              |> fold (fold (fn Subgoal below => keep below | Condition _ => I) o #premises)
+                  solutions
+            end;
+      in {top = top, goals = Inttab.build (keep (#1 goal_at, top))} end;
 
     fun situation dist steps under_way register : 'g situation =
       {dist = dist, steps = steps, under_way = under_way, register = register};
     (*a mark that arises where no branch is to be confirmed counts*)
     val stands = K (K true);
-
-    (*the solutions of an entry solved without conditions: one, which leaves no condition to
-      read*)
-    fun unconditional_solutions key () =
-      solutions lenient (the (build Keytab.empty (derivation lenient) key));
 
     (*a condition as it is given to the user: made when it is first read so*)
     fun strict ({raw, dist, steps, simplified}: ('c, 's) cell) =
@@ -625,9 +655,9 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       condition*)
     fun evaluate read admitted =
       let
-        fun node goal sols =
-          leave reading goal (sols |> map (fn (_, premises) => map (map_premise I read) premises));
-        val conj = clean reading (node top (the (build admitted node top_key)));
+        fun make sols =
+          leave reading (map (map (map_premise I read) o #2) sols);
+        val conj = clean reading (build admitted make (under_wrapper reading) (top, top_key));
       in (conj, count conj) end;
 
     fun premises_of key i = #premises (nth (#alts (the_entry key)) i);
@@ -776,7 +806,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
     fun publish key goal ncond =
       if ncond = 0 andalso not (Inttab.defined (! unconditional_keys) (#1 key)) then
        (Unsynchronized.change unconditional_keys (Inttab.update (#1 key, key));
-        on_solved goal (unconditional_solutions key))
+        on_solved goal (fn () => derivation Keytab.empty (goal, key)))
       else ();
 
     (*The one function that changes the state of an entry, from the old state and the new.  From
@@ -1327,7 +1357,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
                 in (Keytab.empty, conditions, count) end);
         in
           Found
-           {derivation = derivation lenient top (the (build final (derivation lenient) top_key)),
+           {derivation = derivation final (top, top_key),
             conditions = conditions, distance = distance, count = count, cut_short = cut_short}
         end)
   end;
@@ -1386,6 +1416,7 @@ sig
   val cache_for_tests: bool Config.T
   val count_made_for_tests: int Unsynchronized.ref -> Proof.context -> Proof.context
   val count_goals_for_tests: int Unsynchronized.ref -> Proof.context -> Proof.context
+  val count_walked_for_tests: int Unsynchronized.ref -> Proof.context -> Proof.context
   val count_closings_for_tests: {held: int Unsynchronized.ref, opened: int Unsynchronized.ref} ->
     Proof.context -> Proof.context
   val count_premise_states_for_tests:
@@ -1716,17 +1747,15 @@ fun reading (wrapper: 'g -> wrapper) : ('g, wrapper, cond) Kernel.reading =
   {wrapper = (fn {params = [], hyps = []} => NONE | w => SOME w) o wrapper,
    trivial = holds, same = fn (c, c') => shown c aconv shown c', at_wrapper = at_wrapper};
 
-(*the conditions in solutions, at every depth*)
-fun conds (solutions: ('g, 'r, cond) Kernel.solution list) =
-  solutions |> maps (fn {premises, ...} =>
-    premises |> maps
-      (fn Kernel.Subgoal (Kernel.Derivation {solutions, ...}) => conds solutions
-        | Kernel.Condition c => [c]));
+(*the conditions of a derivation, those of each number once, in the order of the premises*)
+fun conds (derivation: ('g, 'r, cond) Kernel.derivation) =
+  build_rev (derivation |>
+    Kernel.fold_premises (fn Kernel.Condition c => cons c | Kernel.Subgoal _ => I));
 
 (*with concept_fact_trace: what has closed the conditions of a result, those that rules leave
   and then those run at the end of the search (at_end), and the runs on them that reached a
   bound of the closings of the call: steps, goals*)
-fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at_end =
+fun trace_conditions ctxt {steps, goals} derivation at_end =
   let
     val show = Syntax.string_of_term ctxt;
     fun stopped cs n unit =
@@ -1741,7 +1770,7 @@ fun trace_conditions ctxt {steps, goals} (Kernel.Derivation {solutions, ...}) at
       | line (cs, Bound Steps) = stopped cs (the steps) "simplifier step"
       | line (cs, Bound Goals) = stopped cs goals "goal";
   in
-    List.app (tracing o line) (distinct (op =) (map_filter #how (conds solutions) @ at_end))
+    List.app (tracing o line) (distinct (op =) (map_filter #how (conds derivation) @ at_end))
   end;
 
 (*with concept_fact_trace: that a search inside the outermost search of a call, the one for the
@@ -2813,64 +2842,84 @@ fun steps
 (*hyp_simp: the equation of a hypothesis of a wrapper to what selector_equation makes of it,
   where that differs.  A hypothesis gets it where a condition below its wrapper, at any depth,
   stays open: only then is the hypothesis shown to the user*)
-fun solution_of hyp_simp ({rule, premises}: (goal, rule, cond) Kernel.solution) =
-  (case rule of
-    Rule {entry, matched} =>
-      Intro.Solution
-       {entry = SOME entry, rule = #rule matched, discharged = #discharged matched,
-        premises = map (premise_of hyp_simp) premises}
-  | Theorem th =>
-      Intro.Solution
-       {entry = NONE, rule = th, discharged = [], premises = map (premise_of hyp_simp) premises})
-and premise_of hyp_simp (Kernel.Subgoal (derivation as Kernel.Derivation {goal, solutions})) =
-      let
-        val {params, hyps} = #wrapper goal;
-        val shown = exists (not o holds) (conds solutions);
-      in
-        Intro.Concept
-         {params = params,
-          hyps = map (fn h => {hyp = h, simp = if shown then hyp_simp h else NONE}) hyps,
-          derivation = derivation_of hyp_simp derivation}
-      end
-  | premise_of _ (Kernel.Condition c) = Intro.Remaining (intro_cond c)
-and derivation_of hyp_simp (Kernel.Derivation {goal, solutions}) =
-  Intro.Goal {goal = #prop goal, solutions = map (solution_of hyp_simp) solutions};
+fun derivation_of hyp_simp ({top, goals}: (goal, rule, cond) Kernel.derivation)
+    : Intro.derivation =
+  let
+    (*the numbers of the goals that leave a condition open*)
+    fun leaves_open set (Kernel.Subgoal (_, n)) = Inttab.defined set n
+      | leaves_open _ (Kernel.Condition c) = not (holds c);
+    val open_goals =
+      Inttab.build (goals |> Inttab.fold (fn (n, {solutions, ...}) => fn set =>
+        set |> exists (exists (leaves_open set) o #premises) solutions ? Inttab.insert_set n));
+    fun premise (Kernel.Subgoal ({wrapper = {params, hyps}, ...}: goal, n)) =
+          let fun simp h = if Inttab.defined open_goals n then hyp_simp h else NONE in
+            Intro.Concept
+             {params = params, hyps = map (fn h => {hyp = h, simp = simp h}) hyps, goal = n}
+          end
+      | premise (Kernel.Condition c) = Intro.Remaining (intro_cond c);
+    fun solution {rule = Rule {entry, matched}, premises} =
+          Intro.Solution
+           {entry = SOME entry, rule = #rule matched, discharged = #discharged matched,
+            premises = map premise premises}
+      | solution {rule = Theorem th, premises} =
+          Intro.Solution
+           {entry = NONE, rule = th, discharged = [], premises = map premise premises};
+    fun solved {goal, solutions} = {goal = #prop goal, solutions = map solution solutions};
+  in {top = top, goals = Inttab.map (K solved) goals} end;
 
 (*whether a derivation shows a hypothesis of a wrapper, or a condition that stays open,
   otherwise than its rule writes it*)
-fun shows_otherwise (Intro.Goal {solutions, ...}) =
-  solutions |> exists (fn Intro.Solution {premises, ...} =>
-    premises |> exists
-      (fn Intro.Concept {hyps, derivation, ...} =>
-            exists (is_some o #simp) hyps orelse shows_otherwise derivation
-        | Intro.Remaining c => is_some (#simp c) andalso not (holds (of_intro c))));
+fun shows_otherwise ({goals, ...}: Intro.derivation) =
+  let
+    fun premise (Intro.Concept {hyps, ...}) = exists (is_some o #simp) hyps
+      | premise (Intro.Remaining c) = is_some (#simp c) andalso not (holds (of_intro c));
+    fun solution (Intro.Solution {premises, ...}) = exists premise premises;
+  in Inttab.exists (exists solution o #solutions o #2) goals end;
+
+(*f on the solutions of a derivation: with the parameters in force at their goal, the goal, and
+  the solution.  A solution comes before those of its premises, which are taken in their order;
+  the solutions of one number come once, at the first premise that has it*)
+fun fold_solutions f ({top, goals}: Intro.derivation) =
+  let
+    fun goal params n (seen, x) =
+      if Inttab.defined seen n then (seen, x)
+      else
+        let val {goal = prop, solutions} = the (Inttab.lookup goals n)
+        in fold (solution params prop) solutions (Inttab.insert_set n seen, x) end
+    and solution params prop (sol as Intro.Solution {premises, ...}) =
+      apsnd (f params prop sol) #> fold (premise params) premises
+    and premise params (Intro.Concept {params = more, goal = n, ...}) = goal (params @ more) n
+      | premise _ (Intro.Remaining _) = I;
+  in fn x => #2 (goal [] top (Inttab.empty, x)) end;
 
 
 
 (** the conditions for the user **)
 
-(*a derivation as the kernel cleans it: a goal is its wrapper, with the hypotheses as they are
-  shown*)
-fun kernel_of wrapper (Intro.Goal {solutions, ...}) =
-  Kernel.Derivation
-   {goal = wrapper,
-    solutions = solutions |> map (fn Intro.Solution {premises, ...} =>
-      {rule = (),
-       premises = premises |> map
-        (fn Intro.Concept {params, hyps, derivation} =>
-              Kernel.Subgoal
-                (kernel_of {params = params, hyps = map Intro.shown_hypothesis hyps} derivation)
-          | Intro.Remaining c => Kernel.Condition (of_intro c))})};
+(*a derivation as the kernel cleans it: a premise that is a goal is its wrapper, with the
+  hypotheses as they are shown; around the top goal stands none*)
+fun kernel_of ({top, goals}: Intro.derivation) : (wrapper, unit, cond) Kernel.derivation =
+  let
+    fun premise (Intro.Concept {params, hyps, goal}) =
+          Kernel.Subgoal ({params = params, hyps = map Intro.shown_hypothesis hyps}, goal)
+      | premise (Intro.Remaining c) = Kernel.Condition (of_intro c);
+    fun solution (Intro.Solution {premises, ...}) = {rule = (), premises = map premise premises};
+    fun solved {goal = _, solutions} = {goal = no_wrapper, solutions = map solution solutions};
+  in {top = top, goals = Inttab.map (K solved) goals} end;
 
 (*What a search finds.  closed: the conditions of the derivation that the closing of the call
   has closed at the end of the search, each by the theorem H1 ==> ... ==> Hn ==> the
   proposition for the user, the Hi the premises in force where the search started*)
 type found = {derivation: Intro.derivation, closed: thm list};
 
-(*whether the theorem of a closing is that of a proposition, which Intro.in_force makes of it*)
+(*whether the theorem of a closing is that of a proposition, which by_closing makes of it*)
 fun closes prop th =
   let val n = Thm.nprems_of th - Logic.count_prems prop
   in n >= 0 andalso funpow n (#2 o Logic.dest_implies) (Thm.prop_of th) aconv prop end;
+
+(*the proposition prop from the theorem of its closing, whose first premises are the hypotheses
+  in force: these assumed*)
+fun by_closing prop th = Thm.assume_prems (Thm.nprems_of th - Logic.count_prems prop) th;
 
 (*Whether one choice of terms for the schematic variables of the propositions ts makes each of
   them one of props, by pattern matching.  The variables of fixed, and every type variable,
@@ -2959,15 +3008,55 @@ fun without_redundant thy =
           end;
   in conj [] end;
 
+(*Values stored by sets of numbers, a set as its ordered list.  value_within sets xs: the value
+  of a stored set that is a part of xs, if there is one; a stored set is followed only as long as
+  its numbers are among xs*)
+datatype 'a by_set = By_Set of 'a option * 'a by_set Inttab.table;
+
+val no_sets = By_Set (NONE, Inttab.empty);
+
+fun update_set [] y (By_Set (_, longer)) = By_Set (SOME y, longer)
+  | update_set (x :: xs) y (By_Set (here, longer)) =
+      By_Set (here, Inttab.map_default (x, no_sets) (update_set xs y) longer);
+
+fun value_within (By_Set (SOME y, _)) _ = SOME y
+  | value_within _ [] = NONE
+  | value_within (sets as By_Set (_, longer)) (x :: xs) =
+      (case Option.mapPartial (fn sets' => value_within sets' xs) (Inttab.lookup longer x) of
+        NONE => value_within sets xs
+      | found => found);
+
+(*for tests, where one is put: a counter of the goals that tidy walks (rule 3)*)
+structure Walked_Counter = Proof_Data
+(
+  type T = int Unsynchronized.ref option;
+  fun init _ = NONE;
+);
+
+fun count_walked_for_tests counter = Walked_Counter.put (SOME counter);
+
+(*R from the theorems of P | Q, P ==> R and Q ==> R*)
+fun disj_elim th thP thQ =
+  let
+    val (P, Q) = Thm.dest_binop (HOLogic.dest_judgment (Thm.cprop_of th));
+    val R = HOLogic.dest_judgment (Thm.dest_arg (Thm.cprop_of thP));
+  in
+    Drule.implies_elim_list
+      \<^instantiate>\<open>P and Q and R in
+        lemma (open) \<open>P \<or> Q \<Longrightarrow> (P \<Longrightarrow> R) \<Longrightarrow> (Q \<Longrightarrow> R) \<Longrightarrow> R\<close> by (rule disjE)\<close>
+      [th, thP, thQ]
+  end;
+
 (*The conditions that a derivation leaves, made simpler (4.3 of the search plan), without
   those that are closed and, among the others, without the redundant branches
   (without_redundant), each as a proposition for the user in the order in which the derivation
-  has them, and the theorem R1 ==> ... ==> Rr ==> conditions_of the derivation.
+  has them, and the theorem R1 ==> ... ==> Rr ==> the goal of the derivation: the conditions for
+  the user, and nothing else.
 
-  The theorem is built along the derivation, with what holds at each place: the literals of the
-  conditions, each with the theorem of its formula.  Under a wrapper, what the conditions have
-  under a wrapper that says the same holds too.  A goal is then proved by its first alternative
-  all of whose premises hold.  The walk follows three rules.
+  The theorem is made in one walk along the derivation, from the facts in hand at each place:
+  the literals of the conditions, as formulas.  Under a wrapper, what the conditions have under a
+  wrapper that says the same is in hand too.  A goal is proved by its first solution all of whose
+  premises hold: the rule of the solution on their theorems.  The walk follows three rules.
 
   1. Taking a disjunction apart.  A disjunction among the literals is taken apart where it
      first holds: at the top, at the wrapper of its own opening, or under a branch of a
@@ -2982,8 +3071,8 @@ fun without_redundant thy =
   2. A disjunction read at another opening of a wrapper that says the same is not taken apart
      at the wrapper, where each would double the walk at every such wrapper: it is kept for the
      goals below.  Where a goal with alternatives has none of them proved, every disjunction so
-     kept that adds something is taken apart as in rule 1, and that goal is walked again with
-     its subtree under their branches.  No other goal takes a kept disjunction apart.
+     kept that adds something is taken apart as in rule 1, and that goal is walked again under
+     their branches, with the goals below it.  No other goal takes a kept disjunction apart.
      Why this finds what the cleaning dropped.  The cleaning uses a kept disjunction only
      whole, to drop a disjunction that the derivation leaves below its opening and that it
      implies.  Only a goal with alternatives leaves a disjunction, so the dropped one was left
@@ -2993,41 +3082,56 @@ fun without_redundant thy =
      is in hand without taking one apart.  A redundant branch is not missed: each of the
      others is still what one alternative needs.
 
-  3. A premise under a wrapper, once proved, is stored with its theorem until the theorem of
-     tidy is made.  Where the same premise comes again, it is not walked again if every
-     hypothesis of the stored theorem is one of a fact in hand (a literal that holds, or a kept
-     disjunction): there it holds as it is, its hypotheses discharged where those of the facts
-     are.  A theorem made under a branch that is no longer in hand is not taken.
+  3. What the walk finds of a goal is kept, by the number of the goal, and taken again where the
+     facts in hand allow it.
+     - A fact is assumed where it is read, and where the walk leaves that place, its theorem takes
+       the place of the assumption.  So what is proved there does not rest on the hypotheses of
+       the wrapper at which the fact is read, at the parameters of this one opening: with these it
+       could not be taken again at another opening.
+     - A goal is walked only with the facts that can serve it, and one that leaves nothing open
+       with none.  A literal can if it speaks of no free variable but those of the conditions
+       that the goal leaves open and of the hypotheses of the wrappers around these: any other
+       gives none of these conditions, at whatever wrapper it is read.  A disjunction can if each
+       of its branches has a literal that can: under a branch without one, the goal is proved
+       from the other facts or not at all.
+     - A theorem is taken again where the facts among its hypotheses are in hand, as
+       propositions.  A goal that was not proved is not walked again where each fact in hand is,
+       as it is written, one of those that were in hand then: fewer facts prove no more.  As it is
+       written, because the walk finds a condition among literals, and one proposition can be two
+       of them: !!x. x : I ==> r x as a rule states it, and r x under a wrapper !!x. x : I ==>.
+     - A goal can have a theorem for each choice of the branches of several disjunctions.  All are
+       kept, for the choices that differ only in branches that the theorem does not rest on, and
+       stored by the facts that they rest on, so that no walk compares its facts with those of
+       each.  Where a branch ends, the failures found under it are dropped: under another branch
+       another fact is in hand.
+     - The other hypotheses of a theorem hold wherever its number stands.  Goals have one key
+       only under the same hypotheses in force, or, where one is solved without conditions,
+       where those that its derivation uses are in force (key_term_of, served).  What rules,
+       equations and closings assume themselves are assumptions of the context and premises in
+       force where the search started.
 
-  Rules 1 and 2 only take disjunctions apart and join what holds under their branches, and
-  rule 3 takes only a theorem all of whose hypotheses hold where it is taken: what is made is
-  still the theorem above, with no hypothesis left but the premises in force that the theorem
-  of a closed condition assumes.  Only the search distance bounds the following.  A goal that
-  needs e kept disjunctions of b branches each together is walked up to b^e + 1 times, whether
-  it is proved in the end or not.  Walking a goal again walks its subtree again, and a premise
-  under a wrapper that is not proved is not stored: it is walked again at every walk of a goal
-  above it, under each choice of branches tried.  Where at each of d nested openings of
-  wrappers that say the same a goal with alternatives that is not proved holds the next
-  opening, the walks double with each opening where each such goal fails under the first
-  branch, and about triple where it holds under the first and fails under the second.  Where
-  no such premise reads a disjunction at another opening, a goal with alternatives that is not
-  proved and fails under the first choice of branches is walked once more with its subtree: in
-  all at most the size of the derivation times its depth*)
-fun tidy ctxt ({derivation as Intro.Goal {goal = top, ...}, closed}: found) =
+  So the theorem has no hypothesis but the last ones, and a goal is walked again only under
+  another choice of branches, or where a wrapper brings a fact in hand that can serve it and is
+  not in hand at another place of the goal; one that is not proved also where another goal takes
+  the same disjunction apart (rule 2).  Where a disjunction is read at another opening of a
+  wrapper that says the same, that is under each choice of the branches that rule 2 takes, and
+  at each opening where a branch speaks of a parameter: only the search distance bounds that*)
+fun tidy ctxt ({derivation as {top, goals}, closed}: found) =
   let
+    val as_shown = kernel_of derivation;
     val read = reading I;
     val formula = literal_formula and prop = literal_prop;
     fun closed_by lit = find_first (closes (prop lit)) closed;
     val (closed_lits, open_lits) =
       List.partition (is_some o closed_by)
-        (Kernel.conditions read (kernel_of no_wrapper derivation));
+        (Kernel.conditions read as_shown);
     (*without the redundant branches, made simpler again after each time that some are dropped*)
     fun needed lits =
       if Kernel.count lits = 1 then lits
       else
         let
           (*the premises in force have no schematic variable: each is assumed (Thm.assume)*)
-          val around = top :: map prop closed_lits;
+          val around = #goal (the (Inttab.lookup goals top)) :: map prop closed_lits;
           val lits' = without_redundant (Proof_Context.theory_of ctxt) around lits;
         in
           if Kernel.count lits' = Kernel.count lits then lits
@@ -3043,32 +3147,37 @@ fun tidy ctxt ({derivation as Intro.Goal {goal = top, ...}, closed}: found) =
         (fn ctxt' => fn freeze => fn fix =>
           let
             val cert = Thm.cterm_of ctxt' o fix;
-            val formula_conv = Intro.formula_conv ctxt';
 
-            val conj_intro = foldr1 (uncurry HOLogic.conj_intr);
+            (*a fact, and its assumption*)
+            fun fact lit = HOLogic.mk_Trueprop (formula lit);
+            val assumed = Thm.assume o cert o fact;
+            fun rests_on th prop = member (op aconv) (Thm.hyps_of th) prop;
+            (*th with the theorem of a fact in the place of the assumption of the fact; that theorem
+              is made only where th rests on the fact*)
+            fun by_fact (lit, fact_th) th =
+              let val prop = fix (fact lit) in
+                if rests_on th prop then
+                  Thm.implies_elim (Thm.implies_intr (cert prop) th) (Lazy.force fact_th)
+                else th
+              end;
 
-            (*A from !!xs. Hs ==> A at the parameters of the wrapper, its hypotheses assumed;
-              and back*)
-            fun instance (w as {hyps, ...}: wrapper) th =
-              Drule.implies_elim_list (at_params cert w th) (map (Thm.assume o cert) hyps);
-            fun generalize ({params, hyps}: wrapper) th =
-              th |> fold_rev (Thm.implies_intr o cert) hyps
-              |> fold_rev (Thm.forall_intr o cert o Free o #2) params;
+            (*A from Trueprop (Intro.formula_of A)*)
+            fun prop_of_formula A th =
+              Thm.equal_elim (Thm.symmetric (Intro.formula_conv ctxt' (cert A))) th;
 
-            (*the theorem of the formula of a literal, from that of its proposition*)
-            fun fact (Kernel.Under (w, lit)) th =
-                  fact lit (instance w th) |> generalize w |> Conv.fconv_rule formula_conv
-              | fact (Kernel.Cond _) th = Conv.fconv_rule formula_conv th
-              | fact (Kernel.Or _) th = th;
-
-            (*what holds under a wrapper by a literal under a wrapper that says the same: the
-              literal with the parameters of this one, its theorem at them*)
-            fun opened w (Kernel.Under (w', lit), th) =
+            (*what is in hand under a wrapper by a fact under a wrapper that says the same: the
+              literal with the parameters of this one, and its theorem from that fact and from
+              the hypotheses of this one*)
+            fun opened w (held as Kernel.Under (w', lit)) =
                   (case #at_wrapper read (w, (w', lit)) of
                     SOME lit' =>
-                      [(lit',
-                        Intro.prop_of_formula ctxt' (fix (under_formula w' lit)) th
-                        |> instance w)]
+                      let
+                        fun theorem () =
+                          Drule.implies_elim_list
+                            (prop_of_formula (under_formula w' lit) (assumed held)
+                              |> at_params cert w)
+                            (map (Thm.assume o cert) (#hyps w));
+                      in [(lit', Lazy.lazy theorem)] end
                   | NONE => [])
               | opened _ _ = [];
 
@@ -3084,10 +3193,10 @@ fun tidy ctxt ({derivation as Intro.Goal {goal = top, ...}, closed}: found) =
                     val (cP, cQ) = apply2 (cert o HOLogic.mk_Trueprop) (P, Q);
                   in
                     go_on (branch, Thm.assume cP) |> Option.mapPartial (fn th1 =>
-                      if not (member (op aconv) (Thm.hyps_of th1) (Thm.term_of cP)) then SOME th1
+                      if not (rests_on th1 (Thm.term_of cP)) then SOME th1
                       else
                         cases (Thm.assume cQ) rest go_on |> Option.map (fn th2 =>
-                          Intro.disj_elim th (Thm.implies_intr cP th1) (Thm.implies_intr cQ th2)))
+                          disj_elim th (Thm.implies_intr cP th1) (Thm.implies_intr cQ th2)))
                   end
               | _ => go_on (the_single branches, th));
 
@@ -3097,143 +3206,201 @@ fun tidy ctxt ({derivation as Intro.Goal {goal = top, ...}, closed}: found) =
               Kernel.literal_eq true
                {wrapper = K NONE, trivial = #trivial read, same = #same read,
                 at_wrapper = fn (w, (w', lit)) => if same_opening (w, w') then SOME lit else NONE};
-            fun holds_already known lit = exists (fn (lit', _) => same_written (lit', lit)) known;
+            val in_hand = member same_written;
 
-            (*a literal that adds nothing to what holds: as it is written it holds already, or it
-              is a disjunction every literal of one of whose branches does, so that under that
+            (*a literal that adds nothing to the facts in hand: as it is written it is one, or it
+              is a disjunction every literal of one of whose branches is, so that under that
               branch nothing would be new*)
             fun nothing_new known lit =
-              holds_already known lit orelse
+              in_hand known lit orelse
                 (case lit of
-                  Kernel.Or branches => exists (forall (holds_already known)) branches
+                  Kernel.Or branches => exists (forall (in_hand known)) branches
                 | _ => false);
 
-            (*go_on with more literals that hold; one that adds nothing is left out, and a
-              disjunction is taken apart*)
+            (*what the walk has found of a goal, by its number (rule 3): its theorems, by the facts
+              that they rest on; and the facts that were in hand where it was not proved*)
+            val proved = Unsynchronized.ref (Inttab.empty: thm by_set Inttab.table);
+            val failed: (wrapper, cond) Kernel.literal list list Inttab.table Unsynchronized.ref =
+              Unsynchronized.ref Inttab.empty;
+            (*a number for the proposition of a fact*)
+            val fact_numbers = Unsynchronized.ref (Termtab.empty: int Termtab.table);
+            fun fact_number prop =
+              (case Termtab.lookup (! fact_numbers) prop of
+                SOME i => i
+              | NONE =>
+                  let val i = serial ()
+                  in Unsynchronized.change fact_numbers (Termtab.update (prop, i)); i end);
+
+            (*go_on with more facts in hand, given with their theorems, which take the places of
+              the facts in what it gives; one that adds nothing is left out, and a disjunction is
+              taken apart: where a branch ends, the failures found under it are dropped (rule 3)*)
             fun with_facts [] known go_on = go_on known
-              | with_facts ((held as (lit, th)) :: more) known go_on =
+              | with_facts ((lit, th) :: more) known go_on =
                   if nothing_new known lit then with_facts more known go_on
                   else
                     (case lit of
                       Kernel.Or branches =>
-                        cases th branches (fn (branch, th') =>
-                          with_facts
-                            ((branch ~~ Concept_Package.conjuncts (length branch) th') @ more)
-                            known go_on)
-                    | _ => with_facts more (held :: known) go_on);
+                        cases (Lazy.force th) branches (fn (branch, th') =>
+                          let
+                            val earlier = ! failed;
+                            val ths = Concept_Package.conjuncts (length branch) th';
+                          in
+                            with_facts ((branch ~~ map Lazy.value ths) @ more) known go_on
+                            |> tap (fn _ => failed := earlier)
+                          end)
+                    | _ => with_facts more (lit :: known) go_on |> Option.map (by_fact (lit, th)));
 
-            fun disj_intro rule (P, Q) th =
-              Thm.implies_elim
-                (Drule.infer_instantiate ctxt' [(("P", 0), cert P), (("Q", 0), cert Q)] rule) th;
+            (*of each goal that leaves a condition open, by its number, the free variables of the
+              conditions that it leaves open and of the hypotheses of the wrappers around these*)
+            val variables =
+              Inttab.build (#goals as_shown |> Inttab.fold (fn (n, {solutions, ...}) => fn table =>
+                let
+                  fun left (Kernel.Condition c) =
+                        if holds c then NONE else SOME (Frees.build (Frees.add_frees (shown c)))
+                    | left (Kernel.Subgoal ({hyps, ...}: wrapper, k)) =
+                        Option.map (fold Frees.add_frees hyps) (Inttab.lookup table k);
+                in
+                  (case map_filter left (maps #premises solutions) of
+                    [] => table
+                  | sets =>
+                      Inttab.update (n, Frees.build (fold (Frees.fold Frees.add) sets)) table)
+                end));
+            fun within vars t = forall (Frees.defined vars) (Term.add_frees t []);
+            (*a fact can serve a goal with these variables (rule 3)*)
+            fun serves vars (Kernel.Cond c) = within vars (shown c)
+              | serves vars (Kernel.Or branches) = forall (exists (serves vars)) branches
+              | serves vars (Kernel.Under ({params, hyps}, lit)) =
+                  let val vars' = fold (Frees.add_set o #2) params vars
+                  in forall (within vars') hyps andalso serves vars' lit end;
 
-            (*the premises under a wrapper that the walk has proved, each with its theorem
-              (rule 3)*)
-            val proved_premises = Unsynchronized.ref ([]: (Intro.premise * thm) list);
-            fun proved_before facts p =
-              ! proved_premises |> get_first (fn (p', th) =>
-                if pointer_eq (p, p') andalso
-                  Thm.hyps_of th |> forall (fn h =>
-                    facts |> exists (fn (_, th') => member (op aconv) (Thm.hyps_of th') h))
-                then SOME th else NONE);
-
-            (*the theorem of what a derivation leaves, from the literals that hold (known) and
-              the disjunctions read at another opening of a wrapper above (kept, rule 2)*)
-            fun goal known kept (Intro.Goal {goal = g, solutions}) =
+            (*the theorem of the goal of number n, if its solutions give one, from the facts in
+              hand: known, and the disjunctions read at another opening of a wrapper above
+              (kept, rule 2)*)
+            fun goal known0 kept0 n =
               let
-                fun alone solution =
-                  Intro.conditions_of (Intro.Goal {goal = g, solutions = [solution]});
-                fun walk known kept =
-                  let
-                    fun all [] = SOME []
-                      | all (p :: ps) =
-                          (case premise known kept p of
-                            SOME th => Option.map (cons th) (all ps)
-                          | NONE => NONE);
-                    fun solved (Intro.Solution {premises, ...}) =
-                      all premises |> Option.map (fn [] => @{thm TrueI} | ths => conj_intro ths);
-                    fun first [] = NONE
-                      | first [solution] = solved solution
-                      | first (solution :: more) =
-                          let
-                            val alternatives =
-                              (alone solution, foldr1 HOLogic.mk_disj (map alone more));
-                          in
-                            (case solved solution of
-                              SOME th => SOME (disj_intro @{thm disjI1} alternatives th)
-                            | NONE =>
-                                Option.map (disj_intro @{thm disjI2} alternatives) (first more))
-                          end;
-                  in first solutions end;
+                val {solutions, ...} = the (Inttab.lookup goals n);
+                val serving =
+                  (case Inttab.lookup variables n of
+                    SOME vars => filter (serves vars)
+                  | NONE => K []);
+                val (known, kept) = (serving known0, serving kept0);
+                val facts = known @ kept;
+                val props = map fact facts;
+                val numbers_of = Ord_List.make int_ord o map fact_number;
+                val theorems = the_default no_sets (Inttab.lookup (! proved) n);
+                fun fails () =
+                  Inttab.lookup_list (! failed) n
+                  |> exists (fn facts' => subset same_written (facts, facts'));
+                fun walk known kept = get_first (solution known kept) solutions;
               in
-                (case (walk known kept, solutions) of
-                  (NONE, _ :: _ :: _) =>
-                    (*every kept disjunction that adds something is taken apart here; the
-                      others never will add anything below*)
-                    (case filter_out (nothing_new known o #1) kept of
-                      [] => NONE
-                    | taken => with_facts taken known (fn known' => walk known' []))
-                | (result, _) => result)
-              end
-            and premise known _ (Intro.Remaining c0) =
-                  let val c = of_intro c0 in
-                    if #trivial read c then SOME @{thm TrueI}
+                (case value_within theorems (numbers_of props) of
+                  NONE =>
+                    if fails () then NONE
                     else
-                      known |> get_first
-                        (fn (Kernel.Cond c', th) => if #same read (c, c') then SOME th else NONE
-                          | _ => NONE)
+                      let
+                        val _ = Option.app (ignore o Unsynchronized.inc) (Walked_Counter.get ctxt);
+                        val result =
+                          (case (walk known kept, solutions) of
+                            (NONE, _ :: _ :: _) =>
+                              (*every kept disjunction that adds something is taken apart here; the
+                                others never will add anything below*)
+                              (case filter_out (nothing_new known) kept of
+                                [] => NONE
+                              | taken =>
+                                  with_facts
+                                    (map (fn lit => (lit, Lazy.value (assumed lit))) taken) known
+                                    (fn known' => walk known' []))
+                          | (result, _) => result);
+                        val _ =
+                          (case result of
+                            SOME th =>
+                              Unsynchronized.change proved
+                                (Inttab.map_default (n, no_sets)
+                                  (update_set (numbers_of (filter (rests_on th o fix) props)) th))
+                          | NONE => Unsynchronized.change failed (Inttab.cons_list (n, facts)));
+                      in result end
+                | proved_before => proved_before)
+              end
+
+            (*every step takes its theorem as the derivation has it, and none unifies: the rule on
+              the theorems of its premises, the equation of a condition backwards, that of a
+              hypothesis forwards*)
+            and solution known kept (Intro.Solution {rule, premises, ...}) =
+              let
+                val rule' = freeze (Lazy.force rule);
+                fun all [] = SOME []
+                  | all ((p, prem) :: more) =
+                      (case premise known kept p prem of
+                        SOME th => Option.map (cons th) (all more)
+                      | NONE => NONE);
+              in
+                all (premises ~~ Thm.prems_of rule') |> Option.map (Drule.implies_elim_list rule')
+              end
+
+            (*the theorem of a premise of a rule, as the rule has it (prem)*)
+            and premise known _ (Intro.Remaining (c as {simp, closed, ...})) _ =
+                  let
+                    val shown = Intro.shown_condition c;
+                    fun backwards th =
+                      (case simp of
+                        SOME eq => Thm.equal_elim (Thm.symmetric (freeze (Lazy.force eq))) th
+                      | NONE => th);
+                    fun is_condition (Kernel.Cond c') = #same read (c', of_intro c)
+                      | is_condition _ = false;
+                  in
+                    (case closed of
+                      SOME th => SOME (by_closing (fix shown) (freeze th))
+                    | NONE =>
+                        if is_true shown then SOME @{thm TrueI}
+                        else
+                          Option.map (prop_of_formula shown o assumed)
+                            (find_first is_condition known))
+                    |> Option.map backwards
                   end
-              | premise known kept (p as Intro.Concept {params, hyps, derivation = d}) =
-                  (case #wrapper read {params = params, hyps = map Intro.shown_hypothesis hyps} of
-                    NONE => goal known kept d
-                  | SOME w =>
-                      (case proved_before (known @ kept) p of
-                        NONE =>
-                          let
-                            (*a disjunction that holds under another opening of a wrapper that
-                              says the same is kept for the goals below (rule 2)*)
-                            fun later ((Kernel.Under (w', _), _), (Kernel.Or _, _)) =
-                                  not (same_opening (w, w'))
-                              | later _ = false;
-                            val (read_elsewhere, at_once) =
-                              known |> maps (fn held => map (pair held) (opened w held))
-                              |> List.partition later |> apply2 (map #2);
-                          in
-                            with_facts at_once known (fn known' =>
-                              goal known' (kept @ read_elsewhere) d)
-                            |> Option.map (Conv.fconv_rule formula_conv o generalize w)
-                            |> tap (Option.app (fn th =>
-                                Unsynchronized.change proved_premises (cons (p, th))))
+              | premise known kept (Intro.Concept {params, hyps, goal = n}) prem =
+                  let
+                    val w = {params = params, hyps = map Intro.shown_hypothesis hyps};
+                    (*a disjunction read at another opening of a wrapper that says the same is
+                      kept for the goals below (rule 2)*)
+                    fun later (Kernel.Under (w', _), (Kernel.Or _, _)) = not (same_opening (w, w'))
+                      | later _ = false;
+                    val (read_elsewhere, at_once) =
+                      known |> maps (fn held => map (pair held) (opened w held))
+                      |> List.partition later |> apply2 (map #2);
+                    fun forwards {hyp = _: term, simp} th =
+                      (case simp of
+                        SOME eq => Thm.equal_elim (freeze (Lazy.force eq)) th
+                      | NONE => th);
+                    (*the parameters and the hypotheses in the places that the rule has for them*)
+                    fun close (\<^Const_>\<open>Pure.all _ for \<open>Abs (_, _, A)\<close>\<close>) ((_, v) :: vs) hyps' th =
+                          let val x = fix (Free v) in
+                            Thm.forall_intr (cert x) (close (Term.subst_bound (x, A)) vs hyps' th)
                           end
-                      | stored => stored));
+                      | close (\<^Const_>\<open>Pure.imp for A B\<close>) vs hyps' th =
+                          Thm.implies_intr (cert A) (close B vs (Thm.assume (cert A) :: hyps') th)
+                      | close _ _ hyps' th =
+                          Drule.implies_elim_list (fold_rev (Thm.implies_intr o cert) (#hyps w) th)
+                            (map2 forwards hyps (rev hyps'));
+                  in
+                    with_facts at_once known (fn known' =>
+                      goal known' (kept @ map #1 read_elsewhere) n)
+                    |> Option.map (close prem params [] o fold by_fact read_elsewhere)
+                  end;
 
             (*a literal holds by the theorem of its closing, else by assumption*)
             fun held lit =
               (case closed_by lit of
-                SOME th => Intro.in_force (fix (prop lit)) (freeze th)
+                SOME th => by_closing (fix (prop lit)) (freeze th)
               | NONE => Thm.assume (cert (prop lit)));
+            val formula_rule = Conv.fconv_rule (Intro.formula_conv ctxt');
           in
-            with_facts (map (fn lit => (lit, fact lit (held lit))) conj) []
-              (fn known => goal known [] derivation)
+            with_facts (map (fn lit => (lit, Lazy.lazy (fn () => formula_rule (held lit)))) conj) []
+              (fn known => goal known [] top)
             |> the |> fold_rev (Thm.implies_intr o cert) conditions
           end);
   in {conditions = conditions, proof = Lazy.lazy prove} end;
 
-(*R1 ==> ... ==> Rr ==> the goal of the derivation, as it was given to the search: the
-  conditions for the user, and nothing else.  The schematic variables, those of the goal and
-  those that the rules leave, are fixed while the theorem is made and come back as they were*)
-fun prove ctxt (found as {derivation, ...}: found) =
-  let val tidied = Lazy.force (#proof (tidy ctxt found)) in
-    Concept_Type.fixing ctxt (Thm.prop_of tidied :: Intro.derivation_terms derivation)
-      (fn ctxt' => fn freeze => fn fix =>
-        let
-          val tidied' = freeze tidied;
-          val conditions = Thm.cprems_of tidied';
-        in
-          Drule.implies_elim_list tidied' (map Thm.assume conditions)
-          |> Intro.goal_thm ctxt' (Intro.map_derivation fix freeze derivation)
-          |> Drule.implies_intr_list conditions
-        end)
-  end;
+fun prove ctxt found = Lazy.force (#proof (tidy ctxt found));
 
 
 
@@ -4013,16 +4180,17 @@ fun key_term (goal as {prop, unconditional, through_values, ...}: goal) =
   let val {source, around} = told_of goal
   in key_term_of unconditional through_values source (#hyps around) prop end;
 
-(*the hypotheses among hyps on which the closings in the solutions rest, at every depth: the
-  premises of the theorem of a closed condition are the hypotheses in force around it*)
-fun uses hyps (solutions: (goal, rule, cond) Kernel.solution list) =
-  conds solutions
+(*the hypotheses among hyps on which the closings in a derivation rest: the premises of the
+  theorem of a closed condition are the hypotheses in force around it*)
+fun uses hyps (derivation: (goal, rule, cond) Kernel.derivation) =
+  conds derivation
   |> maps (fn {closed = SOME _, around, ...} => #hyps around | _ => [])
   |> filter (member (op aconv) hyps)
   |> distinct (op aconv);
 
-(*The rules of the returned derivation, in premise order within each alternative.  Steps
-  through a form or value arguments have no entry.  Each rule reports its own conditions.*)
+(*The rules of the returned derivation, in premise order within each alternative: those of each
+  number once, at the first premise that has it.  Steps through a form or value arguments have no
+  entry.  Each rule reports its own conditions.*)
 fun trace_applied ctxt derivation thaw =
   let
     fun line params goal premises ({rule, pos, ...}: Intro.entry) =
@@ -4044,14 +4212,9 @@ fun trace_applied ctxt derivation thaw =
     and remaining (Intro.Remaining c) =
           if holds (of_intro c) then NONE else SOME (Intro.shown_condition c)
       | remaining (Intro.Concept _) = NONE;
-    fun visit params (Intro.Goal {goal, solutions}) = List.app (solution params goal) solutions
-    and solution params goal (Intro.Solution {entry, premises, ...}) =
-      (Option.app (line params goal premises) entry;
-       List.app (premise params) premises)
-    and premise params (Intro.Concept {params = more, derivation, ...}) =
-          visit (params @ more) derivation
-      | premise _ (Intro.Remaining _) = ();
-  in visit [] derivation end;
+    fun solution params goal (Intro.Solution {entry, premises, ...}) () =
+      Option.app (line params goal premises) entry;
+  in fold_solutions solution derivation () end;
 
 (*Where a search traces (trace) and finds no plan: the nearest branch that the limit of distance
   cut, where one was, else that the goal has no solution; then each premise that a rule on an
@@ -4598,13 +4761,13 @@ fun searched (args as {max_leaps = leaps, unconditional, ...}: search_args) (cal
 
       (*A goal of this search solved without conditions serves the goals of its proposition at
         which what its solution uses is in force*)
-      fun solved (goal as {prop, ...}: goal) solutions =
+      fun solved (goal as {prop, ...}: goal) derivation =
         let
           val hyps = #hyps (#around (told_of goal));
           val n = the (Keys.lookup (! keys) (key_term goal));
         in
           Unsynchronized.change served
-            (Termtab.cons_list (prop, (hyps, Lazy.lazy (fn () => uses hyps (solutions ())), n)))
+            (Termtab.cons_list (prop, (hyps, Lazy.lazy (fn () => uses hyps (derivation ())), n)))
         end;
 
       (*the names of the parameters that open_premise gives: fresh in the free variables of
@@ -5010,22 +5173,19 @@ fun run_normal args ctxt0 prop =
 
 (*What a search of the beta-eta normal form of prop has found, as found for prop: with one step
   more, from that normal form to prop.  The step is outside the kernel: no goal is told for it*)
-fun as_given ctxt prop (Intro.Found {value = {derivation, closed}: found, cut_short}) =
-      Intro.Found
-       {value =
-         {derivation =
-           Intro.Goal
-            {goal = prop,
-             solutions =
-              [Intro.Solution
-                {entry = NONE,
-                 rule =
-                  Lazy.lazy (fn () =>
-                    rule_from_form (Drule.beta_eta_conversion (Thm.cterm_of ctxt prop))),
-                 discharged = [],
-                 premises = [Intro.Concept {params = [], hyps = [], derivation = derivation}]}]},
-          closed = closed},
-        cut_short = cut_short}
+fun as_given ctxt prop
+      (Intro.Found {value = {derivation = {top, goals}, closed}: found, cut_short}) =
+      let
+        val step =
+          Intro.Solution
+           {entry = NONE,
+            rule =
+              Lazy.lazy (fn () =>
+                rule_from_form (Drule.beta_eta_conversion (Thm.cterm_of ctxt prop))),
+            discharged = [], premises = [Intro.Concept {params = [], hyps = [], goal = top}]};
+        val derivation: Intro.derivation =
+          {top = top + 1, goals = Inttab.update (top + 1, {goal = prop, solutions = [step]}) goals};
+      in Intro.Found {value = {derivation = derivation, closed = closed}, cut_short = cut_short} end
   | as_given _ _ failed = failed;
 
 (*The entrance of every search.  The rules of the table are in beta-eta normal form, so the
@@ -5120,8 +5280,8 @@ fun closing_run_for_tests closing ctxt c =
 type rule = {thm: thm, name: Thm_Name.T};
 
 (*The rules that prove takes for what a search without conditions has found, each once, in the
-  order of the proof from the conclusion down.  A goal is proved by its first solution, as tidy
-  walks the derivation: each solution of such a search has all its premises.  A step gives the
+  order of the proof from the conclusion down.  Each goal has one solution in such a derivation:
+  nothing can ask less than a solution without conditions.  A step gives the
   entailments that the user registered between the concept of its rule and that of its goal, the
   last one first; its rule; then what each of its premises gives, first those that facts in hand
   have given (discharging).  An entry counts where it is a rule (Concept_Reasoner.is_rule).
@@ -5139,17 +5299,15 @@ fun rules_taken ctxt way_to ({derivation, ...}: found) : rule list =
       else map (pair false) (way_to entry);
     fun in_hand (entry, steps) =
       maps (fn (C, D, []) => entailed C D | _ => []) (rev steps) @ applied entry;
-    fun goal (Intro.Goal {goal = prop, solutions}) =
+    fun solution _ prop (Intro.Solution {entry, discharged, ...}) =
       let
-        val Intro.Solution {entry, discharged, premises, ...} = hd solutions;
         val step =
           (case entry of
             SOME entry' => entailed (#concept entry') (concept_of prop) @ applied entry'
           | NONE => []);
-      in step @ maps in_hand discharged @ maps premise premises end
-    and premise (Intro.Concept {derivation = d, ...}) = goal d
-      | premise (Intro.Remaining _) = [];
-    val (by_search, on_ways) = List.partition #1 (goal derivation);
+      in fold cons (step @ maps in_hand discharged) end;
+    val (by_search, on_ways) =
+      List.partition #1 (build_rev (fold_solutions solution derivation));
   in distinct (Thm.eq_thm_prop o apply2 #thm) (map #2 (by_search @ on_ways)) end;
 
 

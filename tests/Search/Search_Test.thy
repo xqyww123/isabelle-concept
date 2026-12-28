@@ -61,25 +61,31 @@ struct
   (*a derivation: each goal with the rules of its solutions, each rule with its premises.  A
     solution of no entry: the step to the goal of the form, which has that goal as its
     premise, or a fact proved in the call, which has no premise*)
-  fun derivation ctxt (I.Goal {goal, solutions}) =
-    show ctxt goal ^ " by " ^
-    space_implode " | " (solutions |> map (fn I.Solution {entry, premises, ...} =>
-      (case entry of
-        SOME entry' => entry_name ctxt entry'
-      | NONE => if null premises then "proved in the call" else "form") ^
-      (if null premises then "" else " [" ^ commas (map (premise ctxt) premises) ^ "]")))
-  and premise ctxt (I.Concept {params, hyps, derivation = d}) =
-        (if null params then "" else "!!" ^ implode_space (map (#1 o #2) params) ^ ". ") ^
-        implode (map (fn h as {hyp, simp} =>
-          show ctxt hyp ^ (if is_some simp then " = " ^ show ctxt (I.shown_hypothesis h) else "") ^
-            " ==> ") hyps) ^ "(" ^ derivation ctxt d ^ ")"
-    | premise ctxt (I.Remaining {cond, simp, closed}) =
-        "cond " ^ show ctxt cond ^
-        (case (closed, simp) of
-          (SOME _, _) => " = True"
-        | (NONE, SOME eq) =>
-            " = " ^ show ctxt (#2 (Logic.dest_equals (Thm.prop_of (Lazy.force eq))))
-        | (NONE, NONE) => "");
+  fun derivation ctxt ({top, goals}: I.derivation) =
+    let
+      fun show_goal n =
+        let val {goal, solutions} = the (Inttab.lookup goals n) in
+          show ctxt goal ^ " by " ^
+          space_implode " | " (solutions |> map (fn I.Solution {entry, premises, ...} =>
+            (case entry of
+              SOME entry' => entry_name ctxt entry'
+            | NONE => if null premises then "proved in the call" else "form") ^
+            (if null premises then "" else " [" ^ commas (map premise premises) ^ "]")))
+        end
+      and premise (I.Concept {params, hyps, goal}) =
+            (if null params then "" else "!!" ^ implode_space (map (#1 o #2) params) ^ ". ") ^
+            implode (map (fn h as {hyp, simp} =>
+              show ctxt hyp ^
+              (if is_some simp then " = " ^ show ctxt (I.shown_hypothesis h) else "") ^
+              " ==> ") hyps) ^ "(" ^ show_goal goal ^ ")"
+        | premise (I.Remaining {cond, simp, closed}) =
+            "cond " ^ show ctxt cond ^
+            (case (closed, simp) of
+              (SOME _, _) => " = True"
+            | (NONE, SOME eq) =>
+                " = " ^ show ctxt (#2 (Logic.dest_equals (Thm.prop_of (Lazy.force eq))))
+            | (NONE, NONE) => "");
+    in show_goal top end;
 
   fun result ctxt r =
     (case r of

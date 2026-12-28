@@ -180,6 +180,18 @@ where nm_l_rule: "nm_q 1 \<Longrightarrow> nm nm_l"
 declare nm_l_rule [concept_intro] nm_r_rule [concept_intro] nm_via_l [concept_intro]
   nm_via_r [concept_intro] nm_outer [concept_intro]
 
+text \<open>nm nm_ring needs its condition or nm nm_side1 with nm nm_side2, and that last one needs
+  nm nm_ring again: the second solution is left out after nm nm_side1 has been solved from
+  nm nm_given1.  A premise that states nm nm_given1 is then none that the proof uses.\<close>
+axiomatization nm_ring :: "nat nm" and nm_side1 :: "nat nm" and nm_side2 :: "nat nm"
+  and nm_given1 :: "nat nm"
+where nm_ring_test: "nm_test 5 \<Longrightarrow> nm nm_ring"
+  and nm_ring_sides: "nm nm_side1 \<Longrightarrow> nm nm_side2 \<Longrightarrow> nm nm_ring"
+  and nm_side1_given: "nm nm_given1 \<Longrightarrow> nm nm_side1"
+  and nm_side2_ring: "nm nm_ring \<Longrightarrow> nm nm_side2"
+declare nm_ring_test [concept_intro!] nm_ring_sides [concept_intro!]
+  nm_side1_given [concept_intro!] nm_side2_ring [concept_intro!]
+
 ML \<open>
 structure Trigger_Test =
 struct
@@ -273,6 +285,8 @@ in
     (selected "nm_test ?n \<Longrightarrow> nm (nm_wrap ?n)"));
   val _ = \<^assert> (states "nm nm_base"
     (initial (Logic.strip_assums_hyp loose) (Logic.strip_assums_concl loose)));
+  val _ = \<^assert> (states "nm_test 5 \<Longrightarrow> nm nm_ring"
+    (initial [read "nm nm_given1"] (read "nm nm_ring")));
   val _ = \<^assert> (states "nm_test 1 \<or> nm_test 2 \<Longrightarrow> nm nm_alt"
     (initial [] (read "nm nm_alt")));
   val _ = \<^assert> (states "nm (?G :: ?'a nm) \<Longrightarrow> nm (nm_child ?G)"

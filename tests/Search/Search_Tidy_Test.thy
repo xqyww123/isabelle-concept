@@ -17,33 +17,121 @@ struct
     Term.map_aterms (fn Var ((x, _), T) => Var ((x, 0), T) | a => a);
 
 
-  (*the conditions for the user.  The theorem of tidy is checked: it is those conditions ==>
-    the conditions that the derivation leaves, without hypotheses unless a condition that joins
-    solutions has been closed.  converse: also the other way round, where none has been*)
-  fun tidied_found' converse ctxt (found as {derivation = d, closed}: Concept_Search.found) =
+  (*A derivation written by hand as a tree: a goal is its solutions, a solution its premises,
+    and a premise is a condition or a goal under parameters and hypotheses.  Every goal has an
+    identity of its own; the same goal at two places is one that both need*)
+  datatype goal = Goal of serial * premise list list
+  and premise =
+      Premise of
+       {params: (string * (string * typ)) list, hyps: {hyp: term, simp: I.equation option} list,
+        goal: goal}
+    | Condition of {cond: term, simp: I.equation option, closed: thm option};
+
+  (*The derivation of such a tree.  Each goal has a proposition of its own, in the variables of
+    its premises that are no functions, and each solution a rule with its premises as they are
+    written, so that the theorem of one goal does not pass for that of another.  anew: each
+    goal has a number at each of its places, else one for all*)
+  fun numbered {anew} thy tree : I.derivation =
     let
-      val {conditions, proof} = Concept_Search.tidy ctxt found;
-      val th = Lazy.force proof;
-      val expected = Logic.list_implies (conditions, HOLogic.mk_Trueprop (I.conditions_of d));
-      val converse = converse andalso null closed;
+      val numbers = Unsynchronized.ref Inttab.empty;
+      val goals = Unsynchronized.ref Inttab.empty;
+      fun goal_of n = #goal (the (Inttab.lookup (! goals) n));
+      fun is_argument a =
+        (is_Free a orelse is_Var a) andalso not (can dest_funT (fastype_of a));
+      fun number (Goal (id, solutions)) =
+        (case if anew then NONE else Inttab.lookup (! numbers) id of
+          SOME n => n
+        | NONE =>
+            let
+              val made = map (map premise) solutions;
+              val vars =
+                fold (fold (fold_aterms (fn a => is_argument a ? insert (op =) a) o #2)) made [];
+              val n = Inttab.size (! goals) + 1;
+              val T = map fastype_of vars ---> \<^typ>\<open>bool\<close>;
+              val prop =
+                HOLogic.mk_Trueprop (list_comb (Free ("goal" ^ string_of_int n, T), vars));
+              fun solution premises =
+                I.Solution
+                 {entry = NONE, discharged = [], premises = map #1 premises,
+                  rule =
+                    Lazy.value
+                      (Skip_Proof.make_thm thy (Logic.list_implies (map #2 premises, prop)))};
+              val _ = Unsynchronized.change numbers (Inttab.update (id, n));
+              val _ =
+                Unsynchronized.change goals
+                  (Inttab.update (n, {goal = prop, solutions = map solution made}));
+            in n end)
+      and premise (Premise {params, hyps, goal}) =
+            let val n = number goal in
+              (I.Concept {params = params, hyps = hyps, goal = n},
+               I.under {params = params, hyps = map #hyp hyps} (goal_of n))
+            end
+        | premise (Condition (c as {cond, ...})) = (I.Remaining c, cond);
+      val top = number tree;
+    in {top = top, goals = ! goals} end;
+
+  (*the conditions that a derivation leaves, as one formula: the solutions of a goal are
+    alternatives, the premises of a solution hold together; a condition is in the shape given
+    to the user, True where it is closed*)
+  fun conditions_of ({top, goals}: I.derivation) =
+    let
+      fun of_goal n =
+        foldr1 HOLogic.mk_disj
+          (map (fn I.Solution {premises, ...} =>
+            if null premises then \<^Const>\<open>True\<close>
+            else foldr1 HOLogic.mk_conj (map of_premise premises))
+          (#solutions (the (Inttab.lookup goals n))))
+      and of_premise (I.Concept {params, hyps, goal}) =
+            of_goal goal
+            |> fold_rev (fn hyp => fn A =>
+                HOLogic.mk_imp (I.formula_of (I.shown_hypothesis hyp), A)) hyps
+            |> fold_rev (fn (_, (x, T)) => fn A => HOLogic.mk_all (x, T, A)) params
+        | of_premise (I.Remaining (c as {closed, ...})) =
+            if is_some closed then \<^Const>\<open>True\<close>
+            else I.formula_of (I.shown_condition c);
+    in of_goal top end;
+
+  (*the theorem of what a search found; its hypotheses must be among the assumptions of the
+    context and the premises that the simplifier holds*)
+  fun proved ctxt found =
+    let val th = Concept_Search.prove ctxt found in
+      if subset (op aconv) (Thm.hyps_of th,
+          map Thm.term_of (Assumption.all_assms_of ctxt) @
+          map Thm.prop_of (Simplifier.prems_of ctxt))
+      then th
+      else error ("hypotheses: " ^ commas (map (show ctxt) (Thm.hyps_of th)))
+    end;
+
+  (*the conditions for the user.  The theorem of tidy is checked: it is those conditions ==>
+    the goal of the derivation, up to eta (proved).  converse: also that the conditions ask no
+    more than the derivation leaves, where no condition that joins solutions has been closed*)
+  fun tidied_found' converse ctxt (found as {derivation, closed}: Concept_Search.found) =
+    let
+      val {conditions, ...} = Concept_Search.tidy ctxt found;
+      val th = proved ctxt found;
+      val {goal, ...} = the (Inttab.lookup (#goals derivation) (#top derivation));
+      val expected = Logic.list_implies (conditions, goal);
       val _ =
-        if Thm.prop_of th aconv expected andalso (null (Thm.hyps_of th) orelse not (null closed))
-        then ()
+        if Envir.aeconv (Thm.prop_of th, expected) then ()
         else
           error ("tidy proves " ^ show ctxt (Thm.prop_of th) ^ " instead of " ^
             show ctxt expected);
       (*the other way round, where there are no schematic variables: blast proves each
-        condition from what the derivation leaves, so the conditions ask no more than that*)
-      val left = HOLogic.mk_Trueprop (I.conditions_of d);
-      val _ =
-        if not converse orelse exists (fn t => Term.maxidx_of_term t >= 0) (left :: conditions)
-        then ()
+        condition from what the derivation leaves*)
+      fun check_converse left =
+        if exists (fn t => Term.maxidx_of_term t >= 0) (left :: conditions) then ()
         else
           conditions |> List.app (fn condition =>
             ignore (Goal.prove ctxt [] [left] condition (fn {context, prems} =>
               Method.insert_tac context prems 1 THEN blast_tac context 1)));
+      val _ =
+        if converse andalso null closed
+        then check_converse (HOLogic.mk_Trueprop (conditions_of derivation)) else ();
     in map (show ctxt) conditions end;
-  fun tidied' converse ctxt d = tidied_found' converse ctxt {derivation = d, closed = []};
+  (*the same of a tree*)
+  fun tidied' converse ctxt tree =
+    tidied_found' converse ctxt
+      {derivation = numbered {anew = false} (Proof_Context.theory_of ctxt) tree, closed = []};
   val tidied = tidied' true;
 
   (*the cases whose result is not the expected one, each with what it gave*)
@@ -57,22 +145,23 @@ end
 section \<open>The conditions for the user\<close>
 
 text \<open>Derivations made by hand: what tidy makes of the conditions that they leave.  In every
-  case the theorem of tidy is checked against conditions_of.\<close>
+  case the theorem of tidy is checked.\<close>
 
 ML \<open>
   val ctxt = \<^context>;
   val prop = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
-  fun by premises =
-    S.I.Solution
-     {entry = NONE, rule = Lazy.value @{thm TrueI}, discharged = [], premises = premises};
-  fun goal solutions = S.I.Goal {goal = \<^prop>\<open>True\<close>, solutions = solutions};
-  fun c s = S.I.Remaining {cond = prop s, simp = NONE, closed = NONE};
-  fun sub solutions = S.I.Concept {params = [], hyps = [], derivation = goal solutions};
-  fun under params hyps solutions =
-    S.I.Concept
+  fun by (premises: S.premise list) = premises;
+  fun goal solutions = S.Goal (serial (), solutions);
+  fun c s = S.Condition {cond = prop s, simp = NONE, closed = NONE};
+  fun needs params hyps g =
+    S.Premise
      {params = map (fn v as (x, _) => (x, v)) params,
-      hyps = map (fn h => {hyp = prop h, simp = NONE}) hyps, derivation = goal solutions};
+      hyps = map (fn h => {hyp = prop h, simp = NONE}) hyps, goal = g};
+  fun under params hyps solutions = needs params hyps (goal solutions);
+  fun sub solutions = under [] [] solutions;
   val nat = \<^typ>\<open>nat\<close>;
+  fun found d : Concept_Search.found =
+    {derivation = S.numbered {anew = false} \<^theory> d, closed = []};
   fun tidied d = commas (S.tidied ctxt d);
   val implied1 = sub [by [c "E"], by [sub [by [c "D"], by [c "F"]]]];
   val implied3 = sub [by [c "F"], by [c "D", c "B"]];
@@ -86,7 +175,7 @@ ML \<open>
     (*x = x holds only as it is given to the user, with the equation of a simplifier*)
     ("a condition that holds as it is given to the user", "A",
       tidied (goal
-       [by [S.I.Remaining {cond = prop "(x::nat) = x",
+       [by [S.Condition {cond = prop "(x::nat) = x",
           simp = SOME (Lazy.value (Simplifier.rewrite ctxt \<^cprop>\<open>(x::nat) = x\<close>)),
           closed = NONE}, c "A"]])),
     ("alternatives", "A \<or> B", tidied (goal [by [c "A"], by [c "B"]])),
@@ -131,12 +220,12 @@ ML \<open>
       and the name of the rule comes back, so what they leave is one proposition, given once*)
     ("the same condition under two premises written alike is given once", "\<And>i. P i \<Longrightarrow> Q i",
       tidied (goal
-       [by [S.I.Concept
+       [by [S.Premise
              {params = [("i", ("i", nat))], hyps = [{hyp = prop "P (i::nat)", simp = NONE}],
-              derivation = goal [by [c "Q (i::nat)"]]},
-            S.I.Concept
+              goal = goal [by [c "Q (i::nat)"]]},
+            S.Premise
              {params = [("i", ("ia", nat))], hyps = [{hyp = prop "P (ia::nat)", simp = NONE}],
-              derivation = goal [by [c "Q (ia::nat)"]]}]])),
+              goal = goal [by [c "Q (ia::nat)"]]}]])),
     (*the name of the rule is shown, not the name inside*)
     (*Wrappers that say the same with other free variables for their parameters, and other
       names of their binders, are one wrapper: two rules, and the two ways to a goal that is
@@ -176,18 +265,18 @@ ML \<open>
     (*a hypothesis carries the equation to what it is shown as, like a condition*)
     ("a hypothesis that is shown otherwise than it is written", "\<And>i. i = k \<Longrightarrow> Q i",
       tidied (goal
-       [by [S.I.Concept
+       [by [S.Premise
              {params = [("i", ("i", nat))],
               hyps =
                [{hyp = prop "i + 0 = (k::nat)",
                  simp = SOME (Lazy.value (Simplifier.rewrite ctxt \<^cprop>\<open>i + 0 = (k::nat)\<close>))}],
-              derivation = goal [by [c "Q (i::nat)"]]}],
+              goal = goal [by [c "Q (i::nat)"]]}],
         by [under [("ia", nat)] ["ia = (k::nat)"] [by [c "Q (ia::nat)"]]]])),
     ("a parameter is shown by the name of its binder", "\<And>i. P i \<Longrightarrow> Q i",
       tidied (goal
-       [by [S.I.Concept
+       [by [S.Premise
              {params = [("i", ("zz", nat))], hyps = [{hyp = prop "P (zz::nat)", simp = NONE}],
-              derivation = goal [by [c "Q (zz::nat)"]]}]])),
+              goal = goal [by [c "Q (zz::nat)"]]}]])),
     ("the conditions under one wrapper stay where the derivation has them", "Q \<Longrightarrow> A, B, Q \<Longrightarrow> C",
       tidied (goal [by [under [] ["Q"] [by [c "A"]], c "B", under [] ["Q"] [by [c "C"]]]])),
     ("alternatives under a wrapper of which one holds under the same wrapper", "Q \<Longrightarrow> A",
@@ -292,7 +381,7 @@ ML \<open>
     ("a wrapper of the shape of one two levels above: the number of conditions", "2",
       attempt (fn () =>
         string_of_int
-          (length (#conditions (Concept_Search.tidy ctxt {derivation = d2, closed = []}))))),
+          (length (#conditions (Concept_Search.tidy ctxt (found d2)))))),
     ("a wrapper of the shape of one two levels above",
       "\<And>y v. P y v \<Longrightarrow> (\<And>x. S y), \<And>y v. P y v \<Longrightarrow> (\<And>x w. P x w \<Longrightarrow> (\<And>z. S z))",
       attempt (fn () => tidied d2)),
@@ -357,7 +446,7 @@ ML \<open>
   fun walk d =
     attempt (fn () =>
       let
-        val {conditions, proof} = Concept_Search.tidy ctxt {derivation = d, closed = []};
+        val {conditions, proof} = Concept_Search.tidy ctxt (found d);
         val _ = Timeout.apply (Time.fromSeconds 10) Lazy.force proof;
       in string_of_int (length conditions) end);
   fun num n = string_of_int n;
@@ -413,9 +502,9 @@ ML \<open>
   and solution depth stock =
     by (map (fn _ =>
       if depth = 0 orelse random 2 = 0 then
-        S.I.Remaining {cond = pick stock, simp = NONE, closed = NONE}
+        S.Condition {cond = pick stock, simp = NONE, closed = NONE}
       else if random 3 = 0 then
-        S.I.Concept {params = [], hyps = [], derivation = derivation (depth - 1) stock}
+        S.Premise {params = [], hyps = [], goal = derivation (depth - 1) stock}
       else
         let
           val (params, hyps, more) = pick wrappers;
@@ -423,10 +512,10 @@ ML \<open>
           val rename =
             Term.subst_free (map (fn (x, T) => (Free (x, T), Free (x ^ suffix, T))) params);
         in
-          S.I.Concept
+          S.Premise
            {params = map (fn (x, T) => (x, (x ^ suffix, T))) params,
             hyps = map (fn h => {hyp = rename (prop h), simp = NONE}) hyps,
-            derivation = derivation (depth - 1) (map (rename o prop) more @ stock)}
+            goal = derivation (depth - 1) (map (rename o prop) more @ stock)}
         end) (1 upto random 4));
   (*a disjunction, at any depth, two of whose alternatives are one formula up to the names of
     bound variables*)
@@ -444,7 +533,7 @@ ML \<open>
           val d = derivation 3 (map prop ["A", "B", "C", "D", "True"]);
           (*blast for the first thirty only: it takes most of the time*)
           val conditions = S.tidied' (n <= 30) ctxt d;
-          val terms = #conditions (Concept_Search.tidy ctxt {derivation = d, closed = []});
+          val terms = #conditions (Concept_Search.tidy ctxt (found d));
         in
           (*no condition twice, and no alternative twice in one*)
           if has_duplicates (op =) conditions then error (commas conditions)
@@ -454,5 +543,120 @@ ML \<open>
         catch exn => error ("derivation " ^ string_of_int n ^ ": " ^ Runtime.exn_message exn)\<close>);
 \<close>
 
+text \<open>The same goal at two places, once in a solution that does not hold and once where a
+  disjunction read at another opening makes it hold.  n, by A or by B, is needed below g, by its
+  first solution, whose other premise needs X like the second, and below h under !!j.  The order
+  of the premises decides where n is walked first.\<close>
+
+ML \<open>
+  local
+    val n = goal [by [c "A"], by [c "B"]];
+    val g = sub [by [under [("b", \<^typ>\<open>bool\<close>)] [] [by [needs [] [] n]], c "X"], by [c "X"]];
+    val m = under [("j", nat)] [] [by [c "A"], by [c "B"]];
+    val h = under [("ja", nat)] [] [by [needs [] [] n]];
+  in
+    val _ = S.expect
+     [("a goal needed at two places, first where it does not hold", "X, \<And>j. A \<or> B",
+        attempt (fn () => tidied (goal [by [g, m, h]]))),
+      ("a goal needed at two places, first where it holds", "\<And>ja. A \<or> B, X",
+        attempt (fn () => tidied (goal [by [h, m, g]])))];
+  end;
+\<close>
+
+text \<open>Derivations made at random as above, in which a premise may need a goal made before: one
+  made where the same hypotheses were in force, and which speaks of no parameter but those of
+  the openings around.  An opening may repeat a hypothesis in force at a parameter that the
+  goal below does not speak of: what is in force is then as before.  Some conditions are closed
+  where they stand, by the hypotheses in force and P0, an assumption of the context; and some
+  of those that are left, by P0.  Each is compared with the derivation that has every goal anew
+  at each of its places: the same conditions, and each has the theorem of its goal.\<close>
+
+ML \<open>
+  val thy = Proof_Context.theory_of ctxt;
+  val (_, ctxt0) = Assumption.add_assumes [Thm.cterm_of ctxt (prop "P0")] ctxt;
+  fun from_P0 hyps A = Skip_Proof.make_thm thy (Logic.list_implies (prop "P0" :: hyps, A));
+
+  (*the goals made so far, each with the parameters that it speaks of and the hypotheses in
+    force where it was made*)
+  type made = {goal: S.goal, speaks_of: term list, hyps: term list};
+  fun shared (made: made list Unsynchronized.ref) depth params stock hyps =
+    let
+      val earlier =
+        filter (fn {speaks_of, hyps = hyps', ...} =>
+          subset (op =) (speaks_of, params) andalso eq_set (op aconv) (hyps', hyps)) (! made);
+    in
+      if not (null earlier) andalso random 2 = 0 then pick earlier
+      else
+        let
+          val (solutions, speaks_of) =
+            split_list (map (fn _ => shared_solution made depth params stock hyps)
+              (1 upto 1 + random 2));
+          val new =
+            {goal = goal solutions, speaks_of = distinct (op =) (flat speaks_of), hyps = hyps};
+        in Unsynchronized.change made (cons new); new end
+    end
+  and shared_solution made depth params stock hyps =
+    split_list (map (fn _ => shared_premise made depth params stock hyps) (1 upto 1 + random 3))
+    |> apsnd flat
+  and shared_premise made depth params stock hyps =
+    let
+      fun parameters_in A = filter (fn x => Logic.occs (x, A)) params;
+    in
+      if depth = 0 orelse random 4 = 0 then
+        let
+          val A = pick stock;
+          val closed = if random 8 = 0 then SOME (from_P0 hyps A) else NONE;
+        in (S.Condition {cond = A, simp = NONE, closed = closed}, parameters_in A) end
+      else
+        let
+          val (vs, hs, more) = pick (([], [], []) :: hd wrappers :: wrappers);
+          val suffix = "_" ^ string_of_int (Unsynchronized.inc openings);
+          val new = map (fn (x, T) => Free (x ^ suffix, T)) vs;
+          val rename = Term.subst_free (map Free vs ~~ new);
+          val hs' = map (rename o prop) hs;
+          val heads = map (Term.head_of o HOLogic.dest_Trueprop);
+          val repeats =
+            not (null hs') andalso subset (op aconv) (heads hs', heads hyps) andalso random 4 > 0;
+          val {goal, speaks_of, ...} =
+            if repeats then shared made (depth - 1) params stock hyps
+            else
+              shared made (depth - 1) (new @ params) (map (rename o prop) more @ stock)
+                (union (op aconv) hs' hyps);
+        in
+          (S.Premise
+            {params = map2 (fn (x, _) => fn v => (x, dest_Free v)) vs new,
+             hyps = map (fn h => {hyp = h, simp = NONE}) hs', goal = goal},
+           subtract (op =) new speaks_of @ maps parameters_in hs')
+        end
+    end;
+
+  (*the solutions that conditions show, whose number an option of a search bounds: the walk of
+    a derivation doubles with each*)
+  fun solutions_of conditions =
+    fold (fold_aterms (fn \<^Const_>\<open>HOL.disj\<close> => Integer.add 1 | _ => I)) conditions 1;
+
+  (*the derivations with a goal at several places*)
+  val with_shared = Unsynchronized.ref 0;
+  val _ =
+    (1 upto 500) |> List.app (fn n =>
+      \<^try>\<open>
+        let
+          val {goal = d, ...} =
+            shared (Unsynchronized.ref []) (2 + random 3) [] (map prop ["A", "B", "C", "D"]) [];
+          val once = S.numbered {anew = false} thy d and anew = S.numbered {anew = true} thy d;
+          val left = #conditions (Concept_Search.tidy ctxt0 {derivation = once, closed = []});
+          val closed = map (from_P0 []) (filter (fn _ => random 4 = 0) left);
+          fun tidied derivation =
+            S.tidied_found' false ctxt0 {derivation = derivation, closed = closed};
+        in
+          if solutions_of left > 10 then ()
+          else if tidied once = tidied anew then
+            if Inttab.size (#goals once) < Inttab.size (#goals anew)
+            then ignore (Unsynchronized.inc with_shared) else ()
+          else error (commas (tidied once) ^ " instead of " ^ commas (tidied anew))
+        end
+        catch exn => error ("derivation " ^ string_of_int n ^ ": " ^ Runtime.exn_message exn)\<close>);
+  val _ = @{assert} (! with_shared > 100);
+\<close>
 
 end

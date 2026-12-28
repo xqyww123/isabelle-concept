@@ -44,9 +44,9 @@ struct
            if member (op =) stop_at (goal, rule) then raise K.STOP else ();
            (rule, close_in_order closes conds))))};
 
-  (*the solutions announced: the conditions of the first solution of each*)
-  fun conds_of (sols: (int, int, int) K.solution list) =
-    (case sols of
+  (*what is announced: the conditions of the first solution of each goal*)
+  fun conds_of (derivation: (int, int, int) K.derivation) =
+    (case #solutions (V.goal_at derivation (#top derivation)) of
       {premises, ...} :: _ => map_filter (fn K.Condition c => SOME c | _ => NONE) premises
     | [] => []);
 
@@ -62,8 +62,8 @@ struct
          mark_steps situation goal;
          steps |> filter (fn (head, _, _, _) => head = goal)
            |> map (step closes known stop_at)),
-       solved = fn goal => fn sols =>
-         Unsynchronized.change announced (cons (goal, conds_of (sols ()))),
+       solved = fn goal => fn made =>
+         Unsynchronized.change announced (cons (goal, conds_of (made ()))),
        simplify = K I, as_written = I, reading = V.reading (fn c => c = 0),
        judged = fn K.Depth d => Unsynchronized.change judgments (cons ("depth " ^ string_of_int d))
          | K.Leaps => Unsynchronized.change judgments (cons "leaps"),
@@ -77,13 +77,18 @@ struct
 
   fun result (K.Found {derivation, conditions, distance, ...}) =
         let
-          fun show (K.Derivation {goal, solutions}) =
-            string_of_int goal ^ " by " ^
-            space_implode " | " (solutions |> map (fn {rule, premises} =>
-              string_of_int rule ^
-              enclose "[" "]" (commas (premises |> map
-                (fn K.Subgoal d => show d | K.Condition c => "c" ^ string_of_int c)))));
-        in show derivation ^ "; d " ^ string_of_int distance ^ "; " ^ V.show (V.dnf conditions) end
+          fun show n =
+            let val {goal, solutions} = V.goal_at derivation n in
+              string_of_int goal ^ " by " ^
+              space_implode " | " (solutions |> map (fn {rule, premises} =>
+                string_of_int rule ^
+                enclose "[" "]" (commas (premises |> map
+                  (fn K.Subgoal (_, m) => show m | K.Condition c => "c" ^ string_of_int c)))))
+            end;
+        in
+          show (#top derivation) ^ "; d " ^ string_of_int distance ^ "; " ^
+            V.show (V.dnf conditions)
+        end
     | result (K.Failed K.Stopped) = "stopped"
     | result (K.Failed (K.No_Plan _)) = "no plan";
 

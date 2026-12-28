@@ -125,30 +125,24 @@ sig
     matched
   val discharge_prems: (term -> thm option) -> thm -> thm
   type equation = thm lazy
-  datatype derivation =
-    Goal of {goal: term, solutions: solution list}
-  and solution =
+  datatype premise =
+      Concept of
+       {params: (string * (string * typ)) list, hyps: {hyp: term, simp: equation option} list,
+        goal: int}
+    | Remaining of {cond: term, simp: equation option, closed: thm option}
+  datatype solution =
     Solution of
      {entry: entry option, rule: thm lazy, discharged: (entry * Concept_Package.step list) list,
       premises: premise list}
-  and premise =
-      Concept of
-       {params: (string * (string * typ)) list, hyps: {hyp: term, simp: equation option} list,
-        derivation: derivation}
-    | Remaining of {cond: term, simp: equation option, closed: thm option}
+  type derivation = {top: int, goals: {goal: term, solutions: solution list} Inttab.table}
   val fold_derivation_terms: {lazy: bool} -> (term -> 'a -> 'a) -> derivation -> 'a -> 'a
   val derivation_terms: derivation -> term list
   val shown_hypothesis: {hyp: term, simp: equation option} -> term
   val shown_condition: {cond: term, simp: equation option, closed: thm option} -> term
   val formula_of: term -> term
   val formula_conv: Proof.context -> conv
-  val conditions_of: derivation -> term
   val under: {params: (string * (string * typ)) list, hyps: term list} -> term -> term
   val map_derivation: (term -> term) -> (thm -> thm) -> derivation -> derivation
-  val prop_of_formula: Proof.context -> term -> thm -> thm
-  val disj_elim: thm -> thm -> thm -> thm
-  val in_force: term -> thm -> thm
-  val goal_thm: Proof.context -> derivation -> thm -> thm
   datatype failure = No_Plan | Stopped | Not_Concept_Goal
   datatype 'a result = Found of {value: 'a, cut_short: bool} | Failed of failure
   type destruct_work = {safe_intro: bool, notation: bool, masked_entries: bool}
@@ -2960,39 +2954,43 @@ type equation = thm lazy;
   matched has them; neither rule nor premises has them.  The two are read by
   Concept_Search.rules_taken and by tests alone.  A parameter of a premise: the name that its
   binder has in the rule, and the free variable that stands for it in the hypotheses and below.
+  The goal of a premise: its number in the derivation.
   A hypothesis of a premise: as the rule has it, with the equation to what is given to the user
   where that is another proposition, like a condition.  A condition that a closing has closed:
   closed, the theorem H1 ==> ... ==> Hn ==> the condition as it is given to the user, the Hi being
   hypotheses in force where it stands*)
-datatype derivation =
-  Goal of {goal: term, solutions: solution list}
-and solution =
-  Solution of
-   {entry: entry option, rule: thm lazy, discharged: (entry * Concept_Package.step list) list,
-    premises: premise list}
-and premise =
+datatype premise =
     Concept of
-       {params: (string * (string * typ)) list, hyps: {hyp: term, simp: equation option} list,
-        derivation: derivation}
+     {params: (string * (string * typ)) list, hyps: {hyp: term, simp: equation option} list,
+      goal: int}
   | Remaining of {cond: term, simp: equation option, closed: thm option};
 
-(*f on every term that a derivation speaks of, the parameters of its wrappers among them, in
-  order; lazy: also on the propositions of its lazy values, the rules and the equations, which
+datatype solution =
+  Solution of
+   {entry: entry option, rule: thm lazy, discharged: (entry * Concept_Package.step list) list,
+    premises: premise list};
+
+(*what a search has found of the goal of number top: this goal and those that it needs, each with
+  its solutions, alternatives of one another.  A number is higher than those of the goals that
+  its solutions need.  What the search has made of a goal at one place has one number, however
+  many premises use it; a goal that it has made anew at other places has a number for each*)
+type derivation = {top: int, goals: {goal: term, solutions: solution list} Inttab.table};
+
+(*f on every term that a derivation speaks of, the parameters of its wrappers among them, goal
+  by goal; lazy: also on the propositions of its lazy values, the rules and the equations, which
   are forced, else they are left alone.  Every pattern names all fields: one added later must be
   taken here*)
-fun fold_derivation_terms {lazy} f =
+fun fold_derivation_terms {lazy} f ({top = _, goals}: derivation) =
   let
     fun forced th = if lazy then f (Thm.prop_of (Lazy.force th)) else I;
     fun equation (simp: equation option) = fold forced (the_list simp);
-    fun goal (Goal {goal, solutions}) = f goal #> fold solution solutions
-    and solution (Solution {entry = _, rule, discharged = _, premises}) =
-          forced rule #> fold premise premises
-    and premise (Concept {params, hyps, derivation}) =
-          fold (f o Free o #2) params #> fold (fn {hyp, simp} => f hyp #> equation simp) hyps #>
-          goal derivation
+    fun premise (Concept {params, hyps, goal = _}) =
+          fold (f o Free o #2) params #> fold (fn {hyp, simp} => f hyp #> equation simp) hyps
       | premise (Remaining {cond, simp, closed}) =
           f cond #> equation simp #> fold (f o Thm.prop_of) (the_list closed);
-  in goal end;
+    fun solution (Solution {entry = _, rule, discharged = _, premises}) =
+      forced rule #> fold premise premises;
+  in Inttab.fold (fn (_, {goal, solutions}) => f goal #> fold solution solutions) goals end;
 
 (*every term that a derivation speaks of, the parameters of its wrappers among them: with their
   schematic variables fixed, nothing in it has one*)
@@ -3051,21 +3049,6 @@ fun refuse_meta_premise kind ctxt th =
         quote (Syntax.string_of_term ctxt prem))
   | NONE => ());
 
-(*the conditions that a derivation leaves, as one formula: the solutions of a goal are
-  alternatives, the premises of a solution hold together; a condition is in the shape given to
-  the user, True where it is closed*)
-fun conditions_of (Goal {solutions, ...}) =
-  foldr1 HOLogic.mk_disj (map (fn Solution {premises, ...} =>
-    if null premises then \<^Const>\<open>True\<close>
-    else foldr1 HOLogic.mk_conj (map premise_conditions premises)) solutions)
-and premise_conditions (Concept {params, hyps, derivation}) =
-      conditions_of derivation
-      |> fold_rev (fn hyp => fn A => HOLogic.mk_imp (formula_of (shown_hypothesis hyp), A)) hyps
-      |> fold_rev (fn (_, (x, T)) => fn A => HOLogic.mk_all (x, T, A)) params
-  | premise_conditions (Remaining (condition as {closed, ...})) =
-      if is_some closed then \<^Const>\<open>True\<close>
-      else formula_of (shown_condition condition);
-
 (*a proposition under the parameters and the hypotheses of a premise again: each parameter is
   bound under the name that its binder has in the rule*)
 fun under {params, hyps} prop =
@@ -3074,105 +3057,24 @@ fun under {params, hyps} prop =
 
 (* the terms and theorems of a derivation *)
 
-fun map_derivation (f: term -> term) (g: thm -> thm) =
+fun map_derivation (f: term -> term) (g: thm -> thm) ({top, goals}: derivation) : derivation =
   let
     val eq = Option.map (Lazy.map g);
-    fun goal (Goal {goal = A, solutions}) =
-      Goal {goal = f A, solutions = map solution solutions}
-    and solution (Solution {entry, rule, discharged, premises}) =
-      Solution
-       {entry = entry, rule = Lazy.map g rule, discharged = discharged,
-        premises = map premise premises}
-    and premise (Concept {params, hyps, derivation}) =
+    fun premise (Concept {params, hyps, goal}) =
           Concept
            {params = map (apsnd (dest_Free o f o Free)) params,
-            hyps = map (fn {hyp, simp} => {hyp = f hyp, simp = eq simp}) hyps,
-            derivation = goal derivation}
+            hyps = map (fn {hyp, simp} => {hyp = f hyp, simp = eq simp}) hyps, goal = goal}
       | premise (Remaining {cond, simp, closed}) =
           Remaining {cond = f cond, simp = eq simp, closed = Option.map g closed};
-  in goal end;
+    fun solution (Solution {entry, rule, discharged, premises}) =
+      Solution
+       {entry = entry, rule = Lazy.map g rule, discharged = discharged,
+        premises = map premise premises};
+    fun solved {goal, solutions} = {goal = f goal, solutions = map solution solutions};
+  in {top = top, goals = Inttab.map (K solved) goals} end;
 
 
-(* from the conditions to the goal *)
-
-(*A from Trueprop (formula_of A)*)
-fun prop_of_formula ctxt A th =
-  Thm.equal_elim (Thm.symmetric (formula_conv ctxt (Thm.cterm_of ctxt A))) th;
-
-(*R from the theorems of P | Q, P ==> R and Q ==> R*)
-fun disj_elim th thP thQ =
-  let
-    val (P, Q) = Thm.dest_binop (HOLogic.dest_judgment (Thm.cprop_of th));
-    val R = HOLogic.dest_judgment (Thm.dest_arg (Thm.cprop_of thP));
-  in
-    Drule.implies_elim_list
-      \<^instantiate>\<open>P and Q and R in
-        lemma (open) \<open>P \<or> Q \<Longrightarrow> (P \<Longrightarrow> R) \<Longrightarrow> (Q \<Longrightarrow> R) \<Longrightarrow> R\<close> by (rule disjE)\<close>
-      [th, thP, thQ]
-  end;
-
-(*the proposition prop from the theorem of its closing, whose first premises are the hypotheses
-  in force: these assumed*)
-fun in_force prop th = Thm.assume_prems (Thm.nprems_of th - Logic.count_prems prop) th;
-
-(*The goal of a derivation without schematic variables, from a theorem of its conditions as
-  conditions_of gives them.  Every step takes its theorem as the derivation has it: the
-  rule of a solution on the theorems of its premises, the equation of a condition backwards, that
-  of a hypothesis forwards.  No step unifies*)
-fun goal_thm ctxt (Goal {solutions, ...}) conditions =
-  let
-    val cterm = Thm.cterm_of ctxt;
-    fun backwards eq th =
-      (case eq of SOME eq' => Thm.equal_elim (Thm.symmetric (Lazy.force eq')) th | NONE => th);
-    fun forwards {hyp = _: term, simp} th =
-      (case simp of SOME eq => Thm.equal_elim (Lazy.force eq) th | NONE => th);
-
-    (*the alternatives nest to the right*)
-    fun cases [solution] th = solution_thm solution th
-      | cases (solution :: rest) th =
-          let
-            val (P, Q) = Thm.dest_binop (HOLogic.dest_judgment (Thm.cprop_of th));
-            val (cP, cQ) = apply2 HOLogic.mk_judgment (P, Q);
-          in
-            disj_elim th (Thm.implies_intr cP (solution_thm solution (Thm.assume cP)))
-              (Thm.implies_intr cQ (cases rest (Thm.assume cQ)))
-          end
-      | cases [] _ = raise Fail "Concept_Reasoner.goal_thm: a goal without a solution"
-
-    and solution_thm (Solution {rule, premises, ...}) th =
-      let
-        val rule' = Lazy.force rule;
-        val parts = if null premises then [] else Concept_Package.conjuncts (length premises) th;
-      in
-        Drule.implies_elim_list rule'
-          (@{map 3} premise_thm premises (Thm.prems_of rule') parts)
-      end
-
-    (*the premise of the rule as the rule has it, from the theorem of what it leaves; a closed
-      condition from its theorem, the hypotheses in force assumed*)
-    and premise_thm (Remaining (condition as {simp, closed, ...})) _ th =
-          backwards simp
-            (case closed of
-              SOME th' => in_force (shown_condition condition) th'
-            | NONE => prop_of_formula ctxt (shown_condition condition) th)
-      | premise_thm (Concept {params, hyps, derivation}) prem th =
-          let
-            (*what the premise leaves, under its parameters and hypotheses again*)
-            val left =
-              under {params = params, hyps = map shown_hypothesis hyps}
-                (HOLogic.mk_Trueprop (conditions_of derivation));
-            val opened =
-              fold (Thm.forall_elim o cterm o Free o #2) params (prop_of_formula ctxt left th);
-            (*the parameters and the hypotheses in the places that the premise has for them*)
-            fun close (\<^Const_>\<open>Pure.all _ for \<open>Abs (_, _, A)\<close>\<close>) ((_, x) :: xs) hyps' =
-                  Thm.forall_intr (cterm (Free x)) (close (Term.subst_bound (Free x, A)) xs hyps')
-              | close (\<^Const_>\<open>Pure.imp for A B\<close>) xs hyps' =
-                  Thm.implies_intr (cterm A) (close B xs (Thm.assume (cterm A) :: hyps'))
-              | close _ _ hyps' =
-                  goal_thm ctxt derivation
-                    (Drule.implies_elim_list opened (map2 forwards hyps (rev hyps')));
-          in close prem params [] end;
-  in cases solutions conditions end;
+(* the result of a search *)
 
 datatype failure = No_Plan | Stopped | Not_Concept_Goal;
 

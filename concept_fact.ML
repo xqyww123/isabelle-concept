@@ -795,14 +795,15 @@ fun dependencies ({derivation, closed}: found) =
     fun theorem th = fold Termset.insert (Thm.hyps_of th);
     fun equation eq = fold (theorem o Lazy.force) (the_list eq);
     fun closing th = theorem th #> fold Termset.insert (Thm.prems_of th);
-    fun goal (Intro.Goal {solutions, ...}) = fold solution solutions
-    and solution (Intro.Solution {rule, premises, ...}) =
-          theorem (Lazy.force rule) #> fold premise premises
-    and premise (Intro.Concept {hyps, derivation, ...}) =
-          fold (fn {simp, ...} => equation simp) hyps #> goal derivation
+    fun premise (Intro.Concept {hyps, ...}) = fold (fn {simp, ...} => equation simp) hyps
       | premise (Intro.Remaining {simp, closed, ...}) =
           equation simp #> fold closing (the_list closed);
-  in Termset.build (goal derivation #> fold closing closed) end;
+    fun solution (Intro.Solution {rule, premises, ...}) =
+      theorem (Lazy.force rule) #> fold premise premises;
+  in
+    Termset.build
+      (Inttab.fold (fold solution o #solutions o #2) (#goals derivation) #> fold closing closed)
+  end;
 
 fun assuming_goal ctxt asms = #2 (with_assumed asms ctxt) |> Concept.tactic_entry;
 
@@ -819,7 +820,7 @@ fun offer original fixed ctxt prems maxidx thaw thaw_thm goal =
   let
     fun candidate used context value =
       let
-        val conditions = #conditions (Concept_Search.tidy context value);
+        val {conditions, proof} = Concept_Search.tidy context value;
         val premises = map Thm.term_of used;
         val query = Logic.list_implies (premises, goal);
         fun lift c =
@@ -827,14 +828,15 @@ fun offer original fixed ctxt prems maxidx thaw thaw_thm goal =
         val prop =
           Logic.list_implies (map lift conditions, query)
           |> Term_Subst.zero_var_indexes |> Logic.incr_indexes ([], maxidx + 1) |> thaw;
-        fun proof () =
-          lift_to_subgoal maxidx
-            {fixed = fixed, context = context, params = [], asms = used, prems = [],
-             concl = goal, thaw = thaw, thaw_thm = thaw_thm}
-            (prove context value);
+        val thm =
+          Lazy.map
+            (lift_to_subgoal maxidx
+              {fixed = fixed, context = context, params = [], asms = used, prems = [],
+               concl = goal, thaw = thaw, thaw_thm = thaw_thm})
+            proof;
         val name = Lazy.lazy (fn () => name_of original (thaw query));
       in
-        {prop = prop, thm = Lazy.lazy proof, name = fn () => Lazy.force name,
+        {prop = prop, thm = thm, name = fn () => Lazy.force name,
           stature = (ATP_Problem_Generate.Global, ATP_Problem_Generate.General), apart = NONE}
       end;
     fun found value =

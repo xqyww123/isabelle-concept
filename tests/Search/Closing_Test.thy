@@ -196,30 +196,19 @@ struct
       "; the counter around counted " ^ (if n = 0 then "nothing" else "steps")
     end;
 
-  (*the theorem of what a search found; its hypotheses must be among the assumptions of the
-    context and the premises that the simplifier holds*)
-  fun proved ctxt value =
-    let val th = Concept_Search.prove ctxt value in
-      if subset (op aconv) (Thm.hyps_of th,
-          map Thm.term_of (Assumption.all_assms_of ctxt) @
-          map Thm.prop_of (Simplifier.prems_of ctxt))
-      then th
-      else error ("hypotheses: " ^ commas (map (S.show ctxt) (Thm.hyps_of th)))
-    end;
-
-  (*the result, its derivation proved (proved)*)
+  (*the result, its derivation proved (S.proved)*)
   fun search closing ctxt s =
     let
       val r = Concept_Search.search {max_distance = NONE, closing = closing} ctxt (S.goal ctxt s);
-      val _ = (case r of I.Found {value, ...} => ignore (proved ctxt value) | I.Failed _ => ());
+      val _ = (case r of I.Found {value, ...} => ignore (S.proved ctxt value) | I.Failed _ => ());
     in S.result ctxt r end;
 
-  (*the conditions for the user, and the theorem of the search (proved)*)
+  (*the conditions for the user, and the theorem of the search (S.proved)*)
   fun left closing ctxt s =
     (case Concept_Search.search {max_distance = NONE, closing = closing} ctxt (S.goal ctxt s) of
       I.Found {value, ...} =>
         "[" ^ commas (map (S.show ctxt) (#conditions (Concept_Search.tidy ctxt value))) ^
-          "]; proved: " ^ S.show ctxt (Thm.prop_of (proved ctxt value))
+          "]; proved: " ^ S.show ctxt (Thm.prop_of (S.proved ctxt value))
     | I.Failed _ => "nothing found");
 
   (*the context with these propositions as premises in force at the entrance of a search
@@ -252,12 +241,15 @@ struct
 
   (*the premises of the theorems of the closed conditions of a derivation, at every depth: the
     hypotheses in force where each stands*)
-  fun closed_premises (I.Goal {solutions, ...}) =
-    solutions |> maps (fn I.Solution {premises, ...} =>
-      premises |> maps
-        (fn I.Concept {derivation, ...} => closed_premises derivation
-          | I.Remaining {closed, ...} =>
-              map (Logic.strip_imp_prems o Thm.prop_of) (the_list closed)));
+  fun closed_premises ({top, goals}: I.derivation) =
+    let
+      fun of_goal n =
+        #solutions (the (Inttab.lookup goals n)) |> maps (fn I.Solution {premises, ...} =>
+          premises |> maps
+            (fn I.Concept {goal, ...} => of_goal goal
+              | I.Remaining {closed, ...} =>
+                  map (Logic.strip_imp_prems o Thm.prop_of) (the_list closed)));
+    in of_goal top end;
 
   (*A procedure on ph G in the simpset of the context, which a closing of a condition ph G
     calls: it starts a search for goal there and keeps the hypotheses in force of that search,
