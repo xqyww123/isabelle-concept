@@ -2836,7 +2836,7 @@ text \<open>Around the stages of a check in a visible context the batch is judge
 
 ML_file "../thread_messages.ML"
 
-axiomatization smq :: "'a set \<Rightarrow> 'a smon"
+axiomatization smq :: "'a set \<Rightarrow> 'a smon" and gq :: "'a set \<Rightarrow> 'a grp"
 
 ML \<open>
 val thy = \<^theory>;
@@ -3107,6 +3107,11 @@ val _ =
     refused "a proposition that reads and has an extra type variable"
       (header_of "uw4" "smon (smq uN) \<Longrightarrow> x * y = y * x \<and> (z::'b) = z")
       "Extra type variable 'b in concept \"uw4\"";
+    refused ("two propositions of one clause, refused at the one whose type the package cannot " ^
+        "determine: its text")
+      ("concept 'a uw7 = uN :: \"'a set\" + assumes h2: \"(z::'a) = z\" and" ^
+        " h: \"smon (smq uN) \<Longrightarrow> x * y = y * x\"")
+      "The assumption \"h\" (line 1) needs a type annotation on the term \"x\"";
     unchanged "a proposition without a key that the package refuses: its message as it is"
       (header_of "uw5" "x = x");
     (*judged in full: the fact is marked*)
@@ -3220,12 +3225,18 @@ val _ =
       (not (null ps) andalso eq_list (op aconv) (batch', batch) andalso null ps')
   end;
 
-(*the trial readings*)
+(*the trial readings, and the number of statements of each (the position types that a check
+  appends not counted), the last first*)
 val trials = Unsynchronized.ref 0;
+val trial_terms = Unsynchronized.ref ([]: int list);
 val count_trials =
   Syntax_Phases.term_check' ~1000 "count_trials" (fn ts => fn _ =>
     (if exists (Term.exists_Const (fn (c, _) => c = Proof_Context.implicit_structureN)) ts
-     then Unsynchronized.change trials (fn n => n + 1) else ();
+     then
+      (Unsynchronized.change trials (fn n => n + 1);
+       Unsynchronized.change trial_terms
+         (cons (length (filter_out (can Logic.dest_type) ts))))
+     else ();
      NONE));
 fun trials_of interactive text =
   let
@@ -3282,6 +3293,206 @@ val _ =
     reported "one parse tree" "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = y * x";
     reported "the tree left of two"
       "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> PICK ((x::'a) * y, 0::nat)"
+  end;
+\<close>
+
+text \<open>Where each term of the batch is a statement of its own (\<open>Proof_Context.separate_statements\<close>:
+  the clauses of a command, the propositions of a header's clause, the right-hand sides of an
+  \<open>abbrevs\<close> group), each is judged alone first: its trial readings read that term only.  Where
+  no statement gets an entry, nothing is said.  Where some do and the batch has several statements,
+  the batch is read once more, every unmarked concept fact marked and every occurrence that an entry
+  reports written with the structure of its fact; the entries stand where it reads, and nothing is
+  said for them where it does not.  A statement with several entries has them in several such
+  readings, the first entry of every statement in the first (design D 14 item 113).\<close>
+
+ML \<open>
+(*the trial readings of a text in interactive mode: the statements of each, in order*)
+fun trials_are name text expected =
+  let
+    val _ = trial_terms := [];
+    val _ = trials_of true text;
+    val got = rev (! trial_terms);
+  in
+    check (name ^ ", the statements of each trial reading, got: " ^ commas (map string_of_int got))
+      (got = expected)
+  end;
+(*n trial readings, each of one statement*)
+fun trials_of_one_term name text n = trials_are name text (replicate n 1);
+
+(*one clause a line*)
+val forgotten3 =
+  "inductive ur :: \"'a::times smon \<Rightarrow> 'a \<Rightarrow> bool\" where \"smon S \<Longrightarrow> ur S (x * y)\"\n" ^
+  "  | \"smon S \<Longrightarrow> ur S (x * x)\"\n" ^
+  "  | \"smon S \<Longrightarrow> ur S (y * y)\"";
+val _ = says "three clauses, the mark forgotten in each: a warning each, on the lines of its clause"
+  forgotten3 (false, map (fn l => one_key_at (l, l) "S" "smon S" "*") [1, 2, 3]);
+(*one all_fit reading a clause, then the batch once*)
+val _ = trials_are "three clauses, the mark forgotten in each" forgotten3 [1, 1, 1, 3];
+(*the right-hand sides of one abbrevs group, each a statement of its own (9.1)*)
+val _ = trials_are "an abbrevs group, the mark forgotten in each right-hand side"
+  ("lemma fixes S :: \"'a::times smon\" and x y :: 'a abbrevs ?u = \"smon S \<longrightarrow> x * y = x\"" ^
+    " and ?v = \"smon S \<longrightarrow> y * y = y\" shows True oops") [1, 1, 2];
+
+val silent3 =
+  "inductive un :: \"'a smon \<Rightarrow> nat \<Rightarrow> bool\" where \"smon S \<Longrightarrow> un S (n * n)\"\n" ^
+  "  | \"smon S \<Longrightarrow> un S (m * m)\"\n" ^
+  "  | \"smon S \<Longrightarrow> un S (k * k)\"";
+val _ = says "three clauses, nat arithmetic beside an unmarked structure in each: nothing"
+  silent3 (false, []);
+(*one all_fit reading a clause, which fails*)
+val _ = trials_of_one_term "three clauses, nat arithmetic beside an unmarked structure" silent3 3;
+
+val bound3 =
+  "concept 'a uh = \"'a smon\" + assumes\n" ^
+  "  b1: \"\<forall>T :: 'a smon. smon T \<longrightarrow> (x1 :: 'a) * y1 = y1 * x1\" and\n" ^
+  "  b2: \"\<forall>T :: 'a smon. smon T \<longrightarrow> (x2 :: 'a) * y2 = y2 * x2\" and\n" ^
+  "  b3: \"\<forall>T :: 'a smon. smon T \<longrightarrow> (x3 :: 'a) * y3 = y3 * x3\"";
+val _ = says "a header's clause of three propositions, each a structure under a binder: nothing"
+  bound3 (false, []);
+(*an assumption: all_fit, then the header's structure reads every place*)
+val _ = trials_of_one_term "a header's clause of three propositions" bound3 6;
+
+(*the other clause refused by type inference: the batch does not read*)
+val _ = says "a clause beside one with another error: nothing on the error"
+  ("inductive ue :: \"'a::times smon \<Rightarrow> 'a \<Rightarrow> bool\" where " ^
+    "\"smon S \<Longrightarrow> ue S (x * y)\" | \"ue S True\"")
+  (true, []);
+
+(*design D 14 item 113: in the batch the first clause makes the argument of up a nat; alone, the
+  second leaves its type open, and n * n reads as the unmarked structure's, or in the block as the
+  block's.  The batch read once more decides an entry of the second*)
+val up_S =
+  " for S :: \"'a smon\" where \"up S (Suc 0)\" | \"smon S \<Longrightarrow> up S n \<Longrightarrow> up S (n * n)\"";
+val _ = says "a type that only another clause gives: the batch read again, nothing"
+  ("inductive up" ^ up_S) (false, []);
+(*the second clause alone, then the batch, which does not read*)
+val _ = trials_are "a type that only another clause gives" ("inductive up" ^ up_S) [1, 2];
+val up_typed = "inductive up :: \"'a smon \<Rightarrow> nat \<Rightarrow> bool\"" ^ up_S;
+val _ = says "the same, the predicate's type written: nothing" up_typed (false, []);
+(*no entry: the batch is not read*)
+val _ = trials_are "the same, the predicate's type written" up_typed [1];
+(*partly written: its "_" leaves the type to the batch, as with no type written*)
+val up_partly = "inductive up :: \"'a smon \<Rightarrow> _ \<Rightarrow> bool\"" ^ up_S;
+val _ = says "the same, the predicate's type partly written: nothing" up_partly (false, []);
+val _ = trials_are "the same, the predicate's type partly written" up_partly [1, 2];
+val up_T =
+  "inductive up for T :: \"nat smon\" where \"up T (Suc 0)\" | \"smon T \<Longrightarrow> up T n \<Longrightarrow> up T (n * n)\"";
+val up_T_in_block = "context smon begin " ^ up_T ^ " end";
+val _ = says "inside a block, a type that only another clause gives: not seen, nothing"
+  up_T_in_block (false, []);
+(*judged alone, nothing found: not read again*)
+val _ = trials_are "inside a block, a type that only another clause gives" up_T_in_block [1, 1];
+val _ = says "the same outside the block: the warning" up_T (false, [one_key "T" "smon T" "*"]);
+(*the batch read once more confirms it*)
+val _ = trials_are "the same outside the block" up_T [1, 2];
+
+(*forgotten3 without the type of ur*)
+val forgotten3_untyped =
+  "inductive ur where \"smon S \<Longrightarrow> ur S (x * y)\"\n" ^
+  "  | \"smon S \<Longrightarrow> ur S (x * x)\"\n" ^
+  "  | \"smon S \<Longrightarrow> ur S (y * y)\"";
+(*what 45f662f gives: the three texts of forgotten3*)
+val _ = says "three clauses, the predicate's type not written, the mark forgotten in each"
+  forgotten3_untyped (false, map (fn l => one_key_at (l, l) "S" "smon S" "*") [1, 2, 3]);
+(*each clause alone, then the batch once*)
+val _ =
+  trials_are "three clauses, the predicate's type not written" forgotten3_untyped [1, 1, 1, 3];
+val forgotten1_untyped = "inductive ur where \"smon S \<Longrightarrow> ur S (x * y)\"";
+val _ = says "one clause, the predicate's type not written, the mark forgotten: the warning"
+  forgotten1_untyped (false, [on_S]);
+(*a batch of one statement is not read again*)
+val _ = trials_are "one clause, the predicate's type not written" forgotten1_untyped [1];
+
+(*In the batch the first clause makes the bracket's structure a nat grp, so x * y is nat's and
+  does not fit S; alone, the second clause leaves the bracket's type open and x * y fits S.  The
+  bracket is one mark for the batch, which does not read*)
+val bracket2 =
+  "inductive rb :: \"'a smon \<Rightarrow> nat \<Rightarrow> bool\" for S :: \"'a smon\" where " ^
+  "(structure \"gq UNIV\" :: \"_ grp\") \"rb S (n \<otimes> m)\"\n" ^
+  "  | \"smon S \<Longrightarrow> x \<otimes> y = y \<otimes> x \<Longrightarrow> x * y = y * x \<Longrightarrow> rb S 0\"";
+val _ = says "a type that only the bracket's mark in another clause gives: nothing" bracket2
+  (false, []);
+(*the second clause alone, then the batch*)
+val _ = trials_are "a type that only the bracket's mark in another clause gives" bracket2 [1, 2];
+
+(*two entries in one clause, of one type, report one occurrence: the batch read twice*)
+val u2 =
+  "inductive u2 :: \"'a::times smon \<Rightarrow> 'a smon \<Rightarrow> 'a \<Rightarrow> bool\" where " ^
+  "\"smon S \<Longrightarrow> smon R \<Longrightarrow> u2 S R (x * y)\"\n" ^
+  "  | \"smon S \<Longrightarrow> u2 S S (x * x)\"";
+(*as 45f662f: S's and R's texts on line 1, then S's on line 2*)
+val _ = says "two entries in one clause" u2
+  (false,
+   [one_key_at (1, 1) "S" "smon S" "*", one_key_at (1, 1) "R" "smon R" "*",
+    one_key_at (2, 2) "S" "smon S" "*"]);
+val _ = trials_are "two entries in one clause" u2 [1, 1, 1, 2, 2];
+
+(*only the occurrences reported are written: n * n written as S's would not read*)
+val um =
+  "inductive um :: \"'a::times smon \<Rightarrow> 'a \<Rightarrow> nat \<Rightarrow> bool\" where " ^
+  "\"smon S \<Longrightarrow> um S (x * y) (n * n)\"\n" ^
+  "  | \"smon S \<Longrightarrow> um S (x * x) 0\"";
+(*as 45f662f: S's text on line 1, then on line 2*)
+val _ = says "an occurrence that the entry does not report, beside one that it does" um
+  (false, map (fn l => one_key_at (l, l) "S" "smon S" "*") [1, 2]);
+val _ =
+  trials_are "an occurrence that the entry does not report, beside one that it does" um
+    [1, 1, 1, 1, 2];
+
+(*one reading of the batch for each rank: in the batch R is a nat smon, so the reading for R's
+  entry fails, and that for S's, the next rank, stands*)
+val u3 =
+  "inductive u3 for S :: \"'a::times smon\" where " ^
+  "\"smon R \<Longrightarrow> smon S \<Longrightarrow> u3 S (x * y) R\" | \"u3 S (z::'a) (Q :: nat smon)\"";
+(*as 45f662f*)
+val _ = says "two entries in one clause, one that does not fit in the batch: the other's warning"
+  u3 (false, [on_S]);
+(*R's and S's all_fit alone, then the batch for R's and for S's*)
+val _ = trials_are "two entries in one clause, one that does not fit in the batch" u3 [1, 1, 2, 2];
+
+(*from ML: the calls on one term each, the field's path with each*)
+val _ =
+  let
+    val fixed =
+      #2 (Proof_Context.add_fixes
+        (map (fn (x, T) => (Binding.name x, SOME T, NoSyn))
+          [("S", \<^typ>\<open>'a smon\<close>), ("G", \<^typ>\<open>'a grp\<close>), ("x", \<^typ>\<open>'a\<close>),
+           ("y", \<^typ>\<open>'a\<close>)])
+        \<^context>);
+    val separate = Proof_Context.separate_statements fixed;
+    val [t1, t2, t3] =
+      map (Syntax.parse_prop fixed)
+        ["smon S \<Longrightarrow> x * y = y * x", "grp G \<Longrightarrow> x \<otimes> y = y \<otimes> x",
+         "smon S \<Longrightarrow> x * x = x"];
+    val whole = Concept_Notation.unmarked_structures separate [("one", [t1]), ("two", [t2, t3])];
+  in
+    entries_are "statements of their own, two fields of one and two terms: an entry each" whole
+      [("Marks_Test.smon", free "S", concept_typ "smon" a, true, [("one", ["_infix_star"])]),
+       ("Marks_Test.grp", free "G", concept_typ "grp" a, true, [("two", ["_infix_otimes"])]),
+       ("Marks_Test.smon", free "S", concept_typ "smon" a, true, [("two", ["_infix_star"])])]
+  end;
+(*from ML: p, fixed without a type, has its type from t2 in the batch; t3's entry does not fit
+  there, and t1's is in the same reading of the batch*)
+val _ =
+  let
+    val fixed =
+      #2 (Proof_Context.add_fixes
+        ((Binding.name "p", NONE, NoSyn) ::
+          map (fn (x, T) => (Binding.name x, SOME T, NoSyn))
+            [("S", \<^typ>\<open>'a smon\<close>), ("x", \<^typ>\<open>'a\<close>), ("y", \<^typ>\<open>'a\<close>)])
+        \<^context>);
+    val separate = Proof_Context.separate_statements fixed;
+    val [t1, t2, t3] =
+      map (Syntax.parse_prop fixed)
+        ["smon S \<Longrightarrow> x * y = y * x", "p (Suc 0)",
+         "smon S \<Longrightarrow> p n \<Longrightarrow> p (n * n)"];
+    fun on_S_at path =
+      [("Marks_Test.smon", free "S", concept_typ "smon" a, true, [(path, ["_infix_star"])])];
+  in
+    entries_are "an entry that does not fit in the batch: no entry in its reading"
+      (Concept_Notation.unmarked_structures separate [("one", [t1]), ("two", [t2, t3])]) [];
+    entries_are "the same term alone, a batch of one statement: its own answer"
+      (Concept_Notation.unmarked_structures separate [("two", [t3])]) (on_S_at "two")
   end;
 \<close>
 

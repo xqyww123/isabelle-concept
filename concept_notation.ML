@@ -4749,31 +4749,31 @@ fun unmarked_concept_type ctxt c K bound_types =
   end
   handle Type.TYPE_MATCH => NONE;
 
-(*9.5, from the parses: the unmarked concept facts of one statement that it would need marked, in
-  the order of the batch, each term in the order of read_marks.  fields: each its path and its
-  parses, the premises first; ctxt: the context they were parsed in.  An occurrence counts for C K
-  where C provides its key, the mark of C K would govern it, no structure reads it as the
-  statement stands, and it reads as K's: by trial readings (5.9) of the statement with its
-  unmarked concept facts marked, of the occurrences of C K all at once, and of each alone only
-  where the marks leave an occurrence undecided or the statement does not read the same without
-  them.  Empty where nothing counts or the statement cannot be judged; nothing reported, never an
-  error.  Each with what its warning quotes.*)
-fun unmarked_structures' ctxt (fields: (string * term list) list)
-    : (unmarked_structure * unmarked_quotes) list =
+(*whether the judgment may find anything in the terms: a trigger, and a constant from which a
+  concept fact can come after expand_written: a concept, an instance or a view (5.10), a
+  composite name*)
+fun worth_judging thy ts =
   let
-    val thy = Proof_Context.theory_of ctxt;
-    val ts0 = maps #2 fields;
-    (*a constant from which a concept fact can come after expand_written: a concept, an instance
-      or a view (5.10), a composite name*)
     val mentions_concept =
       Term.exists_Const (fn (c, _) =>
         is_some (Concept_Type.get_info thy c) orelse
         is_some (Concept_Instance.concept_of_constant thy c) orelse
         Concept_Type.is_composite_name thy c);
+  in exists has_trigger ts andalso exists mentions_concept ts end;
+
+(*What the judgment of unmarked_structures' builds on the fields of one statement, handed to
+  answer: the unmarked concept facts with their occurrences; as_K, an occurrence written with the
+  structure of a fact; reads, a trial reading; entry, the judgment of a fact, with the paths of the
+  fact and of the occurrences that it reports.  none where there is nothing to judge or the
+  statement cannot be judged*)
+fun judging ctxt (fields: (string * term list) list) none answer =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val ts0 = maps #2 fields;
   in
-    if not (exists has_trigger ts0 andalso exists mentions_concept ts0) then []
+    if not (worth_judging thy ts0) then none
     else
-      the_default [] (try (fn () =>
+      the_default none (try (fn () =>
         let
           val ctxt' = type_fit_reading ctxt;
           val field_of = flat (map_index (fn (f, (_, ts)) => map (K f) ts) fields);
@@ -4817,7 +4817,7 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
             end;
           val facts1 = map governed facts |> filter_out (null o #2);
         in
-          if null facts1 then []
+          if null facts1 then none
           else
             let
               (*the sources as the statement stands*)
@@ -4855,7 +4855,7 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                 map (fn (fact, cands) => (fact, filter_out (merged_alike fact) cands)) facts1
                 |> filter_out (null o #2);
             in
-              if null unmarked then []
+              if null unmarked then none
               else
                 let
                   (*the statement with its unmarked concept facts marked, each occurrence at a place
@@ -4924,20 +4924,22 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                           | (_, false) => reads [(at, r)]))
                         (alternatives_at i))));
 
+                  (*the occurrence written with the structure of the concept fact*)
+                  fun as_K (fact as (c, _, _)) (_, (_, at)) =
+                    (at, Const (c, dummyT) $ as_written (shifted fact at));
+
                   fun entry (fact as (c, K, at0), cands) =
                     let
-                      fun as_K (_, (_, at)) =
-                        (at, Const (c, dummyT) $ as_written (shifted fact at));
-                      val all_fit = Lazy.lazy (fn () => reads (map as_K cands));
+                      val all_fit = Lazy.lazy (fn () => reads (map (as_K fact) cands));
                       (*with one candidate, its single reading is that of all_fit*)
                       val several = length cands > 1;
                       fun counts (occ as (i, _)) =
                         (Lazy.force all_fit orelse
                           (several andalso Lazy.force single_readings andalso
-                            reads [as_K occ])) andalso
+                            reads [as_K fact occ])) andalso
                         Lazy.force (nth unread i);
                       (*each key with the position of its first occurrence in the text that
-                        counts*)
+                        counts, and the path of that occurrence*)
                       fun field_keys (f, (path, _)) =
                         let
                           val in_field =
@@ -4948,7 +4950,7 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                           fun counting key =
                             find_first (fn (_, occ as (_, (k, _))) => k = key andalso counts occ)
                               in_text
-                            |> Option.map (fn (pos, _) => (key, pos));
+                            |> Option.map (fn (pos, (_, (_, at))) => ((key, pos), #path at));
                           val ks = distinct (op =) (map (#1 o #2) in_field);
                         in (path, map_filter counting ks) end;
                       val keys = filter_out (null o #2) (map_index field_keys fields);
@@ -4958,20 +4960,83 @@ fun unmarked_structures' ctxt (fields: (string * term list) list)
                       else
                         let val written_fact = term_at written (#path at0) in
                           SOME
-                           ({concept = c,
-                             structure_term = written_term (named_bounds at0 (without_type K)),
-                             concept_type = unmarked_concept_type ctxt' c K' bound_types,
-                             premise = is_none scope, keys = map (apsnd (map #1)) keys},
-                            {fact = written_term (named_bounds at0 written_fact),
-                             fact_pos = first_pos ctxt' written_fact,
-                             subscript = written_term (named_bounds at0 (Const (c, dummyT) $ K)),
-                             keys = sort (Position.ord o apply2 #2) (maps #2 keys)})
+                           (({concept = c,
+                              structure_term = written_term (named_bounds at0 (without_type K)),
+                              concept_type = unmarked_concept_type ctxt' c K' bound_types,
+                              premise = is_none scope, keys = map (apsnd (map (#1 o #1))) keys},
+                             {fact = written_term (named_bounds at0 written_fact),
+                              fact_pos = first_pos ctxt' written_fact,
+                              subscript = written_term (named_bounds at0 (Const (c, dummyT) $ K)),
+                              keys = sort (Position.ord o apply2 #2) (maps (map #1 o #2) keys)}),
+                            (#path at0, maps (map #2 o #2) keys))
                         end
                     end;
-                in map_filter entry unmarked end
+                in answer {unmarked = unmarked, as_K = as_K, reads = reads, entry = entry} end
             end
         end) ())
   end;
+
+(*the entries of the fields of one statement, each with the paths of its fact and of the
+  occurrences that it reports*)
+fun judge_statement ctxt fields =
+  judging ctxt fields [] (fn {unmarked, entry, ...} => map_filter entry unmarked);
+
+(*whether the fields read with their unmarked concept facts marked and the occurrences at the
+  places written with the structures of their facts (9.5); false where a place is not found*)
+fun read_together ctxt fields places =
+  judging ctxt fields false (fn {unmarked, as_K, reads, ...} =>
+    reads (places |> maps (fn (fact_path, occurrence_paths) =>
+      let
+        val (fact, cands) =
+          the (find_first (fn ((_, _, at0: place), _) => #path at0 = fact_path) unmarked);
+        fun occurrence p = the (find_first (fn (_, (_, at: place)) => #path at = p) cands);
+      in map (as_K fact o occurrence) occurrence_paths end)));
+
+(*9.5, from the parses: the unmarked concept facts of one statement that it would need marked, in
+  the order of the batch, each term in the order of read_marks.  fields: each its path and its
+  parses, the premises first; ctxt: the context they were parsed in.  An occurrence counts for C K
+  where C provides its key, the mark of C K would govern it, no structure reads it as the
+  statement stands, and it reads as K's: by trial readings (5.9) of the statement with its
+  unmarked concept facts marked, of the occurrences of C K all at once, and of each alone only
+  where the marks leave an occurrence undecided or the statement does not read the same without
+  them.  Where each term is a statement of its own (Proof_Context.statements_separate), each is
+  judged alone first, by trial readings of that term only; where that gives entries and the batch
+  has several statements, the batch is read with the occurrences that they report written with
+  their structures, and they stand where it reads (14 item 113).  Empty where nothing counts or
+  the statement cannot be judged; nothing reported, never an error.  Each with what its warning
+  quotes.*)
+fun unmarked_structures' ctxt fields =
+  if not (worth_judging (Proof_Context.theory_of ctxt) (maps #2 fields)) then []
+  else if Proof_Context.statements_separate ctxt then
+    (*the sorts written anywhere in the batch first, as its check prepares them*)
+    (case try (burrow (#2 o Proof_Context.prepare_sorts ctxt)) (map #2 fields) of
+      SOME tss =>
+        let
+          val fields' = map #1 fields ~~ tss;
+          (*each term alone; the places that its entries report, as places of the batch
+            (term_place)*)
+          val alone =
+            maps (fn (path, ts) => map (pair path) ts) fields'
+            |> map_index (fn (i, (path, t)) =>
+              judge_statement ctxt [(path, [t])]
+              |> map (apsnd (fn (fact, occurrences) =>
+                (i :: tl fact, map (fn p => i :: tl p) occurrences))));
+          (*the position types that a check appends are no statements*)
+          val several = length (filter_out (can Logic.dest_type) (flat tss)) > 1;
+          (*the batch read for the first entry of every term, then for the second, ...: each
+            reading decides for the entries whose places it writes; two facts of one type report
+            the same occurrence (14 item 108)*)
+          fun stands j =
+            not several orelse
+              read_together ctxt fields'
+                (map_filter (try (fn entries => #2 (nth entries j))) alone);
+          val standing = map stands (0 upto fold (Integer.max o length) alone 0 - 1);
+        in
+          alone |> maps (map_index I #> map_filter (fn (j, (entry, _)) =>
+            if nth standing j then SOME entry else NONE))
+        end
+    | NONE => [])
+  else map #1 (judge_statement ctxt fields);
 
 fun unmarked_structures ctxt fields = map #1 (unmarked_structures' ctxt fields);
 
