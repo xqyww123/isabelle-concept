@@ -1806,9 +1806,10 @@ fun obligation_of place equalities ctxt
 
 fun place_here lthy = Option.map #1 (host_of "satisfies_concept_axioms" lthy);
 
-(*the declarations that wait for satisfies_concept_axioms where it would stand in the context
-  of a command, as Toplevel.generic_theory_of gives it, by their names, the most recent first;
-  none where concept_instance cannot stand*)
+(*the declarations that wait for satisfies_concept_axioms where it would stand next, in the
+  context outside a proof as Toplevel.generic_theory_of gives it, the most recent first; by the
+  names Declarations has for them once done: the constant, or a.D for a member that defines
+  none; none where concept_instance cannot stand*)
 fun waiting_here context =
   let val lthy = Context.cases Named_Target.theory_init I context in
     (case try place_here lthy of

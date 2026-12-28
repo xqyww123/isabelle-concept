@@ -408,10 +408,10 @@ ML \<open>
     "  where carrier = \"monoid.carrier (group.monoid \<S>)\"\n" ^
     "    mult = \"monoid.mult (group.monoid \<S>)\"  one = \"monoid.one (group.monoid \<S>)\"\n" ^
     "    carrier = \"monoid.carrier (group.monoid \<S>) \<union> {}\" by simp\n";
-  val places =
-    bq ^ waiting "e1" ^
+  val bq_axioms =
     "satisfies_concept_axioms (in group)\n" ^
     "  by (simp_all add: monoid.closed monoid.assoc group_axiom group.monoid[OF group_axiom])\n";
+  val places = bq ^ waiting "e1" ^ bq_axioms;
   val _ = check (complaint \<^theory> (places ^ "thm group.bq")) "no error";
   val _ = check (complaint \<^theory> (places ^ axioms ^ "\nthm e1")) "no error";
 
@@ -428,13 +428,17 @@ ML \<open>
   val _ = \<^assert> (null (waiting_after (waiting "e" ^ "context group begin")));
   val _ = \<^assert> (base_names (bq ^ waiting "e") = ["e"]);
   val _ = \<^assert> (null (waiting_after (waiting "e" ^ "context semigroup begin")));
-  (*the name is the one the declaration has once it is done*)
-  val _ =
-    let val name = the_single (waiting_after (waiting "e")) in
+  val _ = \<^assert> (null (waiting_after (waiting "e" ^ "context begin")));
+  val _ = \<^assert> (null (waiting_after (waiting "e" ^ "context oge begin")));
+  (*the name is the one the declaration has once it is done, at the theory and in a block*)
+  fun named_when_done waits done =
+    let val name = the_single (waiting_after waits) in
       \<^assert> (member (op =)
         (map #name (Concept_Instance.declared_instances
-          (Toplevel.theory_of (state_after \<^theory> (waiting "e" ^ axioms))))) name)
+          (Toplevel.theory_of (state_after \<^theory> done)))) name)
     end;
+  val _ = named_when_done (waiting "e") (waiting "e" ^ axioms);
+  val _ = named_when_done (bq ^ "context group begin") (bq ^ bq_axioms);
 
   (*in a theory that imports one where a declaration waits, nothing waits*)
   val waits = Toplevel.theory_of (state_after \<^theory> (waiting "e"));
