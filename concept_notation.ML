@@ -892,16 +892,19 @@ val annotation = annotation_with cartouche "";
 fun form_on (SOME s) = Explicit_Form s
   | form_on NONE = Implicit_Form;
 
-(*the annotation of the template in force for a symbol key, with the index of the given
-  structure, or none, right after its first delimiter; quote_with: cartouche or quote*)
-fun key_annotation thy key on quote_with =
+(*the annotation of the template in force for a symbol key, with the index of the form right
+  after its first delimiter; quote_with: cartouche or quote*)
+fun key_annotation_with thy (form: string form) key quote_with =
   let
     val {key = k, text, priorities, priority} = #template (the (registration thy key));
-    val index = index_text (form_on on);
+    val index = index_text form;
   in
     annotation_with quote_with index
       {key = k, text = insert_after_delimiter index text, priorities = priorities, priority = priority}
   end;
+
+(*with the given structure, or none*)
+fun key_annotation thy key on = key_annotation_with thy (form_on on) key;
 
 (*a production as its library wrote it, for D16's variant: the template it amounts to, an index
   written "\<index>"*)
@@ -5477,6 +5480,10 @@ fun glued ctxt key suffixes =
     val syn = Proof_Context.syntax_of ctxt;
   in first <> "" andalso exists (fn s => Syntax.is_keyword syn (first ^ s)) suffixes end;
 
+(*k\<^sub>\<emptyset> can be written for the key here: a symbol that no library glues to its index*)
+fun emptyset_writable ctxt key =
+  is_symbol_key key andalso not (glued ctxt key ["\<^sub>", "\<^sub>\<emptyset>"]);
+
 (*the production of a name with a structure is in the grammar in force: unbundle no
   concept_name_subscript_syntax takes it away (6.4 "打印" step 3).  Asked as glued is*)
 fun name_index_in_grammar ctxt =
@@ -5605,7 +5612,7 @@ fun forms_of ctxt sources bound_names known (row: row) u =
           (*k\<^sub>\<emptyset>, for a symbol: what the type has of its own, after the structures of
             the sources and before the others, as it leaves no structure*)
           fun emptyset () =
-            if is_symbol_key key andalso not (glued ctxt key ["\<^sub>", "\<^sub>\<emptyset>"]) then
+            if emptyset_writable ctxt key then
               (case reads_back (symbol_own ctxt key) of
                 SOME _ =>
                   [(([1, 1, 0, symbol_rank], ("", no_place)), (trigger_of key op_type Emptyset_Index, args))]
@@ -6012,7 +6019,8 @@ fun notations ctxt {names} =
 (*The lines of a key with its candidates in the list: one candidate on one line, key, type and
   term; else the key on a line of its own, and each candidate on its own line below, the arrows
   aligned.  Terms in the stock form, the key excluded, so that a name's own reading prints with
-  its long name.*)
+  its long name.  What the type has of its own follows again where k\<^sub>\<emptyset> can be written, under
+  the annotation with \<^sub>\<emptyset>: what reading k\<^sub>\<emptyset> gives (8.7).*)
 fun key_lines ctxt (key, cands) =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -6022,12 +6030,18 @@ fun key_lines ctxt (key, cands) =
     val ctxt' = if is_symbol_key key then stock else Proof_Context.exclude_consts (Symset.make [key]) stock;
     fun item ({term, ...}: candidate) =
       (string_of_type ctxt' {sorts = false} (fastype_of term), line_of_term ctxt' term);
+    fun lines text [(T, t)] = [text ^ "    " ^ T ^ arrow ^ t]
+      | lines text items =
+          let val w = fold (Integer.max o width o #1) items 0
+          in text :: map (fn (T, t) => "  " ^ pad w T ^ arrow ^ t) items end;
+    val items = map item cands;
+    val own =
+      if emptyset_writable ctxt key then
+        map_filter (fn ({concept = NONE, ...}: candidate, i) => SOME i | _ => NONE) (cands ~~ items)
+      else [];
   in
-    (case map item cands of
-      [(T, t)] => [key_text ^ "    " ^ T ^ arrow ^ t]
-    | items =>
-        let val w = fold (Integer.max o width o #1) items 0
-        in key_text :: map (fn (T, t) => "  " ^ pad w T ^ arrow ^ t) items end)
+    lines key_text items @
+    (if null own then [] else lines (key_annotation_with thy Emptyset_Index key cartouche) own)
   end;
 
 (*the lines of the list*)

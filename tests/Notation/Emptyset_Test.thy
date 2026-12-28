@@ -21,6 +21,11 @@ fun prints ctxt s t =
     check ("reads back " ^ quote s) (Syntax.read_term (Variable.declare_term t ctxt) s aconv t)
   end;
 fun has sub s = String.isSubstring sub s;
+(*the lines of the list of notations (8.7), and its line of +\<^sub>\<emptyset>*)
+fun notation_list ctxt names =
+  map Protocol_Message.clean_output
+    (Print_Mode.setmp [] (fn () => Concept_Notation.notation_lines ctxt {names = names}) ());
+val plus_line = "infixl \<open>+\<^sub>\<emptyset>\<close> 65    ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  plus";
 
 (*the messages, kept in a file to be read*)
 val messages_file = \<^master_dir> + \<^path>\<open>emptyset_test.out\<close>;
@@ -100,6 +105,22 @@ val _ = check "mixed" (reads ctxt "(m::nat) +\<^sub>\<emptyset> n + k" "ad.add R
 val _ = check "the section, under the source" (reads ctxt "foldr (+\<^sub>\<emptyset>) xs (0::nat)" "foldr Groups.plus xs (0::nat)");
 val _ = check "no argument, under the source" (reads ctxt "(\<one>\<^sub>\<emptyset> :: nat)" "(unit_el :: nat)");
 val _ = check "the bare no-argument symbol reads the source" (reads ctxt "(\<one>::nat)" "ad.top_el R");
+(*the list's k\<^sub>\<emptyset> lines say what the form reads as: those of + and \<one> (read above), and
+  those of \<oplus>, each original constant at its type*)
+val listed = notation_list ctxt false;
+val _ = check ("the line of +\<^sub>\<emptyset>: " ^ cat_lines listed) (member (op =) listed plus_line);
+val _ = check ("the line of \<one>\<^sub>\<emptyset>, no infix: " ^ cat_lines listed)
+  (member (op =) listed "\<open>\<one>\<^sub>\<emptyset>\<close>    ?'a  \<leadsto>  unit_el");
+val _ = check ("the lines of \<oplus>\<^sub>\<emptyset>: " ^ cat_lines listed)
+  (case find_index (equal "infixl \<open>\<oplus>\<^sub>\<emptyset>\<close> 65") listed of
+    ~1 => false
+  | i =>
+      eq_set (op =) (take 2 (drop (i + 1) listed),
+        ["  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  op1", "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  op2"]));
+val _ = check ("no line of \<otimes>\<^sub>\<emptyset>, which has no original constant: " ^ cat_lines listed)
+  (not (exists (has "\<otimes>\<^sub>\<emptyset>") listed));
+val _ = check "\<oplus>\<^sub>\<emptyset> at the type of op1" (reads ctxt "(x::'c::foo) \<oplus>\<^sub>\<emptyset> y" "op1 (x::'c::foo) y");
+val _ = check "\<oplus>\<^sub>\<emptyset> at the type of op2" (reads ctxt "(x::'c::bar) \<oplus>\<^sub>\<emptyset> y" "op2 (x::'c::bar) y");
 \<close>
 
 end
@@ -205,6 +226,12 @@ val _ = check "the bare name reads the source"
   (reads ctxt "(inv (f::'b \<Rightarrow> 'b) :: 'b \<Rightarrow> 'b)" "grp.inv (P :: ('b \<Rightarrow> 'b) grp) f");
 val _ = check "inv\<^sub>\<emptyset> reads the constant"
   (reads ctxt "inv\<^sub>\<emptyset> (f::'b \<Rightarrow> 'b)" "Hilbert_Choice.inv (f::'b \<Rightarrow> 'b)");
+(*a name has no line of k\<^sub>\<emptyset>: its two rows only, the constant by its long name (8.7)*)
+val _ = check ("the list with names: " ^ cat_lines (notation_list ctxt true))
+  (notation_list ctxt true =
+    ["inv",
+     "  ('b \<Rightarrow> 'b) \<Rightarrow> 'b \<Rightarrow> 'b      \<leadsto>  grp.inv P",
+     "  (?'a \<Rightarrow> ?'b) \<Rightarrow> ?'b \<Rightarrow> ?'a  \<leadsto>  Hilbert_Choice.inv"]);
 val ([_], ctxt_fixed) = Proof_Context.add_fixes [(\<^binding>\<open>inv\<close>, NONE, NoSyn)] ctxt0;
 val _ = check "a fixed variable does not hide it"
   (reads ctxt_fixed "inv\<^sub>\<emptyset> f" "CONST inv f" andalso
@@ -244,6 +271,7 @@ ML \<open>
 val ctxt = \<^context>;
 val _ = check "the block's entry is plus" (reads ctxt "(m::nat) + n" "Groups.plus (m::nat) n");
 val _ = check "k\<^sub>\<emptyset> in the block" (reads ctxt "(m::nat) +\<^sub>\<emptyset> n" "Groups.plus (m::nat) n");
+val _ = check "the list's line of +\<^sub>\<emptyset> in the block" (member (op =) (notation_list ctxt false) plus_line);
 \<close>
 end
 
@@ -256,6 +284,7 @@ ML \<open>
 val ctxt = \<^context>;
 val _ = check "the block's foo" (reads ctxt "(m::nat) + n" "pf.foo (m::nat) n");
 val _ = check "k\<^sub>\<emptyset>: plus" (reads ctxt "(m::nat) +\<^sub>\<emptyset> n" "Groups.plus (m::nat) n");
+val _ = check "the list's line of +\<^sub>\<emptyset>: plus" (member (op =) (notation_list ctxt false) plus_line);
 \<close>
 end
 
@@ -305,6 +334,7 @@ val ctxt = \<^context>;
 val _ = prints ctxt "m +\<^sub>\<emptyset> n" (plus $ m $ n);
 (*the symbol's written structure is not offered; the next form that reads back is the name's*)
 val _ = prints ctxt "add\<^bsub>K\<^esub> m n" (add_K $ m $ n);
+val _ = check "+\<^bsub> glued: the list's line of +\<^sub>\<emptyset>" (member (op =) (notation_list ctxt false) plus_line);
 \<close>
 
 (*notation of a global constant here is global: taken back for the next part*)
@@ -320,6 +350,10 @@ notation glue2 (\<open>(_ +\<^sub>_ _)\<close> [65, 1000, 66] 65)
 ML \<open>
 val ctxt = \<^context>;
 val _ = check "+\<^sub> glued: no \<emptyset> index" (print ctxt (plus $ m $ n) = "plus m n");
+val _ = check "+\<^sub> glued: + listed, no line of +\<^sub>\<emptyset>"
+  (let val listed = notation_list ctxt false in
+    member (op =) listed "infixl \<open>+\<close> 65" andalso not (exists (has "+\<^sub>\<emptyset>") listed)
+  end);
 val _ = prints ctxt "m +\<^bsub>K\<^esub> n" (add_K $ m $ n);
 \<close>
 
@@ -336,6 +370,10 @@ notation glue3 (\<open>(_ +\<^sub>\<emptyset> _)\<close> [65, 66] 65)
 ML \<open>
 val ctxt = \<^context>;
 val _ = check "+\<^sub>\<emptyset> glued: no \<emptyset> index" (print ctxt (plus $ m $ n) = "plus m n");
+val _ = check "+\<^sub>\<emptyset> glued: + listed, no line of +\<^sub>\<emptyset>"
+  (let val listed = notation_list ctxt false in
+    member (op =) listed "infixl \<open>+\<close> 65" andalso not (exists (has "+\<^sub>\<emptyset>") listed)
+  end);
 \<close>
 
 (*notation of a global constant here is global: taken back for the next part*)

@@ -159,8 +159,8 @@ val _ = check ("a structure named x, its operand taken by eta-contraction: " ^ q
 \<close>
 
 text \<open>The list of notations (8.7, 12.7): by key, symbols first; a key's candidates in the order
-  of reading, what the type has of its own last; with \<open>!\<close> the names too.  The lines are
-  kept in a file to be read.\<close>
+  of reading, what the type has of its own last, and for a symbol again under \<open>k\<^sub>\<emptyset>\<close>; with
+  \<open>!\<close> the names too.  The lines are kept in a file to be read.\<close>
 
 ML \<open>
 val list_file = \<^master_dir> + \<^path>\<open>notation_list.out\<close>;
@@ -172,10 +172,13 @@ fun keep_list label text = File.append list_file ("== " ^ label ^ "\n" ^ text ^ 
 (*at the top of the theory there is no structure*)
 val _ = check "nothing to list" (listed \<^context> false = "No concept notations in this context");
 val _ = check "nothing to list, names" (listed \<^context> true = "No concept notations in this context");
+(*the line of *\<^sub>\<emptyset>, after the lines of *; \<one> has no original constant and no such line*)
+val emptyset_line = "infixl \<open>*\<^sub>\<emptyset>\<close> 70    ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times";
 val monoid_list = cat_lines
   ["infixl \<open>*\<close> 70",
    "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult \<S>",
    "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+   emptyset_line,
    "\<open>\<one>\<close>    'a  \<leadsto>  monoid.one \<S>"];
 \<close>
 
@@ -276,6 +279,7 @@ fun list_of K = cat_lines
   ["infixl \<open>*\<close> 70",
    "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult " ^ K,
    "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+   emptyset_line,
    "\<open>\<one>\<close>    'a  \<leadsto>  monoid.one " ^ K];
 (*a structure of type nat monoid before one of type 'a monoid*)
 fun two_lists (H, K) = cat_lines
@@ -283,6 +287,7 @@ fun two_lists (H, K) = cat_lines
    "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult " ^ H,
    "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult " ^ K,
    "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+   emptyset_line,
    "\<open>\<one>\<close>",
    "  nat  \<leadsto>  monoid.one " ^ H,
    "  'a   \<leadsto>  monoid.one " ^ K];
@@ -336,6 +341,7 @@ val _ = prints_lists "a bracket with a structure that is no variable"
     ["infixl \<open>*\<close> 70",
      "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  monoid.mult (pick (if b then 0 else 1))",
      "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+     emptyset_line,
      "\<open>\<one>\<close>    ?'a  \<leadsto>  monoid.one (pick (if b then 0 else 1))"]];
 val _ = check "a bracket with a structure that types have not decided"
   (case lists (outputs true thy
@@ -373,6 +379,7 @@ val _ =
        "infixl \<open>*\<close> 70",
        "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult pn",
        "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+       emptyset_line,
        "\<open>\<one>\<close>    nat  \<leadsto>  monoid.one pn"];
   in
     keep_list "shown: an instance's block" (cat_lines got);
@@ -437,6 +444,7 @@ val _ = prints_lists "an instance with a bracket and a marked condition"
      "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  monoid.mult G",
      "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult K",
      "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+     emptyset_line,
      "\<open>\<one>\<close>",
      "  'a   \<leadsto>  monoid.one G",
      "  nat  \<leadsto>  monoid.one K"]];
@@ -448,6 +456,7 @@ val _ = prints_lists "an instance with a bracket and a marked condition, one typ
     ["infixl \<open>*\<close> 70",
      "  nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  monoid.mult G",
      "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  times",
+     emptyset_line,
      "\<open>\<one>\<close>    nat  \<leadsto>  monoid.one G"]));
 val _ = prints_lists "a mark in a value of an instance"
   ("concept_instance pi5: monoid where carrier = \"{x. monoid (K :: nat monoid) \<lbrakk>structure\<rbrakk> \<and> x * x = x}\" " ^
@@ -610,8 +619,37 @@ val _ = check ("a candidate line of the type's own: " ^ the_default "(none)" no_
   (exists (fn l => String.isPrefix "  less_eq " l andalso String.isSuffix "(without a structure)" l)
     (split_lines (the_default "" no_fit)));
 val _ = keep_list "ordp" (listed ctxt false);
+(*each symbol with its k\<^sub>\<emptyset> lines: the two original constants of \<lessapprox> on two rows; tw, the
+  original constant of two keys, under each*)
 val _ = check ("the list in ordp's block: " ^ listed ctxt false)
-  (member (op =) (split_lines (listed ctxt false)) "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less_eq");
+  (listed ctxt false = cat_lines
+    ["infixl \<open>+\<close> 65",
+     "  'a \<Rightarrow> 'a \<Rightarrow> 'a     \<leadsto>  ordp.padd \<S>",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  plus",
+     "infixl \<open>+\<^sub>\<emptyset>\<close> 65    ?'a \<Rightarrow> ?'a \<Rightarrow> ?'a  \<leadsto>  plus",
+     "infix \<open><\<close> 50",
+     "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.plt \<S>",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less",
+     "infix \<open><\<^sub>\<emptyset>\<close> 50    ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less",
+     "infix \<open>\<le>\<close> 50",
+     "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.ple \<S>",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less_eq",
+     "infix \<open>\<le>\<^sub>\<emptyset>\<close> 50    ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less_eq",
+     "infix \<open>\<lessapprox>\<close> 50",
+     "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.papx \<S>",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  apg",
+     "  nat \<Rightarrow> nat \<Rightarrow> bool  \<leadsto>  apn",
+     "infix \<open>\<lessapprox>\<^sub>\<emptyset>\<close> 50",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  apg",
+     "  nat \<Rightarrow> nat \<Rightarrow> bool  \<leadsto>  apn",
+     "infix \<open>\<lhd>\<close> 50",
+     "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.plhd \<S>",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  tw",
+     "infix \<open>\<lhd>\<^sub>\<emptyset>\<close> 50    ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  tw",
+     "infix \<open>\<rhd>\<close> 50",
+     "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.prhd \<S>",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  tw",
+     "infix \<open>\<rhd>\<^sub>\<emptyset>\<close> 50    ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  tw"]);
 (*a message while a placeholder is in the term: the original constant beside it prints by its
   name, as m + n would read as the block's*)
 val beside = message (fn () => Syntax.read_term ctxt "True (u + v = w \<and> plus (m::nat) n = m)");
