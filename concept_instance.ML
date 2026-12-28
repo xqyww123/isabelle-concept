@@ -31,6 +31,7 @@ sig
   val instance_elements: theory -> string ->
     {segments: string list, fixes: (string * typ) list, term: term, rule: thm, axiom: binding}
   val instance_term_and_concept: theory -> string -> term * string
+  val instance_block: theory -> string -> Concept_Package.block
   val concept_of_constant: theory -> string -> string option
   datatype if_clause = Structure_Clause of Concept_Type.parent | Proposition_Clause of term
   type declared_instance =
