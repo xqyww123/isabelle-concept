@@ -464,9 +464,10 @@ section \<open>The simplified shape of an entry (11.3 of the plan)\<close>
 
 text \<open>An unmasked entry whose conclusion has a value argument that the simpset of that moment
   rewrites enters the table with its simplified shape beside it, of the same source; a deletion
-  of the rule takes both.  Declared again under a simpset that leaves it as it is, it has no
-  shape, and the record of the shape before counts no more.  A fact handed over in a proof has
-  its shape too (A fact of the context, above); a fact that the simplifier assumes is
+  of the rule takes both.  Declared again after the deletion under a simpset that leaves it as it
+  is, it has no shape, and the record of the shape before counts no more; declared again without
+  the deletion, the shape before and its record stay (the last section).  A fact handed over in a
+  proof has its shape too (A fact of the context, above); a fact that the simplifier assumes is
   registered masked and has none.\<close>
 
 axiomatization skn :: "'a grp \<Rightarrow> 'a set set \<Rightarrow> 'a grp"
@@ -954,6 +955,291 @@ proof -
   \<close>
   show ?thesis ..
 qed
+
+
+section \<open>A goal's variable bound to itself up to eta in comparison 2 (2.2 of the plan)\<close>
+
+text \<open>Comparison 2 matches the form of the rule's value argument against the goal's, no
+  schematic variable of the goal getting another value; under a binder Pattern.match binds ?F
+  applied to a bound variable to \<open>\<lambda>x. ?F x\<close>, which is ?F up to eta.  sxe_f is
+  registered before the selector Simpset writes fxe as gxe, so its entry has fxe; the goal on
+  \<open>\<lambda>x. gxe (?F x)\<close> is that value argument in form: the equation is closed, and the
+  theorem of the match with it gives the goal.  The match of the entry asked directly
+  (match_entry, with in_form as the search gives it).\<close>
+
+axiomatization sxe :: "(nat \<Rightarrow> nat) \<Rightarrow> (nat \<Rightarrow> nat) \<Rightarrow> 'a grp"
+    and fxe :: "nat \<Rightarrow> nat" and gxe :: "nat \<Rightarrow> nat"
+  where sxe_f: "cgrp (sxe h (\<lambda>x. fxe (h x)))" and fxe_gxe: "fxe n = gxe n"
+
+declare sxe_f [concept_intro]
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm fxe_gxe}))\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  val goal = S.goal ctxt "cgrp (sxe ?F (\<lambda>x. gxe (?F x)))";
+  val canonical = Concept_Reasoner.canonical;
+  val sxe_f =
+    the (find_first (fn {rule, ...} => Thm.eq_thm_prop (rule, @{thm sxe_f}))
+      (Concept_Reasoner.entries_for ctxt goal));
+  val match =
+    Concept_Reasoner.match_entry ctxt
+      {trace = false, in_form = SOME (K (Concept_Reasoner.form_of_value_arg ctxt)),
+       goal_side = NONE, may_close = K true}
+      goal sxe_f;
+  val _ = S.expect
+   [("the equation of gxe (?F x) against fxe (?h x) closed in comparison 2, the goal given",
+      "closed: the goal",
+      (case match of
+        Concept_Reasoner.Structure {matched = {rule, ...}, forms = [SOME eq]} =>
+          "closed: " ^
+          (if canonical (Thm.prop_of (Lazy.force rule OF [eq])) aconv canonical goal
+           then "the goal" else S.show ctxt (Thm.prop_of (Lazy.force rule OF [eq])))
+      | Concept_Reasoner.Structure {forms = [NONE], ...} => "open"
+      | Concept_Reasoner.Structure _ => "other forms"
+      | Concept_Reasoner.Literal _ => "literal"
+      | Concept_Reasoner.Not_Literal => "not literal"
+      | Concept_Reasoner.Unmatched => "unmatched"))]
+\<close>
+
+
+section \<open>Every writing of an entry makes its shape (11.3 of the plan)\<close>
+
+text \<open>Each writing of an entry makes its simplified shape with the simpset of that moment.  An
+  earlier shape stays in the table as a row of the source that wrote it, and goes when that
+  source is deleted; the record names the shape written last; at a merge the shapes of both
+  parents stay, and of two records the first parent's holds.  qset_eq writes pset A as qset A.
+  sxm_pow registered under pset_eq in one theory and under both in another: the two merged in
+  either order have three entries, the record of the first parent, the same counts of goals,
+  and the deletion takes all three.  sxr_pow registered again after pset_eq has left the
+  simpset, without a deletion in between: the shape before and its record stay, so that
+  B = Pow A in hand does not give cgrp (sxr G B); deleted and registered again, it does.
+  sxo_pow registered under pset_eq, then again under both: three entries, the record at qset,
+  each writing of a goal met literally by its own entry; the deletion takes all three.  Pinned as
+  they are.\<close>
+
+axiomatization qset :: "'a set \<Rightarrow> 'a set set"
+  where qset_eq: "pset A = qset A"
+
+ML \<open>
+structure KW =
+struct
+  (*each entry of the theory on the constant c with the shape that its record names*)
+  fun records c thy =
+    let val ctxt = Proof_Context.init_global thy in
+      Concept_Reasoner.theory_propositions thy
+      |> filter (Term.exists_Const (fn (c', _) => c' = c))
+      |> map (fn p =>
+          S.show ctxt p ^ " ~> " ^
+          (case Concept_Reasoner.simplified_shape ctxt p of
+            SOME q => S.show ctxt q
+          | NONE => "none"))
+      |> sort_strings |> space_implode " | "
+    end;
+  (*the theory that the attribute text gives on the theorem of this name*)
+  fun declared text name thy =
+    let
+      val ctxt = Proof_Context.init_global thy;
+      val toks =
+        Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
+      val src =
+        Attrib.check_src ctxt
+          (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
+      val th = Global_Theory.get_thm thy name;
+    in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] th thy) end;
+  fun child name parents f =
+    Theory.end_theory (f (Theory.begin_theory (name, Position.none) parents));
+end
+\<close>
+
+axiomatization sxm :: "'a grp \<Rightarrow> 'a set set \<Rightarrow> 'a grp"
+  where sxm_pow: "grp G \<Longrightarrow> cgrp (sxm G (Pow A))"
+
+ML \<open>
+  val base = \<^theory>;
+  val intro = KW.declared "concept_intro" "sxm_pow";
+  val p1 = KW.child "Skeleton_Matching_Test_P1" [base] (KW.declared "simp" "pset_eq" #> intro);
+  val p2 =
+    KW.child "Skeleton_Matching_Test_P2" [base]
+      (KW.declared "simp" "pset_eq" #> KW.declared "simp" "qset_eq" #> intro);
+  val m12 = KW.child "Skeleton_Matching_Test_M12" [p1, p2] I;
+  val m21 = KW.child "Skeleton_Matching_Test_M21" [p2, p1] I;
+  val three =
+    "grp ?x \<Longrightarrow> cgrp (sxm ?x (Pow ?x)); rules grp ?x \<Longrightarrow> cgrp (sxm ?x (Pow ?x)); " ^
+      "completions of  | " ^
+    "grp ?x \<Longrightarrow> cgrp (sxm ?x (pset ?x)); rules grp ?x \<Longrightarrow> cgrp (sxm ?x (Pow ?x)); " ^
+      "completions of  | " ^
+    "grp ?x \<Longrightarrow> cgrp (sxm ?x (qset ?x)); rules grp ?x \<Longrightarrow> cgrp (sxm ?x (Pow ?x)); " ^
+      "completions of ";
+  fun record_at shape =
+    "grp ?x \<Longrightarrow> cgrp (sxm ?x (Pow ?x)) ~> grp ?x \<Longrightarrow> cgrp (sxm ?x (" ^ shape ^ " ?x)) | " ^
+    "grp ?x \<Longrightarrow> cgrp (sxm ?x (pset ?x)) ~> none | " ^
+    "grp ?x \<Longrightarrow> cgrp (sxm ?x (qset ?x)) ~> none";
+  fun counted thy =
+    map (K.counted C.simp (Proof_Context.init_global thy))
+      ["cgrp (sxm G (pset A))", "cgrp (sxm G (qset A))"];
+  val _ = S.expect
+   [("the merge of the parents under pset_eq and under both: three entries, each of the rule",
+      three, KP.entries \<^const_name>\<open>sxm\<close> m12),
+    ("the merge: the record of the first parent", record_at "pset",
+      KW.records \<^const_name>\<open>sxm\<close> m12),
+    ("the merge: the indexes and the sources agree", "true", KP.agree m12),
+    ("the merge in the other order: three entries", three, KP.entries \<^const_name>\<open>sxm\<close> m21),
+    ("the merge in the other order: the record of its first parent", record_at "qset",
+      KW.records \<^const_name>\<open>sxm\<close> m21),
+    ("the merge in the other order: the same goals counted", commas (counted m12),
+      commas (counted m21)),
+    ("the merge: the deletion takes all three", "",
+      KP.entries \<^const_name>\<open>sxm\<close> (KW.declared "concept_intro del" "sxm_pow" m12)),
+    ("the merge in the other order: the deletion takes all three", "",
+      KP.entries \<^const_name>\<open>sxm\<close> (KW.declared "concept_intro del" "sxm_pow" m21))]
+\<close>
+
+axiomatization sxr :: "'a grp \<Rightarrow> 'a set set \<Rightarrow> 'a grp"
+  where sxr_pow: "grp G \<Longrightarrow> cgrp (sxr G (Pow A))"
+
+declare pset_eq [simp]
+declare sxr_pow [concept_intro]
+declare pset_eq [simp del]
+declare sxr_pow [concept_intro]
+
+ML \<open>
+  val _ = S.expect
+   [("registered again without pset_eq, no deletion between: the shape before stays",
+      "grp ?x \<Longrightarrow> cgrp (sxr ?x (Pow ?x)); rules grp ?x \<Longrightarrow> cgrp (sxr ?x (Pow ?x)); " ^
+        "completions of  | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxr ?x (pset ?x)); rules grp ?x \<Longrightarrow> cgrp (sxr ?x (Pow ?x)); " ^
+        "completions of ",
+      KP.entries \<^const_name>\<open>sxr\<close> \<^theory>),
+    ("registered again without pset_eq: the record of the shape before stays",
+      "grp ?x \<Longrightarrow> cgrp (sxr ?x (Pow ?x)) ~> grp ?x \<Longrightarrow> cgrp (sxr ?x (pset ?x)) | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxr ?x (pset ?x)) ~> none",
+      KW.records \<^const_name>\<open>sxr\<close> \<^theory>)]
+\<close>
+
+lemma
+  fixes G :: "'a grp" and A :: "'a set" and B :: "'a set set"
+  assumes g [concept_intro]: "grp G"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = C.assuming \<^context> ["B = Pow A"];
+    val _ = S.expect
+     [("registered again without pset_eq: B = Pow A in hand, the lookup", "2 goals, no plan",
+        K.counted C.lookup ctxt "cgrp (sxr G B)"),
+      ("registered again without pset_eq: B = Pow A in hand, the simplifier", "2 goals, no plan",
+        K.counted C.simp ctxt "cgrp (sxr G B)")];
+  \<close>
+  show ?thesis ..
+qed
+
+declare sxr_pow [concept_intro del]
+declare sxr_pow [concept_intro]
+
+lemma
+  fixes G :: "'a grp" and A :: "'a set" and B :: "'a set set"
+  assumes g [concept_intro]: "grp G"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = C.assuming \<^context> ["B = Pow A"];
+    val found =
+      "3 goals, found: cgrp (sxr G B) by form [(cgrp (sxr G B) by sxr_pow " ^
+        "[cond B = Pow A = True])]; conditions []";
+    val _ = S.expect
+     [("deleted and registered again: one entry",
+        "grp ?x \<Longrightarrow> cgrp (sxr ?x (Pow ?x)); rules grp ?x \<Longrightarrow> cgrp (sxr ?x (Pow ?x)); " ^
+          "completions of ",
+        KP.entries \<^const_name>\<open>sxr\<close> \<^theory>),
+      ("deleted and registered again: B = Pow A in hand, the lookup", found,
+        K.counted C.lookup ctxt "cgrp (sxr G B)"),
+      ("deleted and registered again: B = Pow A in hand, the simplifier", found,
+        K.counted C.simp ctxt "cgrp (sxr G B)")];
+  \<close>
+  show ?thesis ..
+qed
+
+axiomatization sxo :: "'a grp \<Rightarrow> 'a set set \<Rightarrow> 'a grp"
+  where sxo_pow: "grp G \<Longrightarrow> cgrp (sxo G (Pow A))"
+
+declare pset_eq [simp]
+declare sxo_pow [concept_intro]
+
+ML \<open>
+  val _ = S.expect
+   [("registered under pset_eq: the entry and its shape",
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); rules grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); " ^
+        "completions of  | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (pset ?x)); rules grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); " ^
+        "completions of ",
+      KP.entries \<^const_name>\<open>sxo\<close> \<^theory>),
+    ("registered under pset_eq: the record",
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)) ~> grp ?x \<Longrightarrow> cgrp (sxo ?x (pset ?x)) | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (pset ?x)) ~> none",
+      KW.records \<^const_name>\<open>sxo\<close> \<^theory>)]
+\<close>
+
+declare qset_eq [simp]
+declare sxo_pow [concept_intro]
+
+ML \<open>
+  val _ = S.expect
+   [("registered again under qset_eq too: three entries, each of the rule",
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); rules grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); " ^
+        "completions of  | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (pset ?x)); rules grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); " ^
+        "completions of  | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (qset ?x)); rules grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)); " ^
+        "completions of ",
+      KP.entries \<^const_name>\<open>sxo\<close> \<^theory>),
+    ("registered again: the record names the shape written last, the one before has none",
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (Pow ?x)) ~> grp ?x \<Longrightarrow> cgrp (sxo ?x (qset ?x)) | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (pset ?x)) ~> none | " ^
+      "grp ?x \<Longrightarrow> cgrp (sxo ?x (qset ?x)) ~> none",
+      KW.records \<^const_name>\<open>sxo\<close> \<^theory>),
+    ("registered again: the indexes and the sources agree", "true", KP.agree \<^theory>)]
+\<close>
+
+lemma
+  fixes G :: "'a grp" and A :: "'a set" and B :: "'a set set"
+  shows True
+proof -
+  ML_val \<open>
+    val _ = S.expect
+     [("grp G unknown: the shape before is one more candidate", "5 goals, no plan",
+        K.counted C.simp \<^context> "cgrp (sxo G (Pow A))")];
+  \<close>
+  show ?thesis ..
+qed
+
+lemma
+  fixes G :: "'a grp" and A :: "'a set" and B :: "'a set set"
+  assumes g [concept_intro]: "grp G"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    fun found s by = "1 goals, found: " ^ s ^ " by " ^ by ^ "; conditions []";
+    val _ = S.expect
+     [("each writing met literally: Pow A", found "cgrp (sxo G (Pow A))" "sxo_pow",
+        K.counted C.simp ctxt "cgrp (sxo G (Pow A))"),
+      ("each writing met literally: pset A, by the shape before",
+        found "cgrp (sxo G (pset A))" "{grp ?G \<Longrightarrow> cgrp (sxo ?G (pset ?A))}",
+        K.counted C.simp ctxt "cgrp (sxo G (pset A))"),
+      ("each writing met literally: qset A",
+        found "cgrp (sxo G (qset A))" "{grp ?G \<Longrightarrow> cgrp (sxo ?G (qset ?A))}",
+        K.counted C.simp ctxt "cgrp (sxo G (qset A))")];
+  \<close>
+  show ?thesis ..
+qed
+
+declare sxo_pow [concept_intro del]
+
+ML \<open>
+  val _ = S.expect
+   [("the deletion takes all three", "", KP.entries \<^const_name>\<open>sxo\<close> \<^theory>),
+    ("the deletion: the indexes and the sources agree", "true", KP.agree \<^theory>)]
+\<close>
 
 
 end

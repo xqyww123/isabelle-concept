@@ -442,6 +442,11 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     Own_Steps_Deep
     Own_Steps_Relation
     Own_Steps_Companion
+    Forward_Use_Key
+    Given_By_Premise_Eta
+    Depth_Note_Names
+    Count_Searches
+    Extra_Items_Types
     Late_Block_Warn
     Late_Compare
     Items_Further

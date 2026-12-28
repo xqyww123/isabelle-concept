@@ -740,6 +740,77 @@ ML \<open>
     IM.distance check (#2 premised) "12: P \<Longrightarrow> gfamk s in hand" goal "3, left: j < 3 \<Longrightarrow> P";
 \<close>
 
+
+section \<open>The supplementary activation: the items compared without the facts' premises (25)\<close>
+
+text \<open>The supplementary activation leaves out an item of the new concept's list where the list
+  of the result's concept has the same proposition on the result's term; the premises of the two
+  facts are not compared (31.2).  kz's item flag \<Longrightarrow> cgf (pk S) is written by the
+  selector Simpset as flag \<Longrightarrow> cgf (cu m), cu an instance of comm_group: on the entry
+  flag \<Longrightarrow> comm_group (cu m) the item comm_monoid (group.monoid S) of comm_group's list
+  is activated, which cgf's list has only under flag, and comm_group (cu m) \<Longrightarrow>
+  comm_monoid m is stored beside flag \<Longrightarrow> comm_monoid m.  The other direction: kz2's item
+  flag \<Longrightarrow> comm_group (pk2 S), cv an instance of cgf2, whose list has that item under
+  flag where comm_group's has it without: \<lbrakk>cgf2 (cv m); flag\<rbrakk> \<Longrightarrow> comm_monoid m
+  is stored.  concept_fact leaves flag on comm_monoid m in each.\<close>
+
+axiomatization flag :: bool
+
+setup \<open>IT.inst "cu" ["'a"] "comm_group" [("M", "'a monoid")]
+  [("carrier", "unit_set M"), ("mult", "monoid.mult M"), ("one", "monoid.one M"),
+   ("inv", "unit_inv M")]
+  ["comm_monoid M"]\<close>
+setup \<open>IT.inst_facts "cu" [("host_cu", "concept (cu M) \<Longrightarrow> comm_monoid M")]
+  "concept (cu M) \<Longrightarrow> comm_group (cu M)" "comm_monoid M \<Longrightarrow> comm_group (cu M)"\<close>
+
+concept 'a cgf = "'a group" + assumes cgfh: "flag \<Longrightarrow> comm_monoid (group.monoid \<S>)"
+concept 'a cgf2 = "'a group" + assumes cgf2h: "flag \<Longrightarrow> comm_monoid (group.monoid \<S>)"
+
+setup \<open>IT.inst "cv" ["'a"] "cgf2" [("M", "'a monoid")]
+  [("carrier", "unit_set M"), ("mult", "monoid.mult M"), ("one", "monoid.one M"),
+   ("inv", "unit_inv M")]
+  ["comm_monoid M"]\<close>
+setup \<open>IT.inst_facts "cv" [("host_cv", "concept (cv M) \<Longrightarrow> comm_monoid M")]
+  "concept (cv M) \<Longrightarrow> cgf2 (cv M)" "comm_monoid M \<Longrightarrow> cgf2 (cv M)"\<close>
+
+axiomatization pk :: "'x \<Rightarrow> unit group" and pk2 :: "'x \<Rightarrow> unit group"
+
+concept 'a kz = extra :: 'a + assumes kzh: "flag \<Longrightarrow> cgf (pk \<S>)"
+concept 'a kz2 = extra2 :: 'a + assumes kz2h: "flag \<Longrightarrow> comm_group (pk2 \<S>)"
+
+axiomatization mkz :: "unit monoid \<Rightarrow> unit kz" and mkz2 :: "unit monoid \<Rightarrow> unit kz2"
+  where pk_mkz: "pk (mkz M) = cu M" and pk2_mkz2: "pk2 (mkz2 M) = cv M"
+    and gm_cu: "group.monoid (cu M) = M" and gm_cv: "group.monoid (cv M) = M"
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset
+  (Simplifier.add_simps @{thms pk_mkz pk2_mkz2 gm_cu gm_cv}))\<close>
+
+lemma
+  fixes m :: "unit monoid"
+  shows True
+proof -
+  ML_val \<open>
+    fun leaves ctxt s =
+      Concept_Fact.concept_fact_tac
+        {instantiate = false, conditions = true, max_distance = NONE, warn_goal_limit = false}
+        ctxt 1 (Goal.init (Thm.cterm_of ctxt (IT.prop ctxt s)))
+      |> Seq.list_of |> map (map (IT.show ctxt) o Thm.prems_of);
+    val _ =
+      [("kz (mkz m)", "comm_group (cu m) \<Longrightarrow> comm_monoid m"),
+       ("kz2 (mkz2 m)", "\<lbrakk>cgf2 (cv m); flag\<rbrakk> \<Longrightarrow> comm_monoid m")]
+      |> List.app (fn (fact, entry) =>
+        let val ctxt = IT.assumed_at_limit 100 \<^context> fact in
+          check ("supplement, " ^ fact ^ ": " ^ entry ^ " is stored")
+            (IT.has_rule ctxt "comm_monoid m" entry);
+          check ("supplement, " ^ fact ^ ": flag \<Longrightarrow> comm_monoid m is stored")
+            (IT.has_rule ctxt "comm_monoid m" "flag \<Longrightarrow> comm_monoid m");
+          check ("supplement, " ^ fact ^ ": concept_fact leaves flag on comm_monoid m")
+            (leaves ctxt "comm_monoid m" = [["flag"]])
+        end);
+  \<close>
+  show True ..
+qed
+
 ML \<open>finish ()\<close>
 
 end

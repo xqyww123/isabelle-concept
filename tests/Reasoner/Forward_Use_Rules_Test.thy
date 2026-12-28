@@ -189,6 +189,40 @@ ML \<open>
        FR.check_is ("strict mode, " ^ name) (verdict strict (FR.thm name)) expected));
 \<close>
 
+text \<open>A free variable of the rule named as the check names an opened binder (:000, as in a
+  focused subgoal) is none: the rule is judged as one with c.  An opened binder is named apart
+  from the free variables of the rule, so that a term below it is not the free variable's.  A
+  variable fixed in a proof body (c__) is no opened binder either.  Catches: an opened binder
+  told by its name alone; a binder opened with the name of a free variable of the rule.\<close>
+
+axiomatization ob_p :: "nat \<Rightarrow> bool" and ob_q :: "nat \<Rightarrow> nat \<Rightarrow> bool" and ob_g :: "nat \<Rightarrow> nat"
+
+ML \<open>
+  val _ = FR.note "== check_extraction, a free variable named as an opened binder";
+  val ctxt = \<^context>;
+  val x = Var (("x", 0), \<^typ>\<open>nat\<close>);
+  fun with_free c prop_of =
+    verdict ctxt (Skip_Proof.make_thm \<^theory> (prop_of (Free (c, \<^typ>\<open>nat\<close>))));
+  (*ob_p ?x \<Longrightarrow> ob_q ?x (ob_g c)*)
+  fun plain c =
+    Logic.mk_implies (HOLogic.mk_Trueprop (\<^Const>\<open>ob_p\<close> $ x),
+      HOLogic.mk_Trueprop (\<^Const>\<open>ob_q\<close> $ x $ (\<^Const>\<open>ob_g\<close> $ c)));
+  (*ob_q ?x (ob_g c) \<Longrightarrow> \<forall>y. ob_p (ob_g y)*)
+  fun binder c =
+    Logic.mk_implies (HOLogic.mk_Trueprop (\<^Const>\<open>ob_q\<close> $ x $ (\<^Const>\<open>ob_g\<close> $ c)),
+      HOLogic.mk_Trueprop (HOLogic.mk_all ("y", \<^typ>\<open>nat\<close>,
+        \<^Const>\<open>ob_p\<close> $ (\<^Const>\<open>ob_g\<close> $ Bound 0))));
+  (*all six noted, then the first that failed raised*)
+  val _ =
+    [("c", "no binder", plain, "accepted"), ("c__", "no binder", plain, "accepted"),
+     (":000", "no binder", plain, "accepted"), ("c", "a binder", binder, "not accepted"),
+     ("c__", "a binder", binder, "not accepted"), (":000", "a binder", binder, "not accepted")]
+    |> map (fn (c, kind, prop_of, expected) =>
+      let val name = "a free variable " ^ c ^ ", " ^ kind and actual = with_free c prop_of
+      in Exn.result (FR.check_is name actual) expected end)
+    |> List.app Exn.release;
+\<close>
+
 
 section \<open>The record (3.3, 2.5)\<close>
 
