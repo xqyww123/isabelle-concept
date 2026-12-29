@@ -215,6 +215,14 @@ fun trim_note ({id, rule, sources, through_body, binding, marked, inner, states,
    inner = (map o map) Token.trim_context inner, states = states,
    origin = Option.map (apfst Thm.trim_context) origin};
 
+(*the theorems of a note into thy; its tokens are transferred where they are read
+  (Token.syntax_generic)*)
+fun transfer_note thy
+    ({id, rule, sources, through_body, binding, marked, inner, states, origin}: note) : note =
+  {id = id, rule = Thm.transfer thy rule, sources = sources, through_body = through_body,
+   binding = binding, marked = marked, inner = inner, states = states,
+   origin = Option.map (apfst (Thm.transfer thy)) origin};
+
 fun trim_copy ({held, declarations}: site_copy) : site_copy =
   {held = map Thm.trim_context held,
    declarations = (map o apsnd o map o map) Token.trim_context declarations};
@@ -310,7 +318,8 @@ type way = string * string;
   recorded): a group is the concept of the rules and the term on which they stand.  The
   destination is the concept to which the notes of a site go, shared by its views and the
   instances in it, or a global instance by itself.  A group is recorded when it first comes;
-  every site records its groups at its declaration, also while there is no rule yet; later
+  every site records its groups at its declaration, also while there is no rule yet; a group
+  that a merge of theories brings without a note is recorded by the next completion; later
   rules of the group come by the way recorded.  Where theories are merged the way of the first
   stays.  A note that a site has made into the table of a concept is valid where every step of
   its identity is the way recorded for its group at the concept of the table of that step, see
@@ -356,12 +365,10 @@ structure Index = Theory_Data
     Termtab.merge_list (fn ((a, t, n), (b, u, m)) => a = b andalso t aconv u andalso n = m);
 );
 
-fun notes_of thy C : note list =
-  these (Symtab.lookup (#tables (Data.get thy)) C)
-  |> map (fn {id, rule, sources, through_body, binding, marked, inner, states, origin} =>
-      {id = id, rule = Thm.transfer thy rule, sources = sources, through_body = through_body,
-       binding = binding, marked = marked, inner = inner, states = states,
-       origin = Option.map (apfst (Thm.transfer thy)) origin});
+(*the notes of a concept as they are stored, their theorems without the context of a theory*)
+fun stored_notes thy C : note list = these (Symtab.lookup (#tables (Data.get thy)) C);
+
+fun notes_of thy C = map (transfer_note thy) (stored_notes thy C);
 
 fun add_notes notes =
   map_data (fn (handlers, tables, sites, order) =>
@@ -2293,21 +2300,22 @@ fun through_body thy g =
 (*The notes of a concept that a site has not been through, and those of them that it takes: an
   instance in a concept takes no note that has been through such an instance.  waits: there is
   a note to take in the groups of the site, which are the concepts of its lookup chain: a call
-  takes the site through exactly these, so that nothing waits after it*)
+  takes the site through exactly these, so that nothing waits after it.  Whether a note is new
+  or taken is read from the note as it is stored; only the notes given are transferred*)
 fun waiting thy (site: site) =
   let
     val at_body = at_body_instance (#kind site);
-    fun notes_new A =
-      notes_of thy A |> filter_out (fn {id, ...} =>
-        Idtab.defined (#processed site) id orelse Idtab.defined (#passed site) id);
-    fun notes_todo A = notes_new A |> at_body ? filter_out #through_body;
+    fun is_new ({id, ...}: note) =
+      not (Idtab.defined (#processed site) id orelse Idtab.defined (#passed site) id);
+    fun is_todo (note: note) = is_new note andalso not (at_body andalso #through_body note);
+    fun those pred A = map (transfer_note thy) (filter pred (stored_notes thy A));
     val concepts =
       (case dest_fact thy (Thm.concl_of (#theorem site)) of
         SOME group => map #1 (group_terms thy group)
       | NONE => []);
   in
-    {notes_new = notes_new, notes_todo = notes_todo,
-     waits = exists (not o null o notes_todo) concepts}
+    {notes_new = those is_new, notes_todo = those is_todo,
+     waits = exists (exists is_todo o stored_notes thy) concepts}
   end;
 
 (*the group of a note at a place: the concept of the rule of the concept, and the term on
@@ -2781,16 +2789,32 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
 (*the named copies are bound by the naming of the theory, whatever target the call comes from*)
 fun complete_theory thy = complete_sites (Sign.local_path thy) ||> Sign.restore_naming thy;
 
+(*the long name of the theory at whose beginning the sites have been caught up*)
+structure Completed = Theory_Data
+(
+  type T = string;
+  val empty = "";
+  fun merge _ = "";
+);
+
 (*Where a theory begins on several parents, one may have notes that a site of another has not
   been through: they are caught up there (5.3, "kept complete"); stock locales do nothing
-  here.  A theory on one parent has every site complete*)
+  here.  A theory on one parent has no note waiting.  Where no note waits nothing is done here:
+  the groups that the merge has brought without a note are recorded by the next completion
+  (process).  Once for a theory: only the merge leaves a site waiting, and what adds a note or a
+  site later completes the sites in the same step; so where Theory.at_begin asks again, the
+  answer is one look-up*)
 val _ =
   Theory.setup (Theory.at_begin (fn thy =>
-    if length (Theory.parents_of thy) < 2 then NONE
-    else if
-      site_names thy |> exists (fn name => #waits (waiting thy (the_site thy name)))
-    then SOME (#2 (complete_theory thy))
-    else NONE));
+    let val name = Context.theory_long_name thy in
+      if length (Theory.parents_of thy) < 2 orelse Completed.get thy = name then NONE
+      else
+        thy
+        |> exists (fn site => #waits (waiting thy (the_site thy site))) (site_names thy) ?
+            (#2 o complete_theory)
+        |> Completed.put name
+        |> SOME
+    end));
 
 
 (* the block imports into its own structure variable *)

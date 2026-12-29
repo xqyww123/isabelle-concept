@@ -47,6 +47,24 @@ val _ = check "a site of the concept of a view that only the later theory has: o
   (case names "qh" ["concept (m0.part (w.v (q0.q qh)) ?A)", "\<or> ?x \<noteq> ?x"] of
     [name] => (out ("  name at qh: " ^ name); String.isSubstring ".w.v.m0.part." name)
   | found => (out ("  names at qh: " ^ commas found); false));
+(*Merge2_D is a merge and Merge2_T has never been through one, so Completed of Merge2_D, its own
+  name, reaches a theory begun on both unmerged: the sites are caught up there all the same*)
+val _ = check "a theory on Merge2_D and Merge2_T: r_T comes through part"
+  (let
+    val dt =
+      Theory.begin_theory ("Merge2_DT", Position.none)
+        (map (Context.get_theory {long = false} thy) ["Merge2_D", "Merge2_T"]);
+    fun made_from_r_T ({id, rule, ...}: Concept_Import.note) =
+      (case id of
+        Concept_Import.Made (site, Concept_Import.Own _) =>
+          site = "Merge2_A.m0.part" andalso String.isSubstring "\<or> ?x = id ?x" (shown rule)
+      | _ => false);
+  in
+    (case filter made_from_r_T (Concept_Import.notes_of dt (Sign.intern_const thy "m0")) of
+      [] => (out "  no note of m0 made at part from r_T"; false)
+    | found => (List.app (fn {rule, ...} => out ("  note of m0 made at part: " ^ shown rule)) found;
+        true))
+  end);
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge2h_test: " ^ commas (rev (! failures)));
 

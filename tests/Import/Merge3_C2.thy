@@ -43,6 +43,22 @@ val _ = check "the rule comes through the view and part"
     [{id = Concept_Import.Made (n1, Concept_Import.Made (n2, Concept_Import.Own _)), ...}] =>
       ends "w3.v" n1 andalso ends "m3.part" n2
   | _ => false);
+(*the names of the facts below a site that are one theorem with every part*)
+fun names site parts =
+  Facts.dest_static false [] (Global_Theory.facts_of thy)
+  |> map_filter (fn (name, ths) =>
+      (case ths of
+        [th] =>
+          if String.isSubstring ("." ^ site ^ ".") name andalso
+            forall (fn part => String.isSubstring part (shown th)) parts
+          then SOME name else NONE
+      | _ => NONE));
+(*no note waited at the merge, so nothing was caught up there: the site has the group of part
+  from the command of the rule*)
+val _ = check "a site of the side without part has the rule through the view and part, once"
+  (case names "wb" ["concept (m3.part (w3.v wb) ?A)", "\<or> ?x = ?x"] of
+    [name] => (out ("  name at wb: " ^ name); String.isSubstring ".w3.v.m3.part." name)
+  | found => (out ("  names at wb: " ^ commas found); false));
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge3c2_test: " ^ commas (rev (! failures)));
 
