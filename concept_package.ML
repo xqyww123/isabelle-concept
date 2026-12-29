@@ -1349,8 +1349,13 @@ fun fill_concept_premise ctxt i rule fact =
               Concept_Type.under_views_to thy (#owner (Concept_Type.the_info thy A)) t
               |> Option.mapPartial (fn u => AList.lookup (op =) (steps_in_search thy (C, t) u) A))
             |> Option.mapPartial (fn steps =>
-                let val given = by_steps thy steps fact
-                in matched I (Thm.prop_of given) |> Option.mapPartial (filled given) end)
+                let val given = by_steps thy steps fact in
+                  (*as matched, on cterms; the transfer makes Thm.match match in the theory of
+                    ctxt, as matched does*)
+                  Concept_Type.match_at_cterm (fn ct => nth (Drule.strip_imp_prems ct) (i - 1))
+                    (Thm.transfer_cterm' ctxt (Thm.cprop_of given)) rule
+                  |> Option.mapPartial (filled given o uncurry Thm.instantiate_beta)
+                end)
       | _ => NONE)
   end;
 

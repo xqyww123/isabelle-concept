@@ -70,6 +70,8 @@ sig
     ctyp TVars.table * cterm Vars.table
   val match_at: theory -> (term -> term) -> term -> thm ->
     ((Type.tyenv * Envir.tenv) * thm) option
+  val match_at_cterm: (cterm -> cterm) -> cterm -> thm ->
+    ((ctyp TVars.table * cterm Vars.table) * thm) option
   val stating: cterm -> thm -> thm
   type fixing =
    {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
@@ -1459,6 +1461,7 @@ fun value_equation ctxt ct =
 
 val concl_of = HOLogic.dest_Trueprop o Logic.strip_imp_concl;
 val lhs_of = #1 o HOLogic.dest_eq o concl_of;
+val lhs_of_cterm = Thm.dest_arg1 o HOLogic.dest_judgment o Drule.strip_imp_concl;
 
 fun trans th1 th2 = @{thm trans} OF [th1, th2];
 fun sym th = th RS @{thm sym};
@@ -1511,6 +1514,23 @@ fun match_at thy select obj th =
 fun instantiate_at ctxt select obj th =
   (case match_at (Proof_Context.theory_of ctxt) select obj th of
     SOME (env, th') => Thm.instantiate (certify ctxt (instantiation env)) th'
+  | NONE => raise Pattern.MATCH);
+
+(*match_at for a certified obj, select on cterms: Thm.match gives the instantiation certified.
+  The variables of th are kept apart by the maxidx of the term, as match_at keeps them*)
+fun match_at_cterm select ct th =
+  let
+    val ct' = Thm.adjust_maxidx_cterm ~1 ct;
+    val th' = Thm.incr_indexes (Thm.maxidx_of_cterm ct' + 1) th;
+  in
+    SOME (Thm.match (select (Thm.cprop_of th'), ct'), th')
+      handle Pattern.MATCH => NONE | Pattern.Pattern => NONE
+  end;
+
+(*instantiate_at for a certified obj*)
+fun instantiate_at_cterm select ct th =
+  (case match_at_cterm select ct th of
+    SOME (inst, th') => Thm.instantiate inst th'
   | NONE => raise Pattern.MATCH);
 
 
@@ -3258,11 +3278,13 @@ fun at_source_fixed ctxt x nx fields forward =
   instantiation keeps a hidden field that is True; so this has the premises of at_source_fixed
   except where at_source_fixed makes it: in a context that assumes implications; where the
   hidden field of x is True at nx and the stored equation has concept x, or concept u and
-  forward; where u, a parameter, is a term under views of major parents at nx*)
-fun at_source ctxt x nx ({fields, equation, forward, ...}: stored source_of) =
+  forward; where u, a parameter, is a term under views of major parents at nx.  nx comes
+  certified, as cnx*)
+fun at_source ctxt x cnx ({fields, equation, forward, ...}: stored source_of) =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val eq = instantiate_at ctxt lhs_of nx (stored_in thy equation);
+    val nx = Thm.term_of cnx;
+    val eq = instantiate_at_cterm lhs_of_cterm cnx (stored_in thy equation);
     fun fixed () =
       if Term.maxidx_of_term nx = ~1 then at_source_fixed ctxt x nx fields forward
       else
@@ -3320,26 +3342,33 @@ fun source_at thy t =
   The view of a major parent of an instance x with a source s of its own type has the equation
   v x = v s under the premises of x = s: the view keeps the hidden field.  Views above it follow
   by congruence.  Views of x only where the user's simp uses the source, or the request in force
-  covers x; x itself always*)
-fun source_equation ctxt t =
+  covers x; x itself always.  t comes certified, as ct*)
+fun source_equation_cterm ctxt ct =
   let
+    val t = Thm.term_of ct;
     fun used x ({in_simp, ...}: stored source_of) =
       in_simp orelse requested ctxt (dest_Const_name (Term.head_of x));
   in
     (case source_at (Proof_Context.theory_of ctxt) t of
       SOME (x, At_Views (source as {path, ...})) =>
-        if null path orelse used x source then SOME (at_source ctxt x t source) else NONE
+        if null path orelse used x source then SOME (at_source ctxt x ct source) else NONE
     | SOME (x, Of_Whole source) =>
         if used x source
-        then SOME (cong ctxt (fn u => Term.head_of t $ u) (at_source ctxt x x source))
+        then
+          SOME (cong ctxt (fn u => Term.head_of t $ u)
+            (at_source ctxt x (Thm.dest_arg ct) source))
         else NONE
     | NONE => NONE)
   end;
 
+(*the same for a term t*)
+fun source_equation ctxt t = source_equation_cterm ctxt (Thm.cterm_of ctxt t);
+
 (*x = t for an instance x whose record keeps others = t as whole, as at_source gives it*)
 fun whole_equation ctxt x =
   (case dest_head (Proof_Context.theory_of ctxt) x of
-    SOME (Instance_Head {whole = SOME source, ...}, _, _) => SOME (at_source ctxt x x source)
+    SOME (Instance_Head {whole = SOME source, ...}, _, _) =>
+      SOME (at_source ctxt x (Thm.cterm_of ctxt x) source)
   | _ => NONE);
 
 
@@ -3371,10 +3400,12 @@ fun node_at thy t =
       | _ => NONE);
   in below [] t end;
 
-(*the node equation of t, where node_at finds one*)
-fun node_equation ctxt t =
-  let val thy = Proof_Context.theory_of ctxt
-  in node_at thy t |> Option.map (instantiate_at ctxt lhs_of t o stored_in thy o #2) end;
+(*the node equation of ct, where node_at finds one*)
+fun node_equation ctxt ct =
+  let val thy = Proof_Context.theory_of ctxt in
+    node_at thy (Thm.term_of ct)
+    |> Option.map (instantiate_at_cterm lhs_of_cterm ct o stored_in thy o #2)
+  end;
 
 (*the values of the leaves of a structure x of concept p, each an equation as select gives it,
   a leaf by its read as users see it, unless that read passes a node with a node equation
@@ -3759,9 +3790,9 @@ fun selector_proc ctxt ct =
         (case get_kind thy c of
           SOME (Leaf_Sel _) => select ctxt ct
         | SOME (View_Const _) =>
-            (case node_equation ctxt t of
+            (case node_equation ctxt ct of
               SOME th => SOME (mk_meta_eq th)
-            | NONE => Option.map mk_meta_eq (source_equation ctxt t))
+            | NONE => Option.map mk_meta_eq (source_equation_cterm ctxt ct))
         | _ => NONE)
     | (Const (c, _), _ :: _ :: _) =>
         (case get_kind thy c of
@@ -4132,9 +4163,11 @@ fun read_text roundtrip system ctxt text =
 (*the equation that the selector simprocs give on t, with its premises concept _; else that
   between an instance and a source of its own type*)
 fun selector_equation ctxt t =
-  (case selector_proc ctxt (Thm.cterm_of ctxt t) of
-    SOME th => SOME (HOLogic.mk_obj_eq th)
-  | NONE => source_equation ctxt t);
+  let val ct = Thm.cterm_of ctxt t in
+    (case selector_proc ctxt ct of
+      SOME th => SOME (HOLogic.mk_obj_eq th)
+    | NONE => source_equation_cterm ctxt ct)
+  end;
 
 (*the equation named by a term, its right side rewritten by the selector Simpset, so that a
   field read in several steps is one equation; the variables that the context does not fix
