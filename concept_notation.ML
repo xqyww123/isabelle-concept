@@ -151,6 +151,8 @@ sig
   datatype examined = Decided of int | Refined of typ | Waiting
   val examine: theory -> string -> candidate list -> typ -> examined
   val type_fit_reading: Proof.context -> Proof.context
+  val read_search_pattern: Proof.context -> string ->
+    (term * (indexname * {candidates: term list, emptyset_index: bool}) list) list
   val folding: bool Config.T
   val key_annotation: theory -> string -> string option -> (string -> string) -> string
   val key_text: theory -> string -> string option -> string
@@ -241,6 +243,9 @@ fun carried_variable (Bound 0 $ v) = SOME (Term.incr_boundvars ~1 v)
 fun body_of_form _ Implicit_Form = Bound 0
   | body_of_form T Emptyset_Index = Const (concept_original, T)
   | body_of_form _ (Explicit_Form s) = Term.incr_boundvars 1 s;
+
+fun is_emptyset_index Emptyset_Index = true
+  | is_emptyset_index _ = false;
 
 fun map_form _ Implicit_Form = Implicit_Form
   | map_form _ Emptyset_Index = Emptyset_Index
@@ -2028,6 +2033,10 @@ fun close_over inst ({copies, ...}: structure_term) t =
       | _ => Term.lambda (Term.map_types inst v) u))
     copies t;
 
+(*t over the copies of S that are parts of a written structure (an instance's entry), closed over
+  them and applied to what they stand for*)
+fun with_parts S t = Term.betapplys (close_over I S t, map #2 (#copies S));
+
 (*the candidates that the sources give the key, in source order, before any is left out or ranked*)
 fun source_candidates ctxt close (sources: source list) key : candidate list =
   let
@@ -2189,6 +2198,34 @@ fun bare_candidates ctxt sources key =
   with their copies; never what the type has of its own*)
 fun candidates_of_sources ctxt srcs key = candidates ctxt false [] srcs key;
 
+(*The candidates of the implicit form in a search pattern (5.11 item 1), in the same order at
+  every occurrence: what the type has of its own; the entries of each concept with the key, on a
+  structure variable of the concept's type; those of each instance, its parameters such
+  variables; each displaced indexed constant, on such a variable of a type not known; each typed
+  term once.  i: the index of those variables, which no other occurrence has; it is kept out of
+  their types*)
+fun search_candidates ctxt i variable key : candidate list =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val on = curry Var ("S", 0);
+    (*a variable of the occurrence: at the occurrence's index, and of a name that no text can
+      write, as placeholder_name*)
+    fun own (x, j) = ("_" ^ x, i + j);
+    fun candidate concept entry t =
+      {term = Term.map_aterms (fn Var (xj, T) => Var (own xj, T) | u => u) t,
+       source = NONE, concept = SOME concept, entry = entry, from = K "", wrapped = NONE};
+    fun of_concept c =
+      entries_on ctxt c key (on (Logic.varifyT_global (#scheme (Concept_Type.the_info thy c))))
+      |> map (fn (t, e, _) => candidate c (SOME e) t);
+  in
+    type_own ctxt variable key @
+    maps of_concept (concepts_with_key thy key) @
+    map (fn (instance, {term, ...}: instance_entry) => candidate instance NONE term)
+      (instances_with_key thy key) @
+    map (fn (t, c, _, _) => candidate c NONE t) (indexed_on ctxt key (on (TVar (("'a", 0), []))))
+    |> distinct (op aconv o apply2 #term)
+  end;
+
 (*an instance's entries only add to those of concepts: where no concept of the sources has the
   key, reading goes on by type (item 3)*)
 fun read_by_type thy cands = not (exists (of_a_concept thy) cands);
@@ -2214,21 +2251,25 @@ fun precedes thy key (g: candidate) (h: candidate) =
   end;
 
 (*The sort of a new variable of the anti-unifier for its parts Ts (E2): concept where all are
-  types of concepts, else none.  Deciding needs no class here: E2 asks at the type where each
-  other candidate reads (examine).*)
-fun common_sort thy Ts =
-  if forall (is_some o Concept_Type.owner_of_type thy) Ts then [\<^class>\<open>concept\<close>] else [];
+  types of concepts; else base_sort where all have it; else none.  Deciding needs no class, so
+  there base_sort is empty: E2 asks at the type where each other candidate reads (examine).  A
+  search pattern keeps the type, so there base_sort is the base sort of the object logic (5.11
+  item 4).*)
+fun common_sort thy base_sort Ts =
+  if forall (is_some o Concept_Type.owner_of_type thy) Ts then [\<^class>\<open>concept\<close>]
+  else if forall (fn T => Sign.of_sort thy (T, base_sort)) Ts then base_sort
+  else [];
 
 (*The least general type of which every T is an instance.  A new variable stands for the same
   list of different parts everywhere, with the sort common_sort gives.*)
-fun anti_unify thy (fresh: int -> sort -> typ) Ts =
+fun anti_unify thy base_sort (fresh: int -> sort -> typ) Ts =
   let
     val Ts' = #1 (fold_map (fn T => fn i => (Logic.incr_tvar i T, i + Term.maxidx_of_typ T + 1)) Ts 0);
     fun var Us (tab, n) =
       (case AList.lookup (op =) tab Us of
         SOME U => (U, (tab, n))
       | NONE =>
-          let val U = fresh n (common_sort thy Us)
+          let val U = fresh n (common_sort thy base_sort Us)
           in (U, ((Us, U) :: tab, n + 1)) end);
     fun au (Us as Type (a, Vs) :: rest) acc =
           if forall (fn Type (b, Ws) => b = a andalso length Ws = length Vs | _ => false) rest then
@@ -2247,7 +2288,7 @@ fun schematic_fresh n S = TVar (("'c" ^ string_of_int n, 0), S);
 fun parameters i T = Type_Infer.paramify_vars (Logic.incr_tvar i T);
 
 (*at least the number of indices from i on that the types of t take, written with parameters i*)
-fun span t = Term.maxidx_of_term t + 2;
+fun span t = Term.fold_types Term.maxidx_typ t ~1 + 2;
 
 (*the first of the indices that t takes, from the counter next of the batch*)
 fun fresh_for next t = let val i = ! next in next := i + span t; i end;
@@ -2268,7 +2309,9 @@ type placeholder =
   (*the subscript as written, how to print it from the first argument, and whether its
     type was not wholly known at lookup (5.4)*)
   form: (term * (term -> term) * bool) form,
-  parts: (term -> term -> term) option,
+  (*the parts of the written structure that the candidates need (an instance's entry): the
+    copies of its structure term, each with what it stands for in the first argument as inferred*)
+  parts: (term -> structure_term) option,
   (*the marks on the written structure, read by type as none of them provides the key (B10): the
     meaning of each and where it is written*)
   unprovided: (term * Position.T) list};
@@ -2289,6 +2332,22 @@ structure Type_Fit = Proof_Data
 
 fun type_fit_reading ctxt =
   ctxt |> Type_Fit.put true |> Proof_Context.allow_dummies |> Context_Position.set_visible false;
+
+(*The reading of a search pattern (5.11), which only read_search_pattern switches on.  Search:
+  in every check of one read, including parse translations' checks of a part and Pure's checks
+  of the trees; its variable: the read's next free index and its placeholders, which stage ~200
+  goes on from and writes back.  In_Case_Pattern: in the pattern of a case clause, where an
+  occurrence in the implicit form keeps what the type has of its own*)
+datatype search =
+  No_Search | Search of (int * placeholder Vartab.table) Synchronized.var | In_Case_Pattern;
+
+structure Search_Pattern = Proof_Data
+(
+  type T = search;
+  fun init _ = No_Search;
+);
+
+fun searching ctxt = (case Search_Pattern.get ctxt of No_Search => false | _ => true);
 
 (*level 3 of the statement being checked, its brackets and its marks for the whole statement, for
   the messages and reports of the check (P1.7) and the bare field names of record syntax (2.4): as
@@ -2336,7 +2395,7 @@ fun examine thy key (cands: candidate list) tau =
     | NONE =>
         if null rest then Waiting
         else
-          let val au = anti_unify thy schematic_fresh (map (pattern_of o #2) rest)
+          let val au = anti_unify thy [] schematic_fresh (map (pattern_of o #2) rest)
           in if instance thy (tau, au) then Waiting else Refined au end)
   end;
 
@@ -2506,6 +2565,11 @@ fun string_of_type ctxt {sorts} T =
     val T' = #1 (strip (canonical_tvars T) []);
   in Pretty.unformatted_string_of (Syntax.pretty_typ (Config.put show_sorts true ctxt) T') end;
 
+(*the first line where no candidate fits the type T of an occurrence (12.2)*)
+fun no_fit ctxt ps key form T =
+  unresolved ctxt ps key form
+    ("no candidate fits its type " ^ quote (string_of_type ctxt {sorts = false} T));
+
 (*candidate lines: the terms, their types and what follows the types, in aligned columns (10.1)*)
 fun aligned_rows rows =
   let
@@ -2530,16 +2594,18 @@ fun candidate_lines ctxt (at: candidate -> typ * string option)
     fun same_term ((g: candidate, _), (h: candidate, _)) = #term g aconv #term h;
   in "Candidates:" :: aligned_rows (map row (distinct same_term cands)) end;
 
+(*the copy types unified with the first argument types of the type P, apart from them; maxidx:
+  above every index of both*)
+fun copies_unifier thy (copy_types: typ list) P maxidx =
+  try (fold (Sign.typ_unify thy) (copy_types ~~ take (length copy_types) (binder_types P)))
+    (Vartab.empty, maxidx);
+
 (*a candidate's type after the copies, at their types in the occurrence (10.1: the candidates on
   the type of the structure); NONE where it does not fit them*)
 fun after_copies thy (copy_types: typ list) (g: candidate) =
-  let
-    val P = apart (copy_types ---> propT) (pattern_of g);
-    val n = length copy_types;
-  in
-    try (fold (Sign.typ_unify thy) (copy_types ~~ take n (binder_types P)))
-      (Vartab.empty, Term.maxidx_of_typ (copy_types ---> P))
-    |> Option.map (fn (env, _) => Envir.norm_type env (funpow n range_type P))
+  let val P = apart (copy_types ---> propT) (pattern_of g) in
+    copies_unifier thy copy_types P (Term.maxidx_of_typ (copy_types ---> P))
+    |> Option.map (fn (env, _) => Envir.norm_type env (funpow (length copy_types) range_type P))
   end;
 
 (*a candidate's line shows the type of its operands, at the types of the copies*)
@@ -2557,10 +2623,11 @@ fun at_type thy ({term, ...}: candidate) tau =
 
 (*the variables of the binders above an occurrence, outermost first, and the context to read a text
   there: an inner binder hides what has its name.  It has the marks of the context, not those of the
-  statement, and prints the types in a text, not as markup.*)
+  statement, reads no search pattern, and prints the types in a text, not as markup.*)
 fun occurrence_context ctxt (binders: (string * typ) list) =
   ctxt
   |> Placeholders.put Vartab.empty
+  |> Search_Pattern.put No_Search
   |> type_fit_reading
   |> Config.put show_markup false
   |> Proof_Context.set_mode Proof_Context.mode_schematic
@@ -2617,7 +2684,7 @@ fun final_message ctxt
       | NONE => NONE);
     val copies_for_lines = the_default copies_written closed_copies;
     fun apply cs t =
-      let val u = (case parts of NONE => t | SOME recover => recover (hd cs) t)
+      let val u = (case parts of NONE => t | SOME inferred => with_parts (inferred (hd cs)) t)
       in Envir.beta_norm (Term.betapplys (u, cs)) end;
     val operand_type = funpow copies range_type tau;
     val copy_types = take copies (binder_types tau);
@@ -2708,9 +2775,7 @@ fun final_message ctxt
             end)
           |> distinct (op =);
         val first =
-          if null rest then
-            unresolved ctxt positions key (map_form #1 form)
-              ("no candidate fits its type " ^ quote (str operand_type))
+          if null rest then no_fit ctxt positions key (map_form #1 form) operand_type
           else
             what ^ quote written ^ here ^ ": the type of " ^ quote (Syntax.string_of_term ctxt s) ^
               " is not determined";
@@ -2769,8 +2834,7 @@ fun final_message ctxt
           (Syntax.string_of_term ctxt (#1 (the structure_written))))
     else if null rest then
       cat_lines
-        (unresolved ctxt positions key (map_form #1 form)
-          ("no candidate fits its type " ^ quote (str operand_type)) ::
+        (no_fit ctxt positions key (map_form #1 form) operand_type ::
          lines (of_operands thy copy_types) fitting @
          (*a name written with a structure is never a variable (6.4)*)
          (if symbol orelse is_some structure_written then []
@@ -3052,7 +3116,7 @@ fun place_applied wrap u args =
 fun place wrap parts t copies =
   let
     val u = Envir.eta_contract t;
-    val u' = (case parts of NONE => u | SOME recover => recover (hd copies) u);
+    val u' = (case parts of NONE => u | SOME inferred => with_parts (inferred (hd copies)) u);
   in place_applied wrap (Term.betapplys (u', copies)) end;
 
 (* structure terms as propositions (6.11) *)
@@ -4088,6 +4152,10 @@ fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
 fun read_text ctxt (env: env) (inside: inside option) next table =
   let
     val thy = Proof_Context.theory_of ctxt;
+    val search = Search_Pattern.get ctxt;
+    (*5.11 item 4: a search pattern keeps the type of a placeholder*)
+    val base_sort =
+      (case search of No_Search => [] | _ => the_default [] (Object_Logic.get_base_sort ctxt));
 
     fun fresh () = let val i = ! next in next := i + 1; i end;
     (*an index for the type variables of a term made inference parameters: above all of them*)
@@ -4125,8 +4193,10 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
         val T =
           (case cands of
             [cand] => parameters (fresh_for (#term cand)) (pattern_of cand)
-          | _ => anti_unify thy (fn n => fn S => Type_Infer.param i ("'c" ^ string_of_int n, S))
-              (map pattern_of cands));
+          | _ =>
+              anti_unify thy base_sort
+                (fn n => fn S => Type_Infer.param i ("'c" ^ string_of_int n, S))
+                (map pattern_of cands));
         val ph =
          {key = key, positions = ps, operands = length args, candidates = cands,
           copies = length copies,
@@ -4170,9 +4240,12 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                     Explicit_Form _ => is_none parts andalso
                       uses_once 0 (1 + length args') (original cand)
                   | _ => uses_once (length copies) (length args') (original cand));
+                (*5.11 item 4: in a search pattern k\<^sub>\<emptyset> stays open*)
+                val kept_open =
+                  is_emptyset_index form andalso (case search of Search _ => true | _ => false);
               in
                 around
-                  (if one andalso linear () then
+                  (if one andalso linear () andalso not kept_open then
                     (report_reading ctxt ps key cand;
                      emit wrap cand (fresh_for (#term cand)) copies args')
                   else
@@ -4182,9 +4255,18 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
       in
         (case form_of_body body of
           Implicit_Form =>
-            resolve Implicit_Form [] NONE
-              (candidates ctxt true (type_own ctxt (is_some (carried_variable body)) key) sources key)
-              (put_written_types spine o without_candidate at wrap ps key body args)
+            let
+              val variable = is_some (carried_variable body);
+              (*5.11 items 1, 2 and 5: a search pattern asks no structure in scope*)
+              val cands =
+                (case search of
+                  No_Search => candidates ctxt true (type_own ctxt variable key) sources key
+                | Search _ => (search_candidates ctxt (fresh ()) variable key, [])
+                | In_Case_Pattern => (type_own ctxt variable key, []));
+            in
+              resolve Implicit_Form [] NONE cands
+                (put_written_types spine o without_candidate at wrap ps key body args)
+            end
         | Emptyset_Index =>
             resolve Emptyset_Index [] NONE (symbol_own ctxt key, []) (fn () => no_original ctxt ps key)
         | Explicit_Form r => explicit at sources resolve ps key (walk payload r))
@@ -4202,8 +4284,8 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
           found |> map (fn (t, c, e, inst) =>
             {term = close inst S t, source = NONE, concept = SOME c, entry = e,
              from = K "", wrapped = NONE});
-        (*An instance entry uses parameters of the structure. Recover the copies
-          that remain free in it from the inferred argument, never duplicating
+        (*An instance entry uses parameters of the structure. Find the copies
+          that remain free in it in the inferred argument, never duplicating
           a nested placeholder in the input. Copies never lie under a binder.*)
         fun parts ({term, copies}: structure_term) cands =
           let
@@ -4214,13 +4296,11 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                   if member (op aconv) vs v then cons (v, u) else I
               | collect (p $ q, u $ v) = collect (p, u) #> collect (q, v)
               | collect _ = I;
-            fun recover w t =
-              let
-                val pairs = collect (Concept_Type.below_major_views thy term,
-                  Concept_Type.below_major_views thy (Type.strip_constraints w)) [];
-                val body = close_over I {term = term, copies = pairs} t;
-              in Term.betapplys (body, map #2 pairs) end;
-          in if null vs then NONE else SOME recover end;
+            fun inferred w : structure_term =
+              {term = term,
+               copies = collect (Concept_Type.below_major_views thy term,
+                 Concept_Type.below_major_views thy (Type.strip_constraints w)) []};
+          in if null vs then NONE else SOME inferred end;
         fun on_structure put by_type unprovided w S found =
           let val cands = closures S found |> distinct (op aconv o apply2 #term)
           in resolve (recorded put by_type) unprovided (parts S cands) (cands, [w]) end;
@@ -4409,7 +4489,16 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
               Term.list_comb (Abs (x, T, walk (body_place (funpow m fun_place at) u) b),
                 walk_args at m 1 args)
             end
-        | (NONE, (head, args)) => Term.list_comb (head, walk_args at (length args) 1 args))
+        | (NONE, (head, args)) =>
+            let val m = length args in
+              (case (head, args, search) of
+                (Const (\<^const_name>\<open>Ctr_Sugar.case_elem\<close>, _), pattern :: rest, Search _) =>
+                  (*5.11 item 5: the pattern of a case clause*)
+                  Term.list_comb (head,
+                    read_text (Search_Pattern.put In_Case_Pattern ctxt) env inside next table
+                      (comb_place at m 1) pattern :: walk_args at m 2 rest)
+              | _ => Term.list_comb (head, walk_args at m 1 args))
+            end)
       end
     and walk at t = walk_at false at t;
   in walk end;
@@ -5209,17 +5298,24 @@ fun clause_refused (ctxt, props) msg =
   holds for the rest of the check (Statement_Sources).*)
 fun check written ctxt =
   let
+    (*a check of a search pattern goes on from the index and the placeholders of its read (5.11)*)
+    val search_var = (case Search_Pattern.get ctxt of Search var => SOME var | _ => NONE);
+    val (first, start) =
+      (case search_var of
+        SOME var => Synchronized.value var
+      | NONE => (0, Placeholders.get ctxt));
     val ctxt1 =
-      if is_some (Statement_Sources.get ctxt) then ctxt
-      else Statement_Sources.put (SOME (Parsed (Lazy.lazy (fn () => parsed_sources ctxt)))) ctxt;
+      (if is_some (Statement_Sources.get ctxt) then ctxt
+       else Statement_Sources.put (SOME (Parsed (Lazy.lazy (fn () => parsed_sources ctxt)))) ctxt)
+      |> is_some search_var ? Placeholders.put start;
   in
     written
     |> expand_written ctxt
     |> Concept_View_Step.around ctxt1 (fn ts0 =>
         if exists (fn t => has_trigger t orelse has_mark t) ts0 then
           let
-            val next = Unsynchronized.ref (next_index ts0);
-            val table = Unsynchronized.ref (Placeholders.get ctxt);
+            val next = Unsynchronized.ref (Int.max (next_index ts0, first));
+            val table = Unsynchronized.ref start;
             val separate = is_separate ctxt;
             val its = reading_order ctxt ts0;
             val (ts, env) = read_marks ctxt next table (context_env ctxt) its;
@@ -5234,6 +5330,8 @@ fun check written ctxt =
             val ctxt' = ctxt
               |> Placeholders.put (! table)
               |> Statement_Sources.put (SOME (Read statement));
+            (*and hands both on*)
+            val _ = Option.app (fn var => Synchronized.change var (K (! next, ! table))) search_var;
           in SOME (ts1, ctxt') end
         else NONE)
   end;
@@ -5242,11 +5340,21 @@ fun check written ctxt =
 
 (** the temporary placeholder check, at stage ~1 (E1 (a)) **)
 
+(*the error of paragraphs on placeholders, each with the positions of its occurrence, in the
+  order of the text (5.8)*)
+fun placeholder_error (paragraphs: (Term_Position.T list * string) list) =
+  paragraphs
+  |> map (fn (ps, s) =>
+    (the_default ~1 (Option.mapPartial (Position.offset_of o #pos) (try hd ps)), s))
+  |> sort (int_ord o apply2 #1)
+  |> map #2 |> space_implode "\n\n" |> error;
+
 (*rounds of type inference on the batch, each placeholder typed by what is known of it; then
-  each placeholder is replaced by its choice, or the undecided ones are reported*)
+  each placeholder is replaced by its choice, or the undecided ones are reported.  In a search
+  pattern none is decided (5.11 item 6)*)
 fun placeholder_check ts ctxt =
   let val table = Placeholders.get ctxt in
-    if Vartab.is_empty table then NONE
+    if Vartab.is_empty table orelse searching ctxt then NONE
     else
       let
         val thy = Proof_Context.theory_of ctxt;
@@ -5264,7 +5372,7 @@ fun placeholder_check ts ctxt =
           Vartab.make (phs |> map (fn (xi, {candidates, ...}) =>
             (xi, case candidates of
               [g] => (pattern_of g, SOME 0)
-            | _ => (anti_unify thy schematic_fresh (map pattern_of candidates), NONE))));
+            | _ => (anti_unify thy [] schematic_fresh (map pattern_of candidates), NONE))));
 
         fun write state =
           Term.map_aterms (fn Var (xi, T) =>
@@ -5346,13 +5454,9 @@ fun placeholder_check ts ctxt =
               val tau = the (Vartab.lookup taus xi);
             in
               if type_fit andalso fits andalso not (null (remaining thy candidates tau)) then NONE
-              else
-                SOME (the_default ~1 (Option.mapPartial (Position.offset_of o #pos) (try hd positions)),
-                  final_message ctxt ph tau (occurrence xi copies))
+              else SOME (positions, final_message ctxt ph tau (occurrence xi copies))
             end);
-        val _ =
-          if null errors then ()
-          else error (space_implode "\n\n" (map #2 (sort (int_ord o apply2 #1) errors)));
+        val _ = if null errors then () else placeholder_error errors;
 
         (*Keep the inferred batch: even a discarded argument may type another occurrence.
           A choice in the last round may still have to constrain the batch.*)
@@ -5382,6 +5486,194 @@ fun placeholder_check ts ctxt =
           | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, replace b), map replace args)
           | (head, args) => Term.list_comb (head, map replace args));
       in SOME (map (fn t => drop_vacated t (replace t)) typed, Placeholders.put Vartab.empty ctxt) end
+  end;
+
+
+
+(** reading a search pattern (5.11) **)
+
+(*the checks of candidates by themselves in one read: by the types of the candidate and of the
+  place, made canonical, and the numbers of copies and operands at the place*)
+structure Alone_Checks = Table
+(
+  type key = (typ * typ) * (int * int);
+  val ord = prod_ord (prod_ord Term_Ord.typ_ord Term_Ord.typ_ord) (prod_ord int_ord int_ord);
+);
+
+(*the check by itself (5.11 item 7) of type P at a place of type tau with k copies and n
+  operands: the copies unified with P's first arguments, then ((h :: P) x1 ... :: R) checked; the
+  function putting a candidate for h*)
+fun check_alone ctxt ((P, tau), (k, n)) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val P' = apart tau P;
+    val Ts = take (k + n) (binder_types tau);
+  in
+    copies_unifier thy (take k Ts) P' (Int.max (Term.maxidx_of_typ tau, Term.maxidx_of_typ P'))
+    |> Option.mapPartial (fn (env, _) =>
+      let
+        val typ = Type_Infer.paramify_vars o Envir.norm_type env;
+        fun typed T x = Type.constraint (typ T) (Free (x, dummyT));
+        val (names, ctxt') = Variable.variant_fixes (replicate (k + n) "x" @ ["h"]) ctxt;
+        val (xs, h) = split_last names;
+        val t =
+          Type.constraint (typ (funpow (k + n) range_type tau))
+            (Term.list_comb (typed P' h, map2 typed Ts xs));
+      in
+        try (Syntax.check_term ctxt') t |> Option.map (fn u =>
+          let
+            val frees = Term.add_frees u [];
+            fun free x = Free (x, the (AList.lookup (op =) frees x));
+            val H = free h;
+          in
+            fn g =>
+              Term.subst_free [(H, at_type thy g (fastype_of H))] u
+              |> fold_rev Term.lambda (map free xs)
+              |> Envir.beta_norm
+          end)
+      end)
+  end;
+
+(*the placeholders in t, each where it first stands: its type, the binders above it, outermost
+  first, and its arguments*)
+fun placeholders_in t =
+  let
+    fun walk bs u =
+      (case strip_comb u of
+        (v as Var (xi, T), args) =>
+          (is_placeholder v ? Vartab.default (xi, (T, rev bs, args))) #> fold (walk bs) args
+      | (Abs (x, T, b), args) => walk ((x, T) :: bs) b #> fold (walk bs) args
+      | (_, args) => fold (walk bs) args);
+  in walk [] t Vartab.empty end;
+
+(*5.11 item 7: each placeholder of the checked term t with the candidates it keeps, at the type
+  unified with its own, or as checked by itself (alone)*)
+fun search_places ctxt alone table t =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val coercions = Config.get ctxt Subtyping.coercion_enabled;
+    fun kept (xi, (tau, binders, args)) =
+      let
+        val ph as {candidates, copies, ...}: placeholder =
+          (case Vartab.lookup table xi of
+            SOME ph => ph
+          | NONE => raise TERM ("read_search_pattern", [t]));
+        val place = canonical_tvars tau;
+        val shape = (copies, length args - copies);
+        (*by itself only with coercions or a concept's type after the copies*)
+        fun keep g =
+          (case unifier thy (tau, pattern_of g) of
+            SOME (env, _) => SOME (at_type thy g (Envir.norm_type env tau))
+          | NONE =>
+              if coercions orelse
+                Concept_View_Step.raw_mentions thy (funpow copies range_type (pattern_of g))
+              then
+                alone ((canonical_tvars (pattern_of g), place), shape)
+                |> Option.map (fn put => put g)
+              else NONE);
+      in ((xi, ph, tau, binders, args), map_filter keep candidates) end;
+  in map kept (Vartab.dest (placeholders_in t)) end;
+
+(*the paragraph of 12.2 for each placeholder that keeps no candidate, of the implicit form its
+  first line alone (5.11 item 7)*)
+fun search_paragraphs ctxt table places =
+  let val message_ctxt = Placeholders.put table ctxt in
+    places |> map_filter
+      (fn ((_, ph as {key, positions, form, copies, ...}: placeholder, tau, binders, args), []) =>
+          SOME (positions,
+            (case form of
+              Implicit_Form => no_fit message_ctxt positions key Implicit_Form tau
+            | _ => final_message message_ctxt ph tau (SOME (binders, take copies args))))
+        | _ => NONE)
+  end;
+
+(*the result (5.11, the contract): a placeholder whose candidates need parts of a written
+  structure applied to the parts first, its candidates closed over them; inference parameters
+  schematic*)
+fun search_result table t places =
+  let
+    fun parts_at xi args =
+      (case Vartab.lookup table xi of
+        SOME ({parts = SOME inferred, ...}: placeholder) => SOME (inferred (hd args))
+      | _ => NONE);
+    (*the types of the parts, at the first occurrence*)
+    val part_types =
+      places
+      |> map_filter (fn ((xi, _, _, binders, args), _) =>
+          parts_at xi args |> Option.map (fn S =>
+            (xi, map (fn (_, p) => fastype_of1 (rev (map #2 binders), p)) (#copies S))))
+      |> Vartab.make;
+    (*a placeholder inside a part takes its own parts there too*)
+    fun put_parts u =
+      (case strip_comb u of
+        (v as Var (xi, T), args) =>
+          (case (Vartab.lookup part_types xi, parts_at xi args) of
+            (SOME Ts, SOME S) =>
+              Term.list_comb (Var (xi, Ts ---> T),
+                map (put_parts o #2) (#copies S) @ map put_parts args)
+          | _ => Term.list_comb (v, map put_parts args))
+      | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, put_parts b), map put_parts args)
+      | (h, args) => Term.list_comb (h, map put_parts args));
+    fun result ((xi, {form, ...}: placeholder, _, _, args), cands) =
+      let
+        val closed = (case parts_at xi args of SOME S => close_over I S | NONE => I);
+        fun schematic c = Term.map_types (schematic_parameters (Term.maxidx_of_term c + 1)) c;
+      in
+        (xi, {candidates = map (schematic o closed) cands, emptyset_index = is_emptyset_index form})
+      end;
+  in (if Vartab.is_empty part_types then t else put_parts t, map result places) end;
+
+(*5.11: one result for each parse tree that reads, in pattern mode; where parsing raises ERROR,
+  the trees noted in Pure's check, in syntax_term_ord (item 8); where none gives a result, the
+  paragraphs of all, each once.  Every check of the read goes on from one index and one table
+  (item 9)*)
+fun read_search_pattern ctxt0 s =
+  let
+    val ctxt =
+      ctxt0
+      |> Proof_Context.set_mode Proof_Context.mode_pattern
+      |> Context_Position.set_visible false;
+    val alone = Alone_Checks.apply_unsynchronized_cache (check_alone ctxt);
+    (*what the checks made while parsing leave: those that a parse translation makes of a part
+      by itself, and Pure's of the parse trees*)
+    val parsed = Synchronized.var "Concept_Notation.read_search_pattern" (0, Vartab.empty);
+    (*a tree checked, going on from there*)
+    fun checked t =
+      let
+        val var =
+          Synchronized.var "Concept_Notation.read_search_pattern" (Synchronized.value parsed);
+        val u = Syntax.check_term (Search_Pattern.put (Search var) ctxt) t;
+      in (#2 (Synchronized.value var), u) end;
+    (*the paragraphs of a checked tree, else its result*)
+    fun read (table, u) =
+      let
+        val places = search_places ctxt alone table u;
+        val paragraphs = search_paragraphs ctxt table places;
+      in (paragraphs, if null paragraphs then SOME (search_result table u places) else NONE) end;
+    val trees = Synchronized.var "Concept_Notation.read_search_pattern" ([]: term list);
+    val parse_ctxt =
+      ctxt
+      |> Search_Pattern.put (Search parsed)
+      |> Syntax_Phases.set_disambiguation (fn t => (Synchronized.change trees (cons t); t));
+  in
+    (case Exn.result (Syntax.parse_term parse_ctxt) s of
+      Exn.Res t =>
+        (case read (checked t) of
+          (_, SOME result) => [result]
+        | (paragraphs, NONE) => placeholder_error (distinct (op =) paragraphs))
+    | Exn.Exn (exn as ERROR _) =>
+        (case sort Term_Ord.syntax_term_ord (Synchronized.value trees) of
+          noted as _ :: _ :: _ =>
+            (case map_filter (fn t => SOME (checked t) handle ERROR _ => NONE) noted of
+              [] => Exn.reraise exn
+            | ok =>
+                let val outcomes = map read ok in
+                  (case map_filter #2 outcomes of
+                    [] => placeholder_error (distinct (op =) (maps #1 outcomes))
+                  | results => results)
+                end)
+        | _ => Exn.reraise exn)
+    | Exn.Exn exn => Exn.reraise exn)
   end;
 
 

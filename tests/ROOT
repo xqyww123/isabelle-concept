@@ -567,6 +567,7 @@ session Concept_Notation_Test in "Notation" = Concept +
     Composite_Test
     Header_Test
     Rewrite_Test
+    Search_Reader_Test
 
 session Concept_Methods_Test in "Methods" = Concept +
   description "
