@@ -2,24 +2,14 @@ theory Table_Merge_M1
   imports Table_Merge_B Table_Merge_A2
 begin
 
-text \<open>Both branches, imported in this order: the first instance still comes first.\<close>
+text \<open>Both branches, the old hsp first: the name reads the new instance (3.8).\<close>
 
-context hm
+context hs
 begin
 
 ML \<open>
-val _ = check "after the merge, the instance with the smaller build position"
-  (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hm.hmp \<S>) A B");
-\<close>
-
-end
-
-context hn
-begin
-
-ML \<open>
-val _ = check "after the merge, the same build position: the instance of the theory first by name"
-  (reads \<^context> "(A::'a set) \<otimes> B" "pt.pmul (hn.hnp \<S>) A B");
+val _ = check "after the merge, the instance declared again"
+  (reads \<^context> "hsp" "Table_Merge_A2.hs.hsp \<S>");
 \<close>
 
 end

@@ -419,8 +419,8 @@ val _ = check "the pre-read corner: elsewhere the structure's operation"
 \<close>
 
 text \<open>5.10: a whole assumption that is a trigger, an instance's name, says its concept of the
-  instance.  hpw has a host of its own, ht_host: an instance without parameters brings its symbols
-  to the table of its host (6.3.2 class 5), and no concept below ht_magma has \<open>\<diamond>\<close> here\<close>
+  instance.  hpw, an instance in the block of ht_host, brings ht_host only its name (3.6): the
+  symbol comes from the assumption (class 4)\<close>
 
 concept 'a ht_host = ho_e :: "'a set"
 
@@ -437,14 +437,13 @@ val ctxt = \<^context>;
 val _ = check "5.10: the instance's name as an assumption"
   (stated @{thm ht_wt.q} aconv
     schematic ctxt "Header_Test.ht_cg (ht_host.hpw (ht_wt.ht_host \<S>))");
-val _ = check "5.10: the symbol, which the major parent brings too (class 5)"
+val _ = check "5.10: the symbol that it brings, the instance's name bare"
   (stated @{thm ht_wt.c} aconv
     schematic ctxt
       "ht_cg.op5 (ht_host.hpw (ht_wt.ht_host \<S>)) (ht_wt.a5 \<S>) (ht_wt.a5 \<S>) = ht_wt.a5 \<S>");
 \<close>
 
-text \<open>the same with the structure written at the instance's name.  The structure is hoF a5, not a
-  field: a field of ht_host would bring \<open>\<diamond>\<close> itself (6.3.2 classes 3 and 5)\<close>
+text \<open>the same with the structure written at the instance's name\<close>
 
 concept 'a ht_ws = "'a ht_magma" + a5 :: 'a
   + assumes q: "hpw\<^bsub>hoF a5\<^esub>" and c: "a5 \<diamond> a5 = a5"
@@ -591,8 +590,7 @@ val _ = ["ht_cg (hqt {a5 \<diamond> a5})", "ht_host.hpw (hoF (a5 \<diamond> a5))
 
 text \<open>the later assumption that H1.2 names is the first that provides the symbol, however it is
   written; where it has a trigger at its head, as C e with e as written; none whose for closes
-  it.  The structure of ht_host there is hoF a5, not a field: a field of ht_host would bring
-  \<open>\<diamond>\<close> (see ht_hm below)\<close>
+  it\<close>
 
 ML \<open>
 fun hy asms =
@@ -620,32 +618,20 @@ val _ = refused_with (named in_set "ht_cg (hqt N)") (q_set ^ " and p1: \"ht_cg (
 val _ = refused_with general (q_set ^ " and p: \"hpw\<^bsub>K\<^esub>\" for K :: \"'a ht_host\"");
 \<close>
 
-text \<open>a field of ht_host brings the symbol of its instance hpw (6.3.2 classes 3 and 5): with one, the
-  header of the first row above reads\<close>
-
-concept 'a ht_hm = "'a ht_magma" + M :: "'a ht_host" + a5 :: 'a
-  + assumes q: "hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>" and p: "hpw\<^bsub>M\<^esub>"
+text \<open>neither a field of ht_host nor ht_host as the major parent brings the symbol of its instance
+  hpw (3.6): the later assumption that names the instance is the one that provides it, as above\<close>
 
 ML \<open>
-val _ = check "class 5 through a field"
-  (stated @{thm ht_hm.q} aconv
-    schematic \<^context>
-      ("Header_Test.ht_cg (ht_host.hpw (hoF (ht_cg.op5 (ht_host.hpw (ht_hm.M \<S>)) " ^
-       "(ht_hm.a5 \<S>) (ht_hm.a5 \<S>))))"));
-\<close>
-
-text \<open>below the host of hpw its symbol is in the table from the instance's declaration on (6.3.2
-  class 5): there the same assumptions read, the bare instance name as the later one\<close>
-
-concept 'a ht_hw = "'a ht_host" + a5 :: 'a
-  + assumes q: "ht_cg (hqt {a5 \<diamond> a5})" and p: "hpw"
-
-ML \<open>
-val _ = check "class 5 in a header below the host"
-  (stated @{thm ht_hw.q} aconv
-    schematic \<^context>
-      ("Header_Test.ht_cg (hqt {ht_cg.op5 (ht_host.hpw (ht_hw.ht_host \<S>)) (ht_hw.a5 \<S>) " ^
-       "(ht_hw.a5 \<S>)})"));
+val _ =
+  refused_at line_one \<^theory> "H1.2: a field of the host"
+    (fn msg => msg = named "hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>" "ht_cg hpw\<^bsub>M\<^esub>")
+    ("concept 'a ht_hm = \"'a ht_magma\" + M :: \"'a ht_host\" + a5 :: 'a " ^
+     "+ assumes q: \"hpw\<^bsub>hoF (a5 \<diamond> a5)\<^esub>\" and p: \"hpw\<^bsub>M\<^esub>\"");
+val _ =
+  refused_at line_one \<^theory> "H1.2: below the host"
+    (fn msg => msg = named in_set "ht_cg hpw")
+    ("concept 'a ht_hw = \"'a ht_host\" + a5 :: 'a " ^
+     "+ assumes " ^ q_set ^ " and p: \"hpw\"");
 \<close>
 
 text \<open>the structure that it names, written, reads\<close>

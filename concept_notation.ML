@@ -130,7 +130,7 @@ sig
   val declare_own: {concept: string, key: string, term: term} -> theory -> theory
   val declare_notation: {concept: string, name: string, term: term, mixfix: mixfix} ->
     theory -> theory
-  datatype category = Own | Major | View of string | Edge | Assumption | Instance
+  datatype category = Own | Major | View of string | Edge | Assumption
   type entry =
    {key: string, term: term, pattern: typ, category: category, concept: string, id: id option}
   val table: theory -> string -> entry list
@@ -1226,32 +1226,12 @@ fun declare_notation {concept, name, term, mixfix} thy =
 
 
 
-(*The nested concept instances of a concept without parameters (6.3.2 class 5), from its own
-  entries: each name entry whose head is the constant of an instance with no parameter but the
-  structure of its host.  Each with its concept, the entry's term C.x \<S> and its identity, by
-  build position, the same position by theory; an instance whose entry is superseded is none*)
-type instance_source = {concept: string, term: term, id: id};
-
-fun instance_sources thy (own: own list) : instance_source list =
-  own
-  |> map_filter (fn {key, term, id} =>
-      (case (is_symbol_key key, head_of term) of
-        (false, Const (c, _)) =>
-          (case Concept_Type.get_instance thy c of
-            SOME {params = [_], concept = (_, d), ...} => SOME {concept = d, term = term, id = id}
-          | _ => NONE)
-      | _ => NONE))
-  |> sort (prod_ord int_ord string_ord o
-      apply2 (fn {id = {build, theory}, ...}: instance_source => (build, theory)));
-
-
-
 (** static notation tables **)
 
 (*where an entry of a table comes from: the concept itself, its major parent, a view, an
   assumption of its header that says the structure under views of major parents (an edge), one
-  that says another structure, a nested concept instance of it without parameters*)
-datatype category = Own | Major | View of string | Edge | Assumption | Instance;
+  that says another structure*)
+datatype category = Own | Major | View of string | Edge | Assumption;
 
 (*concept: the one that declares the entry; pattern: the type of the term*)
 type entry =
@@ -1337,9 +1317,9 @@ fun stored_class thy S prop =
   | NONE => Option.map Class4 (opened_structure_fact thy prop));
 
 (*What the table of a concept is built from, given as arguments, so that a header being read
-  builds it before the concept is stored.  own: its own entries (6.3.2 class 6); above: the
-  concept owning the type of the structure of its major parent; sources: its major parent and
-  the edges of its header, each a concept that holds of the structure under views of major
+  builds it before the concept is stored.  own: its own entries (design D 3.2 class 5); above:
+  the concept owning the type of the structure of its major parent; sources: its major parent
+  and the edges of its header, each a concept that holds of the structure under views of major
   parents, by their constants, the one applied first at the head, none for the structure itself,
   with inst, the types of its type parameters, and level, whether its structure has the type of
   the structure of the major parent; views: each view with a qualifier, its name, its term over
@@ -1376,11 +1356,8 @@ fun part_of thy name = part_with thy name (Concept_Package.parent_edges thy name
   the key is read; where the owner of the type of the major parent's structure has a key name, a
   source on another type brings nothing on it.
   Then on keys that are not there yet, the first coming first: the symbols of each view, from
-  left to right; of each other assumption of the header, in its order; given class5, the table
-  without class 5 of the concept of each nested concept instance without parameters
-  (instance_sources), by build position (it may be the concept itself or a concept below it,
-  whose tables would need this one).*)
-fun inherited_of (table, class5) thy ({name, own, above, sources, views, others}: parts)
+  left to right; of each other assumption of the header, in its order.*)
+fun inherited_of table thy ({name, above, sources, views, others, ...}: parts)
     : entry list =
   let
     val {parent, ...} = Concept_Type.the_info thy name;
@@ -1395,15 +1372,10 @@ fun inherited_of (table, class5) thy ({name, own, above, sources, views, others}
     fun add_view (view, u, p as (_, view_concept)) =
       add (compose thy p u (View view) (table thy view_concept));
     fun add_assumption (d, u) = add (compose thy (parent_at thy d u) u Assumption (table thy d));
-    fun add_instance base ({concept = d, term = u, ...}: instance_source) =
-      add (compose thy (parent_at thy d u) u Instance (base thy d));
   in
     parents
     |> fold add_view views
     |> fold add_assumption others
-    |> (case class5 of
-        NONE => I
-      | SOME base => fold (add_instance base) (instance_sources thy own))
   end;
 
 (*the views of a concept with a qualifier, as parts have them*)
@@ -1425,7 +1397,7 @@ fun stored_parts thy name : parts =
 (*The table of a concept from its parts, in the order of 6.8 P2.  Its own entries come first, by
   build position from the largest, the same position by theory, and displace what it gets on the
   same key; an entry that comes twice is kept once.*)
-fun build_table tables thy (parts: parts) : entry list =
+fun build_table table thy (parts: parts) : entry list =
   let
     val own =
       #own parts
@@ -1435,24 +1407,18 @@ fun build_table tables thy (parts: parts) : entry list =
         {key = key, term = term, pattern = fastype_of term, category = Own, concept = #name parts,
          id = SOME id});
   in
-    own @ filter (lacking own) (inherited_of tables thy parts)
+    own @ filter (lacking own) (inherited_of table thy parts)
     |> distinct (fn (e1, e2) => #key e1 = #key e2 andalso #term e1 aconv #term e2)
   end;
 
 (*the table of a concept that is declared; empty for a concept that has no place in the data
   yet: one being declared, before its declaration here (declared)*)
-fun compute_table tables thy name : entry list =
+fun compute_table table thy name : entry list =
   if not (Symtab.defined (Own_Entries.get thy) name) then []
-  else build_table tables thy (stored_parts thy name);
+  else build_table table thy (stored_parts thy name);
 
-(*the table a concept would have if no nested concept instance without parameters counted at
-  any level: what such an instance brings (6.3.2 class 5)*)
-val table_without_class5 =
-  Own_Cache.make keyed_limit Own_Entries.get (fn base => compute_table (base, NONE));
-val table =
-  Own_Cache.make keyed_limit Own_Entries.get
-    (fn table => compute_table (table, SOME table_without_class5));
-fun inherited thy name = inherited_of (table, SOME table_without_class5) thy (stored_parts thy name);
+val table = Own_Cache.make keyed_limit Own_Entries.get compute_table;
+fun inherited thy name = inherited_of table thy (stored_parts thy name);
 
 
 (* the header being read *)
@@ -6568,7 +6534,7 @@ fun header_table thy name {edges, views, pending} =
     val own = header_own thy name pending;
   in
     fn others =>
-      build_table (table, SOME table_without_class5) thy
+      build_table table thy
         {name = name, own = own, above = above, sources = sources, views = views,
          others = others}
   end;
@@ -6976,8 +6942,7 @@ fun nested_instance_defined name lthy =
   (Option.app (check_binding (Proof_Context.theory_of lthy)) (nested_instance_binding lthy name);
    lthy);
 
-(*written when the instance is declared, after the proof; from then on an instance without
-  parameters is a source of the host's table (6.3.2 class 5, instance_sources)*)
+(*written when the instance is declared, after the proof*)
 fun nested_instance_declared ({name, ...}: Concept_Instance.declared) lthy =
   (case nested_instance_binding lthy name of
     SOME binding => Local_Theory.background_theory (declare_own binding) lthy
