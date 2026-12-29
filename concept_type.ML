@@ -2096,7 +2096,9 @@ fun selector_simpset_of ctxt = #1 (Selector_Simpset.get (Context.Proof ctxt));
 (*the context having the selector Simpset as simpset, with the premises that a surrounding
   simplification has assumed (put_simpset alone drops them).  The simpset that it replaces is
   that of the simp call where none is noted (4.13 of the cache plan).  The request of the caller,
-  or none, is in force*)
+  or none, is in force.  The simplifier's loop detection skips a cycle ("skip"), whatever the
+  caller's option says: equations of the user may rewrite in a cycle, which is left at its least
+  term*)
 fun put_selector_simpset ctxt =
   ctxt
   |> note_call_simpset (Simplifier.simpset_of ctxt)
@@ -2104,6 +2106,7 @@ fun put_selector_simpset ctxt =
   |> Simplifier.put_simpset (selector_simpset_of ctxt)
   |> Simplifier.add_prems (Simplifier.prems_of ctxt)
   |> Config.put making_form_config true
+  |> Config.put Raw_Simplifier.simp_loop_detection "skip"
   |> put_request_in_force;
 
 in
@@ -2304,9 +2307,12 @@ val condition_solver_step_limit =
     (K 400);
 
 (*ctxt with the closing simpset: where the conditions of rules are closed.  Whether a form is
-  being made stays as ctxt has it; no request is in force*)
+  being made stays as ctxt has it; no request is in force.  The loop detection skips a cycle, as
+  in put_selector_simpset*)
 fun put_closing_simpset (Closing_Simpset ss) ctxt =
-  Simplifier.put_simpset ss ctxt |> no_request;
+  Simplifier.put_simpset ss ctxt
+  |> Config.put Raw_Simplifier.simp_loop_detection "skip"
+  |> no_request;
 
 (*ct rewritten once as in asm_lr_rewrite by the closing simpset, with the premises of ctxt that it
   lacks, in beta-eta normal form, on a context in which a form is made; none where the

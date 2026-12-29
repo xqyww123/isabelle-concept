@@ -3488,23 +3488,19 @@ val _ = Test.check "xn: once the relation is registered, the copy rewrites under
 
 section \<open>Equations that rewrite in a cycle\<close>
 
-text \<open>the loop detection of the simplifier: where an equation of an instance and a rule of
+text \<open>every run of the selector Simpset has the loop detection of the simplifier at "skip"
+  (Concept_Type.put_selector_simpset): where an equation of an instance and a rule of
   concept_import_simp rewrite in a cycle at one position, the copy has the least term of the
-  cycle; where a term comes back inside its own result, the copy is the rule as it is (6.5 of
-  CONCEPT_DESIGN_E_IMPORT.md)\<close>
+  cycle and is rewritten elsewhere as without the cycle; where a term comes back inside its own
+  result, the copy is the rule as it is (6.5 of CONCEPT_DESIGN_E_IMPORT.md).  The instance lqc
+  comes before the rule lqba: after it, its equation would be redundant and left out (8.2 of
+  CONCEPT_DESIGN_C_INSTANCE.md), and nothing would rewrite in a cycle\<close>
 
 consts lqt :: "'a \<Rightarrow> bool"
 consts lqa :: "'a \<Rightarrow> nat"  lqb :: "'a \<Rightarrow> nat"  lqd :: "'a \<Rightarrow> nat"
   lqk :: "nat \<Rightarrow> nat"
 
 concept 'a lq = carrier :: "'a set"
-
-lemma (in lq) lq_cyc [simp, concept_export]: "lqt (lqb \<S>) = True"
-  sorry
-lemma (in lq) lq_rec [simp, concept_export]: "lqt (lqd \<S>) = True"
-  sorry
-lemma lqba [concept_import_simp]: "lqb y = lqa y"
-  sorry
 
 concept_instance lqc: lq where carrier = "UNIV :: nat set" (transparent)
   rewrites "lqa lqc = lqb lqc"
@@ -3514,11 +3510,25 @@ concept_instance lqr: lq where carrier = "UNIV :: nat set" (transparent)
   rewrites "lqd lqr = lqk (lqd lqr)"
   sorry
 
+lemma lqba [concept_import_simp]: "lqb y = lqa y"
+  sorry
+
+lemma (in lq) lq_cyc [simp, concept_export]: "x \<in> lq.carrier \<S> \<Longrightarrow> lqt (lqb \<S>) = True"
+  sorry
+lemma (in lq) lq_rec [simp, concept_export]: "x \<in> lq.carrier \<S> \<Longrightarrow> lqt (lqd \<S>) = True"
+  sorry
+
 ML \<open>
-val _ = Test.check "a cycle of an equation of lqc and a rule of concept_import_simp: the least term"
-  (Test.fact \<^context> "lqc.lq_cyc" "lqt (lqa lqc)");
-val _ = Test.check "a term that comes back inside its own result: the rule as it is"
-  (Test.fact \<^context> "lqr.lq_rec" "lqt (lqd lqr) = True");
+val _ = ["lqc", "lqr"] |> List.app (fn site =>
+  List.app (fn s => Test.out ("  copy at " ^ site ^ ": " ^ s)) (Test.copies \<^context> site));
+val _ = Test.check "the equation of lqc is kept, so that it and lqba rewrite in a cycle"
+  (Test.fact \<^context> "lqc.rewrites" "lqa lqc = lqb lqc");
+val _ = Test.check "a cycle of an equation of lqc and a rule of concept_import_simp: the least term, the premise gone"
+  (Test.holds \<^context> "lqc" "lqt (lqa lqc)");
+val _ = Test.check "the same rule where nothing rewrites in a cycle"
+  (Test.holds \<^context> "lqr" "lqt (lqa lqr)");
+val _ = Test.check "a term that comes back inside its own result: the rule as it is, the premise kept"
+  (Test.holds \<^context> "lqr" "?x \<in> lq.carrier lqr \<Longrightarrow> lqt (lqd lqr) = True");
 \<close>
 
 text \<open>making a copy in a cycle prints no warning of the loop (6.4 of CONCEPT_DESIGN_E_IMPORT.md):
@@ -3534,10 +3544,11 @@ val (lq_copy, lq_warnings) =
   Thread_Messages.warnings (fn () =>
     Concept_Import.copy_at \<^context> {first = false} Position.none 1 @{thm lq.lq_cyc_k} @{thm lqc});
 val _ = List.app (fn s => Test.out ("  warning: " ^ s)) lq_warnings;
+val _ = Option.app (fn th => Test.out ("  copy_at: " ^ Test.shown \<^context> th)) lq_copy;
 val _ = Test.check "a copy made in a cycle: the least term, and no warning"
   (null lq_warnings andalso
     (case lq_copy of
-      SOME th => String.isSubstring "lqk (lqa lqc) = 0" (Test.shown \<^context> th)
+      SOME th => Test.shown \<^context> th = "lqk (lqa lqc) = 0"
     | NONE => false));
 \<close>
 

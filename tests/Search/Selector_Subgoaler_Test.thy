@@ -458,6 +458,79 @@ ML \<open>
   val _ = SSF.both "with f_f concept_intro: f" (SST.simplified "tagq (lm S)") c0;
 \<close>
 
+section \<open>A closing whose contextual simpset rewrites in a cycle\<close>
+
+text \<open>cy_ts and cy_st, simp rules of the context, rewrite in a cycle at one position, whose
+  least term is cy_spin x; cy_p closes cy_P there.  The condition cy_P (cy_turn x) of cy_i is
+  closed in the contextual simpset with the simplifier's loop detection at "skip", whatever the
+  caller's option simp_loop_detection says (Concept_Type.put_closing_simpset): concept (cy_c T)
+  is proved alike by simp, auto and concept_fact at "none", "skip" and "error", and none of them
+  raises LOOP.  A call in a visible context tells at least one warning of the loop detection, a
+  call in a context that is not visible none\<close>
+
+axiomatization cy_c cy_l cy_r cy_turn cy_spin :: "'a tc \<Rightarrow> 'a tc" and cy_P :: "'a tc \<Rightarrow> bool"
+  where cy_i: "cy_P (cy_turn x) \<Longrightarrow> concept (cy_c x)"
+    and cy_e: "concept (cy_c x) \<Longrightarrow> cy_l x = cy_r x"
+    and cy_ts: "cy_turn x = cy_spin x" and cy_st: "cy_spin x = cy_turn x"
+    and cy_p: "cy_P (cy_spin x)"
+declare cy_i [concept_intro]
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm cy_e}))\<close>
+
+ML \<open>
+  (*the context of SST with the cache of searches and the simp rules cy_ts, cy_st and cy_p, the
+    caller's option simp_loop_detection at option*)
+  fun at_option option =
+    SST.context \<^theory> true 40 |> Simplifier.add_simps @{thms cy_ts cy_st cy_p}
+    |> Config.put Raw_Simplifier.simp_loop_detection option;
+  fun tactic "auto" ctxt = CHANGED_PROP (auto_tac ctxt)
+    | tactic m ctxt = Toy.method m ctxt;
+  (*the goal s with what the method m leaves of it as premises; the call within 100000
+    simplifier steps, which a closing that rewrites in a cycle without end reaches*)
+  fun by_method m s ctxt =
+    (case
+      Simp_Steps.limited 100000 (fn c => SINGLE (tactic m c) (Goal.init (SST.read_prop c s))) ctxt
+     of
+      SOME (SOME st) => Thm.prop_of (Goal.conclude st)
+    | SOME NONE => error "the method failed"
+    | NONE => error "the simplifier steps reached the bound");
+  (*a line as SST.check writes it, and whether the call told a warning of the loop detection: at
+    least one or none, since how many closings a call runs is not pinned*)
+  fun check_warned name f ctxt =
+    let
+      val (r, counts, told) = Toy.counted (fn c => Toy.shown c (f c)) ctxt;
+      val warned = exists (String.isPrefix "warning: The simplifier leaves ") told;
+    in
+      SST.out (name ^ " | " ^ SST.result r ^ " | " ^ counts ^ " | " ^
+        (if warned then "a warning of the loop detection" else "no warning of the loop detection"))
+    end;
+  val _ = ["simp", "auto", "concept_fact"] |> List.app (fn m =>
+    ["none", "skip", "error"] |> List.app (fn option => [true, false] |> List.app (fn visible =>
+      check_warned
+        ("a cycle in the contextual simpset: concept (cy_c T) by " ^ m ^ ", the caller's option " ^
+          option ^ (if visible then ", visible" else ", not visible"))
+        (by_method m "concept (cy_c T)")
+        (Context_Position.set_visible visible (at_option option)))));
+\<close>
+
+text \<open>A condition is closed alike inside a run of the selector Simpset and outside any run:
+  cy_P (cy_turn T) in the search for concept (cy_c T) that concept_condition starts in the run of
+  selector_conv (cy_l T), the subgoaler handing it the condition of cy_e, and in the search of
+  concept_fact outside any run, at the caller's option "none" and "error", in either order in one
+  table of the cache.  The two searches have different keys, so neither is given the other's
+  record\<close>
+
+ML \<open>
+  val in_run = SST.conv "cy_l T";
+  val outside = by_method "concept_fact" "concept (cy_c T)";
+  val _ = ["none", "error"] |> List.app (fn option =>
+    let val name = "one table, the caller's option " ^ option ^ ": " in
+      SSF.in_table (name ^ "selector_conv (cy_l T), then concept (cy_c T) by concept_fact")
+        in_run outside (at_option option);
+      SSF.in_table (name ^ "concept (cy_c T) by concept_fact, then selector_conv (cy_l T)")
+        outside in_run (at_option option)
+    end);
+\<close>
+
 ML \<open>
   val _ = SST.finish
    ["one equation, concept (dq_p T) by simp, simp depth limit 40 | failed; goals 33; steps 0; closings 0 held, 0 open",
@@ -534,7 +607,29 @@ ML \<open>
     "with r_d: d, asked | tagq (ll S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
     "with r_d: d, not asked | tagq (ll S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
     "with f_f concept_intro: f, asked | tagq (ln S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
-    "with f_f concept_intro: f, not asked | tagq (ln S) | goals 0; steps 2; closings 0 held, 0 open; searches 0"]
+    "with f_f concept_intro: f, not asked | tagq (ln S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "a cycle in the contextual simpset: concept (cy_c T) by simp, the caller's option none, visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by simp, the caller's option none, not visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by simp, the caller's option skip, visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by simp, the caller's option skip, not visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by simp, the caller's option error, visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by simp, the caller's option error, not visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by auto, the caller's option none, visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by auto, the caller's option none, not visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by auto, the caller's option skip, visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by auto, the caller's option skip, not visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by auto, the caller's option error, visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by auto, the caller's option error, not visible | concept (cy_c T) | goals 1; steps 4; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by concept_fact, the caller's option none, visible | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by concept_fact, the caller's option none, not visible | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by concept_fact, the caller's option skip, visible | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by concept_fact, the caller's option skip, not visible | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by concept_fact, the caller's option error, visible | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 | a warning of the loop detection",
+    "a cycle in the contextual simpset: concept (cy_c T) by concept_fact, the caller's option error, not visible | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 | no warning of the loop detection",
+    "one table, the caller's option none: selector_conv (cy_l T), then concept (cy_c T) by concept_fact | cy_r T | goals 1; steps 1; closings 1 held, 0 open; searches 1 ;; concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1",
+    "one table, the caller's option none: concept (cy_c T) by concept_fact, then selector_conv (cy_l T) | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 ;; cy_r T | goals 1; steps 1; closings 1 held, 0 open; searches 1",
+    "one table, the caller's option error: selector_conv (cy_l T), then concept (cy_c T) by concept_fact | cy_r T | goals 1; steps 1; closings 1 held, 0 open; searches 1 ;; concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1",
+    "one table, the caller's option error: concept (cy_c T) by concept_fact, then selector_conv (cy_l T) | concept (cy_c T) | goals 1; steps 0; closings 1 held, 0 open; searches 1 ;; cy_r T | goals 1; steps 1; closings 1 held, 0 open; searches 1"]
 \<close>
 
 end

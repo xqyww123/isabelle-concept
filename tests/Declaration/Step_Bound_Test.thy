@@ -178,6 +178,10 @@ definition guarded :: "bool \<Rightarrow> nat \<Rightarrow> nat" where "guarded 
 lemma guarded_cond: "P \<Longrightarrow> guarded P n = n" by (simp add: guarded_def)
 definition grow :: "nat \<Rightarrow> nat" where "grow n = 0"
 lemma grow_step: "grow n = grow (Suc n)" by (simp add: grow_def)
+definition turn :: "nat \<Rightarrow> nat" where "turn n = n"
+definition spin :: "nat \<Rightarrow> nat" where "spin n = n"
+lemma turn_spin: "turn n = spin n" by (simp add: turn_def spin_def)
+lemma spin_turn: "spin n = turn n" by (simp add: turn_def spin_def)
 
 ML \<open>
   val ctxt = \<^context>;
@@ -265,6 +269,58 @@ ML \<open>
     (added @{thms Pow_iff}, "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A",
       SOME "x \<subseteq> A \<Longrightarrow> f x \<subseteq> A"),
     (ctxt, "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A", SOME "x \<in> Pow A \<Longrightarrow> f x \<in> Pow A")];
+
+  (*two rules added to the selector Simpset that rewrite in a cycle at one position: each entry
+    leaves the least term of the cycle, spin n, and rewrites the rest of what it is given,
+    whatever the option simp_loop_detection says in the context of the caller; none raises LOOP.
+    An entry warns once a call where that context is visible, else not at all*)
+  val _ =
+    let
+      val cycle = added @{thms turn_spin spin_turn};
+      val one = "(monoid.one (group.monoid int.group))";
+      val pair = cterm ("(turn n, " ^ one ^ ")");
+      val prop = "turn n = m \<Longrightarrow> P (turn n) " ^ one;
+      val prop_ct = Thm.cterm_of ctxt (Syntax.read_prop ctxt prop);
+      val goal = "P (turn n) " ^ one;
+      fun rhs th =
+        Protocol_Message.clean_output (Syntax.string_of_term ctxt (Thm.term_of (Thm.rhs_of th)));
+      (*each entry, what it makes of its input on the context c, and what it is to make*)
+      val rows =
+       [("selector_rewrite", fn c => Option.map rhs (Concept_Type.selector_rewrite c pair),
+          SOME "(spin n, 0)"),
+        ("selector_conv", fn c => SOME (rhs (Concept_Type.selector_conv c pair)),
+          SOME "(spin n, 0)"),
+        ("selector_full_conv", fn c => SOME (rhs (Concept_Type.selector_full_conv c prop_ct)),
+          SOME "spin n = m \<Longrightarrow> P (spin n) 0"),
+        ("selector_simp_tac",
+          fn c => Option.map commas (left (Concept_Type.selector_simp_tac c [] 1) goal),
+          SOME "P (spin n) 0"),
+        ("selector_simplify", fn c => simplified c prop,
+          SOME "spin n = m \<Longrightarrow> P (spin n) 0")];
+      val runs =
+        ["none", "skip", "error"] |> maps (fn option => [true, false] |> map (fn visible =>
+          let
+            val c =
+              cycle
+              |> Config.put Raw_Simplifier.simp_loop_detection option
+              |> Context_Position.set_visible visible;
+            val results =
+              rows |> map (fn (_, f, _) =>
+                Thread_Messages.warnings (fn () => f c handle Raw_Simplifier.LOOP => SOME "LOOP")
+                ||> length);
+          in ((option, visible), results) end));
+      fun wrong ((_, visible), results) =
+        results <> map (fn (_, _, expected) => (expected, if visible then 1 else 0)) rows;
+      fun report ((option, visible), results) =
+        (option ^ (if visible then ", visible:" else ", not visible:")) ::
+        map2 (fn (name, _, _) => fn (a, warnings) =>
+          "  " ^ name ^ ": " ^ the_default "none" a ^ ", warnings: " ^ string_of_int warnings)
+          rows results;
+    in
+      (case filter wrong runs of
+        [] => ()
+      | bad => error (cat_lines (maps report bad)))
+    end;
 \<close>
 
 
