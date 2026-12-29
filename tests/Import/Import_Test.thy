@@ -2735,6 +2735,7 @@ val _ =
       (Concept_Import.add_handler "xl_all_boom"
         {needed = K (K true), declare = fn _ => fn _ => error "boom", gathered = true,
          part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
+         tools = ["xl_all_boom"],
          at_own = Concept_Import.Nothing, at_sites = true,
          deletion_where_added = false, pruned_on_hold = false}))
 \<close>
@@ -2830,6 +2831,7 @@ val _ =
          part = fn _ => fn th => [Thm.concl_of th],
          rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
          known_by = fn _ => fn th => [Thm.full_prop_of th],
+         tools = ["xl_own_boom"],
          at_own = Concept_Import.Itself, at_sites = true,
          deletion_where_added = false, pruned_on_hold = false}))
 \<close>
@@ -3866,6 +3868,7 @@ setup \<open>
        part = fn _ => fn th => [Thm.concl_of th],
        rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
        known_by = fn _ => fn th => [Thm.full_prop_of th],
+       tools = ["ng_tool"],
        at_own = Concept_Import.Nothing, at_sites = true,
        deletion_where_added = false, pruned_on_hold = false})
 \<close>
