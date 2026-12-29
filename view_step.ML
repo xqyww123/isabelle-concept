@@ -16,6 +16,9 @@ sig
   val enabled: bool Config.T
   val owner: Proof.context -> typ -> string option
   val raw_mentions: theory -> typ -> bool
+  datatype result_class = Res of string option | Alone
+  val constant_info: Proof.context -> string ->
+    (string option list * result_class list) option
   val copy_written_types: Proof.context -> term list -> term list
   val insert_views: Proof.context -> term list -> term list
   val around: Proof.context -> (term list -> (term list * Proof.context) option) -> term list ->
