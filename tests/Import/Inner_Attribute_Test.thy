@@ -918,7 +918,9 @@ val _ = ITest.check "9. a view with carrier = UNIV: the note of the host without
     [{inner, marked, ...}] => null inner andalso marked
   | notes => (ITest.out ("  notes: " ^ string_of_int (length notes)); false));
 val _ = ITest.check "9. the host's instance declares no dest"
-  (not (ITest.is_classical ctxt (ITest.the_copy ctxt "zprv" "h9v")));
+  (case ITest.named_under ctxt "zprv" "t9v" of
+    SOME th => not (ITest.is_classical ctxt th)
+  | NONE => false);
 \<close>
 
 text \<open>trans after a rule attribute: Calculation's test reads the theorem at hand\<close>
@@ -1117,10 +1119,7 @@ lemmas (in pm) u16bar [concept_export [symmetric]] = u16foo
 
 ML \<open>
 fun name16 ctxt rule prop =
-  let val thy = Proof_Context.theory_of ctxt in
-    Concept_Import.name_of_copy thy (Concept_Import.concept_premise thy rule) rule
-      (Syntax.read_prop ctxt prop)
-  end;
+  Concept_Import.name_of_copy (Proof_Context.theory_of ctxt) rule (Syntax.read_prop ctxt prop);
 fun full_name ctxt name = #1 (Thm.get_name_hint (Proof_Context.get_thm ctxt name));
 fun no_name label ctxt rule prop =
   ITest.check ("16. " ^ label ^ ": no name of the copy")

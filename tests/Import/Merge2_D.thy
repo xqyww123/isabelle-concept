@@ -34,9 +34,6 @@ fun at_part text =
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
       String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
-fun has name parts =
-  Concept_Import.copies_at thy name
-  |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
 (*the names of the facts below a site that are one theorem with every part*)
 fun names site parts =
   Facts.dest_static false [] (Global_Theory.facts_of thy)
@@ -47,6 +44,12 @@ fun names site parts =
             forall (fn part => String.isSubstring part (shown th)) parts
           then SOME name else NONE
       | _ => NONE));
+(*one such name, and it has this part*)
+fun one_name site parts way =
+  let val found = names site parts in
+    out ("  names at " ^ site ^ ": " ^ commas found);
+    (case found of [name] => String.isSubstring way name | _ => false)
+  end;
 
 in
 
@@ -57,13 +60,11 @@ val _ = check "the rule after the merge comes through the view and part"
       ends "w.v" n1 andalso ends "m0.part" n2
   | _ => false);
 val _ = check "a global instance of the first theory has it"
-  (has "Merge2_B.wj" ["concept (m0.part (w.v wj) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
+  (one_name "wj" ["concept (m0.part (w.v wj) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"] ".w.v.m0.part.");
 val _ = check "a site declared after the merge has it"
-  (has "Merge2_D.wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
+  (one_name "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"] ".w.v.m0.part.");
 val _ = check "a site declared after the merge has one name for a rule from before it"
-  (case names "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x \<noteq> ?x"] of
-    [name] => (out ("  name at wn3: " ^ name); String.isSubstring ".w.v.m0.part." name)
-  | found => (out ("  names at wn3: " ^ commas found); false));
+  (one_name "wn3" ["concept (m0.part (w.v wn3) ?A)", "\<or> ?x \<noteq> ?x"] ".w.v.m0.part.");
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge2d_test: " ^ commas (rev (! failures)));
 

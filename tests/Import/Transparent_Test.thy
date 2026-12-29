@@ -485,7 +485,7 @@ concept_instance applied: tg where tm = "param tf.tg"  inv = "uminus" sorry
 
 ML \<open>
 val _ = TTest.check "applied: a parameterized source is not excluded"
-  (TTest.has \<^context> "applied" "tm.mult tf.tm ?x (tm.one tf.tm) = ?x");
+  (TTest.fact \<^context> "applied.tm_r_one" "tm.mult tf.tm ?x (tm.one tf.tm) = ?x");
 \<close>
 
 section \<open>Only retained equations of rewrites count\<close>

@@ -493,7 +493,7 @@ val _ = Test.check "monoid.sub.twice: where the handlers want no copy"
   (Test.fact \<^context> "monoid.sub.twice" "concept (monoid.sub ?S ?H); ?x \<in> ?H");
 val _ = Test.check "monoid.sub: the note made there is not imported there"
   (Test.passed_on \<^context> "monoid" "concept (monoid.sub ?S ?H)" andalso
-    not (Test.has \<^context> "monoid.sub" "monoid.sub (monoid.sub"));
+    Test.unnamed \<^context> "monoid.sub.monoid.sub.monoid.twice");
 val _ = Test.check "zint.sub.twice: through the instance in the concept"
   (Test.fact \<^context> "zint.sub.twice" "concept (monoid.sub zint ?H); ?x \<in> ?H\<rbrakk> \<Longrightarrow> 0 + (0 + ?x) = ?x");
 val _ = Test.check "zint.monoid.sub.monoid.twice"
@@ -512,9 +512,11 @@ ML \<open>
 val _ = Test.check "zint.one_in: none, the copy being trivial"
   (not (can (Proof_Context.get_thms \<^context>) "zint.one_in"));
 val _ = Test.check "zint: one_in at sub, marked"
-  (Test.has \<^context> "zint" "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H");
+  (Test.fact \<^context> "zint.monoid.sub.monoid.one_in"
+    "concept (monoid.sub zint ?H) \<Longrightarrow> 0 \<in> ?H");
 val _ = Test.check "shifted: one_in at sub, the parameters apart"
-  (Test.has \<^context> "shifted" "concept (monoid.sub (shifted ?n) ?H) \<Longrightarrow> ?n \<in> ?H");
+  (Test.fact \<^context> "shifted.monoid.sub.monoid.one_in"
+    "concept (monoid.sub (shifted ?n) ?H) \<Longrightarrow> ?n \<in> ?H");
 val _ = Test.check "monoid.sub.one_in is the fact of the instance"
   (Test.fact \<^context> "monoid.sub.one_in" "concept (monoid.sub ?\<S> ?H) \<Longrightarrow> monoid.one ?\<S> \<in> ?H");
 val _ = Test.check "monoid.sub.monoid.one_in is the copy"
@@ -785,8 +787,7 @@ declare (in marked) ok [simp]
 
 section \<open>of_concept\<close>
 
-text \<open>the copy that a site holds is what comes back, so that it can be deleted; a copy that no
-  site holds is made\<close>
+text \<open>the copy is made now, at the fact given, also where a site holds a copy of the rule\<close>
 
 lemmas oc_zint = monoid.r_one'[of_concept "monoid zint"]
 lemmas oc_zg = monoid.r_one'[of_concept "group zg"]
@@ -801,8 +802,8 @@ val _ = Test.check "of_concept: at zint"
   (Test.fact \<^context> "oc_zint" "?x + 0 = ?x" andalso Thm.no_prems @{thm oc_zint});
 val _ = Test.check "of_concept: the rule of an ancestor, by the fact of group"
   (Test.fact \<^context> "oc_zg" "?x + 0 = ?x" andalso Thm.no_prems @{thm oc_zg});
-val _ = Test.check "of_concept: the copy with its parameter comes back for an instance of it"
-  (Test.fact \<^context> "oc_shifted" "?x + ?n - ?n = ?x" andalso Thm.no_prems @{thm oc_shifted});
+val _ = Test.check "of_concept: at an instance of a site with a parameter, the copy made there"
+  (Test.fact \<^context> "oc_shifted" "?x + 5 - 5 = ?x" andalso Thm.no_prems @{thm oc_shifted});
 val _ = Test.check "of_concept: the fact is proved without the premise of the site, the copy is made"
   (Test.fact \<^context> "oc_cnd" "?x + 0 = ?x" andalso Thm.no_prems @{thm oc_cnd});
 val _ = Test.check "of_concept: a trivial copy, which no site holds, is made"
@@ -827,6 +828,25 @@ val _ = Test.check "of_concept: the copy at zint is deleted by it"
   (Test.holds \<^context> "zint" "0 + ?x = ?x" andalso
     not (Test.simp_copy \<^context> "zint" "0 + ?x = ?x"));
 \<close>
+
+text \<open>a deletion through of_concept deletes the copy made now: at shifted 5 not the copy that
+  shifted declares, which its name deletes\<close>
+
+lemma True
+proof -
+  note monoid.r_one'[of_concept "monoid (shifted 5)", simp del]
+  ML_val \<open>
+    val _ = Test.check "of_concept: simp del at shifted 5 leaves the copy that shifted declares"
+      (Test.simp_copy \<^context> "shifted" "?x + ?n - ?n = ?x");
+  \<close>
+  note shifted.monoid.r_one' [simp del]
+  ML_val \<open>
+    val _ = Test.check "of_concept: simp del by the name of that copy deletes it"
+      (Test.fact \<^context> "shifted.monoid.r_one'" "?x + ?n - ?n = ?x" andalso
+        not (Test.simp_copy \<^context> "shifted" "?x + ?n - ?n = ?x"));
+  \<close>
+  show ?thesis ..
+qed
 
 text \<open>on a structure that is assumed: the copy is made, on the hypotheses of the fact\<close>
 
@@ -859,7 +879,7 @@ fun instance_case ctxt label th check =
      commas (map (Test.shown_term ctxt) (Thm.hyps_of th)));
    Test.check label (check th))
 (*the short name means the copy that the instance has by a name, where it has one, and
-  [of_concept _] gives the same for it as for the rule*)
+  [of_concept _] gives the same for it as for the rule where the copy made now states that copy*)
 fun same_by_short_name ctxt label (th, th') =
   Test.check (label ^ ": the same by the short name")
     (op aconv (apply2 (Thm.prop_of o Drule.zero_var_indexes) (th, th')))
@@ -885,11 +905,11 @@ end
 
 context shifted begin
 ML \<open>
-val _ = instance_case \<^context> "of_concept _ at shifted, opened, with a parameter: the original with ?n"
+val _ = instance_case \<^context> "of_concept _ at shifted, opened, with a parameter: made now, n fixed"
   @{thm Import_Test.monoid.r_one'[of_concept _]}
-  (fn th => String.isSubstring "?n" (Test.shown \<^context> th) andalso null (Thm.hyps_of th));
-val _ = same_by_short_name \<^context> "shifted"
-  (@{thm Import_Test.monoid.r_one'[of_concept _]}, @{thm monoid.r_one'[of_concept _]});
+  (fn th => Test.shown \<^context> th = "?x + n - n = ?x" andalso null (Thm.hyps_of th));
+val _ = Test.check "shifted: by the short name the copy with the name, its parameter schematic"
+  (Test.shown \<^context> @{thm monoid.r_one'[of_concept _]} = "?x + ?n - ?n = ?x");
 \<close>
 end
 
@@ -1053,7 +1073,7 @@ lemma (in b0) in_self [concept_export]: "x \<in> b0.carrier \<S> \<Longrightarro
 
 ML \<open>
 val _ = Test.check "b0.part: the site takes the rule that comes later"
-  (Test.has \<^context> "b0.part" "?x \<in> ?A\<rbrakk> \<Longrightarrow> ?x \<in> ?A");
+  (Test.fact \<^context> "b0.part.b0.in_self" "?x \<in> ?A\<rbrakk> \<Longrightarrow> ?x \<in> ?A");
 val _ = Test.check "b1: no note, as no instance is in it"
   (null (Test.notes \<^context> "b1"));
 \<close>
@@ -1261,7 +1281,7 @@ val _ = Test.check "pn7: the two copies are simp rules"
     length (Test.simp_rules \<^context> "tagc {x. x \<le> 7} 3") = 1);
 (*test 16 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md: a name bound before the equation counts*)
 val _ = Test.check "pn7: name_of_copy gives the name bound by the first note"
-  (case Concept_Import.name_of_copy \<^theory> 1 @{thm pointed.car_simp} \<^prop>\<open>pointed pn7\<close> of
+  (case Concept_Import.name_of_copy \<^theory> @{thm pointed.car_simp} \<^prop>\<open>pointed pn7\<close> of
     SOME (name, i) =>
       (Test.out ("  the name: " ^ name ^ " " ^ string_of_int i);
        Test.fact \<^context> name "tagc {..7} 3" andalso
@@ -1693,8 +1713,11 @@ lemma (in r0) rs [intro]: "x \<in> r0.carrier \<S> \<Longrightarrow> tagr \<S> (
 
 ML \<open>
 val _ = Test.check "ri: one copy of the rule at part"
-  (length (filter (String.isSuffix "concept (r0.part ri ?A); ?x \<in> ?A\<rbrakk> \<Longrightarrow> ?x \<in> ?A")
-    (Test.copies \<^context> "ri")) = 1);
+  (length (Facts.dest_static false [] (Global_Theory.facts_of \<^theory>)
+    |> filter (fn (name, ths) =>
+        String.isPrefix "Import_Test.ri." name andalso
+          exists (String.isSuffix "concept (r0.part ri ?A); ?x \<in> ?A\<rbrakk> \<Longrightarrow> ?x \<in> ?A" o
+            Test.shown \<^context>) ths)) = 1);
 val _ = Test.check "ri: its name by the way through the table of the ancestor"
   (Test.fact \<^context> "ri.r0.part.r0.in_r" "concept (r0.part ri ?A)" andalso
     not (can (Proof_Context.get_thms \<^context>) "ri.r1.part.r0.in_r"));
@@ -2627,12 +2650,11 @@ val _ = Test.check "of_concept where the rule needs a search: the copy is rewrit
 \<close>
 
 
-section \<open>of_concept: the copy that a site holds, and one made now\<close>
+section \<open>of_concept: the copy made now, where a site holds one\<close>
 
-text \<open>of_concept gives the copy that a site holds, not one made now: after the copy at zint is
-  stored, concept_import_simp gains a rule that a copy made now uses; cnd holds its copy under
-  its premise, so there the copy is made now (from a review by concept C, 2026-12-07), and the
-  one that cnd holds comes back for the theorem of the site, as at a view\<close>
+text \<open>of_concept and xOF give the copy made now, also where a site holds one: after the copy at
+  zint is stored, concept_import_simp gains a rule that a copy made now uses, at zint, at cnd,
+  for the theorem of the site cnd and at a view; zint still holds the copy that it declared\<close>
 
 definition tick :: "'a \<Rightarrow> 'a" where "tick x = x"
 
@@ -2648,16 +2670,16 @@ lemmas oc_tick_cnd_site = monoid.tick_one[xOF cnd.of_concept]
 lemmas oc_tick_view = monoid.tick_one[xOF wrap.m]
 
 ML \<open>
-val _ = Test.check "of_concept at zint after concept_import_simp has changed: the copy that zint holds"
-  (Test.fact \<^context> "oc_tick_zint" "tagc UNIV (tick 0)" andalso
+val _ = Test.check "of_concept at zint after concept_import_simp has changed: the copy made now, by the new rule"
+  (Test.fact \<^context> "oc_tick_zint" "tagc UNIV 0" andalso
     Test.holds \<^context> "zint" "tagc UNIV (tick 0)");
 val _ = Test.check "of_concept at cnd: the copy made now, by the new rule"
   (Test.fact \<^context> "oc_tick_cnd" "tagc UNIV 0" andalso
     not (Test.fact \<^context> "oc_tick_cnd" "tick"));
-val _ = Test.check "xOF with the theorem of the site cnd: the copy that cnd holds"
-  (Test.fact \<^context> "oc_tick_cnd_site" "concept cnd \<Longrightarrow> tagc UNIV (tick 0)");
-val _ = Test.check "xOF with the theorem of the view wrap.m: the copy that the view holds"
-  (Test.fact \<^context> "oc_tick_view" "tick (wrap.unit ");
+val _ = Test.check "xOF with the theorem of the site cnd: the copy made now, by the new rule"
+  (Test.fact \<^context> "oc_tick_cnd_site" "concept cnd \<Longrightarrow> tagc UNIV 0");
+val _ = Test.check "xOF with the theorem of the view wrap.m: the copy made now, by the new rule"
+  (Test.fact \<^context> "oc_tick_view" "tagc (wrap.carrier ?\<S>) (wrap.unit ?\<S>)");
 \<close>
 
 
@@ -2871,9 +2893,9 @@ end
 section \<open>copy_at: the copy for xOF at any concept premise\<close>
 
 text \<open>Concept_Import.copy_at, which xOF reaches through Concept.Copy_Rule (5.3, how xOF fills
-  in two steps): the copy that a site holds only for the first concept premise; free variables
-  of the rule, in its proposition and its hypotheses, kept apart from those of the fact, also
-  those named as a bound focus names them (Subgoal.FOCUS), one or more; the consumes of the
+  in two steps): the copy made now at any concept premise, never one that a site holds; free
+  variables of the rule, in its proposition and its hypotheses, kept apart from those of the fact,
+  also those named as a bound focus names them (Subgoal.FOCUS), one or more; the consumes of the
   copy by the place of the filled premise; the refusal in the words of xOF\<close>
 
 consts xc_P :: "'b \<Rightarrow> 'a \<Rightarrow> bool"
@@ -2931,7 +2953,8 @@ in
   val e1 = the (copy 1 @{thm xc_m.e} @{thm xc_zi});
   val e2 = the (copy 2 @{thm xc_m.e} @{thm xc_zi});
   val _ = Test.out ("  e at 1: " ^ Test.shown ctxt e1 ^ "\n  e at 2: " ^ Test.shown ctxt e2);
-  val _ = Test.check "copy_at at the first concept premise: the copy that xc_zi holds"
+  val _ = Test.check
+    "copy_at at the first concept premise: made now, it states the copy that xc_zi holds"
     (exists (fn {copy, ...} => Thm.eq_thm_prop (copy, e1))
       (Concept_Import.copies_at \<^theory> (the (Test.site ctxt "xc_zi"))));
   val _ = Test.check "copy_at at the second concept premise: made now, the first one kept"
@@ -3532,7 +3555,7 @@ val _ = Test.check "a term that comes back inside its own result: the rule as it
 \<close>
 
 text \<open>making a copy in a cycle prints no warning of the loop (6.4 of CONCEPT_DESIGN_E_IMPORT.md):
-  a rule without a declaration, which no site holds, so that copy_at makes its copy now\<close>
+  a rule without a declaration, whose copy copy_at makes now\<close>
 
 lemma (in lq) lq_cyc_k: "lqk (lqb \<S>) = 0"
   sorry
@@ -3558,8 +3581,8 @@ section \<open>Premises that become True or False\<close>
 text \<open>at tui, whose carrier is UNIV, a premise x \<in> carrier becomes True.  True is taken out of
   the inside of each premise, and a premise that is True is pruned; what the copy consumes and
   the names of its cases follow (6.4 of CONCEPT_DESIGN_E_IMPORT.md).  An elim or dest whose
-  premises that its tool matches are all pruned is not declared so, also where it is marked, but
-  held, and named where it is marked; a copy with a premise False, an empty one, gets no
+  premises that its tool matches are all pruned is not declared so, also where it is marked,
+  not held, and named where it is marked; a copy with a premise False, an empty one, gets no
   declaration and no name, also where it is marked (5 of CONCEPT_DESIGN_E_IMPORT.md)\<close>
 
 consts tagu :: "'a \<Rightarrow> bool"  tagw :: "'a set \<Rightarrow> 'a \<Rightarrow> bool"
@@ -3625,19 +3648,20 @@ val _ = Test.check "tui: an elim that consumes 2, one of them pruned: an elim th
     map Rule_Cases.get_consumes (site_copies \<^context> "tui" tuE_copy) = [1]);
 
 val tuD_copy = "tagv UNIV ?x ?x \<Longrightarrow> tagu ?x";
-val _ = Test.check "tui: a dest whose first premise is pruned: no dest, held, and named where marked"
-  (not (is_classical \<^context> tuD_copy) andalso Test.holds \<^context> "tui" tuD_copy andalso
+val _ = Test.check "tui: a dest whose first premise is pruned: no dest, not held, and named where marked"
+  (not (is_classical \<^context> tuD_copy) andalso not (Test.holds \<^context> "tui" tuD_copy) andalso
     Test.fact \<^context> "tui.tuD" tuD_copy);
 val tuDm_copy = "tagw UNIV ?x \<Longrightarrow> tagv UNIV ?x ?x";
-val _ = Test.check "tui: a dest marked with it, its first premise pruned: no dest, held, named"
-  (not (is_classical \<^context> tuDm_copy) andalso Test.holds \<^context> "tui" tuDm_copy andalso
+val _ = Test.check "tui: a dest marked with it, its first premise pruned: no dest, not held, named"
+  (not (is_classical \<^context> tuDm_copy) andalso not (Test.holds \<^context> "tui" tuDm_copy) andalso
     Test.fact \<^context> "tui.tuDm" tuDm_copy);
-val _ = Test.check "tui: a dest whose only premise is pruned: no dest, held"
+val _ = Test.check "tui: a dest whose only premise is pruned: no dest, not held"
   (not (is_classical \<^context> "tagv UNIV ?x ?x") andalso
-    Test.holds \<^context> "tui" "tagv UNIV ?x ?x");
+    not (Test.holds \<^context> "tui" "tagv UNIV ?x ?x") andalso
+    Test.shown \<^context> @{thm tu.tuD0[of_concept "tu tui"]} = "tagv UNIV ?x ?x");
 val tuE1_copy = "(tagw UNIV ?x \<Longrightarrow> ?P) \<Longrightarrow> ?P";
-val _ = Test.check "tui: an elim whose first premise is pruned: no elim, held, named"
-  (not (is_classical \<^context> tuE1_copy) andalso Test.holds \<^context> "tui" tuE1_copy andalso
+val _ = Test.check "tui: an elim whose first premise is pruned: no elim, not held, named"
+  (not (is_classical \<^context> tuE1_copy) andalso not (Test.holds \<^context> "tui" tuE1_copy) andalso
     Test.fact \<^context> "tui.tuE1" tuE1_copy);
 
 val _ = Test.check "tui: True out of the inside of a premise, and a premise that only this makes True pruned"
@@ -3679,8 +3703,8 @@ val _ = Test.check "of_concept at the third premise, the premise that it consume
 \<close>
 
 text \<open>UNIV_I and the equation d of zr taken out of the selector Simpset: a copy made afterwards
-  keeps x \<in> UNIV, and the selector Simpset leaves dbl zr as it is.  of_concept still gives
-  the copy that tui holds, not one made afresh\<close>
+  keeps x \<in> UNIV, and the selector Simpset leaves dbl zr as it is.  of_concept makes its copy
+  afresh, so that keeps x \<in> UNIV too\<close>
 
 declare UNIV_I [concept_import_simp del]
 declare zr.d [concept_import_simp del]
@@ -3703,9 +3727,12 @@ declare zr.d [concept_import_simp]
 ML \<open>
 val _ = Test.check "tui: after UNIV_I [concept_import_simp del] the premise stays"
   (Test.simp_copy \<^context> "tui" "?x \<in> UNIV \<Longrightarrow> tagw UNIV ?x = tagv UNIV ?x ?x");
-val _ = Test.check "tui: of_concept gives the held copies of tuE1 and tuD0, without UNIV_I too"
-  (Test.shown \<^context> @{thm oc_tuE1} = tuE1_copy andalso
-    Test.shown \<^context> @{thm oc_tuD0} = "tagv UNIV ?x ?x");
+val _ = Test.out ("  oc_tuE1: " ^ Test.shown \<^context> @{thm oc_tuE1} ^ "; oc_tuD0: " ^
+  Test.shown \<^context> @{thm oc_tuD0});
+val _ = Test.check "tui: of_concept makes the copies of tuE1 and tuD0 without UNIV_I: the premise stays"
+  (Test.shown \<^context> @{thm oc_tuE1} =
+      "\<lbrakk>?x \<in> UNIV; tagw UNIV ?x \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P" andalso
+    Test.shown \<^context> @{thm oc_tuD0} = "?x \<in> UNIV \<Longrightarrow> tagv UNIV ?x ?x");
 val _ = Test.check "zr.d [concept_import_simp] again: dbl zr 5 is rewritten"
   (not (Thm.is_reflexive (Concept_Type.selector_conv \<^context> \<^cterm>\<open>dbl zr (5::int)\<close>)));
 \<close>
@@ -3734,7 +3761,7 @@ val _ = Test.check "tuh.v: no note of the host from a copy that is t = t or has 
     null (made_at \<^context> "tuh" "tuh.v" "tuF") andalso
     not (null (made_at \<^context> "tuh" "tuh.v" "tuE")));
 (*the rules of the notes of tuh, which have the copies at its view: as no match binds the variable
-  of the premise of tuh, the site declares and holds none but the marked*)
+  of the premise of tuh, the site declares, and so holds, none but the marked*)
 fun tuh_rules text =
   Test.notes \<^context> "tuh" |> map #rule |> filter (fn th => Test.shown \<^context> th = text);
 val _ = Test.check "tuh.v: no declaration of a copy that leaves the structure open"
@@ -3768,9 +3795,9 @@ fun named_below ctxt instance base =
   |> map (fn (name, ths) =>
       let val texts = map (Test.shown ctxt) ths
       in Test.out ("  " ^ name ^ ": " ^ commas texts); texts end);
-val _ = Test.check "tuhi: the marked dests, held at tuh.v, are held and named there, no dest"
+val _ = Test.check "tuhi: the marked dests are named there, not held, no dest"
   (not (is_classical \<^context> tuD_copy) andalso not (is_classical \<^context> tuDm_copy) andalso
-    Test.holds \<^context> "tuhi" tuD_copy andalso Test.holds \<^context> "tuhi" tuDm_copy andalso
+    not (Test.holds \<^context> "tuhi" tuD_copy) andalso not (Test.holds \<^context> "tuhi" tuDm_copy) andalso
     named_below \<^context> "tuhi" "tuD" = [[tuD_copy]] andalso
     named_below \<^context> "tuhi" "tuDm" = [[tuDm_copy]]);
 (*the copies at tui and at tuhi print the same*)
@@ -4226,7 +4253,7 @@ val _ = same_by_short_name \<^context> "nzi, a rule about two structures"
 end
 
 text \<open>the mark that a search reads: on what an import names or declares, and not on what
-  of_concept and xOF give, also where that is the copy that a site holds\<close>
+  of_concept and xOF give, also where that states the copy that a site has\<close>
 
 ML \<open>
 val _ = Test.check "a named copy has the mark"
@@ -4249,7 +4276,7 @@ val _ = Test.check "nor has the copy of the site as of_concept and xOF give it"
 text \<open>the name of the copy that a fact means\<close>
 
 ML \<open>
-val name_of = Concept_Import.name_of_copy \<^theory> 1;
+val name_of = Concept_Import.name_of_copy \<^theory>;
 val _ = Test.check "name_of_copy: a copy that only has a name"
   (name_of @{thm ngm.ng_unit} \<^prop>\<open>ngm nzi\<close> = SOME ("Import_Test.nzi.ngm.ng_unit", 0));
 val _ = Test.check "name_of_copy: one of a fact with two theorems"
@@ -4422,7 +4449,7 @@ val _ = Test.check "um.ucen: their facts are named, though they say what the rul
 val _ = Test.check "um.ucen.uc_q: no name, as no tool is shown its structure"
   (Test.unnamed ctxt "um.ucen.uc_q");
 val _ = Test.check "name_of_copy: the copy at um.ucen, which says what the rule says on ?S"
-  (Concept_Import.name_of_copy \<^theory> 1 @{thm ucm.uc_cancel} (Thm.prop_of @{thm um.ucen.of_concept}) =
+  (Concept_Import.name_of_copy \<^theory> @{thm ucm.uc_cancel} (Thm.prop_of @{thm um.ucen.of_concept}) =
     SOME ("Import_Test.um.ucen.ucm.uc_cancel", 0));
 val _ = Test.check "uvh.uv: named the same; uc_q not"
   (Test.fact ctxt "uvh.uv.uc_cancel" "(um.mult ?\<S> ?y ?x = um.mult ?\<S> ?z ?x) = (?y = ?z)" andalso
@@ -5885,16 +5912,8 @@ local
       [{rule, ...}] => SOME rule
     | notes =>
         (Test.out ("  notes of wrap with " ^ c ^ ": " ^ string_of_int (length notes)); NONE));
-  fun at_zint c =
-    (case Test.site ctxt "zint" of
-      SOME full =>
-        (case
-          filter (fn {copy, ...} => has c copy andalso not (has "sub" copy))
-            (Concept_Import.copies_at \<^theory> full)
-         of
-          [{copy, ...}] => SOME copy
-        | es => (Test.out ("  zint " ^ c ^ ": " ^ string_of_int (length es) ^ " entries"); NONE))
-    | NONE => NONE);
+  (*the copy at zint by its name*)
+  fun at_zint name = try (Proof_Context.get_thm ctxt) ("zint.monoid." ^ name);
   (*without a count: the premises in front of pa18 consumed, a on pa18*)
   fun front_consumed th =
     let
@@ -5910,11 +5929,11 @@ local
   val untagged =
     [("pu18[xOF _ mz_if18]", SOME @{thm pu18[xOF _ mz_if18]}),
      ("pun18 in the note of wrap", hosted "Pu18"),
-     ("pun18 at zint", at_zint "Pu18")];
+     ("pun18 at zint", at_zint "pun18")];
   val zero =
     [("pz18[xOF _ mz_if18]", SOME @{thm pz18[xOF _ mz_if18]}),
      ("pzn18 in the note of wrap", hosted "Pz18"),
-     ("pzn18 at zint", at_zint "Pz18")];
+     ("pzn18 at zint", at_zint "pzn18")];
   val own_note =
     (case
       filter (fn {rule, origin, ...} => is_none origin andalso has "Pz18" rule)
@@ -5959,6 +5978,47 @@ in
   val _ = Test.check "tags: pz18 filled in either order consumes 1"
     (forall (fn (_, th) => Rule_Cases.get_consumes th = 1 andalso read_count th = SOME 1) orders);
 end
+\<close>
+
+
+section \<open>A deletion written later, where the import has declared nothing\<close>
+
+text \<open>A site holds what it declares, and the copy of a note with inner attributes, so a deletion
+  written later is handed only those (4.6 of CONCEPT_DESIGN_E_IMPORT.md).  At zint the marked
+  ckm_mk gets no declaration, and at tui the dest tuD0 is on hold: a rule of the same statement
+  that the user has declared there by hand stays.  The copy of cdm_simp, which zint declares,
+  goes\<close>
+
+consts ckm :: "'a \<Rightarrow> 'a"  cdm :: "'a \<Rightarrow> 'a"
+
+lemma (in monoid) ckm_mk [concept_export]: "monoid.mult \<S> (ckm x) (monoid.one \<S>) = ckm x"
+  sorry
+lemma (in monoid) cdm_simp [simp]: "monoid.mult \<S> (cdm x) (monoid.one \<S>) = cdm x"
+  sorry
+
+lemmas ckm_zint = monoid.ckm_mk[of_concept "monoid zint"]
+declare ckm_zint [simp]
+lemmas d0 = tu.tuD0[of_concept "tu tui"]
+declare d0 [intro]
+
+ML \<open>
+val _ = Test.check "by hand: ckm_zint a simp rule, d0 a classical rule; zint declares cdm_simp"
+  (length (Test.simp_rules \<^context> "ckm ?x + 0") = 1 andalso
+    member (op =) (Test.classical_rules \<^context> "tagv UNIV ?x ?x") "tagv UNIV ?x ?x" andalso
+    Test.simp_copy \<^context> "zint" "cdm ?x + 0 = cdm ?x");
+\<close>
+
+declare (in monoid) ckm_mk [simp del]
+declare (in monoid) cdm_simp [simp del]
+declare (in tu) tuD0 [rule del]
+
+ML \<open>
+val _ = Test.check "a deletion written later leaves ckm_zint, declared by hand where zint declares nothing"
+  (length (Test.simp_rules \<^context> "ckm ?x + 0") = 1);
+val _ = Test.check "rule del written later leaves d0, declared by hand where tui has the dest on hold"
+  (member (op =) (Test.classical_rules \<^context> "tagv UNIV ?x ?x") "tagv UNIV ?x ?x");
+val _ = Test.check "a deletion written later deletes the copy that zint declares"
+  (null (Test.simp_rules \<^context> "cdm ?x + 0"));
 \<close>
 
 ML \<open>Test.finish ()\<close>

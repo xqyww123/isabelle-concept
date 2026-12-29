@@ -31,9 +31,22 @@ fun at_part text =
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
       String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
-fun has name parts =
-  Concept_Import.copies_at thy name
-  |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
+(*the names of the facts below a site that are one theorem with every part*)
+fun names site parts =
+  Facts.dest_static false [] (Global_Theory.facts_of thy)
+  |> map_filter (fn (name, ths) =>
+      (case ths of
+        [th] =>
+          if String.isSubstring ("." ^ site ^ ".") name andalso
+            forall (fn part => String.isSubstring part (shown th)) parts
+          then SOME name else NONE
+      | _ => NONE));
+(*one such name, and it has this part*)
+fun one_name site parts way =
+  let val found = names site parts in
+    out ("  names at " ^ site ^ ": " ^ commas found);
+    (case found of [name] => String.isSubstring way name | _ => false)
+  end;
 
 in
 
@@ -45,9 +58,9 @@ val _ = check "the rule of the second merge comes through the view and part"
         ends "w.v" n1 andalso ends "m0.part" n2
     | _ => false)));
 val _ = check "a site declared after it has that rule"
-  (has "Merge2_E.we" ["concept (m0.part (w.v we) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
+  (one_name "we" ["concept (m0.part (w.v we) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"] ".w.v.m0.part.");
 val _ = check "a site of the first merge has that rule"
-  (has "Merge2_C.wn2" ["concept (m0.part (w.v wn2) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"]);
+  (one_name "wn2" ["concept (m0.part (w.v wn2) ?A)", "\<or> ?x = ?x \<or> ?x = ?x"] ".w.v.m0.part.");
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge2e_test: " ^ commas (rev (! failures)));
 
@@ -116,7 +129,7 @@ local
       String.isSubstring part
         (XML.content_of (YXML.parse_body
           (Syntax.string_of_term \<^context> (Thm.prop_of copy)))));
-  fun named rule fact = is_some (Concept_Import.name_of_copy \<^theory> 1 rule fact);
+  fun named rule fact = is_some (Concept_Import.name_of_copy \<^theory> rule fact);
 in
   val _ = \<^assert> (about "Merge2_C.gx.m0.r_b" "{12}");
   val _ = \<^assert> (about "Merge2_C.gy.m0.r_b" "{13}" orelse about "Merge2_C.gy.m0.r_b" "{15}");

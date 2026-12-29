@@ -13,7 +13,9 @@ sig
     Sledgehammer_MePo.candidate list
   (*The copy of a rule at a concept fact "D t", perhaps under parameters and conditions, and how a
     proof text names it: by the name that it has at a site; else, attribute being given, by that
-    attribute on the rule.  Not recorded as a use; none where the copy says nothing new*)
+    attribute on the rule.  At a site whose copies have a premise, only the theorem of the site,
+    its type variables schematic, means the copy with the name.  Not recorded as a use; none where
+    the copy says nothing new*)
   val copy_at: Proof.context -> {rule: thm, concept_fact: term} ->
     {copy: thm, name: Thm_Name.T, attribute: string option} option
 end;
@@ -68,10 +70,7 @@ fun candidates ctxt goal facts =
               {rule = Concept_Package.name_hint rule, concept = concept, term = part};
             val prop = HOLogic.mk_Trueprop (Concept_Type.holds concept part);
             val used = Concept_Import_Cache.is_used ctxt place;
-            fun has_name () =
-              is_some
-                (Concept_Import.name_of_copy thy (Concept_Import.concept_premise thy rule) rule
-                  prop);
+            fun has_name () = is_some (Concept_Import.name_of_copy thy rule prop);
             fun make () =
               let
                 val th = Lazy.force fact;
@@ -130,9 +129,8 @@ fun copy_at ctxt {rule, concept_fact} =
     val thy = Proof_Context.theory_of ctxt;
     val fact =
       Raw_Simplifier.norm_hhf ctxt (Concept_Fact.prove_prop ctxt (concept_fact, Position.none));
-    val i = Concept_Import.concept_premise thy rule;
   in
-    (case Concept_Import.name_of_copy thy i rule (Thm.prop_of fact) of
+    (case Concept_Import.name_of_copy thy rule (Thm.prop_of fact) of
       SOME name =>
         SOME {copy = Global_Theory.get_thm_name thy (name, Position.none), name = name,
           attribute = NONE}

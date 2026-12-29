@@ -32,9 +32,22 @@ fun at_part text =
     String.isSubstring "concept (m0.part (w.v" (shown rule) andalso
       String.isSubstring text (shown rule)) notes;
 fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
-fun has name parts =
-  Concept_Import.copies_at thy name
-  |> exists (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
+(*the names of the facts below a site that are one theorem with every part*)
+fun names site parts =
+  Facts.dest_static false [] (Global_Theory.facts_of thy)
+  |> map_filter (fn (name, ths) =>
+      (case ths of
+        [th] =>
+          if String.isSubstring ("." ^ site ^ ".") name andalso
+            forall (fn part => String.isSubstring part (shown th)) parts
+          then SOME name else NONE
+      | _ => NONE));
+(*one such name, and it has this part*)
+fun one_name site parts way =
+  let val found = names site parts in
+    out ("  names at " ^ site ^ ": " ^ commas found);
+    (case found of [name] => String.isSubstring way name | _ => false)
+  end;
 
 in
 
@@ -46,7 +59,7 @@ val _ = check "the rule of the theory without part comes through the view and pa
         ends "w.v" n1 andalso ends "m0.part" n2
     | _ => false)));
 val _ = check "a site declared after the merge has that rule"
-  (has "Merge2_U.wu" ["concept (m0.part (w.v wu) ?A)", "\<or> ?x = id ?x"]);
+  (one_name "wu" ["concept (m0.part (w.v wu) ?A)", "\<or> ?x = id ?x"] ".w.v.m0.part.");
 val _ = out ("failures: " ^ string_of_int (length (! failures)));
 val _ = if null (! failures) then () else error ("merge2u_test: " ^ commas (rev (! failures)));
 

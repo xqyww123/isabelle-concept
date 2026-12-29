@@ -186,9 +186,10 @@ ML_val \<open>
         \<^Const_>\<open>Pure.imp for _ _\<close>] => Concept_Reasoner.is_concept_premise \<^theory> p0
     | _ => false);
   val _ = TTest.check
-    "zg9: the copy of flipE9 has lost its major premise, which is True there: no elimination rule, held"
+    "zg9: the copy of flipE9 has lost its major premise, which is True there: no elimination rule, not held"
     (null (TTest.classical_rules \<^context> "neg9 ?x = 0") andalso
-      TTest.has \<^context> "zg9" "(neg9 ?x = 0 \<Longrightarrow> ?P) \<Longrightarrow> ?P");
+      not (TTest.has \<^context> "zg9" "(neg9 ?x = 0 \<Longrightarrow> ?P) \<Longrightarrow> ?P") andalso
+      TTest.shown \<^context> @{thm flipE9[of_concept "g9 zg9"]} = "(neg9 ?x = 0 \<Longrightarrow> ?P) \<Longrightarrow> ?P");
 \<close>
 
 text \<open>not of the shape: two concept premises; none; the premise on a term that is no variable;

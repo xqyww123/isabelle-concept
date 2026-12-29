@@ -428,7 +428,7 @@ val _ = ATest.check "5. the note of the host: the theorem in its form for the ho
 val _ = ATest.check "5. zq, read through the note of the host: the theorem is that fact's copy there"
   (case ATest.recorded (Context.Proof ctxt) "arg_thm" (Thm.prop_of (ATest.the_held ctxt "zq" "tag5t" 1)) of
     [v] =>
-      let val copy = ATest.the_held ctxt "zq" "tag5o" 1 in
+      let val copy = Proof_Context.get_thm ctxt "zq.pm.sub.pm.t5o" in
         ATest.out ("  the theorem: " ^ ATest.shown_term ctxt v ^ "; the copy: " ^ ATest.shown ctxt copy);
         Pattern.equiv \<^theory> (v, Thm.prop_of copy)
       end
@@ -438,7 +438,7 @@ val _ = ATest.check "5. zq, read through the note of the host: the theorem is th
 val _ = ATest.check "5. sub, the instance in the concept: the theorem is that fact's copy there"
   (case ATest.recorded (Context.Proof ctxt) "arg_thm" (Thm.prop_of (ATest.the_held ctxt "pm.sub" "tag5t" 1)) of
     [v] =>
-      let val copy = ATest.the_held ctxt "pm.sub" "tag5o" 1 in
+      let val copy = Proof_Context.get_thm ctxt "pm.sub.pm.t5o" in
         ATest.out ("  the theorem: " ^ ATest.shown_term ctxt v ^ "; the copy: " ^ ATest.shown ctxt copy);
         Pattern.equiv \<^theory> (v, Thm.prop_of copy)
       end

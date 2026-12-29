@@ -59,7 +59,6 @@ fun ends s name = String.isSuffix ("." ^ s) (hd (space_explode " " name));
 fun copies name parts =
   Concept_Import.copies_at thy name
   |> filter (fn {copy, ...} => forall (fn part => String.isSubstring part (shown copy)) parts);
-fun has name parts = not (null (copies name parts));
 (*the names of the facts below a site that are one theorem with every part*)
 fun names site parts =
   Facts.dest_static false [] (Global_Theory.facts_of thy)
@@ -100,11 +99,11 @@ val _ =
     | SOME ths => (out ("  mh.r_a: " ^ string_of_int (length ths) ^ " theorems"); false)
     | NONE => (out "  mh.r_a: no such fact"; false));
 val _ = check "a global instance of the other side has the rule after the merge"
-  (has "Merge2_B.wj" ["concept (m0.part (w.v wj) ?A)", "\<or> ?x = ?x"]);
+  (one_name "wj" ["concept (m0.part (w.v wj) ?A)", "\<or> ?x = ?x"] ".w.v.m0.part.");
 val _ = check "a view of the other side onto w has the rule after the merge"
-  (has "Merge2_B.q0.q" ["concept (m0.part (w.v (q0.q", "\<or> ?x = ?x"]);
+  (one_name "q0.q" ["concept (m0.part (w.v (q0.q ?\<S>)) ?A)", "\<or> ?x = ?x"] ".w.v.m0.part.");
 val _ = check "a site declared after the merge has the rule of the other side"
-  (has "Merge2_C.wn2" ["concept (m0.part (w.v wn2) ?A)", "\<or> id ?x = ?x"]);
+  (one_name "wn2" ["concept (m0.part (w.v wn2) ?A)", "\<or> id ?x = ?x"] ".w.v.m0.part.");
 (*r_B is the marked rule from before the merge whose name no later rule has taken*)
 val _ = check "a site of the concept of that view, declared after the merge: one name for a rule from before it"
   (one_name "qn" ["concept (m0.part (w.v (q0.q qn)) ?A)", "\<or> id ?x = ?x"] ".w.v.m0.part.");

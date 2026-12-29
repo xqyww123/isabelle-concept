@@ -471,8 +471,9 @@ ML \<open>
 \<close>
 end
 
-text \<open>At an instance without a condition, a site that holds copies, of_concept _ gives the copy
-  that the site holds, so that a deletion through it reaches the declared copy.\<close>
+text \<open>At an instance without a condition, a site that holds copies, the short name means the copy
+  that the instance has by a name, which the site holds, and of_concept _ gives it without its
+  mark, so that a deletion through it reaches the declared copy.\<close>
 
 lemma (in group) l_inv_s [simp]:
   "x \<in> monoid.carrier (group.monoid \<S>) \<Longrightarrow>
@@ -493,7 +494,8 @@ ML \<open>
 end
 
 text \<open>The import gains a rule after the copy is stored, so that a copy made now differs from
-  the stored one: of_concept _ still gives the stored one.\<close>
+  the stored one: of_concept _ on the copy by the short name still gives that copy, the stored
+  one.\<close>
 
 definition tick :: "'a \<Rightarrow> 'a" where "tick x = x"
 

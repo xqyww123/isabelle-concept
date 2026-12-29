@@ -706,7 +706,7 @@ proof -
     val ctxt = \<^context>;
     val goal = ["x \<in> dm.carrier dg2 \<Longrightarrow> dm.mult dg1 y x = dm.mult dg1 z x \<longleftrightarrow> y = z"];
     val _ = check "dg2: the copy has a name"
-      (is_some (Concept_Import.name_of_copy \<^theory> 1 d_cancel \<^prop>\<open>dcm dg2\<close>));
+      (is_some (Concept_Import.name_of_copy \<^theory> d_cancel \<^prop>\<open>dcm dg2\<close>));
     val _ = check "dg2: an estimate"
       (AList.lookup (op aconv) (d_estimates ctxt @{thms a} goal) \<^term>\<open>dg2\<close>
         |> Option.join |> is_some);
@@ -767,6 +767,188 @@ val _ = check "dm.dcen dg1: the use is recorded"
     {rule = ("Dynamic_Import_Test.dcm.d_cancel", 0), concept = "Dynamic_Import_Test.dcm",
      term = Concept_Type.selector_form \<^context> \<^term>\<open>dm.dcen dg1\<close>});
 val _ = Concept_Import_Cache.reset ();
+\<close>
+
+
+section \<open>A rule written in the theory with its concept premise second\<close>
+
+text \<open>its note has the premise in front (3.7 of CONCEPT_DESIGN_E_IMPORT.md), and the rule as
+  written finds the name of its copy: at \<open>md 5\<close>, a site with a parameter, the trigger offers
+  nothing beside the copy with the name, the copy for a tool is by the name, and no use is
+  recorded\<close>
+
+consts tlw :: "'a \<Rightarrow> 'a"
+
+lemma tl_third [simp]:
+  "good x \<Longrightarrow> monoid G \<Longrightarrow> monoid.mult G (tlw (tlw x)) (monoid.one G) = tlw (tlw x)"
+  sorry
+
+ML \<open>
+val _ = check "premise second: the name of the copy at md 5"
+  (Concept_Import.name_of_copy \<^theory> @{thm tl_third} \<^prop>\<open>monoid (md 5)\<close> =
+    SOME ("Dynamic_Import_Test.md.monoid.tl_third", 0));
+val _ = check "premise second: not offered beside the copy with the name"
+  (offered (Config.put Concept_Import_Cache.enabled false \<^context>)
+      @{thms tl_third md.monoid.tl_third} ["g 5 (tlw (tlw x)) 0 = y"] =
+    [("l_one", "(md 5)"), ("good_mult", "(md 5)")]);
+val _ = check "premise second: the copy for a tool, by the name"
+  (case copy \<^context> @{thm tl_third} "monoid (md 5)" of
+    SOME (c as {name, attribute = NONE, ...}) =>
+      #1 name = "Dynamic_Import_Test.md.monoid.tl_third" andalso cited \<^context> c
+  | _ => false);
+\<close>
+
+lemma True
+proof -
+  note tl_third[of_concept "monoid (md 5)"] monoid.l_one[of_concept "monoid (md 5)"]
+  show ?thesis ..
+qed
+
+ML \<open>
+val _ = check "premise second: no use recorded, one for a rule without a name"
+  (not (Concept_Import_Cache.is_used \<^context>
+      {rule = ("Dynamic_Import_Test.tl_third", 0), concept = "Dynamic_Import_Test.monoid",
+       term = \<^term>\<open>md 5\<close>}) andalso
+    used \<^term>\<open>md 5\<close> "l_one");
+val _ = Concept_Import_Cache.reset ();
+\<close>
+
+
+section \<open>A hundred rules with names at one site\<close>
+
+text \<open>each of \<open>k1\<close> to \<open>k100\<close> has a copy with a name at \<open>zq\<close>, so the trigger offers none of
+  them, whether the pool has those copies or not; \<open>k0\<close>, which has no declaration and no copy
+  there, is offered\<close>
+
+consts sc :: "nat \<Rightarrow> 'a \<Rightarrow> 'a"
+definition qf :: "int \<Rightarrow> int \<Rightarrow> int" where "qf x y = x + y + 1"
+definition qe :: int where "qe = -1"
+
+concept 'a pm = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + one :: 'a
+
+concept_instance zq: pm
+  where carrier = "UNIV :: int set" (transparent)  mult = qf (transparent)  one = qe (transparent)
+  sorry
+
+lemma (in pm) k0: "pm.mult \<S> (sc 0 x) (pm.one \<S>) = sc 0 x" sorry
+lemma (in pm) k1 [simp]: "pm.mult \<S> (sc 1 x) (pm.one \<S>) = sc 1 x" sorry
+lemma (in pm) k2 [simp]: "pm.mult \<S> (sc 2 x) (pm.one \<S>) = sc 2 x" sorry
+lemma (in pm) k3 [simp]: "pm.mult \<S> (sc 3 x) (pm.one \<S>) = sc 3 x" sorry
+lemma (in pm) k4 [simp]: "pm.mult \<S> (sc 4 x) (pm.one \<S>) = sc 4 x" sorry
+lemma (in pm) k5 [simp]: "pm.mult \<S> (sc 5 x) (pm.one \<S>) = sc 5 x" sorry
+lemma (in pm) k6 [simp]: "pm.mult \<S> (sc 6 x) (pm.one \<S>) = sc 6 x" sorry
+lemma (in pm) k7 [simp]: "pm.mult \<S> (sc 7 x) (pm.one \<S>) = sc 7 x" sorry
+lemma (in pm) k8 [simp]: "pm.mult \<S> (sc 8 x) (pm.one \<S>) = sc 8 x" sorry
+lemma (in pm) k9 [simp]: "pm.mult \<S> (sc 9 x) (pm.one \<S>) = sc 9 x" sorry
+lemma (in pm) k10 [simp]: "pm.mult \<S> (sc 10 x) (pm.one \<S>) = sc 10 x" sorry
+lemma (in pm) k11 [simp]: "pm.mult \<S> (sc 11 x) (pm.one \<S>) = sc 11 x" sorry
+lemma (in pm) k12 [simp]: "pm.mult \<S> (sc 12 x) (pm.one \<S>) = sc 12 x" sorry
+lemma (in pm) k13 [simp]: "pm.mult \<S> (sc 13 x) (pm.one \<S>) = sc 13 x" sorry
+lemma (in pm) k14 [simp]: "pm.mult \<S> (sc 14 x) (pm.one \<S>) = sc 14 x" sorry
+lemma (in pm) k15 [simp]: "pm.mult \<S> (sc 15 x) (pm.one \<S>) = sc 15 x" sorry
+lemma (in pm) k16 [simp]: "pm.mult \<S> (sc 16 x) (pm.one \<S>) = sc 16 x" sorry
+lemma (in pm) k17 [simp]: "pm.mult \<S> (sc 17 x) (pm.one \<S>) = sc 17 x" sorry
+lemma (in pm) k18 [simp]: "pm.mult \<S> (sc 18 x) (pm.one \<S>) = sc 18 x" sorry
+lemma (in pm) k19 [simp]: "pm.mult \<S> (sc 19 x) (pm.one \<S>) = sc 19 x" sorry
+lemma (in pm) k20 [simp]: "pm.mult \<S> (sc 20 x) (pm.one \<S>) = sc 20 x" sorry
+lemma (in pm) k21 [simp]: "pm.mult \<S> (sc 21 x) (pm.one \<S>) = sc 21 x" sorry
+lemma (in pm) k22 [simp]: "pm.mult \<S> (sc 22 x) (pm.one \<S>) = sc 22 x" sorry
+lemma (in pm) k23 [simp]: "pm.mult \<S> (sc 23 x) (pm.one \<S>) = sc 23 x" sorry
+lemma (in pm) k24 [simp]: "pm.mult \<S> (sc 24 x) (pm.one \<S>) = sc 24 x" sorry
+lemma (in pm) k25 [simp]: "pm.mult \<S> (sc 25 x) (pm.one \<S>) = sc 25 x" sorry
+lemma (in pm) k26 [simp]: "pm.mult \<S> (sc 26 x) (pm.one \<S>) = sc 26 x" sorry
+lemma (in pm) k27 [simp]: "pm.mult \<S> (sc 27 x) (pm.one \<S>) = sc 27 x" sorry
+lemma (in pm) k28 [simp]: "pm.mult \<S> (sc 28 x) (pm.one \<S>) = sc 28 x" sorry
+lemma (in pm) k29 [simp]: "pm.mult \<S> (sc 29 x) (pm.one \<S>) = sc 29 x" sorry
+lemma (in pm) k30 [simp]: "pm.mult \<S> (sc 30 x) (pm.one \<S>) = sc 30 x" sorry
+lemma (in pm) k31 [simp]: "pm.mult \<S> (sc 31 x) (pm.one \<S>) = sc 31 x" sorry
+lemma (in pm) k32 [simp]: "pm.mult \<S> (sc 32 x) (pm.one \<S>) = sc 32 x" sorry
+lemma (in pm) k33 [simp]: "pm.mult \<S> (sc 33 x) (pm.one \<S>) = sc 33 x" sorry
+lemma (in pm) k34 [simp]: "pm.mult \<S> (sc 34 x) (pm.one \<S>) = sc 34 x" sorry
+lemma (in pm) k35 [simp]: "pm.mult \<S> (sc 35 x) (pm.one \<S>) = sc 35 x" sorry
+lemma (in pm) k36 [simp]: "pm.mult \<S> (sc 36 x) (pm.one \<S>) = sc 36 x" sorry
+lemma (in pm) k37 [simp]: "pm.mult \<S> (sc 37 x) (pm.one \<S>) = sc 37 x" sorry
+lemma (in pm) k38 [simp]: "pm.mult \<S> (sc 38 x) (pm.one \<S>) = sc 38 x" sorry
+lemma (in pm) k39 [simp]: "pm.mult \<S> (sc 39 x) (pm.one \<S>) = sc 39 x" sorry
+lemma (in pm) k40 [simp]: "pm.mult \<S> (sc 40 x) (pm.one \<S>) = sc 40 x" sorry
+lemma (in pm) k41 [simp]: "pm.mult \<S> (sc 41 x) (pm.one \<S>) = sc 41 x" sorry
+lemma (in pm) k42 [simp]: "pm.mult \<S> (sc 42 x) (pm.one \<S>) = sc 42 x" sorry
+lemma (in pm) k43 [simp]: "pm.mult \<S> (sc 43 x) (pm.one \<S>) = sc 43 x" sorry
+lemma (in pm) k44 [simp]: "pm.mult \<S> (sc 44 x) (pm.one \<S>) = sc 44 x" sorry
+lemma (in pm) k45 [simp]: "pm.mult \<S> (sc 45 x) (pm.one \<S>) = sc 45 x" sorry
+lemma (in pm) k46 [simp]: "pm.mult \<S> (sc 46 x) (pm.one \<S>) = sc 46 x" sorry
+lemma (in pm) k47 [simp]: "pm.mult \<S> (sc 47 x) (pm.one \<S>) = sc 47 x" sorry
+lemma (in pm) k48 [simp]: "pm.mult \<S> (sc 48 x) (pm.one \<S>) = sc 48 x" sorry
+lemma (in pm) k49 [simp]: "pm.mult \<S> (sc 49 x) (pm.one \<S>) = sc 49 x" sorry
+lemma (in pm) k50 [simp]: "pm.mult \<S> (sc 50 x) (pm.one \<S>) = sc 50 x" sorry
+lemma (in pm) k51 [simp]: "pm.mult \<S> (sc 51 x) (pm.one \<S>) = sc 51 x" sorry
+lemma (in pm) k52 [simp]: "pm.mult \<S> (sc 52 x) (pm.one \<S>) = sc 52 x" sorry
+lemma (in pm) k53 [simp]: "pm.mult \<S> (sc 53 x) (pm.one \<S>) = sc 53 x" sorry
+lemma (in pm) k54 [simp]: "pm.mult \<S> (sc 54 x) (pm.one \<S>) = sc 54 x" sorry
+lemma (in pm) k55 [simp]: "pm.mult \<S> (sc 55 x) (pm.one \<S>) = sc 55 x" sorry
+lemma (in pm) k56 [simp]: "pm.mult \<S> (sc 56 x) (pm.one \<S>) = sc 56 x" sorry
+lemma (in pm) k57 [simp]: "pm.mult \<S> (sc 57 x) (pm.one \<S>) = sc 57 x" sorry
+lemma (in pm) k58 [simp]: "pm.mult \<S> (sc 58 x) (pm.one \<S>) = sc 58 x" sorry
+lemma (in pm) k59 [simp]: "pm.mult \<S> (sc 59 x) (pm.one \<S>) = sc 59 x" sorry
+lemma (in pm) k60 [simp]: "pm.mult \<S> (sc 60 x) (pm.one \<S>) = sc 60 x" sorry
+lemma (in pm) k61 [simp]: "pm.mult \<S> (sc 61 x) (pm.one \<S>) = sc 61 x" sorry
+lemma (in pm) k62 [simp]: "pm.mult \<S> (sc 62 x) (pm.one \<S>) = sc 62 x" sorry
+lemma (in pm) k63 [simp]: "pm.mult \<S> (sc 63 x) (pm.one \<S>) = sc 63 x" sorry
+lemma (in pm) k64 [simp]: "pm.mult \<S> (sc 64 x) (pm.one \<S>) = sc 64 x" sorry
+lemma (in pm) k65 [simp]: "pm.mult \<S> (sc 65 x) (pm.one \<S>) = sc 65 x" sorry
+lemma (in pm) k66 [simp]: "pm.mult \<S> (sc 66 x) (pm.one \<S>) = sc 66 x" sorry
+lemma (in pm) k67 [simp]: "pm.mult \<S> (sc 67 x) (pm.one \<S>) = sc 67 x" sorry
+lemma (in pm) k68 [simp]: "pm.mult \<S> (sc 68 x) (pm.one \<S>) = sc 68 x" sorry
+lemma (in pm) k69 [simp]: "pm.mult \<S> (sc 69 x) (pm.one \<S>) = sc 69 x" sorry
+lemma (in pm) k70 [simp]: "pm.mult \<S> (sc 70 x) (pm.one \<S>) = sc 70 x" sorry
+lemma (in pm) k71 [simp]: "pm.mult \<S> (sc 71 x) (pm.one \<S>) = sc 71 x" sorry
+lemma (in pm) k72 [simp]: "pm.mult \<S> (sc 72 x) (pm.one \<S>) = sc 72 x" sorry
+lemma (in pm) k73 [simp]: "pm.mult \<S> (sc 73 x) (pm.one \<S>) = sc 73 x" sorry
+lemma (in pm) k74 [simp]: "pm.mult \<S> (sc 74 x) (pm.one \<S>) = sc 74 x" sorry
+lemma (in pm) k75 [simp]: "pm.mult \<S> (sc 75 x) (pm.one \<S>) = sc 75 x" sorry
+lemma (in pm) k76 [simp]: "pm.mult \<S> (sc 76 x) (pm.one \<S>) = sc 76 x" sorry
+lemma (in pm) k77 [simp]: "pm.mult \<S> (sc 77 x) (pm.one \<S>) = sc 77 x" sorry
+lemma (in pm) k78 [simp]: "pm.mult \<S> (sc 78 x) (pm.one \<S>) = sc 78 x" sorry
+lemma (in pm) k79 [simp]: "pm.mult \<S> (sc 79 x) (pm.one \<S>) = sc 79 x" sorry
+lemma (in pm) k80 [simp]: "pm.mult \<S> (sc 80 x) (pm.one \<S>) = sc 80 x" sorry
+lemma (in pm) k81 [simp]: "pm.mult \<S> (sc 81 x) (pm.one \<S>) = sc 81 x" sorry
+lemma (in pm) k82 [simp]: "pm.mult \<S> (sc 82 x) (pm.one \<S>) = sc 82 x" sorry
+lemma (in pm) k83 [simp]: "pm.mult \<S> (sc 83 x) (pm.one \<S>) = sc 83 x" sorry
+lemma (in pm) k84 [simp]: "pm.mult \<S> (sc 84 x) (pm.one \<S>) = sc 84 x" sorry
+lemma (in pm) k85 [simp]: "pm.mult \<S> (sc 85 x) (pm.one \<S>) = sc 85 x" sorry
+lemma (in pm) k86 [simp]: "pm.mult \<S> (sc 86 x) (pm.one \<S>) = sc 86 x" sorry
+lemma (in pm) k87 [simp]: "pm.mult \<S> (sc 87 x) (pm.one \<S>) = sc 87 x" sorry
+lemma (in pm) k88 [simp]: "pm.mult \<S> (sc 88 x) (pm.one \<S>) = sc 88 x" sorry
+lemma (in pm) k89 [simp]: "pm.mult \<S> (sc 89 x) (pm.one \<S>) = sc 89 x" sorry
+lemma (in pm) k90 [simp]: "pm.mult \<S> (sc 90 x) (pm.one \<S>) = sc 90 x" sorry
+lemma (in pm) k91 [simp]: "pm.mult \<S> (sc 91 x) (pm.one \<S>) = sc 91 x" sorry
+lemma (in pm) k92 [simp]: "pm.mult \<S> (sc 92 x) (pm.one \<S>) = sc 92 x" sorry
+lemma (in pm) k93 [simp]: "pm.mult \<S> (sc 93 x) (pm.one \<S>) = sc 93 x" sorry
+lemma (in pm) k94 [simp]: "pm.mult \<S> (sc 94 x) (pm.one \<S>) = sc 94 x" sorry
+lemma (in pm) k95 [simp]: "pm.mult \<S> (sc 95 x) (pm.one \<S>) = sc 95 x" sorry
+lemma (in pm) k96 [simp]: "pm.mult \<S> (sc 96 x) (pm.one \<S>) = sc 96 x" sorry
+lemma (in pm) k97 [simp]: "pm.mult \<S> (sc 97 x) (pm.one \<S>) = sc 97 x" sorry
+lemma (in pm) k98 [simp]: "pm.mult \<S> (sc 98 x) (pm.one \<S>) = sc 98 x" sorry
+lemma (in pm) k99 [simp]: "pm.mult \<S> (sc 99 x) (pm.one \<S>) = sc 99 x" sorry
+lemma (in pm) k100 [simp]: "pm.mult \<S> (sc 100 x) (pm.one \<S>) = sc 100 x" sorry
+
+ML \<open>
+val _ =
+  let
+    val ctxt = Config.put Concept_Import_Cache.enabled false \<^context>;
+    fun thms prefix = map (fn i => Proof_Context.get_thm ctxt (prefix ^ string_of_int i));
+    val ks = thms "pm.k" (0 upto 100);
+    val named = thms "zq.k" (1 upto 100);
+    val goal = ["qf (sc 1 x) qe = y"];
+  in
+    check "a hundred rules: each has the name at zq"
+      (map (fn i => Concept_Import.name_of_copy \<^theory> (nth ks i) \<^prop>\<open>pm zq\<close>) (1 upto 100) =
+        map (fn i => SOME ("Dynamic_Import_Test.zq.pm.k" ^ string_of_int i, 0)) (1 upto 100));
+    check_offered "a hundred rules, the copies with the names not in the pool" ctxt ks goal
+      [("k0", "pm zq")];
+    check_offered "a hundred rules and their copies with the names" ctxt (ks @ named) goal
+      [("k0", "pm zq")]
+  end;
 \<close>
 
 end
