@@ -1839,7 +1839,7 @@ fun keep_contextual_simpset ctxt =
   Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept) ctxt;
 
 (*What a caller asks of one run of the selector Simpset.  values: that the run reads the values
-  of all instances, or of these ones, by their constants: where a leaf does not unfold and where
+  of all instances, or of these ones, by their constants: where a field does not unfold and where
   the user's simp does not use a source; only for runs whose result is not stored as a rule or a
   form.  all_concept_facts: that the run hands every concept fact that is a condition to the
   search, as every run hands concept t (is_concept_condition); for the pass that makes a copy
@@ -1859,15 +1859,15 @@ structure Request = Proof_Data
   fun init _ = {requested = nothing, in_force = nothing};
 );
 
-fun request f =
+fun map_requested f =
   Request.map (fn {requested, in_force} => {requested = f requested, in_force = in_force});
 
 fun request_values values =
-  request (fn {all_concept_facts, ...} =>
+  map_requested (fn {all_concept_facts, ...} =>
     {values = SOME values, all_concept_facts = all_concept_facts});
 
 val request_all_concept_facts =
-  request (fn {values, ...} => {values = values, all_concept_facts = true});
+  map_requested (fn {values, ...} => {values = values, all_concept_facts = true});
 
 fun put_request_in_force ctxt =
   Request.put {requested = nothing, in_force = #requested (Request.get ctxt)} ctxt;

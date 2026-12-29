@@ -51,20 +51,23 @@ fun copies ctxt site =
     val _ = out ("  copies at " ^ site ^ ": " ^ commas cs);
   in cs end;
 
-(*whether simp proves the goal, the copies held at these sites taken out first; the subgoals
-  left are written*)
-fun by_simp ctxt without s =
+(*the subgoals that simp leaves of the goal, written, the copies held at these sites taken out
+  first; NONE where simp changes nothing*)
+fun left ctxt without s =
   let
     val ctxt' = Simplifier.del_simps (maps (copies_at ctxt) without) ctxt;
     val g = Thm.cterm_of ctxt (Syntax.read_prop ctxt s);
   in
-    (case Seq.pull (CHANGED_PROP (asm_full_simp_tac ctxt' 1) (Goal.init g)) of
-      SOME (st, _) =>
-        (if Thm.nprems_of st = 0 then ()
-         else out ("  left: " ^ space_implode "; " (map (shown_term ctxt) (Thm.prems_of st)));
-         Thm.nprems_of st = 0)
-    | NONE => (out "  no change"; false))
+    Seq.pull (CHANGED_PROP (asm_full_simp_tac ctxt' 1) (Goal.init g))
+    |> Option.map (map (shown_term ctxt) o Thm.prems_of o #1)
   end;
+
+(*whether simp proves the goal; the subgoals left are written*)
+fun by_simp ctxt without s =
+  (case left ctxt without s of
+    SOME [] => true
+  | SOME gs => (out ("  left: " ^ space_implode "; " gs); false)
+  | NONE => (out "  no change"; false));
 
 fun finish () =
   (out ("failures: " ^ string_of_int (length (! failures)));
@@ -131,12 +134,13 @@ lemma (in ring) one_Unit [simp]: "one \<in> Units \<S>"
 ML \<open>
   val ctxt = \<^context>;
   val _ = CFR.check "the user's rules alone write 1 \<in> Units rat_ring as 1 \<in> nonzero rat_ring"
-    (not (CFR.by_simp (Simplifier.add_simps @{thms field_Units field_rat}
-        (Raw_Simplifier.clear_simpset ctxt)) [] "(1::rat) \<in> Units rat_ring"));
+    (CFR.left (Simplifier.add_simps @{thms field_Units field_rat}
+        (Raw_Simplifier.clear_simpset ctxt)) [] "(1::rat) \<in> Units rat_ring"
+      = SOME ["1 \<in> nonzero rat_ring"]);
   val _ = CFR.check "rat_ring: the copy keeps Units rat_ring (the cost, signed)"
     (CFR.copies ctxt "rat_ring" = ["1 \<in> Units rat_ring"]);
   val _ = CFR.check "rat_ring: 1 \<in> Units rat_ring is not proved by simp"
-    (not (CFR.by_simp ctxt [] "(1::rat) \<in> Units rat_ring"));
+    (CFR.left ctxt [] "(1::rat) \<in> Units rat_ring" = SOME ["1 \<in> nonzero rat_ring"]);
   val _ = CFR.check "rat_ring_remedy: the copy is written on nonzero rat_ring_remedy"
     (CFR.copies ctxt "rat_ring_remedy" = ["1 \<in> nonzero rat_ring_remedy"]);
   val _ = CFR.check "rat_ring_remedy: 1 \<in> Units rat_ring_remedy by simp"

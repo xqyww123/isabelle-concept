@@ -198,8 +198,9 @@ ML \<open>
 
 section \<open>A fact handed to of_concept, with the condition in front and without it\<close>
 
-text \<open>With fld ?S or rng ?S in front the condition is given; posn ?n is no concept fact, and
-  pm.rewrites is no selector equation of the pass; without a premise nothing changes\<close>
+text \<open>With fld ?S or rng ?S in front the condition is given; the condition posn ?n of
+  pm.rewrites is no concept fact, so the pass simplifies it and closes it from the premise, as
+  before; without a premise nothing changes\<close>
 
 lemmas q1_f = mon.q1[of_concept "fld ?S \<Longrightarrow> mon (rng.mm ?S)"]
 lemmas q2_r = mon.q2[of_concept "rng ?S \<Longrightarrow> mon (rng.mm ?S)"]
