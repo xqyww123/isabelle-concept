@@ -194,7 +194,12 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     concept_extraction make of them, delete and say (Entailment_Storage_Test,
     Entailment_Registration_Test; CONCEPT_DESIGN_B_REASONING.md 30); what the two attributes
     make of forward-use rules, and say (Forward_Use_Rules_Test; CONCEPT_DESIGN_B_REASONING.md
-    28).  The proofs
+    28).  And the record Concept.template_rules for the template rules package: the hook of
+    indexed facts that it alone holds, and how a concept fact becomes known before the templates
+    run (Indexed_Facts_Test), the post-processing of an instance (Post_Processing_Test) and the
+    rules by which a concept fact fits the trigger premises of template rules, with their cache
+    (Fitting_Test; CONCEPT_TEMPLATE_RULES_RECORD_PLAN.md 4); the world of Post_Processing_Test
+    states rules with sorry.  The proofs
     are checked in place, so that the warnings in them are counted under their section.
   "
   options [parallel_proofs = 0]
@@ -219,6 +224,10 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     G6_Extended_Held
     G7_Procedure_Held
     G8_Entry
+    Indexed_Facts_Test
+    Fitting_Test
+  theories [quick_and_dirty]
+    Post_Processing_Test
 
 session Concept_Item_Rules_Test in "Item_Rules" = Concept +
   description "

@@ -76,6 +76,9 @@ sig
   (*those that the user registered by which the search gets this concept from another*)
   val registered_to: theory -> string -> {thm: thm, name: Thm_Name.T} list
   val rows_in_search: theory -> string -> string list
+  (*the closure of the registered entailments: a change of them gives a value that is not
+    pointer_eq to the old one*)
+  val registered_closure: theory -> {distance: int, path: term list} Symtab.table Symtab.table
   val register_entailment: term -> thm -> theory -> theory
   val delete_entailment: term -> theory -> theory
   val view_rules: theory -> string -> {rule: thm, concept: string, views: string list} list
@@ -96,6 +99,8 @@ sig
     string list
   val gives_along_parent_edges: theory -> string * term -> string * term -> bool
   val steps_in_search: theory -> string * term -> term -> (string * step list) list
+  val along_parent_edges_in_search: (term -> bool) -> theory -> string * term ->
+    (string * term * step list) list
   val given_in_search: theory -> string * term -> term -> string list
   val dest_fact: theory -> term -> (string * string * term) option
   (*the parent edge that a proposition about the structure is: its concept and views*)
@@ -963,6 +968,8 @@ fun rows_in_search thy N =
       distinct (op =) (ancestor_names thy N @ maps (Symtab.keys o #3) sources)
       |> remove (op =) N);
 
+val registered_closure = #closure o Data.get;
+
 (*the registered entailments changed by f, their closure made again where they change*)
 fun map_registered f =
   Data.map (fn {concepts, entailments, prefixes, given, registered, closure} =>
@@ -1268,6 +1275,10 @@ fun gives_along_parent_edges thy (C, t0) (D, u0) =
   the user registers*)
 fun steps_in_search thy = steps_along_parent_edges (rows_in_search thy) thy;
 fun given_in_search thy fact u = map #1 (steps_in_search thy fact u);
+
+(*the concept facts of along_parent_edges as the search reads them, by rows_in_search*)
+fun along_parent_edges_in_search follows thy =
+  fewest_steps o walk (rows_in_search thy) (K true) follows thy;
 
 (*The term a premise of the predicate concept reads from the given structure.*)
 fun base_premise_term thy s t =

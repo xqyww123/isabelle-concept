@@ -1348,23 +1348,10 @@ fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: p
       val (u', filled) = if in_note then take_off filled' else (u, filled');
       (*the variables of the place stay fixed; the pass is silent, a loop warning included, and
         hands every concept fact that is a condition to the search (6.4)*)
-      fun rewrite th =
-        let
-          val {context = ctxt', freeze, thaw_thm, ...} =
-            Concept_Type.fix_schematics ctxt [Thm.prop_of th];
-          val frozen = freeze th;
-          val pass =
-            Context_Position.set_visible false ctxt' |> Concept_Type.request_all_concept_facts;
-        in thaw_thm (the_default frozen (Concept_Type.selector_simplify pass frozen)) end;
+      val rewrite = Concept_Type.selector_simplify_fixed ctxt;
       (*the pass of the terms: the premises of the rule as filled, then the terms*)
       val rewritten_terms =
-        if null terms' then []
-        else
-          Conjunction.intr_balanced (map (Drule.mk_term o Thm.cterm_of ctxt) terms')
-          |> fold_rev Thm.implies_intr (Thm.cprems_of filled)
-          |> rewrite
-          |> Thm.concl_of |> Logic.dest_conjunction_balanced (length terms')
-          |> map Logic.dest_term;
+        Concept_Type.selector_simplify_terms ctxt (Thm.cprems_of filled) terms';
       val subscripted = subscript_premises ctxt thaw filled;
       fun is_cong th = not (null (cong_left ctxt th));
       (*a rule with a subscript premise: the first form that is an extended cong rule, of the
@@ -1386,14 +1373,7 @@ fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: p
                   |> distinct Thm.eq_thm_prop |> find_first is_cong |> the_default first
                 end)
         end;
-      (*True taken out of the inside of each premise, not out of the chain of the premises;
-        then the premises that are True, by their positions, the last first*)
-      val trued =
-        Conv.fconv_rule (Conv.prems_conv ~1 (Concept_Type.meta_true_conv ctxt)) rewritten;
-      val true_at =
-        map_index I (Thm.prems_of trued)
-        |> map_filter (fn (k, prem) => if prem aconv \<^prop>\<open>True\<close> then SOME k else NONE);
-      val within = fold_rev (fn k => fn th => @{thm TrueI} RSN (k + 1, th)) true_at trued;
+      val (within, true_at) = Concept_Type.prune_true_premises ctxt rewritten;
       (*the premises are those of the rule but premise i, the own ones in the same order (but
         where a subscript premise has become equations)*)
       val own = map (not o Concept_Reasoner.is_concept_premise thy) (Thm.prems_of rewritten);

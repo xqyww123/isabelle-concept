@@ -6,9 +6,9 @@ instantiate the schematic variables of the conclusion of its subgoal from the co
 the proof has, with the solver concept_fact of the simpset of the theory, and the proof method
 concept_fact on it; the attribute [[concept_fact "P"]], and name_of, which prints it for a
 proposition; the decision on the host premise of an instance; whether the rules of a context
-cover a lemma.  This attribute and of_concept have the same entrance, prove_proposition.  It
-reads the text of the proposition and proves that by prove_prop.  The fact trigger of
-Sledgehammer offers the results of the same search to MePo.
+cover a lemma; the post-processing of a template instance.  This attribute and of_concept have
+the same entrance, prove_proposition.  It reads the text of the proposition and proves that by
+prove_prop.  The fact trigger of Sledgehammer offers the results of the same search to MePo.
 *)
 
 signature CONCEPT_FACT =
@@ -33,6 +33,8 @@ sig
   type rule = Concept_Search.rule
   datatype covering = Not_Covered | No_Rule | By_Rules of rule list
   val covering: Proof.context -> thm -> covering
+  (*the field post_processing of Concept.template_rules*)
+  val post_processing: Proof.context -> thm -> morphism
 end;
 
 structure Concept_Fact: CONCEPT_FACT =
@@ -1016,6 +1018,69 @@ fun covering ctxt0 th0 =
       NONE => if extraction () then rules_taken {apart = true} else NONE
     | taken => taken)
     |> (fn NONE => Not_Covered | SOME [] => No_Rule | SOME rules => By_Rules rules)
+  end;
+
+
+
+(** the post-processing of a template instance **)
+
+(*each concept premise of th without a schematic term variable that the search proves, removed:
+  concept_fact_tac at it as a subgoal of th, the last first; with the positions of those
+  removed, from 1*)
+fun remove_proved_premises ctxt th =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val tac =
+      concept_fact_tac
+        {instantiate = false, conditions = false, max_distance = NONE, warn_goal_limit = false}
+        ctxt;
+    fun remove (i, prem) (th', removed) =
+      if Intro.is_concept_premise thy prem andalso not (Term.exists_subterm is_Var prem) then
+        (case Seq.pull (tac i th') of
+          SOME (th'', _) => (th'', i :: removed)
+        | NONE => (th', removed))
+      else (th', removed);
+  in fold_rev remove (map_index (fn (k, prem) => (k + 1, prem)) (Thm.prems_of th)) (th, []) end;
+
+(*The morphism for a template instance inst in ctxt, applied by the template rules package to
+  inst and to the values of its attribute list.  It maps inst to its post-processed form, made
+  once, and every other theorem to itself.  On inst: 1. remove_proved_premises; 2. the writing
+  with the selector Simpset, where it may change the theorem (may_rewrite, or an extended rule);
+  3. the premises that became True pruned; 4. the tags of Rule_Cases kept in step, and the name
+  hint.  A term that the selector Simpset may rewrite is written under the premises that step 1
+  leaves, as the arguments of a copy are; with them held only where needed
+  (Concept_Type.held_if_needed)*)
+fun post_processing ctxt inst =
+  let
+    fun may_rewrite t =
+      Concept_Type.selector_has_extended_rule ctxt orelse Concept_Type.may_rewrite ctxt t;
+    val removal = Lazy.lazy (fn () => remove_proved_premises ctxt inst);
+    val processed = Lazy.lazy (fn () =>
+      let
+        val (th1, removed) = Lazy.force removal;
+        val th2 =
+          if may_rewrite (Thm.prop_of th1) then Concept_Type.selector_simplify_fixed ctxt th1
+          else th1;
+        val (th3, true_at) = Concept_Type.prune_true_premises ctxt th2;
+        val left = subtract (op =) removed (1 upto Thm.nprems_of inst);
+        val fills = map (rpair ~1) (removed @ map (nth left) true_at);
+      in
+        if null fills andalso Thm.eq_thm_prop (th3, inst) then inst
+        else Rule_Attributes.keep_cases ctxt inst fills th3 |> Concept_Package.save_hint inst
+      end);
+    fun term t =
+      if not (may_rewrite t) then t
+      else
+        let
+          val prems = Thm.cprems_of (#1 (Lazy.force removal));
+          fun pass held ctxt' =
+            the_single
+              (Concept_Type.selector_simplify_terms ctxt' (if held then prems else []) [t]);
+        in if null prems then pass true ctxt else Concept_Type.held_if_needed pass ctxt end;
+  in
+    Morphism.morphism "Concept_Fact.post_processing"
+     {binding = [], typ = [], term = [K term],
+      fact = [K (map (fn th => if Thm.eq_thm_prop (th, inst) then Lazy.force processed else th))]}
   end;
 
 end;

@@ -4,6 +4,7 @@ session Concept = HOL +
     own, for fast opening in AI-driven autoformalization. Prototype.
   "
   sessions
+    Template_Rules
     Performant_Isabelle_ML
   theories
     Concept

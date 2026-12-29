@@ -14,8 +14,10 @@ added to the selector Simpset; the lookup table of the facts of a context, by wh
 are closed; extract_concepts, which takes given facts into both tables, as a function and as an
 attribute (on a theorem of a theory the attribute fills the intro table of the theory alone),
 and the function on the facts that a context indexes, which takes them where the option
-auto_concept_extraction is on; the handler of simp for the premises that the simplifier assumes;
-and what the check of the rules that cover a lemma (concept_fact.ML) asks of the table.
+auto_concept_extraction is on, called by the template rules package; the rules by which a
+concept fact fits the trigger premises of its template rules, kept in a cache; the handler of
+simp for the premises that the simplifier assumes; and what the check of the rules that cover a
+lemma (concept_fact.ML) asks of the table.
 *)
 
 (*** The intro table ***)
@@ -234,6 +236,8 @@ sig
   val auto_extraction: bool Config.T
   val extract_concepts: thm list -> Proof.context -> Proof.context
   val extract_concepts_for_minilang: Proof.context -> attribute option
+  (*the field indexed_facts of Concept.template_rules*)
+  val take_indexed: thm list -> Proof.context -> Proof.context
   val lookup_fact: Proof.context -> term -> thm option
   val lookup_candidates: Proof.context -> term -> thm list
   val lookup_table: Proof.context -> thm list
@@ -248,6 +252,8 @@ sig
   val is_rule: Proof.context -> entry -> bool
   (*Concept_Search.forward_rules*)
   val rules_on_fact: Proof.context -> term -> {thm: thm, name: Thm_Name.T} list
+  (*the field fitting of Concept.template_rules*)
+  val fitting: Proof.context -> thm -> thm list
 end;
 
 (*the form of a concept fact, sealed inside Concept_Reasoner*)
@@ -513,29 +519,11 @@ fun of_thm hold ctxt th0 =
                 (fn ctxt'' => Conv.fconv_rule (fact_conv selector ctxt'')) ctxt1
             |> Drule.implies_intr_list prems
           end;
-        (*Held premises reach the selector Simpset only through its prover, through procedures
-          other than the selector simprocs and through extended rules
-          (Concept_Type.unless_prover_called).  Where neither of the last two is in the
-          selector Simpset, no counter of the package is open and no Search_Counter is put, the
-          conclusion is brought into its form with nothing held, and that run is kept where it
-          did not call the prover.  Else, and where it did, whatever it then gave or raised, the
-          premises are held.  Under those counters the count must be that of the held run:
-          holding the premises is work they count, steps of the selector Simpset on the premises
-          and searches started where they enter the lookup table.  An exception raised before
-          any call passes: the held run would take the same steps and raise it too*)
         fun conclusion ctxt' th1 =
-          if Thm.no_prems th1 orelse not (Concept_Type.outside_work ctxt') orelse
-            is_some (Concept_Type.Search_Counter.get ctxt') orelse
-            Concept_Type.selector_has_procedure ctxt' orelse
-            Concept_Type.selector_has_extended_rule ctxt'
-          then conclusion_with true ctxt' th1
+          if Thm.no_prems th1 then conclusion_with true ctxt' th1
           else
-            (case
-              Concept_Type.unless_prover_called (fn ctxt'' => conclusion_with false ctxt'' th1)
-                ctxt'
-             of
-              SOME result => Exn.release result
-            | NONE => conclusion_with true ctxt' th1);
+            Concept_Type.held_if_needed (fn held => fn ctxt'' => conclusion_with held ctxt'' th1)
+              ctxt';
       in
         Concept_Type.fixing ctxt (Thm.prop_of th :: Thm.hyps_of th)
           (fn ctxt' => fn freeze => fn _ =>
@@ -3334,7 +3322,8 @@ fun has_forward_use_rules thy A =
 
 (*a theorem in the form of a fact that comes in, and a theorem opened at the conjunctions and
   universal quantifications of HOL at the head of its conclusion, with the rules that took each
-  part out or without them: as a forward step has them (forward_loop_detection.ML)*)
+  part out or without them: as a forward step has them (forward_loop_detection.ML of session
+  Template_Rules)*)
 val normal = Loop.normal;
 val open_moves = Loop.open_moves;
 val open_fact = Loop.open_fact;
@@ -4985,6 +4974,28 @@ fun path_asked thy path (C, t) =
     SOME concepts => Symtab.lookup concepts C = SOME true
   | NONE => false);
 
+(*For the rules K (V ?x) ==> ... that a concept fact K t gives, A and B the concepts owning the
+  types of t and of b, b being t below the views of major parents at its head, V the views from b
+  to t: the Free x of the type scheme of B, V x, and the fact K (V x) assumed; and the function
+  that discharges the assumption from a rule made of it.  On that scheme, as fill_concept_premise
+  fills a premise there*)
+fun assume_concept_fact ctxt (K, A, B) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val x = Free ("x", #scheme (Concept_Type.the_info thy B));
+    val t = the (Concept_Type.under_views_to thy A x);
+    val given = Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Concept_Package.holds K t));
+  in ((x, t, Thm.assume given), Thm.implies_intr given #> Drule.export_without_context) end;
+
+(*concept v from a concept fact on the major chain of v*)
+fun base_from ctxt v fact =
+  let
+    val base = Concept_Type.base_name (Proof_Context.theory_of ctxt);
+    val rule =
+      Thm.trivial (Thm.cterm_of ctxt
+        (HOLogic.mk_Trueprop (Concept_Package.holds base (Var (("M", 0), fastype_of v)))));
+  in the (Concept_Package.fill_concept_premise ctxt 1 rule fact) end;
+
 (*The fact root, in beta-eta normal form and without outer quantifiers, is taken apart in ctxt0.
   limit: of its count, and by how many symbols a proposition may be larger than the fact; the
   steps at the fact itself (stated), on its own fact, begin whatever the limit (13.2).
@@ -5624,16 +5635,8 @@ fun traverse
         val name = space_implode " " ["?entailment", K, base, A, B, D];
         fun make () =
           let
-            val x = Free ("x", #scheme (Concept_Type.the_info thy B));
-            fun up C = the (Concept_Type.under_views_to thy C x);
-            val given =
-              Thm.cterm_of ctxt0 (HOLogic.mk_Trueprop (Concept_Package.holds K (up A)));
-            val rule =
-              Thm.trivial (Thm.cterm_of ctxt0 (HOLogic.mk_Trueprop
-                (Concept_Package.holds base (Var (("M", 0), fastype_of (up D))))));
-            val th =
-              the (Concept_Package.fill_concept_premise ctxt0 1 rule (Thm.assume given))
-              |> Thm.implies_intr given |> Drule.export_without_context;
+            val ((x, _, fact), close) = assume_concept_fact ctxt0 (K, A, B);
+            val th = close (base_from ctxt0 (the (Concept_Type.under_views_to thy D x)) fact);
           in Unsynchronized.change base_steps (Symtab.update (name, th)); th end;
       in
         ((name, 0),
@@ -9128,19 +9131,18 @@ fun extract_concepts ths ctxt =
 
 val auto_extraction = Concept_Package.auto_extraction;
 
-(*Proof_Context.Indexed_Facts hands over each fact that a context indexes by its proposition:
-  the facts of a proof, the assumptions and notes of a statement or of an unnamed context, and
-  what a block exports.  Where auto_concept_extraction is on, each is taken as it comes; where
-  it is off, none is taken here, and each that has work is registered for the runs of simp that
-  assume it.  What the attributes concept_intro and extract_concepts have left in Taken_Out
-  enters the lookup table either way*)
+(*The template rules package hands over each fact that a context indexes by its proposition
+  (its function on Proof_Context.Indexed_Facts calls this one first, as the field indexed_facts
+  of Concept.template_rules): the facts of a proof, the assumptions and notes of a statement or
+  of an unnamed context, and what a block exports.  Where auto_concept_extraction is on, each is
+  taken as it comes; where it is off, none is taken here, and each that has work is registered
+  for the runs of simp that assume it.  What the attributes concept_intro and extract_concepts
+  have left in Taken_Out enters the lookup table either way*)
 fun take_indexed ths ctxt =
   if Config.get ctxt auto_extraction then extract_concepts ths ctxt
   else
     let val ctxt' = extract_concepts [] ctxt
     in register_premises (with_work (Proof_Context.theory_of ctxt') ths) ctxt' end;
-
-val _ = Theory.setup (Context.theory_map (Proof_Context.Indexed_Facts.add 0 take_indexed));
 
 (*The warning where an extract_concepts that the user wrote does nothing (3.5): th, normal as
   assumption destruction reads it, has a premise falling out of HOL, or the form of its
@@ -9241,6 +9243,80 @@ val _ =
 fun extract_concepts_for_minilang ctxt =
   if Config.get ctxt auto_extraction then NONE
   else SOME (Thm.declaration_attribute (extract_declaration {user = false} Position.none));
+
+
+
+(** the rules by which a concept fact fits the trigger premises of template rules **)
+
+(*The rules of the field fitting of Concept.template_rules at a concept fact C t, for the key
+  (C, A, B), A and B the concepts owning the types of t and of b, b being t below the views of
+  major parents at its head; the levels are b and the terms above it on the major chain.  First,
+  from the bottom up, those to the predicate concept at the levels below t, or at every level but
+  t where C is the base; then, in the walk's order, one to each concept fact on the levels that
+  along_parent_edges_in_search reaches, but C t itself.  No two have one conclusion*)
+fun make_fitting_rules ctxt (C, A, B) =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val base = Concept_Type.base_name thy;
+    val ((x, t, fact), close) = assume_concept_fact ctxt (C, A, B);
+    val levels = x :: Concept_Type.up_major_chain thy x;
+    val to_base =
+      if C = base then remove (op aconv) t levels
+      else take_prefix (fn v => not (v aconv t)) levels;
+    val reached =
+      Concept_Package.along_parent_edges_in_search (member (op aconv) levels) thy (C, t)
+      |> map_filter (fn (_, _, []) => NONE
+          | (_, _, steps) => SOME (Concept_Package.by_steps thy steps fact));
+  in map close (map (fn v => base_from ctxt v fact) to_base @ reached) end;
+
+(*The rules of make_fitting_rules by their key, while the closure of the registered entailments
+  is the same object and the asking theory contains the one that kept them: the rules read only
+  what the declarations of concepts write and that closure, and a rule is transferred only to a
+  theory that contains its own*)
+structure Fitting_Rules = Generation_Cache
+(
+  structure Key =
+  struct
+    type key = string * string * string;
+    fun ord ((C, A, B), (C', A', B')) =
+      prod_ord fast_string_ord (prod_ord fast_string_ord fast_string_ord)
+        ((C, (A, B)), (C', (A', B')));
+  end;
+  type dep =
+   {closure: {distance: int, path: term list} Symtab.table Symtab.table,
+    theory: Context.theory_id};
+  (*asked, kept*)
+  fun eq_dep ({closure, theory}: dep, {closure = closure', theory = theory'}: dep) =
+    pointer_eq (closure, closure') andalso Context.subthy_id (theory', theory);
+);
+
+val fitting_rules: Concept_Type.stored list Fitting_Rules.T = Fitting_Rules.make 256;
+
+(*The field fitting: for a part whose conclusion is a concept fact, its premises and schematic
+  variables included, the rules whose first premise it fits, those of make_fitting_rules; none
+  for a part that is no concept fact or whose structure has no concept type*)
+fun fitting ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val dep = {closure = Concept_Package.registered_closure thy, theory = Context.theory_id thy};
+    fun owner u = Option.map #1 (Concept_Type.owner_of_type thy (fastype_of u));
+    fun rules key =
+      (case Fitting_Rules.lookup fitting_rules (key, dep) of
+        SOME stored => map (Concept_Type.stored_in thy) stored
+      | NONE =>
+          let val made = make_fitting_rules ctxt key in
+            Fitting_Rules.insert fitting_rules [((key, dep), map Concept_Type.store made)];
+            made
+          end);
+  in
+    fn part =>
+      (case dest_fact thy (Thm.concl_of part) of
+        NONE => []
+      | SOME (C, _, t) =>
+          (case (owner t, owner (Concept_Type.below_major_views thy t)) of
+            (SOME A, SOME B) => rules (C, A, B)
+          | _ => []))
+  end;
 
 
 

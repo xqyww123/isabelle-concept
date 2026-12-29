@@ -1,5 +1,5 @@
 theory Concept
-  imports Main Performant_Isabelle_ML.Performant_Isabelle_ML
+  imports Template_Rules.Template_Rules Performant_Isabelle_ML.Performant_Isabelle_ML
   keywords "concept" :: thy_decl_block
     and "concept_instance" :: thy_goal_defn
     and "satisfies_concept_axioms" :: thy_goal
@@ -22,7 +22,6 @@ ML_file \<open>undetermined_types.ML\<close>
 ML_file \<open>concept_type.ML\<close>
 ML_file \<open>rule_attributes.ML\<close>
 ML_file \<open>concept_package.ML\<close>
-ML_file \<open>forward_loop_detection.ML\<close>
 ML_file \<open>concept_reasoner.ML\<close>
 ML_file \<open>concept_search.ML\<close>
 ML_file \<open>concept_fact.ML\<close>
@@ -129,6 +128,31 @@ val minilang =
 end;
 
 val _ = Theory.setup @{provide_feature Concept.minilang = Concept_Minilang.minilang};
+
+(*the record that the template rules package requests as Concept.template_rules
+  (concept_functions.ML of session Template_Rules)*)
+structure Concept_Template_Rules =
+struct
+
+val template_rules =
+ {indexed_facts = Concept_Reasoner.take_indexed,
+  post_processing = Concept_Fact.post_processing,
+  fitting = Concept_Reasoner.fitting,
+  block_of = fn ctxt =>
+    (case Concept_Package.place_of ctxt of
+      Concept_Package.In_Concept C => SOME ("concept", C)
+    | Concept_Package.In_Instance x => SOME ("instance", x)
+    | Concept_Package.Outside => NONE),
+  open_block = fn (kind, name) => fn thy =>
+    Named_Target.init_other []
+      (Concept_Package.target
+        ((if kind = "concept" then Concept_Package.concept_block
+          else Concept_Instance.instance_block) thy name)) thy};
+
+end;
+
+val _ =
+  Theory.setup @{provide_feature Concept.template_rules = Concept_Template_Rules.template_rules};
 \<close>
 
 end

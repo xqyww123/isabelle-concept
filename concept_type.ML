@@ -110,6 +110,9 @@ sig
   val has_meta_true_redex: term -> bool
   val meta_true_term: theory -> term -> term
   val selector_simplify: Proof.context -> thm -> thm option
+  val selector_simplify_fixed: Proof.context -> thm -> thm
+  val prune_true_premises: Proof.context -> thm -> thm * int list
+  val selector_simplify_terms: Proof.context -> cterm list -> term list -> term list
   val selector_rewrite_rules: Proof.context -> thm -> (term * thm) list
   val is_concept_condition: Proof.context -> term -> bool
   val simp_solvers_tac: Proof.context -> int -> tactic
@@ -157,6 +160,7 @@ sig
   val unless_prover_called: (Proof.context -> 'a) -> Proof.context -> 'a Exn.result option
   val selector_has_procedure: Proof.context -> bool
   val selector_has_extended_rule: Proof.context -> bool
+  val held_if_needed: (bool -> Proof.context -> 'a) -> Proof.context -> 'a
   val condition_solver_step_limit: int Config.T
   val put_closing_simpset: closing_simpset -> Proof.context -> Proof.context
   val closing_rewrite: Proof.context -> closing_simpset -> cterm -> thm option
@@ -1767,7 +1771,7 @@ fun searches_noted_as from = Searches_Started.put (Searches_Started.get from);
   (note_prover) and raises Prover_Called, which ends the run.  A run of f with no premise held
   is kept only where the prover was not called: held premises reach a run only through the
   prover, which closes conditions, through procedures other than the selector simprocs and
-  through extended rules, whose condition solvers close conditions without it; the caller
+  through extended rules, whose condition solvers close conditions without it; held_if_needed
   refuses the last two beforehand.  Interrupts pass*)
 exception Prover_Called;
 
@@ -1842,11 +1846,11 @@ fun keep_contextual_simpset ctxt =
   of all instances, or of these ones, by their constants: where a field does not unfold and where
   the user's simp does not use a source; only for runs whose result is not stored as a rule or a
   form.  all_concept_facts: that the run hands every concept fact that is a condition to the
-  search, as every run hands concept t (is_concept_condition); for the pass that makes a copy
-  (Concept_Import.make_copy).  requested: what a caller puts on the context that it hands to an
-  entry; in_force: what put_selector_simpset makes of it for that run, where it is no longer
-  requested, so that an entry started inside the run reads by the flags again and hands concept
-  t alone; put_closing_simpset puts nothing in force*)
+  search, as every run hands concept t (is_concept_condition); for selector_simplify_fixed.
+  requested: what a caller puts on the context that it hands to an entry; in_force: what
+  put_selector_simpset makes of it for that run, where it is no longer requested, so that an
+  entry started inside the run reads by the flags again and hands concept t alone;
+  put_closing_simpset puts nothing in force*)
 datatype value_request = All_Instances | Instances of string list;
 
 type request = {values: value_request option, all_concept_facts: bool};
@@ -2158,6 +2162,25 @@ fun selector_has_procedure ctxt =
 fun selector_has_extended_rule ctxt =
   (case selector_heads ctxt of SOME {extended, ...} => extended | NONE => true);
 
+(*f held ctxt: a run of the selector Simpset, with premises held as true or not.  Held premises
+  reach the selector Simpset only through its prover, through procedures other than the selector
+  simprocs and through extended rules (unless_prover_called).  Where neither of the last two is
+  in the selector Simpset, no counter of the package is open and no Search_Counter is put, f
+  runs with nothing held, and that run is kept where it did not call the prover.  Else, and
+  where it did, whatever it then gave or raised, f runs with the premises held.  Under those
+  counters the count must be that of the held run: holding the premises is work they count,
+  steps of the selector Simpset on the premises and searches started where they enter the
+  lookup table.  An exception raised before any call passes: the held run would take the same
+  steps and raise it too*)
+fun held_if_needed f ctxt =
+  if not (outside_work ctxt) orelse is_some (Search_Counter.get ctxt) orelse
+    selector_has_procedure ctxt orelse selector_has_extended_rule ctxt
+  then f true ctxt
+  else
+    (case unless_prover_called (f false) ctxt of
+      SOME result => Exn.release result
+    | NONE => f true ctxt);
+
 (*the step of meta_true_conv at the head of a term: an implication has the premise True, or the
   conclusion True, or the premise False and a Trueprop at the end of the chain; or a \<And> binds a
   variable that does not occur*)
@@ -2280,6 +2303,40 @@ fun selector_simplify ctxt th =
       (put_selector_simpset ctxt'
         |> Simplifier.set_mksimps_context (fn prem => fn ctxt'' =>
             ([], Simplifier.add_prems [prem] ctxt''))) th) ctxt;
+
+(*The pieces of the writing of a copy of a rule (Concept_Import.make_copy) and of a template
+  instance (Concept_Fact.post_processing).  th by selector_simplify, silently and handing every
+  concept fact that is a condition to the search, its schematic variables fixed meanwhile, so
+  that it cannot rename them; th itself where the steps do not suffice*)
+fun selector_simplify_fixed ctxt th =
+  fixing ctxt [Thm.prop_of th] (fn ctxt' => fn freeze => fn _ =>
+    let
+      val frozen = freeze th;
+      val pass = Context_Position.set_visible false ctxt' |> request_all_concept_facts;
+    in the_default frozen (selector_simplify pass frozen) end);
+
+(*True taken out of the inside of each premise of th, not out of the chain of the premises; then
+  the premises that are True removed by TrueI: the theorem and their positions, from 0; th itself
+  at once where none applies (has_meta_true_redex)*)
+fun prune_true_premises ctxt th =
+  if not (has_meta_true_redex (Thm.prop_of th)) then (th, [])
+  else
+    let
+      val trued = Conv.fconv_rule (Conv.prems_conv ~1 (meta_true_conv ctxt)) th;
+      val true_at =
+        map_index I (Thm.prems_of trued)
+        |> map_filter (fn (k, prem) => if prem aconv \<^prop>\<open>True\<close> then SOME k else NONE);
+    in (fold_rev (fn k => fn th' => @{thm TrueI} RSN (k + 1, th')) true_at trued, true_at) end;
+
+(*the terms written by selector_simplify_fixed under the premises, as the arguments of a copy
+  are (design E 4.6)*)
+fun selector_simplify_terms _ _ [] = []
+  | selector_simplify_terms ctxt prems ts =
+      Conjunction.intr_balanced (map (Drule.mk_term o Thm.cterm_of ctxt) ts)
+      |> fold_rev Thm.implies_intr prems
+      |> selector_simplify_fixed ctxt
+      |> Thm.concl_of |> Logic.dest_conjunction_balanced (length ts)
+      |> map Logic.dest_term;
 
 (*the rewrite rules that the simplifier makes of a theorem for the selector Simpset, each with its
   left side: a theorem P that is no equation gives the rule P == True*)
