@@ -1346,15 +1346,16 @@ fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: p
     let
       val (terms', filled') = fold_map (K take_off) terms filled'';
       val (u', filled) = if in_note then take_off filled' else (u, filled');
-      (*the variables of the place stay fixed; the pass is silent, a loop warning included
-        (6.4)*)
+      (*the variables of the place stay fixed; the pass is silent, a loop warning included, and
+        hands every concept fact that is a condition to the search (6.4)*)
       fun rewrite th =
         let
           val {context = ctxt', freeze, thaw_thm, ...} =
             Concept_Type.fix_schematics ctxt [Thm.prop_of th];
           val frozen = freeze th;
-          val silent = Context_Position.set_visible false ctxt';
-        in thaw_thm (the_default frozen (Concept_Type.selector_simplify silent frozen)) end;
+          val pass =
+            Context_Position.set_visible false ctxt' |> Concept_Type.request_all_concept_facts;
+        in thaw_thm (the_default frozen (Concept_Type.selector_simplify pass frozen)) end;
       (*the pass of the terms: the premises of the rule as filled, then the terms*)
       val rewritten_terms =
         if null terms' then []

@@ -32,6 +32,8 @@ session Concept_Import_Test in "Import" = Concept +
     Fix_I5_Test
     Inner_Theory_Level_Test
     Header_Consumes_Test
+    Concept_Fact_Conditions_Test
+    Concept_Fact_Conditions_Rat_Test
 
 session Concept_Instance_Test in "Instance" = Concept +
   description "
@@ -73,7 +75,8 @@ session Concept_Search_Test in "Search" = Concept +
     WITH_CONCEPT_CACHE_PLAN.md 8.1), the index within a key of the intro table
     (concept_A_within_key_index_design_2026-12-12), the matching at structure positions
     (CONCEPT_SKELETON_MATCHING_PLAN.md), how the selector Simpset hands the conditions concept t
-    of its rules to the search (Selector_Subgoaler_Test), and what a tool asks of a lemma: the
+    of its rules, and in a run asked so every concept fact, to the search
+    (Selector_Subgoaler_Test), and what a tool asks of a lemma: the
     attribute that declares it and the rules that cover it, with their names (Covering_Test),
     and of a proposition: the rules that apply to it (Rules_Of_Test).
     A rule of a test world is stated with sorry.

@@ -653,10 +653,7 @@ fun read_assumptions thy name inherited elems =
 
 (** concepts **)
 
-(*the concept of a proposition C t, the constant of its predicate, and t*)
-fun dest_fact thy (\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ t\<close>\<close>) =
-      Concept.concept_of_predicate thy c |> Option.map (fn C => (C, c, t))
-  | dest_fact _ _ = NONE;
+val dest_fact = Concept_Type.dest_fact;
 
 (*a proposition D u about the structure S, for a concept D other than the base, u being S under
   views of major parents: D with the constants of the views, the one applied first at the head*)

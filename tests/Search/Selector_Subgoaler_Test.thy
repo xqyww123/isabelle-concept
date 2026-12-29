@@ -3,10 +3,11 @@ theory Selector_Subgoaler_Test
 begin
 
 text \<open>The subgoaler of the selector Simpset (selector_simpset_init in concept_type.ML): a
-  condition concept t without schematic variables is closed by a premise of the simplifier that
-  states it, else handed to the solvers as written, where concept_condition searches it; every
-  other condition is simplified first, by asm_simp_tac.  Each line is what a call gives and its
-  counters, as Toy.counted gives them, or the line of Toy.run for a goal by a method.  The calls
+  condition concept t without schematic variables, and in a run that is asked so every concept
+  fact without schematic variables (the last section), is closed by a premise of the simplifier
+  that states it, else handed to the solvers as written, where concept_condition searches it;
+  every other condition is simplified first, by asm_simp_tac.  Each line is what a call gives and
+  its counters, as Toy.counted gives them, or the line of Toy.run for a goal by a method.  The calls
   run with the cache of searches, as the package runs them; the line of a call without the cache
   has no count of searches, which is 0 there.  Every line is written to
   selector_subgoaler_test.out in this directory at once, and the check at the end fails on a line
@@ -262,6 +263,201 @@ ML \<open>
     (SST.simplified "concept (w7 T) \<Longrightarrow> P7 (l7 T)") ctxt0;
 \<close>
 
+section \<open>Every concept fact, in a run that is asked so\<close>
+
+text \<open>In a run that is asked so (Concept_Type.request_all_concept_facts: the pass that makes a
+  copy asks), a condition that is a fact of a concept predicate without schematic variables is
+  treated as concept t is: a premise that states it closes it, else it is handed to the solvers
+  as written; in a run that is not asked it is simplified first, as before.  rng and fld are
+  concepts on the toy concept tc.  eq_f, eq_r: equations whose condition is a fact of a concept
+  predicate; eq_a: such an equation on a structure; eq_b: an equation whose condition
+  concept (wa S) the search can prove only from concept (wb S), by the form that eq_a would give
+  it; eq_c, eq_d: the same with an equation without condition; eq_p, eq_q: a condition that is no
+  concept fact, which a conditional rewrite whose condition is fld S makes True\<close>
+
+concept 'a rng = mm: "'a tc" + zero :: 'a
+  + assumes zero_in: "zero \<in> tc.tcar mm"
+concept 'a fld = "'a rng"
+  + assumes two: "zero \<noteq> tc.tone mm"
+
+axiomatization
+  op1 op2 op3 :: "'a tc \<Rightarrow> 'a \<Rightarrow> 'a" and finv rinv :: "'a rng \<Rightarrow> 'a \<Rightarrow> 'a"
+  and tagp :: "'a \<Rightarrow> bool" and wa wb la lb wc lc ld :: "'a rng \<Rightarrow> 'a tc"
+  and tagq :: "'a tc \<Rightarrow> bool" and Bq :: bool and Pq :: "'a rng \<Rightarrow> bool"
+  where eq_f: "fld S \<Longrightarrow> op1 (rng.mm S) x = finv S x"
+    and eq_r: "rng S \<Longrightarrow> op2 (rng.mm S) x = rinv S x"
+    and eq_a: "fld S \<Longrightarrow> wa S = wb S"
+    and eq_b: "concept (wa S) \<Longrightarrow> la S = lb S"
+    and eq_c: "wc S = wb S"
+    and eq_d: "concept (wc S) \<Longrightarrow> lc S = ld S"
+    and eq_p: "Pq S \<Longrightarrow> op3 (rng.mm S) x = finv S x"
+    and eq_q: "fld S \<Longrightarrow> Pq S"
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset
+  (fold Simplifier.add_simp @{thms eq_f eq_r eq_a eq_b eq_c eq_d eq_p eq_q}))\<close>
+
+ML \<open>
+structure SSF =
+struct
+
+(*the context of SST at the simp depth limit 40 with the cache of searches; S :: 'a rng and
+  x :: 'a fixed beside T, these facts assumed and handed to the package*)
+fun context thy facts =
+  SST.context thy true 40
+  |> Proof_Context.add_fixes
+    [(Binding.name "S", SOME \<^typ>\<open>'a rng\<close>, NoSyn),
+     (Binding.name "x", SOME \<^typ>\<open>'a\<close>, NoSyn)]
+  |> #2 |> SST.handed facts;
+
+val asked = Concept_Type.request_all_concept_facts;
+
+(*a line: f, then g in one table of the cache of searches, each with its counters*)
+fun in_table name f g ctxt =
+  let
+    fun one f c =
+      let val (r, counts, _) = Toy.counted (fn c' => Toy.shown c' (f c')) c
+      in SST.result r ^ " | " ^ counts end;
+    val line =
+      #1 (Concept.with_concept_cache (fn c => fn () => (one f c ^ " ;; " ^ one g c, c)) ctxt ());
+  in SST.out (name ^ " | " ^ line) end;
+
+(*a line for each of the run asked so and the run not asked*)
+fun both name f ctxt =
+  (SST.check (name ^ ", asked") f (asked ctxt); SST.check (name ^ ", not asked") f ctxt);
+
+end
+\<close>
+
+text \<open>The order: a premise of the simplifier that states the condition closes it without a
+  search; else the search does, from the intro table; in a run that is not asked the condition is
+  simplified and closed by a premise, and no search starts.  A premise that would leave a
+  subgoal does not close the condition\<close>
+
+ML \<open>
+  val c0 = SSF.context \<^theory> [];
+  val cr = SSF.context \<^theory> ["rng S"];
+  val cf = SSF.context \<^theory> ["fld S"];
+  val _ = SST.search_counter
+    "asked: selector_simplify (rng S \<Longrightarrow> tagp (op2 (rng.mm S) x)) under a counter of searches"
+    (SST.simplified "rng S \<Longrightarrow> tagp (op2 (rng.mm S) x)") (SSF.asked c0);
+  val _ = SST.search_counter "the same, not asked"
+    (SST.simplified "rng S \<Longrightarrow> tagp (op2 (rng.mm S) x)") c0;
+  val _ = SSF.both "selector_simplify (tagp (op2 (rng.mm S) x)), rng S handed over"
+    (SST.simplified "tagp (op2 (rng.mm S) x)") cr;
+  val _ = SST.search_counter "the same, asked, under a counter of searches"
+    (SST.simplified "tagp (op2 (rng.mm S) x)") (SSF.asked cr);
+  val _ = SST.check "asked, fld S handed over: the condition rng S of eq_r"
+    (SST.simplified "tagp (op2 (rng.mm S) x)") (SSF.asked cf);
+  val _ = SST.check "asked, fld S handed over: eq_f"
+    (SST.simplified "tagp (op1 (rng.mm S) x)") (SSF.asked cf);
+  val _ = SST.check "asked, rng S handed over: eq_f, whose condition the place does not give"
+    (SST.simplified "tagp (op1 (rng.mm S) x)") (SSF.asked cr);
+  val _ = SST.check
+    "asked, a premise that would leave a subgoal: (Bq \<Longrightarrow> fld S) \<Longrightarrow> tagp (op1 (rng.mm S) x), fld S handed over"
+    (SST.simplified "(Bq \<Longrightarrow> fld S) \<Longrightarrow> tagp (op1 (rng.mm S) x)") (SSF.asked cf);
+  val _ = SST.check "asked, nothing handed over: eq_f"
+    (SST.simplified "tagp (op1 (rng.mm S) x)") (SSF.asked c0);
+\<close>
+
+text \<open>Another entry is asked only where its caller asks: selector_conv leaves the term, with
+  fld S handed over; asked, it rewrites it (no caller of the package asks it).  A condition that
+  is no concept fact is simplified in a run asked so, and a condition of that simplification that
+  is a fact of a concept predicate is searched: the subgoaling inside a run belongs to the run\<close>
+
+ML \<open>
+  val cf = SSF.context \<^theory> ["fld S"];
+  val _ = SSF.both "selector_conv (op1 (rng.mm S) x), fld S handed over"
+    (SST.conv "op1 (rng.mm S) x") cf;
+  val _ = SSF.both "a condition of a condition: selector_simplify (tagp (op3 (rng.mm S) x)), fld S handed over"
+    (SST.simplified "tagp (op3 (rng.mm S) x)") cf;
+\<close>
+
+text \<open>No entry started inside a run is asked so.  With fld S and concept (wb S) handed over, the
+  condition concept (wa S) of eq_b goes to the search as written; its form would be
+  concept (wb S) if eq_a were used there, whose condition fld S only a run that is asked so
+  proves.  So la S stays, asked or not; wa S itself is rewritten in the run that is asked so;
+  eq_c, which has no condition, is used inside the search\<close>
+
+ML \<open>
+  val cw = SSF.context \<^theory> ["fld S", "concept (wb S)"];
+  val _ = SSF.both "selector_simplify (tagq (la S)), fld S and concept (wb S) handed over"
+    (SST.simplified "tagq (la S)") cw;
+  val _ = SST.check "the same on tagq (wa S), asked" (SST.simplified "tagq (wa S)") (SSF.asked cw);
+  val _ = SSF.both "the same on tagq (lc S)" (SST.simplified "tagq (lc S)") cw;
+  val _ = SST.check "selector_simplify (tagq (la S)), fld S and concept (wa S) handed over, asked"
+    (SST.simplified "tagq (la S)") (SSF.asked (SSF.context \<^theory> ["fld S", "concept (wa S)"]));
+\<close>
+
+text \<open>One table of the cache: the search for concept (wa S) made in a run that is asked so and
+  in one that is not, in both orders; the second is given by the cache and gives what it gives
+  alone\<close>
+
+ML \<open>
+  val cw = SSF.context \<^theory> ["fld S", "concept (wb S)"];
+  val cw' = SSF.context \<^theory> ["fld S", "concept (wa S)"];
+  val asked_run = SST.simplified "tagq (la S)" o SSF.asked;
+  val plain_run = SST.simplified "tagq (la S)";
+  val conv_run = SST.conv "tagq (la S)";
+  val _ = SSF.in_table "one table, concept (wb S) handed over: asked, then not asked"
+    asked_run plain_run cw;
+  val _ = SSF.in_table "not asked, then asked" plain_run asked_run cw;
+  val _ = SSF.in_table "asked, then selector_conv" asked_run conv_run cw;
+  val _ = SSF.in_table "selector_conv, then asked" conv_run asked_run cw;
+  val _ = SSF.in_table "one table, concept (wa S) handed over: asked, then not asked"
+    asked_run plain_run cw';
+  val _ = SSF.in_table "not asked, then asked" plain_run asked_run cw';
+\<close>
+
+text \<open>What the change costs: in a run asked so, such a condition is no longer simplified before
+  it is closed.  (b) The condition and the premise differ in writing and an equation on the
+  structure makes them one: the search makes the form.  (c) An equation on the predicate makes
+  them one; (c') the same, the premise written as the condition is, which that equation rewrites
+  before it is assumed; (d) the condition is True by an equation; (f) the condition is a fact
+  declared concept_import_simp.  In c, c', d and f the term stays in a run asked so, as for
+  concept t (c7 above)\<close>
+
+axiomatization
+  va vb vc vd ve vf :: "'a rng \<Rightarrow> 'a rng" and lg lh li lj lk ll lm ln :: "'a rng \<Rightarrow> 'a tc"
+  where s_b: "va S = vb S" and e_b: "fld (va S) \<Longrightarrow> lg S = lh S"
+    and s_c: "fld (vc S) = fld (vd S)" and e_c: "fld (vc S) \<Longrightarrow> li S = lj S"
+    and s_d: "fld (ve S) = True" and e_d: "fld (ve S) \<Longrightarrow> lk S = ll S"
+    and f_f: "fld (vf S)" and e_f: "fld (vf S) \<Longrightarrow> lm S = ln S"
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset
+  (fold Simplifier.add_simp @{thms s_b e_b s_c e_c s_d e_d e_f}))\<close>
+declare f_f [concept_import_simp]
+
+ML \<open>
+  val c0 = SSF.context \<^theory> [];
+  val _ = SSF.both "b, an equation on the structure: selector_simplify (fld (vb S) \<Longrightarrow> tagq (lg S))"
+    (SST.simplified "fld (vb S) \<Longrightarrow> tagq (lg S)") c0;
+  val _ = SSF.both "c, an equation on the predicate: selector_simplify (fld (vd S) \<Longrightarrow> tagq (li S))"
+    (SST.simplified "fld (vd S) \<Longrightarrow> tagq (li S)") c0;
+  val _ = SSF.both "c', the premise as the condition is written: selector_simplify (fld (vc S) \<Longrightarrow> tagq (li S))"
+    (SST.simplified "fld (vc S) \<Longrightarrow> tagq (li S)") c0;
+  val _ = SSF.both "d, the condition True by an equation: selector_simplify (tagq (lk S))"
+    (SST.simplified "tagq (lk S)") c0;
+  val _ = SSF.both "f, the condition a fact declared concept_import_simp: selector_simplify (tagq (lm S))"
+    (SST.simplified "tagq (lm S)") c0;
+\<close>
+
+text \<open>The remedy, as c7i above: the implication and the facts declared concept_intro, the
+  equations kept.  Asked and not asked then give what the run not asked gave before\<close>
+
+lemma r_c [concept_intro]: "fld (vd S) \<Longrightarrow> fld (vc S)"
+  by (simp add: s_c)
+lemma r_d [concept_intro]: "fld (ve S)"
+  by (simp add: s_d)
+declare f_f [concept_intro]
+
+ML \<open>
+  val c0 = SSF.context \<^theory> [];
+  val _ = SSF.both "with r_c: c" (SST.simplified "fld (vd S) \<Longrightarrow> tagq (li S)") c0;
+  val _ = SSF.both "with r_c: c'" (SST.simplified "fld (vc S) \<Longrightarrow> tagq (li S)") c0;
+  val _ = SSF.both "with r_d: d" (SST.simplified "tagq (lk S)") c0;
+  val _ = SSF.both "with f_f concept_intro: f" (SST.simplified "tagq (lm S)") c0;
+\<close>
+
 ML \<open>
   val _ = SST.finish
    ["one equation, concept (dq_p T) by simp, simp depth limit 40 | failed; goals 33; steps 0; closings 0 held, 0 open",
@@ -294,7 +490,51 @@ ML \<open>
     "selector_conv (l7 T), concept (w7 T) handed over | r7 T | goals 1; steps 1; closings 0 held, 0 open; searches 1",
     "with c7i: selector_conv (l7 T), concept (u7 T) handed over | r7 T | goals 1; steps 1; closings 0 held, 0 open; searches 1",
     "with c7i: concept (w7 T) by concept_fact | proved; goals 1; steps 0; closings 0 held, 0 open; searches 1",
-    "with c7i: selector_simplify (concept (w7 T) \<Longrightarrow> P7 (l7 T)) | concept (u7 T) \<Longrightarrow> P7 (r7 T) | goals 1; steps 2; closings 0 held, 0 open; searches 1"]
+    "with c7i: selector_simplify (concept (w7 T) \<Longrightarrow> P7 (l7 T)) | concept (u7 T) \<Longrightarrow> P7 (r7 T) | goals 1; steps 2; closings 0 held, 0 open; searches 1",
+    "asked: selector_simplify (rng S \<Longrightarrow> tagp (op2 (rng.mm S) x)) under a counter of searches | rng S \<Longrightarrow> tagp (rinv S x) | counter 0",
+    "the same, not asked | rng S \<Longrightarrow> tagp (rinv S x) | counter 0",
+    "selector_simplify (tagp (op2 (rng.mm S) x)), rng S handed over, asked | tagp (rinv S x) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "selector_simplify (tagp (op2 (rng.mm S) x)), rng S handed over, not asked | tagp (op2 (rng.mm S) x) | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "the same, asked, under a counter of searches | EXCEPTION exception Search_Needed raised | counter 1",
+    "asked, fld S handed over: the condition rng S of eq_r | tagp (rinv S x) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "asked, fld S handed over: eq_f | tagp (finv S x) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "asked, rng S handed over: eq_f, whose condition the place does not give | tagp (op1 (rng.mm S) x) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "asked, a premise that would leave a subgoal: (Bq \<Longrightarrow> fld S) \<Longrightarrow> tagp (op1 (rng.mm S) x), fld S handed over | (Bq \<Longrightarrow> fld S) \<Longrightarrow> tagp (finv S x) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "asked, nothing handed over: eq_f | tagp (op1 (rng.mm S) x) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "selector_conv (op1 (rng.mm S) x), fld S handed over, asked | finv S x | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "selector_conv (op1 (rng.mm S) x), fld S handed over, not asked | op1 (rng.mm S) x | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "a condition of a condition: selector_simplify (tagp (op3 (rng.mm S) x)), fld S handed over, asked | tagp (finv S x) | goals 1; steps 2; closings 0 held, 0 open; searches 1",
+    "a condition of a condition: selector_simplify (tagp (op3 (rng.mm S) x)), fld S handed over, not asked | tagp (op3 (rng.mm S) x) | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "selector_simplify (tagq (la S)), fld S and concept (wb S) handed over, asked | tagq (la S) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "selector_simplify (tagq (la S)), fld S and concept (wb S) handed over, not asked | tagq (la S) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "the same on tagq (wa S), asked | tagq (wb S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "the same on tagq (lc S), asked | tagq (ld S) | goals 2; steps 2; closings 0 held, 0 open; searches 1",
+    "the same on tagq (lc S), not asked | tagq (ld S) | goals 2; steps 2; closings 0 held, 0 open; searches 1",
+    "selector_simplify (tagq (la S)), fld S and concept (wa S) handed over, asked | tagq (lb S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "one table, concept (wb S) handed over: asked, then not asked | tagq (la S) | goals 1; steps 0; closings 0 held, 0 open; searches 1 ;; tagq (la S) | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "not asked, then asked | tagq (la S) | goals 1; steps 0; closings 0 held, 0 open; searches 1 ;; tagq (la S) | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "asked, then selector_conv | tagq (la S) | goals 1; steps 0; closings 0 held, 0 open; searches 1 ;; tagq (la S) | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "selector_conv, then asked | tagq (la S) | goals 1; steps 0; closings 0 held, 0 open; searches 1 ;; tagq (la S) | goals 0; steps 0; closings 0 held, 0 open; searches 0",
+    "one table, concept (wa S) handed over: asked, then not asked | tagq (lb S) | goals 1; steps 1; closings 0 held, 0 open; searches 1 ;; tagq (lb S) | goals 0; steps 1; closings 0 held, 0 open; searches 0",
+    "not asked, then asked | tagq (lb S) | goals 1; steps 1; closings 0 held, 0 open; searches 1 ;; tagq (lb S) | goals 0; steps 1; closings 0 held, 0 open; searches 0",
+    "b, an equation on the structure: selector_simplify (fld (vb S) \<Longrightarrow> tagq (lg S)), asked | fld (vb S) \<Longrightarrow> tagq (lh S) | goals 2; steps 2; closings 0 held, 0 open; searches 1",
+    "b, an equation on the structure: selector_simplify (fld (vb S) \<Longrightarrow> tagq (lg S)), not asked | fld (vb S) \<Longrightarrow> tagq (lh S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "c, an equation on the predicate: selector_simplify (fld (vd S) \<Longrightarrow> tagq (li S)), asked | fld (vd S) \<Longrightarrow> tagq (li S) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "c, an equation on the predicate: selector_simplify (fld (vd S) \<Longrightarrow> tagq (li S)), not asked | fld (vd S) \<Longrightarrow> tagq (lj S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "c', the premise as the condition is written: selector_simplify (fld (vc S) \<Longrightarrow> tagq (li S)), asked | fld (vd S) \<Longrightarrow> tagq (li S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "c', the premise as the condition is written: selector_simplify (fld (vc S) \<Longrightarrow> tagq (li S)), not asked | fld (vd S) \<Longrightarrow> tagq (lj S) | goals 0; steps 3; closings 0 held, 0 open; searches 0",
+    "d, the condition True by an equation: selector_simplify (tagq (lk S)), asked | tagq (lk S) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "d, the condition True by an equation: selector_simplify (tagq (lk S)), not asked | tagq (ll S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "f, the condition a fact declared concept_import_simp: selector_simplify (tagq (lm S)), asked | tagq (lm S) | goals 1; steps 0; closings 0 held, 0 open; searches 1",
+    "f, the condition a fact declared concept_import_simp: selector_simplify (tagq (lm S)), not asked | tagq (ln S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "with r_c: c, asked | fld (vd S) \<Longrightarrow> tagq (lj S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "with r_c: c, not asked | fld (vd S) \<Longrightarrow> tagq (lj S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "with r_c: c', asked | fld (vd S) \<Longrightarrow> tagq (lj S) | goals 1; steps 2; closings 0 held, 0 open; searches 1",
+    "with r_c: c', not asked | fld (vd S) \<Longrightarrow> tagq (lj S) | goals 0; steps 3; closings 0 held, 0 open; searches 0",
+    "with r_d: d, asked | tagq (ll S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "with r_d: d, not asked | tagq (ll S) | goals 0; steps 2; closings 0 held, 0 open; searches 0",
+    "with f_f concept_intro: f, asked | tagq (ln S) | goals 1; steps 1; closings 0 held, 0 open; searches 1",
+    "with f_f concept_intro: f, not asked | tagq (ln S) | goals 0; steps 2; closings 0 held, 0 open; searches 0"]
 \<close>
 
 end

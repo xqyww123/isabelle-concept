@@ -88,6 +88,7 @@ sig
   val assume_implications: term list -> Proof.context -> Proof.context
   val add_implication: string -> thm -> theory -> theory
   val holds: string -> term -> term
+  val dest_fact: theory -> term -> (string * string * term) option
   val app: theory -> term -> term -> term
   val making_form: Proof.context -> bool
   val call_simpset: Proof.context -> simpset option
@@ -97,6 +98,7 @@ sig
   val keep_contextual_simpset: Proof.context -> Proof.context
   datatype value_request = All_Instances | Instances of string list
   val request_values: value_request -> Proof.context -> Proof.context
+  val request_all_concept_facts: Proof.context -> Proof.context
   val trace: bool Config.T
   val selector_rewrite: Proof.context -> cterm -> thm option
   val selector_conv: Proof.context -> conv
@@ -109,7 +111,7 @@ sig
   val meta_true_term: theory -> term -> term
   val selector_simplify: Proof.context -> thm -> thm option
   val selector_rewrite_rules: Proof.context -> thm -> (term * thm) list
-  val is_concept_condition: theory -> term -> bool
+  val is_concept_condition: Proof.context -> term -> bool
   val simp_solvers_tac: Proof.context -> int -> tactic
   val selector_simpset_of: Proof.context -> simpset
   val map_selector_simpset: (Proof.context -> Proof.context) -> Context.generic -> Context.generic
@@ -710,6 +712,11 @@ fun major_view thy c =
 fun holds c t = Const (c, fastype_of t --> HOLogic.boolT) $ t;
 
 val mk_concept = holds concept_const;
+
+(*the concept of a proposition C t, the constant of its predicate, and t*)
+fun dest_fact thy (\<^Const_>\<open>Trueprop for \<open>Const (c, _) $ t\<close>\<close>) =
+      Concept.concept_of_predicate thy c |> Option.map (fn C => (C, c, t))
+  | dest_fact _ _ = NONE;
 
 fun subst_args thy (Ts, name) =
   Term.typ_subst_atomic (map TFree (#args (the_entry thy name)) ~~ Ts);
@@ -1831,31 +1838,45 @@ fun contextual_simpset ctxt = the_default (Simplifier.simpset_of ctxt) (replaced
 fun keep_contextual_simpset ctxt =
   Replaced_Simpset.map (fn NONE => SOME (Simplifier.simpset_of ctxt) | kept => kept) ctxt;
 
-(*A request that one run of the selector Simpset reads the values of all instances, or of these
-  ones, by their constants: where a leaf does not unfold and where the user's simp does not use a
-  source.  Made only for runs whose result is not stored as a rule or a form.  requested: what a
-  caller puts on the context that it hands to an entry; in_force: what put_selector_simpset makes
-  of it for that run, where it is no longer requested, so that an entry started inside the run
-  reads by the flags again; put_closing_simpset puts none in force*)
+(*What a caller asks of one run of the selector Simpset.  values: that the run reads the values
+  of all instances, or of these ones, by their constants: where a leaf does not unfold and where
+  the user's simp does not use a source; only for runs whose result is not stored as a rule or a
+  form.  all_concept_facts: that the run hands every concept fact that is a condition to the
+  search, as every run hands concept t (is_concept_condition); for the pass that makes a copy
+  (Concept_Import.make_copy).  requested: what a caller puts on the context that it hands to an
+  entry; in_force: what put_selector_simpset makes of it for that run, where it is no longer
+  requested, so that an entry started inside the run reads by the flags again and hands concept
+  t alone; put_closing_simpset puts nothing in force*)
 datatype value_request = All_Instances | Instances of string list;
 
-structure Value_Request = Proof_Data
+type request = {values: value_request option, all_concept_facts: bool};
+
+val nothing: request = {values = NONE, all_concept_facts = false};
+
+structure Request = Proof_Data
 (
-  type T = {requested: value_request option, in_force: value_request option};
-  fun init _ = {requested = NONE, in_force = NONE};
+  type T = {requested: request, in_force: request};
+  fun init _ = {requested = nothing, in_force = nothing};
 );
 
-fun request_values request =
-  Value_Request.map (fn {in_force, ...} => {requested = SOME request, in_force = in_force});
+fun request f =
+  Request.map (fn {requested, in_force} => {requested = f requested, in_force = in_force});
+
+fun request_values values =
+  request (fn {all_concept_facts, ...} =>
+    {values = SOME values, all_concept_facts = all_concept_facts});
+
+val request_all_concept_facts =
+  request (fn {values, ...} => {values = values, all_concept_facts = true});
 
 fun put_request_in_force ctxt =
-  Value_Request.put {requested = NONE, in_force = #requested (Value_Request.get ctxt)} ctxt;
+  Request.put {requested = nothing, in_force = #requested (Request.get ctxt)} ctxt;
 
-val no_request = Value_Request.put {requested = NONE, in_force = NONE};
+val no_request = Request.put {requested = nothing, in_force = nothing};
 
 (*whether the request in force covers the instance with the constant x*)
 fun requested ctxt x =
-  (case #in_force (Value_Request.get ctxt) of
+  (case #values (#in_force (Request.get ctxt)) of
     NONE => false
   | SOME All_Instances => true
   | SOME (Instances xs) => member (op =) xs x);
@@ -1906,13 +1927,17 @@ fun value_body ts v =
     | _ => NONE)
   end;
 
-(*whether a subgoal is a condition that the solver concept_condition takes: a fact of the base
-  concept without schematic variables*)
-fun is_concept_condition thy goal =
-  (case goal of
-    \<^Const_>\<open>Trueprop for \<open>Const (c, _) $ _\<close>\<close> =>
-      c = base_name thy andalso not (Term.exists_subterm is_Var goal)
-  | _ => false);
+(*whether a subgoal is a condition that the solver concept_condition takes: a concept fact
+  without schematic variables, concept t, or any where the run is asked so
+  (request_all_concept_facts)*)
+fun is_concept_condition ctxt goal =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case dest_fact thy goal of
+      SOME (C, _, _) =>
+        (C = base_name thy orelse #all_concept_facts (#in_force (Request.get ctxt))) andalso
+        not (Term.exists_subterm is_Var goal)
+    | NONE => false)
+  end;
 
 (*the unsafe solvers of ctxt as generic_simp_tac tries them after its rewriting: from the last
   of their list*)
@@ -2025,7 +2050,7 @@ val selector_simpset_init =
     fun subgoaler ctxt' =
       (note_prover ctxt';
        SUBGOAL (fn (goal, i) =>
-         if is_concept_condition (Proof_Context.theory_of ctxt') goal
+         if is_concept_condition ctxt' goal
          then
            (SOLVED' (match_tac ctxt' (Simplifier.prems_of ctxt')) ORELSE'
              simp_solvers_tac (Concept.simp_entry ctxt')) i

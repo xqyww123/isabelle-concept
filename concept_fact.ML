@@ -130,14 +130,14 @@ fun solve_fact_tac stopped closing ctxt goal i =
     SOME th => resolve_tac ctxt [th] i
   | NONE => no_tac);
 
-(*concept_condition, a solver of the selector Simpset: the conditions of its rules are facts of the
-  base concept.  It closes such a condition (Concept_Type.is_concept_condition), which the
+(*concept_condition, a solver of the selector Simpset.  It closes a condition that
+  Concept_Type.is_concept_condition takes, which the
   subgoaler of the selector Simpset hands it as written, by a search without conditions, whose
   own conditions the simplifier closes within its bound; it rewrites nothing, so a concept fact
   inside a proposition that the selector Simpset rewrites stays as it is*)
 val concept_condition =
   Simplifier.mk_solver "concept_condition" (fn ctxt => SUBGOAL (fn (goal, i) =>
-    if Concept_Type.is_concept_condition (Proof_Context.theory_of ctxt) goal
+    if Concept_Type.is_concept_condition ctxt goal
     then solve_fact_tac (K ()) (bounded_simplifier ctxt) ctxt goal i
     else no_tac));
 
