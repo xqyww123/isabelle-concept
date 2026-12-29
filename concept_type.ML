@@ -1851,12 +1851,12 @@ datatype value_request = All_Instances | Instances of string list;
 
 type request = {values: value_request option, all_concept_facts: bool};
 
-val nothing: request = {values = NONE, all_concept_facts = false};
+val empty_request: request = {values = NONE, all_concept_facts = false};
 
 structure Request = Proof_Data
 (
   type T = {requested: request, in_force: request};
-  fun init _ = {requested = nothing, in_force = nothing};
+  fun init _ = {requested = empty_request, in_force = empty_request};
 );
 
 fun map_requested f =
@@ -1870,9 +1870,9 @@ val request_all_concept_facts =
   map_requested (fn {values, ...} => {values = values, all_concept_facts = true});
 
 fun put_request_in_force ctxt =
-  Request.put {requested = nothing, in_force = #requested (Request.get ctxt)} ctxt;
+  Request.put {requested = empty_request, in_force = #requested (Request.get ctxt)} ctxt;
 
-val no_request = Request.put {requested = nothing, in_force = nothing};
+val no_request = Request.put {requested = empty_request, in_force = empty_request};
 
 (*whether the request in force covers the instance with the constant x*)
 fun requested ctxt x =
