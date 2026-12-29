@@ -5207,9 +5207,9 @@ fun traverse
     val skips = Unsynchronized.ref ([]: (int * int) list);
     val meetings = Unsynchronized.ref ([]: (term * term list) list);
 
-    (*within a round: the entries of the first stage to activate (activates), what waits for
-      the end of the round, the supplementary activations of the coming round; over the rounds:
-      the pieces that a meeting has scheduled*)
+    (*within a round: the entries of the first stage to activate (activates) and the new base
+      facts that store puts; what waits for the end of the round, the supplementary activations
+      of the coming round; over the rounds: the pieces that a meeting has scheduled*)
     val entered =
       Unsynchronized.ref ([]: {fact: Form.fact, node: node, chain: term list} list);
     val scheduled = Unsynchronized.ref ([]: scheduled list);
@@ -5546,15 +5546,23 @@ fun traverse
       let
         val results = put_entries rn source strengthened;
         val _ = set_entries rn (map #1 results);
-        val _ = results |> List.app (fn (fact', new) =>
-          if new then let_go_at (entry_prop fact') else meet rn (entry_prop fact'));
+        val _ =
+          strengthened ~~ results |> List.app (fn ({base, ...}: strengthened, (fact', new)) =>
+            if not new then meet rn (entry_prop fact')
+            else
+              (let_go_at (entry_prop fact');
+               if base andalso not (on_own_variable fact') then
+                 Unsynchronized.change entered
+                   (cons {fact = fact', node = rn, chain = entries_at rn @ #chain rn})
+               else ()));
         val new = map #1 (filter #2 results);
         val form = Form.conclusion result;
         val changed =
           not (same_head
             (Term.head_of (Concept_Type.below_major_views thy s),
              Term.head_of (Form.inner form)));
-        (*the list of the predicate concept, that of every base fact, is empty*)
+        (*the list of the predicate concept, that of every base fact, is empty: a new base fact
+          is entered above for its rules alone, as at a fact of the first stage*)
         fun supplementary fact' =
           let val C = Form.concept (Form.conclusion fact')
           in C <> Form.concept form andalso C <> Concept_Type.base_name thy end;
@@ -6613,16 +6621,32 @@ fun traverse
     (*The activation of an entry fact on these items, what it waited for let go after it; fetch:
       as activate takes it*)
     fun activate_entry fetch items {fact, node, chain} =
-      (activate items
-        {at =
-          {form = Form.conclusion fact, premised = not (Thm.no_prems (Form.thm_of fact)),
-           thm = K (Form.thm_of fact)},
-         node = node, chain = chain, path = #path node, source = SOME Given, fetch = fetch,
-         forward_use = K true,
-         steps = once (fn () =>
-           if leaf_key (Form.thm_of fact) (Concept_Fact fact) aconv #key node then chain_of node
-           else Loop.start (Form.thm_of fact |> Thm.prop_of))};
-       let_go_at (entry_prop fact));
+      let
+        val prop = entry_prop fact;
+        val own = prop aconv #key node;
+        (*an entry that strengthening puts beside the node's fact, which went in too, is
+          activated on a path that holds that fact (31.4)*)
+        val path =
+          (case #leaf node of
+            Concept_Fact beside =>
+              if forward andalso not own andalso
+                member (op aconv) (entries_at node) (#key node)
+              then
+                let val form = Form.conclusion beside
+                in path_add thy true (Form.concept form, Form.structure_term form) (#path node) end
+              else #path node
+          | _ => #path node);
+      in
+        activate items
+          {at =
+            {form = Form.conclusion fact, premised = not (Thm.no_prems (Form.thm_of fact)),
+             thm = K (Form.thm_of fact)},
+           node = node, chain = chain, path = path, source = SOME Given, fetch = fetch,
+           forward_use = K true,
+           steps = once (fn () =>
+             if own then chain_of node else Loop.start (Form.thm_of fact |> Thm.prop_of))};
+        let_go_at prop
+      end;
 
     (*The items of the supplementary activation of an entry fact' that strengthening gave the
       result in another concept: the list of that concept on the entry, without the items that
@@ -6771,9 +6795,10 @@ fun traverse
 
     (* rounds *)
 
-    (*the activations of a round: the new entries of its first stage, each with the list of
-      its concept; then the supplementary activations that belong to the round.  What waited
-      (to_form) is then formed and counted, or passed over by the gate*)
+    (*the activations of a round: the new entries of its first stage and the new base facts
+      that store has put since the last activations, each with the list of its concept; then
+      the supplementary activations that belong to the round.  What waited (to_form) is then
+      formed and counted, or passed over by the gate*)
     fun activation () =
       let
         val activating = rev (! entered);

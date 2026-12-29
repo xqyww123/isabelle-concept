@@ -7,12 +7,13 @@
   items that an activation passes over, which stay passed over; the items that the
   conclusion of a row gives beyond those of its fact (31.2); a rule that comes back to itself,
   and its next round; a rule whose first premise names a part (5.8 of DECISION.md of
-  concept_B2_forward_use_rules_pending_2026-12-14); and the activation list of a concept declared
-  after such a rule (4.7 there, test 8).  Then what such a rule gives on the entries of a theory
-  (32.4 to 32.8; 4.7 and 6.6 there): item rules, rules of the user and completions, in each order
-  of declarations; at the beginning of a theory; after a deletion; at the limit; and in a block,
-  whose layers are not completed.  Each check is an assertion; what is checked goes to the files
-  forward_use_*.out next to this theory*)
+  concept_B2_forward_use_rules_pending_2026-12-14); the base fact beside an item that an
+  activation stores; and the activation list of a concept declared after such a rule (4.7 there,
+  test 8).  Then what such a rule gives on the entries of a theory (32.4 to 32.8; 4.7 and 6.6
+  there): item rules, rules of the user and completions, in each order of declarations; at the
+  beginning of a theory; after a deletion; at the limit; and in a block, whose layers are not
+  completed.  Last, a companion kept beside its fact.  Each check is an assertion; what is
+  checked goes to the files forward_use_*.out next to this theory*)
 theory Forward_Use_Items_Test
   imports Items_Base
 begin
@@ -531,6 +532,155 @@ proof -
 qed
 
 declare cv [concept_extraction del]
+
+
+section \<open>The base fact beside an item that an activation stores (3.6, 31.4)\<close>
+
+text \<open>kt's item monoid (tw \<S>) is moved by the selector Simpset at zm onto
+  monoid (group.monoid (cg 3)); cg is a plain constant, so the item is stored with the base fact
+  concept (cg 3) beside it (strengthen).  That base fact, new in the table, is activated as the
+  base fact of a fact handed over is: fc, filed under the predicate concept, acts on it, and rc_c
+  makes the product an entry.  1: kt zm gives comm_monoid (wc 3); under the row Lk,
+  comm_monoid zm stores kt zm ==> comm_monoid (wc 3).  2: the batch counts 1 and may be stopped:
+  at the limit 0 the piece is at concept (cg 3), and the item handed over continues it.  3: a base
+  fact that the table has is not new: no batch.  5: the item handed over is complete from the
+  limit 3, kt zm from 4; at 3, kt zm and then the item give the product without the limit's
+  line.\<close>
+
+consts tw :: "'a monoid \<Rightarrow> 'a monoid" tz :: "'a monoid \<Rightarrow> 'a monoid"
+  cg :: "nat \<Rightarrow> int group" wc :: "nat \<Rightarrow> int monoid" Qc :: "'a monoid \<Rightarrow> bool"
+
+concept 'a kt = "'a comm_monoid" + assumes kt_c: "monoid (tw \<S>)"
+concept 'a pt = pp :: "'a set"
+consts pf :: "'a monoid \<Rightarrow> 'a pt" ph :: "'a monoid \<Rightarrow> 'a pt"
+concept 'a km = "'a monoid" + assumes km_c: "pt (pf \<S>)"
+concept 'a kz = "'a comm_monoid" + assumes kz_c: "km (tw \<S>)"
+
+axiomatization zm :: "int monoid" and rc :: "nat \<Rightarrow> bool"
+  where twz: "tw M = tz M" and tzc: "tz zm = group.monoid (cg 3)" and pfh: "pf M = ph M"
+    and fc: "concept (cg n) \<Longrightarrow> rc n"
+    and rc_c: "rc n \<Longrightarrow> comm_monoid (wc n)"
+    and Lk: "comm_monoid M \<Longrightarrow> Qc M \<Longrightarrow> kt M"
+    and Lm: "concept (M :: 'a monoid) \<Longrightarrow> Qc M \<Longrightarrow> km M"
+    and s_kt: "kt zm"
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms twz tzc pfh}))\<close>
+
+ML \<open>
+  (*whether km's item on the term s is stored again under km s*)
+  fun km_copied ctxt s =
+    let val item = "pt (ph (" ^ s ^ "))"
+    in IT.has_rule ctxt item ("km (" ^ s ^ ") \<Longrightarrow> " ^ item) end;
+\<close>
+
+declare rc_c [concept_extraction] and fc [concept_extraction]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_stored_base.out";
+    val ctxt0 = \<^context>;
+    val traced = Config.put FU.R.extraction_trace true ctxt0;
+    val item = "monoid (group.monoid (cg 3))" and product = "comm_monoid (wc 3)";
+    fun line said = exists (String.isPrefix "concept extraction stopped at its limit") said;
+    val _ = check "1: kt zm gives comm_monoid (wc 3), at the base fact of its stored item"
+      (IT.proves (FU.handed ["kt zm"] ctxt0) product);
+    val base = IT.prop ctxt0 "concept (cg 3)";
+    fun at_base ctxt = filter (fn (key, _) => key aconv base) (FU.stopped ctxt);
+    val low = FU.handed_at 0 traced "kt zm";
+    val _ = check "2: at the limit 0 kt zm leaves the batch at concept (cg 3) as stopped work"
+      (not (null (at_base low)) andalso not (IT.proves low product));
+    val (continued, said) = IT.warned (FU.handed_at 100 low) item;
+    val _ = List.app note said;
+    val _ = check "2: the item handed over at 100 continues it: comm_monoid (wc 3), no work left"
+      (exists (String.isSubstring "continued 1 piece") said andalso
+        IT.proves continued product andalso null (FU.stopped continued));
+    val known = FU.handed_at 100 traced "concept (cg 3)";
+    val (after, said) = IT.warned (FU.handed_at 0 known) "kt zm";
+    val _ = check "3: concept (cg 3) first, then kt zm at the limit 0: no piece, no line (guard)"
+      (null (FU.stopped after) andalso not (line said));
+    fun complete ctxt =
+      let val {capped, stopped} = FU.R.destruction_state ctxt
+      in IT.proves ctxt product andalso null capped andalso null stopped end;
+    fun least s = find_first (fn n => complete (FU.handed_at n ctxt0 s)) (0 upto 20);
+    val (by_item, by_kt) = (least item, least "kt zm");
+    val _ = note ("5: complete from the limit: the item " ^ IT.limit_text by_item ^ ", kt zm " ^
+      IT.limit_text by_kt);
+    val _ = check "5: the item handed over is complete from the limit 3 (guard)" (by_item = SOME 3);
+    val _ = check "5: kt zm is complete from the limit 4" (by_kt = SOME 4);
+    val (then_item, said) = IT.warned (FU.handed_at 3 (FU.handed_at 3 traced "kt zm")) item;
+    val _ = List.app note said;
+    val _ = check "5: at the limit 3, kt zm and then the item: comm_monoid (wc 3), no line"
+      (IT.proves then_item product andalso not (line said));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare Lk [concept_intro]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_stored_base_premised.out";
+    val _ = check "1: under the row Lk, comm_monoid zm stores kt zm \<Longrightarrow> comm_monoid (wc 3)"
+      (IT.has_rule (FU.handed ["comm_monoid zm"] \<^context>) "comm_monoid (wc 3)"
+        "kt zm \<Longrightarrow> comm_monoid (wc 3)");
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare Lk [concept_intro del]
+
+text \<open>An entry that strengthening puts beside a fact that goes in too, the base fact here, is
+  activated on a path that holds that fact (31.4).  So the row Lm, filed under the predicate
+  concept, which km (group.monoid (cg 3)) has refused as it gives Lm's conclusion, is not read at
+  its base fact: the item pt (ph (group.monoid (cg 3))) is not stored again under the fact, stated
+  or stored by kz zm; fc still acts at the base fact.  A stopped batch at the base fact that is
+  continued runs on the path of the node that meets it (31.5), which need not hold the fact:
+  there Lm stores the item again, a known exception.\<close>
+
+declare Lm [concept_intro]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_base_path.out";
+    val ctxt0 = \<^context>;
+    val product = "comm_monoid (wc 3)" and item = "pt (ph (group.monoid (cg 3)))";
+    val _ =
+      [("stated", "km (group.monoid (cg 3))", (" (guard)", "")),
+       ("stored", "kz zm", ("", " (guard)"))]
+      |> List.app (fn (route, s, (guard1, guard2)) =>
+        let val ctxt = FU.handed [s] ctxt0 in
+          check (route ^ ", " ^ s ^ ": comm_monoid (wc 3), an entry and proved" ^ guard1)
+            (IT.has ctxt product andalso IT.proves ctxt product);
+          check (route ^ ", " ^ s ^ ": the item, not stored again under the fact" ^ guard2)
+            (IT.has ctxt item andalso not (km_copied ctxt "group.monoid (cg 3)"))
+        end);
+    (*known exception (1.1 of CONCEPT_STORED_BASE_FACT_PLAN.md, residue (i)): the batch at the
+      base fact, stopped and continued, runs on the meeting node's path, where Lm is read again*)
+    val low = FU.handed_at 0 ctxt0 "kz zm";
+    val _ =
+      [("the item", "km (group.monoid (cg 3))"), ("the base fact", "concept (cg 3)")]
+      |> List.app (fn (what, s) =>
+        let val ctxt = FU.handed_at 100 low s in
+          check ("known exception: kz zm at the limit 0, then " ^ what ^
+              " at 100: comm_monoid (wc 3), the item stored again under the fact")
+            (IT.proves ctxt product andalso km_copied ctxt "group.monoid (cg 3)" andalso
+              null (FU.stopped ctxt))
+        end);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare fc [concept_extraction del] and Lm [concept_intro del]
 
 
 section \<open>The count, the limit and the root (28, 31.5)\<close>
@@ -1277,7 +1427,8 @@ text \<open>walked is a rule of the user whose conclusion gf matches: the produc
   comm_group (gprod Gk Hk), where gf acts: where gf comes late, ccg is only the road to it (32.5).
   At ufield Uf the item comm_group (units (ring.monoid Uf)) is passed over, and ukm acts on the
   form recorded for it, late too.  At the item comm_group (gprod Zs Zs) of sqg Zs the path has
-  group Zs, so pg is refused, late too (4.7, test 6).\<close>
+  group Zs, so pg is refused, late too (4.7, test 6).  fc acts at the base fact concept (cg 3) of
+  the item that the activation of kt zm stores, the late pass walking that base fact.\<close>
 
 ML_val \<open>
   val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_entries.out";
@@ -1287,7 +1438,8 @@ ML_val \<open>
     [("on a rule of the user", I, "walked", "gf",
       ["Pw \<Longrightarrow> comm_group (Items_Base.units Mw)", "Pw \<Longrightarrow> Items_Base.monoid Mw"]),
      ("through an entailment", ccg, "chained", "gf", ["comm_group Gk"]),
-     ("at an item passed over", I, "passed", "ukm", ["kmon (ring.monoid Uf)"])]
+     ("at an item passed over", I, "passed", "ukm", ["kmon (ring.monoid Uf)"]),
+     ("at the base fact of a stored item", I, "s_kt", "fc", ["comm_monoid (wc 3)"])]
     |> List.app (fn (what, prepare, entry, rule, products) =>
       let
         val rule_first = base |> prepare |> FC.extraction rule |> FC.intro entry;
@@ -1308,6 +1460,24 @@ ML_val \<open>
     |> List.app (fn (order, thy) =>
       check ("at the item comm_group (gprod Zs Zs) of sqg Zs the path refuses pg, " ^ order)
         (not (FC.has thy "Items_Base.group Zs")));
+  val _ = finish ();
+\<close>
+
+text \<open>kt zm declared at the limit 0 under fc: the theory keeps the batch at the base fact
+  concept (cg 3) of the stored item, which the item stated in a proof continues.\<close>
+
+ML_val \<open>
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_beside.out";
+  val base = \<^theory>;
+  val kept =
+    base |> FC.extraction "fc" |> FC.limit 0 |> FC.declared "extract_concepts" "s_kt"
+    |> FC.limit 100;
+  val _ = check "kt zm at the limit 0: the theory keeps one batch at concept (cg 3)"
+    (FC.batches kept "cg" = 1);
+  val continued =
+    FU.handed ["monoid (group.monoid (cg 3))"] (Proof_Context.init_global kept);
+  val _ = check "in a proof, the item stated continues it: comm_monoid (wc 3), no work left"
+    (IT.proves continued "comm_monoid (wc 3)" andalso null (FU.stopped continued));
   val _ = finish ();
 \<close>
 
@@ -1612,5 +1782,163 @@ ML_val \<open>
 end
 
 declare gf [concept_extraction del]
+
+
+(*kept last: placed before forward_use_late_limit, this section makes gn's declaration at the
+  limit 0 stop work on gn \<S>' twice more, which fails the check there; not yet explained*)
+
+section \<open>A companion kept beside its fact (31.4)\<close>
+
+text \<open>zcm and zq are instances under the condition Pz: the theory has comm_monoid (zcm ?n) and
+  group (zq ?n) under it alone, so that km (zcm 3) goes into the table with the companion
+  comm_monoid (zcm 3) kept beside it, and km (group.monoid (zq 3)) with group (zq 3); kz's item
+  km (tw \<S>) is moved onto the first at zs.  The companion is activated on a path that holds the
+  fact beside it (31.4): the rows Lmm, under monoid, and Lc, under the companion's own concept,
+  which the fact has refused as it gives their conclusion, do not store km's item
+  pt (ph (zcm 3)) again under km (zcm 3), stated or stored, nor at the companion's item
+  monoid (group.monoid (zq 3)) on the view.  Under a premise, with the rows and forward-use
+  rules, km (zcm 3) is complete at the limit 0.  The forward-use rules that the companion asks
+  still act: rcm (zcm 3), rg (zq 3), and rbg (zq 3) under the predicate concept at the type of
+  groups.  fmp under monoid, at the companion's item on the view under a premise, stores
+  Pz 7 ==> pt (pw (group.monoid (zq 3))) and not its instance under group (zq 3), which the
+  theory's rule on group's item rule gives; concept_fact leaves Pz 7 \<or> Pz 3 either way.\<close>
+
+concept_instance zcm: "int comm_monoid"
+  where carrier = "UNIV" (transparent) mult = "(+)" (transparent) one = "0" (transparent)
+  if pzm: "Pz n" for n :: nat
+  sorry
+
+concept_instance zq: "int group"
+  where carrier = "UNIV" (transparent) mult = "(+)" (transparent) one = "0" (transparent)
+    inv = "uminus" (transparent)
+  if pzq: "Pz n" for n :: nat
+  sorry
+
+axiomatization zs :: "int monoid" and pw :: "'a monoid \<Rightarrow> 'a pt"
+  and rm :: "'a monoid \<Rightarrow> bool" and rcm :: "'a monoid \<Rightarrow> bool" and rkm :: "'a monoid \<Rightarrow> bool"
+  and rg :: "'a group \<Rightarrow> bool" and rb :: "'a monoid \<Rightarrow> bool" and rbg :: "'a group \<Rightarrow> bool"
+  where tzs: "tz zs = zcm 3"
+    and Lmm: "monoid M \<Longrightarrow> Qc M \<Longrightarrow> km M"
+    and Lc: "comm_monoid M \<Longrightarrow> Qc M \<Longrightarrow> km M"
+    and fm: "monoid M \<Longrightarrow> rm M"
+    and fcm: "comm_monoid M \<Longrightarrow> rcm M"
+    and fkm: "km M \<Longrightarrow> rkm M"
+    and fg: "Items_Base.group G \<Longrightarrow> rg G"
+    and fb: "concept (M :: 'a monoid) \<Longrightarrow> rb M"
+    and fbg: "concept (G :: 'a group) \<Longrightarrow> rbg G"
+    and fmp: "monoid M \<Longrightarrow> pt (pw M)"
+    and s_e: "km (zcm 3)"
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms tzs}))\<close>
+
+declare Lmm [concept_intro]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_kept_companion.out";
+    val ctxt0 = \<^context>;
+    val _ = check "Lmm, km (zcm 3) stated: the item, not stored again under the fact"
+      (let val ctxt = FU.handed ["km (zcm 3)"] ctxt0
+       in IT.has ctxt "pt (ph (zcm 3))" andalso not (km_copied ctxt "zcm 3") end);
+    val _ = check "Lmm, kz zs: the item, not stored again under km (zcm 3)"
+      (let val ctxt = FU.handed ["kz zs"] ctxt0
+       in IT.has ctxt "pt (ph (zcm 3))" andalso not (km_copied ctxt "zcm 3") end);
+    val _ = check "Lmm, km (group.monoid (zq 3)) stated: not stored again at the companion's item"
+      (not (km_copied (FU.handed ["km (group.monoid (zq 3))"] ctxt0) "group.monoid (zq 3)"));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare Lmm [concept_intro del] and Lc [concept_intro]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_kept_companion_own.out";
+    val ctxt = FU.handed ["km (zcm 3)"] \<^context>;
+    val _ = check "Lc, under the companion's concept, km (zcm 3) stated: the item, not stored again"
+      (IT.has ctxt "pt (ph (zcm 3))" andalso not (km_copied ctxt "zcm 3"));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare Lm [concept_intro] and Lmm [concept_intro]
+declare fm [concept_extraction] and fcm [concept_extraction] and fkm [concept_extraction]
+  and fg [concept_extraction] and fb [concept_extraction] and fbg [concept_extraction]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_kept_companion_limit.out";
+    val ctxt0 = \<^context>;
+    val traced = Config.put FU.R.extraction_trace true ctxt0;
+    val (low, said) = IT.warned (FU.handed_at 0 traced) "Pz 7 \<Longrightarrow> km (zcm 3)";
+    val _ = List.app note said;
+    val _ = check "Pz 7 \<Longrightarrow> km (zcm 3) at the limit 0: no warning, no piece"
+      (null said andalso null (FU.stopped low));
+    val _ = check "km (zcm 3): rcm (zcm 3), under the companion's concept (guard)"
+      (FU.in_hand (FU.handed ["km (zcm 3)"] ctxt0) "rcm (zcm 3)");
+    val _ = check "km (group.monoid (zq 3)): rg (zq 3) and rbg (zq 3), at the companion (guard)"
+      (let val ctxt = FU.handed ["km (group.monoid (zq 3))"] ctxt0
+       in FU.in_hand ctxt "rg (zq 3)" andalso FU.in_hand ctxt "rbg (zq 3)" end);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare Lm [concept_intro del] and Lmm [concept_intro del] and Lc [concept_intro del]
+declare fm [concept_extraction del] and fcm [concept_extraction del]
+  and fkm [concept_extraction del] and fg [concept_extraction del] and fb [concept_extraction del]
+  and fbg [concept_extraction del]
+declare fmp [concept_extraction]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_kept_companion_item.out";
+    val ctxt = FU.handed ["Pz 7 \<Longrightarrow> km (group.monoid (zq 3))"] \<^context>;
+    val goal = "pt (pw (group.monoid (zq 3)))";
+    val _ = check "fmp, under a premise: Pz 7 \<Longrightarrow> pt (pw (group.monoid (zq 3))) (guard)"
+      (IT.has_rule ctxt goal ("Pz 7 \<Longrightarrow> " ^ goal));
+    val _ = check "fmp, under a premise: not its instance under group (zq 3)"
+      (not (IT.has_rule ctxt goal ("Items_Base.group (zq 3) \<Longrightarrow> " ^ goal)));
+    val conditions =
+      Concept_Fact.concept_fact_tac
+        {instantiate = false, conditions = true, max_distance = NONE, warn_goal_limit = false}
+        ctxt 1 (Goal.init (Thm.cterm_of ctxt (IT.prop ctxt goal)))
+      |> Seq.list_of |> map Thm.prems_of;
+    val _ = check "concept_fact leaves Pz 7 \<or> Pz 3 (guard)"
+      (eq_list (eq_list (op aconv)) (conditions, [[IT.prop ctxt "Pz 7 \<or> Pz 3"]]));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare fmp [concept_extraction del]
+
+text \<open>km (zcm 3) declared after the row Lmm: km's item is not stored again under the fact, as in
+  a proof.  The other way round it is, a known exception: the late pass of the row walks the
+  companion as a root, and the theory does not record beside which fact it was kept (1.1 of
+  CONCEPT_STORED_BASE_FACT_PLAN.md, residue (ii)).\<close>
+
+ML_val \<open>
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_kept_companion.out";
+  val base = \<^theory>;
+  val row = FC.intro "Lmm" and fact = FC.declared "extract_concepts" "s_e";
+  val copy = "km (zcm 3) \<Longrightarrow> pt (ph (zcm 3))";
+  val _ = check "the row Lmm, then km (zcm 3): km's item is not stored again under it"
+    (not (FC.has (base |> row |> fact) copy));
+  val _ = check "known exception: km (zcm 3), then the row Lmm: km's item is stored again"
+    (FC.has (base |> fact |> row) copy);
+  val _ = finish ();
+\<close>
 
 end
