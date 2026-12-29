@@ -473,6 +473,14 @@ ML \<open>
   val _ =
     check (complaint (Theory.begin_theory ("Waiting_Below", Position.none) [waits]) axioms)
       nothing;
+  (*nor at a merge where only one parent has waiting declarations, whose entry the merge keeps*)
+  val _ =
+    check
+      (complaint
+        (Theory.begin_theory ("Waiting_Merge", Position.none)
+          [waits, Theory.begin_theory ("Waiting_Other", Position.none) [\<^theory>\<open>Concept\<close>]])
+        axioms)
+      nothing;
 \<close>
 
 text \<open>A split declaration with rewrites: they are read and judged at the end of the first
