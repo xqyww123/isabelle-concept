@@ -97,9 +97,13 @@ proof -
       in
         check ("the fact" ^ at ^ ": work stopped below it, capped, the limit's line")
           (OS.capped_fact f1 "bag (bprod (bprod Ba Bb) Bc)" = SOME n andalso OS.limit_line f1);
-        check ("the node below" ^ at ^ ": it continues its piece and stops work below it")
+        (*the traversal's own intro! additions print nothing (CONCEPT_STRENGTHEN_FIRST_PLAN.md
+          1.2), where the context of the hand-over before has the rules*)
+        check ("the node below" ^ at ^ ": it continues its piece and stops work below it; " ^
+            "no warning of a duplicate intro!")
           (OS.continued_at ctxt0 1 "bag (bprod Ba Bb)" f2 andalso
-            OS.capped_fact f2 "bag (bprod Ba Bb)" = SOME n andalso OS.limit_line f2);
+            OS.capped_fact f2 "bag (bprod Ba Bb)" = SOME n andalso OS.limit_line f2 andalso
+            not (exists (String.isPrefix "Ignoring duplicate") (#said f2)));
         check ("the node below it" ^ at ^ ": it continues its piece, none is left, no warning")
           (OS.continued_at ctxt0 1 "bag Ba" f3 andalso OS.no_pieces f3 andalso OS.quiet f3);
         check ("the three" ^ at ^ ": all three relb facts")

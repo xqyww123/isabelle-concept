@@ -6,7 +6,8 @@
   declared twice prints the limit line of its walk once.  Then what a late pass prints: one limit
   line and one message of loops for all the entries that it walks (13.4, 15.3), at the declaration
   of a rule, at the beginning of a theory, at the item rules of a concept, at completions and in
-  a layer.  The commands run inside one ML command, whose thread alone the warnings are taken from*)
+  a layer.  Last, the context of an instance opens without a warning of the intro rules.  The
+  commands run inside one ML command, whose thread alone the warnings are taken from*)
 theory Late_Block_Warn
   imports Late_FG_World
 begin
@@ -274,6 +275,20 @@ ML \<open>
   val _ = S1.pass \<^theory>
     (map (LW.counts 4 2) (in_layer with_single ["single A", "single B"]) = [true])
     ["Layer", "two facts with two loops each: 4 places, three shown on the two facts"];
+\<close>
+
+text \<open>The traversal's own intro! additions print nothing (CONCEPT_STRENGTHEN_FIRST_PLAN.md 1.2): the
+  context of zp opens without a warning, though the declaration of zp has made its fact a safe
+  intro rule already\<close>
+
+concept 'a pt = p1 :: 'a + p2 :: 'a
+concept_instance zp: pt where p1 = "0 :: nat"  p2 = "1"
+  done
+
+ML \<open>
+  val (_, at_zp) = Thread_Messages.warnings (fn () => LW.run "context zp\nbegin" \<^theory>);
+  val _ = List.app (S1.note \<^theory>) at_zp;
+  val _ = S1.pass \<^theory> (null at_zp) ["Intro rules", "context zp begin: no warning"];
 \<close>
 
 ML \<open>S1.finish \<^theory>\<close>

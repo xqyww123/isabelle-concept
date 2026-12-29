@@ -1246,11 +1246,13 @@ fun declaration_heads ({rewrites, ...}: equations) = distinct (op =) (map left_h
 
 (* the work that the limit has stopped *)
 
-(*What an activation result needs beyond the list that gave it (4A.3).  changed: the selector
-  Simpset has changed the head of its structure; apart: into an instance, whose term is to be
-  taken apart; supplements: the new entries that strengthening gave it in another concept, each
-  with a list still to activate*)
-type 'fact further = {fact: 'fact, changed: bool, apart: bool, supplements: 'fact list};
+(*What an activation result needs beyond the list that gave it (4A.3).  at: the fact that the
+  work is at, the entry that the table holds in the result's place, the result or the companion
+  that replaces it (strengthen); changed: the selector Simpset has changed the head of its
+  structure; apart: into an instance, whose term is to be taken apart; supplements: the new
+  entries that strengthening gave it in another concept, each with a list still to activate*)
+type 'fact further =
+  {fact: 'fact, at: 'fact, changed: bool, apart: bool, supplements: 'fact list};
 
 (*A step that the limit has refused a node (4A.5).  In a context its concept facts are in their
   forms and it has its chain (stopped_step); kept in a theory it has theorems without context
@@ -1277,7 +1279,7 @@ fun step_kind (Apply_Rules _) = 0
 fun step_thm _ (Apply_Rules (th, _, _)) = th
   | step_thm thm_of (Forward_Batch (fact, _, _)) = thm_of fact
   | step_thm thm_of (Take_Apart fact) = thm_of fact
-  | step_thm thm_of (Further_Work {fact, ...}) = thm_of fact;
+  | step_thm thm_of (Further_Work {at, ...}) = thm_of at;
 
 (*a step with its theorem of rules, its facts and its chain mapped; the chain with the theorem
   mapped*)
@@ -1286,9 +1288,9 @@ fun map_step on_thm _ on_chain _ (Apply_Rules (th, held, chain)) =
   | map_step _ on_fact _ on_fact_chain (Forward_Batch (fact, held, chain)) =
       let val fact' = on_fact fact in Forward_Batch (fact', held, on_fact_chain fact' chain) end
   | map_step _ on_fact _ _ (Take_Apart fact) = Take_Apart (on_fact fact)
-  | map_step _ on_fact _ _ (Further_Work {fact, changed, apart, supplements}) =
+  | map_step _ on_fact _ _ (Further_Work {fact, at, changed, apart, supplements}) =
       Further_Work
-       {fact = on_fact fact, changed = changed, apart = apart,
+       {fact = on_fact fact, at = on_fact at, changed = changed, apart = apart,
         supplements = map on_fact supplements};
 
 (*A piece of work that the limit refused a declaration of a theory, as the theory keeps it: its
@@ -1306,7 +1308,7 @@ fun kept_id (step: kept_step) = (step_kind step, canonical (Thm.prop_of (step_th
 
 (*the step a does at least what the step b of the same identity does: it withholds no rule that
   b applies, takes the instance term apart where b does, and makes the supplementary
-  activations of b*)
+  activations of b (on results that may differ: join_kept)*)
 fun covers (a: kept_step, b: kept_step) =
   (case (a, b) of
     (Apply_Rules (_, held, ()), Apply_Rules (_, held', ())) => subset (op =) (held, held')
@@ -1323,8 +1325,11 @@ fun does_at_least (a: kept_piece, b: kept_piece) =
   covers (#step a, #step b) andalso #size b <= #size a andalso Termset.subset (#names b, #names a);
 
 (*Two bodies of one piece joined: the step that does what each of them does, the larger size, the
-  names of both.  Their theorems state one proposition up to the names of its variables; the
-  lesser stays.  Where the first does at least what the second does, it stays as it is (SAME)*)
+  names of both.  The theorems that their steps are at state one proposition up to the names of
+  its variables (step_thm); the lesser stays.  The results of two further works at one entry may
+  differ (a companion and facts it replaces): the lesser stays too, as what the list of either
+  gives was made where it was formed.  Where the first does at least what the second does, it
+  stays as it is (SAME)*)
 fun join_kept (a: kept_piece, b: kept_piece) : kept_piece =
   if does_at_least (a, b) then raise Piece_Ids.SAME
   else
@@ -1339,8 +1344,8 @@ fun join_kept (a: kept_piece, b: kept_piece) : kept_piece =
         | (Take_Apart th, Take_Apart th') => Take_Apart (lesser (th, th'))
         | (Further_Work w, Further_Work w') =>
             Further_Work
-             {fact = lesser (#fact w, #fact w'), changed = #changed w orelse #changed w',
-              apart = #apart w orelse #apart w',
+             {fact = lesser (#fact w, #fact w'), at = lesser (#at w, #at w'),
+              changed = #changed w orelse #changed w', apart = #apart w orelse #apart w',
               supplements =
                 sort_distinct (Term_Ord.fast_term_ord o apply2 (canonical o Thm.prop_of))
                   (#supplements w @ #supplements w')}
@@ -3549,11 +3554,18 @@ fun strengthen {keep} ctxt (fact, safety): strengthened list =
 
 val strengthened = strengthen {keep = false};
 
-(*a fact goes into the table of a context, with a mask or none: it is strengthened, and each
-  entry is put unless the table has what serves; each registration with whether it is new and
-  whether it is added.  arbitrary, source: as add_contextual takes them; source none for no
+(*The companion that replaces a fact in the table, of the entries that strengthening gives the
+  fact: the one entry, where it is not the fact itself*)
+fun replacing fact (strengthened: strengthened list) =
+  (case strengthened of
+    [{fact = fact', ...}] => if entry_prop fact' aconv entry_prop fact then NONE else SOME fact'
+  | _ => NONE);
+
+(*the entries that strengthening gives a fact go into the table of a context, with a mask or
+  none: each is put unless the table has what serves; each registration with whether it is new
+  and whether it is added.  arbitrary, source: as add_contextual takes them; source none for no
   row*)
-fun put_strengthened_where select keep arbitrary source mask fact ctxt =
+fun put_strengthened arbitrary source mask (strengthened: strengthened list) ctxt =
   fold_map (fn {fact = fact', safety, base} => fn ctxt' =>
       let
         val registration: registration =
@@ -3561,9 +3573,7 @@ fun put_strengthened_where select keep arbitrary source mask fact ctxt =
            name = Thm_Name.empty, base = base};
         val (result, ctxt'') = add_contextual arbitrary source registration ctxt';
       in ((registration, result), ctxt'') end)
-    (filter (select o #fact) (strengthen keep ctxt (fact, put_safety fact))) ctxt;
-
-val put_strengthened = put_strengthened_where (K true);
+    strengthened ctxt;
 
 (*the predicate R of a relation, a proposition R ts of HOL for a constant R that the traversal
   reads whole: open_moves does not open it*)
@@ -3603,7 +3613,7 @@ and put_premise th0 =
          Concept_Fact fact =>
            let val mask = SOME (mask_of th0) in
              ctxt |> add_context_fact {stated = true} mask fact (SOME th)
-             |> put_strengthened {keep = false} NONE NONE mask fact |> #2
+             |> put_strengthened NONE NONE mask (strengthened ctxt (fact, put_safety fact)) |> #2
            end
        | _ => ctxt))
     end))
@@ -5264,6 +5274,16 @@ fun traverse
        way = way, inherited = inherited, table = table, derived = derived, stated = stated,
        root = root, at_place = at_place};
 
+    (*the node read at another concept fact, for the step done there*)
+    fun with_fact fact
+        ({id, parent, thm = _, leaf = _, key = _, chain, path, way, inherited, table, derived,
+          stated, root, at_place}: node) : node =
+      let val (thm, leaf) = (Form.thm_of fact, Concept_Fact fact) in
+        {id = id, parent = parent, thm = thm, leaf = leaf, key = leaf_key thm leaf, chain = chain,
+         path = path, way = way, inherited = inherited, table = table, derived = derived,
+         stated = stated, root = root, at_place = at_place}
+      end;
+
     (*The rule at the put (4.0 of block_deletion_plan.md; 25 of CONCEPT_DESIGN_B_REASONING.md):
       an entry of the first stage that is not new is activated all the same where it is there
       only by the rules of the two kinds (only_by_rules), whose activations stored the items of
@@ -5291,6 +5311,9 @@ fun traverse
       state before the step, is activated*)
     fun activates earlier (fact, new) = new orelse only_by_rules_in earlier fact;
 
+    (*the entries that strengthening gives a concept fact; nothing is replaced in a declaration*)
+    fun strengthen_fact fact = strengthen {keep = declaring} (! context) (fact, put_safety fact);
+
     fun estimate_entry (fact, activated) =
       let val prop = entry_prop fact in
         if not activated orelse on_own_variable fact orelse
@@ -5314,7 +5337,7 @@ fun traverse
             let val earlier = state () in
               appear nd;
               ignore (Unsynchronized.inc count);
-              strengthen {keep = declaring} (! context) (fact, put_safety fact)
+              strengthen_fact fact
               |> List.app (fn {fact = fact', ...} =>
                   let val new = not (in_table (! context) mask (fact_place fact'))
                   in estimate_entry (fact', activates earlier (fact', new)) end)
@@ -5435,12 +5458,13 @@ fun traverse
       dropped, the sources go out with put alone, and put_sources has them for the trigger;
       elsewhere the context keeps the source of each entry beside its contextual part, and put
       has the entries added (add_contextual), also where the static part has them but does not
-      cover them, so that again merges them (4.2 of block_deletion_plan.md)*)
-    fun put_entries (nd: node) source select fact =
+      cover them, so that again merges them (4.2 of block_deletion_plan.md).  strengthened: the
+      entries that strengthening gives the fact (strengthen_fact), those to put*)
+    fun put_entries (nd: node) source strengthened =
       let
         val (results, ctxt) =
-          put_strengthened_where select {keep = declaring} arbitrary_in_context
-            (if record_met then NONE else SOME source) mask fact (! context)
+          put_strengthened arbitrary_in_context (if record_met then NONE else SOME source) mask
+            strengthened (! context)
       in
         context := ctxt;
         results |> List.app (fn (registration, {added, ...}) =>
@@ -5515,11 +5539,12 @@ fun traverse
     (* activation *)
 
     (*a result of an activation goes into the table, and what it needs beyond the list waits;
-      what waited under a new entry of it is let go (to_form).  s: its structure term as the list
-      gives it, before the selector Simpset*)
-    fun store source rn result s =
+      what waited under a new entry of it is let go (to_form).  strengthened: its entries
+      (strengthen_fact); at: the one that the table holds in its place, at which its node rn is;
+      s: its structure term as the list gives it, before the selector Simpset*)
+    fun store source rn result strengthened at s =
       let
-        val results = put_entries rn source (K true) result;
+        val results = put_entries rn source strengthened;
         val _ = set_entries rn (map #1 results);
         val _ = results |> List.app (fn (fact', new) =>
           if new then let_go_at (entry_prop fact') else meet rn (entry_prop fact'));
@@ -5534,7 +5559,7 @@ fun traverse
           let val C = Form.concept (Form.conclusion fact')
           in C <> Form.concept form andalso C <> Concept_Type.base_name thy end;
         val work: Form.fact further =
-         {fact = result, changed = changed,
+         {fact = result, at = at, changed = changed,
           apart = changed andalso not (null (instance_destructions thy (Form.inner form))),
           supplements = filter supplementary new};
       in
@@ -5854,8 +5879,12 @@ fun traverse
             else Loop.restart prop (steps ())
           end;
         (*The rules at an item, fetched before the item is stored: store puts it into the table
-          that asked reads.  The item is then on the path of the later ones (31.4): it holds
-          where the fact does, and what its list gives is in this list; not so an item with
+          that asked reads.  A stored item is strengthened first, as every fact that goes into
+          the table is: they are fetched, and its further work is recorded, at the entry that
+          the table holds in its place, the companion that replaces it where there is one; an
+          item not stored, at its own form.  What they are fetched at is then on the path of the
+          later ones (31.4): it holds where the fact does, and what its list gives is in this
+          list or, for a companion, is given by the activation of its entry; not so an item with
           other premises*)
         fun fetch_item (place as (_, {rule, ...}: item)) item_form item_premised item_thm =
           if on_own_form item_form then ()
@@ -5992,15 +6021,29 @@ fun traverse
               val named = named_at (fn () => Form.structure_term form);
               val _ = if named then meet_on_fact before_item ctxt item th else ();
               val item_premised = not (Thm.no_prems (Form.thm_of result));
+              val rule_reaches =
+                not declaring andalso (case mark of SOME m => reached form s m | NONE => false);
+              (*the entries of an item that is stored, and the fact that its rules and its node
+                are at (fetch_item)*)
+              val strengthened =
+                if rule_reaches orelse is_none source orelse is_some (schematic_head form) orelse
+                  given_by_premise ctxt result
+                then NONE
+                else SOME (strengthen_fact result);
+              val (at_thm, at) =
+                (case Option.mapPartial (replacing result) strengthened of
+                  SOME companion => (Form.thm_of companion, companion)
+                | NONE => (th, result));
               val _ =
                 if forward andalso
                   followed form
                     (if item_premised then SOME (Thm.prop_of (Form.thm_of result)) else NONE)
-                then fetch_item place form item_premised (K (Form.thm_of result))
+                then
+                  fetch_item place (Form.conclusion at) (not (Thm.no_prems (Form.thm_of at)))
+                    (K (Form.thm_of at))
                 else ();
             in
-              if not declaring andalso (case mark of SOME m => reached form s m | NONE => false)
-              then
+              if rule_reaches then
                 (if named then meet_unstored before_item th result else ();
                  (*an item rule reaches it: it is not stored, but a goal may instantiate its
                    schematic variables from it (6 of the plan of item rules); filed by its form
@@ -6012,12 +6055,12 @@ fun traverse
               else if is_none source then
                 (*on a road nothing is stored; the item meets its entries all the same*)
                 (if named then meet_unstored before_item th result else ())
-              else if is_some (schematic_head form) orelse given_by_premise ctxt result then ()
               else
-                let
-                  val rn = item_node before_item th result;
-                  val _ = appear rn;
-                in store (the source) rn result s end
+                strengthened |> Option.app (fn strengthened' =>
+                  let
+                    val rn = item_node before_item at_thm at;
+                    val _ = appear rn;
+                  in store (the source) rn result strengthened' at s end)
             end;
       in
         (if forward andalso fetch andalso may_fetch (Form.concept form) andalso
@@ -6372,7 +6415,9 @@ fun traverse
       end;
 
     (*The entries of a fact put, recorded, met and entered, and its instance term taken apart,
-      whatever the limit at one that came in, or a part of it (stated).  At a place (at_place,
+      whatever the limit at one that came in, or a part of it (stated); taken apart at the node
+      read at what the table holds in its place, the companion that replaces it where there is
+      one, so that the step and its stopped work are at that entry.  At a place (at_place,
       31.2) the fact itself is not put, the estimates of the entries are entered here, where no
       count_fact has entered them, and no safe intro rule is added.  Every entry is met, a new one
       too (25).  A fact whose entry is not new is not activated, unless it is there only by the
@@ -6387,10 +6432,11 @@ fun traverse
         val instance =
           not (null (instance_destructions thy (Form.inner (Form.conclusion fact))));
         val earlier = state ();
+        val strengthened = strengthen_fact fact;
         val results =
           put_entries nd Given
-            (fn fact' => not (#at_place nd) orelse not (entry_prop fact' aconv entry_prop fact))
-            fact;
+            (strengthened |> filter (fn {fact = fact', ...} =>
+              not (#at_place nd) orelse not (entry_prop fact' aconv entry_prop fact)));
         val activated = map (fn result => (#1 result, activates earlier result)) results;
         val _ = if #at_place nd then List.app estimate_entry activated else ();
         val _ = set_entries nd (map #1 results);
@@ -6418,23 +6464,40 @@ fun traverse
                   forward_use = K true})
             else Unsynchronized.change withheld_at (Inttab.insert_set (#id nd))
           else ();
+        (*added where the context is not visible, as again adds them: the warnings of Classical
+          are for what the user declares*)
         val _ =
           if safe_intro andalso not (#at_place nd) then
-            context :=
-              Classical.addSIs (! context,
+            let
+              val ctxt = ! context;
+              val rules =
                 filter Thm.no_prems
                   (distinct Thm.eq_thm_prop
-                    (Form.thm_of fact :: map (Form.thm_of o #1) (filter #2 results))))
+                    (Form.thm_of fact :: map (Form.thm_of o #1) (filter #2 results)));
+            in
+              context :=
+                (ctxt
+                  |> Context_Position.set_visible false
+                  |> (fn ctxt' => Classical.addSIs (ctxt', rules))
+                  |> Context_Position.restore_visible ctxt)
+            end
           else ();
       in
         if not instance then []
         else
-          (case taken_by nd First of
-            SOME first => (skip nd first; [])
-          | NONE =>
-              if #stated nd orelse may_begin (fact_size nd) (Take_Apart fact) then
-                take_apart nd fact
-              else (refuse nd (Take_Apart fact); []))
+          let
+            val (nd', at) =
+              (case replacing fact strengthened of
+                SOME companion => (with_fact companion nd, companion)
+              | NONE => (nd, fact));
+          in
+            (case taken_by nd' First of
+              SOME first => (skip nd' first; [])
+            | NONE =>
+                if #stated nd' orelse may_begin (fact_size nd') (Take_Apart at) then
+                  take_apart nd' at
+                else (refuse nd' (Take_Apart at); []))
+          end
       end;
 
     fun visit_fact (nd: node) fact =
@@ -6481,7 +6544,7 @@ fun traverse
               let
                 val way = {thm = rule, name = Concept_Package.name_hint rule} :: #way nd;
                 val place = place_node (with_way way nd) (#chain nd) (#path nd) product;
-                val results = put_entries place (Rule L) (K true) product;
+                val results = put_entries place (Rule L) (strengthen_fact product);
               in
                 set_entries place (map #1 results);
                 results |> List.app (fn (fact', new) =>
@@ -6547,13 +6610,14 @@ fun traverse
         in stage (fold Queue.enqueue (visit nd) queue') end;
 
 
-    (*The activation of an entry fact on these items, what it waited for let go after it*)
-    fun activate_entry items {fact, node, chain} =
+    (*The activation of an entry fact on these items, what it waited for let go after it; fetch:
+      as activate takes it*)
+    fun activate_entry fetch items {fact, node, chain} =
       (activate items
         {at =
           {form = Form.conclusion fact, premised = not (Thm.no_prems (Form.thm_of fact)),
            thm = K (Form.thm_of fact)},
-         node = node, chain = chain, path = #path node, source = SOME Given, fetch = true,
+         node = node, chain = chain, path = #path node, source = SOME Given, fetch = fetch,
          forward_use = K true,
          steps = once (fn () =>
            if leaf_key (Form.thm_of fact) (Concept_Fact fact) aconv #key node then chain_of node
@@ -6583,7 +6647,7 @@ fun traverse
       activation is filed first, derived: so every entry without premises that an activation
       runs on is a fact of the context, whose passed items context_facts expands, also where the
       work was stopped in the theory and is continued here*)
-    fun further_work (nd0: node) (work as {fact, apart, supplements, ...}: Form.fact further) =
+    fun further_work (nd0: node) (work as {fact, at, apart, supplements, ...}: Form.fact further) =
       let
         val nd = continuing nd0 (Further_Work work);
         val _ = set_taken nd (class_of work);
@@ -6597,7 +6661,10 @@ fun traverse
          map (fn (fact', items) => fn () =>
            (if declaring then ()
             else context := add_context_fact {stated = false} mask fact' NONE (! context);
-            activate_entry items {fact = fact', node = nd, chain = chain}))
+            (*the rules at the companion that replaces the result were fetched where it was
+              formed (fetch_item)*)
+            activate_entry (not (entry_prop fact' aconv entry_prop at)) items
+              {fact = fact', node = nd, chain = chain}))
            activations)
       end;
 
@@ -6656,7 +6723,7 @@ fun traverse
                 end
             | Take_Apart fact => take_apart (fact_node fact) fact
             | Further_Work work =>
-                let val (children, supplements) = further_work (fact_node (#fact work)) work
+                let val (children, supplements) = further_work (fact_node (#at work)) work
                 in List.app (fn run => run ()) supplements; children end)
           end;
         (*the keys of the pieces at the fact itself: the key of a stated node or one of its
@@ -6712,7 +6779,7 @@ fun traverse
         val activating = rev (! entered);
         val _ = entered := [];
         val _ = activating |> List.app (fn a as {fact, ...} =>
-          activate_entry (items_on fact) a);
+          activate_entry true (items_on fact) a);
         val supplements = ! supplementary;
         val _ = supplementary := [];
         val _ = List.app (fn run => run ()) supplements;

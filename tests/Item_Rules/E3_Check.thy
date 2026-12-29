@@ -26,8 +26,9 @@ concept 'a dk = "'a ck" + z :: bool
 axiomatization d0 :: "nat dk"
 
 text \<open>The instance facts of ki.kk come after ck: the list of ck has no item of the companion, and
-  the further work at monoid (group.monoid (ki.kk cG)) has the companion kk (ki.kk cG) as its
-  supplement.\<close>
+  the further work of monoid (group.monoid (ki.kk cG)) has the companion kk (ki.kk cG) as its
+  supplement.  The item is strengthened first (CONCEPT_STRENGTHEN_FIRST_PLAN.md 1.1, OS12): its
+  further work is at the companion, which the table holds in its place.\<close>
 
 axiomatization where
   ki_host: "concept (ki.kk G) \<Longrightarrow> Items_Base.group G"
@@ -119,10 +120,11 @@ in
           val thy = registered n;
           val _ = check ("limit 0 leaves the further work kept (found at " ^ i n ^ ")") (n = 0);
           val _ = List.app note (work_lines thy);
+          (*OS12: at the companion, where it was at the item*)
           val _ =
-            check "the work kept is the further work at Items_Base.monoid (group.monoid (ki.kk cG)), named under concept d0"
+            check "the work kept is the further work at kk (ki.kk cG), named under concept d0"
               (work_lines thy =
-                ["  kept: further work at Items_Base.monoid (group.monoid (ki.kk cG)), size 4, 0 rules withheld, " ^
+                ["  kept: further work at kk (ki.kk cG), size 4, 0 rules withheld, " ^
                  "named under concept d0, ck (dk.ck d0), kk (ki.kk cG)"]);
           val on_n = observe thy "N = concept d0" [n_fact];
           val on_y = observe thy "control Y = ck (dk.ck d0)" [y_fact];
