@@ -117,7 +117,7 @@ fun note_count ctxt concept =
   as extended_cong_test.ML looks them up: by the instance \<lambda>x y. R x y*)
 fun engine_rule lookup ctxt R =
   let val T = Term.domain_type (Term.fastype_of R)
-  in lookup ctxt 0 (Abs ("x", T, Abs ("y", T, HOLogic.mk_Trueprop (R $ Bound 1 $ Bound 0)))) end;
+  in lookup ctxt 0 (Thm.cterm_of ctxt (Abs ("x", T, Abs ("y", T, HOLogic.mk_Trueprop (R $ Bound 1 $ Bound 0))))) end;
 
 val transitivity = engine_rule Simplifier.transitivity;
 val symmetry = engine_rule Simplifier.symmetry;
