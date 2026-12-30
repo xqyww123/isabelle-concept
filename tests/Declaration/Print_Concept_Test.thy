@@ -458,6 +458,57 @@ val _ = refused "semigroup" "print_concept semigroup";
 \<close>
 
 
+section \<open>Term bindings\<close>
+
+text \<open>The terms of the block fold its term bindings, and the last lines give each: the
+  concept's own and the inherited ones, each name once, as the block reads it; not a binding of a
+  clause's where, whose proposition prints with its term.  The same where the option is off or a
+  proof binds the name again.\<close>
+
+concept 'a pb = carrier :: "'a set" + zero :: 'a
+  + abbrevs ?C = carrier and ?N = "{x \<in> carrier. x \<noteq> zero}"
+  + assumes zin: "zero \<in> ?C" and nz: "x \<in> ?N \<Longrightarrow> x \<noteq> zero"
+  + assumes local: "?u \<in> carrier" where ?u = "zero"
+
+concept 'a pbc = "'a pb" + unit :: 'a + abbrevs ?C = "carrier - {unit}"
+  + assumes u: "unit \<in> ?N" and s: "x \<in> ?N \<Longrightarrow> x \<in> ?C"
+
+ML \<open>
+val _ =
+  prints \<^theory> (full "pb")
+    ["concept 'a pb",
+     "  carrier :: \"'a set\"",
+     "  zero :: \"'a\"",
+     "assumes",
+     "  zin: zero \<in> ?C",
+     "  nz: x \<in> ?N \<Longrightarrow> x \<noteq> zero",
+     "  local: zero \<in> ?C",
+     "abbrevs ?C = carrier",
+     "        ?N = {x \<in> carrier. x \<noteq> zero}"];
+val pbc_lines =
+  ["concept 'a pbc = \"'a pb\"",
+   "  carrier :: \"'a set\"",
+   "  zero :: \"'a\"",
+   "  unit :: \"'a\"",
+   "assumes",
+   "  u: unit \<in> ?N",
+   "  s: x \<in> ?N \<Longrightarrow> x \<in> ?C",
+   "abbrevs ?C = carrier - {unit}",
+   "        ?N = {x \<in> carrier. x \<noteq> zero}"];
+val _ = prints \<^theory> (full "pbc") pbc_lines;
+fun pbc_prints label text =
+  check ("print_concept pbc " ^ label)
+    (case run \<^theory> text of
+      (NONE, written as _ :: _) => List.last written = cat_lines pbc_lines
+    | _ => false);
+val _ = pbc_prints "with the option off" "declare [[show_term_bindings = false]] print_concept pbc";
+val _ =
+  pbc_prints "where a proof binds ?C"
+    ("context pb begin lemma \"x = x\" proof - let ?C = \"{zero}\" print_concept pbc " ^
+      "show ?thesis by simp qed end");
+\<close>
+
+
 section \<open>The parts as data\<close>
 
 text \<open>Each component's constant, the concept declaring it, and its symbols, apart (for TAT).\<close>

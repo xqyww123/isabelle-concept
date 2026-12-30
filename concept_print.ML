@@ -15,7 +15,7 @@ sig
    {name: string, head: Pretty.T, where_: Pretty.T list, if_: Pretty.T list, for_: Pretty.T list}
   type print =
    {head: Pretty.T, components: component list, assumes: Pretty.T list,
-    instances: instance list, other_symbols: Pretty.T list}
+    instances: instance list, other_symbols: Pretty.T list, abbrevs: Pretty.T list}
   val print_of: theory -> string -> print
   val pretty: print -> Pretty.T
 end;
@@ -33,7 +33,7 @@ type instance =
  {name: string, head: Pretty.T, where_: Pretty.T list, if_: Pretty.T list, for_: Pretty.T list};
 type print =
  {head: Pretty.T, components: component list, assumes: Pretty.T list,
-  instances: instance list, other_symbols: Pretty.T list};
+  instances: instance list, other_symbols: Pretty.T list, abbrevs: Pretty.T list};
 
 
 (** the parts **)
@@ -135,11 +135,14 @@ fun pretty_instances ctxt explicit name =
 
 (** what print_concept prints **)
 
+(*the terms of the block fold its term bindings, whatever the option is where it is asked: the
+  last lines give each*)
 fun print_of thy name =
   let
     val ctxt =
       Named_Target.init_other []
-        (Concept_Package.target (Concept_Package.concept_block thy name)) thy;
+        (Concept_Package.target (Concept_Package.concept_block thy name)) thy
+      |> Config.put Show_Term_Bindings.show_term_bindings true;
     val S = Concept_Notation.structure_of thy name;
     val (s, sT) = dest_Free S;
     (*no implicit structure, S fixed: the structure is written*)
@@ -171,7 +174,8 @@ fun print_of thy name =
   in
     {head = pretty_head ctxt name, components = map component components,
      assumes = pretty_assumes ctxt name S, instances = pretty_instances ctxt explicit name,
-     other_symbols = other_symbols}
+     other_symbols = other_symbols,
+     abbrevs = map Pretty.str (Concept_Notation.abbrevs_lines ctxt (Concept_Notation.abbrevs ctxt))}
   end;
 
 
@@ -192,7 +196,7 @@ fun with_clause line keyword items =
 fun section _ [] = []
   | section title lines = Pretty.str title :: lines;
 
-fun pretty ({head, components, assumes, instances, other_symbols}: print) =
+fun pretty ({head, components, assumes, instances, other_symbols, abbrevs}: print) =
   let
     fun component_lines ({line, symbols, where_, ...}: component) =
       let val (first, rest) = with_clause (spaced (line :: symbols)) "where" where_
@@ -209,7 +213,8 @@ fun pretty ({head, components, assumes, instances, other_symbols}: print) =
         map (Pretty.indent 2) (maps component_lines components) @
         clause "assumes" assumes @
         section "instances" (maps instance_lines instances) @
-        section "other symbols" (map (Pretty.indent 2) other_symbols))
+        section "other symbols" (map (Pretty.indent 2) other_symbols) @
+        abbrevs)
   end;
 
 
