@@ -242,6 +242,59 @@ proof -
   show ?thesis using N [apply_templates] by simp
 qed
 
+text \<open>a variable that a premise of the rule's own would take from a fact at hand does not count as
+  given: the membership rule of a substructure is triggered by the fact on the inner substructure\<close>
+
+lemma (in wg) inner [simp]: "x \<in> K \<Longrightarrow> wg (wg.sub \<S> K) \<Longrightarrow> x \<in> carrier" sorry
+lemma (in wg) inner_inv [intro]: "x \<in> K \<Longrightarrow> wg (wg.sub \<S> K) \<Longrightarrow> inv x \<in> carrier" sorry
+lemma (in wg) inner_dest [dest]:
+  "inv (inv x) \<in> carrier \<Longrightarrow> y \<in> K \<Longrightarrow> wg (wg.sub \<S> K) \<Longrightarrow> wP x y" sorry
+
+ML \<open>
+val _ = WT.registers "inner at wg.sub: the third premise" \<^context>
+  "wg (wg.sub (wg.sub ?S ?H) ?K)\<rbrakk> \<Longrightarrow> ?x \<in> ?H" [("wg.inner", 3, ["simp"])];
+val _ = WT.registers "inner_inv, intro: the third premise" \<^context>
+  "wg (wg.sub (wg.sub ?S ?H) ?K)\<rbrakk> \<Longrightarrow> wg.inv ?S ?x \<in> ?H" [("wg.inner_inv", 3, ["intro"])];
+val _ = WT.registers "inner_dest, dest: the fourth premise" \<^context>
+  "wg (wg.sub (wg.sub ?S ?H) ?K)\<rbrakk> \<Longrightarrow> wP ?x ?y" [("wg.inner_dest", 4, ["dest"])];
+\<close>
+
+lemma
+  assumes N: "wg (wg.sub M N)" and A: "wg (wg.sub (wg.sub M N) A)" and x: "x \<in> A"
+  shows "x \<in> N"
+proof -
+  ML_val \<open>WT.take ()\<close>
+  note N [apply_templates]
+  ML_val \<open>WT.check "inner: no instance at the fact on the outer substructure"
+    (not (exists (fn (name, _) => Long_Name.base_name name = "inner") (WT.take ())))\<close>
+  ML_val \<open>WT.check "inner: the goal is left"
+    (not (WT.by_simp \<^context> \<^prop>\<open>x \<in> A \<Longrightarrow> x \<in> N\<close>))\<close>
+  note A [apply_templates]
+  ML_val \<open>
+    val made =
+      WT.take () |> filter (fn (name, _) => Long_Name.base_name name = "inner")
+      |> map (WT.str \<^context> o Thm.prop_of o #2);
+    val _ = app (fn s => WT.note ("  made " ^ s)) made;
+    val _ = WT.check "inner: at the fact on the inner one, no variable left"
+      (made = ["\<lbrakk>concept (wg.sub M N); ?x \<in> A\<rbrakk> \<Longrightarrow> ?x \<in> N"]);
+  \<close>
+  show ?thesis using N x by simp
+qed
+
+text \<open>an inner substructure that only a search would find gives no rule; its fact is to be stated\<close>
+
+lemma
+  assumes N: "wg (wg.sub M N)" and I: "\<And>A. A \<in> F \<Longrightarrow> wg (wg.sub (wg.sub M N) A)"
+    and A: "A \<in> F" and x: "x \<in> A"
+  shows "x \<in> N"
+proof -
+  note N [apply_templates]
+  ML_val \<open>WT.check "inner: nothing for a member of a family"
+    (not (WT.by_simp \<^context> \<^prop>\<open>A \<in> F \<Longrightarrow> x \<in> A \<Longrightarrow> x \<in> N\<close>))\<close>
+  have B: "wg (wg.sub (wg.sub M N) A)" by (rule I [OF A])
+  show ?thesis using B [apply_templates] N x by simp
+qed
+
 text \<open>a pattern without a variable that asks for something withholds whatever is left out: the
   trigger premise is the first with every variable; without one there is no rule\<close>
 

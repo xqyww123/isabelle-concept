@@ -936,8 +936,12 @@ fun trigger_premise ctxt (handler as {rules, ...}: handler) generals copy =
       asked only of another one, or where a type has no value*)
     fun is_trigger (left_out as (xs, _)) =
       let
+        (*a premise of the rule's own gives no value here: the fact handed over is to fix
+          what that premise would take from a fact at hand at every goal*)
         val given =
-          forall (forall (has_values left_out) o given_concept_premises thy) (rules ctxt copy);
+          rules ctxt copy |> forall (fn {prems, bound} =>
+            filter (Concept_Reasoner.is_concept_premise thy) prems
+            |> forall (fn prem => has_values left_out (prem, bound)));
       in
         if subset (op =) (all, xs) then given orelse withheld_without xs
         else given andalso not (withheld_without xs)
