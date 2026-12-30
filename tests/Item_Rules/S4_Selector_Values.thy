@@ -71,9 +71,9 @@ ML \<open>
   (*the values of svi have no premise; those of svc have concept (svc ?n), which leaves the
     condition*)
   val _ = S1.pass thy
-    (map Thm.nprems_of (Concept_Type.instance_leaf_equations thy \<^const_name>\<open>svi\<close>) =
+    (map Thm.nprems_of (Concept_Type.instance_field_equations thy \<^const_name>\<open>svi\<close>) =
       [0, 0, 0] andalso
-     map Thm.nprems_of (Concept_Type.instance_leaf_equations thy \<^const_name>\<open>svc\<close>) =
+     map Thm.nprems_of (Concept_Type.instance_field_equations thy \<^const_name>\<open>svc\<close>) =
       [1, 1, 1])
     ["Selector_Values, the values of svi without premises, those of svc under concept (svc ?n)"];
   val _ = made_check "Selector_Values, a condition" \<^const_name>\<open>svc\<close>
@@ -111,7 +111,7 @@ ML \<open>
   (*of svp, the leaves carrier and one give their values; op, whose value begins with a
     pattern, none*)
   val heads =
-    Concept_Type.instance_leaf_equations thy \<^const_name>\<open>svp\<close>
+    Concept_Type.instance_field_equations thy \<^const_name>\<open>svp\<close>
     |> map (Term.head_of o #1 o HOLogic.dest_eq o HOLogic.dest_Trueprop o Thm.concl_of);
   val _ = S1.pass thy
     (member (op =) (map dest_Const_name heads) \<^const_name>\<open>svm.one\<close> andalso

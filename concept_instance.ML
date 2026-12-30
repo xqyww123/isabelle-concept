@@ -334,7 +334,7 @@ fun layers thy C = Concept_Type.layers_of thy (own_parent thy C);
   other path*)
 fun major_walk thy D path =
   (case Concept_Type.walk_path thy (own_parent thy D) path of
-    SOME {node = SOME (_, C), major, steps} =>
+    SOME {view = SOME (_, C), major, steps} =>
       if forall I major then SOME (#owner (Concept_Type.the_info thy C), steps) else NONE
   | _ => NONE);
 
@@ -1753,13 +1753,13 @@ fun assume_all assms ctxt =
   value (CONCEPT_DESIGN_C_INSTANCE.md 6.4).  A name is a dynamic fact: its equation is made
   here, once, and kept without its theory; it is in no simpset*)
 fun name_leaves b x thy =
-  fold (fn {leaf, path, pos, ...}: Concept_Type.named_leaf =>
+  fold (fn {field, path, pos, ...}: Concept_Type.named_field =>
       let
-        val eq = Thm.trim_context (Concept_Type.leaf_equation thy x leaf);
+        val eq = Thm.trim_context (Concept_Type.field_equation thy x field);
         val binding =
           Binding.new_pos pos (fold (fn seg => fn b' => Binding.qualify_name true b' seg) path b);
       in Global_Theory.add_thms_dynamic (binding, fn context => [Thm.transfer'' context eq]) end)
-    (Concept_Type.named_leaves thy x) thy;
+    (Concept_Type.named_fields thy x) thy;
 
 (*a declaration that defines no constant: of a refinement, in a family, without a condition.
   Such a member continues the member of its own type*)

@@ -154,7 +154,7 @@ ML_val \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
   val d9 = Sign.intern_const thy "d9";
-  val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "d9.zz");
+  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "d9.zz");
   val _ = XTest.out ("  nodes of d9.zz: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
   val made =
@@ -193,7 +193,7 @@ concept 'a vq = carrier :: "'a set" + x: "int r8" where one = "1"  zero = "0"  r
 
 ML_val \<open>
   val thy = \<^theory>;
-  val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "vq.x");
+  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "vq.x");
   val _ = XTest.out ("  nodes of vq.x: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
   val notes = Concept_Import.notes_of thy (Sign.intern_const thy "vq");
@@ -217,7 +217,7 @@ concept 'a e9 = carrier :: "'a set" + y: "int k9" where cv.m8 = zm8
 ML_val \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
-  val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "e9.y");
+  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "e9.y");
   val _ = XTest.out ("  nodes of e9.y: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
   fun shown ({rule, ...}: Concept_Import.note) = XTest.shown ctxt rule;
@@ -250,7 +250,7 @@ lemma (in g8) g_rule [simp, concept_export]: "tag_g8 (g8.inv8 \<S>) = True"
 
 ML_val \<open>
   val thy = \<^theory>;
-  val nodes = Concept_Type.provided_nodes thy (Sign.intern_const thy "dd8.h");
+  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "dd8.h");
   val _ = XTest.out ("  nodes of dd8.h: " ^
     commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
   val notes = Concept_Import.notes_of thy (Sign.intern_const thy "dd8");

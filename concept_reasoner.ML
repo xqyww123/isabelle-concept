@@ -8222,7 +8222,7 @@ fun complete_against _ [] = I
   without a constant has none*)
 fun type_layer_equations thy (Instance c) =
       map (fn e => {equation = e, conditions = Thm.nprems_of e, taken_apart = false})
-        (Concept_Type.instance_equations thy c @ Concept_Type.instance_leaf_equations thy c)
+        (Concept_Type.instance_equations thy c @ Concept_Type.instance_field_equations thy c)
   | type_layer_equations _ (Concept_Definition _) = [];
 
 (*The equations of the concept of this name, which the type layer gives: the node equations and

@@ -391,10 +391,10 @@ ML \<open>
     \<^assert> (#unfolds (the (Concept_Type.get_instance thy \<^const_name>\<open>zw.group\<close>)) =
       [true, true, true, false]);
   val _ =
-    \<^assert> (U.named_leaves thy \<^const_name>\<open>zu.monoid\<close> =
+    \<^assert> (U.named_fields thy \<^const_name>\<open>zu.monoid\<close> =
       [("carrier", false), ("mult", false), ("one", false)]);
-  val _ = \<^assert> (U.named_leaves thy \<^const_name>\<open>zu.group\<close> = [("inv", false)]);
-  val _ = \<^assert> (null (U.named_leaves thy \<^const_name>\<open>zu.comm_group\<close>));
+  val _ = \<^assert> (U.named_fields thy \<^const_name>\<open>zu.group\<close> = [("inv", false)]);
+  val _ = \<^assert> (null (U.named_fields thy \<^const_name>\<open>zu.comm_group\<close>));
 \<close>
 
 text \<open>The same with parameters and premises: subu.group continues subu.monoid and subu.comm_group
@@ -445,15 +445,15 @@ ML \<open>
        \<^const_name>\<open>subu.comm_group\<close>] =
       [false, true, true]);
   val _ =
-    \<^assert> (U.named_leaves thy \<^const_name>\<open>subu.monoid\<close> =
+    \<^assert> (U.named_fields thy \<^const_name>\<open>subu.monoid\<close> =
       [("carrier", false), ("mult", false), ("one", false)]);
-  val _ = \<^assert> (U.named_leaves thy \<^const_name>\<open>subu.group\<close> = [("inv", false)]);
+  val _ = \<^assert> (U.named_fields thy \<^const_name>\<open>subu.group\<close> = [("inv", false)]);
   fun prop s = Logic.varify_global (Syntax.read_prop ctxt s);
   val _ =
-    \<^assert> (U.leaf_equation thy \<^const_name>\<open>subu.group\<close> "inv" aconv
+    \<^assert> (U.field_equation thy \<^const_name>\<open>subu.group\<close> "inv" aconv
       prop "group.inv (subu.group (G :: 'a group) H) = group.inv G");
   val _ =
-    \<^assert> (U.leaf_equation thy \<^const_name>\<open>subu.monoid\<close> "carrier" aconv
+    \<^assert> (U.field_equation thy \<^const_name>\<open>subu.monoid\<close> "carrier" aconv
       prop "monoid.carrier (subu.monoid (G :: 'a monoid) H) = H");
 \<close>
 

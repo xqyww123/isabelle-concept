@@ -66,23 +66,23 @@ ML \<open>
   val walk = Concept_Type.walk_path thy og;
   val _ =
     \<^assert> (walk ["monoid"] =
-      SOME {node = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>), major = [true], steps = 2});
+      SOME {view = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>), major = [true], steps = 2});
   val _ =
     \<^assert> (walk ["group", "monoid"] =
-      SOME {node = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>), major = [true, true], steps = 2});
+      SOME {view = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>monoid\<close>), major = [true, true], steps = 2});
   val _ =
-    \<^assert> (walk ["ord", "le"] = SOME {node = NONE, major = [false, false], steps = 0});
+    \<^assert> (walk ["ord", "le"] = SOME {view = NONE, major = [false, false], steps = 0});
   val _ =
-    \<^assert> (walk ["group", "carrier"] = SOME {node = NONE, major = [true, false], steps = 1});
+    \<^assert> (walk ["group", "carrier"] = SOME {view = NONE, major = [true, false], steps = 1});
   val _ = \<^assert> (walk ["foo"] = NONE);
   (*through a refinement: two steps to group, one to comm_group, both to the same node*)
   val ring = ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.ring");
   val _ =
     \<^assert> (Concept_Type.walk_path thy ring ["group"] =
-      SOME {node = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>), major = [true], steps = 2});
+      SOME {view = SOME ([\<^typ>\<open>'a\<close>], \<^type_name>\<open>group\<close>), major = [true], steps = 2});
   val _ =
     \<^assert> (Concept_Type.walk_path thy ring ["comm_group"] =
-      SOME {node = SOME ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.comm_group"), major = [true], steps = 1});
+      SOME {view = SOME ([\<^typ>\<open>'a\<close>], "Type_Layer_Test.comm_group"), major = [true], steps = 1});
   (*others = t reads only the components of t: dg's view group is no component of an ordered
     group, though group is on its major chain; only the three fields of the monoid pair*)
   val dg =

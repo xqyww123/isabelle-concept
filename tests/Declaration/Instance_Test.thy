@@ -650,9 +650,9 @@ ML \<open>
       [(HOLogic.mk_setT A, \<^typ>\<open>nat set\<close>)]);
   val _ = \<^assert> (null (Concept_Type.others_types thy ([A], \<^type_name>\<open>group\<close>) \<^typ>\<open>nat\<close>));
 
-  (*whether a view has node equations*)
-  val _ = \<^assert> (not (Concept_Type.has_node_equation thy \<^const_name>\<open>ordered_group.ord\<close>));
-  val _ = \<^assert> (not (Concept_Type.has_node_equation thy \<^const_name>\<open>group.monoid\<close>));
+  (*whether a view has projection equations*)
+  val _ = \<^assert> (not (Concept_Type.has_projection_equation thy \<^const_name>\<open>ordered_group.ord\<close>));
+  val _ = \<^assert> (not (Concept_Type.has_projection_equation thy \<^const_name>\<open>group.monoid\<close>));
 \<close>
 
 
@@ -713,16 +713,16 @@ struct
       if actual = Option.map (apfst (Syntax.read_term ctxt)) expected then ()
       else error ("rewrite_at_head at " ^ quote s ^ ": " ^ \<^make_string> actual)
     end;
-  (*the leaves of named_leaves, by their paths, each with whether it unfolds*)
-  fun named_leaves thy c =
+  (*the fields of named_fields, by their paths, each with whether it unfolds*)
+  fun named_fields thy c =
     map (fn {path, unfolds, ...} => (space_implode "." path, unfolds))
-      (Concept_Type.named_leaves thy c);
-  (*the proposition of leaf_equation for the leaf with this path*)
-  fun leaf_equation thy c path =
-    let val {leaf, ...} =
+      (Concept_Type.named_fields thy c);
+  (*the proposition of field_equation for the field with this path*)
+  fun field_equation thy c path =
+    let val {field, ...} =
       the (find_first (fn {path = p, ...} => space_implode "." p = path)
-        (Concept_Type.named_leaves thy c))
-    in Thm.prop_of (Concept_Type.leaf_equation thy c leaf) end;
+        (Concept_Type.named_fields thy c))
+    in Thm.prop_of (Concept_Type.field_equation thy c field) end;
 end
 \<close>
 
@@ -817,26 +817,26 @@ text \<open>The leaves that have a name, each with whether it unfolds, and their
 ML \<open>
   val thy = \<^theory>;
   val _ =
-    \<^assert> (U.named_leaves thy \<^const_name>\<open>ia.og\<close> =
+    \<^assert> (U.named_fields thy \<^const_name>\<open>ia.og\<close> =
       [("carrier", false), ("mult", false), ("one", false), ("inv", false), ("ord.le", false),
        ("norm", false)]);
   val _ =
-    \<^assert> (U.named_leaves thy \<^const_name>\<open>ig.og\<close> =
+    \<^assert> (U.named_fields thy \<^const_name>\<open>ig.og\<close> =
       [("carrier", true), ("mult", false), ("one", false), ("inv", false), ("norm", false)]);
   val _ =
-    \<^assert> (U.named_leaves thy \<^const_name>\<open>ij.group\<close> = [("inv", false)]);
+    \<^assert> (U.named_fields thy \<^const_name>\<open>ij.group\<close> = [("inv", false)]);
   fun prop s = Logic.varify_global (Syntax.read_prop \<^context> s);
   val _ =
-    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ia.og\<close> "inv" aconv
+    \<^assert> (U.field_equation thy \<^const_name>\<open>ia.og\<close> "inv" aconv
       prop "group.inv (ordered_group.group ia.og) = group.inv (ordered_group.group int.og)");
   val _ =
-    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ia.og\<close> "ord.le" aconv
+    \<^assert> (U.field_equation thy \<^const_name>\<open>ia.og\<close> "ord.le" aconv
       prop "order.le (ordered_group.ord ia.og) = order.le (ordered_group.ord int.og)");
   val _ =
-    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ig.og\<close> "carrier" aconv
+    \<^assert> (U.field_equation thy \<^const_name>\<open>ig.og\<close> "carrier" aconv
       prop "monoid.carrier (group.monoid (ordered_group.group ig.og)) = order.carrier int.order");
   val _ =
-    \<^assert> (U.leaf_equation thy \<^const_name>\<open>ih.monoid\<close> "one" aconv
+    \<^assert> (U.field_equation thy \<^const_name>\<open>ih.monoid\<close> "one" aconv
       prop "monoid.one ih.monoid = (0 :: int)");
 \<close>
 
@@ -874,7 +874,7 @@ ML \<open>
     \<^assert> (map (Concept_Type.rewritten_by_simp thy)
       [\<^const_name>\<open>cgu.of\<close>, \<^const_name>\<open>cgm.of\<close>] = [false, true]);
   val _ =
-    \<^assert> (U.named_leaves thy \<^const_name>\<open>cgu.of\<close> =
+    \<^assert> (U.named_fields thy \<^const_name>\<open>cgu.of\<close> =
       [("carrier", false), ("mult", false), ("one", false), ("inv", false)]);
   fun source s = Concept_Type.source_equation ctxt (Syntax.read_term ctxt s);
   val _ =
@@ -909,7 +909,7 @@ ML \<open>
   val _ =
     \<^assert> (map (fn {path, in_simp, ...} => (path, in_simp)) (#sources ip) =
       [([\<^const_name>\<open>ordered_group.ord\<close>], true), ([\<^const_name>\<open>ordered_group.group\<close>], true)]);
-  val _ = \<^assert> (U.named_leaves thy \<^const_name>\<open>ip.og\<close> = [("norm", false)]);
+  val _ = \<^assert> (U.named_fields thy \<^const_name>\<open>ip.og\<close> = [("norm", false)]);
   val _ = \<^assert> (Concept_Type.rewritten_by_simp thy \<^const_name>\<open>ip.og\<close>);
 \<close>
 
@@ -985,10 +985,10 @@ setup \<open>fn thy =>
       let val (qualifiers, base) = split_last (tl (Long_Name.explode c) @ path)
       in fold_rev (Binding.qualify true) qualifiers (Binding.name base) end;
     fun facts c thy =
-      fold (fn {leaf, path, ...} =>
+      fold (fn {field, path, ...} =>
           Global_Theory.add_thms_dynamic (binding c path,
-            fn context => [Concept_Type.leaf_equation (Context.theory_of context) c leaf]))
-        (Concept_Type.named_leaves thy c) thy;
+            fn context => [Concept_Type.field_equation (Context.theory_of context) c field]))
+        (Concept_Type.named_fields thy c) thy;
   in thy |> facts \<^const_name>\<open>ia.og\<close> |> facts \<^const_name>\<open>ih.monoid\<close> end\<close>
 
 ML \<open>

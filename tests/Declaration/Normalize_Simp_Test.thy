@@ -532,18 +532,19 @@ ML_val \<open>
 \<close>
 
 
-section \<open>The test whether node_leaf_conv may rewrite a theorem\<close>
+section \<open>The test whether concept_equation_conv may rewrite a theorem\<close>
 
-text \<open>Concept_Type.has_node_leaf_redex, by which the handler skips a theorem, holds at a node
-  redex, and at a leaf on a view only where the leaf has a value there: not in the lower form,
-  which simp itself gives; on a leaf that a header where gives a term (opp.d).  A leaf whose
-  structure has the variable of a binder above it passes: a skeleton cannot take a loose bound
-  variable, so its value is not looked up\<close>
+text \<open>Concept_Type.has_concept_equation_redex, by which the handler skips a theorem, holds
+  at a redex of a projection equation, and at a field on a view only where the field has a
+  value there: not in the lower form, which simp itself gives; on a field that a header where
+  gives a term (opp.d).  A field whose structure has the variable of a binder above it passes:
+  a skeleton cannot take a loose bound variable, so its value is not looked up\<close>
 
 ML_val \<open>
   val ctxt = \<^context>;
   fun has_redex src =
-    Concept_Type.has_node_leaf_redex \<^theory> (Syntax.read_term ctxt (Syntax.implode_input src));
+    Concept_Type.has_concept_equation_redex \<^theory>
+      (Syntax.read_term ctxt (Syntax.implode_input src));
   \<^assert> (not (has_redex \<open>x \<in> mon.carrier (mhom.MA (ghom.mhom hg))\<close>));
   \<^assert> (has_redex \<open>x \<in> mon.carrier (grp.mon (ghom.GA hg))\<close>);
   \<^assert> (has_redex \<open>order.le (opp.d s) x y\<close>);

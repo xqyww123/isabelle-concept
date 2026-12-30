@@ -56,8 +56,8 @@ ML \<open>
       Syntax.read_term ctxt "monoid_hom.MA (group_hom.monoid_hom (h :: ('a, 'b) group_hom))");
   val stays = Syntax.read_term ctxt "group.inv (group_hom.GA (h :: ('a, 'b) group_hom))";
   val _ = \<^assert> (rewritten "group.inv (group_hom.GA (h :: ('a, 'b) group_hom))" aconv stays);
-  val _ = \<^assert> (Concept_Type.has_node_equation \<^theory> \<^const_name>\<open>group_hom.GA\<close>);
-  val _ = \<^assert> (not (Concept_Type.has_node_equation \<^theory> \<^const_name>\<open>monoid_hom.MA\<close>));
+  val _ = \<^assert> (Concept_Type.has_projection_equation \<^theory> \<^const_name>\<open>group_hom.GA\<close>);
+  val _ = \<^assert> (not (Concept_Type.has_projection_equation \<^theory> \<^const_name>\<open>monoid_hom.MA\<close>));
   (*a view whose header maps a leaf only has no equation of its own*)
   val _ =
     \<^assert> (is_none (Concept_Type.selector_equation ctxt
@@ -654,7 +654,7 @@ ML \<open>
         (Syntax.read_prop ctxt "ee.od (gw.c (S :: 'a gw)) = ordered_group.ord (gw.w S)"));
   (*the written node first, then the one made of it, each by the constants of its views*)
   val _ =
-    \<^assert> (map #views (Concept_Type.provided_nodes thy \<^const_name>\<open>gw.c\<close>) =
+    \<^assert> (map #views (Concept_Type.provided_views thy \<^const_name>\<open>gw.c\<close>) =
       [[\<^const_name>\<open>ee.v\<close>], [\<^const_name>\<open>ee.od\<close>]]);
 \<close>
 
@@ -775,7 +775,7 @@ lemma "ordered_group.ord (gw.w (qg.g (dq.q S))) = ee.od (gw.c (qg.g (dq.q S)))" 
 
 ML \<open>
   val _ =
-    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>dq.q\<close>) =
+    \<^assert> (map #views (Concept_Type.provided_views \<^theory> \<^const_name>\<open>dq.q\<close>) =
       [[\<^const_name>\<open>qg.g\<close>, \<^const_name>\<open>gw.c\<close>], [\<^const_name>\<open>qg.u\<close>]]);
 \<close>
 
@@ -818,10 +818,10 @@ lemma
 ML \<open>
   val mh = \<^const_name>\<open>group_hom.monoid_hom\<close>;
   val _ =
-    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>hcomp.g\<close>) =
+    \<^assert> (map #views (Concept_Type.provided_views \<^theory> \<^const_name>\<open>hcomp.g\<close>) =
       [[\<^const_name>\<open>group_hom.GA\<close>], [mh, \<^const_name>\<open>monoid_hom.MA\<close>]]);
   val _ =
-    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>hce.d\<close>) =
+    \<^assert> (map #views (Concept_Type.provided_views \<^theory> \<^const_name>\<open>hce.d\<close>) =
       [[\<^const_name>\<open>hcomp.g\<close>], [\<^const_name>\<open>hcomp.f\<close>, \<^const_name>\<open>group_hom.GB\<close>],
        [\<^const_name>\<open>hcomp.f\<close>, mh, \<^const_name>\<open>monoid_hom.MB\<close>]]);
 \<close>
@@ -848,7 +848,7 @@ lemma
 ML \<open>
   val gh = \<^const_name>\<open>og_hom.group_hom\<close> and mh = \<^const_name>\<open>group_hom.monoid_hom\<close>;
   val _ =
-    \<^assert> (map #views (Concept_Type.provided_nodes \<^theory> \<^const_name>\<open>goh.k\<close>) =
+    \<^assert> (map #views (Concept_Type.provided_views \<^theory> \<^const_name>\<open>goh.k\<close>) =
       [[\<^const_name>\<open>og_hom.OA\<close>], [gh, \<^const_name>\<open>group_hom.GA\<close>],
        [gh, mh, \<^const_name>\<open>monoid_hom.MA\<close>]]);
 \<close>
@@ -902,7 +902,7 @@ ML \<open>
   fun paths c = map #path (#sources (the (Concept_Type.get_instance thy c)));
   val G = \<^const_name>\<open>gp.G\<close> and H = \<^const_name>\<open>gp.H\<close> and h = \<^const_name>\<open>gp.h\<close>
   and monoid = \<^const_name>\<open>group.monoid\<close>;
-  val _ = \<^assert> (map #views (Concept_Type.provided_nodes thy h) =
+  val _ = \<^assert> (map #views (Concept_Type.provided_views thy h) =
     [[\<^const_name>\<open>group_hom.GA\<close>], [\<^const_name>\<open>group_hom.GB\<close>],
      [\<^const_name>\<open>group_hom.monoid_hom\<close>, \<^const_name>\<open>monoid_hom.MA\<close>],
      [\<^const_name>\<open>group_hom.monoid_hom\<close>, \<^const_name>\<open>monoid_hom.MB\<close>]]);
@@ -1085,11 +1085,11 @@ ML \<open>
         [([m2], M, 1), ([], y, 0), ([k], y_k, 0), ([h], M_h, 0),
          ([G], \<^term>\<open>group_hom.GA (hw.h (M :: ('a, 'b) hw))\<close>, 0)]);
       \<^assert> (in_simp \<^const_name>\<open>dq8.xt\<close> = [true, true, true, true, true]);
-      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.x\<close> = hom "k" false);
-      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.x2\<close> = hom "h" false @ hom "k" false);
-      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xt\<close> = hom "k" true);
-      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xd\<close> = hom "k" false);
-      \<^assert> (U.named_leaves thy \<^const_name>\<open>dq8.xc\<close> = hom "h" false @ hom "k" false);
+      \<^assert> (U.named_fields thy \<^const_name>\<open>dq8.x\<close> = hom "k" false);
+      \<^assert> (U.named_fields thy \<^const_name>\<open>dq8.x2\<close> = hom "h" false @ hom "k" false);
+      \<^assert> (U.named_fields thy \<^const_name>\<open>dq8.xt\<close> = hom "k" true);
+      \<^assert> (U.named_fields thy \<^const_name>\<open>dq8.xd\<close> = hom "k" false);
+      \<^assert> (U.named_fields thy \<^const_name>\<open>dq8.xc\<close> = hom "h" false @ hom "k" false);
       \<^assert> (simp "monwrap.mon (dq8.m (dq8.x (M :: ('a, 'b) hw)))" aconv
         \<^term>\<open>monoid_hom.MA (group_hom.monoid_hom (hw.h (M :: ('a, 'b) hw)))\<close>);
       U.becomes_in request

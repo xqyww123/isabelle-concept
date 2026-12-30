@@ -1,5 +1,5 @@
 (*Concept_Package.concept_space and Concept_Type.where_clauses, from which the session "semantic
-  concept" builds search keys of concepts (2026-12-13); Concept_Type.views_with_anonymous_leaves,
+  concept" builds search keys of concepts (2026-12-13); Concept_Type.views_with_anonymous_fields,
   by which TAT names a view in an error (2026-12-17)*)
 theory Where_Clauses_Test
   imports Concept.Concept
@@ -48,7 +48,7 @@ concept 'a wc_ext = "'a wc_two"
   + K: "'a wc_grp" where wc_mon = M
 
 ML \<open>
-  val anonymous = Concept_Type.views_with_anonymous_leaves \<^theory>;
+  val anonymous = Concept_Type.views_with_anonymous_fields \<^theory>;
   val _ = \<^assert> (anonymous "Where_Clauses_Test.wc_two" = ["M", "G"]);
   val _ = \<^assert> (anonymous "Where_Clauses_Test.wc_held" = ["M"]);
   val _ = \<^assert> (anonymous "Where_Clauses_Test.wc_given" = []);

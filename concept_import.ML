@@ -2407,7 +2407,7 @@ fun unconditional_instance thy t =
   | NONE => false);
 
 (*Whether a note that a structure t reads from the table of A comes from elsewhere, so that it
-  is not imported (5.3, "how the two exclusions are judged").  For each node that provided_nodes
+  is not imported (5.3, "how the two exclusions are judged").  For each node that provided_views
   gives at the constant at the head of t: where its path has views of major parents only, the
   notes read from a table of the lookup chain of its concept; where the path passes through
   views with a qualifier, the notes made at the sites of those views in turn, from a note of such
@@ -2434,7 +2434,7 @@ fun provided_elsewhere thy t =
     (*each node: the concepts of the lookup chain of its concept on it, and the views with a
       qualifier on its path, the one nearest the structure first*)
     val nodes =
-      (case name of SOME c => Concept_Type.provided_nodes thy c | NONE => [])
+      (case name of SOME c => Concept_Type.provided_views thy c | NONE => [])
       |> filter (counts o #views)
       |> map (fn {views, concept = Q} =>
           (map #1 (group_terms thy (Q, Concept_Type.apply_views thy views t)),
@@ -2848,15 +2848,15 @@ fun own_text thy C ctxt =
   variable, for the tools that use a rule as it is (5.3, "the block imports into its own
   structure variable"): at each concept one call, with no site, of its notes that have a
   declaration whose handler does something there and that an equation needing no context may
-  rewrite (Concept_Type.has_node_leaf_redex); each declaration by the handler that it has there.
-  The copies are made as for a call in a proof, without the inner attributes of the notes,
+  rewrite (Concept_Type.has_concept_equation_redex); each declaration by the handler that it has
+  there.  The copies are made as for a call in a proof, without the inner attributes of the notes,
   which act at sites and in proofs only.  No note, no name.  It gives the steps of the calls,
   which it has declared in the theory, for the levels of an open block*)
 fun import_at_own (notes: (string * note) list) thy =
   let
     fun taken ({rule, sources, ...}: note) =
       exists (is_some o handler_at_own thy) sources andalso
-      Concept_Type.has_node_leaf_redex thy (Thm.prop_of rule);
+      Concept_Type.has_concept_equation_redex thy (Thm.prop_of rule);
     fun without_inner ({id, rule, sources, through_body, binding, marked, states, origin, ...}:
         note) : note =
       {id = id, rule = rule, sources = sources, through_body = through_body, binding = binding,

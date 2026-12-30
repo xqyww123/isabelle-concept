@@ -1,4 +1,4 @@
-(*test of Concept_Type.provided_nodes (concept A1, 2026-12-06): the nodes of a structure that
+(*test of Concept_Type.provided_views (concept A1, 2026-12-06): the views of a structure that
   another structure provides, for the import of zone E*)
 theory Provided_Nodes_Test
   imports Node_Test
@@ -55,10 +55,10 @@ local
 val thy = \<^theory>;
 fun shown {views, concept} = "[" ^ commas views ^ "] " ^ concept;
 fun check_in thy' label name expected =
-  let val found = map shown (Concept_Type.provided_nodes thy' name) in
+  let val found = map shown (Concept_Type.provided_views thy' name) in
     if found = map shown expected then ()
     else
-      error ("provided_nodes, " ^ label ^ ": " ^ commas_quote found ^
+      error ("provided_views, " ^ label ^ ": " ^ commas_quote found ^
         "\nexpected: " ^ commas_quote (map shown expected))
   end;
 val check = check_in thy;
