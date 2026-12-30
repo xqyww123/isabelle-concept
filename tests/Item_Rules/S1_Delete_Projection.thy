@@ -2,7 +2,7 @@
   a rule deletes what the projection equations of a concept definition completed of it; where a
   second rule completes to the same proposition, that stays until the second is deleted too.  (Two
   rules of one proposition are one source: a deletion goes by the proposition.)*)
-theory S1_Delete_Node
+theory S1_Delete_Projection
   imports S1_World
 begin
 
@@ -17,22 +17,22 @@ lemma qg_cm_ga [concept_intro]: "Qg (group_hom.GA h) \<Longrightarrow> comm_mono
 
 ML \<open>
   val goal = "Qg (group_hom.GA (h :: ('a, 'b) group_hom)) \<Longrightarrow> comm_monoid (monoid_hom.MA (group_hom.monoid_hom h))";
-  S1.expect \<^context> "Delete_Node, two sources" goal true;
+  S1.expect \<^context> "Delete_Projection, two sources" goal true;
   S1.note_made_by_concepts \<^theory>
 \<close>
 
 declare qg_cm [concept_intro del]
 
 ML \<open>
-  S1.expect \<^context> "Delete_Node, one source deleted, the other keeps it" goal true;
+  S1.expect \<^context> "Delete_Projection, one source deleted, the other keeps it" goal true;
   S1.note_made_by_concepts \<^theory>
 \<close>
 
 declare qg_cm_ga [concept_intro del]
 
 ML \<open>
-  S1.expect \<^context> "Delete_Node, both sources deleted" goal false;
-  S1.expect \<^context> "Delete_Node, both deleted, written" "Qg (group_hom.GA (h :: ('a, 'b) group_hom)) \<Longrightarrow> comm_monoid (group.monoid (group_hom.GA h))" false;
+  S1.expect \<^context> "Delete_Projection, both sources deleted" goal false;
+  S1.expect \<^context> "Delete_Projection, both deleted, written" "Qg (group_hom.GA (h :: ('a, 'b) group_hom)) \<Longrightarrow> comm_monoid (group.monoid (group_hom.GA h))" false;
   S1.note_made_by_concepts \<^theory>
 \<close>
 

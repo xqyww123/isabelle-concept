@@ -1,5 +1,5 @@
-(*A parent of S1_Leaf_Instance_Merge: the rule of the instance center in the concept group*)
-theory S1_Leaf_Instance_Merge_B
+(*A parent of S1_Field_Instance_Merge: the rule of the instance center in the concept group*)
+theory S1_Field_Instance_Merge_B
   imports S1_World
 begin
 

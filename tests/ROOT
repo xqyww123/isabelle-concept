@@ -252,7 +252,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     completing at the instance's declaration, at registration and at a merge, with a condition, a
     parameter, rewrites in the same declaration, a right side that is a variable and a source of
     the instance's own type, deletion, and which completions are taken apart; and the values of
-    the leaves of instances (S4_Selector_Values); their test worlds state rules with sorry.  And
+    the fields of instances (S4_Selector_Values); their test worlds state rules with sorry.  And
     the forward half: the extra items that the rows of the introduction rules about an arbitrary
     structure give at a fact, their count, the loops through them, and the continuation of
     stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31); and the
@@ -351,26 +351,26 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S0_D2_RIMXN
     S0_D2_XNRIM
     S1_World
-    S1_Node_Instance_Concept_Last
-    S1_Node_Instance_Concept_First
-    S1_Node_Instance_Merge_A
-    S1_Node_Instance_Merge_B
-    S1_Node_Instance_Merge
+    S1_Projection_Instance_Concept_Last
+    S1_Projection_Instance_Concept_First
+    S1_Projection_Instance_Merge_A
+    S1_Projection_Instance_Merge_B
+    S1_Projection_Instance_Merge
     S1_Path_Rule_Concept_Last
     S1_Path_Rule_Concept_First
     S1_Path_Rule_Merge_A
     S1_Path_Rule_Merge_B
     S1_Path_Rule_Merge
-    S1_Node_Rule_Concept_Last
-    S1_Node_Rule_Concept_First
-    S1_Node_Rule_Merge_A
-    S1_Node_Rule_Merge_B
-    S1_Node_Rule_Merge
-    S1_Leaf_Instance_Concept_Last
-    S1_Leaf_Instance_Concept_First
-    S1_Leaf_Instance_Merge_A
-    S1_Leaf_Instance_Merge_B
-    S1_Leaf_Instance_Merge
+    S1_Projection_Rule_Concept_Last
+    S1_Projection_Rule_Concept_First
+    S1_Projection_Rule_Merge_A
+    S1_Projection_Rule_Merge_B
+    S1_Projection_Rule_Merge
+    S1_Field_Instance_Concept_Last
+    S1_Field_Instance_Concept_First
+    S1_Field_Instance_Merge_A
+    S1_Field_Instance_Merge_B
+    S1_Field_Instance_Merge
     S1_Order_Concepts_Chain_CDR
     S1_Order_Concepts_Chain_CRD
     S1_Order_Concepts_Chain_RCD
@@ -389,8 +389,8 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S1_Order_Instance_Independent_IRC
     S1_Order_Instance_Independent_RCI
     S1_Order_Instance_Independent_RIC
-    S1_Delete_Node
-    S1_Delete_Leaf
+    S1_Delete_Projection
+    S1_Delete_Field
     S1_Delete_Rewrites
     S4_World
     S4_Rule_Instance_Last

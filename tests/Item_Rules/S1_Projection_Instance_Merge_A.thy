@@ -1,5 +1,5 @@
-(*A parent of S1_Node_Instance_Merge: the concept group_hom*)
-theory S1_Node_Instance_Merge_A
+(*A parent of S1_Projection_Instance_Merge: the concept group_hom*)
+theory S1_Projection_Instance_Merge_A
   imports S1_World
 begin
 
