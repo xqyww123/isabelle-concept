@@ -184,7 +184,7 @@ fun provable ctxt text =
 
 (*the entries without premises that state the proposition.  It relies on this: a copy at an
   instance without conditions, as pp, has no premise, and what the completion stores with the
-  values of the leaves of the instance has the premise of the rule on it.  A copy at an instance
+  values of the fields of the instance has the premise of the rule on it.  A copy at an instance
   with conditions, as pc, has a premise too*)
 fun copies_of ctxt text =
   let val prop = Syntax.read_prop ctxt text in
@@ -1232,7 +1232,7 @@ proof -
     val _ = Test.check "use_concept: before it the copy is not in the table"
       (not (Test.has_copy \<^context> "b0 (wrapc (insert 5 {0::nat..5}))"));
     val _ = Test.check
-      "use_concept: before it the completion with the leaf values of pp proves the goal"
+      "use_concept: before it the completion with the field values of pp proves the goal"
       (Test.provable \<^context> "b0 (wrapc (insert 5 {0::nat..5}))");
   \<close>
   use_concept "pointed (pp 5)" by concept_fact
@@ -2802,7 +2802,7 @@ concept_instance (in xl_b) sub: xl_b
   sorry
 
 text \<open>into the concept itself (the block imports into its own structure variable): a
-  declaration whose handler acts there, on a rule that a node equation rewrites.  The attribute
+  declaration whose handler acts there, on a rule that a projection equation rewrites.  The attribute
   xl_own_boom fails on a theorem with a constant named MA, which only the copy at the concept
   itself has\<close>
 

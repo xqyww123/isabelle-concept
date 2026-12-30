@@ -80,7 +80,7 @@ concept_instance (in r8) rs2: r8
   for H :: "'a set"
   sorry
 
-text \<open>three sources of the ring node: without parameters and conditions; with a parameter,
+text \<open>three sources of the ring view: without parameters and conditions; with a parameter,
   with a condition, with copies under its premise\<close>
 
 concept_instance zm8: m8 where carrier = "UNIV :: int set" (transparent)  one = "1" (transparent) by -
@@ -121,7 +121,7 @@ ML_val \<open>
       XTest.has_rule (XTest.named thy "zr8") "r_rule2");
 \<close>
 
-text \<open>use_concept on an instance with a parameter whose ring node is zr8: the same judgement\<close>
+text \<open>use_concept on an instance with a parameter whose ring view is zr8: the same judgement\<close>
 
 concept_instance cP: c8 where r8 = zr8 (transparent)  flag = "b" (transparent) for b :: bool by -
 
@@ -138,9 +138,9 @@ proof -
   show ?thesis ..
 qed
 
-text \<open>a view whose header gives a node as a whole by a term whose hidden field is True, so that
-  the view has a node equation: the m8 node of the view zz of d9 is zm8.  At the view site the
-  notes on that node are not made, those of cm9 itself are\<close>
+text \<open>a view whose header gives a view as a whole by a term whose hidden field is True, so that
+  the view has a projection equation: the view m8 of the view zz of d9 is zm8.  At the view site
+  the notes on that view are not made, those of cm9 itself are\<close>
 
 consts tag_cm :: "bool \<Rightarrow> bool"
 
@@ -154,15 +154,15 @@ ML_val \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
   val d9 = Sign.intern_const thy "d9";
-  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "d9.zz");
-  val _ = XTest.out ("  nodes of d9.zz: " ^
-    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
+  val provided = Concept_Type.provided_views thy (Sign.intern_const thy "d9.zz");
+  val _ = XTest.out ("  views provided at d9.zz: " ^
+    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) provided));
   val made =
     Concept_Import.notes_of thy d9 |> filter (is_some o #origin)
     |> map (fn {rule, ...} => XTest.shown ctxt rule);
   val _ = List.app (fn s => XTest.out ("  note of d9 made at a view: " ^ s)) made;
-  val _ = XTest.check "the view zz of d9: the note of cm9 is made, that of m8 on the node is not"
-    (not (null nodes) andalso exists (String.isSubstring "tag_cm") made andalso
+  val _ = XTest.check "the view zz of d9: the note of cm9 is made, that of m8 on the view is not"
+    (not (null provided) andalso exists (String.isSubstring "tag_cm") made andalso
       not (exists (String.isSubstring "tag_m ") made));
 \<close>
 
@@ -185,29 +185,29 @@ ML_val \<open>
       not (exists (String.isSubstring "rv") names_cA));
 \<close>
 
-text \<open>a node whose path passes through a view with a qualifier: the view x of vq has the node of
-  its view rv given as zm8; at the view site the notes that r8 has from rv are not made, the
+text \<open>a view whose path passes through a view with a qualifier: the view x of vq has its view rv
+  given as zm8; at the view site the notes that r8 has from rv are not made, the
   other notes of r8 are\<close>
 
 concept 'a vq = carrier :: "'a set" + x: "int r8" where one = "1"  zero = "0"  rv = zm8
 
 ML_val \<open>
   val thy = \<^theory>;
-  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "vq.x");
-  val _ = XTest.out ("  nodes of vq.x: " ^
-    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
+  val provided = Concept_Type.provided_views thy (Sign.intern_const thy "vq.x");
+  val _ = XTest.out ("  views provided at vq.x: " ^
+    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) provided));
   val notes = Concept_Import.notes_of thy (Sign.intern_const thy "vq");
   fun through_rv (Concept_Import.Made (_, Concept_Import.Made (s, _))) = String.isSuffix "r8.rv" s
     | through_rv _ = false;
   fun from_x (Concept_Import.Made (s, _)) = String.isSuffix "vq.x" s
     | from_x _ = false;
   val _ = XTest.check "the view x of vq: none of the notes of r8 from rv, the other notes of r8"
-    (not (null nodes) andalso not (exists (through_rv o #id) notes) andalso
+    (not (null provided) andalso not (exists (through_rv o #id) notes) andalso
       exists (from_x o #id) notes);
 \<close>
 
-text \<open>a node whose path passes through a view with a qualifier and then further down (review of
-  2026-12-07, AD4): the view y of e9 has the node of cv.m8 given as zm8, where cv is a view of
+text \<open>a view whose path passes through a view with a qualifier and then further down (review of
+  2026-12-07, AD4): the view y of e9 has its view cv.m8 given as zm8, where cv is a view of
   k9 on cm9 and m8 is the major parent of cm9.  The site of cv makes notes of k9 from the
   tables of cm9 and of m8; at the view y the notes from m8 are not made, the note from cm9 is\<close>
 
@@ -217,9 +217,9 @@ concept 'a e9 = carrier :: "'a set" + y: "int k9" where cv.m8 = zm8
 ML_val \<open>
   val thy = \<^theory>;
   val ctxt = \<^context>;
-  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "e9.y");
-  val _ = XTest.out ("  nodes of e9.y: " ^
-    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
+  val provided = Concept_Type.provided_views thy (Sign.intern_const thy "e9.y");
+  val _ = XTest.out ("  views provided at e9.y: " ^
+    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) provided));
   fun shown ({rule, ...}: Concept_Import.note) = XTest.shown ctxt rule;
   fun through_cv (Concept_Import.Made (_, Concept_Import.Made (s, _))) = String.isSuffix "k9.cv" s
     | through_cv _ = false;
@@ -228,14 +228,14 @@ ML_val \<open>
     |> map shown;
   val _ = List.app (fn s => XTest.out ("  note of e9 made at y from a note made at cv: " ^ s)) from_cv;
   val _ = XTest.check "the view y of e9: from the notes made at cv, that of cm9, not those of m8"
-    (not (null nodes) andalso exists (String.isSubstring "tag_cm") from_cv andalso
+    (not (null provided) andalso exists (String.isSubstring "tag_cm") from_cv andalso
       not (exists (String.isSubstring "tag_m ") from_cv));
 \<close>
 
-text \<open>a node that the closure of the node equations supplies: gh8 gives the node m8 of its view GA
-  by MA; dd8 gives the node GA of its view h by its view G.  The rule of g8 gives gh8 a note made
-  at GA, which is not made at h.  The closure supplies the node h.mh8.MA (MA of the major parent
-  of gh8), on which the notes of m8 are not made either; the notes that the view MB, no node, makes
+text \<open>a view that the closure of the projection equations supplies: gh8 gives the view m8 of its
+  view GA by MA; dd8 gives the view GA of its view h by its view G.  The rule of g8 gives gh8 a note made
+  at GA, which is not made at h.  The closure supplies the view h.mh8.MA (MA of the major parent
+  of gh8), on which the notes of m8 are not made either; the notes that the view MB, not provided, makes
   are\<close>
 
 consts tag_g8 :: "'a \<Rightarrow> bool"
@@ -250,9 +250,9 @@ lemma (in g8) g_rule [simp, concept_export]: "tag_g8 (g8.inv8 \<S>) = True"
 
 ML_val \<open>
   val thy = \<^theory>;
-  val nodes = Concept_Type.provided_views thy (Sign.intern_const thy "dd8.h");
-  val _ = XTest.out ("  nodes of dd8.h: " ^
-    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) nodes));
+  val provided = Concept_Type.provided_views thy (Sign.intern_const thy "dd8.h");
+  val _ = XTest.out ("  views provided at dd8.h: " ^
+    commas (map (fn {views, concept} => space_implode "." views ^ " of " ^ concept) provided));
   val notes = Concept_Import.notes_of thy (Sign.intern_const thy "dd8");
   fun made_at suffix (Concept_Import.Made (s, id)) = String.isSuffix suffix s orelse made_at suffix id
     | made_at _ _ = false;
@@ -263,25 +263,25 @@ ML_val \<open>
   fun shown ({rule, ...}: Concept_Import.note) = XTest.shown \<^context> rule;
   val made_at_g = map shown (filter at_g notes);
   val _ = List.app (fn s => XTest.out ("  note of dd8 made at G: " ^ s)) made_at_g;
-  val _ = XTest.check "dd8.h: the supplied node h.mh8.MA is among its nodes"
-    (exists (fn {views, ...} => exists (String.isSuffix "mh8.MA") views) nodes);
-  val _ = XTest.check "dd8.h: no notes that came through the written node GA, where gh8 has one"
+  val _ = XTest.check "dd8.h: the supplied view h.mh8.MA is among the views it provides"
+    (exists (fn {views, ...} => exists (String.isSuffix "mh8.MA") views) provided);
+  val _ = XTest.check "dd8.h: no notes that came through the written view GA, where gh8 has one"
     (exists (made_at "gh8.GA" o #id) (Concept_Import.notes_of thy (Sign.intern_const thy "gh8"))
       andalso not (exists (fn r => at_h r andalso made_at "gh8.GA" (#id r)) notes));
-  val _ = XTest.check "dd8.h: no notes that came through the supplied node mh8.MA"
+  val _ = XTest.check "dd8.h: no notes that came through the supplied view mh8.MA"
     (not (exists (fn r => at_h r andalso made_at "mh8.MA" (#id r)) notes));
-  val _ = XTest.check "dd8.h: the notes that came through the view MB, no node, are made"
+  val _ = XTest.check "dd8.h: the notes that came through the view MB, not provided, are made"
     (exists (fn r => at_h r andalso made_at "mh8.MB" (#id r)) notes);
   val _ = XTest.check "dd8.G: the notes of g8 and m8 are made there"
     (exists (String.isSubstring "tag_g8") made_at_g andalso
       exists (String.isSubstring "tag_m ") made_at_g);
 \<close>
 
-text \<open>an instance whose type has a type variable with a sort gives the node of an instance whose
+text \<open>an instance whose type has a type variable with a sort gives the view of an instance whose
   sort is smaller, as the default instance of a type class gives that of the class below it:
-  agq takes its node mq from adm, which is on monoid_add, while agq is on group_add.  The notes
+  agq takes its view mq from adm, which is on monoid_add, while agq is on group_add.  The notes
   of mq are not imported at agq; the copies at adm, on a schematic type variable of sort
-  monoid_add, apply to the terms of group_add.  agl maps the leaves one by one: every note is
+  monoid_add, apply to the terms of group_add.  agl maps the fields one by one: every note is
   imported there\<close>
 
 consts tag_mq :: "'a \<Rightarrow> bool"
@@ -323,7 +323,7 @@ concept_instance agl: "'a::group_add gq" where opq = "(+)" (transparent)  uq = "
 
 ML_val \<open>
   val l = XTest.named \<^theory> "agl";
-  val _ = XTest.check "agl on group_add with the leaves mapped: every note is imported"
+  val _ = XTest.check "agl on group_add with the fields mapped: every note is imported"
     (XTest.has_rule l "gq_rule" andalso XTest.has_rule l "mq_rule");
 \<close>
 

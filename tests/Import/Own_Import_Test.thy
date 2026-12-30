@@ -146,7 +146,7 @@ text \<open>no copy where no equation of the concept may rewrite the rule\<close
 lemma (in ghom7) b0 [intro]: "tag_0 (units7 (subm7 (mhom7.MA (ghom7.mhom7 \<S>))))" sorry
 
 ML_val \<open>
-  val _ = OTest.check "a rule without a node or leaf redex has no copy at ghom7 itself"
+  val _ = OTest.check "a rule without a redex of a concept equation has no copy at ghom7 itself"
     (not (OTest.own_has \<^context> "ghom7" "tag_0"));
 \<close>
 
@@ -162,7 +162,7 @@ ML_val \<open>
     (length (OTest.simp_rules ctxt "tag_v (units7 (mhom7.MA") = 1);
 \<close>
 
-text \<open>A simp rule with a node redex and a field of a global instance: the copy function would
+text \<open>A simp rule with a redex of a projection equation and a field of a global instance: the copy function would
   give the value of the field as well, simp's writing of the rule (D6) does not.  No copy, so no
   second simp rule\<close>
 
@@ -179,7 +179,7 @@ ML_val \<open>
     (length (OTest.simp_rules ctxt "tag_g") = 1);
 \<close>
 
-text \<open>Only node equations and mapped leaves on views start the step: a rule whose only part
+text \<open>Only projection equations and mapped fields on views start the step: a rule whose only part
   that the copy function rewrites is a field of a global instance has no copy at ghom7 itself,
   though its copy would differ\<close>
 

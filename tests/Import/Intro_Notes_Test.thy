@@ -51,7 +51,7 @@ fun provable ctxt text =
   end;
 
 (*the table has the proposition as an entry without premises.  It relies on this: a copy has no
-  premise, and what the completion stores with the values of the leaves of an instance has the
+  premise, and what the completion stores with the values of the fields of an instance has the
   premise of the rule on it*)
 fun has_copy ctxt text =
   let val prop = Syntax.read_prop ctxt text in
@@ -329,7 +329,7 @@ ML_val \<open>
           exists Concept_Import.is_deletion sources
       | _ => false) rs));
   val _ = ITest.check
-    "after the deletion, the completion of up7 with the leaf values of zh6 still proves the goal"
+    "after the deletion, the completion of up7 with the field values of zh6 still proves the goal"
     (ITest.provable \<^context> "m5 (u7 {1::nat})");
 \<close>
 

@@ -599,7 +599,7 @@ val _ = CTest.check "C13 g13: the note of r_trans made at q13b: unshown, not hel
 \<close>
 
 
-section \<open>C14: the concept's own structure variable, through a node equation\<close>
+section \<open>C14: the concept's own structure variable, through a projection equation\<close>
 
 concept 'a mon14 = carrier :: "'a set" + one :: 'a
 concept 'a grp14 = "'a mon14" + inv :: "'a \<Rightarrow> 'a"

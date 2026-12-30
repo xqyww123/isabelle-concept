@@ -116,7 +116,7 @@ section \<open>An instance on which the user's simp rewrites nothing\<close>
 
 text \<open>No clause marked, no part from another structure, no rewrites: no site, so no copy and no
   name, also of a marked rule.  The copy that of_concept makes keeps every selector; with the
-  equation of a leaf unfolded it has the value of the leaf\<close>
+  equation of a field unfolded it has the value of the field\<close>
 
 concept_instance zg0: tg
   where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"  inv = "uminus"
@@ -134,7 +134,7 @@ val _ = TTest.check "zg0: xOF keeps the selectors of the marked rule"
   (TTest.fact \<^context> "zg0_twice" "tm.mult (tg.tm zg0) (tm.one (tg.tm zg0))");
 val _ = TTest.check "zg0: of_concept keeps the selectors"
   (TTest.fact \<^context> "zg0_r_one" "tm.mult (tg.tm zg0) ?x (tm.one (tg.tm zg0)) = ?x");
-val _ = TTest.check "zg0: with the equation of its leaf one unfolded, its value"
+val _ = TTest.check "zg0: with the equation of its field one unfolded, its value"
   (TTest.fact \<^context> "zg0_r_one_unfolded" "tm.mult (tg.tm zg0) ?x 0 = ?x");
 \<close>
 
@@ -178,8 +178,8 @@ val _ = TTest.check "tf.tg: simp proves l_inv through the copy"
 
 section \<open>Sites by a mark and by rewrites\<close>
 
-text \<open>an instance with one clause not marked: the copies keep the selector of that leaf; a marked
-  rule is named there, though it does not mention that leaf\<close>
+text \<open>an instance with one clause not marked: the copies keep the selector of that field; a marked
+  rule is named there, though it does not mention that field\<close>
 
 concept_instance zs: tg
   where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
@@ -240,7 +240,7 @@ val _ = TTest.check "splitq: eq stays on the instance, the product unfolds"
   (TTest.has \<^context> "splitq" "quotient_ops.eq splitq (max ?x ?x) ?x");
 \<close>
 
-text \<open>an instance with only rewrites: a site, whose copies are rewritten by them, the leaves
+text \<open>an instance with only rewrites: a site, whose copies are rewritten by them, the fields
   kept\<close>
 
 definition tdbl :: "'a tm \<Rightarrow> 'a \<Rightarrow> 'a"
@@ -438,7 +438,7 @@ qed
 
 section \<open>The exclusion of a part given by a term (6.9) at an alias that is not marked\<close>
 
-text \<open>tcm is a refinement of tm, of its type.  ztc gives its node of tm by zt, which has no
+text \<open>tcm is a refinement of tm, of its type.  ztc gives its view tm by zt, which has no
   condition, in a clause that is not marked: the user's simp does not use that source, so the
   notes of tm are imported at ztc, where its rewrites need them; marked, they are not\<close>
 

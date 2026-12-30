@@ -2407,16 +2407,16 @@ fun unconditional_instance thy t =
   | NONE => false);
 
 (*Whether a note that a structure t reads from the table of A comes from elsewhere, so that it
-  is not imported (5.3, "how the two exclusions are judged").  For each node that provided_views
+  is not imported (5.3, "how the two exclusions are judged").  For each view that provided_views
   gives at the constant at the head of t: where its path has views of major parents only, the
   notes read from a table of the lookup chain of its concept; where the path passes through
   views with a qualifier, the notes made at the sites of those views in turn, from a note of such
-  a table.  A node that a clause walking the major chain alone gives counts only where the
+  a table.  A view that a clause walking the major chain alone gives counts only where the
   user's simp uses its source and that is an unconditional instance: there the notes are
   covered, by its own copies, without a premise and kept complete, where it is an import site,
   else by the rules as they are, as the user's simp changes nothing on it.  Where the user's
   simp does not use the source, the copies stay that the equations of the rewrites of the
-  instance need.  The node equations of a view have no premise*)
+  instance need.  The projection equations of a view have no premise*)
 fun provided_elsewhere thy t =
   let
     val name = (case Term.head_of t of Const (c, _) => SOME c | _ => NONE);
@@ -2431,9 +2431,9 @@ fun provided_elsewhere thy t =
            of
             SOME {term = s, in_simp, ...} => in_simp andalso unconditional_instance thy s
           | NONE => false));
-    (*each node: the concepts of the lookup chain of its concept on it, and the views with a
+    (*each view: the concepts of the lookup chain of its concept on it, and the views with a
       qualifier on its path, the one nearest the structure first*)
-    val nodes =
+    val provided =
       (case name of SOME c => Concept_Type.provided_views thy c | NONE => [])
       |> filter (counts o #views)
       |> map (fn {views, concept = Q} =>
@@ -2446,7 +2446,7 @@ fun provided_elsewhere thy t =
               site = c andalso
                 reaches chain cs (source_table thy (#1 (the origin)) id') id'
           | reaches _ _ _ _ = false;
-      in exists (fn (chain, cs) => reaches chain cs A id) nodes end;
+      in exists (fn (chain, cs) => reaches chain cs A id) provided end;
   in excluded end;
 
 (*The concepts and instances in whose blocks the names of the copies of a site are read, each
@@ -2922,7 +2922,7 @@ fun new_site name kind prefix theorem : site =
 
 (* an instance is declared *)
 
-(*The user's simp rewrites a leaf or a source, or the declaration kept an equation of
+(*The user's simp rewrites a field or a source, or the declaration kept an equation of
   rewrites. A member without a constant follows the member it continues.*)
 fun is_site thy ({name, has_rewrites, ...}: Concept_Instance.declared) =
   has_rewrites orelse

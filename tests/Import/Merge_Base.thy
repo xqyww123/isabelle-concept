@@ -6,7 +6,7 @@ begin
 concept 'a mag = carrier :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
   + assumes closed: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> op x y \<in> carrier"
 
-text \<open>a concept with a node equation, whose block rules have copies at the concept itself\<close>
+text \<open>a concept with a projection equation, whose block rules have copies at the concept itself\<close>
 
 concept 'a mm = carrier :: "'a set" + one :: 'a
 concept 'a mg = "'a mm" + inv :: "'a \<Rightarrow> 'a"
