@@ -1,6 +1,6 @@
 (*A moment of step 1 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md, item 1, and 32.1):
-  the node equation that the header of the concept X gives with where add.monoid = M completes the
-  rule of the assumption cm of comm_group (comm_group ?S \<Longrightarrow> comm_monoid
+  the projection equation that the header of the concept X gives with where add.monoid = M
+  completes the rule of the assumption cm of comm_group (comm_group ?S \<Longrightarrow> comm_monoid
   (group.monoid ?S), in S1_World) when X is declared; the rule q_cg is not completed, as the
   equation does not rewrite its conclusion comm_group (ring.add ?y); the rule q_cg proves the
   premise of the completed rule.  The concept X comes first and the rule q_cg after it.  The goal

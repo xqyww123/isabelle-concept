@@ -115,7 +115,7 @@ section \<open>(b) an item whose premise item was moved\<close>
 text \<open>hinst G is an instance of hold whose part h is G.  The item graded (hold.h (hinst G)) of hold is
   refused by the gate (a view with a source), formed, moved to graded G and stored.  The nested
   item comm_group (graded.comp (hold.h (hinst G)) ?i), marked by graded's item rule, rests on it.
-  It is on an indexed leaf, so the gate refuses it too (see Items_Steps): it is formed from W, the
+  It is on an indexed field, so the gate refuses it too (see Items_Steps): it is formed from W, the
   item as written on the fact, moved to F = comm_group (graded.comp G ?i), which is app over u on
   the record G of its premise item, found reached and filed by its form (the same shape as
   Items_Side2 without the rewrite).  F (the row) and W (the expansion of the fact hold (hinst G))

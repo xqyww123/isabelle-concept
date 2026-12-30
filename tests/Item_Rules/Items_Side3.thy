@@ -12,7 +12,7 @@ text \<open>hinst2 T is an instance of hold2 whose part h is T.  The item twin (
   passes the nested item over on the record T: its record is app over u = twin.a T.
   F = comm_group (twin.a T), W = comm_group (twin.a (hold2.h (hinst2 T))).  The expansion gives W
   on the fact hold2 (hinst2 T) and F on the stored twin T, each once.  (Items_Side (b) does not
-  reach this path: an item on the indexed leaf graded.comp is refused by the gate there and
+  reach this path: an item on the indexed field graded.comp is refused by the gate there and
   formed.)\<close>
 
 concept 'a hold2 = h: "'a twin"

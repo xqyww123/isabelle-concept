@@ -1185,8 +1185,8 @@ fun head_constant l = (case Term.head_of l of Const (c, _) => c | _ => "");
 fun left_head ({equation, ...}: rewrite) = head_constant (left_side equation);
 
 (*What declares equations (32.3 of CONCEPT_DESIGN_B_REASONING.md): the definition of a concept, for
-  its node equations and its mapped-leaf equations, by the name of the concept; an instance,
-  for all of its equations, by the name of the instance.  One step of completion takes the
+  its projection equations and the values of its mapped fields, by the name of the concept; an
+  instance, for all of its equations, by the name of the instance.  One step of completion takes the
   equations of one declaration*)
 datatype declaration = Concept_Definition of string | Instance of string;
 
@@ -8218,15 +8218,15 @@ fun complete_against _ [] = I
 
 (*The equations of an instance that the type layer gives (33.1 of
   CONCEPT_DESIGN_B_REASONING.md): its source equations, the equations of its views with their
-  sources; and the values of its leaves.  Every premise of these is a condition.  A member
+  sources; and the values of its fields.  Every premise of these is a condition.  A member
   without a constant has none*)
 fun type_layer_equations thy (Instance c) =
       map (fn e => {equation = e, conditions = Thm.nprems_of e, taken_apart = false})
         (Concept_Type.instance_equations thy c @ Concept_Type.instance_field_equations thy c)
   | type_layer_equations _ (Concept_Definition _) = [];
 
-(*The equations of the concept of this name, which the type layer gives: the node equations and
-  those of the leaves that its headers map or give, as one declaration.  They are in its
+(*The equations of the concept of this name, which the type layer gives: the projection equations
+  and the values of the fields that its headers map or give, as one declaration.  They are in its
   selector Simpset already*)
 fun add_concept_equations name thy =
   complete_against (Concept_Definition name)

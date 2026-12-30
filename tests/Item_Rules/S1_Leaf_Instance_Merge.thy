@@ -1,5 +1,5 @@
 (*A moment of step 1 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md, item 1, and 32.1):
-  the equation of the leaf carrier that the header of the concept ring2 maps (where carrier =
+  the value of the field carrier that the header of the concept ring2 maps (where carrier =
   carrier) completes the rule of the instance center in the concept group; the concept ring2 and
   the instance center are in two parents, so the beginning of the theory completes the rule of the
   instance center (32.6).  The goal in simp form is proved by concept_fact, and the goal as

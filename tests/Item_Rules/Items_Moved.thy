@@ -132,35 +132,36 @@ ML \<open>
        "H \<Longrightarrow> nest (mn c)", "H \<Longrightarrow> nest (mq c)", "H \<Longrightarrow> graded (pg m)",
        "twin T2"];
 
-  (*an unmoved leaf: the item rule reaches it, nothing stored; the control of the distances*)
-  val _ = IM.distance check ctxt "unmoved leaf" "comm_group (graded.comp T i)" "2, left: H";
+  (*an unmoved field: the item rule reaches it, nothing stored; the control of the distances*)
+  val _ = IM.distance check ctxt "unmoved field" "comm_group (graded.comp T i)" "2, left: H";
 
   val _ =
-    IM.stored check ctxt "moved leaf" "comm_group (Fm c i)"
+    IM.stored check ctxt "moved field" "comm_group (Fm c i)"
       "graded (mkm c) \<Longrightarrow> comm_group (Fm c ?i)" "H \<Longrightarrow> comm_group (Fm c ?i)";
-  val _ = IM.distance check ctxt "moved leaf" "comm_group (Fm c i)" "2, left: H";
+  val _ = IM.distance check ctxt "moved field" "comm_group (Fm c i)" "2, left: H";
   val _ =
-    IM.distance check ctxt "moved leaf, written unmoved" "comm_group (graded.comp (mkm c) i)"
+    IM.distance check ctxt "moved field, written unmoved" "comm_group (graded.comp (mkm c) i)"
       "2, left: H";
 
   (*the premise of the item rule, graded, not the concept of the fact: one layer more*)
   val _ =
-    IM.stored check ctxt "moved leaf, descendant's fact" "comm_group (Fm2 c i)"
+    IM.stored check ctxt "moved field, descendant's fact" "comm_group (Fm2 c i)"
       "graded (mkm2 c) \<Longrightarrow> comm_group (Fm2 c ?i)" "H \<Longrightarrow> comm_group (Fm2 c ?i)";
-  val _ = IM.distance check ctxt "moved leaf, descendant's fact" "comm_group (Fm2 c i)" "3, left: H";
+  val _ =
+    IM.distance check ctxt "moved field, descendant's fact" "comm_group (Fm2 c i)" "3, left: H";
 
   (*a fact without premises: the item stored as before, without premises*)
   val _ =
-    check "moved leaf, fact without premises: stored as comm_group (Fm3 c ?i)"
+    check "moved field, fact without premises: stored as comm_group (Fm3 c ?i)"
       (not (null (IM.entries ctxt "comm_group (Fm3 c i)" "comm_group (Fm3 c ?i)")));
-  val _ = IM.distance check ctxt "moved leaf, fact without premises" "comm_group (Fm3 c i)" "0, proved";
+  val _ = IM.distance check ctxt "moved field, fact without premises" "comm_group (Fm3 c i)" "0, proved";
 
   (*the same fact under two premises: one item stored, the two conditions joined*)
   val _ =
-    IM.stored check ctxt "moved leaf, fact given twice" "comm_group (Fm5 c i)"
+    IM.stored check ctxt "moved field, fact given twice" "comm_group (Fm5 c i)"
       "graded (mkm5 c) \<Longrightarrow> comm_group (Fm5 c ?i)" "H1 \<Longrightarrow> comm_group (Fm5 c ?i)";
   val _ =
-    IM.distance check ctxt "moved leaf, fact given twice" "comm_group (Fm5 c i)"
+    IM.distance check ctxt "moved field, fact given twice" "comm_group (Fm5 c i)"
       "2, left: H1 \<or> H2";
 
   (*a moved part: the moved term does not presuppose twin (mtw c), the term written does*)

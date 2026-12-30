@@ -1,6 +1,6 @@
-(*The two-layer chain of 32.3 of CONCEPT_DESIGN_B_REASONING.md: a rule completed through the node
-  equations of gh1 (D1) and monoid_hom (D2) and the instance X (D3), declared in the order D2 D1
-  D3*)
+(*The two-layer chain of 32.3 of CONCEPT_DESIGN_B_REASONING.md: a rule completed through the
+  projection equations of gh1 (D1) and monoid_hom (D2) and the instance X (D3), declared in the
+  order D2 D1 D3*)
 theory S0_Chain_213
   imports S0_World
 begin

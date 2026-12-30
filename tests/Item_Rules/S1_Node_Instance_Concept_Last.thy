@@ -1,8 +1,8 @@
 (*A moment of step 1 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md, item 1, and 32.1):
-  the node equations of the concept group_hom complete the rule of the instance ab in the concept
-  group; the instance ab comes first and the concept group_hom after it, so the declaration of the
-  concept completes the rule of the instance ab.  The goal in simp form is proved by concept_fact,
-  and the goal as written by simp*)
+  the projection equations of the concept group_hom complete the rule of the instance ab in the
+  concept group; the instance ab comes first and the concept group_hom after it, so the
+  declaration of the concept completes the rule of the instance ab.  The goal in simp form is
+  proved by concept_fact, and the goal as written by simp*)
 theory S1_Node_Instance_Concept_Last
   imports S1_World
 begin

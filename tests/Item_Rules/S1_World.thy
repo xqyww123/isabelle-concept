@@ -1,9 +1,9 @@
 (*The world of the tests of step 1 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md):
-  the equations of a concept definition, its node equations and those of the leaves that its
-  headers map or give, are fed into the completion when the concept is declared.  The tests
-  declare the concepts whose equations they need themselves, so that their declarations are the
-  moment at which the equations are recorded.  Each test writes NAME.out beside its theory; a FAIL
-  fails the build*)
+  the equations of a concept definition, its projection equations and the values of the fields
+  that its headers map or give, are fed into the completion when the concept is declared.  The
+  tests declare the concepts whose equations they need themselves, so that their declarations are
+  the moment at which the equations are recorded.  Each test writes NAME.out beside its theory; a
+  FAIL fails the build*)
 theory S1_World
   imports Concept.Concept
 begin
@@ -20,7 +20,7 @@ concept 'a cg = "'a group" + assumes cg_t: "Pc \<S>"
 concept 'a ring = "'a monoid" + add: "'a comm_group" where carrier = carrier
 concept 'a csg = "'a semigroup"
 
-text \<open>for the example of mapped leaves: a subgroup on any set\<close>
+text \<open>for the example of mapped fields: a subgroup on any set\<close>
 concept_instance (in group) sub: group
   where carrier = "H" (transparent)
     mult = "semigroup.mult (monoid.semigroup (group.monoid \<S>))" (transparent)

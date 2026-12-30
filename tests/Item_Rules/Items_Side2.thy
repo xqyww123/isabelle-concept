@@ -1,12 +1,12 @@
 (*A formed and reached item whose premise item was moved (CONCEPT_ITEM_RULES_PLAN.md 6, test 6
-  of 13), with a conditional rewrite at its leaf: it is filed by its form alone.  What each check
+  of 13), with a conditional rewrite at its field: it is filed by its form alone.  What each check
   checks goes to items_side2_i1.out next to this theory*)
 theory Items_Side2
   imports Items_Base
 begin
 
-text \<open>As in Items_Side (b): the gate refuses the nested item on the indexed leaf graded.comp
-  (may_rewrite_at_head answers "may" at a leaf; the conditional rewrite egz3 there, whose condition
+text \<open>As in Items_Side (b): the gate refuses the nested item on the indexed field graded.comp
+  (may_rewrite_at_head answers "may" at a field; the conditional rewrite egz3 there, whose condition
   never holds, does not decide it): comm_group (graded.comp (hold3.h (hinst3 G)) ?i), which is
   formed from the item as written, W = comm_group (graded.comp (hold3.h (hinst3 G)) ?i); the
   selector Simpset moves it to F = comm_group (graded.comp G ?i), which is app over u on the record

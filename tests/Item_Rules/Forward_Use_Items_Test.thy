@@ -329,11 +329,11 @@ text \<open>qa's first premise is on ring.add.  1: on the variable R the fast st
   comm_group (ring.add R) over, and qa acts on its record; ring R counts 1 and the batch 1, the
   item nothing, so that qs_qr acts on qr R at the limit 3.  2: on Zr the item's form is
   comm_group Za, which qa does not match: no batch, so the work that the limit stops is that
-  without qa.  3: the node equation of kk rewrites ring.add (kk.r X) to kk.M X.  5: with rq, whose
-  premise is on the structure itself, kk X gives qr (kk.r X).  And a batch at the item, refused at
-  the limit 1.  Handed over again at a higher limit, ring R is taken apart again from where it
-  was (4A.5): the batch is made anew and the piece left before is dropped, not continued.  The
-  piece is continued where another fact meets it: cring R, whose activation passes over the
+  without qa.  3: the projection equation of kk rewrites ring.add (kk.r X) to kk.M X.  5: with
+  rq, whose premise is on the structure itself, kk X gives qr (kk.r X).  And a batch at the item,
+  refused at the limit 1.  Handed over again at a higher limit, ring R is taken apart again from
+  where it was (4A.5): the batch is made anew and the piece left before is dropped, not continued.
+  The piece is continued where another fact meets it: cring R, whose activation passes over the
   same item, which reaches the entries that the piece is named under; the batch that cring R
   makes there comes first, so that the piece finds qa used.  So does the item itself, handed
   over, whose entry the table does not have (25): it continues the piece whatever the limit, and
@@ -1586,7 +1586,7 @@ ML_val \<open>
 text \<open>qa, whose first premise is on ring.add, acts on the rule
   ring ?R ==> comm_group (ring.add ?R) that the declaration of ring stored; of its relation qk
   makes ring ?R ==> kmon (ring.monoid ?R), and the equation ze_eq completes that to
-  ring Ze ==> kmon Zem, whichever comes first (DECISION.md 5.8, test 4).  The node equation of
+  ring Ze ==> kmon Zem, whichever comes first (DECISION.md 5.8, test 4).  The projection equation of
   kkm, ring.monoid (kkm.r ?S) = kkm.m ?S, completes it too: both writings are proved from
   kkm X.\<close>
 
@@ -1613,8 +1613,8 @@ ML_val \<open>
   val _ =
     [("the rules first", base |> rules |> concept), ("the concept first", base |> concept |> rules)]
     |> List.app (fn (order, thy) => on_part |> List.app (fn s =>
-      check (order ^ ", under a node equation: " ^ s) (FC.backwards thy s)));
-  val _ = check "without the rules: neither under the node equation"
+      check (order ^ ", under a projection equation: " ^ s) (FC.backwards thy s)));
+  val _ = check "without the rules: neither under the projection equation"
     (not (exists (FC.backwards (concept base)) on_part));
   val _ = finish ();
 \<close>

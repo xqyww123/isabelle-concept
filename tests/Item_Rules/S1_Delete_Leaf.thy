@@ -1,5 +1,5 @@
 (*Deletion in step 1 of the completion (32.8 and 38.2 of CONCEPT_DESIGN_B_REASONING.md): deleting
-  a rule deletes what the equations of the leaves that a header maps completed of it*)
+  a rule deletes what the values of the fields that a header maps completed of it*)
 theory S1_Delete_Leaf
   imports S1_World
 begin

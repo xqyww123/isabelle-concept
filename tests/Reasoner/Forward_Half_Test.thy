@@ -155,7 +155,7 @@ ML \<open>
 
 declare bI [concept_intro del] and Lq [concept_intro del] and Lz [concept_intro del]
 
-section \<open>A node equation changes the part in the facing premise (31.3)\<close>
+section \<open>A projection equation changes the part in the facing premise (31.3)\<close>
 
 concept 'a kk = m: "'a monoid" + r: "'a ring" where monoid = m
 
@@ -185,7 +185,7 @@ proof -
     val p = \<^prop>\<open>monoid (kk.m X)\<close>;
     val goal = \<^prop>\<open>comm_group (units (kk.m X))\<close>;
     val moved = \<^prop>\<open>ufield (kk.r X) \<Longrightarrow> comm_group (units (kk.m X))\<close>;
-    val _ = FH.check "the node equation changes the form of the first fact"
+    val _ = FH.check "the projection equation changes the form of the first fact"
       (Concept_Reasoner.form_prop
         (the (Concept_Reasoner.form_of_goal ctxt (Thm.prop_of @{thm m}))) aconv p);
     val _ = FH.check "the forward half did not store the moved item in the context"

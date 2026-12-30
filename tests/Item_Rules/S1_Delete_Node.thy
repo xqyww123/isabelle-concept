@@ -1,7 +1,7 @@
 (*Deletion in step 1 of the completion (32.8 and 38.2 of CONCEPT_DESIGN_B_REASONING.md): deleting
-  a rule deletes what the node equations of a concept definition completed of it; where a second
-  rule completes to the same proposition, that stays until the second is deleted too.  (Two rules
-  of one proposition are one source: a deletion goes by the proposition.)*)
+  a rule deletes what the projection equations of a concept definition completed of it; where a
+  second rule completes to the same proposition, that stays until the second is deleted too.  (Two
+  rules of one proposition are one source: a deletion goes by the proposition.)*)
 theory S1_Delete_Node
   imports S1_World
 begin

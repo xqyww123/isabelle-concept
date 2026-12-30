@@ -1,7 +1,7 @@
 (*A moment of step 1 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md, item 1, and 32.1):
-  the node equations of the concept group_hom complete the rule cg_cm; the concept group_hom comes
-  first and the rule cg_cm after it, so the rule cg_cm is completed when it is registered.  The
-  goal in simp form is proved by concept_fact, and the goal as written by simp*)
+  the projection equations of the concept group_hom complete the rule cg_cm; the concept
+  group_hom comes first and the rule cg_cm after it, so the rule cg_cm is completed when it is
+  registered.  The goal in simp form is proved by concept_fact, and the goal as written by simp*)
 theory S1_Node_Rule_Concept_First
   imports S1_World
 begin

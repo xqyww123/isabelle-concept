@@ -1,10 +1,10 @@
 (*Step 4 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md, item 4; 33.1): the values of
-  the leaves of an instance, svm.one svi = 3, are fed into the completion with its source
+  the fields of an instance, svm.one svi = 3, are fed into the completion with its source
   equations, as one declaration.  A rule that has a field on the structure completes to the
   field's value at the instance: the goals that the comparison check at instances found lost
   (concept E, 2026-12-13).  The rule before the instance and after it; two fields in one rule; a
   parameterized instance with a condition, whose values are fed under concept (svc ?n), as its
-  rewrites would be; a leaf of an ancestor, read under the view of the major parent, and a leaf
+  rewrites would be; a field of an ancestor, read under the view of the major parent, and a field
   without a name, held by a view; a field whose value begins with a pattern gives no equation.
   What a value completes is not stored where a concept premise has a variable that neither the
   conclusion nor a condition has (33.1): a nested instance whose carrier is its parameter, as in
@@ -92,23 +92,23 @@ ML \<open>
 \<close>
 
 ML \<open>
-  (*the values of the leaves of svgi, read under the view of its major parent, and of svhi,
+  (*the values of the fields of svgi, read under the view of its major parent, and of svhi,
     held by its view w: what the declaration makes, and concept_fact on it*)
-  val _ = made_check "Selector_Values, a leaf of an ancestor" \<^const_name>\<open>svgi\<close>
+  val _ = made_check "Selector_Values, a field of an ancestor" \<^const_name>\<open>svgi\<close>
     "svt (svs (2 :: int))";
-  val _ = S1.expect ctxt "Selector_Values, a leaf of an ancestor" "svt (svs (2 :: int))" true;
-  val _ = made_check "Selector_Values, a leaf of an ancestor, two fields" \<^const_name>\<open>svgi\<close>
+  val _ = S1.expect ctxt "Selector_Values, a field of an ancestor" "svt (svs (2 :: int))" true;
+  val _ = made_check "Selector_Values, a field of an ancestor, two fields" \<^const_name>\<open>svgi\<close>
     "svt (wrz (insert 2 {0::int..7}))";
   val _ =
-    S1.expect ctxt "Selector_Values, a leaf of an ancestor, two fields"
+    S1.expect ctxt "Selector_Values, a field of an ancestor, two fields"
       "svt (wrz (insert 2 {0::int..7}))" true;
-  val _ = made_check "Selector_Values, a leaf held by a view" \<^const_name>\<open>svhi\<close>
+  val _ = made_check "Selector_Values, a field held by a view" \<^const_name>\<open>svhi\<close>
     "svt (svs (4 :: nat))";
-  val _ = S1.expect ctxt "Selector_Values, a leaf held by a view" "svt (svs (4 :: nat))" true;
+  val _ = S1.expect ctxt "Selector_Values, a field held by a view" "svt (svs (4 :: nat))" true;
 \<close>
 
 ML \<open>
-  (*of svp, the leaves carrier and one give their values; op, whose value begins with a
+  (*of svp, the fields carrier and one give their values; op, whose value begins with a
     pattern, none*)
   val heads =
     Concept_Type.instance_field_equations thy \<^const_name>\<open>svp\<close>

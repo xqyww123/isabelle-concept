@@ -42,7 +42,7 @@ ML \<open>
   (*2. which items have their own item rule*)
   fun mark_of c p = (case find_first (fn (q, _) => q = p) (IT.items thy c) of SOME (_, m) => m | NONE => NONE);
   val _ = check "2: a part" (mark_of "twin" "twin ?\<S> \<Longrightarrow> comm_group (twin.a ?\<S>)" = SOME "Items_Base.twin.a");
-  val _ = check "2: a leaf with an index"
+  val _ = check "2: a field with an index"
     (mark_of "graded" "graded ?\<S> \<Longrightarrow> comm_group (graded.comp ?\<S> ?i)" = SOME "Items_Base.graded.comp");
   val _ = check "2: a function on a part"
     (mark_of "tf" "tf ?\<S> \<Longrightarrow> Items_Base.group (f3 n0 (twin.a ?\<S>))" = SOME "Items_Base.twin.a.Items_Base.f3");
@@ -80,7 +80,7 @@ qed
 
 text \<open>B2-1: an item that the gate forms, reached, and that the goal would also expand: it is a
   candidate once, among the facts given.  On graded (hgr.h H), a view at the head, the gate
-  refuses the item on the indexed leaf graded.comp (may_rewrite_at_head answers "may" at a leaf,
+  refuses the item on the indexed field graded.comp (may_rewrite_at_head answers "may" at a field,
   with or without egz: Items_Steps); the item is formed and found reached.  Mutation: the item
   given twice (the expansion not looking for the row of the item put by the activation) or not
   at all.\<close>
@@ -95,7 +95,7 @@ proof -
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms g} \<^context>;
     val listed = IT.given ctxt1 "comm_group";
     val _ = note ("B2-1: given: " ^ IT.show_list ctxt1 listed);
-    val _ = check "B2-1: the leaf item on hgr.h H is given once"
+    val _ = check "B2-1: the field item on hgr.h H is given once"
       (IT.times ctxt1 listed "comm_group (graded.comp (hgr.h H) ?i)" = 1);
     val _ = check "B2-1: each offered proposition is that of its theorem" (IT.honest listed);
     val _ = finish ();

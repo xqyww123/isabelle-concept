@@ -14,8 +14,8 @@ text \<open>Skeletons with a view at the head (Concept_Type.dest_head answers fo
   structure, so skeleton_is_variable is false and the fast step is off): hgr.h H, pg.x P.  hg, hgg,
   ht, hq, hr are ordinary constants: a term with one of them at the head counts as a variable
   skeleton, and the fast step passes its items over.  On such a skeleton the gate refuses an item
-  on an indexed leaf (graded.comp, gg.gcomp): Concept_Type.may_rewrite_at_head answers "may" at a
-  leaf.  The conditional rewrite egz, at graded.comp, adds an entry there too; its condition never
+  on an indexed field (graded.comp, gg.gcomp): Concept_Type.may_rewrite_at_head answers "may" at a
+  field.  The conditional rewrite egz, at graded.comp, adds an entry there too; its condition never
   holds.  The item formed is what the rule of its mark predicts, so it is found reached.\<close>
 
 concept 'a gg = gcomp :: "nat \<Rightarrow> 'a graded" + assumes gq: "graded (gcomp i)"
@@ -92,8 +92,8 @@ proof -
   show True ..
 qed
 
-text \<open>(d) an indexed leaf on a variable: passed over by the fast step.  (e) on hgr.h H, a skeleton
-  with a view at the head: the gate refuses (a leaf), the item is formed and found reached: not
+text \<open>(d) an indexed field on a variable: passed over by the fast step.  (e) on hgr.h H, a skeleton
+  with a view at the head: the gate refuses (a field), the item is formed and found reached: not
   stored.  Mutations: an item formed and reached stored (reached comparing with the views stripped
   instead of app over u, or without canonical), or the item lost (not proved).\<close>
 
@@ -117,8 +117,8 @@ proof -
   show True ..
 qed
 
-text \<open>(f) two levels of indexed leaves on pg.x P, a skeleton with a view at the head.  The first
-  level graded (gg.gcomp (pg.x P) ?i) is refused by the gate (gg.gcomp is a leaf), formed and found
+text \<open>(f) two levels of indexed fields on pg.x P, a skeleton with a view at the head.  The first
+  level graded (gg.gcomp (pg.x P) ?i) is refused by the gate (gg.gcomp is a field), formed and found
   reached; its record, its form, has ?i.  The nested item comm_group (graded.comp (gg.gcomp (pg.x P)
   ?i) ?ia) is refused too, formed, and found reached: the prediction applies graded's over, whose
   own variable is also ?i, to that record.  Mutations: reached without canonical: not reached,
