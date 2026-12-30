@@ -5844,17 +5844,29 @@ fun emptyset_writable ctxt key =
   is_symbol_key key andalso not (glued ctxt key ["\<^sub>", "\<^sub>\<emptyset>"]);
 
 (*the production of a name with a structure is in the grammar in force: unbundle no
-  concept_name_subscript_syntax takes it away (6.4 "打印" step 3).  Asked as glued is*)
+  concept_name_subscript_syntax takes it away (8.4 step 3).  The answer is kept for the last syntax
+  asked: a syntax never changes, every change makes a new one (Syntax.eq_syntax)*)
+val name_index_answer = Synchronized.var "Concept_Notation.name_index_answer"
+  (NONE: (Syntax.syntax * bool) option);
+
 fun name_index_in_grammar ctxt =
   let
     val syn = Proof_Context.syntax_of ctxt;
     fun through (Parser.Node ({const, ...}, ts)) = const = "_concept_name_index" orelse exists through ts
       | through (Parser.Markup (_, ts)) = exists through ts
       | through (Parser.Tip _) = false;
-    val toks = Syntax.tokenize syn {raw = false} (Symbol_Pos.explode0 "x\<^bsub>x\<^esub>");
+    fun ask () =
+      let
+        val toks = Syntax.tokenize syn {raw = false} (Symbol_Pos.explode0 "x\<^bsub>x\<^esub>");
+        val b =
+          exists through (Syntax.parse syn "logic" (filter Lexicon.is_proper toks))
+            handle ERROR _ => false;
+        val _ = Synchronized.change name_index_answer (K (SOME (syn, b)));
+      in b end;
   in
-    exists through (Syntax.parse syn "logic" (filter Lexicon.is_proper toks))
-      handle ERROR _ => false
+    (case Synchronized.value name_index_answer of
+      SOME (syn', b) => if Syntax.eq_syntax (syn, syn') then b else ask ()
+    | NONE => ask ())
   end;
 
 (*a row that can match an application of its head to m arguments, with the number of arguments
