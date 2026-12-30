@@ -3139,6 +3139,12 @@ fun place wrap parts t copies =
 
 (* structure terms as propositions (6.11) *)
 
+(*the operands of an application of h are each the whole e of Trueprop e (5.10), as the walks of
+  reading and printing decide; whole_proposition (marks) and expand_propositions (long names)
+  find whole statements on their own*)
+fun whole_operands (Const (\<^const_name>\<open>Trueprop\<close>, _)) = true
+  | whole_operands _ = false;
+
 (*t through applications and written types, the constraints that is_position refuses (5.10): the
   application inside the innermost written type, and the rest of the spine from the inside
   outwards, each written type with the operands applied outside it*)
@@ -3181,21 +3187,30 @@ fun concept_of_application thy u =
   (6.11 step 2); it keeps what it was, to be placed as without this step and wrapped in C.*)
 fun prop_candidate thy n m (cand as {term, ...}: candidate) =
   let
-    val copyTs = take n (binder_types (fastype_of term));
-    val argTs = take m (drop n (binder_types (fastype_of term)));
-    (*plain names, which candidate lines print and the user may write (12.1), named apart from
-      the frees of term, which Term.lambda would abstract too*)
-    val (ys, xs) =
-      chop (length copyTs) (map Free (Term.variant_bounds term
-        (map_index (fn (i, T) => ("y" ^ string_of_int i, T)) copyTs @
-         map_index (fn (i, T) => ("x" ^ string_of_int i, T)) argTs)));
-    val u = Envir.beta_norm (Term.list_comb (term, ys @ xs));
+    val T = fastype_of term;
+    val Ts = binder_types T;
   in
-    (case if length argTs = m then concept_of_application thy u else NONE of
-      SOME C =>
-        with_term (fold_rev Term.lambda (ys @ xs) (Const (C, fastype_of u --> HOLogic.boolT) $ u))
-          (SOME (term, C)) cand
-    | NONE => cand)
+    (*an instance or a view applied to all its arguments is a structure, of a concept's type*)
+    if length Ts <> n + m orelse is_none (Concept_Type.owner_of_type thy (body_type T))
+    then cand
+    else
+      let
+        val (copyTs, argTs) = chop n Ts;
+        (*plain names, which candidate lines print and the user may write (12.1), named apart
+          from the frees of term, which Term.lambda would abstract too*)
+        val (ys, xs) =
+          chop n (map Free (Term.variant_bounds term
+            (map_index (fn (i, U) => ("y" ^ string_of_int i, U)) copyTs @
+             map_index (fn (i, U) => ("x" ^ string_of_int i, U)) argTs)));
+        val u = Envir.beta_norm (Term.list_comb (term, ys @ xs));
+      in
+        (case concept_of_application thy u of
+          SOME C =>
+            with_term
+              (fold_rev Term.lambda (ys @ xs) (Const (C, body_type T --> HOLogic.boolT) $ u))
+              (SOME (term, C)) cand
+        | NONE => cand)
+      end
   end;
 
 (*cand, not wrapped, at the written types of spine (5.10): each unified with cand's type after the
@@ -3222,6 +3237,13 @@ fun at_written_types ctxt n k spine =
       | fit _ _ = NONE;
   in fn cand => fold fit written (SOME cand) end;
 
+(*the candidates at the whole e of Trueprop e (5.10), after n copies, k operands inside the
+  written types of spine: those that fit the written types, each wrapped over all operands where
+  it gives an instance or a view*)
+fun whole_candidates ctxt n k spine cands =
+  map_filter (at_written_types ctxt n k spine) cands
+  |> map (prop_candidate (Proof_Context.theory_of ctxt) n (k + length (maps #2 spine)));
+
 (*The concepts C such that a structure term, read but not as a proposition, reads as C e at the
   whole e of Trueprop e (6.11 step 2): that of each candidate of the placeholder at its head that
   fits the written types around it (5.10), with all the operands applied to it, or its own.*)
@@ -3234,13 +3256,9 @@ fun proposition_concepts ctxt placeholders e =
       (Var (xi, _), args) =>
         (case Vartab.lookup placeholders xi of
           SOME ({candidates, copies, ...}: placeholder) =>
-            let val k = length args - copies in
-              candidates
-              |> map_filter (at_written_types ctxt copies k spine)
-              |> map_filter (Option.map #2 o #wrapped o
-                  prop_candidate thy copies (k + length (maps #2 spine)))
-              |> distinct (op =)
-            end
+            whole_candidates ctxt copies (length args - copies) spine candidates
+            |> map_filter (Option.map #2 o #wrapped)
+            |> distinct (op =)
         | NONE => [])
     | _ => the_list (concept_of_application thy e))
   end;
@@ -4249,14 +4267,10 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
           all operands where one is wrapped (5.10); else all, the written types put back*)
         fun at_whole n cands =
           let
-            val outer = maps #2 spine;
             val fitting =
-              if whole then
-                map_filter (at_written_types ctxt n (length args) spine) cands
-                |> map (prop_candidate thy n (length args + length outer))
-              else [];
+              if whole then whole_candidates ctxt n (length args) spine cands else [];
           in
-            if exists (is_some o #wrapped) fitting then (fitting, args @ outer, I)
+            if exists (is_some o #wrapped) fitting then (fitting, args @ maps #2 spine, I)
             else (cands, args, put_written_types spine)
           end;
         fun resolve form unprovided parts (cands, copies) none =
@@ -4485,8 +4499,10 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
       | NONE => plain whole at t)
     and plain whole at t =
       let
-        fun walk_args at' m j args =
-          map_index (fn (i, a) => walk (comb_place at' m (j + i)) a) args;
+        (*whole': each operand is the whole e of Trueprop e*)
+        fun walk_operands whole' at' m j args =
+          map_index (fn (i, a) => walk_at whole' (comb_place at' m (j + i)) a) args;
+        val walk_args = walk_operands false;
         (*at the whole e of Trueprop e, through written types (5.10)*)
         val trigger_comb =
           if whole then dest_typed_trigger_comb t else Option.map (rpair []) (dest_trigger_comb t);
@@ -4509,8 +4525,6 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 rev outside
                 |> map (fn (c, ops, at_c) => (c, walk_args at_c (length ops + 1) 2 ops));
             in occurrence at' (payload_place trigger_at) whole constraint key body args' spine' end
-        | (NONE, (tp as Const (\<^const_name>\<open>Trueprop\<close>, _), [e])) =>
-            tp $ walk_at true (arg_place at) e
         | (NONE, (u as Abs (x, T, b), args)) =>
             let val m = length args in
               Term.list_comb (Abs (x, T, walk (body_place (funpow m fun_place at) u) b),
@@ -4524,7 +4538,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                   Term.list_comb (head,
                     read_text (Search_Pattern.put In_Case_Pattern ctxt) env inside next table
                       (comb_place at m 1) pattern :: walk_args at m 2 rest)
-              | _ => Term.list_comb (head, walk_args at m 1 args))
+              | _ => Term.list_comb (head, walk_operands (whole_operands head) at m 1 args))
             end)
       end
     and walk at t = walk_at false at t;
@@ -5710,13 +5724,21 @@ fun read_search_pattern ctxt0 s =
 (* the reading when the type is known (E2) *)
 
 (*what the occurrence of type tau reads as among these candidates: the matching ones that no
-  matching one comes before, if they agree; their typed term at tau.  Only printing asks it: the
-  type variables only the term has stay as they are; where the term holds the printed term's
-  structure, they are its own.*)
+  matching one comes before, if they agree; their typed term at tau.  Before a wrapped one, only
+  one that reads where it does (covers, 5.10).  Only printing asks it: the type variables only the
+  term has stay as they are; where the term holds the printed term's structure, they are its own.*)
 fun reading_at thy key (cands: candidate list) tau =
   let
     val matching = filter (matches thy tau) cands;
-    val winners = filter (fn g => not (exists (fn h => precedes thy key h g) matching)) matching;
+    fun beaten (g: candidate) =
+      let
+        val covering =
+          if is_none (#wrapped g) then K true
+          else
+            let val env = #1 (the (unifier thy (tau, pattern_of g)))
+            in fn h => covers thy tau env h g end;
+      in exists (fn h => precedes thy key h g andalso covering h) matching end;
+    val winners = filter_out beaten matching;
   in
     (case map (fn g => Envir.expand_atom tau (pattern_of g, #term g)) winners of
       t :: ts =>
@@ -5999,8 +6021,9 @@ fun typed_candidate (term, c, e, _) : candidate =
   alone (one_alone K key, 8.4).  Each form gives a head for the arguments from the walk that
   prints its structure, applied only to the form chosen: a trigger, or u's own head where the
   form without a structure reads back as what the type has of its own and its print translation
-  writes the key (printed_key, 8.4).*)
-fun forms_of ctxt sources one_alone bound_names known in_structure (row: row) u =
+  writes the key (printed_key, 8.4).  At the whole e of Trueprop e (whole: the operands after u),
+  the candidates are as reading has them there (5.10).*)
+fun forms_of ctxt sources one_alone bound_names known in_structure whole (row: row) u =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {key, pattern, structure_var, concepts, ...} = row;
@@ -6016,17 +6039,28 @@ fun forms_of ctxt sources one_alone bound_names known in_structure (row: row) u 
             closes it: s occurs in t as in u, since t reads back as u*)
           fun closed (Explicit_Form s) t = Term.lambda s t
             | closed _ t = t;
-          (*the candidate chosen, where it reads back as u in the form; in a written structure
-            only where reading substitutes it on the spot (5.3 d).  Printing sources have no
-            copies.*)
-          fun reads_back form cands =
-            (case reading_at thy key cands op_type of
-              SOME (t, g) =>
-                if Envir.beta_norm (Term.list_comb (t, args)) aconv u andalso
-                  (not in_structure orelse
-                    on_the_spot form false 0 (length args) (as_one cands) (closed form t))
-                then SOME g else NONE
-            | NONE => NONE);
+          (*at the whole e, the candidates as reading has them there; printed text writes no
+            types*)
+          val at_whole =
+            (case whole of
+              SOME more => whole_candidates ctxt 0 (length args + length more) []
+            | NONE => I);
+          (*the candidate chosen, where it reads back as u in the form, a wrapped one with the
+            operands after u; in a written structure only where reading substitutes it on the
+            spot (5.3 d).  Printing sources have no copies.*)
+          fun reads_back form cands0 =
+            let val cands = at_whole cands0 in
+              (case reading_at thy key cands op_type of
+                SOME (t, g) =>
+                  let val after = if is_some (#wrapped g) then the whole else [] in
+                    if Envir.beta_norm (Term.list_comb (t, args @ after)) aconv
+                        Term.list_comb (u, after) andalso
+                      (not in_structure orelse
+                        on_the_spot form false 0 (length args) (as_one cands) (closed form t))
+                    then SOME g else NONE
+                  end
+              | NONE => NONE)
+            end;
           (*the place of the chosen candidate's entry in the table of its concept (step 2)*)
           fun place_of (g: candidate) =
             the_default no_place (Option.mapPartial (AList.lookup (op =) concepts) (#concept g));
@@ -6241,21 +6275,24 @@ and fold_rows ctxt rows t =
     val bound_names = names t [];
     (*P1.1 (一) on the text u: the text is made only where a form asks about a variable*)
     fun known_in u = Concept_View_Step.printing_known ctxt (fn () => visible ctxt rows u);
-    (*in_structure: u is in the structure written in a form chosen*)
-    fun walk in_structure known (Abs abs) =
+    (*in_structure: u is in the structure written in a form chosen; whole: u is the whole e of
+      Trueprop e*)
+    fun walk in_structure known _ (Abs abs) =
           under_abs used (fn v => fn b =>
             (*the bound variable by the asks in its body*)
-            let val known_v = known_in b
-            in walk in_structure (fn K => if K aconv v then known_v K else known K) b end) abs
-      | walk in_structure known u =
-          let val walk_here = walk in_structure known in
+            let val known_v = known_in b in
+              walk in_structure (fn K => if K aconv v then known_v K else known K) false b
+            end) abs
+      | walk in_structure known whole u =
+          let val walk_here = walk in_structure known false in
             (case strip_comb u of
               (h as Const (c, _), args) =>
                 let
                   (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
                   val forms =
                     rows_at thy rows c (length args) |> maps (fn (r, j) =>
-                      forms_of ctxt sources one_alone bound_names known in_structure r
+                      forms_of ctxt sources one_alone bound_names known in_structure
+                        (if whole then SOME (drop j args) else NONE) r
                         (Term.list_comb (h, take j args))
                       |> map (fn (rank, (head, slot_args)) => (rank, (head, slot_args, j))));
                   val rank_ord = prod_ord (list_ord int_ord) (prod_ord string_ord int_ord);
@@ -6263,14 +6300,16 @@ and fold_rows ctxt rows t =
                   (case sort (rank_ord o apply2 #1) forms of
                     (_, (head, slot_args, j)) :: _ =>
                       (*the structure of the chosen form alone is walked*)
-                      Term.list_comb (head (walk true known),
+                      Term.list_comb (head (walk true known false),
                         map walk_here slot_args @ map walk_here (drop j args))
-                  | [] => Term.list_comb (by_name thy h, map walk_here args))
+                  | [] =>
+                      Term.list_comb (by_name thy h,
+                        map (walk in_structure known (whole_operands h)) args))
                 end
             | (h as Abs _, args) => Term.list_comb (walk_here h, map walk_here args)
             | (h, args) => Term.list_comb (h, map walk_here args))
           end;
-  in walk false (known_in t) t end;
+  in walk false (known_in t) false t end;
 
 (*The last step of printing (7.3): a stack of two or more views of major parents, each view
   constant typed, prints as its composite name; where the whole stack has none, the stack below

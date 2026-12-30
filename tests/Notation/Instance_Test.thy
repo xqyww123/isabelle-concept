@@ -295,11 +295,14 @@ text \<open>Another constant named like a name of the table of an instance print
 definition twice :: "'b \<Rightarrow> 'b" where "twice y = y"
 
 ML \<open>
-(*t prints as s, and s reads back as t*)
+(*t prints as s, and s reads back as t, as a proposition where t is one*)
 fun prints ctxt s t =
-  let val printed = plain (Syntax.string_of_term ctxt t) in
+  let
+    val printed = plain (Syntax.string_of_term ctxt t);
+    val read = if fastype_of t = propT then Syntax.read_prop else Syntax.read_term;
+  in
     check ("prints " ^ quote s ^ ", got " ^ quote printed) (printed = s);
-    check ("reads back " ^ quote s) (Syntax.read_term (Variable.declare_term t ctxt) s aconv t)
+    check ("reads back " ^ quote s) (read (Variable.declare_term t ctxt) s aconv t)
   end;
 val twice_x = Syntax.read_term \<^context> "Instance_Test.twice (x::'a)";
 val _ = prints \<^context> "twice x" twice_x;
@@ -1489,6 +1492,22 @@ val _ = [["wp1 A", "wp6 F"], ["wp6 F", "wp1 A"]] |> List.app (fn ms =>
    reads_after ms "(wsub :: 'a set \<Rightarrow> bool) K" "wp6.wsub F K"));
 val _ = reads_after ["wp1 A"] "(wtst :: 'a set \<Rightarrow> 'a wp1) K" "wp1 (wp1.wtst A K)";
 val _ = the_constant "(wtst :: 'a set \<Rightarrow> bool) K" "'a set";
+(*printing a whole statement asks what reading asks there (8.1, 8.4): after A the bare form
+  reads as A's instance, so the next form prints; below a connective, as before; where the types
+  tell them apart, the bare form; a premise is a whole statement too*)
+fun under order = Proof_Context.read_bracket order ctxt;
+val a_f = [("A", SOME "'a wp1"), ("F", SOME "'a wp6")];
+val f_a = rev a_f;
+val field = Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set)";
+val field_and = Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set) \<and> True";
+val _ = prints (under a_f) "wsub\<^bsub>F\<^esub> K" field;
+val _ = prints (under f_a) "wsub K" field;
+val _ = prints (under a_f) "wsub K \<and> True" field_and;
+val _ = prints (under f_a) "wsub K \<and> True" field_and;
+val _ = prints (under [("A", SOME "'a wp1"), ("F2", SOME "'b wp6")]) "wsub K"
+  (Syntax.read_prop ctxt "wp6.wsub F2 (K :: 'b set)");
+val _ = prints (under a_f) "wsub\<^bsub>F\<^esub> K \<Longrightarrow> True"
+  (Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set) \<Longrightarrow> True");
 \<close>
 
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
