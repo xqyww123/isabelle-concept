@@ -309,8 +309,9 @@ ML \<open>
       "The constant name \"part\" is already bound to the constant holder.part";
 \<close>
 
-text \<open>A where clause that gives a leaf by a term written eta-long gives that leaf all the same:
-  an instance may give the view as a whole, and where_clauses has the leaf as it is read.\<close>
+text \<open>A where clause that gives a field by a term written eta-long gives that field all the
+  same: an instance may give the view as a whole, and where_clauses has the field as it is
+  read.\<close>
 
 concept 'a eta_holder = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
   + part: "'a monoid" where carrier = carrier  mult = "\<lambda>x y. mult x y"

@@ -1,5 +1,5 @@
 (*tests of (transparent) after the where clauses of concept_instance: what the user's simp
-  rewrites of an instance, the names of the equations of its leaves, the values that the
+  rewrites of an instance, the names of the equations of its fields, the values that the
   obligation is stated on, and the syntax*)
 theory Core_Test_Transparent
   imports Core_Test
@@ -33,7 +33,7 @@ ML \<open>
 section \<open>No clause is marked\<close>
 
 text \<open>The obligation is stated on the values given: stage one reads the instance that is
-  declared.  Afterwards the user's simp leaves every leaf on the instance.\<close>
+  declared.  Afterwards the user's simp leaves every field on the instance.\<close>
 
 concept_instance tr0: monoid where carrier = "UNIV :: int set"  mult = "(+)"  one = "0"
   apply (tactic \<open>left (3, 0) \<^context>\<close>)
@@ -46,7 +46,7 @@ ML \<open>
   val _ = simp_keeps \<^context> "monoid.one tr0";
 \<close>
 
-text \<open>The equation of each leaf has a name, x.f, and is in no simpset.\<close>
+text \<open>The equation of each field has a name, x.f, and is in no simpset.\<close>
 
 lemma "monoid.carrier tr0 = UNIV" by (simp only: tr0.carrier)
 lemma "monoid.mult tr0 x y = x + y" by (simp only: tr0.mult)
@@ -117,8 +117,8 @@ lemma "monoid.one tr1 = 0" by (simp only: tr1.one)
 
 section \<open>An instance of its own type from another\<close>
 
-text \<open>Not marked: the user's simp leaves it as it is, views and leaves; each leaf has a name,
-  whose equation gives the leaf of the source.\<close>
+text \<open>Not marked: the user's simp leaves it as it is, views and fields; each field has a name,
+  whose equation gives the field of the source.\<close>
 
 concept_instance tr2: monoid = tr1
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -131,7 +131,7 @@ ML \<open>
 
 lemma "monoid.one tr2 = monoid.one tr1" by (simp only: tr2.one)
 
-text \<open>Marked: the leaves go to the source, and on by the marks of the source.\<close>
+text \<open>Marked: the fields go to the source, and on by the marks of the source.\<close>
 
 concept_instance tr3: monoid = tr1 (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -147,7 +147,7 @@ section \<open>A part from another instance\<close>
 
 text \<open>The part is always the instance that gives it; what the obligation says of the values
   of that instance follows the marks of that instance, as the user's simp reads them: here
-  none.  The leaves below the part have no names; the inverse has one.\<close>
+  none.  The fields below the part have no names; the inverse has one.\<close>
 
 concept_instance tr4: group where monoid = tr0  inv = "uminus"
   apply (tactic \<open>left (2, 0) \<^context>\<close>)
@@ -191,7 +191,7 @@ ML \<open>
   val _ = simp_gives \<^context> "group.inv trb" "group.inv tr4";
 \<close>
 
-text \<open>The short form not marked and a clause marked: that clause's leaf unfolds, the rest stays.\<close>
+text \<open>The short form not marked and a clause marked: that clause's field unfolds, the rest stays.\<close>
 
 concept_instance trz: group = tr4 where inv = "uminus" (transparent)
   apply (tactic \<open>left (0, 0) \<^context>\<close>)
@@ -247,10 +247,10 @@ concept_instance trf: tcg
   by (auto simp: algebra_simps)
 
 
-section \<open>Rewrites on a leaf that does not unfold\<close>
+section \<open>Rewrites on a field that does not unfold\<close>
 
-text \<open>An equation that restates the value of such a leaf, or gives another value, is kept: the
-  user's simp does not know the value.  A later declaration that gives the leaf through the
+text \<open>An equation that restates the value of such a field, or gives another value, is kept: the
+  user's simp does not know the value.  A later declaration that gives the field through the
   instance and again in a clause of its own then finds the values different.  So is an equation
   on a view of an alias that is not marked.\<close>
 
@@ -308,8 +308,8 @@ ML \<open>
   val _ =
     check (complaint thy ("concept_instance e: monoid" ^ fields ^ " (transparent")) instance_syntax;
 
-  (*the names of the leaves of the concept, as one word, are those of the equations of the
-    leaves (7.5)*)
+  (*the names of the fields of the concept, as one word, are those of the equations of the
+    fields (7.5)*)
   val _ = check (complaint thy ("concept_instance e: monoid" ^ fields ^ " if one: \"True\""))
     "The name \"one\" is reserved and cannot be used as the name of an assumption";
   (*name: term after where is no clause: the approved text, at the name, first or after a clause*)

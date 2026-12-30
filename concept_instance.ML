@@ -126,18 +126,18 @@ val spec: spec parser =
 end;
 
 (*the names that an instance of concept D binds by itself, among them the names of the
-  equations of its leaves, by the leaves of D whose path is one word (6.4, 7.5)*)
+  equations of its fields, by the fields of D whose path is one word (6.4, 7.5)*)
 fun check_reserved thy D ({rewrites, if_, ...}: spec) =
   let
-    val leaves =
+    val fields =
       map_filter (fn {name, parent = NONE, ...}: Concept_Type.component => SOME name | _ => NONE)
         (Concept_Type.components thy D);
     val assumptions = map #1 if_;
     val equations = map (#1 o #1) rewrites;
   in
     List.app (Concept_Package.check_reserved_name "an assumption"
-      (["ambient", "rewrites", "of_concept"] @ leaves)) assumptions;
-    List.app (Concept_Package.check_reserved_name "a rewrite equation" ("rewrites" :: leaves))
+      (["ambient", "rewrites", "of_concept"] @ fields)) assumptions;
+    List.app (Concept_Package.check_reserved_name "a rewrite equation" ("rewrites" :: fields))
       equations
   end;
 
@@ -329,7 +329,7 @@ fun own_parent thy C = (map TFree (#args (Concept_Type.the_info thy C)), C);
 (*the concepts owning a type along the major chain of a concept, from its own toward the root*)
 fun layers thy C = Concept_Type.layers_of thy (own_parent thy C);
 
-(*a where path in a declaration of the concept D that walks the major chain only: the node that
+(*a where path in a declaration of the concept D that walks the major chain only: the view that
   it gives as a whole, by the concept owning its type, and the number of its steps; none for any
   other path*)
 fun major_walk thy D path =
@@ -339,12 +339,12 @@ fun major_walk thy D path =
   | _ => NONE);
 
 (*where a new member stands: apart from the other members, or continuing the member that
-  provides this node of its major chain by a constant of the type of the node*)
+  provides this view of its major chain by a constant of the type of the view*)
 datatype place = Apart | Continues of {layer: string, member: string};
 
 (*The place of a new member of the family a, of the concept D: the judgements of 5.6 in their
   order, with the approved texts.  A refinement continues the member of its own type; a
-  concept owning its type, the member of the nearest node of its major chain that the family
+  concept owning its type, the member of the nearest view of its major chain that the family
   provides*)
 fun place thy a pos D =
   let
@@ -352,7 +352,7 @@ fun place thy a pos D =
     val cannot = "Cannot define " ^ quote xname ^ Position.here pos;
     val query = {family = a, concept = D};
     fun base layer = quote (member_name a layer);
-    (*a node that a deeper member provides: by a clause of its declaration whose path walks the
+    (*a view that a deeper member provides: by a clause of its declaration whose path walks the
       major chain only, the first written of those of the fewest steps (sort is stable), or by
       values of its own*)
     fun deeper layer provider =
@@ -365,8 +365,8 @@ fun place thy a pos D =
             major_clauses
             |> map_filter (fn clause as (path, _) =>
                 (case major_walk thy C path of
-                  SOME (node, steps) =>
-                    if member (op =) (layers thy node) layer then SOME (steps, clause) else NONE
+                  SOME (view, steps) =>
+                    if member (op =) (layers thy view) layer then SOME (steps, clause) else NONE
                 | NONE => NONE))
             |> sort (int_ord o apply2 #1) |> try hd
             |> Option.map (pair pos' o #2));
@@ -581,7 +581,7 @@ fun member_on thy layer p_D c xs =
     (list_comb (Const (c, dummyT),
       map (Term.map_types (K dummyT)) (Concept_Type.passed_to thy c xs)));
 
-(*a member of a family.  continued: the member that it continues, with the node;
+(*a member of a family.  continued: the member that it continues, with the view;
   major_clauses: the clauses of the declaration whose path walks the major chain only, each by
   its path and its term as they are written*)
 type membership =
@@ -746,13 +746,13 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
       the fault to the type layer, which reads the clauses again and reports it.
       1. For each where clause, in the order written: its value has the type that its path
          expects; where that does not fit and the value is of a concept further down the
-         major chain, the node of the value's own concept has the type expected.
+         major chain, the view of the value's own concept has the type expected.
       2. The member that is continued: on the parameters as it takes them, it has the type
-         of the node.  The views over a parameter are those from its type as it is inferred
+         of the view.  The views over a parameter are those from its type as it is inferred
          up to here.  fits: this link is kept.
-      3. For the term of others = t, for each leaf of D that such a structure has at the same
-         path: the type of the leaf is that of what is read of the structure there.  They come
-         after the member, whose leaves others does not give*)
+      3. For the term of others = t, for each field of D that such a structure has at the same
+         path: the type of the field is that of what is read of the structure there.  They come
+         after the member, whose fields others does not give*)
     fun same_type (T, U) =
       Const (\<^const_name>\<open>Pure.eq\<close>, dummyT) $ Logic.mk_type T $ Logic.mk_type U;
     (*the values are the last terms of base; the context does not reach the proof*)
@@ -820,21 +820,21 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
 
     (* the clauses whose path walks the major chain only, in a family *)
 
-    (*A member that continues another has every node from that node on from it.  A clause
-      whose path walks the major chain only gives such a node: read as any term is, at the type
-      of that node where it fits, it must be the constant of the node that the path names on the
+    (*A member that continues another has every view from that view on from it.  A clause
+      whose path walks the major chain only gives such a view: read as any term is, at the type
+      of that view where it fits, it must be the constant of the view that the path names on the
       parameters of the member, as that constant takes them, up to eta; the clause then says
       nothing.  Else the approved text*)
     val param_names = map (#1 o dest_Free) params;
-    fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) node (path, rhs) =
+    fun says_nothing a (layer, {name = c_P, ...}: Concept_Type.instance) view (path, rhs) =
       let
         val own =
-          (case Concept_Type.own_layer thy {family = a, concept = node} of
+          (case Concept_Type.own_layer thy {family = a, concept = view} of
             (_, SOME {member, exact = true, ...}) => SOME member
           | _ => NONE);
-        (*both are read at the type of the node, so that a type variable that no parameter fixes
+        (*both are read at the type of the view, so that a type variable that no parameter fixes
           is the same in both*)
-        val T = the (Concept_Type.part_type thy node p_D');
+        val T = the (Concept_Type.part_type thy view p_D');
         val check_at = Syntax.check_term context o Type.constraint T;
         val parsed = Syntax.parse_term context rhs;
         val read = check_at parsed handle ERROR _ => Syntax.check_term context parsed;
@@ -861,7 +861,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
           (SOME a, SOME c) =>
             filter_out (fn (_, (clause as (path, _), _)) =>
               (case major_walk thy D (map #1 path) of
-                SOME (node, _) => not fits orelse says_nothing a c node clause
+                SOME (view, _) => not fits orelse says_nothing a c view clause
               | NONE => false)) numbered
         | _ => numbered);
     val kept = map #1 marked_kept;
@@ -1748,11 +1748,11 @@ fun assume_all assms ctxt =
   ||> Proof_Context.restore_stmt ctxt
   ||> Config.restore Concept_Package.auto_extraction ctxt;
 
-(*The names of the equations of the leaves of instance x, bound under b, the binding of x: one
-  for each leaf that the type layer names, by its path, declared at the clause that gives its
+(*The names of the equations of the fields of instance x, bound under b, the binding of x: one
+  for each field that the type layer names, by its path, declared at the clause that gives its
   value (CONCEPT_DESIGN_C_INSTANCE.md 6.4).  A name is a dynamic fact: its equation is made
   here, once, and kept without its theory; it is in no simpset*)
-fun name_leaves b x thy =
+fun name_fields b x thy =
   fold (fn {field, path, pos, ...}: Concept_Type.named_field =>
       let
         val eq = Thm.trim_context (Concept_Type.field_equation thy x field);
@@ -1988,7 +1988,7 @@ fun defined_cmd rewrites
                 ((instance, term),
                  thy'
                  |> enter_member reading (Concept_Type.Own (#name instance))
-                 |> name_leaves b' (#name instance))));
+                 |> name_fields b' (#name instance))));
         (*before the proof, zone D checks the name of the constant
           (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
         val lthy' = Defined.invoke (Context.Proof lthy1) (#name instance) lthy1;

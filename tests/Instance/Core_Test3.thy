@@ -47,8 +47,8 @@ ML \<open>
 
 lemma "monoid z.monoid" by (rule z.monoid)
 
-text \<open>A member continues the member that provides the nearest node of its major chain: the
-  fields of that node are not written, and the type argument of the concept comes from that
+text \<open>A member continues the member that provides the nearest view of its major chain: the
+  fields of that view are not written, and the type argument of the concept comes from that
   member.  What is said of the part is said of that member, which the second stage proves by
   the fact of that member; the user gets the axiom of a group on the inverse, the other, that
   the inverse is in UNIV, having become True.\<close>
@@ -86,7 +86,7 @@ ML \<open>
   val _ = \<^assert> (members thy "z" = ["z.comm_group", "z.group", "z.monoid"]);
 \<close>
 
-text \<open>A clause on the major parent that gives the constant of the node says nothing: the
+text \<open>A clause on the major parent that gives the constant of the view says nothing: the
   member continues that member as without it.\<close>
 
 concept_instance z: "int pointed"
@@ -311,7 +311,7 @@ concept_instance kpar: group = "group.sub G H"
   apply (tactic \<open>left (1, 0) \<^context>\<close>)
   oops
 
-text \<open>A clause on a farther ancestor that gives the constant of the node it names says
+text \<open>A clause on a farther ancestor that gives the constant of the view it names says
   nothing either: the member continues the nearest member.  That member has a condition, so
   the command states that its concept holds of it; the second stage proves that by the rule
   of that member, whose condition is the fact of zg.\<close>
@@ -487,7 +487,7 @@ ML \<open>
 lemma "concept (s.comm_group G H) \<Longrightarrow> comm_group (s.comm_group G H)"
   by (rule s.comm_group.of_concept)
 
-text \<open>A clause on the major parent that gives the constant of the node on the parameters
+text \<open>A clause on the major parent that gives the constant of the view on the parameters
   says nothing; the structure is written without the view of the major parent.  The concept
   has no axiom of its own, and its part is the member under the premise: only the statement
   on that member is left.\<close>
@@ -671,7 +671,7 @@ concept_instance natm: monoid
   where carrier = "UNIV :: nat set" (transparent)  mult = "(+)" (transparent)  one = "0" (transparent)
   by (auto simp: algebra_simps)
 
-text \<open>the node of monoid from elsewhere, that of group by values of its own\<close>
+text \<open>the view of monoid from elsewhere, that of group by values of its own\<close>
 concept_instance q: "int marked"
   where monoid = zint (transparent)  inv = "uminus" (transparent)  mark = "0" (transparent)
   by (auto simp: zint)
@@ -687,11 +687,11 @@ ML \<open>
   val _ = check (error_of "z: comm_group")
     "Cannot define \"z.comm_group\"⌂ because it has already been defined";
 
-  (*no member below a member that provides its node*)
+  (*no member below a member that provides its view*)
   val _ = check (error_of ("y: monoid" ^ fields))
     "Cannot define \"y.monoid\"⌂ because \"y.group\" has already provided \"monoid\"";
 
-  (*a node that only a deeper member provides: a second branch from it, and a refinement on
+  (*a view that only a deeper member provides: a second branch from it, and a refinement on
     it*)
   val _ = check (error_of "y: pointed where pt = \"0\"")
     ("Cannot define \"y.pointed\"⌂. You must define \"y.monoid\" before \"y.group\" to serve " ^
@@ -705,21 +705,21 @@ ML \<open>
     ("Cannot define \"w.comm_group\"⌂ because the family \"w\" has no \"w.group\" yet. " ^
       "Please define \"w.group\" first");
 
-  (*a node that a member has from elsewhere by a clause whose path walks the major chain only*)
+  (*a view that a member has from elsewhere by a clause whose path walks the major chain only*)
   val _ = check (error_of "v: pointed where pt = \"0\"")
     ("Cannot define \"v.pointed\"⌂ because \"v.group\"⌂ takes its monoid part from \"zint\", " ^
       "but the monoid part must be \"v.monoid\" so that \"v.pointed\" can share it\n" ^
       "You must define \"v.monoid\" first, and then define \"v.group\" without " ^
       "\"monoid = zint\": \"v.group\" will then take its monoid part from \"v.monoid\"");
 
-  (*the marks: at the new member, and at the member that has the node from elsewhere*)
+  (*the marks: at the new member, and at the member that has the view from elsewhere*)
   val _ =
     \<^assert> (places_of (error_of "v: pointed where pt = \"0\"") =
       ["1"] @ defined_at thy \<^const_name>\<open>v.group\<close>);
   val _ =
     \<^assert> (places_of (error_of "q: pointed where pt = \"0\"") =
       ["1"] @ defined_at thy \<^const_name>\<open>q.marked\<close>);
-  (*the same by a farther ancestor; a node above the one given so is the member's own*)
+  (*the same by a farther ancestor; a view above the one given so is the member's own*)
   val _ = check (error_of "q: pointed where pt = \"0\"")
     ("Cannot define \"q.pointed\"⌂ because \"q.marked\"⌂ takes its monoid part from \"zint\", " ^
       "but the monoid part must be \"q.monoid\" so that \"q.pointed\" can share it\n" ^
@@ -767,7 +767,7 @@ ML \<open>
         "  \"s.monoid\" has the parameters \"G\", \"H\"\n" ^
         "  \"s.pointed\" has the parameters \"G\", \"K\"");
 
-  (*a clause whose path walks the major chain only and gives the node anything but its constant
+  (*a clause whose path walks the major chain only and gives the view anything but its constant
     on the parameters*)
   val _ = check (error_of "u: \"int pointed\" where monoid = zint  pt = \"0\"")
     ("Cannot define \"u.pointed\"⌂ with \"monoid = zint\". The monoid part of \"u.pointed\" " ^
@@ -786,13 +786,13 @@ ML \<open>
       (#1 (marks (error_of
         ("s: \"'a pointed\" where monoid = \"s.monoid (cmark.monoid G) H\"  " ^
           "pt = \"monoid.one (group.monoid G)\" if G: \"'a group\" for H")))));
-  (*the node that the path names has no constant of its own: the member that is continued is
+  (*the view that the path names has no constant of its own: the member that is continued is
     named*)
   val _ = check (error_of "u: \"int marked\" where group = zg  mark = \"0\"")
     ("Cannot define \"u.marked\"⌂ with \"group = zg\". The monoid part of \"u.marked\" " ^
       "must be \"u.monoid\"");
 
-  (*a farther ancestor: the member that is continued is named, not the node of the path*)
+  (*a farther ancestor: the member that is continued is named, not the view of the path*)
   val _ = check (error_of "y: \"int marked\" where monoid = zint  mark = \"0\"")
     ("Cannot define \"y.marked\"⌂ with \"monoid = zint\". The group part of " ^
       "\"y.marked\" must be \"y.group\"");
@@ -837,8 +837,8 @@ ML \<open>
   val _ = check (the_goal thy "u: group where one = \"1\"  inv = \"uminus\"") "0 = 1";
   val _ = check (the_goal thy "u: comm_monoid where one = \"1\"") "0 = 1";
 
-  (*others = t whose leaf at a path of the concept has another type: the declaration is read
-    without what the paths say of the types, and the type layer reports the leaf*)
+  (*others = t whose field at a path of the concept has another type: the declaration is read
+    without what the paths say of the types, and the type layer reports the field*)
   val _ = check (error_of "e: group where inv = \"uminus :: int \<Rightarrow> int\"  others = natle")
     ("The component \"carrier\"⌂ of \"e\" expects type \"int set\", but the assigned value " ^
       "\"carrier\<^bsub>natle\<^esub>\" has type \"nat set\"");
@@ -1014,7 +1014,7 @@ ML \<open>
       (map #path s = map #path s5 andalso eq_list (op aconv) (map #term s, map #term s5));
 \<close>
 
-text \<open>A node without a major parent has no such name; super is no name at all.\<close>
+text \<open>A view without a major parent has no such name; super is no name at all.\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -1030,7 +1030,7 @@ ML \<open>
 \<close>
 
 text \<open>Of the clauses of a member that walk the major chain only, the complaint names the one
-  of the fewest steps that gives the node, in either order; of equal ones, the first
+  of the fewest steps that gives the view, in either order; of equal ones, the first
   written.\<close>
 
 concept_family na
@@ -1069,7 +1069,7 @@ ML \<open>
 
 section \<open>A member of a concept with no_type_reuse\<close>
 
-text \<open>Such a concept owns its type though it stores no leaf of its own: its member in a
+text \<open>Such a concept owns its type though it stores no field of its own: its member in a
   family defines a constant of that type on the member of its major parent, where the member
   of a refinement of the same shape, without a condition, defines none: its fact is said of
   the member of its major parent.\<close>
@@ -1145,11 +1145,12 @@ text \<open>Every equation of rewrites is judged on its whole left side as it is
 
 definition under :: "'a group \<Rightarrow> 'a monoid" where "under G = group.monoid G"
 
-text \<open>a concept whose header gives the monoid part of a view as a whole: a node equation\<close>
+text \<open>a concept whose header gives the monoid part of a view as a whole: a projection
+  equation\<close>
 concept 'a gview = mpart: "'a monoid" + gpart: "'a group" where monoid = mpart
 
 text \<open>one whose header gives a view of a view with a qualifier: a clause hp.part of an instance
-  is a source at the upper name of that node\<close>
+  is a source at the upper name of that view\<close>
 concept 'a hview = mp: "'a monoid" + hp: "'a holder" where part = mp
 
 ML \<open>
@@ -1180,7 +1181,7 @@ ML \<open>
     \The existing rewriting comes from " ^ origin;
 
   (*redundant: the source of the view, also through several views and a composite name, also
-    under a condition; the source of another instance; a leaf, also a function applied to its
+    under a condition; the source of another instance; a field, also a function applied to its
     arguments, and up to eta; a left side that another equation of rewrites rewrites; a nested
     instance; a member that defines no constant, whose structure term is the member that it
     continues*)
@@ -1324,9 +1325,9 @@ ML \<open>
         "the instance \"v.group\"⌂");
   val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>v.group\<close>);
 
-  (*a conflict with a concept, at its declaration: a node equation; the source that a node
-    equation makes of the clause gpart = zg; a component that the header maps, here on a
-    parameter*)
+  (*a conflict with a concept, at its declaration: a projection equation; the source that a
+    projection equation makes of the clause gpart = zg; a component that the header maps, here
+    on a parameter*)
   val msg = on_ints "group.monoid (gview.gpart P) = zr";
   val _ =
     check msg
@@ -1336,8 +1337,8 @@ ML \<open>
   val _ =
     check (declared "" "gview" " where gpart = zg (transparent)" "gview.mpart e = zr")
       (conflict "gview.mpart e = zr" "mpart\<^bsub>e\<^esub> = group.monoid zg" "the concept \"gview\"⌂");
-  (*at the upper name of a node, the node equation is the step at the head: it comes from the
-    concept, and the existing rewriting is the lower name as read.  A clause that ends on the
+  (*at the upper name of a view, the projection equation is the step at the head: it comes from
+    the concept, and the existing rewriting is the lower name as read.  A clause that ends on the
     major chain, gpart.monoid, gives no source there; hp.part does.  Under a condition the lower
     name stays, the premise of its source not closed, so the restatement at the upper name is
     refused and the same at the lower name is kept*)

@@ -165,7 +165,7 @@ lemma "concept zg \<Longrightarrow> group zg" by (rule zg.of_concept)
 lemma "monoid.carrier (group.monoid zg) = UNIV" by simp
 lemma "group.inv zg = uminus" by simp
 
-text \<open>The trigger offers Sledgehammer the equation of a leaf by its name x.f, where the
+text \<open>The trigger offers Sledgehammer the equation of a field by its name x.f, where the
   instance has one (6.4).  A selector equation by a name that is read back, written on the rule
   of a view, which the trigger does not print, is read back too.\<close>
 
@@ -211,7 +211,7 @@ ML \<open>
 \<close>
 lemma "monoid.carrier (capped n) = {0..n}" by simp
 
-text \<open>The trigger offers the equation of a leaf by its name also where the goal names the
+text \<open>The trigger offers the equation of a field by its name also where the goal names the
   parameter otherwise: concept_selector gives the same theorem up to the names of its schematic
   variables.\<close>
 

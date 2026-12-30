@@ -1,5 +1,5 @@
 (*tests of the sources of views with a qualifier recognised from others = t; the values of a
-  leaf given more than once; and a source whose condition a premise writes another way, up to eta*)
+  field given more than once; and a source whose condition a premise writes another way, up to eta*)
 theory Core_Test_View_Source
   imports Core_Test2
 begin
@@ -30,7 +30,7 @@ concept_instance int_rm: ringm
 
 section \<open>Recognised\<close>
 
-text \<open>A leaf of the major chain changed: no node of it agrees, the view mul does; the user
+text \<open>A field of the major chain changed: no view of it agrees, the view mul does; the user
   proves the additive group alone.\<close>
 
 concept_instance r2: ring
@@ -77,7 +77,7 @@ concept_instance rop3: ringm
   apply (tactic \<open>left (6, 1) \<^context>\<close>)
   oops
 
-text \<open>A field of its own changed: the source of the major chain is the group node, and the
+text \<open>A field of its own changed: the source of the major chain is the group view, and the
   view mul is taken from int_pr; nothing is left, on a parameter too.  The view of the instance
   is then written as that of its source.\<close>
 
@@ -220,7 +220,7 @@ ML \<open>
       (null (sources_at thy \<^const_name>\<open>p2\<close> [\<^const_name>\<open>pring2.ring\<close>, \<^const_name>\<open>ring.mul\<close>]));
 \<close>
 
-text \<open>A leaf of the view changed.\<close>
+text \<open>A field of the view changed.\<close>
 
 concept_instance r4: ring
   where mul.mult = "\<lambda>x y. y * x" (transparent)  others = int_r (transparent)
@@ -229,7 +229,7 @@ concept_instance r4: ring
 
 ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>r4\<close> [\<^const_name>\<open>ring.mul\<close>]))\<close>
 
-text \<open>Every leaf of the view written, the shared carrier too: others gave none of them, so the
+text \<open>Every field of the view written, the shared carrier too: others gave none of them, so the
   user proves the monoid of the view.\<close>
 
 concept_instance r7w: pring
@@ -245,7 +245,7 @@ concept_instance r7w: pring
 ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>r7w\<close> [\<^const_name>\<open>pring.mul\<close>]))\<close>
 
 text \<open>The carrier that the view shares comes from G by the clause on comm_group, not from
-  int_r: not every leaf of the view agrees with ring.mul int_r.\<close>
+  int_r: not every field of the view agrees with ring.mul int_r.\<close>
 
 concept_instance r11b: ring
   where comm_group = G (transparent)  others = int_r (transparent)
@@ -254,8 +254,8 @@ concept_instance r11b: ring
   apply (tactic \<open>left (5, 0) \<^context>\<close>)
   oops
 
-text \<open>A view whose header gives one of its leaves a value (no q = t can be written for it
-  either): the declaration is made, the view built leaf by leaf.\<close>
+text \<open>A view whose header gives one of its fields a value (no q = t can be written for it
+  either): the declaration is made, the view built field by field.\<close>
 
 concept 'a uring = "'a comm_group" + mul: "'a monoid" where carrier = "UNIV"
 
@@ -272,10 +272,10 @@ concept_instance u2: uring
 ML \<open>val _ = \<^assert> (null (sources_at \<^theory> \<^const_name>\<open>u2\<close> [\<^const_name>\<open>uring.mul\<close>]))\<close>
 
 
-section \<open>A leaf given more than once\<close>
+section \<open>A field given more than once\<close>
 
-text \<open>Every value of a leaf is compared with the value stored, by the selector Simpset alone: a
-  value read through a node and simplified counts as the same (plan of zone C, 5.4).\<close>
+text \<open>Every value of a field is compared with the value stored, by the selector Simpset alone: a
+  value read through a view and simplified counts as the same (plan of zone C, 5.4).\<close>
 
 concept 'a ordered_group = "'a group" + ord: "'a order" where carrier = carrier
 
@@ -294,7 +294,7 @@ ML \<open>
   fun error_of s = complaint thy ("concept_instance " ^ s);
   val fields = " where carrier = \"UNIV :: int set\"  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"";
 
-  (*two clauses give carrier; ord and a leaf of it give that leaf: the same values*)
+  (*two clauses give carrier; ord and a field of it give that field: the same values*)
   val _ = check (error_of ("e: ordered_group" ^ fields ^
     "  ord.carrier = \"UNIV\"  ord.le = \"(\<le>)\" by (auto simp: algebra_simps)")) "no error";
   val _ = check (error_of ("e: ordered_group" ^ fields ^
@@ -500,7 +500,7 @@ satisfies_concept_axioms
 lemma "dbl rwq y = 2 * y" by (rule rwq.r)
 lemma "dbl rwq 3 = 6" by simp
 
-text \<open>A leaf whose value is a lambda with pattern matching, given by the clause on group and
+text \<open>A field whose value is a lambda with pattern matching, given by the clause on group and
   written again: the comparison reads it back as it was written, which the selector Simpset
   does not do elsewhere.\<close>
 
@@ -565,7 +565,7 @@ satisfies_concept_axioms .
 lemma "ringm fic0.ringm" by (rule fic0.ringm)
 
 text \<open>others is never compared.  The carrier comes from add; where the carrier of the term of
-  others is another, its node is not recognised and the user proves the axioms of a monoid.\<close>
+  others is another, its view is not recognised and the user proves the axioms of a monoid.\<close>
 
 concept_instance imc: monoid where carrier = "UNIV :: int set" (transparent)  mult = "(*)" (transparent)  one = "1" (transparent)
   by (auto simp: algebra_simps)
