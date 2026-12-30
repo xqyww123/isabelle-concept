@@ -532,4 +532,109 @@ ML \<open>
          "Proved the concept fact", "  capm: Core_Test.monoid (capm ?n) = (0 \<le> ?n)"]);
 \<close>
 
+
+section \<open>Attributes on if clauses\<close>
+
+text \<open>An if clause takes attributes, as an assumption of a concept does: they belong to its
+  destruction lemma.  Those that change a theorem act on the condition as the obligation assumes
+  it; the declarations act on the lemma stored.  The proof of the command has the condition
+  without them, and the package keeps the lemma as it was before them
+  (CONCEPT_DESIGN_C_INSTANCE.md 7.5).\<close>
+
+ML \<open>
+  (*the name stays mandatory*)
+  val _ =
+    check (complaint \<^theory> ("concept_instance e: monoid" ^ fields ^ " if [simp]: \"True\""))
+      instance_syntax;
+  (*in the proof the condition has no attributes: auto fails as it does without them*)
+  fun capped_by atts =
+    complaint \<^theory>
+      ("concept_instance e: monoid where carrier = \"{0..n}\" (transparent)\n" ^
+       "  mult = \"max\" (transparent)  one = \"0\" (transparent)\n" ^
+       "  if nonneg" ^ atts ^ ": \"0 \<le> n\" for n :: int\n  by (auto simp: max_def)");
+  val _ = \<^assert> (String.isSubstring "Failed to finish proof" (capped_by ""));
+  val _ = \<^assert> (capped_by " [simp]" = capped_by "");
+\<close>
+
+concept_instance capa: monoid where carrier = "{0..n}" (transparent)
+    mult = "max" (transparent)  one = "0" (transparent)
+  if nonneg [simp]: "0 \<le> n" and shift [symmetric]: "n + 0 = n" for n :: int
+  using nonneg by (auto simp: max_def)
+
+text \<open>simp has the lemma; the name binds what symmetric leaves\<close>
+lemma "concept (capa n) \<Longrightarrow> 0 \<le> n" by simp
+lemma "concept (capa n) \<Longrightarrow> n = n + 0" by (rule capa.shift)
+
+text \<open>the equivalence and the package's own lemmas keep the conditions as written; the
+  package's lemma has the name hint of the fact\<close>
+ML \<open>
+  val ctxt = \<^context>;
+  val shown_prop = shown_text o Syntax.string_of_term ctxt o Thm.prop_of;
+  val _ =
+    check (shown_prop @{thm capa})
+      "Core_Test.monoid (capa ?n) = (0 \<le> ?n \<and> ?n + 0 = ?n)";
+  val {destructions, ...} =
+    the (Concept_Package.instance_facts \<^theory> \<^const_name>\<open>capa\<close>);
+  val _ = \<^assert> (map #1 destructions = ["nonneg", "shift"]);
+  val _ = check (shown_prop (#2 (nth destructions 1))) "concept (capa ?n) \<Longrightarrow> ?n + 0 = ?n";
+  val _ =
+    \<^assert> (#1 (Thm.get_name_hint (#2 (nth destructions 1))) = "Core_Test.capa.shift");
+  (*where the attributes leave the lemma as it was, the package has the fact itself*)
+  val _ =
+    \<^assert>
+      (#1 (Thm.derivation_name (#2 (nth destructions 0))) = "Core_Test.capa.nonneg");
+\<close>
+
+text \<open>An attribute that records the name of each theorem it declares, without hyps: the lemma
+  as stored, at the theory and at every level of a block\<close>
+
+ML \<open>
+  val declared_names = Synchronized.var "declared_names" ([] : string list);
+\<close>
+
+attribute_setup name_seen =
+  \<open>Scan.succeed (Thm.declaration_attribute (fn th => fn context =>
+    (if null (Thm.hyps_of th) then
+       Synchronized.change declared_names
+         (cons (if Thm.has_name_hint th then #1 (Thm.get_name_hint th) else ""))
+     else ();
+     context)))\<close>
+
+text \<open>In a block the declaration holds in the rest of the block, and at the theory\<close>
+
+context group begin
+
+concept_instance sub_s: group
+  where carrier = "H" (transparent)
+    mult = "monoid.mult (group.monoid \<S>)" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
+  if closed: "\<And>x y. x \<in> H \<Longrightarrow> y \<in> H \<Longrightarrow> monoid.mult (group.monoid \<S>) x y \<in> H"
+    and one_in [simp, name_seen]: "monoid.one (group.monoid \<S>) \<in> H"
+    and inv_in: "\<And>x. x \<in> H \<Longrightarrow> group.inv \<S> x \<in> H"
+    and subset: "H \<subseteq> monoid.carrier (group.monoid \<S>)"
+  for H :: "'a set"
+  by (simp_all add: closed one_in inv_in subsetD[OF subset]
+    monoid.assoc[OF group.monoid[OF group_axiom]] group.monoid[OF group_axiom]
+    group.l_inv[OF group_axiom])
+
+lemma "concept (sub_s H) \<Longrightarrow> monoid.one (group.monoid \<S>) \<in> H" by simp
+
+end
+
+lemma "concept (group.sub_s G H) \<Longrightarrow> monoid.one (group.monoid G) \<in> H" by simp
+
+ML \<open>
+  val names = Synchronized.value declared_names;
+  val _ = \<^assert> (length names >= 2);
+  val _ = \<^assert> (forall (fn a => a = "Core_Test.group.sub_s.one_in") names);
+  (*a condition without attributes: the package has the fact itself*)
+  val {destructions, ...} =
+    the (Concept_Package.instance_facts \<^theory> \<^const_name>\<open>group.sub_s\<close>);
+  val _ =
+    \<^assert>
+      (map (#1 o Thm.derivation_name o #2) (take 2 destructions) =
+        ["Core_Test.group.sub_s.ambient", "Core_Test.group.sub_s.closed"]);
+\<close>
+
 end

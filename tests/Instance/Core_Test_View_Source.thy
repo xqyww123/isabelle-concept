@@ -467,6 +467,17 @@ ML \<open>
           "  one = \"0\"")));
   val _ = \<^assert> (null (equalities_after \<^theory> (waiting "e" ^ "satisfies_concept_axioms")));
 
+  (*the attributes of an if clause act when satisfies_concept_axioms binds its destruction
+    lemma; without them simp does not have it*)
+  fun with_condition atts =
+    "consts cw :: int\n" ^
+    "concept_instance e: ordered_group where carrier = \"UNIV :: int set\"\n" ^
+    "  mult = \"(+)\"  one = \"0\"  inv = \"uminus\"  ord.carrier = \"{x. True}\"\n" ^
+    "  ord.le = \"(\<le>)\" if c" ^ atts ^ ": \"cw = 3\" by auto\n" ^ axioms ^ "\n" ^
+    "lemma \"concept e \<Longrightarrow> cw = 3\" by simp";
+  val _ = check (complaint \<^theory> (with_condition " [simp]")) "no error";
+  val _ = \<^assert> (complaint \<^theory> (with_condition "") <> "no error");
+
   (*in a theory that imports one where a declaration waits, nothing waits*)
   val waits = Toplevel.theory_of (state_after \<^theory> (waiting "e"));
   val _ = check (complaint waits axioms) "no error";

@@ -10,7 +10,7 @@ sig
   type spec =
    {name: binding, concept: string, others: (string * bool) option,
     where_: (Concept_Package.clause * bool) list, rewrites: (Attrib.binding * string) list,
-    if_: (binding * string) list, for_: (binding * string option * mixfix) list}
+    if_: (Attrib.binding * string) list, for_: (binding * string option * mixfix) list}
   val spec: spec parser
   val instance_cmd: spec -> local_theory -> Proof.state
   val axioms_cmd: local_theory -> Proof.state
@@ -77,12 +77,12 @@ val of_family_syntax =
 
 (*what follows the command and its target.  concept: the type naming it, as written; others:
   the term after =, short for the clause others = term; where_: each clause path = "term";
-  each with whether it is marked (transparent); if_: one string each, a type or a
-  proposition, which only reading tells apart*)
+  each with whether it is marked (transparent); if_: each with its name and attributes, and one
+  string, a type or a proposition, which only reading tells apart*)
 type spec =
  {name: binding, concept: string, others: (string * bool) option,
   where_: (Concept_Package.clause * bool) list, rewrites: (Attrib.binding * string) list,
-  if_: (binding * string) list, for_: (binding * string option * mixfix) list};
+  if_: (Attrib.binding * string) list, for_: (binding * string option * mixfix) list};
 
 local
 
@@ -107,7 +107,8 @@ val rewrite = Parse_Spec.opt_thm_name ":" -- cut Parse.prop;
 val if_prop =
   Scan.permissive Parse.propp :|-- (fn (s, []) => Scan.succeed s | _ => Scan.fail) || Parse.prop;
 
-val if_clause = cut Concept_Package.name --| cut (Parse.$$$ ":") -- cut if_prop;
+val if_clause =
+  cut Concept_Package.name -- Parse.opt_attribs --| cut (Parse.$$$ ":") -- cut if_prop;
 
 in
 
@@ -132,7 +133,7 @@ fun check_reserved thy D ({rewrites, if_, ...}: spec) =
     val fields =
       map_filter (fn {name, parent = NONE, ...}: Concept_Type.component => SOME name | _ => NONE)
         (Concept_Type.components thy D);
-    val assumptions = map #1 if_;
+    val assumptions = map (#1 o #1) if_;
     val equations = map (#1 o #1) rewrites;
   in
     List.app (Concept_Package.check_reserved_name "an assumption"
@@ -593,17 +594,17 @@ type membership =
   member of a family, by its family and its concept; host: the concept of an instance in a
   concept, with its structure; params: the structure of the host, then the structures of the
   if clauses in the order written, then the for variables; conditions: the if clauses as
-  propositions, in the order written; written: the declaration as it is written; clauses:
-  each where clause, by the position under which the type layer records what it gives, a
-  source or the value of a component, as the texts quote it.  The context holds the marks of
-  the declaration: every later reading of it is made from this context.  remake: the same
-  context made in another local theory of the same place, for satisfies_concept_axioms: a
-  context does not pass from one command to another.  numbers: for each of wheres, its number
-  among the clauses as written, the term after = first*)
+  propositions, each with its name and attributes, in the order written; written: the
+  declaration as it is written; clauses: each where clause, by the position under which the type
+  layer records what it gives, a source or the value of a component, as the texts quote it.
+  The context holds the marks of the declaration: every later reading of it is made from this
+  context.  remake: the same context made in another local theory of the same place, for
+  satisfies_concept_axioms: a context does not pass from one command to another.  numbers: for
+  each of wheres, its number among the clauses as written, the term after = first*)
 type reading =
  {context: Proof.context, remake: local_theory -> Proof.context, binding: binding,
   host: (string * term) option,
-  concept: Concept_Type.parent, params: term list, conditions: (binding * term) list,
+  concept: Concept_Type.parent, params: term list, conditions: (Attrib.binding * term) list,
   wheres: Concept_Type.wheres, numbers: int list, written: written,
   clauses: (Position.T * string) list,
   member: membership option};
@@ -656,7 +657,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     (*read once: remake fixes them again as read*)
     val for_read = #1 (fold_map Proof_Context.read_var for_plain lthy);
     val (for_names, ctxt1) = Proof_Context.add_fixes for_read lthy;
-    val ifs = map (fn (a, s) => (a, read_if ctxt1 (a, s))) if_;
+    val ifs = map (fn ((a, _), s) => (a, read_if ctxt1 (a, s))) if_;
     val _ =
       Concept_Package.check_assumption_names
         (ifs |> map (fn (a, Structure (_, (_, C))) =>
@@ -672,7 +673,7 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
       the if clauses with (structure), then the for variables with it; each of the concept that
       its type names as written, as the condition is*)
     val param_marks =
-      map_filter (fn ((a, s), (_, Structure (T, _))) =>
+      map_filter (fn (((a, _), s), (_, Structure (T, _))) =>
           Syntax.structure_mark_of s |> Option.map (fn pos =>
             Proof_Context.structure_var_mark ctxt2 (Binding.name_of a, (T, pos)))
         | _ => NONE) (if_ ~~ ifs) @
@@ -800,7 +801,8 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
     val p_D' = (args_D', D);
     val (for_vars, checked2) = chop (length for_names) checked1;
     val if_conditions = take (length ifs) (drop (length param_marks) checked2);
-    val conditions = map #1 ifs ~~ if_conditions;
+    (*the attributes checked here, before the proof*)
+    val conditions = map (apsnd (map (Attrib.check_src ctxt2)) o #1) if_ ~~ if_conditions;
     val params = the_list (Option.map #2 host) @ Ks @ for_vars;
     (*the list is printed for the context that the command hands on: its marks are outer,
       after the bracket, as in its proof*)
@@ -889,12 +891,13 @@ fun read_spec (spec as {name = b, concept, others, where_, if_, for_, ...}: spec
 
 (* the premise table (5.2) *)
 
-(*an entry: the binding of its destruction lemma, as written; the premise as it is stated; atom:
-  prop == Trueprop of the formula of HOL that the hidden field stores for it*)
-type premise = {binding: binding, prop: term, atom: thm};
+(*an entry: the binding of its destruction lemma, as written, and the attributes written on it;
+  the premise as it is stated; atom: prop == Trueprop of the formula of HOL that the hidden field
+  stores for it*)
+type premise = {binding: binding, attributes: Token.src list, prop: term, atom: thm};
 
-fun premise ctxt (a, prop) : premise =
-  {binding = a, prop = prop, atom = #2 (Concept_Package.atomize ctxt a prop)};
+fun premise ctxt ((a, atts), prop) : premise =
+  {binding = a, attributes = atts, prop = prop, atom = #2 (Concept_Package.atomize ctxt a prop)};
 
 fun formula ({atom, ...}: premise) = HOLogic.dest_Trueprop (Thm.term_of (Thm.rhs_of atom));
 
@@ -911,7 +914,8 @@ fun read_premises ({context = ctxt, host, conditions, ...}: reading) : premises 
      host = host |> Option.map (fn (C, S) =>
       let
         val ambient =
-          premise ctxt (Binding.name "ambient", HOLogic.mk_Trueprop (Concept_Package.holds C S));
+          premise ctxt
+            ((Binding.name "ambient", []), HOLogic.mk_Trueprop (Concept_Package.holds C S));
       in
         (ambient,
           Concept_Fact.host_premise (Proof_Context.theory_of ctxt)
@@ -1267,6 +1271,38 @@ fun declare_everywhere declaration =
   Local_Theory.raw_theory (Context.theory_map declaration) #>
   Local_Theory.map_contexts (K (Context.proof_map declaration));
 
+(*Facts of the context of the obligation as they leave for the theory, after their attributes
+  have been evaluated there (Concept_Package.evaluate): the theorems have left already; the
+  attributes that are left go with them, their arguments by the morphism to the theory, a fact
+  among them by the rule for existing facts with the assumption of the block, else by leave.
+  They act on the global form as it is stored, with its name, the same at the theory and at
+  every level of a block*)
+fun store_evaluated {context, assumption, leave} facts lthy =
+  let
+    val thy = Proof_Context.theory_of lthy;
+    val ctxt = Proof_Context.transfer thy context;
+    val thy_ctxt = Proof_Context.init_global thy;
+    val to_theory = Proof_Context.export_morphism ctxt thy_ctxt;
+    val global =
+      Concept_Package.Global_Facts.transform
+        (Concept_Package.Global_Facts.leaving assumption
+          {export =
+            Morphism.morphism "Concept_Instance.store_evaluated"
+             {binding = [], typ = [K (Morphism.typ to_theory)],
+              term = [K (Morphism.term to_theory)], fact = [K (map leave)]},
+           as_it_is = Variable.export_morphism ctxt thy_ctxt}
+         |> Morphism.set_context thy)
+        facts;
+    val (stored, lthy') =
+      lthy |> Local_Theory.raw_theory_result (Concept_Package.Global_Facts.store "" global);
+    val declared =
+      Concept_Package.Global_Facts.transform Morphism.identity
+        (Concept_Package.as_stored (Concept_Package.Global_Facts.dest global) stored);
+  in
+    (stored,
+      lthy' |> Local_Theory.map_contexts (K (Concept_Package.Global_Facts.declare "" declared)))
+  end;
+
 (*An equation of rewrites as it is stored, but for its premise: the arguments of the constant
   at the head of its left side are rewritten by the selector Simpset of ctxt, the context of the
   obligation, where concept t is a fact.  There the equation meets what simp makes of a term.
@@ -1322,10 +1358,7 @@ fun check_variable_left_side ctxt shown lhs =
   The attributes of an equation, the user's and then simp, are evaluated once in the context of
   the obligation, on the equation as it is proved there (CONCEPT_DESIGN_A_DECLARATION.md 7.5):
   those that change it act on it.  Then it is stored (stored_equation) and leaves for the
-  theory; the attributes that are left go with it, their arguments by the morphism to the
-  theory, a fact among them by the rule for existing facts with the assumption of the block,
-  else as the equation.  They act on the global form, the same at the theory and at every level
-  of a block.
+  theory, with the attributes that are left (store_evaluated).
   What the attributes leave is refused after the proof where it is no equation, and where its
   left side, as it is stored, is a part of a variable, as one so written is when it is read
   (check_variable_left_side).
@@ -1346,7 +1379,6 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
           val thy = Proof_Context.theory_of lthy;
           (*with what the declaration gives before the equations*)
           val ctxt = Proof_Context.transfer thy context;
-          val thy_ctxt = Proof_Context.init_global thy;
           val simp = Attrib.internal \<^here> (K Simplifier.simp_add);
           val groups =
             Concept_Package.evaluate ctxt
@@ -1385,26 +1417,14 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
           (*The equations leave first, with no hyps and no fixed variables, so that the morphism
             moves the arguments alone.  A fact among them that the rule for existing facts does
             not take, one under a condition of the instance, leaves as the equations do*)
-          val to_theory = Proof_Context.export_morphism ctxt thy_ctxt;
-          val global =
-            Concept_Package.Global_Facts.transform
-              (Concept_Package.Global_Facts.leaving assumption
-                {export =
-                  Morphism.morphism "Concept_Instance.note_rewrites"
-                   {binding = [], typ = [K (Morphism.typ to_theory)],
-                    term = [K (Morphism.term to_theory)], fact = [K (map leave)]},
-                 as_it_is = Variable.export_morphism ctxt thy_ctxt}
-               |> Morphism.set_context thy)
-              (Attrib.map_thms (leave o #2) (flat groups'));
           val (stored, lthy1) =
-            lthy |> Local_Theory.raw_theory_result
-              (Concept_Package.Global_Facts.store "" global);
+            lthy |> store_evaluated {context = ctxt, assumption = assumption, leave = leave}
+              (Attrib.map_thms (leave o #2) (flat groups'));
           (*of each equation, the entry with its name; before it, any that evaluation split off*)
           val rules = maps (#2 o List.last) (unflat groups stored);
         in
           (rules,
            lthy1
-           |> Local_Theory.map_contexts (K (Concept_Package.Global_Facts.declare "" global))
            |> note_facts [((Binding.qualify_name true b "rewrites", []), [(rules, [])])]
            |> #2)
         end;
@@ -1462,13 +1482,14 @@ fun finish lthy
     (*each of what the instance gives with its theorem from concept x: the destruction lemmas,
       ambient first where there is a host*)
     val given = given_from ctxt eq premises cx;
+    (*the package's own, before the attributes written on the if clauses*)
     val destructions =
       map (fn ({binding, ...}: premise, th) => (binding, export (from_concept th))) given;
     (*what is proved under the assumptions of the context, which are what the instance gives,
       holds under concept x in their place*)
+    val given_props = map (Thm.cterm_of ctxt o #prop o #1) given;
     fun under_concept th =
-      Drule.implies_elim_list
-        (Drule.implies_intr_list (map (Thm.cterm_of ctxt o #prop o #1) given) th) (map #2 given);
+      Drule.implies_elim_list (Drule.implies_intr_list given_props th) (map #2 given);
     val dx_from_concept = under_concept dx;
     val of_concept_x = from_concept dx_from_concept;
 
@@ -1508,11 +1529,30 @@ fun finish lthy
       in export (if null table then Thm.implies_elim th' concept_x else th') end;
 
     val intro = if conditional then Classical.unsafe_intro NONE else Classical.safe_intro NONE;
-    val (stored, lthy1) =
-      lthy |> note_facts
-        ((destructions @ [(Binding.name "of_concept", export of_concept_x)])
-          |> map (fn (a, th) => ((fact_binding b a, []), [([th], [])])));
-    val (destructions', of_concept) = split_last (map (the_single o #2) stored);
+    (*the destruction lemmas as they are bound: the attributes written on an if clause are
+      evaluated once in the context of the obligation, on the condition as it is assumed there,
+      and what they leave of it holds under concept x (CONCEPT_DESIGN_C_INSTANCE.md 7.5)*)
+    val assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises);
+    val groups =
+      Concept_Package.evaluate ctxt
+        (map2 (fn ({binding, attributes, ...}: premise, _) => fn A =>
+            ((fact_binding b binding, attributes), [([Thm.assume A], [])]))
+          given given_props);
+    val (stored, lthy0) =
+      lthy |> store_evaluated {context = ctxt, assumption = assumption, leave = leave}
+        (Attrib.map_thms (export o from_concept o under_concept) (flat groups));
+    (*what is bound under its name where the attributes left the lemma as it was, else the lemma
+      with that name hint; before it, any entry that evaluation split off*)
+    val destructions' =
+      map2 (fn (_, th) => fn group =>
+          let val th' = the_single (#2 (List.last group))
+          in if Thm.eq_thm_prop (th, th') then th' else Concept_Package.save_hint th' th end)
+        destructions (unflat groups stored);
+    val (of_concept, lthy1) =
+      lthy0
+      |> note_facts
+        [((fact_binding b (Binding.name "of_concept"), []), [([export of_concept_x], [])])]
+      |>> (the_single o #2 o the_single);
     (*the rule as it is noted, with its name where it has one, which the intro table records*)
     val (noted_rule, lthy2) =
       lthy1
@@ -1535,8 +1575,7 @@ fun finish lthy
           {declaration = Concept_Reasoner.Instance c, bindings = bindings,
            conditioned = not (null table)}
           {context = ctxt, premise = dx, proved = proved_equations,
-           assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises),
-           leave = leave}
+           assumption = assumption, leave = leave}
       (*the rule goes into the intro table, and the fact is activated*)
       |> declared noted_rule written
           {name = c, binding = b, theorem = of_concept, has_rewrites = not (null bindings)};
@@ -1962,7 +2001,7 @@ fun defined_cmd rewrites
     (*the context of the obligation (step 3) made of a context of the declaration: the
       conditions assumed*)
     val assume_conditions =
-      assume_all (map (fn (a, prop) => ((a, []), [(prop, [])])) conditions) #> #2;
+      assume_all (map (fn ((a, _), prop) => ((a, []), [(prop, [])])) conditions) #> #2;
     val assumed = assume_conditions context;
 
     (* the constant (step 2): of the theory, under the name of the host or of the family; values
