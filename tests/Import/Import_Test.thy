@@ -2255,6 +2255,208 @@ val _ = Test.check "lxz: the copy of an iff rule is bound by its name, and neith
     null (Test.classical_rules \<^context> "; ?x \<in> {0}\<rbrakk> \<Longrightarrow>"));
 \<close>
 
+text \<open>a simp, iff or intro copy is not declared where a rule that the tool makes of it matches a
+  premise of the copy's own and no rule that the tool makes of the rule as it was written does:
+  the tool, solving that premise, would try the copy again.  The copy keeps its name.  At the unit
+  group of a monoid the premise of the copy of the law of lyU is its own left side one unit group
+  higher, so simp would climb the unit groups to simp_depth_limit.  The host gets no note of it, so
+  a global instance of the host whose rewrites change the set does not get it either; use_concept
+  at a fixed structure declares it\<close>
+
+concept 'a lys = carrier :: "'a set" + mult :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a lym = "'a lys" + one :: 'a
+concept 'a lyg = "'a lym" + inv :: "'a \<Rightarrow> 'a"
+
+consts lyU :: "'a lym \<Rightarrow> 'a set"  lyinv :: "'a lym \<Rightarrow> 'a \<Rightarrow> 'a"
+
+lemma (in lym) U_closed [simp]: "x \<in> lyU \<S> \<Longrightarrow> x \<in> carrier" sorry
+
+concept_instance (in lym) units: lyg
+  where carrier = "lyU \<S>" (transparent) mult = mult (transparent) one = one (transparent)
+    inv = "lyinv \<S>" (transparent)
+  sorry
+
+typedecl lyk
+consts lykc :: "lyk set"  lykm :: "lyk \<Rightarrow> lyk \<Rightarrow> lyk"  lyk1 :: lyk  lykU :: "lyk set"
+
+concept_instance lykr: lym
+  where carrier = lykc (transparent) mult = lykm (transparent) one = lyk1 (transparent)
+  rewrites u: "lyU lykr = lykU"
+  sorry
+
+ML \<open>
+val _ = Test.check "lym.units: the copy is bound by its name, no simp rule, and no note of lym"
+  (Test.fact \<^context> "lym.units.lym.U_closed" "?x \<in> lyU (lyg.lym (lym.units ?S))" andalso
+    null (Test.simp_rules \<^context> "lyU (lyg.lym (lym.units ?S))") andalso
+    not (Test.passed_on \<^context> "lym" "\<in> lyU (lyg.lym (lym.units"));
+val _ = Test.check "lykr: the copy of the law is a simp rule; the one through lym.units is neither held nor a simp rule, and has no name"
+  (Test.simp_copy \<^context> "lykr" "?x \<in> lykU \<Longrightarrow> ?x \<in> lykc" andalso
+    not (Test.has \<^context> "lykr" "lym.units lykr") andalso
+    null (Test.simp_rules \<^context> "lym.units lykr") andalso
+    Test.unnamed \<^context> "lykr.lym.units.lym.U_closed");
+\<close>
+
+lemma
+  fixes M :: "'a lym" and z :: 'a
+  assumes M [extract_concepts]: "lym M"
+  shows True
+proof -
+  ML_val \<open>
+    (*39 visits; 133887 where the copy is declared (2026-12-31)*)
+    val _ = Test.check "lym.units: simp ends on a false membership within 2000 visits"
+      (is_some (Simp_Visits.limited 2000 (fn ctxt =>
+          SINGLE (asm_full_simp_tac ctxt 1) (Goal.init \<^cprop>\<open>z \<in> lys.carrier (lym.lys M)\<close>))
+        \<^context>));
+    val _ = Test.check "lym.units: simp does not prove a membership one unit group up"
+      (not (Test.by_simp \<^context> "z \<in> lyU (lyg.lym (lym.units M)) \<Longrightarrow> z \<in> lyU M"));
+  \<close>
+  use_concept "lyg (lym.units M)" by concept_fact
+  ML_val \<open>
+    val _ = Test.check "lym.units: use_concept at a fixed structure declares the copy"
+      (Test.by_simp \<^context> "z \<in> lyU (lyg.lym (lym.units M)) \<Longrightarrow> z \<in> lyU M");
+  \<close>
+  show ?thesis ..
+qed
+
+text \<open>the same law declared intro: the copy at the unit group is no classical rule, and keeps its
+  name; lykr's copy of the law is one\<close>
+
+declare (in lym) U_closed [intro]
+
+ML \<open>
+val _ = Test.check "lym.units: the copy of the law declared intro is no classical rule, and keeps its name; lykr's copy of the law is one"
+  (not (null (Test.classical_rules \<^context> "?x \<in> lykU \<Longrightarrow> ?x \<in> lykc")) andalso
+    null (Test.classical_rules \<^context> "lyU (lyg.lym (lym.units ?S))") andalso
+    Test.fact \<^context> "lym.units.lym.U_closed" "?x \<in> lyU (lyg.lym (lym.units ?S))");
+\<close>
+
+text \<open>a rule written so keeps its declaration at the sites, as its own left side matches its
+  premise too\<close>
+
+concept 'a lyp = A :: "'a set" + f :: "'a \<Rightarrow> 'a"
+  + assumes pre_A [simp]: "f x \<in> A \<Longrightarrow> x \<in> A"
+concept 'a lyq = B :: "'a set" + g :: "'a \<Rightarrow> 'a"
+  + v: "'a lyp" where A = B f = g
+
+consts lypc :: "nat set"  lypf :: "nat \<Rightarrow> nat"
+
+concept_instance lyp1: "nat lyp"
+  where A = lypc (transparent) f = lypf (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "lyp1, lyq.v: a rule written so keeps its declaration"
+  (Test.simp_copy \<^context> "lyp1" "lypf ?x \<in> lypc \<Longrightarrow> ?x \<in> lypc" andalso
+    Test.simp_copy \<^context> "lyq.v" "\<lbrakk>lyq ?\<S>; lyq.g ?\<S> ?x \<in> lyq.B ?\<S>\<rbrakk> \<Longrightarrow> ?x \<in> lyq.B ?\<S>");
+\<close>
+
+text \<open>a global instance that gives two fields one value: a premise equal to the conclusion, which
+  the simpset leaves out in any case, so that only what the site holds tells; a premise that is an
+  instance of the conclusion by the rule's own variable; and premises in which it is one by a bound
+  variable (simp) or a parameter (intro).  No copy is declared, each is named\<close>
+
+concept 'a lye = A :: "'a set" + B :: "'a set" + g :: "'a \<Rightarrow> 'a"
+  + assumes in_B [simp]: "x \<in> A \<Longrightarrow> x \<in> B"
+    and pre_B [simp]: "g x \<in> A \<Longrightarrow> x \<in> B"
+
+lemma (in lye) all_B [simp]: "\<forall>y. g y \<in> A \<Longrightarrow> x \<in> B" sorry
+lemma (in lye) par_B [intro]: "(\<And>y. g y \<in> A) \<Longrightarrow> x \<in> B" sorry
+
+consts lyec :: "nat set"  lyeg :: "nat \<Rightarrow> nat"
+
+concept_instance lye1: "nat lye"
+  where A = lyec (transparent) B = lyec (transparent) g = lyeg (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "lye1: a premise equal to the conclusion: named, not held"
+  (Test.fact \<^context> "lye1.lye.in_B" "?x \<in> lyec \<Longrightarrow> ?x \<in> lyec" andalso
+    not (Test.holds \<^context> "lye1" "?x \<in> lyec \<Longrightarrow> ?x \<in> lyec"));
+val _ = Test.check "lye1: a premise that is an instance of the conclusion by the rule's variable: named, not declared"
+  (Test.fact \<^context> "lye1.lye.pre_B" "lyeg ?x \<in> lyec \<Longrightarrow> ?x \<in> lyec" andalso
+    not (Test.holds \<^context> "lye1" "lyeg ?x \<in> lyec \<Longrightarrow> ?x \<in> lyec") andalso
+    null (Test.simp_rules \<^context> "lyeg ?x \<in> lyec"));
+val _ = Test.check "lye1: a bound variable in the premise: the simp copy is named, neither held nor a simp rule"
+  (Test.fact \<^context> "lye1.lye.all_B" "\<forall>y. lyeg y \<in> lyec \<Longrightarrow> ?x \<in> lyec" andalso
+    not (Test.has \<^context> "lye1" "\<forall>y. lyeg y") andalso
+    null (Test.simp_rules \<^context> "\<forall>y. lyeg y"));
+val _ = Test.check "lye1: a parameter in the premise: the intro copy is named, neither held nor a classical rule"
+  (Test.fact \<^context> "lye1.lye.par_B" "(\<And>y. lyeg y \<in> lyec) \<Longrightarrow> ?x \<in> lyec" andalso
+    not (Test.has \<^context> "lye1" "\<And>y. lyeg y") andalso
+    null (Test.classical_rules \<^context> "\<And>y. lyeg y"));
+\<close>
+
+text \<open>through a view: where the view gives the two fields one value, its copy matches its premise
+  and the rule as written does not, so the view declares nothing and the host gets the note; at an
+  instance of the host the copy is not declared either, as it is compared with the rule as written
+  and not with the view's copy, which matches its premise too.  A view that keeps the fields apart
+  declares its copy; an instance of its host that gives both one value does not\<close>
+
+concept 'a lyv = A :: "'a set" + B :: "'a set" + g :: "'a \<Rightarrow> 'a"
+  + assumes vb [simp]: "g x \<in> A \<Longrightarrow> x \<in> B"
+concept 'a lyvh = C :: "'a set" + h :: "'a \<Rightarrow> 'a"
+  + v: "'a lyv" where A = C B = C g = h
+concept 'a lyvk = C :: "'a set" + D :: "'a set" + h :: "'a \<Rightarrow> 'a"
+  + w: "'a lyv" where A = C B = D g = h
+
+consts lyvc :: "nat set"  lyvg :: "nat \<Rightarrow> nat"  lywc :: "nat set"  lywg :: "nat \<Rightarrow> nat"
+
+concept_instance lyv1: "nat lyvh"
+  where C = lyvc (transparent) h = lyvg (transparent)
+  sorry
+
+concept_instance lyw1: "nat lyvk"
+  where C = lywc (transparent) D = lywc (transparent) h = lywg (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "lyvh.v: the copy is not declared at the view, and goes to the host"
+  (not (Test.has \<^context> "lyvh.v" "lyvh.h ?\<S> ?x") andalso
+    Test.passed_on \<^context> "lyvh" "lyvh.h ?\<S> ?x \<in> lyvh.C ?\<S>");
+val _ = Test.check "lyv1: not declared at an instance of the host, the copy compared with the rule as written"
+  (Test.fact \<^context> "lyv1.lyvh.v.lyv.vb" "lyvg ?x \<in> lyvc \<Longrightarrow> ?x \<in> lyvc" andalso
+    not (Test.holds \<^context> "lyv1" "lyvg ?x \<in> lyvc \<Longrightarrow> ?x \<in> lyvc") andalso
+    null (Test.simp_rules \<^context> "lyvg ?x \<in> lyvc"));
+val _ = Test.check "lyvk.w: declared at a view that keeps the fields apart"
+  (Test.simp_copy \<^context> "lyvk.w"
+    "\<lbrakk>lyvk ?\<S>; lyvk.h ?\<S> ?x \<in> lyvk.C ?\<S>\<rbrakk> \<Longrightarrow> ?x \<in> lyvk.D ?\<S>");
+val _ = Test.check "lyw1: named, not declared at an instance of the host that gives both fields one value"
+  (Test.fact \<^context> "lyw1.lyvk.w.lyv.vb" "lywg ?x \<in> lywc \<Longrightarrow> ?x \<in> lywc" andalso
+    not (Test.holds \<^context> "lyw1" "lywg ?x \<in> lywc \<Longrightarrow> ?x \<in> lywc") andalso
+    null (Test.simp_rules \<^context> "lywg ?x \<in> lywc"));
+\<close>
+
+text \<open>an iff rule is judged whole: neither half of its copy is declared, and it keeps its name; a
+  rule marked concept_export gets its declaration as written\<close>
+
+concept 'a lyi = A :: "'a set" + B :: "'a set" + g :: "'a \<Rightarrow> 'a"
+
+lemma (in lyi) ib [iff]: "g x \<in> A \<Longrightarrow> x \<in> B" sorry
+
+concept 'a lyx = A :: "'a set" + B :: "'a set" + g :: "'a \<Rightarrow> 'a"
+
+lemma (in lyx) xb [concept_export, simp]: "g x \<in> A \<Longrightarrow> x \<in> B" sorry
+
+consts lyic :: "nat set"  lyig :: "nat \<Rightarrow> nat"  lyxc :: "nat set"  lyxg :: "nat \<Rightarrow> nat"
+
+concept_instance lyi1: "nat lyi"
+  where A = lyic (transparent) B = lyic (transparent) g = lyig (transparent)
+  sorry
+
+concept_instance lyx1: "nat lyx"
+  where A = lyxc (transparent) B = lyxc (transparent) g = lyxg (transparent)
+  sorry
+
+ML \<open>
+val _ = Test.check "lyi1: the copy of an iff rule is bound by its name, and neither a simp rule nor a classical rule"
+  (Test.fact \<^context> "lyi1.lyi.ib" "lyig ?x \<in> lyic \<Longrightarrow> ?x \<in> lyic" andalso
+    not (Test.has \<^context> "lyi1" "lyig ?x") andalso
+    null (Test.simp_rules \<^context> "lyig ?x \<in> lyic") andalso
+    null (Test.classical_rules \<^context> "lyig ?x \<in> lyic"));
+val _ = Test.check "lyx1: the marked copy is declared as written"
+  (Test.simp_copy \<^context> "lyx1" "lyxg ?x \<in> lyxc \<Longrightarrow> ?x \<in> lyxc");
+\<close>
+
 text \<open>an instance with a parameter and no condition, opened: its site declares the copy of a simp
   rule whose premise has the parameter while its left side has not, but not that of a simp rule
   whose concept premise has the parameter, as a match shows no structure there; a call in a
@@ -2734,7 +2936,8 @@ val _ =
      Context.theory_map
       (Concept_Import.add_handler "xl_all_boom"
         {needed = K (K true), declare = fn _ => fn _ => error "boom", gathered = true,
-         part = K (K []), rules = K (K []), known_by = fn _ => fn th => [Thm.full_prop_of th],
+         part = K (K []), rules = K (K []), matches_own_premise = K (K false),
+         known_by = fn _ => fn th => [Thm.full_prop_of th],
          tools = ["xl_all_boom"],
          at_own = Concept_Import.Nothing, at_sites = true,
          deletion_where_added = false, pruned_on_hold = false}))
@@ -2830,6 +3033,7 @@ val _ =
          declare = Concept_Import.apply_attribute, gathered = false,
          part = fn _ => fn th => [Thm.concl_of th],
          rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
+         matches_own_premise = K (K false),
          known_by = fn _ => fn th => [Thm.full_prop_of th],
          tools = ["xl_own_boom"],
          at_own = Concept_Import.Itself, at_sites = true,
@@ -3867,6 +4071,7 @@ setup \<open>
        declare = Concept_Import.apply_attribute, gathered = false,
        part = fn _ => fn th => [Thm.concl_of th],
        rules = fn _ => fn th => [{prems = Thm.prems_of th, bound = [Thm.concl_of th]}],
+       matches_own_premise = K (K false),
        known_by = fn _ => fn th => [Thm.full_prop_of th],
        tools = ["ng_tool"],
        at_own = Concept_Import.Nothing, at_sites = true,

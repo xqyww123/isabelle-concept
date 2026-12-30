@@ -243,7 +243,10 @@ proof -
 qed
 
 text \<open>a variable that a premise of the rule's own would take from a fact at hand does not count as
-  given: the membership rule of a substructure is triggered by the fact on the inner substructure\<close>
+  given: the membership rule of a substructure is triggered by the fact on the inner substructure.
+  The check of inner at wg.sub also pins the order of step 4a of the judgement (5 of
+  CONCEPT_DESIGN_E_IMPORT.md): the left side of its copy matches the copy's own premise ?x \<in> ?K,
+  and the copy stays a template rule as that step comes after the two tests\<close>
 
 lemma (in wg) inner [simp]: "x \<in> K \<Longrightarrow> wg (wg.sub \<S> K) \<Longrightarrow> x \<in> carrier" sorry
 lemma (in wg) inner_inv [intro]: "x \<in> K \<Longrightarrow> wg (wg.sub \<S> K) \<Longrightarrow> inv x \<in> carrier" sorry

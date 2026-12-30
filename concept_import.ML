@@ -24,6 +24,7 @@ sig
     gathered: bool,
     part: Proof.context -> thm -> term list,
     rules: Proof.context -> thm -> {prems: term list, bound: term list} list,
+    matches_own_premise: Proof.context -> thm -> bool,
     known_by: Proof.context -> thm -> term list, tools: string list,
     at_own: at_own, at_sites: bool, deletion_where_added: bool, pruned_on_hold: bool}
   val is_deletion: Token.src -> bool
@@ -109,7 +110,10 @@ type judged =
   together, before the next deletion and at the end of a call; else one by one, in the order
   of the notes.  part: the part of a rule that the tool matches.  rules: the rules that the tool
   makes of a theorem, each with its premises and the terms that a match binds, by which
-  shows_structure and withheld judge a copy; with none every copy passes.  known_by: the
+  shows_structure and withheld judge a copy; with none every copy passes.  matches_own_premise:
+  whether a rule that the tool makes of a theorem matches a premise of the theorem's own, so that
+  the tool, solving that premise, would try the rule again (step 4a of the judgement in 5 of
+  CONCEPT_DESIGN_E_IMPORT.md); K (K false) for a tool that does not.  known_by: the
   propositions by which the tool knows a rule, so that a deletion finds it.  tools: those to which
   the attribute declares, from which its deletion takes a rule, by names that the handlers share:
   iff has those of simp and of rule (after_declaration).  at_own: what it
@@ -131,6 +135,7 @@ withtype handler =
   gathered: bool,
   part: Proof.context -> thm -> term list,
   rules: Proof.context -> thm -> {prems: term list, bound: term list} list,
+  matches_own_premise: Proof.context -> thm -> bool,
   known_by: Proof.context -> thm -> term list, tools: string list,
   at_own: at_own, at_sites: bool, deletion_where_added: bool, pruned_on_hold: bool};
 
@@ -975,10 +980,12 @@ fun as_rewritten ctxt th =
 
 (*an addition that declare declares on a copy where needed_by_part part and needed say so;
   addition: by the attribute itself*)
-fun addition_by tools declare pruned_on_hold at_own part rules known_by needed : handler =
+fun addition_by tools declare pruned_on_hold at_own part rules matches_own_premise known_by needed
+    : handler =
   {needed = fn ctxt => fn arg =>
     not (is_deletion (#source arg)) andalso needed_by_part part ctxt arg andalso needed ctxt arg,
    declare = declare, gathered = false, part = part, rules = rules,
+   matches_own_premise = matches_own_premise,
    known_by = known_by, tools = tools, at_own = at_own, at_sites = true,
    deletion_where_added = false, pruned_on_hold = pruned_on_hold};
 
@@ -1005,9 +1012,45 @@ fun simp_needed ctxt ({original, copy, ...}: judged) =
   sound_rewrite_rules ctxt copy andalso
   (not (extra_on_right ctxt copy) orelse extra_on_right ctxt original);
 
+(*matches_own_premise of simp and iff: the left side of a rewrite rule that the simplifier makes
+  of th matches a subterm of a premise of the rule's own, where the variables of the rule and
+  bound variables stand fixed.  So ?x \<in> U ?S in ?x \<in> U (units ?S) \<Longrightarrow> ?x \<in> U ?S, which
+  the simplifier would follow up the unit groups to simp_depth_limit*)
+fun left_side_matches_own_premise ctxt th =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    fun has_match lhs t =
+      Pattern.matches thy (lhs, t) orelse
+      (case t of
+        f $ u => has_match lhs f orelse has_match lhs u
+      | Abs (x, T, body) =>
+          has_match lhs (#2 (Term.dest_abs_global (Abs (Name.internal x, T, body))))
+      | _ => false);
+  in
+    rewrite_rules ctxt th |> exists (fn {prems, lhs, ...} =>
+      let val lhs' = Logic.incr_indexes ([], fold Term.maxidx_term prems ~1 + 1) lhs
+      in exists (has_match lhs') (filter_out (Concept_Reasoner.is_concept_premise thy) prems) end)
+  end;
+
+(*matches_own_premise of intro: the conclusion of th, no variable alone, matches the conclusion
+  of a premise of th's own, where the variables of th and the parameters of the premise stand
+  fixed*)
+fun conclusion_matches_own_premise ctxt th =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val concl = Logic.incr_indexes ([], Thm.maxidx_of th + 1) (Thm.concl_of th);
+  in
+    not (is_Var_concl th) andalso
+    map_index I (Thm.prems_of th) |> exists (fn (i, prem) =>
+      not (Concept_Reasoner.is_concept_premise thy prem) andalso
+      Pattern.matches thy (concl, Logic.concl_of_goal (Thm.prop_of th) (i + 1)))
+  end;
+
 (*at the concept's own structure variable none: there the simpset has the rule in the writing
   that simp gives (5.3, "the block imports into its own structure variable")*)
-val simp_handler = addition ["simp"] false Nothing left_sides rewrites as_rewritten simp_needed;
+val simp_handler =
+  addition ["simp"] false Nothing left_sides rewrites left_side_matches_own_premise as_rewritten
+    simp_needed;
 
 (*for a tool that uses a theorem as it is and matches its part*)
 fun as_it_is part ctxt th = [{prems = Thm.prems_of th, bound = part ctxt th}];
@@ -1028,25 +1071,29 @@ val iff_classical_handler : handler =
    declare =
     fold (fn {copy, source, ...} =>
       Thm.attribute_declaration (Attrib.attribute_syntax Clasimp.iff_classical source) copy),
-   gathered = false, part = iff_left, rules = as_it_is iff_left, known_by = as_stated,
+   gathered = false, part = iff_left, rules = as_it_is iff_left,
+   matches_own_premise = K (K false), known_by = as_stated,
    tools = ["rule"], at_own = Itself,
    at_sites = true, deletion_where_added = false, pruned_on_hold = false};
 
 (*iff del removes the rule from the claset and from the simpset*)
 val iff_handler =
   addition ["simp", "rule"] false (Another iff_classical_handler) left_sides rewrites
-    (fn ctxt => fn th => as_stated ctxt th @ as_rewritten ctxt th) simp_needed;
+    left_side_matches_own_premise (fn ctxt => fn th => as_stated ctxt th @ as_rewritten ctxt th)
+    simp_needed;
 
 val intro_handler =
-  addition ["rule"] true Itself matching_position (as_it_is matching_position) as_stated
+  addition ["rule"] true Itself matching_position (as_it_is matching_position)
+    conclusion_matches_own_premise as_stated
     (fn _ => fn arg => no_premise_is_conclusion (#copy arg));
 
+(*elim, dest: no matches_own_premise, as what they match is itself a premise*)
 val elim_handler =
-  addition ["rule"] true Itself matching_position (as_it_is matching_position) as_stated
-    (fn _ => fn arg => Thm.nprems_of (#copy arg) > 0);
+  addition ["rule"] true Itself matching_position (as_it_is matching_position) (K (K false))
+    as_stated (fn _ => fn arg => Thm.nprems_of (#copy arg) > 0);
 
 val dest_handler =
-  addition ["rule"] true Itself first_premise (as_it_is first_premise) as_stated
+  addition ["rule"] true Itself first_premise (as_it_is first_premise) (K (K false)) as_stated
     (fn _ => fn arg => Thm.nprems_of (#copy arg) > 0 andalso no_premise_is_conclusion (#copy arg));
 
 (*Whether a rule of Calculation in the context gives the conclusion of the copy from its part
@@ -1072,7 +1119,7 @@ fun calculation_handler tool rules part =
     (fold (fn declaration as {copy, source, ...} => fn context =>
       if not (is_deletion source) andalso covered rules part (Context.proof_of context) copy
       then context else apply_attribute [declaration] context))
-    false Itself part (as_it_is part) as_stated (fn _ => fn arg =>
+    false Itself part (as_it_is part) (K (K false)) as_stated (fn _ => fn arg =>
       no_premise_is_conclusion (#copy arg));
 
 val trans_handler = calculation_handler "trans" Calculation.get_trans_rules first_two_premises;
@@ -1081,8 +1128,8 @@ val sym_handler = calculation_handler "sym" Calculation.get_sym_rules first_prem
 (*"rule del" only*)
 val none_handler : handler =
   {needed = K (K false), declare = apply_attribute, gathered = false,
-   part = K (K []), rules = K (K []), known_by = as_stated, tools = ["rule"], at_own = Itself,
-   at_sites = true,
+   part = K (K []), rules = K (K []), matches_own_premise = K (K false), known_by = as_stated,
+   tools = ["rule"], at_own = Itself, at_sites = true,
    deletion_where_added = false, pruned_on_hold = false};
 
 (*the relation of a theorem shaped as an extended cong rule, registered or not: it is read as
@@ -1120,8 +1167,8 @@ val cong_handler : handler =
         if is_deletion source then Simplifier.del_extended_cong R copy context
         else the_default context (Simplifier.add_extended_cong R copy context)
       end),
-   gathered = false, part = cong_left, rules = cong_rules, known_by = as_stated,
-   tools = ["cong"], at_own = Itself,
+   gathered = false, part = cong_left, rules = cong_rules, matches_own_premise = K (K false),
+   known_by = as_stated, tools = ["cong"], at_own = Itself,
    at_sites = true, deletion_where_added = false, pruned_on_hold = false};
 
 (*At sites only a note marked concept_export gets its concept_intro: deeper combinations
@@ -1152,7 +1199,7 @@ val concept_intro_handler : handler =
             if Concept_Reasoner.on_level context then I
             else apply_attribute (map unnamed additions));
     in context |> not (null additions) ? put |> apply_attribute deletions end,
-   gathered = true, part = conclusion_form, rules = K (K []),
+   gathered = true, part = conclusion_form, rules = K (K []), matches_own_premise = K (K false),
    known_by = fn _ => fn th => [Concept_Reasoner.rule_prop th], tools = ["concept_intro"],
    at_own = Nothing,
    at_sites = false, deletion_where_added = true, pruned_on_hold = false};
@@ -1759,12 +1806,14 @@ fun concept_premise thy rule =
   (Hold).  A deletion gets no copy: it acts on every copy held under its key, those that this
   call has declared before among them, or, for a handler with deletion_where_added, only where
   the key got its attribute.
-  An addition is declared where its handler needs it, it is not withheld (withheld) and the copy
-  shows its structure (shows_structure).  One that is withheld makes the copy a template rule
-  with that attribute (9 of CONCEPT_E_DIRECTION_PLAN.md): at the first site on the way of the note
-  that withholds it, where a pattern does or the copy shows its structure, and where the copy has
-  a trigger premise (trigger_premise).  All that a site withholds from one copy with one trigger
-  premise is the list of one template rule, registered after the notes.
+  An addition is declared where its handler needs it, it is not withheld (withheld), no rule that
+  the tool makes of the copy matches a premise of the copy's own unless one of the rule of the
+  concept does (matches_own_premise), and the copy shows its structure (shows_structure).  One
+  that is withheld makes the copy a template rule with that attribute (9 of
+  CONCEPT_E_DIRECTION_PLAN.md): at the first site on the way of the note that withholds it, where
+  a pattern does or the copy shows its structure, and where the copy has a trigger premise
+  (trigger_premise).  All that a site withholds from one copy with one trigger premise is the
+  list of one template rule, registered after the notes.
   The inner attributes of a note follow its declarations, the first on the copy, each on what
   the one before left (2 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md); one with a handler is
   judged on the copy, as one beside a mark that is read, also in a call without names: neither
@@ -1925,7 +1974,7 @@ fun import_notes thy
           fun decide as_marked source (compared, (general, shown)) =
             (case (handler source, is_deletion source, copy) of
               (SOME _, true, _) => Delete
-            | (SOME (h as {needed, pruned_on_hold, ...}), false,
+            | (SOME (h as {needed, pruned_on_hold, matches_own_premise, ...}), false,
                SOME {copy, fixed, pruned, hosted, ...}) =>
                 if not (as_marked orelse declares_here source) then Skip
                 else if pruned_on_hold andalso not (null pruned) andalso
@@ -1958,6 +2007,12 @@ fun import_notes thy
                        {stays = is_none (host_of kind) orelse withheld_at_host (),
                         trigger =
                           if is_template () then trigger_premise ctxt h generals copy else NONE}
+                    (*step 4a: the tool, solving a premise of the copy's own, would try the copy
+                      again; compared with the rule as it was written, which a user may write so*)
+                    else if
+                      not at_own andalso matches_own_premise ctxt copy andalso
+                      not (matches_own_premise ctxt original)
+                    then Skip
                     else if Lazy.force shown then Add
                     else Unshown
                   end
