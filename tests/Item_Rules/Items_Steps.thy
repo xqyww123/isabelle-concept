@@ -44,7 +44,7 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "items_steps_4a.out";
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms t} \<^context>;
-    val _ = check "4a the lookup finds the fact handed over" (IT.has ctxt1 "twin T");
+    val _ = check "4a the intro table has the fact handed over" (IT.has ctxt1 "twin T");
     val _ = IT.reached check ctxt1 "4a twin.a T" "comm_group (twin.a T)";
     val _ = IT.reached check ctxt1 "4a twin.b T" "comm_group (twin.b T)";
     val _ = IT.reached check ctxt1 "4a group.monoid (twin.a T)" "Items_Base.comm_monoid (group.monoid (twin.a T))";
@@ -64,7 +64,7 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "items_steps_4b.out";
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms r} \<^context>;
-    val _ = check "4b the lookup finds the fact handed over" (IT.has ctxt1 "comm_group (ring.add (hr c :: 'a ring))");
+    val _ = check "4b the intro table has the fact handed over" (IT.has ctxt1 "comm_group (ring.add (hr c :: 'a ring))");
     val _ = IT.reached check ctxt1 "4b group.monoid (ring.add (hr c))"
       "Items_Base.comm_monoid (group.monoid (ring.add (hr c :: 'a ring)))";
     val _ = finish ();
@@ -105,10 +105,10 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "items_steps_4de.out";
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms g h} \<^context>;
-    val _ = check "4d the lookup finds the fact handed over" (IT.has ctxt1 "graded Gr");
+    val _ = check "4d the intro table has the fact handed over" (IT.has ctxt1 "graded Gr");
     val _ = IT.reached check ctxt1 "4d graded.comp Gr" "comm_group (graded.comp Gr j)";
     val _ = check "4d graded.comp Gr ?i not stored" (not (IT.has ctxt1 "comm_group (graded.comp Gr ?i)"));
-    val _ = check "4e the lookup finds the fact handed over" (IT.has ctxt1 "graded (hgr.h H)");
+    val _ = check "4e the intro table has the fact handed over" (IT.has ctxt1 "graded (hgr.h H)");
     val _ = IT.reached check ctxt1 "4e graded.comp (hgr.h H)" "comm_group (graded.comp (hgr.h H) j)";
     val _ = check "4e graded.comp (hgr.h H) ?i not stored"
       (not (IT.has ctxt1 "comm_group (graded.comp (hgr.h H) ?i)"));
@@ -136,7 +136,7 @@ proof -
     val _ = note ("4f the list of gg: " ^ commas (map (fn (p, m) => p ^ " [" ^ the_default "-" m ^ "]")
       (IT.items \<^theory> "gg")));
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms g} \<^context>;
-    val _ = check "4f the lookup finds the fact handed over" (IT.has ctxt1 "gg (pg.x P)");
+    val _ = check "4f the intro table has the fact handed over" (IT.has ctxt1 "gg (pg.x P)");
     val _ = check "4f the first level not stored"
       (not (IT.has ctxt1 "graded (gg.gcomp (pg.x P) ?i)"));
     val _ = check "4f the nested item not stored"
@@ -222,7 +222,7 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "items_steps_11.out";
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms t} \<^context>;
-    val _ = check "11: the lookup finds the fact handed over" (IT.has ctxt1 "twin T");
+    val _ = check "11: the intro table has the fact handed over" (IT.has ctxt1 "twin T");
     val _ = check "11: the premise is not stored" (not (IT.has ctxt1 "comm_group (twin.a T)"));
     val _ = check "11: the goal is proved" (IT.proves ctxt1 "Items_Base.group (hh T)");
     val _ = finish ();
@@ -283,7 +283,7 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "items_steps_17.out";
     val ctxt1 = Concept_Reasoner.extract_concepts @{thms q t} \<^context>;
-    val _ = check "17 the lookup finds the facts handed over"
+    val _ = check "17 the intro table has the facts handed over"
       (IT.has ctxt1 "dec (quad.p (hq c :: 'a quad))" andalso IT.has ctxt1 "twin (ht c :: 'a twin)");
     val _ = IT.reached check ctxt1 "17a dec.d0 (quad.p (hq c))" "field (dec.d0 (quad.p (hq c :: 'a quad)))";
     val _ = IT.reached check ctxt1 "17a dec.d1 (quad.p (hq c))" "field (dec.d1 (quad.p (hq c :: 'a quad)))";
@@ -299,7 +299,7 @@ declare t0 [concept_intro]
 
 ML \<open>
   val {check, finish, ...} = IT.checker \<^theory> "items_steps_17c.out";
-  val _ = check "17c the lookup finds twin T0 in the theory" (IT.has \<^context> "twin T0");
+  val _ = check "17c the intro table of the theory has twin T0" (IT.has \<^context> "twin T0");
   val _ = check "17c twin.a T0 not stored in the theory" (not (IT.has \<^context> "comm_group (twin.a T0)"));
   val _ = check "17c twin.a T0 proved" (IT.proves \<^context> "comm_group (twin.a T0)");
   val _ = finish ();
