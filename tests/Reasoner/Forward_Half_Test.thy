@@ -155,7 +155,7 @@ ML \<open>
 
 declare bI [concept_intro del] and Lq [concept_intro del] and Lz [concept_intro del]
 
-section \<open>A projection equation changes the part in the facing premise (31.3)\<close>
+section \<open>A projection equation changes the view in the facing premise (31.3)\<close>
 
 concept 'a kk = m: "'a monoid" + r: "'a ring" where monoid = m
 
@@ -237,7 +237,7 @@ declare pc_intro [concept_intro del]
 
 section \<open>A refusal by the path is not a use (31.4)\<close>
 
-text \<open>The item group Extra of with_x is on no part, so that each use of dx stores
+text \<open>The item group Extra of with_x is on no view or field, so that each use of dx stores
   with_x R ==> group Extra.  A: below A ==> with_x R the path refuses dx; below B ==> domain R it
   does not.  B: on ring R, gx walks rich_x R, where the path refuses dx, and gd walks domain R,
   where it does not.  gx' and gd' are gx and gd with p1 and p2 exchanged, so that the rows under
@@ -719,7 +719,7 @@ ML \<open>
         [\<^prop>\<open>q R\<close>, \<^prop>\<open>comm_group (ring.add R)\<close>, \<^prop>\<open>monoid (ring.monoid R)\<close>]};
   val _ = FH.note ("  the host premise: " ^
     (case host of SOME th => FH.show \<^context> (Thm.prop_of th) | NONE => "none"));
-  val _ = FH.check "the host premise ring R from q R and its parts" (is_some host);
+  val _ = FH.check "the host premise ring R from q R and its views" (is_some host);
 \<close>
 
 concept_instance (in ring) hq: ring = "\<S>"

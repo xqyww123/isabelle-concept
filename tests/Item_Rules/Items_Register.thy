@@ -41,10 +41,10 @@ ML \<open>
 
   (*2. which items have their own item rule*)
   fun mark_of c p = (case find_first (fn (q, _) => q = p) (IT.items thy c) of SOME (_, m) => m | NONE => NONE);
-  val _ = check "2: a part" (mark_of "twin" "twin ?\<S> \<Longrightarrow> comm_group (twin.a ?\<S>)" = SOME "Items_Base.twin.a");
+  val _ = check "2: a view" (mark_of "twin" "twin ?\<S> \<Longrightarrow> comm_group (twin.a ?\<S>)" = SOME "Items_Base.twin.a");
   val _ = check "2: a field with an index"
     (mark_of "graded" "graded ?\<S> \<Longrightarrow> comm_group (graded.comp ?\<S> ?i)" = SOME "Items_Base.graded.comp");
-  val _ = check "2: a function on a part"
+  val _ = check "2: a function on a view"
     (mark_of "tf" "tf ?\<S> \<Longrightarrow> Items_Base.group (f3 n0 (twin.a ?\<S>))" = SOME "Items_Base.twin.a.Items_Base.f3");
   val _ = check "2: a descendant's item is marked by twin's item rule, not its own"
     (is_some (mark_of "twinr" "twinr ?\<S> \<Longrightarrow> comm_group (twin.a ?\<S>)"));

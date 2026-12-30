@@ -598,11 +598,11 @@ ML \<open>
       AR.proves (AR.handed swapped ["domain R"]) fin_field, "proved"),
      ("fdc_swapped, domain R in hand: field R",
       AR.proves (AR.handed swapped ["domain R"]) "field R", "proved, left: " ^ AR.fin),
-     ("ringI_q not declared, the parts in hand: q R ==> ring R",
+     ("ringI_q not declared, the views in hand: q R ==> ring R",
       AR.proves (AR.handed AR.base parts) "q R \<Longrightarrow> ring R", "not proved"),
-     ("ringI_q, the parts in hand: q R ==> ring R",
+     ("ringI_q, the views in hand: q R ==> ring R",
       AR.proves (AR.handed ring_q parts) "q R \<Longrightarrow> ring R", "proved"),
-     ("ringI_q, the parts in hand: ring R",
+     ("ringI_q, the views in hand: ring R",
       AR.proves (AR.handed ring_q parts) "ring R", "proved, left: q R")];
   (*all noted before the first check*)
   val _ = List.app (fn (name, r, _) => AR.note ("  " ^ name ^ ": " ^ r)) results;

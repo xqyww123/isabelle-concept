@@ -1,6 +1,6 @@
 (*The order of declarations in step 1 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md,
   item 1, and 32.1, each pair of kinds of declarations in either order): two concept definitions
-  in a chain: C is group_hom, D is XH, which has a part of type group_hom, so C comes before D; R
+  in a chain: C is group_hom, D is XH, which has a view of type group_hom, so C comes before D; R
   is the rule two_layers.  Declared in the order CRD; every order proves the goals*)
 theory S1_Order_Concepts_Chain_CRD
   imports S1_World

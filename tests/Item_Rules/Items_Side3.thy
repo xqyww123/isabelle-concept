@@ -5,10 +5,10 @@ theory Items_Side3
   imports Items_Base
 begin
 
-text \<open>hinst2 T is an instance of hold2 whose part h is T.  The item twin (hold2.h (hinst2 T)) of
+text \<open>hinst2 T is an instance of hold2 whose view h is T.  The item twin (hold2.h (hinst2 T)) of
   hold2 is refused by the gate (a view with a source), formed, moved to twin T and stored.  The
   nested item comm_group (twin.a (hold2.h (hinst2 T))), marked by twin's item rule, rests on it:
-  twin.a is an ordinary field (the gate passes items on it, as in Items_Side (a)), so the gate
+  twin.a is an ordinary view (the gate passes items on it, as in Items_Side (a)), so the gate
   passes the nested item over on the record T: its record is app over u = twin.a T.
   F = comm_group (twin.a T), W = comm_group (twin.a (hold2.h (hinst2 T))).  The expansion gives W
   on the fact hold2 (hinst2 T) and F on the stored twin T, each once.  (Items_Side (b) does not

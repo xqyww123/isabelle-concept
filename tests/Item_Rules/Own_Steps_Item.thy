@@ -161,7 +161,7 @@ qed
 
 section \<open>A stored item with a mark (26)\<close>
 
-text \<open>mh has one part mf, so its item bag (mh.mf ?S) has the item rule of mh as its mark; the
+text \<open>mh has one view mf, so its item bag (mh.mf ?S) has the item rule of mh as its mark; the
   selector Simpset moves mh.mf (mkh x) to Fh x, so on Q \<Longrightarrow> mh (mkh c) the item is stored as the
   rule of its mark on the term recorded for its premise: mh (mkh c) \<Longrightarrow> bag (Fh c).  The batch
   refused at it is named under that entry too, and the item so stored, handed over, continues it\<close>

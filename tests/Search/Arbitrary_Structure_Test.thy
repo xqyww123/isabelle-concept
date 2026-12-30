@@ -279,12 +279,12 @@ ML \<open>
 
 section \<open>Lemmas whose concept premises are all on views (3.3)\<close>
 
-text \<open>ringI builds a ring from its parts, as an ordinary rule: a part that a fact in hand gives
-  is discharged at the match, also along a parent edge (comm_monoid gives monoid); a part that
+text \<open>ringI builds a ring from its views, as an ordinary rule: a view that a fact in hand gives
+  is discharged at the match, also along a parent edge (comm_monoid gives monoid); a view that
   only a rule gives is a goal (cgI, a lemma of the record).  cgdI has its concept premise under
   !! and ==>: the fact in hand with the same premise closes it, its premise being the
-  hypothesis opened.  Where the parts are in hand and the laws are not, concept_fact leaves the
-  laws and simp fails.  With nothing in hand, the parts of ring X lead back to ring X through
+  hypothesis opened.  Where the views are in hand and the laws are not, concept_fact leaves the
+  laws and simp fails.  With nothing in hand, the views of ring X lead back to ring X through
   the rules of the views, and the search ends.\<close>
 
 concept 'a graded = idx :: "nat set" + comp :: "nat \<Rightarrow> 'a group"
@@ -318,15 +318,15 @@ ML \<open>
       ["\<And>i. i \<in> graded.idx T \<Longrightarrow> comm_group (graded.comp T i)", "gq T"];
   val by_ringI = "found: ring X by ringI [cond ldist X = True, cond rdist X = True]; conditions []";
   val _ = S.expect
-   [("the parts and the laws in hand, ring X",
+   [("the views and the laws in hand, ring X",
       by_ringI ^ " (goals 1; closings 2 held, 0 open)", AS.counted C.lookup c_parts "ring X"),
-    ("the parts and the laws in hand, ring X, simp", "proved", AS.simp_proves c_parts "ring X"),
-    ("the parts in hand, ring X, the method", "proved, left: ldist X, rdist X",
+    ("the views and the laws in hand, ring X, simp", "proved", AS.simp_proves c_parts "ring X"),
+    ("the views in hand, ring X, the method", "proved, left: ldist X, rdist X",
       AS.proves c_parts_only "ring X"),
-    ("the parts in hand, ring X, simp", "not proved", AS.simp_proves c_parts_only "ring X"),
-    ("a part along a parent edge, ring X",
+    ("the views in hand, ring X, simp", "not proved", AS.simp_proves c_parts_only "ring X"),
+    ("a view along a parent edge, ring X",
       by_ringI ^ " (goals 1; closings 2 held, 0 open)", AS.counted C.lookup c_edge "ring X"),
-    ("a part only through a rule, ring X",
+    ("a view only through a rule, ring X",
       "found: ring X by ringI [(comm_group (ring.add X) by cgI), cond ldist X = True, " ^
         "cond rdist X = True]; conditions [] (goals 12; closings 2 held, 0 open)",
       AS.counted C.lookup c_rules "ring X"),
@@ -348,17 +348,17 @@ text \<open>The first stage of concept_instance leaves an obligation on another 
   without conditions, and else takes it apart; the second stage tries concept_fact at the
   effective distance 0 (CONCEPT_C_INSTANCE_PLAN.md 5.1, step 4;
   CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.3, 6.4, 6.13).  The axioms of cx1, cx2 and cx3
-  are said of sw and sv, other structures than the instance; facts give the parts of sw X.
-  Unsafe, cringI is no applicable rule: cring (sw k8), whose parts and law are known, is proved
+  are said of sw and sv, other structures than the instance; facts give the views of sw X.
+  Unsafe, cringI is no applicable rule: cring (sw k8), whose views and law are known, is proved
   by it all the same (mutant: only rules with a closed depth record tried: taken apart);
-  cring (sv kU), whose parts nothing gives, is taken apart (mutant: every lemma of the record
+  cring (sv kU), whose views nothing gives, is taken apart (mutant: every lemma of the record
   counted).  Registered again with !, it is one at the concept distance 0 only, where
   the second stage can leave its conditions (CONCEPT_DESIGN_C_INSTANCE.md 8.4), and no other
   check is made: cring (sw k1) is proved by cringI at the distance 0, which leaves its law;
-  cring (sv k2), whose parts nothing gives, stays as it is (mutant: the record not read: both
+  cring (sv k2), whose views nothing gives, stays as it is (mutant: the record not read: both
   taken apart).  At a concept distance above 0, a lemma registered with ! does not count: cfI,
   a rule of field, does not count on ring (sr k5), which is taken apart down to the monoids of
-  its two parts, which nothing gives (cfI is registered with ! before cringI and deleted after
+  its two views, which nothing gives (cfI is registered with ! before cringI and deleted after
   k5, so that k5 shows cfI alone; mutant: the distance not read: ring (sr k5) stays as it is).
   cringI does not count on ring (sw k3) either, yet ring (sw k3) stays as it is: the item rule
   of cx1, cx1 ?S ==> cring (sw ?S), is an entry at the key sw, and an entry at the key counts

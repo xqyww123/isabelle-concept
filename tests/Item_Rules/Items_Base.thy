@@ -16,8 +16,8 @@ concept 'a ring = "'a monoid" + add: "'a comm_group" where carrier = carrier
 concept 'a cring = "'a ring" + assumes cm: "comm_monoid (ring.monoid \<S>)"
 concept 'a field = "'a cring" + assumes nontrivial: "carrier \<noteq> {}"
 
-text \<open>Items on a part, on a family of parts, on a function of a part; a refinement; a
-  descendant; a nested part.\<close>
+text \<open>Items on a view, on a family of fields, on a function of a view; a refinement; a
+  descendant; a nested view.\<close>
 
 axiomatization f3 :: "nat \<Rightarrow> 'a group \<Rightarrow> 'a group" and n0 :: nat and n2 :: nat
   and tp :: "'a \<Rightarrow> bool"

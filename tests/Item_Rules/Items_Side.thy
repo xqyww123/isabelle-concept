@@ -65,7 +65,7 @@ proof -
     val fields = IT.given ctxt1 "field";
     val _ = note ("(a) quad (oct.u Oc), dec, given: " ^ IT.show_list ctxt1 decs);
     val _ = note ("(a) quad (oct.u Oc), field, given: " ^ IT.show_list ctxt1 fields);
-    (*quad's parts p and q are views: their items are marked by the rule of the view, not by an
+    (*quad's views p and q: their items are marked by the rule of the view, not by an
       item rule, so the expansion does not give them (as in (d)); before item rules the view mark
       passed them over too.  Noted, not checked*)
     val _ = note ("(a) dec (quad.p (oct.u Oc)) given " ^
@@ -112,7 +112,7 @@ qed
 
 section \<open>(b) an item whose premise item was moved\<close>
 
-text \<open>hinst G is an instance of hold whose part h is G.  The item graded (hold.h (hinst G)) of hold is
+text \<open>hinst G is an instance of hold whose view h is G.  The item graded (hold.h (hinst G)) of hold is
   refused by the gate (a view with a source), formed, moved to graded G and stored.  The nested
   item comm_group (graded.comp (hold.h (hinst G)) ?i), marked by graded's item rule, rests on it.
   It is on an indexed field, so the gate refuses it too (see Items_Steps): it is formed from W, the

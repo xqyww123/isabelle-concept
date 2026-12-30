@@ -4,7 +4,7 @@
   group.monoid (gc y) still gives concept (gc y) after the equation has taken it to mc y, whether
   the fact comes before the addition, where strengthening has stored concept (gc y) beside it,
   or after it, where the rule alone gives it.  A deletion leaves the rule.  Then what an added
-  rule whose left side is a part of a structure does not give, a cost that 32.9 accepts, with
+  rule whose left side is a view of a structure does not give, a cost that 32.9 accepts, with
   its remedies*)
 theory Selector_Rule_Views
   imports Selector_Rule_World
@@ -67,14 +67,14 @@ end
 
 text \<open>An added rule gives no variable of an entry a value (33.6), so it does not complete the rules
   that the theory has over an arbitrary structure ?S: those of views and of fields, and those of
-  the user.  A fact on gc y itself therefore gives its part on mc y only where the rule comes
+  the user.  A fact on gc y itself therefore gives its view on mc y only where the rule comes
   first, for then the activation of the fact stores the item that the rule has moved.  At a
   merge of a theory with the fact and one with the rule it is as if the fact came first.  A rule
   with the premise monoid (group.monoid (gc y)), gc_premise, has that premise on mc y where it is
   registered after the addition, and then misses the fact too; registered before, it keeps the
-  premise as it is written.  The same holds for a field, ring.add.  The remedies: the part
-  stated as a rule, gc_part; or the equation in the rewrites of an instance, whose declaration
-  gives values\<close>
+  premise as it is written.  The same holds for a view with a qualifier, ring.add.  The
+  remedies: the view stated as a rule, gc_part; or the equation in the rewrites of an instance,
+  whose declaration gives values\<close>
 
 lemma gc_group: "Q y \<Longrightarrow> group (gc y)" sorry
 lemma gc_part: "group (gc y) \<Longrightarrow> monoid (mc y)" sorry
@@ -115,8 +115,10 @@ in
        intro "gc_premise", by_premise, false),
      ("gc_group, gc_premise, then gc_monoid (control)", intro "gc_group" #> intro "gc_premise" #>
        add "gc_monoid", by_premise, true),
-     ("a field: rc_add, then rc_ring", add "rc_add" #> intro "rc_ring", field, true),
-     ("a field: rc_ring, then rc_add", intro "rc_ring" #> add "rc_add", field, false),
+     ("a view with a qualifier: rc_add, then rc_ring", add "rc_add" #> intro "rc_ring", field,
+       true),
+     ("a view with a qualifier: rc_ring, then rc_add", intro "rc_ring" #> add "rc_add", field,
+       false),
      ("a rule of the user: gc_monoid, then pc_cm", add "gc_monoid" #> intro "pc_cm", of_user,
        false),
      ("a rule of the user: pc_cm, then gc_monoid", intro "pc_cm" #> add "gc_monoid", of_user,

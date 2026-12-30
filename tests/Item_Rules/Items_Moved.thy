@@ -32,7 +32,7 @@ axiomatization mkm mkm2 mkm3 mkm5 :: "nat \<Rightarrow> 'a graded"
 
 text \<open>The equations go into the selector Simpset alone, as no declaration: the completion would
   complete the item rules of graded and twin against them, and what it stores (twin (mtw ?x) ==>
-  comm_group (Fa ?x), safe as the item rule of a part is) would answer the goals in place of the
+  comm_group (Fa ?x), safe as the item rule of a view is) would answer the goals in place of the
   moved items under test.\<close>
 
 setup \<open>Context.theory_map
@@ -164,12 +164,12 @@ ML \<open>
     IM.distance check ctxt "moved field, fact given twice" "comm_group (Fm5 c i)"
       "2, left: H1 \<or> H2";
 
-  (*a moved part: the moved term does not presuppose twin (mtw c), the term written does*)
+  (*a moved view: the moved term does not presuppose twin (mtw c), the term written does*)
   val _ =
-    IM.stored check ctxt "moved part" "comm_group (Fa c)"
+    IM.stored check ctxt "moved view" "comm_group (Fa c)"
       "twin (mtw c) \<Longrightarrow> comm_group (Fa c)" "H \<Longrightarrow> comm_group (Fa c)";
-  val _ = IM.distance check ctxt "moved part" "comm_group (Fa c)" "2, left: H";
-  val _ = IM.distance check ctxt "moved part, written unmoved" "comm_group (twin.a (mtw c))" "1, left: H";
+  val _ = IM.distance check ctxt "moved view" "comm_group (Fa c)" "2, left: H";
+  val _ = IM.distance check ctxt "moved view, written unmoved" "comm_group (twin.a (mtw c))" "1, left: H";
 
   (*a nested mark, whose premise is the item twin (nest.p (mn c)): the item rule of twin on the
     term recorded for that item*)

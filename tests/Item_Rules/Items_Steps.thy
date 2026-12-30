@@ -269,7 +269,7 @@ qed
 
 section \<open>Test 17: facts whose skeletons count as variables\<close>
 
-text \<open>Each item passed over is proved and not stored.  (a) a nested part dec (quad.p (hq c)) and
+text \<open>Each item passed over is proved and not stored.  (a) a nested view dec (quad.p (hq c)) and
   (b) twin (ht c): hq and ht are ordinary constants, so these skeletons count as variables and the
   fast step passes the items over; the gate's paths are taken in Items_Side (pp.x P, quad.p Q,
   oct.u O).  (c) a theorem of the theory declared concept_intro, on a constant.  Mutation:

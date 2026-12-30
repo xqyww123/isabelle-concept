@@ -6,7 +6,7 @@
   root; the path, the items before in the activation among it, whose refusal is not a use; the
   items that an activation passes over, which stay passed over; the items that the
   conclusion of a row gives beyond those of its fact (31.2); a rule that comes back to itself,
-  and its next round; a rule whose first premise names a part (5.8 of DECISION.md of
+  and its next round; a rule whose first premise names a view (5.8 of DECISION.md of
   concept_B2_forward_use_rules_pending_2026-12-14); the base fact beside an item that an
   activation stores; and the activation list of a concept declared after such a rule (4.7 there,
   test 8).  Then what such a rule gives on the entries of a theory (32.4 to 32.8; 4.7 and 6.6
@@ -323,7 +323,7 @@ qed
 declare ccg [concept_intro del] and kc [concept_extraction del] and hkc [concept_extraction del]
 
 
-section \<open>A rule whose first premise names a part (DECISION.md 5.8)\<close>
+section \<open>A rule whose first premise names a view (DECISION.md 5.8)\<close>
 
 text \<open>qa's first premise is on ring.add.  1: on the variable R the fast step passes the item
   comm_group (ring.add R) over, and qa acts on its record; ring R counts 1 and the batch 1, the
@@ -1141,7 +1141,7 @@ proof -
   show True ..
 qed
 
-text \<open>holder2 has two items on one part, cg2 (holder2.h S) and kg (holder2.h S), and gr is
+text \<open>holder2 has two items on one view, cg2 (holder2.h S) and kg (holder2.h S), and gr is
   filed under group, which both give.  Where the table has one of them, gr is left out there.
   That item is on the path of the other, but with the name group as not asked, so that gr is
   asked at the other and acts there, whichever the table has and whichever comes first.  relg_ex

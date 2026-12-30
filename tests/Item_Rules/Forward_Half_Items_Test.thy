@@ -640,10 +640,11 @@ ML_val \<open>
 
 declare ab [concept_intro del] and ba [concept_intro del]
 
-section \<open>A rule whose concept premises are all on parts (31.3)\<close>
+section \<open>A rule whose concept premises are all on views (31.3)\<close>
 
 text \<open>Lp and Lpw have a row under the owner ring, facing ring ?S, and one under comm_group,
-  their premise 1.  The item of wx is on no part, so it is formed wherever wx is activated.\<close>
+  their premise 1.  The item of wx is on no view or field, so it is formed wherever wx is
+  activated.\<close>
 
 axiomatization ExtraW :: "int group"
 concept 'a wx = "'a ring" + assumes wx_e: "Items_Base.group ExtraW"
@@ -681,11 +682,11 @@ proof -
       subtract (op aconv) (IT.rules_for ctxt0 "Items_Base.group ExtraW")
         (IT.rules_for ctxt "Items_Base.group ExtraW");
     val v = IT.assumed parts ctxt0;
-    val _ = check "the facts on parts store the item on R, not wx R"
+    val _ = check "the facts on views store the item on R, not wx R"
       (stored_here v = [Concept_Reasoner.canonical (IT.prop v stored)]
         andalso not (IT.has v "wx R"));
     val w = IT.assumed ("domain R" :: parts) ctxt0;
-    val _ = check "domain R with the facts on parts: the item once"
+    val _ = check "domain R with the facts on views: the item once"
       (stored_here w = [Concept_Reasoner.canonical (IT.prop w stored)]);
     val later = IT.assumed ["wx R"] v;
     val _ = check "a later wx R is put and activated"
@@ -862,8 +863,8 @@ declare fd_int [concept_intro del]
 
 section \<open>Nothing is activated on a variable of a fact declared in the theory (31.4)\<close>
 
-text \<open>The item of wx is on no part of the structure, so it is formed wherever wx is
-  activated.  On the relation route and on the route where premise 1 faces a fact on a part,
+text \<open>The item of wx is on no view or field of the structure, so it is formed wherever wx is
+  activated.  On the relation route and on the route where premise 1 faces a fact on a view,
   the rule reaches wx R on the fact's own variable R: nothing is activated there.\<close>
 
 axiomatization qx :: "'a ring \<Rightarrow> bool" and qy :: "'a ring \<Rightarrow> bool"
@@ -899,7 +900,7 @@ ML \<open>
 declare cg_R [extract_concepts]
 
 ML_val \<open>
-  val _ = check_own "the route of premise 1 on a part activates nothing on the own variable"
+  val _ = check_own "the route of premise 1 on a view activates nothing on the own variable"
     (null (new_on_R \<^context>));
   val _ = finish_own ();
 \<close>

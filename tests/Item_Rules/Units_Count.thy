@@ -6,7 +6,7 @@ theory Units_Count
   imports Items_Base
 begin
 
-text \<open>uq has a part up of concept ufield, whose item comm_group (units (ring.monoid S)) mentions the
+text \<open>uq has a view up of concept ufield, whose item comm_group (units (ring.monoid S)) mentions the
   instance constant units and has its own item rule.  On uq Qs (Qs a variable: the fast step is
   on) the item ufield (uq.up Qs) is passed over by the fast step; the nested item
   comm_group (units (ring.monoid (uq.up Qs))) mentions an instance constant, so the fast step

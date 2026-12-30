@@ -497,7 +497,7 @@ ML \<open>
 
 section \<open>The names of the items of an activation list\<close>
 
-text \<open>The items that a rule of the concept itself states have its name: the parent and the part
+text \<open>The items that a rule of the concept itself states have its name: the parent and the view
   of rng, the assumptions of crng and of pre, the latter with a premise of its own, and the item
   rules of mixed, the first of which is the fact ta.  Those that the rule of another concept
   gives have none.  A goal finds those with a name in the table under the same name, and the
@@ -571,7 +571,7 @@ ML \<open>
 
 section \<open>Rules about an arbitrary structure with no premise on it\<close>
 
-text \<open>The premises of add_crng are on parts of S: a fact about the part that premise 1 is on
+text \<open>The premises of add_crng are on views of S: a fact about the view that premise 1 is on
   fetches it, and one about S itself, but crng S, which it concludes.  pw_crng is fetched by its
   first premise, a relation.\<close>
 

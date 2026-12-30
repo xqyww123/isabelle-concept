@@ -2,7 +2,7 @@
   the entries of the product put too (CONCEPT_EXTRACTION_OWN_STEPS_PLAN.md 3.8; 13.3, 31.2 and 34
   of CONCEPT_DESIGN_B_REASONING.md), so that the product handed over meets the work and, its key
   being the stand-in of the product's entry, continues it whatever the limit.  ringI_q is a row
-  under the relation qr whose concept premise stands on a part: on qr Rc the product put is
+  under the relation qr whose concept premise stands on a view: on qr Rc the product put is
   comm_group (ring.add Rc) \<Longrightarrow> ring Rc, and the activation stands at ring Rc \<Longrightarrow> ring Rc, where
   the batch holds the forward-use rule rq and the row rs, which gives sring, whose list has one
   item that ring does not give: "rs was applied" shows as the entry
