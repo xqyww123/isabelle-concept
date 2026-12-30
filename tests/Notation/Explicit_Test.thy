@@ -554,4 +554,55 @@ val _ = check ("a variable fixed with a type written in part: as not fixed, got:
      "Please annotate \"G\" with its type"]));
 \<close>
 
+text \<open>The structure written in a subscript prints as the rest of the term (8.4): an operation in
+  an argument of the structure, and a view that the subscript writes, as \<open>\<otimes>\<close> of the view \<open>eadd\<close>
+  does not come into the table of erng, which has \<open>\<otimes>\<close> of its major parent (3.3 item 3).\<close>
+
+consts esh :: "'a \<Rightarrow> 'a grp \<Rightarrow> 'a grp"
+concept 'a erng = "'a mon" + eadd: "'a mon" + assumes erng_triv: "True"
+
+ML \<open>
+val ([_, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a grp\<close>, NoSyn), (\<^binding>\<open>R\<close>, SOME \<^typ>\<open>'a erng\<close>, NoSyn)]
+    \<^context>;
+val _ = prints ctxt "x \<otimes>\<^bsub>esh (a \<otimes>\<^bsub>G\<^esub> a) G\<^esub> y"
+  (Syntax.read_term ctxt "mon.mult (grp.mon (esh (mon.mult (grp.mon G) a a) G)) x y");
+val _ = prints ctxt "x \<otimes>\<^bsub>eadd\<^bsub>R\<^esub>\<^esub> y"
+  (Syntax.read_term ctxt "mon.mult (erng.eadd R) x y");
+(*under a binder whose variable is in both subscripts: opened and closed through both payloads*)
+val _ = prints ctxt "\<forall>a. x \<otimes>\<^bsub>esh (a \<otimes>\<^bsub>G\<^esub> a) G\<^esub> y = y"
+  (Syntax.read_term ctxt "\<forall>a. mon.mult (grp.mon (esh (mon.mult (grp.mon G) a a) G)) x y = y");
+\<close>
+
+text \<open>A written structure holds only forms that reading puts in on the spot (5.3 (d), 8.4).
+  Under a mark of mon on \<open>grp.mon (epw (plus n 1))\<close>, in a block where \<open>+\<close> has two candidates,
+  the subscript writes \<open>+\<^sub>\<emptyset>\<close>: with \<open>+\<close>, reading would not find the mark's structure at
+  stage -200 and would read \<open>\<sharp>\<close> by the type, as grp's own.  The mark on \<open>G\<close> keeps the form
+  without a subscript from reading back.\<close>
+
+concept 'a pb = pbop :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>+\<close> 65) + assumes pb_triv: "True"
+consts epw :: "nat \<Rightarrow> 'a grp"
+
+context pb
+begin
+
+ML \<open>
+val ([_, _], ctxt0) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a mon\<close>, NoSyn), (\<^binding>\<open>n\<close>, SOME \<^typ>\<open>nat\<close>, NoSyn)]
+    \<^context>;
+val ctxt =
+  Proof_Context.read_bracket
+    [("G", SOME "'a mon"), ("grp.mon (epw (plus n 1))", SOME "'a mon")] ctxt0;
+val t = Syntax.read_term ctxt0 "mon.dbl (grp.mon (epw (plus n 1))) (x::'a)";
+val _ = prints ctxt "x\<sharp>\<^bsub>epw (n +\<^sub>\<emptyset> 1)\<^esub>" t;
+val _ = check "with + in the subscript it reads as another term"
+  (case try (Syntax.read_term ctxt) "x\<sharp>\<^bsub>epw (n + 1)\<^esub>" of
+    SOME u => not (canonical u aconv canonical t)
+  | NONE => true);
+\<close>
+
+end
+
 end

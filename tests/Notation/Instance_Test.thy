@@ -250,6 +250,12 @@ val _ = check "a mark after sub K below a connective: no concept fact"
       Protocol_Message.clean_output (Runtime.exn_message exn) =
         "The term \"sub K\" marked as an implicit structure must be a concept fact"
   | Exn.Res _ => false);
+(*the structure written prints as the rest of the term, here in the names of the block (8.4)*)
+val in_block = Syntax.read_term ctxt "group.sub.twice \<S> K (x::'a)";
+val in_block_printed = XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt in_block));
+val _ = check ("in the block, the instance's name in the subscript, got " ^ in_block_printed)
+  (in_block_printed = "twice\<^bsub>sub K\<^esub> x" andalso
+   Syntax.read_term (Variable.declare_term in_block ctxt) in_block_printed aconv in_block);
 \<close>
 end
 
@@ -260,8 +266,9 @@ val long = Syntax.read_term ctxt "group.sub.twice (G::'a group) K (x::'a)";
 val _ = check "outside the instance context, with its structure written"
   (Syntax.read_term ctxt "twice\<^bsub>group.sub (G::'a group) K\<^esub> (x::'a)" aconv long);
 val printed = plain (Syntax.string_of_term ctxt long);
+(*the structure written prints as the rest of the term (8.4)*)
 val _ = check "outside the instance context, it prints with its structure and reads back"
-  (printed = "twice\<^bsub>group.sub G K\<^esub> x" andalso
+  (printed = "twice\<^bsub>sub\<^bsub>G\<^esub> K\<^esub> x" andalso
    Syntax.read_term ctxt ("(" ^ printed ^ ") :: 'a") aconv long);
 \<close>
 
@@ -467,7 +474,7 @@ ML \<open>
 val ctxt = \<^context>;
 val no_type = Proof_Context.read_bracket [("group.sub G K", NONE)] ctxt;
 val _ = check "printing under a bracket without a type returns, as without the bracket"
-  (plain (Syntax.string_of_term no_type sub_twice) = "twice\<^bsub>group.sub G K\<^esub> x");
+  (plain (Syntax.string_of_term no_type sub_twice) = "twice\<^bsub>sub\<^bsub>G\<^esub> K\<^esub> x");
 val _ = check "reading under it gives the message"
   (case message (fn () => Syntax.read_term no_type "x") of
     SOME msg => String.isPrefix "The structure \"group.sub G K\"" msg andalso
@@ -738,8 +745,21 @@ val ctxt_s = Proof_Context.set_mode Proof_Context.mode_schematic ctxt;
 val schematic = Syntax.read_term ctxt_s;
 val _ = prints ctxt_s "carrier\<^bsub>Instance_Test.group ?G\<^esub>"
   (schematic "monoid.carrier (group.monoid (?G::'a group))");
-val _ = prints ctxt_s "twice\<^bsub>group.sub ?G ?K\<^esub> ?x"
+val _ = prints ctxt_s "twice\<^bsub>sub\<^bsub>?G\<^esub> ?K\<^esub> ?x"
   (schematic "group.sub.twice (?G::'a group) ?K (?x::'a)");
+\<close>
+
+text \<open>The structure written prints as the rest of the term (8.4): \<open>k\<^bsub>K\<^esub>\<close> leaves the view
+  out where the head of \<open>K\<close> gives its concept; \<open>k\<^bsub>C K\<^esub>\<close> with an operation in \<open>K\<close>, whose
+  head \<open>F\<close> gives no concept here.\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = prints ctxt "carrier\<^bsub>sub\<^bsub>G\<^esub> K\<^esub>"
+  (Syntax.read_term ctxt "monoid.carrier (group.monoid (group.sub (G::'a group) K))");
+val _ = prints ctxt "carrier\<^bsub>Instance_Test.group (F one\<^bsub>M\<^esub>)\<^esub>"
+  (Syntax.read_term ctxt
+    "monoid.carrier (group.monoid ((F::'a \<Rightarrow> 'a group) (monoid.one (M::'a monoid))))");
 \<close>
 
 text \<open>A name that is a keyword of the grammar here is not printed with a written structure
@@ -1141,6 +1161,10 @@ val ctxt = \<^context>;
 val _ = check "a mark after a name that Isabelle has a constant of"
   (Syntax.read_prop ctxt "quotient (N::'a set) \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult (x::'a) y = y" aconv
     Syntax.read_prop ctxt "group (group.quotient \<S> (N::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult (x::'a) y = y");
+(*in a written structure only what reading puts in on the spot (5.3 (d), 8.4): quotient has two
+  candidates here, so in the subscript it is written with its structure*)
+val _ = prints ctxt "carrier\<^bsub>quotient\<^bsub>\<S>\<^esub> N\<^esub>"
+  (Syntax.read_term ctxt "monoid.carrier (group.monoid (group.quotient \<S> (N::'a set)))");
 \<close>
 end
 

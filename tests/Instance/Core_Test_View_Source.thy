@@ -745,7 +745,7 @@ ML \<open>
     check (inv_twice "if K: \"'a group\"") "inv\<^bsub>K\<^esub> = inv\<^bsub>pickg K\<^esub>";
   val _ =
     check (inv_twice "for K :: \"'a group\"")
-      "inv\<^bsub>K\<^esub> = inv\<^bsub>pickg (wrapg.G (idw K))\<^esub>";
+      "inv\<^bsub>K\<^esub> = inv\<^bsub>pickg G\<^bsub>idw K\<^esub>\<^esub>";
 \<close>
 
 text \<open>Declared under the condition: the source of G rests on the equality proved, so its equation

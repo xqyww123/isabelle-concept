@@ -1355,7 +1355,7 @@ ML \<open>
     declared "" "hview" " where hp.part = zint (transparent)" "holder.part (hview.hp e) = zr";
   val _ =
     check msg
-      (conflict "holder.part (hview.hp e) = zr" "part\<^bsub>hview.hp e\<^esub> = zint"
+      (conflict "holder.part (hview.hp e) = zr" "part\<^bsub>hp\<^bsub>e\<^esub>\<^esub> = zint"
         "the concept \"hview\"⌂");
   val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>hview\<close>);
   fun on_view_param concept clauses eq =
@@ -1374,7 +1374,7 @@ ML \<open>
   val _ =
     check (on_view_param "hview" hview_param "holder.part (hview.hp (e L)) = group.monoid L")
       (conflict "holder.part (hview.hp (e L)) = group.monoid L"
-        "part\<^bsub>hview.hp (e L)\<^esub> = mp\<^bsub>e L\<^esub>" "the concept \"hview\"⌂");
+        "part\<^bsub>hp\<^bsub>e L\<^esub>\<^esub> = mp\<^bsub>e L\<^esub>" "the concept \"hview\"⌂");
   val _ =
     check (warned (on_view_param "hview" hview_param) "hview.mp (e L) = group.monoid L") "";
   val msg =
@@ -1384,7 +1384,7 @@ ML \<open>
   val _ =
     check msg
       (conflict "monoid.carrier (holder.part H) = {}"
-        "carrier\<^bsub>holder.part H\<^esub> = carrier\<^bsub>H\<^esub>" "the concept \"holder\"⌂");
+        "carrier\<^bsub>part\<^bsub>H\<^esub>\<^esub> = carrier\<^bsub>H\<^esub>" "the concept \"holder\"⌂");
   val _ = \<^assert> (places_of msg = ["2"] @ defined_at thy \<^const_name>\<open>holder\<close>);
 
   (*a conflict with the value of a component: the clause that gives it, also for a function
@@ -1420,7 +1420,7 @@ ML \<open>
       (declared "" "holder"
         " where carrier = \"UNIV :: int set\" (transparent)  part.mult = \"(+)\" (transparent)  part.one = \"0\" (transparent)"
         "monoid.one (holder.part e) = 1")
-      (conflict "monoid.one (holder.part e) = 1" "one\<^bsub>holder.part e\<^esub> = 0"
+      (conflict "monoid.one (holder.part e) = 1" "one\<^bsub>part\<^bsub>e\<^esub>\<^esub> = 0"
         "\"part.one = 0\"⌂");
   val _ =
     check (declared "" "\"int group\" = zg (transparent)" "" "group.inv e = id")
@@ -1442,7 +1442,7 @@ ML \<open>
         declaration "" "\"int group\"" group_fields "monoid.one (holder.part h) = 1");
   val _ =
     check msg
-      (conflict "monoid.one (holder.part h) = 1" "one\<^bsub>holder.part h\<^esub> = 0"
+      (conflict "monoid.one (holder.part h) = 1" "one\<^bsub>part\<^bsub>h\<^esub>\<^esub> = 0"
         "the instance \"h\"⌂");
   val _ = \<^assert> (places_of msg = ["5", "1"]);
   (*a component that a member of a refinement takes over: the member that it continues*)

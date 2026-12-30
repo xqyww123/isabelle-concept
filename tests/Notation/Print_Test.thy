@@ -532,6 +532,7 @@ concept 'a ordp = ple :: "'a \<Rightarrow> 'a \<Rightarrow> bool" (infix \<open>
   + assumes ordp_triv: "True"
 
 consts mkp :: "(nat \<Rightarrow> nat \<Rightarrow> nat) \<Rightarrow> nat ordp"
+  mkn :: "nat \<Rightarrow> nat ordp"
 
 ML \<open>
 val ctxt = \<^context>;
@@ -564,6 +565,12 @@ val _ = check "the section of the type's own" (print ctxt plus = "(+)");
 val _ = check "the section of the type's own reads back"
   (Syntax.read_term ctxt "(+) :: nat \<Rightarrow> nat \<Rightarrow> nat" aconv plus);
 val _ = prints ctxt "(+) m" (plus $ m);
+(*the structure written prints as the rest of the term (8.4): there the type's own + is the one
+  candidate, put in on the spot*)
+fun ple_on K = Const (\<^const_name>\<open>ordp.ple\<close>, \<^typ>\<open>nat ordp \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool\<close>) $ K;
+val mkn = Const (\<^const_name>\<open>mkn\<close>, \<^typ>\<open>nat \<Rightarrow> nat ordp\<close>);
+val n_plus_1 = plus $ n $ \<^term>\<open>1::nat\<close>;
+val _ = prints ctxt "m \<le>\<^bsub>mkn (n + 1)\<^esub> n" (ple_on (mkn $ n_plus_1) $ m $ n);
 (*folding off: by its name*)
 val _ = check "folding off: by its name"
   (print (Config.put Concept_Notation.folding false ctxt) (le $ m $ n) = "less_eq m n");
@@ -610,6 +617,10 @@ val Q = Free ("Q", a --> HOLogic.boolT);
 (*the block takes \<le> and < at 'a: at nat they are the type's own, and the bounded forms print*)
 val _ = prints ctxt "\<forall>x\<le>n. P x" all_le;
 val _ = prints ctxt "\<exists>x<n. P x" ex_less;
+(*one subterm, two printings (section 14 item 118): outside a subscript, the type's own + at nat;
+  inside, reading has two candidates for + at stage -200, so \<emptyset> is written (8.4)*)
+val _ = prints ctxt "n + 1" n_plus_1;
+val _ = prints ctxt "m \<le>\<^bsub>mkn (n +\<^sub>\<emptyset> 1)\<^esub> n" (ple_on (mkn $ n_plus_1) $ m $ n);
 (*the block's own \<le> folds as before; HOL's bounded form would read back as less_eq*)
 val _ = prints ctxt "\<forall>x. x \<le> y \<longrightarrow> Q x"
   (HOLogic.all_const a $ Abs ("x", a, HOLogic.mk_imp (ple $ Bound 0 $ y, Q $ Bound 0)));
@@ -667,10 +678,11 @@ val ctxt = \<^context>;
 (*the structure takes \<le> and < at nat: the type's own prints with \<emptyset>, without a bounded form*)
 val _ = prints ctxt "\<forall>x. x \<le>\<^sub>\<emptyset> n \<longrightarrow> P x" all_le;
 val _ = prints ctxt "\<exists>x. x <\<^sub>\<emptyset> n \<and> P x" ex_less;
-(*an original constant in a written structure prints by its name: (+) would read as R's*)
-val _ = prints ctxt "m \<le>\<^bsub>mkp plus\<^esub> n"
-  (Const (\<^const_name>\<open>ordp.ple\<close>, \<^typ>\<open>nat ordp \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool\<close>) $
-    (Const (\<^const_name>\<open>mkp\<close>, \<^typ>\<open>(nat \<Rightarrow> nat \<Rightarrow> nat) \<Rightarrow> nat ordp\<close>) $ plus) $ m $ n);
+(*in a written structure, the forms that reading puts in on the spot (8.4): + has two candidates
+  here, R's and the type's own, so the type's own is written with \<emptyset>*)
+val _ = prints ctxt "m \<le>\<^bsub>mkp (+\<^sub>\<emptyset>)\<^esub> n"
+  (ple_on (Const (\<^const_name>\<open>mkp\<close>, \<^typ>\<open>(nat \<Rightarrow> nat \<Rightarrow> nat) \<Rightarrow> nat ordp\<close>) $ plus) $ m $ n);
+val _ = prints ctxt "m \<le>\<^bsub>mkn (n +\<^sub>\<emptyset> 1)\<^esub> n" (ple_on (mkn $ n_plus_1) $ m $ n);
 \<close>
 
 end

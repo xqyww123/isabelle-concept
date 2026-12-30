@@ -945,7 +945,7 @@ concept 'a ht_pt = pt :: 'a
 ML \<open>
 val _ =
   refused \<^theory> "cost 26 (3): a later structure term without an own field"
-    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hoF (ht_pt.pt \<S>)\<^esub>")
+    (fn msg => msg = not_shown "" "a" "ht_cg \<clubsuit>\<^bsub>hoF pt\<^esub>")
     "concept 'a ht_c26y = \"'a ht_pt\" + assumes a: \"\<clubsuit>\" and p: \"ht_host (hoF pt)\"";
 val _ =
   refused \<^theory> "cost 26: a redex at the head"
@@ -960,7 +960,7 @@ val _ =
 \<close>
 
 concept 'a ht_c26y = "'a ht_pt"
-  + assumes a: "ht_cg \<clubsuit>\<^bsub>hoF (ht_pt.pt \<S>)\<^esub>" and p: "ht_host (hoF pt)"
+  + assumes a: "ht_cg \<clubsuit>\<^bsub>hoF pt\<^esub>" and p: "ht_host (hoF pt)"
 concept 'a ht_c26g = "'a ht_magma" + N :: "'a set" + assumes q: "ht_cg ((\<lambda>y. hqt y) N)"
 concept 'a ht_c26s = "'a ht_magma" + N :: "'a set"
   + op7 :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a set" (infixl \<open>\<boxplus>\<close> 70)

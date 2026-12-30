@@ -214,6 +214,26 @@ val _ = check "a name that no structure here provides"
 
 end
 
+text \<open>A view of a view, written in a subscript in the block (3.4): the structure written prints
+  as the rest of the term, each name with the structure that it needs there (8.4).\<close>
+
+concept 'a vo = vle :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+concept 'a vg = vc :: "'a set" + vord: "'a vo"
+concept 'a vr = vrc :: "'a set" + vadd: "'a vg"
+
+context vr
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val t = "vo.vle (vg.vord (vr.vadd \<S>)) x y";
+val p = printed ctxt t;
+val _ = check ("a view of a view, got: " ^ p) (p = "vle\<^bsub>vord\<^bsub>vadd\<^esub>\<^esub> x y");
+val _ = check "it reads back" (reads ctxt p t);
+\<close>
+
+end
+
 
 section \<open>A view whose where clause gives the field of a symbol\<close>
 
@@ -246,6 +266,24 @@ val ctxt = \<^context>;
 val _ = check "the symbol of a view whose field the where clause gives a term"
   (reads ctxt "x \<lhd> y" "plus2 x y = y");
 val _ = check "that term prints as the symbol" (printed ctxt "plus2 (x::'a) y = y" = "x \<lhd> y");
+\<close>
+end
+
+text \<open>In a written structure only what reading puts in on the spot prints in notation (5.3 (d),
+  8.4): the entry of \<open>\<lhd>\<close> uses its second operand twice, so there it prints as it stands.\<close>
+
+consts nmf :: "bool \<Rightarrow> 'a nm"
+
+context nw
+begin
+ML \<open>
+val ctxt = \<^context>;
+val t = Syntax.read_term ctxt "nm.mul (nmf (plus2 a b = b)) (x::'a) y";
+val p = Protocol_Message.clean_output (Print_Mode.setmp [] (Syntax.string_of_term ctxt) t);
+val _ = check ("an entry that repeats an operand, in a subscript, got: " ^ p)
+  (p = "x \<odot>\<^bsub>nmf (plus2 a b = b)\<^esub> y");
+val _ = check "it reads back, the variables at their types"
+  (Syntax.read_term (Variable.declare_term t ctxt) p aconv t);
 \<close>
 end
 
@@ -513,8 +551,24 @@ val _ = check "a mark on the instance: the block's symbol at the element type"
     Syntax.read_prop ctxt "pt (hg.pwp \<S>) \<Longrightarrow> monoid.mult (group.monoid \<S>) x y = y");
 val _ =
   let val p = printed ctxt "pt.pmul (hg.pwp \<S>) (A::'a set) B" in
-    check ("the instance's operation prints with its structure term written (8.4 step 3), got: " ^ p)
-      (p = "A \<otimes>\<^bsub>hg.pwp \<S>\<^esub> B")
+    check ("the instance's operation prints with its structure written, in the block's names " ^
+        "(8.4), got: " ^ p)
+      (p = "A \<otimes>\<^bsub>pwp\<^esub> B")
+  end;
+(*the structure written prints as the rest of the term (8.4)*)
+val _ =
+  let val p = printed ctxt "pt.pt_carrier (hg.pwp \<S>)" in
+    check ("a name of the instance's concept, got: " ^ p) (p = "pt_carrier\<^bsub>pwp\<^esub>");
+    check "it reads back" (reads ctxt p "pt.pt_carrier (hg.pwp \<S>)")
+  end;
+(*show_concepts: no form without a structure, inside the subscript too (8.6)*)
+val _ =
+  let
+    val show = Config.put Concept_View_Step.show_concepts true ctxt;
+    val p = printed show "pt.pmul (hg.pwp \<S>) (A::'a set) B";
+  in
+    check ("show_concepts, got: " ^ p) (p = "A \<otimes>\<^bsub>pwp\<^bsub>\<S>\<^esub>\<^esub> B");
+    check "it reads back" (reads ctxt p "pt.pmul (hg.pwp \<S>) A B")
   end;
 \<close>
 

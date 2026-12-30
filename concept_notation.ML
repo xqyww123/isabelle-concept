@@ -3224,6 +3224,20 @@ fun uses_once skip n t =
       | check _ _ _ = true;
   in check skip n t end;
 
+(*5.3 (d): the candidates of an occurrence as one, where they are one typed term*)
+fun as_one ([]: candidate list) = []
+  | as_one (cands as cand :: rest) =
+      if forall (fn g => #term g aconv #term cand) rest then [cand] else cands;
+
+(*5.3 (d), in reading and printing (8.4): ones, the candidates by as_one, are one term t, which
+  uses once the n operands (after skip copies) and a structure written, over which t is closed and
+  which it does not take apart (split)*)
+fun on_the_spot form split skip n ones t =
+  (case (ones, form) of
+    ([_], Explicit_Form _) => not split andalso uses_once 0 (1 + n) t
+  | ([_], _) => uses_once skip n t
+  | _ => false);
+
 (*what an occurrence reads as once a candidate is chosen, its type variables new parameters of
   index i*)
 fun emit wrap cand i copies args =
@@ -4194,30 +4208,25 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
             if exists (is_some o #wrapped) fitting then (fitting, args @ outer, I)
             else (cands, args, put_written_types spine)
           end;
-        (*Only supplied operands and an explicit structure are written here (5.3 d).
-          The copies of implicit structures are internal to the candidates.*)
         fun resolve form unprovided parts (cands, copies) none =
           (case at_whole (length copies) cands of
             ([], _, _) => none ()
-          | (cands' as cand :: rest, args', around) =>
+          | (cands' as cand :: _, args', around) =>
               let
-                val one = forall (fn g => #term g aconv #term cand) rest;
-                fun linear () =
-                  (case form of
-                    Explicit_Form _ => is_none parts andalso
-                      uses_once 0 (1 + length args') (original cand)
-                  | _ => uses_once (length copies) (length args') (original cand));
+                val ones = as_one cands';
                 (*5.11 item 4: in a search pattern k\<^sub>\<emptyset> stays open*)
                 val kept_open =
                   is_emptyset_index form andalso (case search of Search _ => true | _ => false);
+                val spot =
+                  not kept_open andalso
+                  on_the_spot form (is_some parts) (length copies) (length args') ones
+                    (original cand);
               in
                 around
-                  (if one andalso linear () andalso not kept_open then
+                  (if spot then
                     (report_reading ctxt ps key cand;
                      emit wrap cand (fresh_for (#term cand)) copies args')
-                  else
-                    new_placeholder at wrap ps key form unprovided parts copies args'
-                      (if one then [cand] else cands'))
+                  else new_placeholder at wrap ps key form unprovided parts copies args' ones)
               end);
       in
         (case form_of_body body of
@@ -5914,10 +5923,12 @@ fun visible ctxt rows t =
   at u's own type gives u; else the forms with a structure k\<^bsub>K\<^esub> or k\<^bsub>C K\<^esub>, K the structure of the row
   or a term below major views on it.  A form that leaves out views directly above K is printed
   only where the printed text gives K's concept (known, P1.1 (一)), or where C is a concept of
-  K's own type (P1.1 (二)).  Each form is a head for the arguments: a trigger, or u's own head
+  K's own type (P1.1 (二)).  In a written structure (in_structure) a form is printed only where
+  reading substitutes it on the spot (8.4).  Each form gives a head for the arguments from the
+  walk that prints its structure, applied only to the form chosen: a trigger, or u's own head
   where the form without a structure reads back as what the type has of its own and its print
   translation writes the key (printed_key, 8.4).*)
-fun forms_of ctxt sources bound_names known (row: row) u =
+fun forms_of ctxt sources bound_names known in_structure (row: row) u =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {key, pattern, structure_var, concepts, ...} = row;
@@ -5929,10 +5940,20 @@ fun forms_of ctxt sources bound_names known (row: row) u =
         let
           val args = map (Envir.subst_term env) slots';
           val op_type = map fastype_of args ---> fastype_of u;
-          (*the candidate chosen, where it reads back as u*)
-          fun reads_back cands =
+          (*the chosen candidate t at u's type, closed over a structure written s as reading
+            closes it: s occurs in t as in u, since t reads back as u*)
+          fun closed (Explicit_Form s) t = Term.lambda s t
+            | closed _ t = t;
+          (*the candidate chosen, where it reads back as u in the form; in a written structure
+            only where reading substitutes it on the spot (5.3 d).  Printing sources have no
+            copies.*)
+          fun reads_back form cands =
             (case reading_at thy key cands op_type of
-              SOME (t, g) => if Envir.beta_norm (Term.list_comb (t, args)) aconv u then SOME g else NONE
+              SOME (t, g) =>
+                if Envir.beta_norm (Term.list_comb (t, args)) aconv u andalso
+                  (not in_structure orelse
+                    on_the_spot form false 0 (length args) (as_one cands) (closed form t))
+                then SOME g else NONE
             | NONE => NONE);
           (*the place of the chosen candidate's entry in the table of its concept (step 2)*)
           fun place_of (g: candidate) =
@@ -5950,10 +5971,10 @@ fun forms_of ctxt sources bound_names known (row: row) u =
             if not (show andalso is_some R') andalso
               (is_symbol_key key orelse bare_name_possible ctxt bound_names key)
             then
-              (case reads_back (#1 (bare_candidates ctxt sources key)) of
+              (case reads_back Implicit_Form (#1 (bare_candidates ctxt sources key)) of
                 SOME g =>
                   [(([0, the_default 1000 (#source g), 0, symbol_rank], ("", place_of g)),
-                    (implicit g, args))]
+                    (K (implicit g), args))]
               | NONE => [])
             else [];
           (*the structure of the row, and the terms below major views on it*)
@@ -5963,9 +5984,10 @@ fun forms_of ctxt sources bound_names known (row: row) u =
             the sources and before the others, as it leaves no structure*)
           fun emptyset () =
             if emptyset_writable ctxt key then
-              (case reads_back (symbol_own ctxt key) of
+              (case reads_back Emptyset_Index (symbol_own ctxt key) of
                 SOME _ =>
-                  [(([1, 1, 0, symbol_rank], ("", no_place)), (trigger_of key op_type Emptyset_Index, args))]
+                  [(([1, 1, 0, symbol_rank], ("", no_place)),
+                    (K (trigger_of key op_type Emptyset_Index), args))]
               | NONE => [])
             else [];
           (*a structure pattern that the match leaves with variables, as that of an instance's
@@ -5988,9 +6010,9 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                   fun typed (term, c, e, _) =
                     {term = term, source = NONE, concept = SOME c, entry = e, from = K "",
                      wrapped = NONE}: candidate;
-                  (*an original constant in the written structure prints by its name (8.4)*)
-                  fun explicit_trigger w =
-                    trigger_of key op_type (Explicit_Form (Term.map_aterms (by_name thy) w));
+                  (*the head of k\<^bsub>w\<^esub>, w the structure as the walk of the term
+                    prints it (8.4)*)
+                  fun explicit_trigger w = trigger_of key op_type (Explicit_Form w);
                   fun same_sources K =
                     sources |> filter (fn {structure_term, ...} => same_structure thy (K, written_structure structure_term));
                   fun name_of K = (case head_of K of Const (c, _) => c | Free (x, _) => x | _ => "");
@@ -6001,7 +6023,8 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                       (*where no source on K has the key, reading goes on by type and printing
                         offers k\<^bsub>C K\<^esub> only, the form of B10's candidate lines; where
                         only an instance's table has it, the candidates are those of reading by
-                        type*)
+                        type; at K's actual type, which reading infers for K alone where the
+                        types of its polymorphic constants are written (8.1, 8.4)*)
                       fun by_type () = map typed (entries_by_type ctxt key K);
                       val cands =
                         if null srcs then by_type ()
@@ -6012,11 +6035,11 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                     in
                       if omitted andalso not (known K) then []
                       else
-                        (case reads_back cands of
+                        (case reads_back (Explicit_Form K) cands of
                           SOME g =>
                             [(([1, if null srcs then 1 else 0, size_of_term K * 2, symbol_rank],
                                (name_of K, place_of g)),
-                              (explicit_trigger K, args))]
+                              (fn walk => explicit_trigger (walk K), args))]
                         | NONE => [])
                     end;
                   (*C, the first of the row's concepts by which it reads back (P1.1): one of K's own
@@ -6032,10 +6055,11 @@ fun forms_of ctxt sources bound_names known (row: row) u =
                             the_default K (Concept_Type.under_views_to thy (owner_of thy C) K)
                             |> structure_entries ctxt key [C]
                             |> map typed
-                            |> reads_back
+                            |> reads_back (Explicit_Form K)
                             |> Option.map (fn g =>
                               (([1, 1, size_of_term K * 2 + 1, symbol_rank], (name_of K, place_of g)),
-                               (explicit_trigger (printed_concept_fact ctxt C K), args)))
+                               (fn walk => explicit_trigger (printed_concept_fact ctxt C (walk K)),
+                                args)))
                         end;
                     in the_list (get_first (with_C o #1) concepts) end;
                   fun forms K = plain K @ with_concept K;
@@ -6112,7 +6136,9 @@ fun printing_rows ctxt =
 
 (*Each operation that reads back as itself in some written form takes the head of the best form
   (forms_of); one with none stays as it is, an original constant of one key by its name (8.4).
-  Bound variables are opened while walking, so that patterns match.*)
+  The structure written in that form is walked as the rest of the term, once, and there a form is
+  printed only where reading substitutes it on the spot (8.4).  Bound variables are opened while
+  walking, so that patterns match.*)
 fun fold_notation ctxt rows t =
   (*no head constant of any row in t: nothing to fold (P1.1)*)
   if not (Term.exists_Const (fn (c, _) => Symtab.defined rows c) t) then t
@@ -6134,30 +6160,36 @@ and fold_rows ctxt rows t =
     val bound_names = names t [];
     (*P1.1 (一) on the text u: the text is made only where a form asks about a variable*)
     fun known_in u = Concept_View_Step.printing_known ctxt (fn () => visible ctxt rows u);
-    fun walk known (Abs abs) =
+    (*in_structure: u is in the structure written in a form chosen*)
+    fun walk in_structure known (Abs abs) =
           under_abs used (fn v => fn b =>
             (*the bound variable by the asks in its body*)
             let val known_v = known_in b
-            in walk (fn K => if K aconv v then known_v K else known K) b end) abs
-      | walk known u =
-          (case strip_comb u of
-            (h as Const (c, _), args) =>
-              let
-                (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
-                val forms =
-                  rows_at thy rows c (length args) |> maps (fn (r, j) =>
-                    forms_of ctxt sources bound_names known r (Term.list_comb (h, take j args))
-                    |> map (fn (rank, (head, slot_args)) => (rank, (head, slot_args, j))));
-                val rank_ord = prod_ord (list_ord int_ord) (prod_ord string_ord int_ord);
-              in
-                (case sort (rank_ord o apply2 #1) forms of
-                  (_, (head, slot_args, j)) :: _ =>
-                    Term.list_comb (head, map (walk known) slot_args @ map (walk known) (drop j args))
-                | [] => Term.list_comb (by_name thy h, map (walk known) args))
-              end
-          | (h as Abs _, args) => Term.list_comb (walk known h, map (walk known) args)
-          | (h, args) => Term.list_comb (h, map (walk known) args));
-  in walk (known_in t) t end;
+            in walk in_structure (fn K => if K aconv v then known_v K else known K) b end) abs
+      | walk in_structure known u =
+          let val walk_here = walk in_structure known in
+            (case strip_comb u of
+              (h as Const (c, _), args) =>
+                let
+                  (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
+                  val forms =
+                    rows_at thy rows c (length args) |> maps (fn (r, j) =>
+                      forms_of ctxt sources bound_names known in_structure r
+                        (Term.list_comb (h, take j args))
+                      |> map (fn (rank, (head, slot_args)) => (rank, (head, slot_args, j))));
+                  val rank_ord = prod_ord (list_ord int_ord) (prod_ord string_ord int_ord);
+                in
+                  (case sort (rank_ord o apply2 #1) forms of
+                    (_, (head, slot_args, j)) :: _ =>
+                      (*the structure of the chosen form alone is walked*)
+                      Term.list_comb (head (walk true known),
+                        map walk_here slot_args @ map walk_here (drop j args))
+                  | [] => Term.list_comb (by_name thy h, map walk_here args))
+                end
+            | (h as Abs _, args) => Term.list_comb (walk_here h, map walk_here args)
+            | (h, args) => Term.list_comb (h, map walk_here args))
+          end;
+  in walk false (known_in t) t end;
 
 (*The last step of printing (7.3): a stack of two or more views of major parents, each view
   constant typed, prints as its composite name; where the whole stack has none, the stack below
