@@ -235,41 +235,50 @@ fun trim_template ({copy, binding, withheld, registered}: template) : template =
    registered = (map o map o map) Token.trim_context registered};
 
 (*what two theories hold under one key: every copy that either holds, those of the first in
-  front, and the declarations of every note of both*)
+  front, and the declarations of every note of both.  What both have from one ancestor is one
+  object and stays as it is, here and in the merges below*)
 fun merge_copies
-    ({held, declarations}: site_copy, {held = held', declarations = declarations'}: site_copy)
-    : site_copy =
-  {held = distinct Thm.eq_thm_prop (held @ held'),
-   declarations = AList.merge (op =) (K true) (declarations, declarations')};
+    (c1 as {held, declarations}: site_copy,
+     c2 as {held = held', declarations = declarations'}: site_copy) : site_copy =
+  if pointer_eq (c1, c2) then raise Termtab.SAME
+  else
+   {held = distinct Thm.eq_thm_prop (held @ held'),
+    declarations = AList.merge (op =) (K true) (declarations, declarations')};
 
 (*what two theories register for one copy and trigger premise: the merged theory has the template
   rules of both, until the site next changes the list*)
 fun merge_templates
-    ({copy, binding, withheld, registered}: template,
-     {withheld = withheld', registered = registered', ...}: template) : template =
-  {copy = copy, binding = binding,
-   withheld = AList.join same_addition (K (Library.merge same_source)) (withheld, withheld'),
-   registered = Library.merge (eq_list same_source) (registered, registered')};
+    (t1 as {copy, binding, withheld, registered}: template,
+     t2 as {withheld = withheld', registered = registered', ...}: template) : template =
+  if pointer_eq (t1, t2) then raise Templates.SAME
+  else
+   {copy = copy, binding = binding,
+    withheld = AList.join same_addition (K (Library.merge same_source)) (withheld, withheld'),
+    registered = Library.merge (eq_list same_source) (registered, registered')};
 
 (*the notes of the second that the first has not, after those of the first: an addition stays
   in front of the deletion that follows it*)
 fun merge_notes (notes1: note list, notes2: note list) =
-  let val known = Idtab.make_set (map #id notes1)
-  in notes1 @ filter_out (Idtab.defined known o #id) notes2 end;
+  if pointer_eq (notes1, notes2) then raise Symtab.SAME
+  else
+    let val known = Idtab.make_set (map #id notes1)
+    in notes1 @ filter_out (Idtab.defined known o #id) notes2 end;
 
 (*What either theory has taken, declared, made or named stays.  A note that only one theory
   has passed is judged again, by what the merged theory has recorded: a theory that has not the
   site, see merge_site_tables, has passed nothing*)
 fun merge_sites (s1: site, s2: site) : site =
-  {name = #name s1, theorem = #theorem s1, kind = #kind s1, prefix = #prefix s1,
-   processed = Idtab.merge (K true) (#processed s1, #processed s2),
-   passed =
-    Idtab.fold (fn (id, ()) => Idtab.defined (#passed s2) id ? Idtab.update (id, ()))
-      (#passed s1) Idtab.empty,
-   copies = Termtab.join (K merge_copies) (#copies s1, #copies s2),
-   made = Termtab.merge (K true) (#made s1, #made s2),
-   templates = Templates.join (K merge_templates) (#templates s1, #templates s2),
-   named = Symtab.merge (K true) (#named s1, #named s2)};
+  if pointer_eq (s1, s2) then raise Symtab.SAME
+  else
+   {name = #name s1, theorem = #theorem s1, kind = #kind s1, prefix = #prefix s1,
+    processed = Idtab.merge (K true) (#processed s1, #processed s2),
+    passed =
+     Idtab.fold (fn (id, ()) => not (Idtab.defined (#passed s2) id) ? Idtab.delete id)
+       (#passed s1) (#passed s1),
+    copies = Termtab.join (K merge_copies) (#copies s1, #copies s2),
+    made = Termtab.merge (K true) (#made s1, #made s2),
+    templates = Templates.join (K merge_templates) (#templates s1, #templates s2),
+    named = Symtab.merge (K true) (#named s1, #named s2)};
 
 (*a site that one theory lacks has passed nothing there*)
 fun merge_site_tables (sites1: site Symtab.table, sites2: site Symtab.table) =
@@ -301,7 +310,9 @@ structure Data = Theory_Data
     {handlers = Symtab.merge (K true) (handlers1, handlers2),
      tables = Symtab.join (K merge_notes) (tables1, tables2),
      sites = merge_site_tables (sites1, sites2),
-     order = Library.merge (op =) (order1, order2)};
+     order =  (*as Library.merge: order1 names the sites of sites1*)
+      if pointer_eq (order1, order2) then order1
+      else filter_out (Symtab.defined sites1) order2 @ order1};
 );
 
 fun map_data f =
