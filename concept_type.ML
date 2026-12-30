@@ -75,7 +75,7 @@ sig
   val stating: cterm -> thm -> thm
   type fixing =
    {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
-    thawT: typ -> typ, thaw_thm: thm -> thm}
+    thaw_thm: thm -> thm, thaw_above: int -> (term -> term) * (thm -> thm)}
   val fix_schematics_except: (indexname * sort) list * (indexname * typ) list ->
     Proof.context -> term list -> fixing
   val fix_schematics: Proof.context -> term list -> fixing
@@ -1552,10 +1552,11 @@ fun stating ct th =
 (** fixing schematic variables **)
 
 (*A context that fixes the schematic variables of the terms, with the ways there, for terms and
-  theorems, and back, for terms, types and theorems*)
+  theorems, and back, for terms and theorems; thaw_above k: thaw and thaw_thm with the
+  indexes of the variables raised by k*)
 type fixing =
  {context: Proof.context, fix: term -> term, freeze: thm -> thm, thaw: term -> term,
-  thawT: typ -> typ, thaw_thm: thm -> thm};
+  thaw_thm: thm -> thm, thaw_above: int -> (term -> term) * (thm -> thm)};
 
 (*the counter that names the type variables fixed along a context*)
 structure Fixed_Types = Proof_Data
@@ -1608,16 +1609,24 @@ fun fix_schematics_except (keptT, kept) ctxt ts : fixing =
           (Variable.set_bound_focus true ctxt1)
         |>> #2 ||> Variable.restore_bound_focus ctxt1;
     val inst = (instT, Vars.make (vars' ~~ map Free frees));
-    val (revertT, revert) = Variable.import_inst_revert inst;
+    fun thaw_by inst =
+      let val (revertT, revert) = Variable.import_inst_revert inst in
+        (Term_Subst.instantiate_frees (revertT, revert),
+         Thm.instantiate_frees
+          (TFrees.map (K (Thm.ctyp_of ctxt)) revertT, Frees.map (K (Thm.cterm_of ctxt)) revert))
+      end;
+    val (thaw, thaw_thm) = thaw_by inst;
+    fun raised k = map (apfst (apsnd (Integer.add k)));
   in
     {context = ctxt',
      fix = Term_Subst.instantiate inst,
      freeze = Thm.instantiate (certify ctxt' inst),
-     thaw = Term_Subst.instantiate_frees (revertT, revert),
-     thawT = Term_Subst.instantiateT_frees revertT,
-     thaw_thm =
-       Thm.instantiate_frees
-        (TFrees.map (K (Thm.ctyp_of ctxt)) revertT, Frees.map (K (Thm.cterm_of ctxt)) revert)}
+     thaw = thaw,
+     thaw_thm = thaw_thm,
+     thaw_above = fn k =>
+       thaw_by
+        (TVars.make (raised k tvars ~~ map TFree tfrees),
+         Vars.make (raised k vars' ~~ map Free frees))}
   end;
 
 val fix_schematics = fix_schematics_except ([], []);

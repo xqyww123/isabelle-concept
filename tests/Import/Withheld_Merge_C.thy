@@ -12,7 +12,8 @@ declare (in ws) both [intro]
 ML \<open>closed_lists "the next change: one rule" \<^context> [["intro", "simp", "iff", "elim"]]\<close>
 
 ML \<open>
-val _ = WT.registers "a deletion of one side stays behind its addition" \<^context> "?y) ?y)"
+val _ = WT.registers "a deletion of one side stays behind its addition" \<^context>
+  "wR ?H (ws.mult (wm.ws (wg.wm ?S)) (ws.mult"
   [("ws.both", 1, ["iff", "simp del", "intro"])];
 \<close>
 

@@ -294,17 +294,17 @@ val _ = ATest.check "2. zc: the term is the parameter variable of the copy"
          ATest.raw_vars v ^ "; in the copy " ^ ATest.raw_vars (Thm.prop_of @{thm zc.t2}));
        Term.exists_subterm (fn t => t = v) (Thm.major_prem_of @{thm zc.t2}))
   | _ => false);
-val _ = ATest.check "3. zc: the variable written in the argument is the rule's, renamed with it"
-  (ATest.args ctxt "arg_term" @{thm zc.t3} = ["?xa + ?x"] andalso
+val _ = ATest.check "3. zc: the variable written in the argument is the rule's, which keeps its name"
+  (ATest.args ctxt "arg_term" @{thm zc.t3} = ["?x + ?xa"] andalso
     forall (ATest.in_variables_of NONE (Thm.prop_of @{thm zc.t3}))
       (ATest.recorded (Context.Proof ctxt) "arg_term" (Thm.prop_of @{thm zc.t3})));
-val _ = ATest.check "3. lpb: the type variable of the rule, renamed apart from the site's"
+val _ = ATest.check "3. lpb: the type variable of the rule keeps its name, that of the site gives way"
   (case ATest.recorded (Context.Proof ctxt) "arg_typ" (Thm.prop_of @{thm lpb.t3t}) of
     [v] =>
       (ATest.out ("  lpb.t3t: " ^ ATest.shown ctxt @{thm lpb.t3t} ^ "; the type " ^
          ATest.raw_vars v);
        (case Logic.dest_type v of
-         TVar (("'ba", _), _) => ATest.in_variables_of NONE (Thm.prop_of @{thm lpb.t3t}) v
+         TVar (("'b", _), _) => ATest.in_variables_of NONE (Thm.prop_of @{thm lpb.t3t}) v
        | _ => false))
   | _ => false);
 val _ = ATest.check "11. zq: the type of the site"
@@ -689,6 +689,34 @@ val _ = ATest.check "16. the source of each side is the same in the merge"
 val _ = ATest.check "16. zp16 of the second side takes the note of the first at the merge"
   (ATest.args ctxt_c "arg_term" (ATest.the_held ctxt_c "zp16" "tag16a" 0) = ["(+)"]);
 \<close>
+
+
+section \<open>17: a variable of an argument with the name of the parameter of a site\<close>
+
+text \<open>\<open>?H\<close> occurs in the argument alone, and the parameter of \<open>sub\<close> is named \<open>H\<close>.  The first note calls that
+  parameter by another name than the second, which has no argument, and the deletion still
+  reaches the copy at \<open>zq\<close> that came through \<open>sub\<close>\<close>
+
+consts tag17 :: "'a \<Rightarrow> bool"
+
+lemma (in pm) t17 [simp, concept_export, arg_term "?H :: 'c set"]: "tag17 (pm.mult \<S>)" sorry
+
+ML \<open>
+fun simps17 ctxt =
+  #simps (Raw_Simplifier.dest_ss (simpset_of ctxt)) |> map #2 |> filter (ATest.has_const "tag17");
+val _ = app (fn th => ATest.out ("  " ^ ATest.shown \<^context> th)) (simps17 \<^context>);
+val _ = ATest.check "17. t17 at zq, also through sub"
+  (length (filter (fn th => ATest.has_const "zq" th andalso ATest.has_const "sub" th)
+    (simps17 \<^context>)) = 1);
+\<close>
+
+declare (in pm) t17 [simp del]
+
+ML \<open>
+val _ = app (fn th => ATest.out ("  " ^ ATest.shown \<^context> th)) (simps17 \<^context>);
+val _ = ATest.check "17. deleted at every site" (null (simps17 \<^context>));
+\<close>
+
 
 ML \<open>ATest.finish ()\<close>
 

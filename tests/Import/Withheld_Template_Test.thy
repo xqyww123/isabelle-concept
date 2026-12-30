@@ -371,6 +371,56 @@ val _ = WT.registers "declared again" \<^context> "wR ?H" [("ws.dbl", 1, ["simp"
 \<close>
 
 
+section \<open>The names of the variables of a copy\<close>
+
+text \<open>where a parameter of the site and a variable of the rule have one name, the rule's variable
+  keeps it, as at a stock interpretation: the parameter of \<open>sub\<close> is \<open>H\<close>, that of \<open>nrm\<close> is \<open>N\<close>\<close>
+
+concept_instance (in wg) nrm: wg
+  where carrier = N (transparent) mult = mult (transparent) one = one (transparent)
+    inv = inv (transparent)
+  if sub: "wg (sub N)"
+  for N :: "'a set"
+  sorry
+
+declare wg.nrm.sub [template_chain!]
+
+lemma (in ws) mem [simp]: "x \<in> H \<Longrightarrow> H \<subseteq> carrier \<Longrightarrow> x \<in> carrier" sorry
+
+ML \<open>
+val _ = WT.registers "mem at sub, whose parameter gives way" \<^context>
+  "\<lbrakk>concept (wg.sub ?S ?Ha); ?x \<in> ?H; ?H \<subseteq> ?Ha\<rbrakk> \<Longrightarrow> ?x \<in> ?Ha" [("ws.mem", 1, ["simp"])];
+val _ = WT.registers "mem at nrm" \<^context>
+  "\<lbrakk>concept (wg.nrm ?S ?N); ?x \<in> ?H; ?H \<subseteq> ?N\<rbrakk> \<Longrightarrow> ?x \<in> ?N" [("ws.mem", 1, ["simp"])];
+\<close>
+
+lemma
+  assumes S: "wg (wg.sub M K)"
+  shows True
+proof -
+  note S [apply_templates]
+  use_concept U: "wg (wg.sub M K)" by (rule S)
+  ML_val \<open>WT.check "an instance and the copy that use_concept makes: one proposition"
+    (Thm.eq_thm_prop (@{thm S.mem}, @{thm U.mem}))\<close>
+  show True ..
+qed
+
+lemma
+  assumes N: "wg (wg.nrm M K)"
+  shows "x \<in> A \<Longrightarrow> A \<subseteq> K \<Longrightarrow> x \<in> K"
+proof -
+  ML_val \<open>WT.take ()\<close>
+  note N [apply_templates]
+  ML_val \<open>
+    WT.check "the instances from nrm and from its condition: one proposition, one name"
+      (case WT.take () |> filter (String.isSubstring ".mem" o #1) of
+        [(a, th), (b, th')] => a = b andalso Thm.eq_thm_prop (th, th')
+      | _ => false)
+  \<close>
+  show "x \<in> A \<Longrightarrow> A \<subseteq> K \<Longrightarrow> x \<in> K" by (rule N.mem[where H = A])
+qed
+
+
 section \<open>In an open block\<close>
 
 text \<open>what a site registers for a rule of the block is there at once, in the block\<close>
@@ -382,7 +432,8 @@ lemma late [simp]: "x \<in> carrier \<Longrightarrow> mult x x \<in> carrier" so
 
 ML \<open>
 val _ = WT.check "late, in the block, at each of the two sites"
-  (map #1 (WT.rules \<^context> "ws.mult (wm.ws (wg.wm ?S)) ?x ?x \<in> ?H") = ["wm.late"]);
+  (map #1 (WT.rules \<^context> "ws.mult (wm.ws (wg.wm ?S)) ?x ?x \<in> ?H") = ["wm.late"] andalso
+    map #1 (WT.rules \<^context> "ws.mult (wm.ws (wg.wm ?S)) ?x ?x \<in> ?N") = ["wm.late"]);
 \<close>
 
 lemma

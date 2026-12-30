@@ -951,4 +951,19 @@ val _ =
   end;
 \<close>
 
+section \<open>A variable of the rule with the name of the parameter of the instance\<close>
+
+text \<open>the copy at \<open>cnd ?n\<close> says nothing new, whatever the variable of the rule is called\<close>
+
+lemma (in monoid) plain_n: "good \<S> \<Longrightarrow> good (n::nat)" sorry
+lemma (in monoid) plain_m: "good \<S> \<Longrightarrow> good (m::nat)" sorry
+
+ML \<open>
+val _ = check "no copy at cnd ?n"
+  (forall (fn rule =>
+    is_none (Concept_Import_Trigger.copy_at \<^context>
+      {rule = rule, concept_fact = \<^prop>\<open>\<And>n. concept (cnd n) \<Longrightarrow> monoid (cnd n)\<close>}))
+    @{thms monoid.plain_m monoid.plain_n});
+\<close>
+
 end

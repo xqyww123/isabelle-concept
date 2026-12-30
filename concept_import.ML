@@ -199,9 +199,9 @@ type site =
   made: (thm * term) Termtab.table, templates: template Templates.table,
   named: (string * term list) Symtab.table};
 
-(*the key of a copy: the structure term, its variables by their names alone, and the
-  proposition of the rule of the concept*)
-fun copy_key (u, prop) = Logic.mk_implies (Logic.mk_term (Term_Subst.zero_var_indexes u), prop);
+(*the key of a copy: the structure term, its variables by the order in which they occur, as
+  their names can vary from note to note, and the proposition of the rule of the concept*)
+fun copy_key (u, prop) = Logic.mk_implies (Logic.mk_term (Concept_Reasoner.canonical u), prop);
 
 fun dest_key key = apfst Logic.dest_term (Logic.dest_implies key);
 
@@ -1222,12 +1222,13 @@ val taking_apart =
   Concept_Reasoner.destruct_assms {safe_intro = false, notation = false, masked_entries = false};
 
 (*Whether a concept fact holds at a place without a condition (5.3, "the criterion"), where
-  props hold: it is among what they give without a search, or a search without conditions
-  finds it in context, closed as Concept_Fact.bounded_simplifier closes.  A goal is searched
-  once*)
+  props hold: it is among what they give without a search, up to the names of variables, or a
+  search without conditions finds it in context, closed as Concept_Fact.bounded_simplifier
+  closes.  A goal is searched once*)
 fun holds_at thy (props: term list lazy) (context: Proof.context lazy) : term -> bool =
   let
-    val known = Lazy.lazy (fn () => given_by thy (Lazy.force props));
+    val canonical = Concept_Reasoner.canonical;
+    val known = Lazy.lazy (fn () => map canonical (given_by thy (Lazy.force props)));
     val search = Termtab.term_cache (fn goal =>
       let val {context = ctxt, fix, ...} = Concept_Type.fix_schematics (Lazy.force context) [goal]
       in
@@ -1235,7 +1236,7 @@ fun holds_at thy (props: term list lazy) (context: Proof.context lazy) : term ->
           (Concept_Search.search_unconditional (Concept_Fact.bounded_simplifier ctxt) ctxt
             (fix goal))
       end);
-  in fn goal => member (op aconv) (Lazy.force known) goal orelse search goal end;
+  in fn goal => member (op aconv) (Lazy.force known) (canonical goal) orelse search goal end;
 
 (*of a copy made in a proof at the concept fact fact, which fills the general form: neither
   trivial nor empty, and changed, where a concept fact holds that fact gives or that a search
@@ -1259,13 +1260,11 @@ fun place_of_site ({theorem, kind, ...}: site) : place =
 
 (*A place as a call has prepared it, from the theory alone, where the schematic variables of
   the theorem are fixed and its premises assumed.  fact: D t there; discharge: the premises come
-  back in front; export: so, and the variables are schematic again; in_front: the number of
-  these premises; thaw: the variables of a term schematic again; ambient: at an instance in a
-  concept, the premise of the concept, in the variables of what is exported; maxidx: above it
-  no variable of what is exported comes from the place*)
+  back in front; in_front: the number of these premises; thaw, thaw_above: see
+  Concept_Type.fixing; ambient: at an instance in a concept, the premise of the concept*)
 type prepared =
  {concept: string, term: term, fact: thm, in_front: int, discharge: thm -> thm,
-  export: thm -> thm, thaw: term -> term, ambient: cterm option, maxidx: int};
+  thaw: term -> term, thaw_above: int -> (term -> term) * (thm -> thm), ambient: cterm option};
 
 (*The place with the contexts in which copies are made (4.1 of the plan of the copy reuse).
   apart: the concept fact, at a view that of the host, is taken apart with the premises that
@@ -1286,9 +1285,10 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
       rule is fixed by the name of one*)
     val ctxt0 =
       Proof_Context.init_global thy |> fold Variable.declare_thm (theorem :: declared);
-    val {context = ctxt1, fix, freeze, thaw, thaw_thm, ...} =
+    val {context = ctxt1, fix, freeze, thaw, thaw_above, ...} =
       Concept_Type.fix_schematics ctxt0 [Thm.prop_of theorem];
     val theorem' = freeze theorem;
+    val ambient' = Option.map fix ambient;
     val (D, t) =
       (case dest_fact thy (Thm.concl_of theorem') of
         SOME fact => fact
@@ -1313,12 +1313,9 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
     val discharge = Drule.implies_intr_list (map #1 assumed);
     val prepared =
       {concept = D, term = t, fact = fact, in_front = length assumed, discharge = discharge,
-       export = discharge #> thaw_thm,
-       thaw = thaw,
-       ambient = Option.map (Thm.cterm_of ctxt0) ambient,
-       maxidx = Thm.maxidx_of theorem};
+       thaw = thaw, thaw_above = thaw_above,
+       ambient = Option.map (Thm.cterm_of ctxt1) ambient'};
     val apart = Lazy.lazy apart;
-    val ambient' = Option.map fix ambient;
     val holds =
       holds_at thy
         (Lazy.value (Thm.prop_of fact :: map (Thm.term_of o #1) assumed @ the_list ambient'))
@@ -1432,8 +1429,9 @@ fun premise_in_front i rule =
   rule is.  terms: the values of the arguments of the declarations of the note (values_of),
   which go with the rule as premises in front in the same way, and are then rewritten in a pass
   of their own, under the premises of the rule as filled (2.3 of the plan of attribute
-  arguments).  The variables of the rule are put apart from those that the site has once the
-  copy is exported; the term and the terms are renamed with it.  fixed: the copy discharged but
+  arguments).  Where a variable of the place and one of the rule have one name, that of the rule
+  keeps it, as in an export of Isabelle (Variable.export); the term and the terms are renamed
+  with the copy.  fixed: the copy discharged but
   not exported, the premises of the place in front and its variables still fixed.  hosted: what
   a note of the host has, with the term and the terms in its variables: the copy, at an
   instance in a concept under the premise of the concept.  pruned: the own premises of the rule
@@ -1443,7 +1441,7 @@ type made =
  {copy: thm, terms: term list, fixed: unit -> thm, hosted: (thm * term * term list) lazy,
   pruned: int list};
 
-fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: prepared)
+fun make_copy ctxt ({in_front, discharge, thaw, thaw_above, ambient, ...}: prepared)
     i (u, in_note, fact) terms rule : made option =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -1451,8 +1449,7 @@ fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: p
     val carried =
       rule
       |> in_note ? in_front_of u
-      |> fold_rev in_front_of terms
-      |> Thm.incr_indexes (maxidx + 1);
+      |> fold_rev in_front_of terms;
     (*the first premise, a term, taken off, and the term as instantiated*)
     fun take_off th =
       let val l = Thm.dest_arg (Thm.cprem_of th 1)
@@ -1502,26 +1499,31 @@ fun make_copy ctxt ({in_front, discharge, export, thaw, ambient, maxidx, ...}: p
       fun tagged front =
         Rule_Attributes.keep_cases ctxt rule' ((1, front - 1) :: map (fn k => (k + 2, ~1)) true_at)
         #> Concept_Package.save_hint rule;
-      (*the variables from zero, those of the term and of the terms with them; the tags*)
+      (*exported, the variables of the place above those of the rule, and then the variables from
+        zero, those of the term and of the terms with them; the tags*)
       fun normal front th =
-        let val term_of = Thm.term_of o Drule.dest_term in
+        let
+          val vs = u' :: rewritten_terms;
+          val (thaw, thaw_thm) = thaw_above (fold Term.maxidx_term vs (Thm.maxidx_of th) + 1);
+          val term_of = Thm.term_of o Drule.dest_term;
+        in
           (case
             Drule.zero_var_indexes_list
-              (th :: map (Drule.mk_term o Thm.cterm_of ctxt o thaw) (u' :: rewritten_terms))
+              (thaw_thm th :: map (Drule.mk_term o Thm.cterm_of ctxt o thaw) vs)
            of
             th' :: tm :: tms => (tagged front th', term_of tm, map term_of tms)
           | _ => raise Match)
         end;
-      val exported = export within;
-      val (copy, landing, terms'') = normal in_front exported;
+      val discharged = discharge within;
+      val (copy, landing, terms'') = normal in_front discharged;
     in
       {copy = copy, terms = terms'',
-       fixed = fn () => tagged in_front (discharge within),
+       fixed = fn () => tagged in_front discharged,
        hosted =
         (case ambient of
           NONE => Lazy.value (copy, landing, terms'')
         | SOME prem =>
-            Lazy.lazy (fn () => normal (in_front + 1) (Thm.implies_intr prem exported))),
+            Lazy.lazy (fn () => normal (in_front + 1) (Thm.implies_intr prem discharged))),
        pruned = pruned}
     end)
   end;
@@ -2943,7 +2945,7 @@ fun is_site thy ({name, has_rewrites, ...}: Concept_Instance.declared) =
 
 (*The theorem of the site of an instance in the concept C, concept t ==> D t, and the premise of
   C on the first argument of t, the structure of the block, in the variables of the theorem.
-  That variable is named S, as the copies show it*)
+  That variable is named S, as the copies show it where the rule has no S*)
 fun body_theorem thy C rule =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -3382,7 +3384,7 @@ fun name_of_copy thy rule fact =
                     val on_given =
                       Concept_Package.along_parent_edges_to thy A (D', t')
                       |> exists (fn (A', u'', _) =>
-                        A' = A andalso Term_Subst.zero_var_indexes u'' aconv u');
+                        A' = A andalso Concept_Reasoner.canonical u'' aconv u');
                     val meant =
                       if under_premise theorem
                       then Pattern.equiv thy (fact, Thm.prop_of theorem)
