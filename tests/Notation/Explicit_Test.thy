@@ -605,4 +605,101 @@ val _ = check "with + in the subscript it reads as another term"
 
 end
 
+text \<open>A structure read by type whose type the types of its variables do not fix prints as
+  \<open>k\<^bsub>K\<^esub>\<close> only where the candidates at the type that reading infers for it alone are one,
+  else as \<open>k\<^bsub>C K\<^esub>\<close>; inside and outside subscripts (8.4).  The owner om lacks \<open>half\<close> and
+  \<open>\<ominus>\<close>, which natm on \<open>nat om\<close> and intm on \<open>int om\<close> have.\<close>
+
+consts eom :: "nat \<Rightarrow> 'a om"
+consts esc :: "'a \<Rightarrow> 'a om"
+consts efn :: "('b \<Rightarrow> 'a) \<Rightarrow> 'a om"
+consts eby :: "'a om \<Rightarrow> 'a \<Rightarrow> 'a om"
+consts epr :: "'b \<times> 'a \<Rightarrow> 'a om"
+
+ML \<open>
+val ([_, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>n\<close>, SOME \<^typ>\<open>nat\<close>, NoSyn), (\<^binding>\<open>m\<close>, SOME \<^typ>\<open>nat\<close>, NoSyn)]
+    \<^context>;
+(*eom n alone is ?'a om: natm and intm are candidates*)
+val _ = prints ctxt "half\<^bsub>natm (eom n)\<^esub> 3" (Syntax.read_term ctxt "natm.half (eom n) 3");
+val _ = prints ctxt "a \<ominus>\<^bsub>natm (eom n)\<^esub> b" (Syntax.read_term ctxt "natm.bop (eom n) a b");
+(*also where the type of the operand would decide outside a subscript*)
+val _ = prints ctxt "half\<^bsub>natm (eom n)\<^esub> m" (Syntax.read_term ctxt "natm.half (eom n) m");
+(*the owner's own key: one candidate at every instance*)
+val _ = prints ctxt "x \<boxplus>\<^bsub>eom n\<^esub> y" (Syntax.read_term ctxt "om.oop (eom n) x y");
+(*one structure, two keys: the verdict is per key*)
+val _ = prints ctxt "half\<^bsub>natm (eom n)\<^esub> 3 = x \<boxplus>\<^bsub>eom n\<^esub> y"
+  (Syntax.read_term ctxt "natm.half (eom n) 3 = om.oop (eom n) x y");
+(*fixed through an argument that is a variable; not through one that is itself such a constant*)
+val _ = prints ctxt "half\<^bsub>esc m\<^esub> 3" (Syntax.read_term ctxt "natm.half (esc m) 3");
+val _ = prints ctxt "half\<^bsub>natm (esc 0)\<^esub> 3" (Syntax.read_term ctxt "natm.half (esc 0) 3");
+(*of two arguments, the second fixes it; neither does*)
+val _ = prints ctxt "half\<^bsub>eby (eom n) m\<^esub> 3" (Syntax.read_term ctxt "natm.half (eby (eom n) m) 3");
+val _ = prints ctxt "half\<^bsub>natm (eby (eom n) 0)\<^esub> 3"
+  (Syntax.read_term ctxt "natm.half (eby (eom n) 0) 3");
+(*an abstraction does not fix it*)
+val _ = prints ctxt "half\<^bsub>natm (efn (\<lambda>i. n))\<^esub> 3"
+  (Syntax.read_term ctxt "natm.half (efn (\<lambda>i. n)) 3");
+(*the type alone is a bare type variable*)
+val _ = prints ctxt "x \<otimes>\<^bsub>mon undefined\<^esub> y" (Syntax.read_term ctxt "mon.mult undefined x y");
+(*in a subscript*)
+val ([_], ctxt_G) = Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>nat grp\<close>, NoSyn)] ctxt;
+val _ = prints ctxt_G "x \<otimes>\<^bsub>esh (half\<^bsub>natm (eom n)\<^esub> 3) G\<^esub> y"
+  (Syntax.read_term ctxt_G "mon.mult (grp.mon (esh (natm.half (eom n) 3) G)) x y");
+\<close>
+
+text \<open>Under a mark of mon on \<open>grp.mon (esh (natm.half (eom n) 3) H)\<close>: with \<open>half\<^bsub>eom n\<^esub>\<close>,
+  reading would leave a placeholder in the subscript, would not find the mark's structure at stage
+  -200 and would read \<open>\<sharp>\<close> by the type, as grp's own.  The mark on \<open>G\<close> keeps the form without
+  a subscript from reading back.\<close>
+
+ML \<open>
+val ([_, _], ctxt0) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>nat mon\<close>, NoSyn), (\<^binding>\<open>H\<close>, SOME \<^typ>\<open>nat grp\<close>, NoSyn)]
+    ctxt;
+val ctxt_marks =
+  Proof_Context.read_bracket
+    [("G", SOME "nat mon"), ("grp.mon (esh (natm.half (eom n) 3) H)", SOME "nat mon")] ctxt0;
+val t = Syntax.read_term ctxt0 "mon.dbl (grp.mon (esh (natm.half (eom n) 3) H)) (x::nat)";
+val _ = prints ctxt_marks "x\<sharp>\<^bsub>esh (half\<^bsub>natm (eom n)\<^esub> 3) H\<^esub>" t;
+val _ = check "with half\<^bsub>eom n\<^esub> in the subscript it reads as another term"
+  (case try (Syntax.read_term ctxt_marks) "x\<sharp>\<^bsub>esh (half\<^bsub>eom n\<^esub> 3) H\<^esub>" of
+    SOME u => not (canonical u aconv canonical t)
+  | NONE => true);
+\<close>
+
+text \<open>A theorem's structure typed alone: \<open>eom ?n\<close> at a schematic type \<open>?'a om\<close>, the key of the
+  owner concept, one candidate at its type alone.\<close>
+
+lemma eom_oop: "P (om.oop (eom n) x y) \<Longrightarrow> P (om.oop (eom n) x y)"
+  by assumption
+
+ML \<open>
+val eom_printed = print \<^context> (Thm.prop_of @{thm eom_oop});
+val _ = check ("a theorem's structure at a schematic type, got " ^ eom_printed)
+  (String.isSubstring "?x \<boxplus>\<^bsub>eom ?n\<^esub> ?y" eom_printed);
+\<close>
+
+text \<open>\<open>epr (0, ?z)\<close> is not fixed by its variables: \<open>0\<close> fixes nothing in the pair.  Typed
+  alone, \<open>?z\<close> keeps its type.  In epr_oop that is the schematic \<open>?'a\<close>, which inference takes
+  in schematic mode only (else \<open>k\<^bsub>C K\<^esub>\<close> would be printed); in epr_half it is \<open>nat\<close>, which
+  leaves natm alone (an unknown type would leave natm and intm).\<close>
+
+lemma epr_oop: "P (om.oop (epr (0::nat, z)) x y) \<Longrightarrow> P (om.oop (epr (0::nat, z)) x y)"
+  by assumption
+
+lemma epr_half: "P (natm.half (epr (0::nat, z)) 3) \<Longrightarrow> P (natm.half (epr (0::nat, z)) 3)"
+  by assumption
+
+ML \<open>
+val epr_oop_printed = print \<^context> (Thm.prop_of @{thm epr_oop});
+val _ = check ("a schematic type variable in the structure, got " ^ epr_oop_printed)
+  (String.isSubstring "?x \<boxplus>\<^bsub>epr (0, ?z)\<^esub> ?y" epr_oop_printed);
+val epr_half_printed = print \<^context> (Thm.prop_of @{thm epr_half});
+val _ = check ("a schematic variable typed alone at its type, got " ^ epr_half_printed)
+  (String.isSubstring "half\<^bsub>epr (0, ?z)\<^esub> 3" epr_half_printed);
+\<close>
+
 end

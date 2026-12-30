@@ -1800,27 +1800,21 @@ fun map_copies ctxt copy K =
       | _ => copy u NONE);
   in walk K end;
 
-(*The structure of a structure term K as read (R6.1, R6.2), typed by Isabelle's type inference
-  without coercions: a variable at its declared type, a constant at an instance of its type, a
-  written type checked.  Each copy (map_copies) is a new variable in the term, named apart from
-  K and the context, whose names type inference reads; a bound variable at the type in its
-  binder's slot, like a declared one (R6.1), a variable at what is written of its type.  Where
-  the type of K is no more than a type variable it is unified with T; where inference fails, K is
-  one copy of type T.*)
-fun read_structure ctxt bound_types T K : structure_term =
+(*The structure of a structure term K typed by Isabelle's type inference without coercions: a
+  declared variable at its declared type, a constant at an instance of its type, a written type
+  checked.  Each copy u (map_copies), of the bound variable i or of none, is a new variable in
+  the term at the type copy_type u i, named apart from K and the context, whose names type
+  inference reads.  Where the type of K is no more than a type variable it is unified with T;
+  where inference fails, K is one copy of type T.*)
+fun infer_structure ctxt copy_type T K : structure_term =
   let
     val thy = Proof_Context.theory_of ctxt;
     val used = Term.declare_free_names K (Variable.names_of ctxt);
     fun copy u i (copies, used) =
       let
-        val U =
-          (case (i, strip_position u) of
-            (SOME i, _) => nth bound_types i
-          | (NONE, Free (x, _)) => written_type ctxt x
-          | _ => dummyT);
         val (x, used') =
           Name.variant ("structure_" ^ string_of_int (length copies + 1) ^ "__") used;
-        val v = Free (x, U);
+        val v = Free (x, copy_type u i);
       in (v, (copies @ [(v, u)], used')) end;
     val (K', (copies, _)) = map_copies ctxt copy K ([], used);
     val whole = Free (#1 (Name.variant "structure_1__" used), T);
@@ -1842,6 +1836,53 @@ fun read_structure ctxt bound_types T K : structure_term =
         in {term = t', copies = map typed copies} end
     | _ => {term = whole, copies = [(whole, K)]})
   end;
+
+(*K as read (R6.1, R6.2): a copy of a bound variable at the type in its binder's slot, like a
+  declared variable (R6.1); one of a variable at what is written of its type*)
+fun read_structure ctxt bound_types =
+  infer_structure ctxt (fn u => fn i =>
+    (case (i, strip_position u) of
+      (SOME i, _) => nth bound_types i
+    | (NONE, Free (x, _)) => written_type ctxt x
+    | _ => dummyT));
+
+(*8.4: the types of the variables of the checked structure K fix its type: K is a variable or
+  applies one, or applies a constant whose type, as type inference takes it, has each type
+  variable of its result after the arguments written in the slot of an argument so fixed; an
+  abstraction is not, nor a constant the context does not know.  An argument is entered only
+  where its slot has a type variable still needed.*)
+fun fixed_by_variables ctxt K =
+  (case strip_comb K of
+    (Const (c, _), args) =>
+      (case Type_Infer_Context.const_type ctxt c of
+        SOME T =>
+          let
+            val (Ts, U) = strip_type T;
+            val n = Int.min (length Ts, length args);
+            fun give (A, a) needed =
+              let val vs = Term.add_tvarsT A [] in
+                if exists (member (op =) vs) needed andalso fixed_by_variables ctxt a
+                then subtract (op =) vs needed else needed
+              end;
+            val needed = Term.add_tvarsT (drop n Ts ---> U) [];
+          in null needed orelse null (fold give (take n Ts ~~ take n args) needed) end
+      | NONE => false)
+  | (Abs _, _) => false
+  | _ => true);
+
+(*8.4: the checked structure K as reading types it alone (5.5): each constant at a new instance
+  of its type, a variable at its type (8.1), an abstraction at an unknown type; schematic type
+  variables of a theorem pass.  None where inference fails or the type is no more than a type
+  variable.*)
+fun structure_alone ctxt K =
+  let
+    fun copy_type (Free (_, T)) _ = T
+      | copy_type (Var (_, T)) _ = T
+      | copy_type _ _ = dummyT;
+    val {term, ...} =
+      infer_structure (Proof_Context.set_mode Proof_Context.mode_schematic ctxt) copy_type
+        (TVar (("'a", 0), [])) (Term.map_aterms (fn Const (c, _) => Const (c, dummyT) | u => u) K);
+  in if is_TVar (fastype_of term) then NONE else SOME term end;
 
 (*T with its inference parameters ordinary schematic type variables, at indices from i*)
 fun schematic_parameters i =
@@ -5930,17 +5971,24 @@ fun visible ctxt rows t =
           | (h, args) => Term.list_comb (case h of Abs _ => vis h | _ => h, map vis args));
   in vis t end;
 
+(*an entry with the key found on a structure (structure_entries, entries_by_type), as a
+  candidate*)
+fun typed_candidate (term, c, e, _) : candidate =
+  {term = term, source = NONE, concept = SOME c, entry = e, from = K "", wrapped = NONE};
+
 (*The written forms of the operation u that a row matches and that read back as u, with their
   ranks (6.4 "打印" steps 2 and 3): first the form without a structure, if reading the key here
   at u's own type gives u; else the forms with a structure k\<^bsub>K\<^esub> or k\<^bsub>C K\<^esub>, K the structure of the row
   or a term below major views on it.  A form that leaves out views directly above K is printed
   only where the printed text gives K's concept (known, P1.1 (一)), or where C is a concept of
   K's own type (P1.1 (二)).  In a written structure (in_structure) a form is printed only where
-  reading substitutes it on the spot (8.4).  Each form gives a head for the arguments from the
-  walk that prints its structure, applied only to the form chosen: a trigger, or u's own head
-  where the form without a structure reads back as what the type has of its own and its print
-  translation writes the key (printed_key, 8.4).*)
-fun forms_of ctxt sources bound_names known in_structure (row: row) u =
+  reading substitutes it on the spot (8.4).  By type, where the types of K's variables do not fix
+  its type, k\<^bsub>K\<^esub> also needs one candidate (as_one) at the type that reading infers for K
+  alone (one_alone K key, 8.4).  Each form gives a head for the arguments from the walk that
+  prints its structure, applied only to the form chosen: a trigger, or u's own head where the
+  form without a structure reads back as what the type has of its own and its print translation
+  writes the key (printed_key, 8.4).*)
+fun forms_of ctxt sources one_alone bound_names known in_structure (row: row) u =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {key, pattern, structure_var, concepts, ...} = row;
@@ -6019,9 +6067,6 @@ fun forms_of ctxt sources bound_names known in_structure (row: row) u =
                     Term.exists_subterm (fn Const (c, _) $ x =>
                         x aconv the structure_var andalso is_some (Concept_Type.major_view thy c)
                       | _ => false) pattern;
-                  fun typed (term, c, e, _) =
-                    {term = term, source = NONE, concept = SOME c, entry = e, from = K "",
-                     wrapped = NONE}: candidate;
                   (*the head of k\<^bsub>w\<^esub>, w the structure as the walk of the term
                     prints it (8.4)*)
                   fun explicit_trigger w = trigger_of key op_type (Explicit_Form w);
@@ -6035,23 +6080,24 @@ fun forms_of ctxt sources bound_names known in_structure (row: row) u =
                       (*where no source on K has the key, reading goes on by type and printing
                         offers k\<^bsub>C K\<^esub> only, the form of B10's candidate lines; where
                         only an instance's table has it, the candidates are those of reading by
-                        type; at K's actual type, which reading infers for K alone where the
-                        types of its polymorphic constants are written (8.1, 8.4)*)
-                      fun by_type () = map typed (entries_by_type ctxt key K);
-                      val cands =
+                        type, at K's actual type*)
+                      fun by_type () = (map typed_candidate (entries_by_type ctxt key K), true);
+                      val (cands, reading_by_type) =
                         if null srcs then by_type ()
                         else
                           (case #1 (candidates_of_sources ctxt srcs key) of
-                            [] => []
-                          | cs => if read_by_type thy cs then by_type () else cs);
+                            [] => ([], false)
+                          | cs => if read_by_type thy cs then by_type () else (cs, false));
                     in
                       if omitted andalso not (known K) then []
                       else
                         (case reads_back (Explicit_Form K) cands of
                           SOME g =>
-                            [(([1, if null srcs then 1 else 0, size_of_term K * 2, symbol_rank],
-                               (name_of K, place_of g)),
-                              (fn walk => explicit_trigger (walk K), args))]
+                            if reading_by_type andalso not (one_alone K key) then []
+                            else
+                              [(([1, if null srcs then 1 else 0, size_of_term K * 2, symbol_rank],
+                                 (name_of K, place_of g)),
+                                (fn walk => explicit_trigger (walk K), args))]
                         | NONE => [])
                     end;
                   (*C, the first of the row's concepts by which it reads back (P1.1): one of K's own
@@ -6066,7 +6112,7 @@ fun forms_of ctxt sources bound_names known in_structure (row: row) u =
                             (*as reading takes C K: K under the views up to the owner of C*)
                             the_default K (Concept_Type.under_views_to thy (owner_of thy C) K)
                             |> structure_entries ctxt key [C]
-                            |> map typed
+                            |> map typed_candidate
                             |> reads_back (Explicit_Form K)
                             |> Option.map (fn g =>
                               (([1, 1, size_of_term K * 2 + 1, symbol_rank], (name_of K, place_of g)),
@@ -6159,6 +6205,17 @@ and fold_rows ctxt rows t =
   let
     val thy = Proof_Context.theory_of ctxt;
     val sources = printing_sources ctxt t;
+    (*one_alone K key: the condition of forms_of on k\<^bsub>K\<^esub> by type (8.4), true where K's
+      variables fix its type; once per structure and key of t*)
+    val one_alone =
+      Termtab.apply_unsynchronized_cache (fn S =>
+        if fixed_by_variables ctxt S then K true
+        else
+          (case structure_alone ctxt S of
+            NONE => K false
+          | SOME S' =>
+              Symtab.apply_unsynchronized_cache (fn key =>
+                length (as_one (map typed_candidate (entries_by_type ctxt key S'))) = 1)));
     (*an opened bound variable is apart from the frees that forms compare it with: those of t and
       of the sources, which keep a statement's undeclared frees and the stand-ins*)
     val used =
@@ -6186,7 +6243,7 @@ and fold_rows ctxt rows t =
                   (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
                   val forms =
                     rows_at thy rows c (length args) |> maps (fn (r, j) =>
-                      forms_of ctxt sources bound_names known in_structure r
+                      forms_of ctxt sources one_alone bound_names known in_structure r
                         (Term.list_comb (h, take j args))
                       |> map (fn (rank, (head, slot_args)) => (rank, (head, slot_args, j))));
                   val rank_ord = prod_ord (list_ord int_ord) (prod_ord string_ord int_ord);
