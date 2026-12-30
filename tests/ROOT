@@ -198,9 +198,12 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     make of forward-use rules, and say (Forward_Use_Rules_Test; CONCEPT_DESIGN_B_REASONING.md
     28).  And the record Concept.template_rules for the template rules package: the hook of
     indexed facts that it alone holds, and how a concept fact becomes known before the templates
-    run (Indexed_Facts_Test), the post-processing of an instance (Post_Processing_Test) and the
-    rules by which a concept fact fits the trigger premises of template rules, with their cache
-    (Fitting_Test; CONCEPT_TEMPLATE_RULES_RECORD_PLAN.md 4); the world of Post_Processing_Test
+    run (Indexed_Facts_Test), the post-processing of an instance and the instances at a merge,
+    made after what concept does there, since Concept registers the package's completion behind
+    its own functions of Theory.at_begin (Post_Processing_Test;
+    CONCEPT_TEMPLATE_RULES_AT_BEGIN_PLAN.md 3), and the rules by which a concept fact fits the
+    trigger premises of template rules, with their cache (Fitting_Test;
+    CONCEPT_TEMPLATE_RULES_RECORD_PLAN.md 4); the world of Post_Processing_Test
     states rules with sorry.  The proofs
     are checked in place, so that the warnings in them are counted under their section.
   "

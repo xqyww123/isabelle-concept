@@ -6,8 +6,11 @@
   instance is made by RSN at the trigger premise, as the package makes it, or by the package
   itself (apply_templates).  The writing makes concept E's request (NAMED_PREMISE_PLAN.md), as
   the pass that makes a copy does: the rows of TR1 hold the theorems of the writing that asks.
-  Each check is an assertion; what is checked goes to post_processing_test.out next to this
-  theory*)
+  And at a merge the package makes its instances after what concept does at the beginning of the
+  theory, since Concept registers the package's completion behind its own functions of
+  Theory.at_begin (CONCEPT_TEMPLATE_RULES_AT_BEGIN_PLAN.md 3); the theories of these cases are
+  made here (theory_of_text, as in Fitting_Test).  Each check is an assertion; what is checked
+  goes to post_processing_test.out next to this theory*)
 theory Post_Processing_Test
   imports Concept.Concept
 begin
@@ -75,6 +78,21 @@ fun take () = rev (! made) before made := [];
 fun made_as name insts =
   map #2 (filter (fn (a, _) => a = name orelse String.isSuffix ("." ^ name) a) insts);
 fun show_made ctxt = List.app (fn (a, th) => note ("  made " ^ a ^ ": " ^ show ctxt th));
+
+(*a theory of these commands on the parents*)
+fun theory_of_text name parents text =
+  let
+    val thy = Theory.begin_theory (name, Position.none) parents;
+    fun run [] st = st
+      | run (tr :: trs) st =
+          (case Toplevel.command_errors tr st of
+            ([], SOME st') => run trs st'
+          | (errs, _) => error (cat_lines (map (Protocol_Message.clean_output o #2 o #1) errs)));
+  in
+    Outer_Syntax.parse_text thy (K {theory = thy, skip_theory = false}) Position.start text
+    |> (fn trs => run trs (Toplevel.make_state (SOME (Context.Theory thy))))
+    |> Toplevel.theory_of |> Theory.end_theory
+  end;
 
 end
 \<close>
@@ -652,6 +670,126 @@ begin
   qed
   ML_val \<open>PP.check "6 the name a goes, the case b keeps its premise, the instance consumes tagu ?x" true\<close>
 end
+
+
+section \<open>The instances at a merge, made after what concept does at the beginning\<close>
+
+text \<open>Each case: a base, A and B, theories made here; A + B and B + A, B's text on A and A's on
+  B.  At a merge the package's completion makes the instance, on one parent the command; at a
+  merge TN's copy at the site mi is made by the sites' catch-up.  TN gives the same on the base;
+  MO and EQ guard the registration\<close>
+
+ML \<open>
+  (*the theory Post_Processing_Test_name of the text on the parents, with the instances made
+    there, which are noted; each fact of these names states its proposition s*)
+  fun merge_case name parents text facts =
+    let
+      val thy = PP.theory_of_text ("Post_Processing_Test_" ^ name) parents text;
+      val ctxt = Proof_Context.init_global thy;
+      val made = PP.take ();
+    in
+      PP.show_made ctxt made;
+      facts |> List.app (fn (fact, s) =>
+        PP.states ctxt ("merge (" ^ name ^ ") " ^ fact) (Global_Theory.get_thm thy fact) s);
+      (thy, made)
+    end;
+
+  (*MO: in A a forward-use rule and the template rule, in B the fact whose product proves the
+    instance's premise grp Z0 only after complete_merge*)
+  val mo =
+    PP.theory_of_text "Post_Processing_Test_MO" [\<^theory>]
+      "concept 'a grp = carrier :: \"'a set\" + one :: 'a\n\
+      \  + assumes one_closed: \"one \<in> carrier\"\n\
+      \axiomatization pr :: \"'a grp \<Rightarrow> 'b grp \<Rightarrow> ('a \<times> 'b) grp\"\n\
+      \  and QG :: \"'a grp \<Rightarrow> bool\" and P :: \"'a grp \<Rightarrow> bool\"\n\
+      \  and Z0 :: \"nat grp\" and W0 :: \"bool grp\"";
+  val mo_a_text =
+    "lemma pr_left [concept_extraction]: \"grp (pr G H) \<Longrightarrow> grp G\" sorry\n\
+    \lemma pq [template on \"QG G\"]: \"grp G \<Longrightarrow> QG G \<Longrightarrow> P G\" sorry";
+  val mo_b_text =
+    "lemma zw [concept_intro]: \"grp (pr Z0 W0)\" sorry\n\
+    \lemma qz: \"QG Z0\" sorry\n\
+    \template_instantiation qz";
+  val mo_a = PP.theory_of_text "Post_Processing_Test_MO_A" [mo] mo_a_text;
+  val mo_b = PP.theory_of_text "Post_Processing_Test_MO_B" [mo] mo_b_text;
+  val _ = PP.take ();
+\<close>
+
+ML \<open>val _ = merge_case "MO_AB" [mo_a, mo_b] "" [("qz.pq", "P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_BA" [mo_b, mo_a] "" [("qz.pq", "P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_L" [mo_a] mo_b_text [("qz.pq", "P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_L2" [mo_b] mo_a_text [("qz.pq", "P Z0")]\<close>
+
+ML \<open>
+  (*EQ: in A an instance of cg at the transparent instance zm, its pending equation; in B a rule
+    about the projection to the monoid and the template rule*)
+  val eq =
+    PP.theory_of_text "Post_Processing_Test_EQ" [\<^theory>]
+      "consts Pc :: \"'a \<Rightarrow> bool\"\n\
+      \concept 'a carrier_struct = carrier :: \"'a set\"\n\
+      \concept 'a semigroup = \"'a carrier_struct\" + mult :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\"\n\
+      \concept 'a monoid = \"'a semigroup\" + one :: 'a\n\
+      \concept 'a group = \"'a monoid\" + inv :: \"'a \<Rightarrow> 'a\"\n\
+      \concept 'a comm_monoid = \"'a monoid\"\n\
+      \concept 'a cg = \"'a group\" + assumes cg_t: \"Pc \<S>\"\n\
+      \concept_instance zm: monoid\n\
+      \  where carrier = \"UNIV :: int set\" (transparent)  mult = \"(+)\" (transparent)\n\
+      \    one = \"0\" (transparent)\n\
+      \  sorry\n\
+      \axiomatization QM :: \"'a monoid \<Rightarrow> bool\" and PM :: \"'a monoid \<Rightarrow> bool\"";
+  val eq_a_text =
+    "concept_instance zg: cg where monoid = zm (transparent)  inv = \"uminus\" (transparent) sorry\n\
+    \lemma qzm: \"QM zm\" sorry\n\
+    \template_instantiation qzm";
+  val eq_b_text =
+    "lemma cg_cm [concept_intro]: \"cg G \<Longrightarrow> comm_monoid (group.monoid G)\" sorry\n\
+    \lemma pqm [template on \"QM M\"]: \"comm_monoid M \<Longrightarrow> QM M \<Longrightarrow> PM M\" sorry";
+  val eq_a = PP.theory_of_text "Post_Processing_Test_EQ_A" [eq] eq_a_text;
+  val eq_b = PP.theory_of_text "Post_Processing_Test_EQ_B" [eq] eq_b_text;
+  val _ = PP.take ();
+\<close>
+
+ML \<open>val _ = merge_case "EQ_AB" [eq_a, eq_b] "" [("qzm.pqm", "PM zm")]\<close>
+ML \<open>val _ = merge_case "EQ_BA" [eq_b, eq_a] "" [("qzm.pqm", "PM zm")]\<close>
+ML \<open>val _ = merge_case "EQ_L" [eq_a] eq_b_text [("qzm.pqm", "PM zm")]\<close>
+ML \<open>val _ = merge_case "EQ_L2" [eq_b] eq_a_text [("qzm.pqm", "PM zm")]\<close>
+
+ML \<open>
+  (*TN: in A a note of mag marked concept_export, with the package's attribute template, whose
+    instances are simp; in B the instance mi, whose site takes the note at a merge in the sites'
+    catch-up, and the argument lz*)
+  val tn =
+    PP.theory_of_text "Post_Processing_Test_TN" [\<^theory>]
+      "concept 'a mag = carrier :: \"'a set\" + op :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\"\n\
+      \axiomatization LL :: \"'a mag \<Rightarrow> 'a \<Rightarrow> bool\"";
+  val tn_a_text =
+    "lemma (in mag) tn [template on \"LL \<S> _\" [simp], concept_export]:\n\
+    \  \"LL \<S> x \<Longrightarrow> op x x = x\" sorry";
+  val tn_b_text =
+    "concept_instance mi: mag where carrier = \"UNIV :: int set\" (transparent)\n\
+    \  op = \"max\" (transparent) sorry\n\
+    \lemma lz: \"LL mi 3\" sorry\n\
+    \template_instantiation lz";
+  val tn_a = PP.theory_of_text "Post_Processing_Test_TN_A" [tn] tn_a_text;
+  val tn_b = PP.theory_of_text "Post_Processing_Test_TN_B" [tn] tn_b_text;
+  val tn_facts =
+    [("mi.tn", "LL mi ?x \<Longrightarrow> max ?x ?x = ?x"), ("lz.tn", "max (3 :: int) 3 = 3")];
+  val _ = PP.take ();
+\<close>
+
+ML \<open>val tn_ab = merge_case "TN_AB" [tn_a, tn_b] "" tn_facts\<close>
+ML \<open>val tn_ba = merge_case "TN_BA" [tn_b, tn_a] "" tn_facts\<close>
+ML \<open>val tn_l = merge_case "TN_L" [tn_a] tn_b_text tn_facts\<close>
+ML \<open>val tn_l2 = merge_case "TN_L2" [tn_b] tn_a_text tn_facts\<close>
+
+ML \<open>
+  val (tn_l_thy, tn_l_made) = tn_l;
+  val _ =
+    PP.check "merge (TN) the instances made at TN_AB, TN_BA, TN_L2 state those of TN_L, in order"
+      (forall (fn (_, made) =>
+          eq_list (PP.same_prop tn_l_thy o apply2 (Thm.prop_of o #2)) (made, tn_l_made))
+        [tn_ab, tn_ba, tn_l2]);
+\<close>
 
 
 section \<open>The flag of the gate: a relation rule, and an extended cong rule (item TR4)\<close>

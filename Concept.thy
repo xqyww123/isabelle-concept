@@ -151,8 +151,15 @@ val template_rules =
 
 end;
 
+(*the package's completion at the beginning of a theory, which it leaves to concept where the
+  record is (template_rules.ML of session Template_Rules): registered behind every function of
+  concept in Theory.at_begin, so that the instances are made with what concept has at the first
+  command of the theory; it makes them once, so one pass of those functions must complete
+  concept's work there*)
 val _ =
-  Theory.setup @{provide_feature Concept.template_rules = Concept_Template_Rules.template_rules};
+  Theory.setup
+   (@{provide_feature Concept.template_rules = Concept_Template_Rules.template_rules} #>
+    Theory.at_begin Template_Completion.complete_at_begin);
 \<close>
 
 end
