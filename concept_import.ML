@@ -2922,7 +2922,7 @@ val complete = complete_recorded [];
 fun add_site (site: site) =
   map_data (fn (handlers, tables, sites, order) =>
     (handlers, tables, Symtab.update (#name site, site) sites,
-      insert (op =) (#name site) order));
+      order |> not (Symtab.defined sites (#name site)) ? cons (#name site)));
 
 fun new_site name kind prefix theorem : site =
   {name = name, theorem = Thm.trim_context theorem, kind = kind, prefix = prefix,
