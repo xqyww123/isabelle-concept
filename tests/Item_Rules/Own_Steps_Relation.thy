@@ -177,9 +177,10 @@ section \<open>Work below the stand-in stopped by the size alone (13.2; 34)\<clo
 
 text \<open>rf, a forward-use rule under ring, gives bag (bfor R); below the activation at the stand-in,
   ring Rc \<Longrightarrow> bag (bfor Rc) has a counted batch of its own, bq, at its stand-in, which at the
-  limits 4 and 5 the size reading alone refuses (9 symbols against the size of qr Rc and the
-  limit, the count below the limit).  The product handed over meets that piece and cannot continue
-  it, rightly; ring Rc \<Longrightarrow> bag (bfor Rc) handed over at the same limit continues it\<close>
+  limit 4 the size reading alone refuses (8 symbols, ring Rc \<Longrightarrow> bag (bfor Rc), against the size
+  of qr Rc and the limit, the count below the limit) and at 5 begins.  At 4, the product handed
+  over meets that piece and cannot continue it, rightly; ring Rc \<Longrightarrow> bag (bfor Rc) handed over
+  at the same limit continues it.  At 5, the relation handed over leaves no piece\<close>
 
 axiomatization bfor :: "'a ring \<Rightarrow> 'a bag" where rf: "ring R \<Longrightarrow> bag (bfor R)"
 
@@ -191,7 +192,7 @@ proof -
     val {check, note, finish} = IT.checker \<^theory> "own_steps_relation_size.out";
     val ctxt0 = \<^context>;
     val below = "ring Rc \<Longrightarrow> bag (bfor Rc)";
-    val _ = [4, 5] |> List.app (fn n =>
+    val _ = [4] |> List.app (fn n =>
       let
         val at = " at " ^ string_of_int n;
         val a = OS.hand note "the relation" n "qr Rc" ctxt0;
@@ -205,6 +206,9 @@ proof -
         check ("the node below" ^ at ^ ": it continues the piece; none is left")
           (OS.continued_at ctxt0 1 below c andalso OS.no_pieces c andalso OS.quiet c)
       end);
+    val a5 = OS.hand note "the relation" 5 "qr Rc" ctxt0;
+    val _ = check "the relation at 5: the batch below the stand-in begins; no piece, no line"
+      (OS.no_pieces a5 andalso OS.quiet a5);
     val _ = finish ();
   \<close>
   show True ..

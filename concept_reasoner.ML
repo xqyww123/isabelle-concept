@@ -5617,7 +5617,8 @@ fun traverse
       not (was_used (L, P)) andalso
         (Unsynchronized.change used (Termtab.map_default (P, Termtab.empty) (Termtab.insert_set L));
          true);
-    (*the proposition of the theorem at D s, a row's place: the stand-in D s ==> D s, or D s*)
+    (*the proposition of the theorem at a place whose form is D s, a row's, a batch's or a stated
+      key's: the stand-in D s ==> D s, or D s*)
     fun standing_key premised Ds =
       canonical (if premised then Logic.mk_implies (Ds, Ds) else Ds);
     val walked = Unsynchronized.ref (Termtab.empty: unit Termtab.table);
@@ -6093,7 +6094,9 @@ fun traverse
       (31.5).  The forward-use rules (28) whose first premise A t matches, for K and its
       ancestors A, are in the same batch.  A batch with a forward-use rule or a repeat counts 1
       and is begun or refused whole, at a node of its place; else it is neither counted nor
-      refused.  A batch is never refused where it is a step at the fact itself: the theorem at
+      refused.  A counted batch is measured by the theorem at its place, also where it continues
+      a kept piece, whose forward-use rules then act on the piece's theorem (continuing).  A batch
+      is never refused where it is a step at the fact itself: the theorem at
       the place is that of a stated node or of one of its entries, whichever node has come to
       it.  Where a kept piece is at the batch's place, the batch runs at that piece's
       continuation (continuing).  resume: the batch continues a stopped one; the keys withheld
@@ -6111,11 +6114,10 @@ fun traverse
         val t = Form.structure_term form;
         val base_name = Concept_Type.base_name thy;
         val P = Form.prop form;
-        val prop = if premised then Logic.mk_implies (P, P) else P;
         (*a kept piece at the place: the batch is its continuation, never a road*)
         val kept_here =
           is_none resume andalso
-          Piece_Ids.defined (#pieces kept) (forward_batch_kind, canonical prop);
+          Piece_Ids.defined (#pieces kept) (forward_batch_kind, standing_key premised P);
         val on_road = road andalso not kept_here;
         (*the forward-use rules that match, under the names not asked on t on this path; the
           predicate concept is always asked: the path keys by the term below the views of major
@@ -6307,7 +6309,7 @@ fun traverse
                   (if premised then entries_of ctxt (Form.formed ctxt (thm ())) else []));
           in (place, Forward_Batch (fact, held, steps ())) end;
       in
-        if counted andalso not (fits (fact_size nd) (Term.size_of_term prop)) andalso
+        if counted andalso not (fits (fact_size nd) (size_of (thm ()))) andalso
           not (own ())
         then
           let val (place, step) = batch () in refuse place step end

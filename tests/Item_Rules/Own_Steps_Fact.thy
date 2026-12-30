@@ -20,8 +20,9 @@ section \<open>At the limits 0, 1 and 2 (3.6)\<close>
 
 text \<open>A relation with two rules; a concept fact with the forward-use rules pb and bq; a fact on an
   instance term, whose count with the estimate is above these limits; a conjunction; a fact with
-  a premise, whose batch stands at the stand-in, larger than the fact.  At each the fact's own
-  steps begin, and nothing behind them: where nothing behind is wanted, no warning\<close>
+  a premise, whose batch stands at the stand-in and is measured by the fact itself (13.2), so
+  that at 0 and 1 the count would stop it.  At each the fact's own steps begin, and nothing
+  behind them: where nothing behind is wanted, no warning\<close>
 
 lemma
   fixes G :: "'a group" and K :: "'a group" and Q :: bool

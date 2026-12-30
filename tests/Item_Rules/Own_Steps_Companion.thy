@@ -339,11 +339,13 @@ text \<open>At the limit 6, comm_monoid zmk leaves one batch for its item, at th
   handed over itself give the same: the companion and group gi \<Longrightarrow> csg (wg gi), not
   kt2 zmk2 \<Longrightarrow> csg (wg gi) (the cost of 1.1).  ki is an instance of kb, so the theory has kb ki,
   and fk was declared before rk_c: kt zmk gives no csg (wk ki), as the table has the companion
-  kb ki of its item ka ki; ka ki handed over gives it (the cost of 1.1).  At the limit 5,
-  comm_monoid zmk2 leaves a piece at monoid (group.monoid gi) \<Longrightarrow> monoid (group.monoid gi) that
-  the item of V handed over continues and the companion does not: a guard of OS10's clause of
-  own_keys, the stand-in of a stated key that is not its entry, and of the reason that section 6
-  of CONCEPT_STRENGTHEN_FIRST_PLAN.md gives for it, holding before OS12 and after\<close>
+  kb ki of its item ka ki; ka ki handed over gives it (the cost of 1.1).  At the limit 4, in a
+  theory where the row Lk is deleted, so that kt's work on zmk2 does not fill the count before the
+  companion's further work, comm_monoid zmk2 leaves a piece at
+  monoid (group.monoid gi) \<Longrightarrow> monoid (group.monoid gi) that the item of V handed over continues
+  and the companion does not: a guard of OS10's clause of own_keys, the stand-in of a stated key
+  that is not its entry, and of the reason that section 6 of CONCEPT_STRENGTHEN_FIRST_PLAN.md
+  gives for it\<close>
 
 lemma True
 proof -
@@ -375,26 +377,32 @@ proof -
             ["V, at the limit 100", route ^ " " ^ s ^ ": kt2 zmk2 \<Longrightarrow> group gi and " ^
               "group gi \<Longrightarrow> csg (wg gi), not kt2 zmk2 \<Longrightarrow> csg (wg gi)", print_new v new]
         end);
-    (*OS10: the stand-in of a stated key that is not its entry (own_keys)*)
+    (*OS10: the stand-in of a stated key that is not its entry (own_keys); Lk deleted*)
     val v_stand_in = "monoid (group.monoid gi) \<Longrightarrow> monoid (group.monoid gi)";
-    val (v5, _, _) = at 5 "comm_monoid zmk2" \<^context>;
-    val (by_item, _, item_said) = at 5 "kt2 zmk2 \<Longrightarrow> monoid (group.monoid gi)" v5;
-    val (by_companion, _, companion_said) = at 5 "kt2 zmk2 \<Longrightarrow> group gi" v5;
+    val no_lk =
+      let val thy = below \<^theory> "Own_Steps_Companion_V" in
+        #2 (Thm.theory_attributes
+          (map (Attrib.attribute_global thy) @{attributes [concept_intro del]}) @{thm Lk} thy)
+        |> Proof_Context.init_global |> Variable.set_body true
+      end;
+    val (v4, _, _) = at 4 "comm_monoid zmk2" no_lk;
+    val (by_item, _, item_said) = at 4 "kt2 zmk2 \<Longrightarrow> monoid (group.monoid gi)" v4;
+    val (by_companion, _, companion_said) = at 4 "kt2 zmk2 \<Longrightarrow> group gi" v4;
     val _ =
-      S1.pass \<^theory> (piece_at v_stand_in v5)
-        ["V, at the limit 5", "comm_monoid zmk2: a piece at " ^ v_stand_in, print_pieces v5];
+      S1.pass \<^theory> (piece_at v_stand_in v4)
+        ["V, at the limit 4", "comm_monoid zmk2: a piece at " ^ v_stand_in, print_pieces v4];
     val _ =
       S1.pass \<^theory>
         (said "concept extraction continued 1 piece" item_said andalso
           not (said "concept extraction did not continue" item_said) andalso
           not (piece_at v_stand_in by_item))
-        ["V, at the limit 5", "the item handed over: it continues the piece at the stand-in of " ^
+        ["V, at the limit 4", "the item handed over: it continues the piece at the stand-in of " ^
           "its own key, none is left there", print_pieces by_item];
     val _ =
       S1.pass \<^theory>
         (said "concept extraction did not continue 1 piece" companion_said andalso
           piece_at v_stand_in by_companion andalso said line companion_said)
-        ["V, at the limit 5", "the companion handed over: it does not continue the piece, " ^
+        ["V, at the limit 4", "the companion handed over: it does not continue the piece, " ^
           "which stays; the line", print_pieces by_companion];
     val (e0, e0_new, _) = at 100 "kt zmk" \<^context>;
     val (k0, k0_new, _) = at 100 "ka ki" \<^context>;

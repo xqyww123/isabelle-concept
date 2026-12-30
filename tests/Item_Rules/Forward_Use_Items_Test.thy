@@ -619,6 +619,16 @@ proof -
   show True ..
 qed
 
+text \<open>Under the row Lk the batch of fc stands at kt zm \<Longrightarrow> concept (cg 3), a place with premises, and
+  is measured by that theorem (13.2).  1, large: at zl, kt's item is moved onto
+  monoid (group.monoid (cg 1125899906842624)), whose base fact has 55 symbols; at the limit 100,
+  comm_monoid zl stores kt zl \<Longrightarrow> comm_monoid (wc 1125899906842624), with nothing stopped or
+  capped and no line.\<close>
+
+axiomatization zl :: "int monoid" where tzl: "tz zl = group.monoid (cg 1125899906842624)"
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms tzl}))\<close>
+
 declare Lk [concept_intro]
 
 lemma
@@ -629,10 +639,62 @@ proof -
     val _ = check "1: under the row Lk, comm_monoid zm stores kt zm \<Longrightarrow> comm_monoid (wc 3)"
       (IT.has_rule (FU.handed ["comm_monoid zm"] \<^context>) "comm_monoid (wc 3)"
         "kt zm \<Longrightarrow> comm_monoid (wc 3)");
+    val product = "comm_monoid (wc 1125899906842624)";
+    val (large, said) = IT.warned (FU.handed_at 100 \<^context>) "comm_monoid zl";
+    val {capped, stopped} = FU.R.destruction_state large;
+    val _ =
+      check ("1, large: at the limit 100, comm_monoid zl stores kt zl \<Longrightarrow> " ^ product ^
+          "; nothing stopped or capped, no line")
+        (IT.has_rule large product ("kt zl \<Longrightarrow> " ^ product) andalso null capped andalso
+          null stopped andalso
+          not (exists (String.isPrefix "concept extraction stopped at its limit") said));
     val _ = finish ();
   \<close>
   show True ..
 qed
+
+text \<open>6: below Big \<dots> \<Longrightarrow> concept (cg 3), whose premise has 91 symbols, rcS gives
+  comm_monoid (wc (Suc \<dots> 3)), 20 symbols larger than concept (cg 3).  The batch there, of the
+  forward-use rule fw and the row Lk, counts; its theorem is 20 symbols larger than the fact, so
+  that at the limit 10 it is refused, though its stand-in is smaller than the fact: a piece is
+  left at it, nothing that it gives is stored, and the line is said.  fw's product has premises,
+  which no table holds; the item of the row under kt (wc (Suc \<dots> 3)) shows what the batch
+  gives.\<close>
+
+consts Big :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" rw :: "nat \<Rightarrow> bool"
+
+axiomatization
+  where rcS: "rc n \<Longrightarrow>
+      comm_monoid (wc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+        (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc n)))))))))))))))))))))"
+    and fw: "comm_monoid (wc n) \<Longrightarrow> rw n"
+
+declare rcS [concept_extraction] and fw [concept_extraction]
+
+lemma
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_stored_base_large_premise.out";
+    val ctxt0 = \<^context>;
+    val wc = "wc (" ^ funpow 20 (fn s => "Suc (" ^ s ^ ")") "3" ^ ")";
+    val (ctxt, said) =
+      IT.warned (FU.handed_at 10 ctxt0) "Big 1000000 2000000 3000000 4000000 \<Longrightarrow> concept (cg 3)";
+    val stand_in = IT.prop ctxt0 ("comm_monoid (" ^ wc ^ ") \<Longrightarrow> comm_monoid (" ^ wc ^ ")");
+    val item = "monoid (tz (" ^ wc ^ "))";
+    val at = "6: Big \<dots> \<Longrightarrow> concept (cg 3) at the limit 10: ";
+    val _ = check (at ^ "fw's batch is refused: a piece at it")
+      (exists (fn (key, _) => key aconv stand_in) (FU.stopped ctxt));
+    val _ = check (at ^ "nothing that it gives: no item under kt (wc (Suc \<dots> 3))")
+      (not (IT.has_rule ctxt item ("kt (" ^ wc ^ ") \<Longrightarrow> " ^ item)));
+    val _ = check (at ^ "the line")
+      (exists (String.isPrefix "concept extraction stopped at its limit") said);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare rcS [concept_extraction del] and fw [concept_extraction del]
 
 declare Lk [concept_intro del]
 
