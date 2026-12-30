@@ -2441,17 +2441,24 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
         val ctxt =
           Proof_Context.init_global thy
           |> fold (Variable.declare_term o Free) fixes
-          |> Proof_Context.add_fixes fixes' |> #2;
+          |> Proof_Context.add_fixes fixes' |> #2
+          |> Whose.put (SOME whose);
         (*the fact of the block is a fact of a statement, as in a context with assumes: indexed
           by its proposition.  It is taken apart whatever auto_concept_extraction says: it is the
           package's own fact, not one that the user states; so it is a safe introduction rule of
           the block (take_in, concept_reasoner.ML).  A fact stated inside the block follows the
-          setting of the user*)
+          setting of the user.  Where the theory has auto_apply_templates_at_context on, it is
+          noted in the header, as the assumptions of context ... begin are, so that a walk that
+          begins at it reads the limit of an opening (design B 38.1); in the block of a concept,
+          where it is an assumption, the templates then apply to it*)
         fun as_statement f ctxt' =
           ctxt'
           |> Config.put auto_extraction true
           |> Proof_Context.set_stmt true
+          |> Proof_Context.set_header
+              (Config.get_global thy Template_Rules.auto_apply_templates_at_context)
           |> f
+          |> Proof_Context.restore_header ctxt'
           |> Proof_Context.restore_stmt ctxt'
           |> Config.restore auto_extraction ctxt';
         val assumed =
@@ -2478,7 +2485,6 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
         |> fold Variable.bind_abbrev (abbrevs_of_block thy whose)
         |> Proof_Context.put_default_fact_qualifiers (lookup_chain thy block)
         |> Config.put Local_Theory.global_form_enabled true
-        |> Whose.put (SOME whose)
       end;
     fun pretty lthy =
       let

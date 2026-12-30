@@ -176,6 +176,40 @@ end
 end
 ML \<open>val _ = \<^assert> (is_none (Concept_Package.block_of \<^context>))\<close>
 
+text \<open>the fact of the block is noted in a context that lies in the block already, and in the
+  header where the theory has auto_apply_templates_at_context on: a function on the facts that a
+  context indexes, as the template rules package has, finds both there\<close>
+
+ML \<open>val at_block_fact = Unsynchronized.ref ([]: (string option * bool) list)\<close>
+setup \<open>
+  Context.theory_map (Proof_Context.Indexed_Facts.add 901 (fn ths => fn ctxt =>
+    (if exists (fn th =>
+        (case Thm.prop_of th of
+          \<^Const_>\<open>Trueprop for \<open>Const (c, _) $ _\<close>\<close> => c = \<^const_name>\<open>pointed\<close>
+        | _ => false)) ths
+     then
+       at_block_fact :=
+         (Concept_Package.block_of ctxt, Proof_Context.is_header ctxt) :: ! at_block_fact
+     else ();
+     ctxt)))
+\<close>
+ML \<open>
+  fun seen_at_block_fact header =
+    let val seen = ! at_block_fact before at_block_fact := [] in
+      not (null seen) andalso
+        forall (fn x => x = (SOME \<^const_name>\<open>pointed\<close>, header)) seen
+    end;
+\<close>
+context pointed begin end
+ML \<open>val _ = \<^assert> (seen_at_block_fact false)\<close>
+declare [[auto_apply_templates_at_context]]
+context pointed begin
+ML \<open>val _ = \<^assert> (not (Proof_Context.is_header \<^context>))\<close>
+end
+declare [[auto_apply_templates_at_context = false]]
+setup \<open>Context.theory_map (Proof_Context.Indexed_Facts.remove' (901, \<^theory>))\<close>
+ML \<open>val _ = \<^assert> (seen_at_block_fact true)\<close>
+
 text \<open>where a context lies, one of three: the block of a concept (above, with the same slot), the
   context of an instance, which the target puts there and concept C's tests cover, or neither\<close>
 
