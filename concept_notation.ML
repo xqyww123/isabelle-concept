@@ -158,6 +158,8 @@ sig
   val key_text: theory -> string -> string option -> string
   val notations: Proof.context -> {names: bool} -> (string * candidate list) list
   val key_lines: Proof.context -> string * candidate list -> string list
+  val abbrevs: Proof.context -> (indexname * term) list
+  val abbrevs_lines: Proof.context -> (indexname * term) list -> string list
   val notation_lines: Proof.context -> {names: bool} -> string list
   val notations_text: Proof.context -> {names: bool} -> string
   val separate_terms: int list -> Proof.context -> Proof.context
@@ -6477,12 +6479,15 @@ fun notations ctxt {names} =
 (*The lines of a key with its candidates in the list: one candidate on one line, key, type and
   term; else the key on a line of its own, and each candidate on its own line below, the arrows
   aligned.  Terms in the stock form, the key excluded, so that a name's own reading prints with
-  its long name.  What the type has of its own follows again where k\<^sub>\<emptyset> can be written, under
-  the annotation with \<^sub>\<emptyset>: what reading k\<^sub>\<emptyset> gives (8.7).*)
+  its long name; no term binding folded in.  What the type has of its own follows again where
+  k\<^sub>\<emptyset> can be written, under the annotation with \<^sub>\<emptyset>: what reading k\<^sub>\<emptyset> gives (8.7).*)
 fun key_lines ctxt (key, cands) =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val stock = Config.put folding false ctxt;
+    val stock =
+      ctxt
+      |> Config.put folding false
+      |> Config.put Show_Term_Bindings.show_term_bindings false;
     val arrow = "  \<leadsto>  ";
     val key_text = if is_symbol_key key then annotation (#template (the (registration thy key))) else key;
     val ctxt' = if is_symbol_key key then stock else Proof_Context.exclude_consts (Symset.make [key]) stock;
@@ -6502,8 +6507,45 @@ fun key_lines ctxt (key, cands) =
     (if null own then [] else lines (key_annotation_with thy Emptyset_Index key cartouche) own)
   end;
 
-(*the lines of the list*)
-fun notation_lines ctxt names = maps (key_lines ctxt) (notations ctxt names);
+(*The block's term abbreviations (+ abbrevs), each where the context still binds its name to the
+  block's term, by the name as written.  The block binds them as Variable.bind_abbrev does,
+  closed.*)
+fun abbrevs ctxt =
+  let
+    val binds = Variable.binds_of ctxt;
+    fun bound (xi, t) =
+      (case Vartab.lookup binds xi of
+        SOME (_, u) => u aconv Term.close_schematic_term t
+      | NONE => false);
+  in
+    filter bound (Concept_Package.block_abbrevs ctxt)
+    |> map (fn b => (Term.string_of_vname (#1 b), b))
+    |> sort (string_ord o apply2 #1) |> map #2
+  end;
+
+(*The lines of the given term abbreviations: "abbrevs" before the first, the others aligned under
+  its name; each term as it prints here, on one line, no term binding folded in; a line break of
+  the printed term itself indented to where the term starts*)
+fun abbrevs_lines _ [] = []
+  | abbrevs_lines ctxt bs =
+      let
+        val ctxt' = Config.put Show_Term_Bindings.show_term_bindings false ctxt;
+        val keyword = "abbrevs ";
+        fun line (i, (xi, t)) =
+          let
+            val head =
+              (if i = 0 then keyword else Symbol.spaces (size keyword)) ^
+                Term.string_of_vname xi ^ " = ";
+          in
+            (case split_lines (line_of_term ctxt' t) of
+              [l] => head ^ l
+            | ls => head ^ space_implode ("\n" ^ Symbol.spaces (width head)) ls)
+          end;
+      in map_index line bs end;
+
+(*the lines of the list: the keys', then the block's term abbreviations*)
+fun notation_lines ctxt names =
+  maps (key_lines ctxt) (notations ctxt names) @ abbrevs_lines ctxt (abbrevs ctxt);
 
 (*what print_concept_notations prints (12.7 where there is nothing to list)*)
 fun notations_text ctxt {names} =

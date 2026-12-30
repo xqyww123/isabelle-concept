@@ -772,4 +772,281 @@ val _ = prints ctxt "lfold\<^bsub>sgrp G\<^esub> g xs"
   (Syntax.read_term ctxt "monoid.lfold (sgrp.monoid (G :: int sgrp)) (g :: int \<Rightarrow> int) xs");
 \<close>
 
+
+section \<open>The block's term abbreviations in the list (8.7, 12.7)\<close>
+
+text \<open>The list ends with the term abbreviations that the block's header gives, for either value
+  of names, each where the context still binds its name to the block's term: one line each, by
+  name, the first after abbrevs, the others aligned under its name; the term as it prints there.
+  No term of the list, the key lines included, is written through a term binding.\<close>
+
+concept 'a amon = acar :: "'a set" + amul :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<otimes>\<close> 70) + aone :: 'a
+  + abbrevs ?N = "{x \<in> acar. x \<noteq> aone}" and ?C = acar
+
+ML \<open>
+fun abbrev_lines ctxt bs =
+  map Protocol_Message.clean_output
+    (Print_Mode.setmp [] (fn () => Concept_Notation.abbrevs_lines ctxt bs) ());
+fun listed_abbrevs ctxt = abbrev_lines ctxt (Concept_Notation.abbrevs ctxt);
+(*the right-hand side of a line, read in ctxt, is the term of the abbreviation*)
+fun reads_back ctxt (line, (_, t)) =
+  let val rhs = Substring.string (#2 (Substring.position " = " (Substring.full line)))
+  in Syntax.read_term ctxt (unprefix " = " rhs) aconv t end;
+val amon_key = "infixl \<open>\<otimes>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  amon.amul \<S>";
+val amon_abbrevs =
+  ["abbrevs ?C = acar",
+   "        ?N = {x \<in> acar. x \<noteq> aone}"];
+val rebound = ["abbrevs ?N = {x \<in> acar. x \<noteq> aone}"];
+
+(*outside a block: none, also on a structure of the concept*)
+val _ = check "outside a block: no term abbreviations" (null (Concept_Notation.abbrevs \<^context>));
+val ([_], ctxt) =
+  Proof_Context.add_fixes [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a amon\<close>, NoSyn)] \<^context>;
+val ctxt = Proof_Context.read_bracket [("G", SOME "'a amon")] ctxt;
+val _ = check ("outside a block, a structure of amon: " ^ listed ctxt false)
+  (listed ctxt false = "infixl \<open>\<otimes>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  amon.amul G");
+\<close>
+
+context amon
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = keep_list "amon, term abbreviations" (listed ctxt false);
+val _ = keep_list "amon, term abbreviations, names" (listed ctxt true);
+(*after the key lines, by name, for either value of names*)
+val _ = check ("the list in amon's block: " ^ listed ctxt false)
+  (listed ctxt false = cat_lines (amon_key :: amon_abbrevs));
+val _ = check ("the list in amon's block, names: " ^ listed ctxt true)
+  (listed ctxt true = cat_lines
+    ([amon_key,
+      "acar    'a set  \<leadsto>  amon.acar \<S>",
+      "amul    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  amon.amul \<S>",
+      "aone    'a  \<leadsto>  amon.aone \<S>"] @ amon_abbrevs));
+(*the exports: the listed ones with their terms as checked; the lines of a selection, whose first
+  carries abbrevs; notation_lines, the key lines and then these*)
+val bs = Concept_Notation.abbrevs ctxt;
+val acar =
+  Const (\<^const_name>\<open>amon.acar\<close>, \<^typ>\<open>'a amon \<Rightarrow> 'a set\<close>) $
+    Free ("\<S>", \<^typ>\<open>'a amon\<close>);
+val _ = check "the listed term abbreviations"
+  (map #1 bs = [("C", 0), ("N", 0)] andalso #2 (hd bs) aconv acar);
+val _ = check "each right-hand side reads back"
+  (forall (reads_back ctxt) (listed_abbrevs ctxt ~~ bs));
+val _ = check "a selection" (abbrev_lines ctxt [nth bs 1] = rebound);
+val _ = check "no selection" (null (Concept_Notation.abbrevs_lines ctxt []));
+(*the control: with term bindings shown, the term of ?N prints through ?C*)
+val _ = check ("the control: " ^ print ctxt (#2 (nth bs 1)))
+  (print ctxt (#2 (nth bs 1)) = "{x \<in> ?C. x \<noteq> aone}");
+\<close>
+
+text \<open>A structure of the same type before the block's: there the block's terms are written on
+  the block's structure.\<close>
+
+context fixes H :: "'a amon" (structure)
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val got = listed_abbrevs ctxt;
+val _ = keep_list "amon, a structure of the same type before the block's" (cat_lines got);
+val _ = check ("a structure of the same type before the block's: " ^ cat_lines got)
+  (got =
+    ["abbrevs ?C = acar\<^bsub>\<S>\<^esub>",
+     "        ?N = {x \<in> acar\<^bsub>\<S>\<^esub>. x \<noteq> aone\<^bsub>\<S>\<^esub>}"]);
+val _ = check "there each right-hand side reads back"
+  (forall (reads_back ctxt) (got ~~ Concept_Notation.abbrevs ctxt));
+\<close>
+
+end
+
+text \<open>A name rebound by let, by the abbrevs of a statement or of a context, or unbound: its line
+  is left out there.  Bound to the block's term again by let: listed.  The other bindings are
+  never listed.\<close>
+
+lemma True
+proof -
+  let ?C = "UNIV :: 'a set" and ?z = aone
+  ML_val \<open>
+    val got = listed_abbrevs \<^context>;
+    val _ = check ("let rebinds ?C: " ^ cat_lines got) (got = rebound);
+  \<close>
+  let ?C = acar
+  ML_val \<open>
+    val _ = check "let binds ?C to the block's term" (listed_abbrevs \<^context> = amon_abbrevs);
+    val _ = check "?N unbound"
+      (listed_abbrevs (Variable.unbind_term ("N", 0) \<^context>) = ["abbrevs ?C = acar"]);
+  \<close>
+  show True ..
+qed
+
+lemma "acar = acar" (is "?C")
+proof -
+  ML_val \<open>
+    val got = listed_abbrevs \<^context>;
+    val _ = check ("(is ?C) rebinds ?C: " ^ cat_lines got) (got = rebound);
+  \<close>
+  show ?C by (rule refl)
+qed
+
+lemma "acar = acar" (is "?C = _")
+proof -
+  ML_val \<open>
+    val got = listed_abbrevs \<^context>;
+    val _ = check ("(is ?C = _) binds ?C to the block's term: " ^ cat_lines got) (got = amon_abbrevs);
+  \<close>
+  show ?thesis by (rule refl)
+qed
+
+lemma abbrevs ?C = "{aone}" and ?K = aone
+  shows True
+proof -
+  ML_val \<open>
+    val got = listed_abbrevs \<^context>;
+    val _ = check ("a statement's abbrevs rebinds ?C: " ^ cat_lines got) (got = rebound);
+  \<close>
+  show True ..
+qed
+
+context abbrevs ?C = "{aone}"
+begin
+
+ML \<open>
+val got = listed_abbrevs \<^context>;
+val _ = check ("a context's abbrevs rebinds ?C: " ^ cat_lines got) (got = rebound);
+\<close>
+
+end
+
+end
+
+ML \<open>
+(*printed when the block is opened, after the key lines; not in a batch build*)
+val _ =
+  let
+    val shown = outputs true \<^theory> "context amon begin end";
+    val batch = outputs false \<^theory> "context amon begin end";
+  in
+    check ("shown: amon's block:\n" ^ cat_lines shown)
+      (String.isSuffix (cat_lines (amon_key :: amon_abbrevs)) (List.last shown));
+    check ("shown in a batch build: amon's block:\n" ^ cat_lines batch)
+      (not (exists (String.isSubstring "abbrevs ?C") batch))
+  end;
+\<close>
+
+text \<open>Inherited: the parent's on the child's structure, a name the child binds again once, with
+  the child's term.\<close>
+
+concept 'a agrp = "'a amon" + ainv :: "'a \<Rightarrow> 'a" + abbrevs ?I = "ainv aone" and ?C = "{aone}"
+
+context agrp
+begin
+
+ML \<open>
+val _ = keep_list "agrp" (listed \<^context> false);
+val _ = check ("the list in agrp's block: " ^ listed \<^context> false)
+  (listed \<^context> false = cat_lines
+    [amon_key,
+     "abbrevs ?C = {aone}",
+     "        ?I = ainv aone",
+     "        ?N = {x \<in> acar. x \<noteq> aone}"]);
+\<close>
+
+end
+
+text \<open>An instance context: the concept's on the instance; in a nested one, the instance's, which
+  shadow the host's of the same name, then the host's.\<close>
+
+concept_instance anat: amon where acar = UNIV amul = "(+)" aone = "0 :: nat" by -
+
+context anat
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = keep_list "anat" (listed ctxt false);
+val _ = check ("the list in an instance context: " ^ listed ctxt false)
+  (listed ctxt false = cat_lines
+    ["infixl \<open>\<otimes>\<close> 70    nat \<Rightarrow> nat \<Rightarrow> nat  \<leadsto>  amon.amul anat",
+     "abbrevs ?C = acar",
+     "        ?N = {x \<in> acar. x \<noteq> aone}"]);
+val _ = check "each right-hand side in an instance context reads back"
+  (forall (reads_back ctxt) (listed_abbrevs ctxt ~~ Concept_Notation.abbrevs ctxt));
+\<close>
+
+end
+
+concept_instance (in agrp) ai: amon where acar = "{aone}" amul = "\<lambda>x y. x" aone = "aone" by -
+
+context agrp.ai
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = keep_list "agrp.ai" (cat_lines (listed_abbrevs ctxt));
+val bs = Concept_Notation.abbrevs ctxt;
+val _ = check "the term abbreviations of a nested instance"
+  (map #1 bs = [("C", 0), ("I", 0), ("N", 0)] andalso
+    eq_list (op aconv) (map #2 bs,
+      map (Syntax.read_term ctxt)
+        ["amon.acar (agrp.ai \<S>)",
+         "agrp.ainv \<S> (amon.aone (agrp.amon \<S>))",
+         "{x \<in> amon.acar (agrp.ai \<S>). x \<noteq> amon.aone (agrp.ai \<S>)}"]));
+val _ = check "each right-hand side in a nested instance context reads back"
+  (forall (reads_back ctxt) (listed_abbrevs ctxt ~~ bs));
+\<close>
+
+end
+
+text \<open>A key line whose term has the term of a term abbreviation inside: in the stock form, not
+  written through its name.\<close>
+
+axiomatization amk :: "'a set \<Rightarrow> 'a amon"
+
+concept 'a apair = aset :: "'a set" + assumes apair_mk: "amon (amk aset)"
+  + abbrevs ?M = "amk aset"
+
+context apair
+begin
+
+ML \<open>
+val ctxt = \<^context>;
+val amul_M =
+  Const (\<^const_name>\<open>amon.amul\<close>, \<^typ>\<open>'a amon \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>) $
+    (Const (\<^const_name>\<open>amk\<close>, \<^typ>\<open>'a set \<Rightarrow> 'a amon\<close>) $
+      (Const (\<^const_name>\<open>apair.aset\<close>, \<^typ>\<open>'a apair \<Rightarrow> 'a set\<close>) $
+        Free ("\<S>", \<^typ>\<open>'a apair\<close>)));
+(*the control: in the stock form, with term bindings shown, the term prints through ?M*)
+val stock = Config.put Concept_Notation.folding false ctxt;
+val _ = check ("the control: " ^ print stock amul_M) (print stock amul_M = "amon.amul ?M");
+val _ = keep_list "apair" (listed ctxt false);
+val _ = check ("the list in apair's block: " ^ listed ctxt false)
+  (listed ctxt false = cat_lines
+    ["infixl \<open>\<otimes>\<close> 70    'a \<Rightarrow> 'a \<Rightarrow> 'a  \<leadsto>  amon.amul (amk (apair.aset \<S>))",
+     "abbrevs ?M = amk aset"]);
+\<close>
+
+end
+
+text \<open>Term abbreviations alone are something to list (12.7), with and without !; without them a
+  block with names only has the first sentence.\<close>
+
+concept abare = an :: nat + abbrevs ?k = "an + 1" and ?e = "[]" and ?n = "length []"
+concept anone = am :: nat
+
+ML \<open>
+val bare_abbrevs = ["abbrevs ?e = []", "        ?k = an + 1", "        ?n = length []"];
+val _ = check "term abbreviations alone"
+  (outputs false \<^theory> "print_concept_notations abare" = [cat_lines bare_abbrevs]);
+val _ = check "term abbreviations alone, with !"
+  (outputs false \<^theory> "print_concept_notations! abare" =
+    [cat_lines ("an    nat  \<leadsto>  abare.an \<S>" :: bare_abbrevs)]);
+val _ = check "names alone"
+  (outputs false \<^theory> "print_concept_notations anone" =
+    ["No concept symbols in this context. You may want to use \"print_concept_notations!\" " ^
+      "to print the names of components, definitions and instances"]);
+val _ = check "names alone, with !"
+  (outputs false \<^theory> "print_concept_notations! anone" = ["am    nat  \<leadsto>  anone.am \<S>"]);
+\<close>
+
 end
