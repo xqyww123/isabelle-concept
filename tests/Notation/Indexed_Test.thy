@@ -100,6 +100,18 @@ val _ = check "without a structure nothing provides it"
   (is_some (message (fn () => Syntax.read_term ctxt "(x::'a) \<odot> y")));
 \<close>
 
+text \<open>A theorem's structure of the library's type prints with its structure: the schematic
+  more type of \<open>?H\<close> is not in the type of the operation.\<close>
+
+lemma mmul_scheme: "P (mmul H x y) \<Longrightarrow> P (mmul H x y)"
+  by assumption
+
+ML \<open>
+val mmul_scheme_printed = print \<^context> (Thm.prop_of @{thm mmul_scheme});
+val _ = check ("a schematic type variable in the structure's type only, got " ^ mmul_scheme_printed)
+  (String.isSubstring "?x \<odot>\<^bsub>?H\<^esub> ?y" mmul_scheme_printed);
+\<close>
+
 context mag
 begin
 ML \<open>

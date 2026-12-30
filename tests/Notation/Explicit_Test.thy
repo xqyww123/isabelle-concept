@@ -702,4 +702,33 @@ val _ = check ("a schematic variable typed alone at its type, got " ^ epr_half_p
   (String.isSubstring "half\<^bsub>epr (0, ?z)\<^esub> 3" epr_half_printed);
 \<close>
 
+text \<open>A theorem's structure with a schematic type variable that the type of the operation lacks
+  prints as it does with its types fixed.  In efstx_oop and efstx_eom_oop, \<open>?'b\<close> of \<open>?z\<close> is in the
+  term of the structure only; \<open>efstx (eom ?n) ?z\<close> is not fixed by its variables.  In tw1_two,
+  \<open>?'a\<close> is in \<open>?'a tw1\<close>, the type of the structure \<open>?T\<close>, but not in \<open>nat\<close>, the type of the
+  operation.\<close>
+
+consts efstx :: "'a om \<Rightarrow> 'b \<Rightarrow> 'a om"
+
+lemma efstx_oop: "P (om.oop (efstx (G::'a om) z) x y) \<Longrightarrow> P (om.oop (efstx G z) x y)"
+  by assumption
+
+lemma efstx_eom_oop: "P (om.oop (efstx (eom n) z) x y) \<Longrightarrow> P (om.oop (efstx (eom n) z) x y)"
+  by assumption
+
+lemma tw1_two: "P (tw1.two T) \<Longrightarrow> P (tw1.two T)"
+  by assumption
+
+ML \<open>
+val efstx_oop_printed = print \<^context> (Thm.prop_of @{thm efstx_oop});
+val _ = check ("a type variable in the structure's term only, got " ^ efstx_oop_printed)
+  (String.isSubstring "?x \<boxplus>\<^bsub>efstx ?G ?z\<^esub> ?y" efstx_oop_printed);
+val efstx_eom_oop_printed = print \<^context> (Thm.prop_of @{thm efstx_eom_oop});
+val _ = check ("the same, the structure typed alone, got " ^ efstx_eom_oop_printed)
+  (String.isSubstring "?x \<boxplus>\<^bsub>efstx (eom ?n) ?z\<^esub> ?y" efstx_eom_oop_printed);
+val tw1_two_printed = print \<^context> (Thm.prop_of @{thm tw1_two});
+val _ = check ("a type variable in the structure's type only, got " ^ tw1_two_printed)
+  (String.isSubstring "two\<^bsub>?T\<^esub>" tw1_two_printed);
+\<close>
+
 end

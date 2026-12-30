@@ -1578,6 +1578,13 @@ fun unifier thy (T, U) =
   let val U' = apart T U
   in try (Sign.typ_unify thy (T, U')) (Vartab.empty, Int.max (Term.maxidx_of_typ T, Term.maxidx_of_typ U')) end;
 
+(*T, apart from the type U of a structure, unified with U; matched where U is an instance, so
+  that the structure keeps its own type variables, as printing needs; maxidx: the greatest index
+  of both*)
+fun structure_unifier thy (T, U) maxidx =
+  (Sign.typ_match thy (T, U) Vartab.empty, maxidx)
+    handle Type.TYPE_MATCH => Sign.typ_unify thy (T, U) (Vartab.empty, maxidx);
+
 (*the term obj is the term pat at an instance of its types*)
 fun term_instance thy (obj, pat) =
   let
@@ -1591,16 +1598,16 @@ fun term_instance thy (obj, pat) =
   in can (fn () => mtch (obj, pat) Vartab.empty) () end;
 
 (*the entries of the concept c with the key, on a structure K: the concept's type arguments,
-  apart from every type variable of K, unified with the type of K, \<S> the term K at the unified
-  type (the type of K has schematic variables where K has copies, R6.2); with each the
-  instantiation of the types of K, under which K occurs in the entry*)
+  apart from every type variable of K, unified with the type of K (structure_unifier), \<S> the
+  term K at the unified type (the type of K has schematic variables where K has copies, R6.2);
+  with each the instantiation of the types of K, under which K occurs in the entry*)
 fun entries_on ctxt c key K =
   let
     val thy = Proof_Context.theory_of ctxt;
     val k = Term.maxidx_of_term K + 1;
     val params = Term.map_atyps (fn TFree (a, S) => TVar ((a, k), S) | U => U);
     val scheme = params (#scheme (Concept_Type.the_info thy c));
-    val (tyenv, maxidx) = Sign.typ_unify thy (scheme, fastype_of K) (Vartab.empty, k);
+    val (tyenv, maxidx) = structure_unifier thy (scheme, fastype_of K) k;
     val inst = Envir.norm_type tyenv;
     val S = Term.map_types (params #> inst) (structure_of thy c);
     val K' = Term.map_types inst K;
@@ -1718,7 +1725,7 @@ fun indexed_on ctxt key K =
             val T = Logic.incr_tvar (Term.maxidx_of_term K + 1) (const_type thy c);
             val maxidx = Int.max (Term.maxidx_of_term K, Term.maxidx_of_typ T);
           in
-            (case try (Sign.typ_unify thy (domain_type T, fastype_of K)) (Vartab.empty, maxidx) of
+            (case try (structure_unifier thy (domain_type T, fastype_of K)) maxidx of
               SOME (tyenv, _) =>
                 let val inst = Envir.norm_type tyenv
                 in SOME (Const (c, inst T) $ Term.map_types inst K, c, NONE, inst) end
@@ -2622,7 +2629,8 @@ fun of_operands thy copy_types g = (the (after_copies thy copy_types g), NONE);
 
 (* the final check: what an occurrence that no type decided is reported as *)
 
-(*a candidate's term at the type tau, an instance of its pattern*)
+(*a candidate's term at the type tau, an instance of its pattern; the type variables that only
+  the term has apart from those of tau*)
 fun at_type thy ({term, ...}: candidate) tau =
   let
     val k = Term.maxidx_of_typ tau + 1;
@@ -5700,13 +5708,15 @@ fun read_search_pattern ctxt0 s =
 (* the reading when the type is known (E2) *)
 
 (*what the occurrence of type tau reads as among these candidates: the matching ones that no
-  matching one comes before, if they agree; their typed term at tau*)
+  matching one comes before, if they agree; their typed term at tau.  Only printing asks it: the
+  type variables only the term has stay as they are; where the term holds the printed term's
+  structure, they are its own.*)
 fun reading_at thy key (cands: candidate list) tau =
   let
     val matching = filter (matches thy tau) cands;
     val winners = filter (fn g => not (exists (fn h => precedes thy key h g) matching)) matching;
   in
-    (case map (fn g => at_type thy g tau) winners of
+    (case map (fn g => Envir.expand_atom tau (pattern_of g, #term g)) winners of
       t :: ts =>
         if forall (fn u => u aconv t) ts then SOME (t, hd winners) else NONE
     | [] => NONE)
