@@ -176,6 +176,7 @@ sig
   val check_instance_name: binding -> Proof.context -> unit
   val check_family_name: binding -> Proof.context -> unit
   val block_of: Proof.context -> string option
+  val block_abbrevs: Proof.context -> (indexname * term) list
   val pretty_constant: theory -> string -> Pretty.T
   val pretty_constants: theory -> header -> Pretty.T
 end;
@@ -2399,7 +2400,7 @@ structure Block_Printed = Hooks(type arg = local_theory type state = Pretty.T li
 fun block_of ctxt = (case place_of ctxt of In_Concept name => SOME name | _ => NONE);
 
 (*In a nested instance the instance's bindings shadow those of the host.*)
-fun block_abbrevs thy whose =
+fun abbrevs_of_block thy whose =
   let
     fun bindings prop =
       let val (C, _, K) = the (dest_fact thy prop) in abbrevs_of thy C K end;
@@ -2420,6 +2421,13 @@ fun block_abbrevs thy whose =
                   in abbrevs_of thy C (hd params) end);
           in distinct (eq_fst (op =)) (bindings (Thm.concl_of rule) @ host) end)
   end;
+
+(*the term bindings that the block in which ctxt lies is opened with, as checked; none outside a
+  block*)
+fun block_abbrevs ctxt =
+  (case Whose.get ctxt of
+    SOME whose => abbrevs_of_block (Proof_Context.theory_of ctxt) whose
+  | NONE => []);
 
 fun target (block as {whose, path, name, fixes, errors, ...}: block)
     : Named_Target.other_target =
@@ -2467,7 +2475,7 @@ fun target (block as {whose, path, name, fixes, errors, ...}: block)
               end);
       in
         assumed
-        |> fold Variable.bind_abbrev (block_abbrevs thy whose)
+        |> fold Variable.bind_abbrev (abbrevs_of_block thy whose)
         |> Proof_Context.put_default_fact_qualifiers (lookup_chain thy block)
         |> Config.put Local_Theory.global_form_enabled true
         |> Whose.put (SOME whose)

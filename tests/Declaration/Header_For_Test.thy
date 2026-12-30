@@ -355,6 +355,15 @@ lemma poly: "(?xs :: nat list, ?xs :: bool list) = ([], [])" by (rule refl)
 lemma inner: abbrevs ?p = "True" shows "?p" by (rule TrueI)
 lemma outer: "?p = ab_next ab_point" by (rule refl)
 
+ML \<open>
+(*Concept_Package.block_abbrevs: each name of the header once, each bound in the block*)
+val bs = Concept_Package.block_abbrevs \<^context>;
+val _ = \<^assert> (eq_set (op =) (map #1 bs,
+  [("old", 0), ("op", 0), ("p", 0), ("saved", 3), ("self", 0), ("xs", 0)]));
+val _ = \<^assert> (not (has_duplicates (op =) (map #1 bs)));
+val _ = \<^assert> (forall (Vartab.defined (Variable.binds_of \<^context>) o #1) bs);
+\<close>
+
 end
 
 lemma (in ab_root) unchanged: "?p = ab_next ab_point" by (rule refl)
@@ -440,6 +449,17 @@ concept_instance (in ab_host) nested: ab_data where ab_n = "ab_k" (transparent) 
 context ab_host.nested begin
 lemma instance_first: "?n = ab_data.ab_n (ab_host.nested \<S>)" by (rule refl)
 lemma host_binding: "?host = ab_host.ab_k \<S>" by (rule refl)
+ML \<open>
+(*the instance's ?n shadows the host's ?n = True; the host's ?host stays; outside, none*)
+val bs = Concept_Package.block_abbrevs \<^context>;
+val _ = \<^assert> (length (filter (equal ("n", 0) o #1) bs) = 1);
+val _ = \<^assert> (case AList.lookup (op =) bs ("n", 0) of
+    SOME (Const (\<^const_name>\<open>True\<close>, _)) => false
+  | SOME _ => true
+  | NONE => false);
+val _ = \<^assert> (AList.defined (op =) bs ("host", 0));
+val _ = \<^assert> (null (Concept_Package.block_abbrevs (Proof_Context.init_global \<^theory>)));
+\<close>
 end
 
 concept_instance (in ab_host) shifted: ab_data
