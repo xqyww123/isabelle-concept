@@ -276,6 +276,21 @@ val _ = CTest.check "C4 i4.r_sym: under concept i4, a sym rule"
 \<close>
 
 
+section \<open>D4: also on the copy under the condition (CONCEPT_IMPORT_TRANS_SYM_PLAN.md, Part B)\<close>
+
+lemma d4_chain: assumes "myr4 a b" "myr4 b c" "myr4 c d" and q: "concept i4" shows "myr4 a d"
+proof -
+  note assms(1) also note assms(2) also note assms(3)
+  ML_val \<open>
+    val _ = CTest.check "D4 i4: one step of also gives concept i4 ==> myr4 a c"
+      (case @{thms calculation} of
+        [th] => Thm.prop_of th aconv \<^prop>\<open>concept i4 \<Longrightarrow> myr4 a c\<close>
+      | _ => false);
+  \<close>
+  finally show ?thesis using q .
+qed
+
+
 section \<open>C18: the engine's lookups at C4\<close>
 
 ML \<open>
@@ -780,6 +795,33 @@ val _ = CTest.check "C19 the two sides: neither has the copy as a rule"
    not (exists (fn th => CTest.is_rule (Proof_Context.init_global c19_instance) "trans" th)
      (the_list (CTest.named c19_ctxt "i19.c19"))));
 \<close>
+
+
+section \<open>D11: a plain rule beside a later copy under the condition (Part B, cost B9)\<close>
+
+text \<open>declared again, the copy at i4 comes in front of the plain rule, as the copy from the second
+  parent does at a merge; also takes the plain rule all the same\<close>
+
+lemma myr4_trans [trans]: "myr4 x y \<Longrightarrow> myr4 y z \<Longrightarrow> myr4 x z" sorry
+
+declare i4.r_trans [trans]
+
+ML \<open>
+val _ = CTest.check "D11 i4: the copy is in front of myr4_trans"
+  (c9_before \<^context> (the (CTest.named \<^context> "i4.r_trans")) @{thm myr4_trans});
+\<close>
+
+lemma d11_chain: assumes "myr4 a b" "myr4 b c" "myr4 c d" shows "myr4 a d"
+proof -
+  note assms(1) also note assms(2) also note assms(3)
+  ML_val \<open>
+    val _ = CTest.check "D11 i4: one step of also gives myr4 a c"
+      (case @{thms calculation} of
+        [th] => Thm.prop_of th aconv \<^prop>\<open>myr4 a c\<close>
+      | _ => false);
+  \<close>
+  finally show ?thesis .
+qed
 
 ML \<open>CTest.finish ()\<close>
 

@@ -853,4 +853,315 @@ local_setup \<open>fn lthy =>
     (not (can (simps_results lthy) ["z \<in> stl.ln car z S"]));
    lthy)\<close>
 
+
+section \<open>also and finally: a trans rule is picked by its first own premise\<close>
+
+text \<open>The calculation and the new fact fill the own premises of the rule; its concept premises
+  stay on the result, each once.  Every rule with concept premises moves, stored or given in the
+  text; the stored ones are tried after all others (CONCEPT_IMPORT_TRANS_SYM_PLAN.md, Part B)\<close>
+
+ML \<open>
+  (*the calculation that also makes of the facts in turn, the rules given from the second step
+    on, in a proof of True*)
+  fun calculation ctxt rules facts =
+    let
+      fun also rules fact =
+        Proof.note_thmss [(Binding.empty_atts, [([fact], [])])] #>
+        Calculation.also rules #> Seq.the_result "also";
+    in
+      Proof.theorem NONE (K I) [[(\<^prop>\<open>True\<close>, [])]]
+        (fold (fold Thm.declare_hyps o Thm.chyps_of) facts ctxt)
+      |> Proof.proof (SOME (Method.succeed_text, Position.no_range)) |> Seq.the_result "proof"
+      |> also NONE (hd facts) |> fold (also rules) (tl facts)
+      |> Calculation.check |> the |> the_single
+    end;
+
+  fun calculates ctxt rules facts prop =
+    Thm.prop_of (calculation ctxt rules facts) aconv Syntax.read_prop ctxt prop;
+
+  fun is_trans_rule ctxt th =
+    exists (fn rule => Thm.eq_thm_prop (rule, th)) (Calculation.get_trans_rules ctxt);
+
+  (*facts read together, so that a variable has one type in all of them*)
+  fun assumed_props ctxt props =
+    map (Thm.assume o Thm.cterm_of ctxt) (Syntax.read_props ctxt props);
+
+  (*in a block: one step gives the conclusion under the concept fact, and . alone leaves it*)
+  fun block_checks name ctxt facts (concept_fact, concl) =
+    let val calc = calculation ctxt NONE (assumed_props ctxt facts) in
+      check (name ^ ": one step gives the conclusion under the concept fact")
+        (Thm.prop_of calc aconv Syntax.read_prop ctxt (concept_fact ^ " \<Longrightarrow> " ^ concl));
+      check (name ^ ": . alone leaves the concept fact")
+        (eq_list (op aconv)
+          (subgoals (run ctxt [calc] "this" [concl]), [Syntax.read_prop ctxt concept_fact]))
+    end;
+\<close>
+
+concept 'a ord = le :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes le_tr: "le x y \<Longrightarrow> le y z \<Longrightarrow> le x z"
+
+context ord
+begin
+
+lemma le_trans [trans]: "le x y \<Longrightarrow> le y z \<Longrightarrow> le x z"
+  using ord_axiom by (rule le_tr)
+
+ML \<open>
+  val _ =
+    block_checks "D2 the declaring block" \<^context> ["le a b", "le b c"] ("ord \<S>", "le a c");
+\<close>
+
+lemma d2_declaring_using: "le a b \<Longrightarrow> le b c \<Longrightarrow> le a c"
+proof -
+  assume 1: "le a b" and 2: "le b c"
+  note 1 also note 2
+  finally show ?thesis using ord_axiom .
+qed
+
+lemma d2_declaring_simp: "le a b \<Longrightarrow> le b c \<Longrightarrow> le a c"
+proof -
+  assume 1: "le a b" and 2: "le b c"
+  note 1 also note 2
+  finally show ?thesis by simp
+qed
+
+end
+
+ML \<open>
+  fun d1_context ctxt =
+    fixed (("L", \<^typ>\<open>nat ord\<close>) :: map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c", "d"]) ctxt;
+  val ctxt = d1_context \<^context>;
+  val le_ab = assumed ctxt "ord.le L a b";
+  val le_bc = assumed ctxt "ord.le L b c";
+  val le_cd = assumed ctxt "ord.le L c d";
+  val _ = check "D1 a variable structure: one step gives ord L ==> le L a c"
+    (calculates ctxt NONE [le_ab, le_bc] "ord L \<Longrightarrow> ord.le L a c");
+  val _ = check "D1 a variable structure: two steps, ord L still once"
+    (calculates ctxt NONE [le_ab, le_bc, le_cd] "ord L \<Longrightarrow> ord.le L a d");
+  val _ = check "D3 also (ord.le_trans): as D1"
+    (calculates ctxt (SOME @{thms ord.le_trans}) [le_ab, le_bc] "ord L \<Longrightarrow> ord.le L a c");
+\<close>
+
+lemma d1: assumes o: "ord L" and 1: "ord.le L a b" and 2: "ord.le L b c" shows "ord.le L a c"
+proof -
+  note 1 also note 2
+  finally show ?thesis using o .
+qed
+
+context ord
+begin
+
+ML \<open>
+  val _ =
+    block_checks "D2 a block opened again" \<^context> ["le a b", "le b c"] ("ord \<S>", "le a c");
+\<close>
+
+lemma d2_again_using: "le a b \<Longrightarrow> le b c \<Longrightarrow> le a c"
+proof -
+  assume 1: "le a b" and 2: "le b c"
+  note 1 also note 2
+  finally show ?thesis using ord_axiom .
+qed
+
+lemma d2_again_simp: "le a b \<Longrightarrow> le b c \<Longrightarrow> le a c"
+proof -
+  assume 1: "le a b" and 2: "le b c"
+  note 1 also note 2
+  finally show ?thesis by simp
+qed
+
+end
+
+text \<open>D5: the same rule written with its concept premise second is an entry of its own, as in
+  stock.  Its structure variable is named \<open>\<S>\<close>, so that the form also resolves with is the
+  same as that of ord.le_trans: only the rule as stated tells the two entries apart\<close>
+
+lemma le_trans_second [trans]:
+  "ord.le \<S> x y \<Longrightarrow> ord \<S> \<Longrightarrow> ord.le \<S> y z \<Longrightarrow> ord.le \<S> x z"
+  by (rule ord.le_tr)
+
+ML \<open>
+  val _ = check "D5 before trans del: ord.le_trans and le_trans_second are both entries"
+    (is_trans_rule \<^context> @{thm ord.le_trans} andalso
+      is_trans_rule \<^context> @{thm le_trans_second});
+\<close>
+
+declare ord.le_trans [trans del]
+
+ML \<open>
+  val ctxt = d1_context \<^context>;
+  val _ = check "D5 trans del: ord.le_trans is gone, le_trans_second stays and is found"
+    (not (is_trans_rule ctxt @{thm ord.le_trans}) andalso
+      is_trans_rule ctxt @{thm le_trans_second} andalso
+      calculates ctxt NONE [le_ab, le_bc] "ord L \<Longrightarrow> ord.le L a c");
+\<close>
+
+declare le_trans_second [trans del]
+
+ML \<open>
+  val _ = check "D5 both deleted: also finds no rule"
+    (not (can (calculation (d1_context \<^context>) NONE) [le_ab, le_bc]));
+\<close>
+
+ML \<open>
+  val ctxt = fixed (("A", HOLogic.boolT) :: map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c"]) \<^context>;
+  fun assumed_prop s = Thm.assume (Thm.cterm_of ctxt (Syntax.read_prop ctxt s));
+  val _ = check "D6 Main: 67 trans rules"
+    (length (Calculation.get_trans_rules (Proof_Context.init_global \<^theory>\<open>Main\<close>)) = 67);
+  val _ = check "D6 a rule without concept premises: A ==> A ==> a = c, as in stock"
+    (calculates ctxt NONE [assumed_prop "A \<Longrightarrow> a = b", assumed_prop "A \<Longrightarrow> b = c"]
+      "A \<Longrightarrow> A \<Longrightarrow> a = c");
+\<close>
+
+text \<open>D8: the stored rules with concept premises are tried after all others: a block lemma about nat
+  and a header rule whose carrier conditions come third and fourth do not take nat chains over\<close>
+
+lemma (in ord) nat_less_trans [trans]: "(x::nat) < y \<Longrightarrow> y < z \<Longrightarrow> x < z"
+  by (rule less_trans)
+
+concept ('a::ord) cso = carrier :: "'a set"
+  + assumes le_trans_on [trans]:
+    "x \<le> y \<Longrightarrow> y \<le> z \<Longrightarrow> x \<in> carrier \<Longrightarrow> z \<in> carrier \<Longrightarrow> x \<le> z"
+
+ML \<open>
+  val ctxt = fixed (map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c"]) \<^context>;
+  val lt = [assumed ctxt "a < b", assumed ctxt "b < c"];
+  val _ = check "D8 (i) a block lemma on nat <: a later calculation on nat < has no premise"
+    (calculates ctxt NONE lt "a < c");
+  val _ = check "D8 (ii) the header rule le_trans_on: a later calculation on nat <= has no premise"
+    (calculates ctxt NONE [assumed ctxt "a \<le> b", assumed ctxt "b \<le> c"] "a \<le> c");
+  val _ = check "D8 (iii) also (ord.nat_less_trans): the calculation carries ord ?S"
+    (case Thm.prems_of (calculation ctxt (SOME @{thms ord.nat_less_trans}) lt) of
+      [p] => is_concept_goal ctxt \<^const_name>\<open>ord\<close> p andalso Term.exists_subterm is_Var p
+    | _ => false);
+\<close>
+
+lemma d8_less: fixes a b c :: nat assumes "a < b" "b < c" shows "a < c"
+proof -
+  note assms(1) also note assms(2)
+  finally show ?thesis .
+qed
+
+lemma d8_le: fixes a b c :: nat assumes "a \<le> b" "b \<le> c" shows "a \<le> c"
+proof -
+  note assms(1) also note assms(2)
+  finally show ?thesis .
+qed
+
+text \<open>a rule whose concept premise has a variable of its own serves where it alone fits; written with
+  its own premises first, it does not take nat chains over either\<close>
+
+definition myrel :: "nat \<Rightarrow> nat \<Rightarrow> bool" where "myrel x y \<longleftrightarrow> x \<le> y"
+
+lemma (in ord) myrel_trans [trans]: "myrel x y \<Longrightarrow> myrel y z \<Longrightarrow> myrel x z"
+  unfolding myrel_def by (erule order_trans)
+
+ML \<open>
+  val ctxt = fixed (map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c"]) \<^context>;
+  val _ = check "D8 (iv) a constant with no other trans rule: the calculation carries ord ?S"
+    (case Thm.prems_of
+        (calculation ctxt NONE [assumed ctxt "myrel a b", assumed ctxt "myrel b c"]) of
+      [p] => is_concept_goal ctxt \<^const_name>\<open>ord\<close> p andalso Term.exists_subterm is_Var p
+    | _ => false);
+\<close>
+
+lemma d8_myrel: fixes a b c :: nat assumes o: "ord L" and "myrel a b" "myrel b c"
+  shows "myrel a c"
+proof -
+  note assms(2) also note assms(3)
+  finally show ?thesis using o .
+qed
+
+lemmas cso_le_trans_rotated [trans] = cso.le_trans_on[rotated]
+
+ML \<open>
+  val ctxt = fixed (map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c"]) \<^context>;
+  val _ = check "D8 (v) le_trans_on with its own premises first: a calculation on nat <= has no premise"
+    (calculates ctxt NONE [assumed ctxt "a \<le> b", assumed ctxt "b \<le> c"] "a \<le> c");
+\<close>
+
+text \<open>D9: a trans rule of the header\<close>
+
+concept 'a hord = hle :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+  + assumes hle_trans [trans]: "hle x y \<Longrightarrow> hle y z \<Longrightarrow> hle x z"
+
+ML \<open>
+  fun d9_context ctxt =
+    fixed (("H", \<^typ>\<open>nat hord\<close>) :: map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c"]) ctxt;
+  val ctxt = d9_context \<^context>;
+  val hle = [assumed ctxt "hord.hle H a b", assumed ctxt "hord.hle H b c"];
+  val _ = check "D9 a header rule, a variable structure: hord H ==> hle H a c"
+    (calculates ctxt NONE hle "hord H \<Longrightarrow> hord.hle H a c");
+\<close>
+
+context hord
+begin
+
+ML \<open>
+  val _ = block_checks "D9 a block" \<^context> ["hle a b", "hle b c"] ("hord \<S>", "hle a c");
+\<close>
+
+lemma d9_block: "hle a b \<Longrightarrow> hle b c \<Longrightarrow> hle a c"
+proof -
+  assume 1: "hle a b" and 2: "hle b c"
+  note 1 also note 2
+  finally show ?thesis using hord_axiom .
+qed
+
+end
+
+declare hord.hle_trans [trans del]
+
+ML \<open>
+  val ctxt = d9_context \<^context>;
+  val _ = check "D9 trans del in the theory: the header rule is gone, also finds no rule"
+    (not (is_trans_rule ctxt @{thm hord.hle_trans}) andalso not (can (calculation ctxt NONE) hle));
+\<close>
+
+text \<open>D10: rules that mix the relation with =.  They moved, so HOL's substitution rules come
+  first; given in the text, such a rule is used (cost B8)\<close>
+
+concept 'a ms = rx :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+
+lemma (in ms) rx_eq_trans [trans]: "rx x y \<Longrightarrow> y = z \<Longrightarrow> rx x z"
+  by simp
+
+lemma (in ms) eq_rx_trans [trans]: "x = y \<Longrightarrow> rx y z \<Longrightarrow> rx x z"
+  by simp
+
+ML \<open>
+  val ctxt =
+    fixed ([("G", \<^typ>\<open>nat ms\<close>), ("g", \<^typ>\<open>nat \<Rightarrow> nat\<close>)] @
+      map (rpair \<^typ>\<open>nat\<close>) ["a", "b", "c"]) \<^context>;
+  val _ = check "D10 rx G a b also b = c: rx G a c"
+    (calculates ctxt NONE [assumed ctxt "ms.rx G a b", assumed ctxt "b = c"] "ms.rx G a c");
+  val _ = check "D10 a = b also rx G b c: rx G a c"
+    (calculates ctxt NONE [assumed ctxt "a = b", assumed ctxt "ms.rx G b c"] "ms.rx G a c");
+  val _ = check "D10 the middle term recurs: rx G (g b) b also b = c: rx G (g c) c"
+    (calculates ctxt NONE [assumed ctxt "ms.rx G (g b) b", assumed ctxt "b = c"]
+      "ms.rx G (g c) c");
+  val _ = check "D10 also (ms.rx_eq_trans), the middle term recurs: ms G ==> rx G (g b) c"
+    (calculates ctxt (SOME @{thms ms.rx_eq_trans})
+      [assumed ctxt "ms.rx G (g b) b", assumed ctxt "b = c"] "ms G \<Longrightarrow> ms.rx G (g b) c");
+\<close>
+
+context ms
+begin
+
+ML \<open>
+  val _ = check "D10 a block: rx a b also b = c: rx a c"
+    (calculates \<^context> NONE (assumed_props \<^context> ["rx a b", "b = c"]) "rx a c");
+  val _ = check "D10 a block, the middle term recurs: rx (g c) c"
+    (calculates \<^context> NONE (assumed_props \<^context> ["rx (g b) b", "b = c"]) "rx (g c) c");
+\<close>
+
+lemma d10_block: "rx a b \<Longrightarrow> b = c \<Longrightarrow> rx a c"
+proof -
+  assume 1: "rx a b" and 2: "b = c"
+  note 1 also note 2
+  finally show ?thesis .
+qed
+
+end
+
 end
