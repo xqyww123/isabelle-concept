@@ -1558,6 +1558,11 @@ fun shift_consumes n th =
   if AList.defined (op =) (Thm.get_tags th) "consumes"
   then Rule_Cases.add_consumes n th else th;
 
+(*a theorem that carries the tag of forward_format as it leaves a block, with the premises that
+  leaving puts in front: its concept premises behind its major premises again, the tag kept*)
+fun forward_format ctxt th =
+  if Rule_Cases.is_forward_format th then Rule_Cases.in_forward_format (ctxt ()) th else th;
+
 
 (* facts in their global forms *)
 
@@ -1575,17 +1580,20 @@ fun attributes_on_theorems (facts: Attrib.fact list) : Attrib.fact list =
 fun transform phi = Global o attributes_on_theorems o Attrib.transform_facts phi;
 
 (*A fact that exists already, not a result just proved, as it leaves a context that assumes A:
-  with no hyps, as it is; with A alone, A made a premise again; NONE for any other, which leaves
-  as a result proved in that context does.  A fact that is an argument of an attribute is always
+  with no hyps, as it is; with A alone, A made a premise again, behind the major premises where
+  the fact carries the tag of forward_format; NONE for any other, which leaves as a result proved
+  in that context does.  A fact that is an argument of an attribute is always
   one*)
-fun existing A th =
+fun existing ctxt A th =
   let val hyps = Thm.chyps_of th in
     if null hyps then SOME th
     else
       (case A of
         SOME A' =>
           if forall (fn h => h aconvc A') hyps then
-            SOME (th |> Thm.implies_intr A' |> Rule_Cases.save th |> shift_consumes 1)
+            SOME
+              (th |> Thm.implies_intr A' |> Rule_Cases.save th |> shift_consumes 1
+                |> forward_format ctxt)
           else NONE
       | NONE => NONE)
   end;
@@ -1598,10 +1606,13 @@ fun leaving A {export, as_it_is} =
    {binding = [K (Morphism.binding export)],
     typ = [K (Morphism.typ export)],
     term = [K (Morphism.term export)],
-    fact = [K (map (fn th =>
-      (case existing A th of
+    fact = [fn thy => map (fn th =>
+      (case
+        existing
+          (fn () => Proof_Context.init_global (the_default (Thm.theory_of_thm th) thy)) A th
+       of
         SOME th' => Rule_Cases.save th' (Morphism.thm as_it_is th')
-      | NONE => Morphism.thm export th)))]};
+      | NONE => Morphism.thm export th))]};
 
 (*the standard morphism from the working context of a block to the theory, with as_it_is the
   same export with the assumptions put aside*)
@@ -1617,15 +1628,25 @@ fun morphism A lthy =
   existing takes is stored as it gives it, by the same export with the assumptions put aside,
   which only makes the fixed variables schematic, and keeps its name, which a fact declared
   again without a name has no other (the command declare).  A result just proved has all the
-  assumptions as hyps or only those it uses, as its proof was forked or not*)
+  assumptions as hyps or only those it uses, as its proof was forked or not.  A theorem with the
+  tag of forward_format leaves with its concept premises behind its major premises again, the
+  assumptions put in front counted by its consumes*)
 fun export_thm A (name_pos, th) lthy =
-  (case (if Local_Theory.redeclaring lthy then existing A th else NONE) of
+  (case (if Local_Theory.redeclaring lthy then existing (K lthy) A th else NONE) of
     SOME th' =>
       Local_Theory.global_form_result (Generic_Target.thm_definition (name_pos, th')) lthy
       |>> (fn (_, global) =>
         (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th,
           Rule_Cases.save th' global |> save_hint th))
-  | NONE => Generic_Target.thm_definition (name_pos, th) lthy);
+  | NONE =>
+      Generic_Target.thm_definition (name_pos, th) lthy
+      |> (fn ((local_form, global), lthy') =>
+        ((local_form,
+          if Rule_Cases.is_forward_format th then
+            global |> Rule_Cases.save th
+            |> shift_consumes (Thm.nprems_of global - Thm.nprems_of th)
+            |> Rule_Cases.in_forward_format lthy'
+          else global), lthy')));
 
 (*the theorems by export_thm, the arguments of the attributes by morphism, both of the same A
   and lthy; the values of the arguments from index 0, as the theorems are (zero)*)

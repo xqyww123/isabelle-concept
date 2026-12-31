@@ -210,6 +210,49 @@ declare [[auto_apply_templates_at_context = false]]
 setup \<open>Context.theory_map (Proof_Context.Indexed_Facts.remove' (901, \<^theory>))\<close>
 ML \<open>val _ = \<^assert> (seen_at_block_fact true)\<close>
 
+text \<open>a theorem that carries the tag of forward_format as it leaves a block: its concept premises
+  behind its major premises again, the tag kept; one without the tag as before.  The tag comes
+  through xOF, which keeps it and is not applied again to the stored theorem: as a result
+  (lemmas) and as a fact noted again (declare).  And the form of a result with the attribute in
+  an unnamed context of the block that assumes P, whose premise P counts as a major one\<close>
+
+ML \<open>val ff_seen = Unsynchronized.ref ([]: (bool * thm) list)\<close>
+attribute_setup ff_seen = \<open>
+  Scan.succeed (Thm.declaration_attribute (fn th => fn context =>
+    (ff_seen := (Context.cases (K true) (K false) context, th) :: ! ff_seen; context)))
+\<close>
+context pointed begin
+lemma ff_rule: "x \<in> carrier \<Longrightarrow> x \<in> carrier" by assumption
+lemmas ff_moved = ff_rule [forward_format]
+lemmas ff_tagged = ff_moved [xOF _ pointed_axiom]
+  and ff_plain = ff_rule [xOF pointed_axiom]
+declare ff_moved [xOF _ pointed_axiom, ff_seen]
+context fixes P :: bool assumes p: P begin
+lemma ff_cases [forward_format]: assumes a: "x \<in> carrier" obtains "x \<in> carrier"
+  using a by (rule that)
+end
+end
+ML \<open>
+  fun pointed_premises th =
+    map (fn A => is_some (Concept_Package.dest_fact \<^theory> A)) (Thm.prems_of th);
+  fun moved th = Rule_Cases.is_forward_format th andalso pointed_premises th = [false, true];
+  val get = Proof_Context.get_thm \<^context>;
+  val (_, declared) = the (find_first #1 (! ff_seen));
+  val _ = \<^assert> (moved (get "pointed.ff_moved"));
+\<close>
+ML \<open>val _ = \<^assert> (moved (get "pointed.ff_tagged"))\<close>
+ML \<open>val _ = \<^assert> (moved declared)\<close>
+ML \<open>
+  val _ =
+    \<^assert> (not (Rule_Cases.is_forward_format (get "pointed.ff_plain")) andalso
+      pointed_premises (get "pointed.ff_plain") = [true, false]);
+  val cases = get "pointed.ff_cases";
+  val _ =
+    \<^assert> (Rule_Cases.is_forward_format cases andalso
+      pointed_premises cases = [false, false, true, false] andalso
+      Rule_Cases.get_consumes cases = 3);
+\<close>
+
 text \<open>where a context lies, one of three: the block of a concept (above, with the same slot), the
   context of an instance, which the target puts there and concept C's tests cover, or neither\<close>
 

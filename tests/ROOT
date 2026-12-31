@@ -577,11 +577,13 @@ session Concept_Notation_Test in "Notation" = Concept +
 session Concept_Methods_Test in "Methods" = Concept +
   description "
     Design B 10: proof methods and the concept premises of a rule
-    (ai-artifacts/CONCEPT_A_B10_METHODS_PLAN.md).  Each check is an assertion, which fails the
-    build; the checks are also written to methods_test.out next to the theory.
+    (ai-artifacts/CONCEPT_A_B10_METHODS_PLAN.md), and the attribute forward_format, which puts
+    them behind the consumed premises.  Each check is an assertion, which fails the build; the
+    checks are also written to methods_test.out next to the theories.
   "
   theories
     Methods_Test
+    Forward_Format_Test
 
 session Concept_Match_Test in "Match" = Concept +
   description "
