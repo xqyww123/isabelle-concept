@@ -855,6 +855,22 @@ fun offer original fixed ctxt prems maxidx thaw thaw_thm goal =
       end;
   in Option.mapPartial found (result ctxt goal) end;
 
+(*Whether a fact of the proof or of this theory states a concept fact, premises included, up to
+  beta-eta and the names of variables.  MePo gives such a fact the weight of a candidate with the
+  same statement, or more; only an abstraction that eta-contraction removes can make it lighter,
+  where the goal has none.  A fact of another theory does not count: it can weigh less, and the
+  statement would be lost*)
+fun stated_in thy facts =
+  let
+    val statement = Sledgehammer_Fact.normalize_vars o Envir.beta_eta_contract;
+    val here = Context.theory_long_name thy;
+    fun add (_, th) =
+      if Thm.theory_long_name th = here andalso
+        is_some (Concept_Type.dest_fact thy (Thm.concl_of th))
+      then Termset.insert (statement (Thm.prop_of th)) else I;
+    val statements = Lazy.lazy (fn () => Termset.build (fold add facts));
+  in fn prop => Termset.member (Lazy.force statements) (statement prop) end;
+
 (*A chained fact without schematic variables counts as a premise of the goal.  The closed
   compound structure terms of an accepted fact are new in the call after the round that accepted
   it, unless an earlier call walked them, and are afterwards taken as terms of the goal are,
@@ -918,10 +934,14 @@ fun generate ({new_consts = [], new_accepted = [], ...}: MePo.trigger_input) = [
         val ctxt' = assuming_goal context assumed;
         val candidate =
           offer ctxt context ctxt' assumed (fold Term.maxidx_term all ~1) thaw thaw_thm;
+        val stated = stated_in thy facts;
       in
         projections thy initial i new rel_consts fix fresh_terms terms
         |> trigger_goals ctxt' new rel_consts
+        (*where the goal is stated, an offer with premises would say less*)
+        |> filter_out (stated o thaw)
         |> map_filter (Option.join o try candidate)
+        |> filter_out (stated o #prop)
       end;
   in
     if null terms andalso null fresh_terms then []

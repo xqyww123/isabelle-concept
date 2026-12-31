@@ -515,4 +515,65 @@ in
 end
 \<close>
 
+text \<open>A concept fact that a fact of the proof or of this theory in MePo's pool states already is
+  passed over, and the other offers stay as they are: also where the fact is written otherwise
+  up to beta-eta and the names of variables, or has no condition where the offer has one.  An
+  instance of a more general fact is offered, and what a fact of another theory states.\<close>
+
+ML_val \<open>
+local
+  open Trigger_Test;
+  val read = reading \<^context>;
+  val here = accepted_fact \<^context> ATP_Problem_Generate.Global;
+  val other_theory = Theory.begin_theory ("Other_Theory", Position.none) [\<^theory>];
+  fun elsewhere s =
+    let val ((name, stature), th) = here s
+    in ((name, stature), Skip_Proof.make_thm other_theory (Thm.prop_of th)) end;
+  (*the offers that facts in the pool take away, the others being the same in the same order*)
+  fun passed_over facts hs goal =
+    let
+      val names = fold Term.add_const_names (read goal :: map read hs) [];
+      fun offers facts =
+        offered_from \<^context> {facts = facts, new_accepted = [], accepted = []} names names
+          (map read hs) (read goal);
+      val without = offers [] and with_facts = offers facts;
+      val (kept, gone) = List.partition (member (op aconv) with_facts) without;
+    in \<^assert> (eq_list (op aconv) (kept, with_facts)); gone end;
+  fun test facts hs goal expected =
+    \<^assert> (eq_list (Pattern.equiv \<^theory>) (passed_over facts hs goal, map read expected));
+  val wrap = "nm (nm_wrap 1)" and conditional = "nm_test 1 \<Longrightarrow> nm (nm_wrap 1)";
+in
+  val _ = test [here "nm nm_base"] [] "nm nm_base \<and> nm nm_alt" ["nm nm_base"];
+  val _ = test [here "nm (nm_map (\<lambda>x. Suc x))"] [] "nm (nm_map Suc)" ["nm (nm_map Suc)"];
+  val _ = test [here conditional] [] wrap [conditional];
+  val _ = test [here wrap] [] wrap [conditional];
+  val _ = test [here "nm_test ?k \<Longrightarrow> nm (nm_wrap ?k)"] ["nm_test ?n"] "nm (nm_wrap ?n)"
+    ["nm_test ?n \<Longrightarrow> nm (nm_wrap ?n)"];
+  val _ = test [here "nm_test 2 \<Longrightarrow> nm (nm_wrap 1)"] [] wrap [];
+  val _ = test [here "nm (nm_map ?f)"] [] "nm (nm_map Suc)" [];
+  val _ = test [here "nm (nm_wrap ?k)"] [] wrap [];
+  val _ = test [elsewhere "nm nm_base"] [] "nm nm_base" [];
+end
+\<close>
+
+text \<open>MePo selects a concept fact of the proof once, as the fact of its pool.\<close>
+
+notepad
+begin
+  assume t: "nm_test 1"
+  use_concept N: "nm (nm_wrap 1)" by (rule nm_wrapped [OF t])
+  ML_val \<open>
+    val goal = \<^prop>\<open>nm_prop (nm_wrap 1)\<close>;
+    val origins =
+      Sledgehammer_Fact.nearly_all_facts_of_context \<^context> false
+        Sledgehammer_Fact.no_fact_override [] [] goal
+      |> Sledgehammer_Fact.drop_duplicate_facts
+      |> Sledgehammer_MePo.mepo_suggested_facts_with_origin \<^context>
+        (Sledgehammer_Commands.default_params \<^theory> []) 64 NONE [] goal
+      |> filter (fn ((_, th), _) => Thm.prop_of th aconv \<^prop>\<open>nm (nm_wrap 1)\<close>)
+      |> map #2;
+    val _ = \<^assert> (origins = [Sledgehammer_MePo.From_Pool]);
+  \<close>
+end
+
 end
