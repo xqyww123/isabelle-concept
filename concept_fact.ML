@@ -456,6 +456,25 @@ fun instantiations ctxt i st
 fun normal_state ctxt st =
   st |> Thm.solve_constraints |> Thm.transfer' ctxt |> Raw_Simplifier.norm_hhf_protect ctxt;
 
+(*Whether the subgoal is a condition of a rewrite rule that simp tries and the schematic variables
+  of its conclusion are the rule's own: simp proves the conditions on the instance of the rule,
+  conditions ==> lhs == rhs, or conditions ==> R lhs rhs for a rule of a registered relation R,
+  where lhs and R are those of the term that it rewrites; the conclusion of a goal state is
+  protected*)
+fun only_variables_of_rule ctxt st subgoal =
+  let
+    fun apart rewritten =
+      null (inter (op =) (fold Term.add_vars rewritten [])
+        (Term.add_vars (Logic.strip_assums_concl subgoal) []));
+  in
+    (case Thm.concl_of st of
+      \<^Const_>\<open>Pure.eq _ for lhs _\<close> => apart [lhs]
+    | concl =>
+        (case Cong_Entailment.read_statement ctxt concl of
+          SOME (R, (lhs, _)) => apart [R, lhs]
+        | NONE => false))
+  end;
+
 (*The subgoal i by a search in the context of the subgoal, where its schematic variables are
   fixed: the way of a subgoal that may leave conditions, and of one whose conclusion is a
   concept fact with a schematic variable (3.1 of the design of goal instantiation).  First the
@@ -467,9 +486,14 @@ fun normal_state ctxt st =
   only for a conclusion that is a concept fact (fact_tac).  What the search on the goal as it
   stands has to say of finding no plan, or of giving up at the counter of goals, is said only
   where no instantiation proves the subgoal either, when the call has failed; what it says of
-  collecting alternative solutions, in front of the result that it gives*)
+  collecting alternative solutions, in front of the result that it gives.
+  For a condition of a rewrite rule whose schematic variables are the rule's own
+  (only_variables_of_rule), a fact in hand that gives the goal as it stands takes the place of
+  that search.  Such a condition asks for some value, and the search would prove it for every
+  value.  Simp asks it wherever the rule matches, so with a search there one rule marked [simp]
+  by mistake would bring a library to a stop; it must stay harmless*)
 fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
-    (how as {closing, assume, ...}: how) ctxt i raw_st =
+    (how as {closing, assume, from_simp}: how) ctxt i raw_st =
   let val st = normal_state ctxt raw_st in
     if i < 1 orelse i > Thm.nprems_of st then Seq.empty
     else
@@ -480,6 +504,13 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
         (*the search on the goal as it stands, as proved_in gives it*)
         val (result, way, report) =
           if conditions then proved_in {max_distance = max_distance, maxidx = maxidx} closing sc
+          else if instantiate andalso from_simp andalso only_variables_of_rule ctxt st subgoal then
+            ((case Concept_Search.fact_in_hand ctxt' concl of
+                SOME (_, th) =>
+                  Intro.Found
+                    {value = lift_to_subgoal maxidx sc (Lazy.force th), cut_short = false}
+              | NONE => Intro.Failed Intro.No_Plan),
+             [], K ())
           else
             (case
               Concept_Search.unconditional_with_way (closing ctxt') (search_context how ctxt') concl

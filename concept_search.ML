@@ -1408,6 +1408,8 @@ sig
   val no_closing: closing
   val lookup_only: closing
   val simplifier: int option -> closing
+  val fact_in_hand: Proof.context -> term ->
+    ((Concept_Reasoner.entry * Concept_Package.step list) * thm lazy) option
   val hypotheses_in_force: Proof.context -> int
   val with_premises: thm list -> Proof.context -> Proof.context
   (*for zone E: Concept_Type's, under the names it reads here*)
@@ -2260,50 +2262,49 @@ type valued = {values: typ TVars.table * term Vars.table, closed: term list -> c
   bound, where it did*)
 type set_values = {solutions: valued list, stopped: cond -> cond};
 
-(*The discharge at the match (5 of the item-rules plan), made once for a search.  A premise of a
-  matched rule that is a concept fact C' t' without a variable is discharged where a fact in
-  hand gives it along parent edges as the search reads them: an entry without premises of the
-  table of the search at t' or at a term below the views at its head, matched on its own concept
-  there.  Such a premise is a goal that a step without a condition closes at effective distance
-  0, so it is no goal; the matched rule keeps the entry of the fact and the steps from it
-  (discharged).  The search tries this on almost every rule and mostly finds nothing:
-  match_rule runs where it says nothing of the facts that do not apply*)
-fun discharging ctxt =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    fun in_hand prem =
-      (case Intro.dest_fact thy prem of
-        SOME (C', _, t') =>
-          if no_variables (variables_of [prem]) then
-            Concept_Package.below_views thy t' |> get_first (fn w =>
-              Intro.entries_without_premises ctxt w |> get_first (fn entry =>
-                let val (X, c, _) = the (Intro.dest_fact thy (Thm.concl_of (#rule entry))) in
-                  Intro.match_rule ctxt {trace = false}
-                    (HOLogic.mk_Trueprop (Concept_Package.holds c w)) entry
-                  |> Option.mapPartial (fn {rule, ...}: Intro.matched =>
-                    Concept_Package.steps_in_search thy (X, w) t'
-                    |> find_first (fn (D, _) => D = C')
-                    |> Option.map (fn (_, path) =>
-                      ((entry, path),
-                       Lazy.map
-                         (Conv.fconv_rule Drule.beta_eta_conversion o
-                           Concept_Package.by_steps thy path) rule)))
-                end))
-          else NONE
-      | NONE => NONE);
-  in
-    fn matched as {premises, rule, concept_distance, ...}: Intro.matched =>
-      (case map_filter (fn prem => Option.map (pair prem) (in_hand prem)) premises of
-        [] => matched
-      | given =>
-          {premises = filter_out (AList.defined (op aconv) given) premises,
-           rule =
-            Lazy.map
-              (Intro.discharge_prems
-                (Option.map (Lazy.force o #2) o AList.lookup (op aconv) given))
-              rule,
-           concept_distance = concept_distance, discharged = map (#1 o #2) given})
+(*A concept fact C' t' without a variable, where a fact in hand gives it along parent edges as
+  the search reads them: an entry without premises of the table of ctxt at t' or at a term below
+  the views at its head, matched on its own concept there.  The entry with the steps from it, and
+  the theorem.  This is tried often and mostly finds nothing: match_rule runs where it says
+  nothing of the facts that do not apply*)
+fun fact_in_hand ctxt prop =
+  let val thy = Proof_Context.theory_of ctxt in
+    (case Intro.dest_fact thy prop of
+      SOME (C', _, t') =>
+        if no_variables (variables_of [prop]) then
+          Concept_Package.below_views thy t' |> get_first (fn w =>
+            Intro.entries_without_premises ctxt w |> get_first (fn entry =>
+              let val (X, c, _) = the (Intro.dest_fact thy (Thm.concl_of (#rule entry))) in
+                Intro.match_rule ctxt {trace = false}
+                  (HOLogic.mk_Trueprop (Concept_Package.holds c w)) entry
+                |> Option.mapPartial (fn {rule, ...}: Intro.matched =>
+                  Concept_Package.steps_in_search thy (X, w) t'
+                  |> find_first (fn (D, _) => D = C')
+                  |> Option.map (fn (_, path) =>
+                    ((entry, path),
+                     Lazy.map
+                       (Conv.fconv_rule Drule.beta_eta_conversion o
+                         Concept_Package.by_steps thy path) rule)))
+              end))
+        else NONE
+    | NONE => NONE)
   end;
+
+(*The discharge at the match (5 of the item-rules plan).  A premise of a matched rule that a fact
+  in hand gives (fact_in_hand) is discharged.  Such a premise is a goal that a step without a
+  condition closes at effective distance 0, so it is no goal; the matched rule keeps the entry of
+  the fact and the steps from it (discharged)*)
+fun discharging ctxt (matched as {premises, rule, concept_distance, ...}: Intro.matched) =
+  (case map_filter (fn prem => Option.map (pair prem) (fact_in_hand ctxt prem)) premises of
+    [] => matched
+  | given =>
+      {premises = filter_out (AList.defined (op aconv) given) premises,
+       rule =
+        Lazy.map
+          (Intro.discharge_prems
+            (Option.map (Lazy.force o #2) o AList.lookup (op aconv) given))
+          rule,
+       concept_distance = concept_distance, discharged = map (#1 o #2) given});
 
 (*a step that closes its goal at once: no goal, and every condition holds as it is written*)
 fun closes_at_once ({premises, ...}: ('g, 'r, cond) Kernel.step) =

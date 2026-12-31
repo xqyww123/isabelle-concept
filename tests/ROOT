@@ -105,6 +105,7 @@ session Concept_Search_Test in "Search" = Concept +
     Search_Values_Test
     Search_Written_Test
     Goal_Instantiation_Test
+    Goal_Origins_Test
     Search_Tied_Test
     Looping_Rules_Test
     Wrapper_Cases_Test

@@ -32,9 +32,12 @@ text \<open>The rules.
     m (nb G) by a search inside and then runs away on pp (pf G).
   \<^item> ca_m and cb_m, which leave the same condition ccond G at two goals, one below the other;
     cc_cond, a simp rule of the context of a case, closes it once m (nb G) is proved.
+  \<^item> nq_m with nq_cond, a simp rule of the context of a case: the closing of nqcond G starts a
+    search for m (nq (gh G)), whose condition is nqcond (gh G), and so on without end.
   \<^item> nx_m with nx_mem, a simp rule of the context of a case whose condition m (nx G H) has a
-    variable that its left side does not bind: the second condition of nx_m asks for
-    m (nx G H) at a new H, and so on without end.
+    variable that its left side does not bind: simp makes no search for it (8.2 of
+    CONCEPT_DESIGN_B_REASONING.md), else the second condition of nx_m would ask for m (nx G H) at
+    a new H, and so on without end.
   \<^item> dn_m with dn_cond, a simp rule of the context of a case: the closing of dncond G starts a
     search for m G, so a proof of m (dn (dn S)) needs two searches around its innermost one.\<close>
 
@@ -58,6 +61,8 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and ca :: "'a m \<Rightarrow> 'a m"
     and cb :: "'a m \<Rightarrow> 'a m"
     and ccond :: "'a m \<Rightarrow> bool"
+    and nq :: "'a m \<Rightarrow> 'a m"
+    and nqcond :: "'a m \<Rightarrow> bool"
     and nx :: "'a m \<Rightarrow> 'a set \<Rightarrow> 'a m"
     and dn :: "'a m \<Rightarrow> 'a m"
     and dncond :: "'a m \<Rightarrow> bool"
@@ -81,6 +86,8 @@ axiomatization gs :: "'a m \<Rightarrow> 'a m"
     and ca_m: "ccond G \<Longrightarrow> m (cb G) \<Longrightarrow> m (ca G)"
     and cb_m: "ccond G \<Longrightarrow> m (cb G)"
     and cc_cond: "m (nb G) \<Longrightarrow> ccond G"
+    and nq_m: "nqcond G \<Longrightarrow> m (nq G)"
+    and nq_cond: "m (nq (gh G)) \<Longrightarrow> nqcond G"
     and nx_m: "m G \<Longrightarrow> (\<And>x. x \<in> H \<Longrightarrow> x \<in> m.carrier G) \<Longrightarrow> m (nx G H)"
     and nx_mem: "m (nx G H) \<Longrightarrow> x \<in> H \<Longrightarrow> x \<in> m.carrier G"
     and dn_m: "dncond G \<Longrightarrow> m (dn G)"
@@ -98,7 +105,7 @@ declare pt_c [concept_intro] and pt_u [concept_intro] and pu_m [concept_intro]
 declare gkc_h [concept_intro!] and gkc_k [concept_intro!]
 declare go_x [concept_intro] and rc_m [concept_intro]
 declare ca_m [concept_intro] and cb_m [concept_intro]
-declare nx_m [concept_intro] and dn_m [concept_intro]
+declare nq_m [concept_intro] and nx_m [concept_intro] and dn_m [concept_intro]
 
 ML \<open>
 structure GBT =
@@ -533,9 +540,11 @@ fun run_nesting ctxt0 =
     val ctxt = bounded {goals = 1000, closing_goals = 100, depth = 100} ctxt0;
     val standin = Simplifier.add_proc \<^simproc>\<open>gb_fact\<close>;
     val p1 = ctxt |> Simplifier.add_simp @{thm pp_m} |> Simplifier.add_simp @{thm pq_m} |> standin;
-    val nx =
+    val in_simp =
       bounded {goals = 1000, closing_goals = 1000, depth = 100} ctxt0
-      |> Simplifier.add_simp @{thm nx_mem} |> Config.put Concept_Fact.solver_in_simp true;
+      |> Config.put Concept_Fact.solver_in_simp true;
+    val nq = in_simp |> Simplifier.add_simp @{thm nq_cond};
+    val nx = in_simp |> Simplifier.add_simp @{thm nx_mem};
     val dn = ctxt |> Simplifier.add_simp @{thm dn_cond} |> standin;
     val ca = ctxt |> Simplifier.add_simp @{thm cc_cond} |> standin;
     val dn1 = "m (dn S)";
@@ -614,8 +623,11 @@ fun run_nesting ctxt0 =
       reach.  Each search of the second one tells one goal: the outermost one and the n inside
       it that the limit n allows*)
     List.app (case_at "P1 doubled" counting (search "m (pc a)") p1) [0, 1, 2, 4, 32, 1000];
-    List.app (case_at "a condition with a variable of its own, by simp" plain
-      (simp "x \<in> A \<Longrightarrow> x \<in> m.carrier S") nx) [0, 1, 2, 4, 32, 1000];
+    List.app (case_at "a condition without end, by simp" plain
+      (simp "nqcond S") nq) [0, 1, 2, 4, 32, 1000];
+    (*no search where the condition has a variable of its own: nothing nests*)
+    case_at "a condition with a variable of its own, by simp" plain
+      (simp "x \<in> A \<Longrightarrow> x \<in> m.carrier S") nx 32;
     (*a search that the making of a form starts counts too: under the limit 0 that of gb_kc is not
       made, the goal is its own form, and pv_m proves it*)
     List.app (case_at "a search while a form is made" plain
@@ -634,14 +646,13 @@ fun run_nesting ctxt0 =
     records 2 [dn2, dn3];
     records 2 [dn3, dn3, dn2, dn1];
     (*the line of the trace: once in a call, however many searches were not made, here 24 and 12;
-      whatever made the call.  By simp the goal is the condition m (nx S ?H) of nx_mem: the
-      solver has fixed ?H, and the line shows the fixed variable*)
+      whatever made the call.  By simp the goal is the condition m (nq (gh S)) of nq_cond*)
     said "P1 doubled, the nesting limit 2" counting (search "m (pc a)") (with_trace (limited 2 p1));
     said "P1 doubled, the nesting limit 1" counting (search "m (pc a)") (with_trace (limited 1 p1));
-    said "by simp" plain (simp "x \<in> A \<Longrightarrow> x \<in> m.carrier S") (with_trace nx);
-    said "by the method" plain (method "m (nx S A)") (with_trace nx);
+    said "by simp" plain (simp "nqcond S") (with_trace nq);
+    said "by the method" plain (method "m (nq S)") (with_trace nq);
     said "by the attribute" plain
-      (fn c => Concept_Fact.prove_proposition c ("m (nx S A)", Position.none)) (with_trace nx);
+      (fn c => Concept_Fact.prove_proposition c ("m (nq S)", Position.none)) (with_trace nq);
     (*what the cache holds from a call without the trace is not given to one with it*)
     said "P1 doubled, the nesting limit 2, after the same call without the trace" plain
       (fn c =>
@@ -693,12 +704,13 @@ val expected =
     "P1 doubled, the nesting limit 4: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 91; the stand-in: greatest nesting 5",
     "P1 doubled, the nesting limit 32: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: greatest nesting 33",
     "P1 doubled, the nesting limit 1000: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: greatest nesting 101",
-    "a condition with a variable of its own, by simp, the nesting limit 0: left; goals 1",
-    "a condition with a variable of its own, by simp, the nesting limit 1: left; goals 2",
-    "a condition with a variable of its own, by simp, the nesting limit 2: left; goals 3",
-    "a condition with a variable of its own, by simp, the nesting limit 4: left; goals 5",
-    "a condition with a variable of its own, by simp, the nesting limit 32: left; goals 33",
-    "a condition with a variable of its own, by simp, the nesting limit 1000: left; goals 101",
+    "a condition without end, by simp, the nesting limit 0: left; goals 1",
+    "a condition without end, by simp, the nesting limit 1: left; goals 2",
+    "a condition without end, by simp, the nesting limit 2: left; goals 3",
+    "a condition without end, by simp, the nesting limit 4: left; goals 5",
+    "a condition without end, by simp, the nesting limit 32: left; goals 33",
+    "a condition without end, by simp, the nesting limit 1000: left; goals 101",
+    "a condition with a variable of its own, by simp, the nesting limit 32: left; goals 0",
     "a search while a form is made, the nesting limit 1: stopped; goals 1001",
     "a search while a form is made, the nesting limit 0: found, conditions []; goals 1",
     "a proof that nests once, the nesting limit 1: found, conditions []; goals 3; the stand-in: greatest nesting 1",
@@ -710,9 +722,9 @@ val expected =
     "one table, the nesting limit 2: m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 4, m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 0, m (dn (dn S)) found, conditions [], searches made 3, m (dn S) found, conditions [], searches made 1",
     "the trace, P1 doubled, the nesting limit 2, calls of the stand-in 42: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
     "the trace, P1 doubled, the nesting limit 1, calls of the stand-in 18: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 1 search around it",
-    "the trace, by simp: concept_fact: in the search for the goal \"m (nx S Ha)\", a search was not made: it would have had more than 32 searches around it",
-    "the trace, by the method: concept_fact: in the search for the goal \"m (nx S A)\", a search was not made: it would have had more than 32 searches around it",
-    "the trace, by the attribute: concept_fact: in the search for the goal \"m (nx S A)\", a search was not made: it would have had more than 32 searches around it",
+    "the trace, by simp: concept_fact: in the search for the goal \"m (nq (gh S))\", a search was not made: it would have had more than 32 searches around it",
+    "the trace, by the method: concept_fact: in the search for the goal \"m (nq S)\", a search was not made: it would have had more than 32 searches around it",
+    "the trace, by the attribute: concept_fact: in the search for the goal \"m (nq S)\", a search was not made: it would have had more than 32 searches around it",
     "the trace, P1 doubled, the nesting limit 2, after the same call without the trace: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
     "the trace, a proof that nests three times, the nesting limit 3, calls of the stand-in 3: none",
     "the trace, P1 doubled, the depth bound 4, calls of the stand-in 186: none"];
