@@ -376,43 +376,41 @@ fun inner (Form {inner, ...}) = inner;
 fun prop (Form {prop, ...}) = prop;
 fun equation (Form {equation, ...}) = equation;
 
-(*the steps of a form on a term, each t1 == t2, none where it changes nothing*)
-fun normal ctxt t1 =
-  if Envir.beta_eta_contract t1 aconv t1 then NONE
-  else SOME (Drule.beta_eta_conversion (Thm.cterm_of ctxt t1));
-
-fun simp ctxt selector t1 =
-  if Concept_Type.may_rewrite ctxt t1 then
-    let val eq = Concept_Type.selector_conv (selector ctxt) (Thm.cterm_of ctxt t1)
-    in if Thm.is_reflexive eq then NONE else SOME eq end
-  else NONE;
-
 (*no schematic variables; selector: the context in which the selector Simpset rewrites, made of
-  ctxt where it does*)
-fun fixed_form ctxt selector (C, c, t) =
+  ctxt where it does; ct: C t certified, where the caller has it*)
+fun fixed_form ctxt selector (C, c, t) ct =
   let
     val thy = Proof_Context.theory_of ctxt;
-    val normal = normal ctxt;
-    val simp = simp ctxt selector;
-    (*a step on the structure term t1 == t2 as one on the proposition, C t1 == C t2*)
-    fun lift f t1 =
-      f t1 |> Option.map (Drule.arg_cong_rule
-        (Thm.cterm_of ctxt (Term.head_of (Concept_Package.holds c t1))));
+    fun normal t1 =
+      if Envir.beta_eta_contract t1 aconv t1 then NONE else SOME Drule.beta_eta_conversion;
+    fun simp t1 =
+      if Concept_Type.may_rewrite ctxt t1 then
+        SOME (Conv.arg_conv (Concept_Type.selector_conv (selector ctxt)))
+      else NONE;
     (*for the predicate concept, whose views of major parents keep the hidden field*)
     fun below t1 =
       if C = Concept_Type.base_name thy andalso
         not (null (#1 (Concept_Type.strip_major_views thy t1)))
-      then
-        let val eq = Concept_Type.concept_below_views ctxt t1
-        in if Thm.is_reflexive eq then NONE else SOME eq end
+      then SOME (Concept_Type.concept_below_views_conv ctxt)
       else NONE;
-    fun step f (t1, eqs) =
+    (*f tests t1 and, where that holds, gives a conversion of ct1, C t1 certified: carried, or
+      certified here at the first step whose test holds*)
+    fun step f (t1, ct1, eqs) =
       (case f t1 of
-        SOME eq => (Thm.term_of (Thm.dest_arg (Thm.rhs_of eq)), eq :: eqs)
-      | NONE => (t1, eqs));
-    val (t', steps) =
-      (t, []) |> step (lift normal) |> step below |> step (lift simp) |> step (lift normal)
-      |> step below;
+        SOME conv =>
+          let
+            val ct1' =
+              (case ct1 of
+                SOME ct1' => ct1'
+              | NONE => Thm.cterm_of ctxt (Concept_Package.holds c t1));
+            val eq = conv ct1';
+          in
+            if Thm.is_reflexive eq then (t1, SOME ct1', eqs)
+            else (Thm.term_of (Thm.dest_arg (Thm.rhs_of eq)), SOME (Thm.rhs_of eq), eq :: eqs)
+          end
+      | NONE => (t1, ct1, eqs));
+    val (t', _, steps) =
+      (t, ct, []) |> step normal |> step below |> step simp |> step normal |> step below;
   in
     Form
      {concept = C, structure_term = t', inner = Concept_Type.below_major_views thy t',
@@ -427,12 +425,12 @@ fun fixed_form ctxt selector (C, c, t) =
 
 fun of_goal ctxt goal =
   dest_fact (Proof_Context.theory_of ctxt) goal |> Option.map (fn (C, c, t) =>
-    if Term.maxidx_of_term goal = ~1 then fixed_form ctxt I (C, c, t)
+    if Term.maxidx_of_term goal = ~1 then fixed_form ctxt I (C, c, t) NONE
     else
       let
         val {context, fix, thaw, thaw_thm, ...} = Concept_Type.fix_schematics ctxt [goal];
         val Form {structure_term, inner, prop, equation, ...} =
-          fixed_form context I (C, c, fix t);
+          fixed_form context I (C, c, fix t) NONE;
       in
         Form
          {concept = C, structure_term = thaw structure_term, inner = thaw inner,
@@ -447,10 +445,10 @@ fun of_value_arg ctxt t =
   else
     let
       fun formed ctxt' t' =
-        simp ctxt' I t' |> Option.map (fn eq =>
-          (case normal ctxt' (Thm.term_of (Thm.rhs_of eq)) of
-            SOME eq' => Thm.transitive eq eq'
-          | NONE => eq));
+        let val eq = Concept_Type.selector_conv ctxt' (Thm.cterm_of ctxt' t') in
+          if Thm.is_reflexive eq then NONE
+          else SOME (Conv.fconv_rule (Conv.arg_conv Drule.beta_eta_conversion) eq)
+        end;
     in
       if Term.maxidx_of_term t = ~1 then formed ctxt t
       else
@@ -499,9 +497,12 @@ fun of_thm hold ctxt th0 =
     else
       let
         fun fact_conv selector ctxt' ct =
-          (case Option.map (fixed_form ctxt' selector) (dest_fact thy (Thm.term_of ct)) of
-            SOME (Form {equation = SOME eq, ...}) => Lazy.force eq
-          | _ => Thm.reflexive ct);
+          (case dest_fact thy (Thm.term_of ct) of
+            SOME (C, c, t) =>
+              (case fixed_form ctxt' selector (C, c, t) (SOME (Thm.dest_arg ct)) of
+                Form {equation = SOME eq, ...} => Lazy.force eq
+              | _ => Thm.reflexive ct)
+          | NONE => Thm.reflexive ct);
         fun prem_conv ctxt' = Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv I) ctxt';
         (*the premises are assumed, by Thm.assume_hyps, so that a procedure may prove from them,
           and discharged again: they stay premises; held: whether they are held as true
@@ -1460,11 +1461,10 @@ fun simplified_shape_of thy ctxt0 th =
       let
         val ctxt = Lazy.force ctxt0;
         fun simplify ct =
-          Concept_Type.fixing ctxt [Thm.term_of ct] (fn ctxt' => fn _ => fn fix =>
-            let val a = fix (Thm.term_of ct) in
-              the_default (Thm.reflexive (Thm.cterm_of ctxt' a))
-                (Option.join (\<^try>\<open>simplify_value ctxt' a\<close>))
-            end);
+          Concept_Type.fixing ctxt [Thm.term_of ct] (fn ctxt' => fn freeze => fn fix =>
+            (case Option.join (\<^try>\<open>simplify_value ctxt' (fix (Thm.term_of ct))\<close>) of
+              SOME eq => eq
+            | NONE => freeze (Thm.reflexive ct)));
         val th' =
           th
           |> Conv.fconv_rule (Conv.concl_conv ~1
@@ -2643,13 +2643,14 @@ fun concept_distance thy N presupposed distance =
         | NONE => distance);
   in fold (fn P => fn d => Int.min (layers P, d)) presupposed distance end;
 
-(*a theorem under an instantiation, and under a matcher, in beta-eta normal form*)
-fun instance_at ctxt inst th =
+(*a theorem under a certified instantiation, and under a matcher, in beta-eta normal form*)
+fun instance_at cinst th =
   th
-  |> Thm.instantiate (Concept_Type.certify ctxt inst)
+  |> Thm.instantiate cinst
   |> Conv.fconv_rule Drule.beta_eta_conversion;
 
-fun instance_of ctxt env = instance_at ctxt (Concept_Type.instantiation env);
+fun instance_of ctxt env =
+  instance_at (Concept_Type.certify ctxt (Concept_Type.instantiation env));
 
 (*v = u of v == u, its schematic variables as they are, which RS would rename*)
 fun obj_eq eq =
@@ -2773,8 +2774,11 @@ fun match_entry ctxt {trace, in_form, goal_side, may_close} goal =
                 let
                   val equations = map (argument_equation env) unequal;
                   val premises = map (instantiated env) (Thm.prems_of rule);
+                  val cinst =
+                    Lazy.lazy (fn () =>
+                      Concept_Type.certify ctxt (Concept_Type.instantiation env));
                   fun derive () =
-                    let val th = instance env in
+                    let val th = instance_at (Lazy.force cinst) (Thm.incr_indexes i rule) in
                       Concept_Type.fixing ctxt [goal, Thm.prop_of th]
                         (fn ctxt' => fn freeze => fn fix =>
                           let
@@ -2793,10 +2797,9 @@ fun match_entry ctxt {trace, in_form, goal_side, may_close} goal =
                             |> Drule.implies_intr_list assumed
                           end)
                     end;
-                  val inst = Concept_Type.instantiation env;
                   (*v = u, through v == v' where comparison 1 or 2 matched v'*)
                   fun closing side eq =
-                    let val eq' = instance_at ctxt inst eq in
+                    let val eq' = instance_at (Lazy.force cinst) eq in
                       obj_eq (Thm.symmetric
                         (case side of SOME e => Thm.transitive eq' (Thm.symmetric e) | NONE => eq'))
                     end;
@@ -2869,9 +2872,12 @@ fun match_entry ctxt {trace, in_form, goal_side, may_close} goal =
                                             SOME (env', formed) =>
                                               (env',
                                                 (pair,
-                                                  SOME (the_default
-                                                    (Thm.reflexive (Thm.cterm_of ctxt (at env u)))
-                                                    formed),
+                                                  SOME
+                                                    (case formed of
+                                                      SOME eq => eq
+                                                    | NONE =>
+                                                        Thm.reflexive
+                                                          (Thm.cterm_of ctxt (at env u))),
                                                   SOME e) :: unequal)
                                           | NONE => (env, ((u, v'), NONE, SOME e) :: unequal))
                                         end));
@@ -2940,8 +2946,8 @@ fun meets ctxt =
 fun instantiate_matched ctxt inst ({premises, rule, concept_distance, discharged}: matched)
     : matched =
   {premises = map (Envir.beta_eta_contract o Term_Subst.instantiate inst) premises,
-   rule = Lazy.map (instance_at ctxt inst) rule, concept_distance = concept_distance,
-   discharged = discharged};
+   rule = Lazy.map (fn th => instance_at (Concept_Type.certify ctxt inst) th) rule,
+   concept_distance = concept_distance, discharged = discharged};
 
 
 
@@ -3039,9 +3045,13 @@ fun formula_conv ctxt ct =
   equation on propositions: left as a condition, it could not be given to the user*)
 fun meta_premise ctxt th =
   let
-    fun has_formula (\<^Const_>\<open>Trueprop for _\<close>) = true
-      | has_formula A = can (formula_conv ctxt) (Thm.cterm_of ctxt (Envir.beta_norm A));
-  in find_first (not o has_formula) (Thm.prems_of th) end;
+    fun has_formula ct =
+      (case Thm.term_of ct of
+        \<^Const_>\<open>Trueprop for _\<close> => true
+      | _ =>
+          can (formula_conv ctxt)
+            (Thm.rhs_of (Thm.beta_conversion true (Thm.transfer_cterm' ctxt ct))));
+  in find_first (not o has_formula) (Thm.cprems_of th) |> Option.map Thm.term_of end;
 
 (*what the declaration of such a rule by the attribute kind says*)
 fun refuse_meta_premise kind ctxt th =
@@ -4625,7 +4635,8 @@ fun status_of ctxt mask fact =
 (* the parts of a fact, to a traversal *)
 
 (*a rule with its first premise matched against the conclusion of a theorem, the theorem put in
-  its place: the premises of the theorem first, then the other premises of the rule.  The match
+  its place: the premises of the theorem first, then the other premises of the rule.  No rule
+  given here has !! or ==> at the top of its first premise, which is matched as it is.  The match
   binds only the variables of the rule, whose indexes lie above those of the theorem; the
   composition has nothing left to unify, so the variables of the theorem stay.  Of premises that
   are the same the first stays: A ==> A ==> B is the fact A ==> B, and a rule that puts its own
@@ -4633,13 +4644,14 @@ fun status_of ctxt mask fact =
 fun elim_first ctxt rule th =
   let
     val rule' = Thm.incr_indexes (Thm.maxidx_of th + 1) rule;
-    val env =
-      Pattern.match (Proof_Context.theory_of ctxt)
-        (Envir.beta_eta_contract (Thm.major_prem_of rule'), Thm.concl_of th)
-        (Vartab.empty, Vartab.empty);
+    val major = Drule.strip_imp_concl (Thm.cprem_of rule' 1);
+    val pat =
+      if Envir.beta_eta_contract (Thm.term_of major) aconv Thm.term_of major then major
+      else Thm.rhs_of (Drule.beta_eta_conversion major);
+    val cinst = Thm.match (pat, Thm.transfer_cterm' ctxt (Thm.cconcl_of th));
   in
     Thm.bicompose (SOME ctxt) {flatten = false, match = true, incremented = true}
-      (false, th, Thm.nprems_of th) 1 (instance_of ctxt env rule')
+      (false, th, Thm.nprems_of th) 1 (instance_at cinst rule')
     |> Seq.hd |> normal ctxt |> Tactic.distinct_subgoals_tac |> Seq.hd
   end;
 
@@ -4719,8 +4731,8 @@ fun context_facts {stated} ctxt C =
 
 (*the readings of a concept premise as a fact: the premise as a rule, its parameters schematic,
   as it states its conclusion and as strengthening makes it*)
-fun premise_readings ctxt prem =
-  (case Form.of_thm ctxt (normal ctxt (Thm.trivial (Thm.cterm_of ctxt prem))) of
+fun premise_readings ctxt cprem =
+  (case Form.of_thm ctxt (normal ctxt (Thm.trivial cprem)) of
     SOME premise => map #fact (strengthened ctxt (premise, Unsafe))
   | NONE => []);
 
@@ -4748,7 +4760,7 @@ fun given_by_premise ctxt fact =
   let val thy = Proof_Context.theory_of ctxt in
     (case
       maps (premise_readings ctxt)
-        (filter (is_concept_premise thy) (Thm.prems_of (Form.thm_of fact)))
+        (filter (is_concept_premise thy o Thm.term_of) (Thm.cprems_of (Form.thm_of fact)))
      of
       [] => false
     | readings =>
