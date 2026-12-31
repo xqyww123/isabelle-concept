@@ -76,6 +76,22 @@ lemma memD: "mon S \<Longrightarrow> x \<in> mon.car S \<Longrightarrow> mon.op 
 lemma memE: "mon S \<Longrightarrow> x \<in> mon.car S \<Longrightarrow> (mon.op S x x \<in> mon.car S \<Longrightarrow> P) \<Longrightarrow> P"
   by (blast dest: memD)
 
+ML \<open>
+  (*a rule as a block stores it: its only premise a concept premise of mon*)
+  fun one_mon_premise ctxt th =
+    (case Thm.prems_of th of [p] => is_concept_goal ctxt \<^const_name>\<open>mon\<close> p | _ => false);
+
+  (*a theorem as a block hands it to the caller: no premise, the block's assumption as hyp*)
+  fun local_form ctxt th =
+    Thm.no_prems th andalso
+      (case Thm.hyps_of th of [h] => is_concept_goal ctxt \<^const_name>\<open>mon\<close> h | _ => false);
+
+  (*the local forms that inductive_simps gives in lthy*)
+  fun simps_results lthy props =
+    maps #2 (#1 (Inductive.inductive_simps_cmd {verbose = false}
+      [(Binding.empty_atts, props)] lthy));
+\<close>
+
 
 section \<open>The rules and the four functions that Minilang reads (INDEX 5.5)\<close>
 
@@ -381,8 +397,7 @@ ML \<open>
 \<close>
 
 text \<open>inductive_cases in the block: its rule takes the main premise after the concept premise
-  (mk_cases resolves at Concept.major_prem_position); inductive_simps still fails there, a known
-  limit (design B 10)\<close>
+  (mk_cases resolves at Concept.major_prem_position)\<close>
 
 inductive_cases pw_opE: "pw (op x x)"
 
@@ -396,11 +411,24 @@ ML \<open>
     | _ => false);
 \<close>
 
+text \<open>inductive_simps in a later block of the predicate pw: stored with the concept premise once;
+  the caller gets the equation without it, the block's assumption as hyp, as inductive_cases\<close>
+
+inductive_simps pw_op: "pw (op x x)"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps in a later block: stored with the concept premise once"
+    (one_mon_premise ctxt @{thm pw_op});
+\<close>
+
 local_setup \<open>fn lthy =>
-  (check "inductive_simps in the block fails"
-    (not (can (Inductive.inductive_simps_cmd {verbose = false}
-      [(Binding.empty_atts, ["pw (op x x)"])]) lthy));
+  (check "inductive_simps in a later block: the local form"
+    (case simps_results lthy ["pw (op x x)"] of [th] => local_form lthy th | _ => false);
    lthy)\<close>
+
+lemma "pw (op a a) \<longleftrightarrow> op a a = e \<or> (\<exists>y. op a a = op y y \<and> pw y)"
+  by (simp only: pw_op)
 
 end
 
@@ -495,5 +523,334 @@ ML \<open>
           Logic.strip_assums_concl q aconv HOLogic.mk_Trueprop (Syntax.read_term ctxt "B")
     | _ => false);
 \<close>
+
+
+section \<open>inductive_simps and inductive_set: blocks, instances, theory level, a stock locale\<close>
+
+context mon
+begin
+
+text \<open>inductive_simps in the block that defines the predicate\<close>
+
+inductive rw :: "'a \<Rightarrow> bool" where
+  "rw e" | "rw x \<Longrightarrow> rw (op x x)"
+
+inductive_simps rw_op: "rw (op x x)"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps in the defining block: stored with the concept premise once"
+    (one_mon_premise ctxt @{thm rw_op});
+\<close>
+
+local_setup \<open>fn lthy =>
+  (check "inductive_simps in the defining block: the local form"
+    (case simps_results lthy ["rw (op x x)"] of [th] => local_form lthy th | _ => false);
+   lthy)\<close>
+
+lemma "rw (op a a) \<longleftrightarrow> op a a = e \<or> (\<exists>y. op a a = op y y \<and> rw y)"
+  by (simp only: rw_op)
+
+text \<open>a right side that the rules of the block rewrite, their concept premise proved by the
+  block's assumption: the concept premise still once\<close>
+
+inductive cw :: "'a \<Rightarrow> bool" where
+  "x \<in> car \<Longrightarrow> e \<in> car \<Longrightarrow> cw x"
+
+inductive_simps cw_x: "cw x"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps with a right side rewritten in the block: the concept premise once"
+    (one_mon_premise ctxt @{thm cw_x} andalso
+      not (exists_Const (fn (c, _) => c = \<^const_name>\<open>mon.e\<close>) (Thm.concl_of @{thm cw_x})));
+\<close>
+
+text \<open>a predicate that does not use the structure: the concept premise of its equation, which
+  the pattern leaves schematic, is stored once and stays in the local form\<close>
+
+inductive ev :: "nat \<Rightarrow> bool" where
+  "ev 0" | "ev n \<Longrightarrow> ev (Suc (Suc n))"
+
+inductive_simps ev_SS: "ev (Suc (Suc n))"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps of a predicate without the structure: the concept premise once"
+    (one_mon_premise ctxt @{thm ev_SS});
+\<close>
+
+local_setup \<open>fn lthy =>
+  (check "inductive_simps of a predicate without the structure: the local form, that premise, no hyp"
+    (case simps_results lthy ["ev (Suc (Suc n))"] of
+      [th] => one_mon_premise lthy th andalso null (Thm.hyps_of th)
+    | _ => false);
+   lthy)\<close>
+
+text \<open>inductive_set in a block: the rules, induct, cases and simps in set form\<close>
+
+inductive_set gn :: "'a set \<Rightarrow> 'a set" for S where
+  one: "e \<in> gn S" | incl: "x \<in> S \<Longrightarrow> x \<in> gn S" | dbl: "x \<in> gn S \<Longrightarrow> op x x \<in> gn S"
+
+ML \<open>
+  (*whether t concludes a membership of a set headed by c, or an equation of one*)
+  fun member_of c t =
+    (case HOLogic.dest_Trueprop (Logic.strip_assums_concl t) of
+      \<^Const_>\<open>Set.member _ for _ A\<close> =>
+        (case Term.head_of A of Const (c', _) => c' = c | _ => false)
+    | \<^Const_>\<open>HOL.eq _ for l _\<close> => member_of c (HOLogic.mk_Trueprop l)
+    | _ => false);
+
+  val ctxt = \<^context>;
+  val gn = \<^const_name>\<open>mon.gn\<close>;
+  val _ = check "inductive_set in the block: the rules in set form, the concept premise first"
+    (forall (fn th => Concept.concept_positions ctxt th = [1] andalso member_of gn (Thm.concl_of th))
+      @{thms gn.intros});
+  val _ = check "inductive_set in the block: induct and cases in set form, the concept premise first"
+    (forall (fn th => Concept.concept_positions ctxt th = [1] andalso
+        member_of gn (nth (Thm.prems_of th) 1)) @{thms gn.induct gn.cases});
+  val _ = check "inductive_set in the block: simps in set form"
+    (one_mon_premise ctxt @{thm gn.simps} andalso member_of gn (Thm.concl_of @{thm gn.simps}));
+\<close>
+
+lemma "e \<in> gn S" by (rule gn.one[of_concept])
+
+lemma gn_car: assumes "x \<in> gn S" and "S \<subseteq> car" shows "x \<in> car"
+  using mon_axiom assms(1) by induct (use assms(2) in \<open>auto intro: e_in closed\<close>)
+
+lemma assumes "x \<in> gn S" shows "x = e \<or> x \<in> S \<or> (\<exists>y. x = op y y \<and> y \<in> gn S)"
+  using mon_axiom assms by cases auto
+
+inductive_simps gn_e: "e \<in> gn S"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps on a set of the block: stored with the concept premise once"
+    (one_mon_premise ctxt @{thm gn_e} andalso member_of gn (Thm.concl_of @{thm gn_e}));
+\<close>
+
+text \<open>a coinductive set, mutual sets, a set of pairs, a coinductive predicate\<close>
+
+coinductive_set cgn :: "'a set" where
+  cstep: "op x x \<in> cgn \<Longrightarrow> x \<in> cgn"
+
+inductive_set ev2 and od2 :: "'a set" where
+  "e \<in> ev2" | "x \<in> ev2 \<Longrightarrow> op x x \<in> od2" | "x \<in> od2 \<Longrightarrow> op x x \<in> ev2"
+
+inductive_simps od2_op: "op x x \<in> od2"
+
+inductive_set rl :: "('a \<times> 'a) set" where
+  "(e, e) \<in> rl" | "(x, y) \<in> rl \<Longrightarrow> (op x x, y) \<in> rl"
+
+inductive_simps rl_e: "(e, y) \<in> rl"
+
+coinductive cp :: "'a \<Rightarrow> bool" where
+  "cp (op x x) \<Longrightarrow> cp x"
+
+inductive_simps cp_x: "cp x"
+
+ML \<open>
+  val ctxt = \<^context>;
+  fun set_rules c = forall (fn th =>
+    Concept.concept_positions ctxt th = [1] andalso member_of c (Thm.concl_of th));
+  val _ = check "coinductive_set in the block: the rules and cases in set form"
+    (set_rules \<^const_name>\<open>mon.cgn\<close> @{thms cgn.intros} andalso
+      member_of \<^const_name>\<open>mon.cgn\<close> (nth (Thm.prems_of @{thm cgn.cases}) 1));
+  val _ = check "mutual inductive_set in the block: the rules in set form; inductive_simps once"
+    (set_rules \<^const_name>\<open>mon.ev2\<close> [nth @{thms ev2_od2.intros} 0] andalso
+      set_rules \<^const_name>\<open>mon.od2\<close> [nth @{thms ev2_od2.intros} 1] andalso
+      one_mon_premise ctxt @{thm od2_op} andalso
+      member_of \<^const_name>\<open>mon.od2\<close> (Thm.concl_of @{thm od2_op}));
+  val _ = check "a set of pairs in the block: the rules in set form; inductive_simps once"
+    (set_rules \<^const_name>\<open>mon.rl\<close> @{thms rl.intros} andalso
+      one_mon_premise ctxt @{thm rl_e} andalso
+      member_of \<^const_name>\<open>mon.rl\<close> (Thm.concl_of @{thm rl_e}));
+  val _ = check "inductive_simps of a coinductive predicate in the block: the concept premise once"
+    (one_mon_premise ctxt @{thm cp_x});
+\<close>
+
+lemma "e \<in> cgn \<Longrightarrow> op e e \<in> cgn"
+  by (erule cgn.cases[of_concept]) simp
+
+lemma "(op e e, e) \<in> rl" by (intro rl.intros[of_concept])
+
+end
+
+context mon
+begin
+
+inductive_simps gn_e2: "e \<in> gn S"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps on the set in a later block: stored with the concept premise once"
+    (one_mon_premise ctxt @{thm gn_e2});
+\<close>
+
+text \<open>a user's registration of the stored conversion rule, which has the concept premise, does
+  not pass silently; only the defining command is quiet about it\<close>
+
+ML \<open>
+  (*the warnings that f x gives, from any thread meanwhile*)
+  fun warnings_of f x =
+    let
+      val ws = Synchronized.var "warnings" ([]: string list);
+      val pass = ! Private_Output.warning_fn;
+      val _ =
+        Private_Output.warning_fn :=
+          (fn ss => (Synchronized.change ws (cons (implode ss)); pass ss));
+      val res = Exn.result f x;
+      val _ = Private_Output.warning_fn := pass;
+    in (ignore (Exn.release res); map Protocol_Message.clean_output (Synchronized.value ws)) end;
+  val malformed = exists (String.isPrefix "Ignoring malformed set / predicate conversion rule");
+
+  val ctxt = \<^context>;
+  val _ = check "a user's pred_set_conv on the stored conversion rule of a block's set warns"
+    (malformed (warnings_of (fn () =>
+      Thm.attribute_declaration Inductive_Set.pred_set_conv_att @{thm gnp_gn_eq}
+        (Context.Proof ctxt)) ()));
+  val _ = check "a user's to_set with that rule warns"
+    (malformed (warnings_of (fn () =>
+      Thm.apply_attribute (Inductive_Set.to_set_att [@{thm gnp_gn_eq}]) @{thm gnp.one}
+        (Context.Proof ctxt)) ()));
+\<close>
+
+lemma "e \<in> gn S" by (rule gn.one[of_concept])
+
+end
+
+text \<open>at theory level the concept premise stays; at an instance simp proves it\<close>
+
+inductive_simps rw_thy: "mon.rw S (mon.op S x x)"
+inductive_simps rw_zm: "mon.rw zm (mon.op zm x x)"
+inductive_simps gn_zm: "mon.e zm \<in> mon.gn zm T"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps at theory level: the concept premise once"
+    (one_mon_premise ctxt @{thm rw_thy});
+  val _ = check "inductive_simps at an instance: no premise"
+    (Thm.no_prems @{thm rw_zm} andalso Thm.no_prems @{thm gn_zm});
+\<close>
+
+lemma "mon S \<Longrightarrow> mon.e S \<in> mon.gn S T" by (rule mon.gn.one)
+
+context zm
+begin
+
+inductive_simps rw_in_zm: "rw (Suc 0)"
+
+ML \<open>
+  val _ = check "inductive_simps in the context of an instance: no premise"
+    (Thm.no_prems @{thm rw_in_zm});
+\<close>
+
+text \<open>inductive_set in the context of an instance\<close>
+
+inductive_set zs :: "nat set" where
+  "0 \<in> zs" | "x \<in> zs \<Longrightarrow> x + x \<in> zs"
+
+inductive_simps zs_0: "0 \<in> zs"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val zs = #1 (dest_Const (Term.head_of (Syntax.read_term ctxt "zs")));
+  val _ = check "inductive_set in the context of an instance: the rules in set form, no premise"
+    (forall (fn th => null (Concept.concept_positions ctxt th) andalso
+        member_of zs (Thm.concl_of th)) @{thms zs.intros} andalso
+      Thm.no_prems @{thm zs_0} andalso member_of zs (Thm.concl_of @{thm zs_0}));
+\<close>
+
+end
+
+text \<open>inductive_simps with an attribute, and with two patterns\<close>
+
+context mon
+begin
+
+inductive_simps rw_op_simp [simp]: "rw (op x x)"
+inductive_simps rw_two: "rw e" "rw (op x x)"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps with [simp], and with two patterns: the concept premise once each"
+    (one_mon_premise ctxt @{thm rw_op_simp} andalso
+      length @{thms rw_two} = 2 andalso forall (one_mon_premise ctxt) @{thms rw_two});
+\<close>
+
+lemma "rw (op a a) \<longleftrightarrow> op a a = e \<or> (\<exists>y. op a a = op y y \<and> rw y)"
+  by simp
+
+end
+
+text \<open>the predicate of a parent in the block of a child concept: the child's concept premise once\<close>
+
+concept 'a gp = "'a mon" + iv :: "'a \<Rightarrow> 'a"
+
+context gp
+begin
+inductive_simps pw_child: "pw (op x x)"
+end
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "inductive_simps of a parent's predicate in a child's block: its premise once"
+    (case Thm.prems_of @{thm gp.pw_child} of
+      [p] => is_concept_goal ctxt \<^const_name>\<open>gp\<close> p
+    | _ => false);
+\<close>
+
+text \<open>inductive_set and inductive_simps at theory level, as stock\<close>
+
+inductive_set tgn :: "nat set \<Rightarrow> nat set" for S where
+  one: "0 \<in> tgn S" | incl: "x \<in> S \<Longrightarrow> x \<in> tgn S" | dbl: "x \<in> tgn S \<Longrightarrow> x + x \<in> tgn S"
+
+inductive_simps tgn_0: "0 \<in> tgn S"
+
+ML \<open>
+  val ctxt = \<^context>;
+  val tgn = \<^const_name>\<open>tgn\<close>;
+  val _ = check "inductive_set at theory level: the rules in set form, no concept premise"
+    (forall (fn th => null (Concept.concept_positions ctxt th) andalso member_of tgn (Thm.concl_of th))
+      @{thms tgn.intros} andalso Thm.no_prems @{thm tgn.one});
+  val _ = check "inductive_set at theory level: induct and cases in set form"
+    (forall (fn th => member_of tgn (hd (Thm.prems_of th))) @{thms tgn.induct tgn.cases});
+  val _ = check "inductive_simps at theory level: no premise, in set form"
+    (Thm.no_prems @{thm tgn_0} andalso member_of tgn (Thm.concl_of @{thm tgn_0}));
+\<close>
+
+lemma "0 \<in> tgn S" by (rule tgn.one)
+
+text \<open>a stock locale, as stock: local forms in its block; at theory level the locale premise,
+  and inductive_simps fails\<close>
+
+locale stl = fixes car :: "'a set" and z :: 'a assumes z_in: "z \<in> car"
+begin
+
+inductive_set ln :: "'a set \<Rightarrow> 'a set" for S where
+  one: "z \<in> ln S" | incl: "x \<in> S \<Longrightarrow> x \<in> ln S"
+
+inductive_simps ln_z: "z \<in> ln S"
+
+ML \<open>
+  val ln = \<^const_name>\<open>stl.ln\<close>;
+  val _ = check "inductive_set in a stock locale: the local rule in set form, no premise"
+    (Thm.no_prems @{thm ln.one} andalso member_of ln (Thm.concl_of @{thm ln.one}));
+  val _ = check "inductive_simps in a stock locale: no premise, in set form"
+    (Thm.no_prems @{thm ln_z} andalso member_of ln (Thm.concl_of @{thm ln_z}));
+\<close>
+
+end
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "a stock locale at theory level: the locale premise"
+    (Thm.nprems_of @{thm stl.ln.one} = 1 andalso null (Concept.concept_positions ctxt @{thm stl.ln.one}));
+\<close>
+
+local_setup \<open>fn lthy =>
+  (check "a stock locale at theory level: inductive_simps fails, as stock"
+    (not (can (simps_results lthy) ["z \<in> stl.ln car z S"]));
+   lthy)\<close>
 
 end

@@ -579,7 +579,8 @@ session Concept_Methods_Test in "Methods" = Concept +
   description "
     Design B 10: proof methods and the concept premises of a rule
     (ai-artifacts/CONCEPT_A_B10_METHODS_PLAN.md), and the attribute forward_format, which puts
-    them behind the consumed premises.  Each check is an assertion, which fails the build; the
+    them behind the consumed premises; inductive_simps and inductive_set in blocks, at
+    instances and at theory level.  Each check is an assertion, which fails the build; the
     checks are also written to methods_test.out next to the theories.
   "
   theories
