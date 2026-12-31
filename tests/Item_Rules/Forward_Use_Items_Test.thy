@@ -6,14 +6,14 @@
   root; the path, the items before in the activation among it, whose refusal is not a use; the
   items that an activation passes over, which stay passed over; the items that the
   conclusion of a row gives beyond those of its fact (31.2); a rule that comes back to itself,
-  and its next round; a rule whose first premise names a view (5.8 of DECISION.md of
-  concept_B2_forward_use_rules_pending_2026-12-14); the base fact beside an item that an
-  activation stores; and the activation list of a concept declared after such a rule (4.7 there,
-  test 8).  Then what such a rule gives on the entries of a theory (32.4 to 32.8; 4.7 and 6.6
-  there): item rules, rules of the user and completions, in each order of declarations; at the
-  beginning of a theory; after a deletion; at the limit; and in a block, whose layers are not
-  completed.  Last, a companion kept beside its fact.  Each check is an assertion; what is
-  checked goes to the files forward_use_*.out next to this theory*)
+  and its next round; a law of towers, used forward; a rule whose first premise names a view
+  (5.8 of DECISION.md of concept_B2_forward_use_rules_pending_2026-12-14); the base fact beside
+  an item that an activation stores; and the activation list of a concept declared after such a
+  rule (4.7 there, test 8).  Then what such a rule gives on the entries of a theory (32.4 to 32.8;
+  4.7 and 6.6 there): item rules, rules of the user and completions, in each order of declarations;
+  at the beginning of a theory; after a deletion; at the limit; and in a block, whose layers are not
+  completed.  Last, a companion kept beside its fact.  Each check is an assertion; what is checked
+  goes to the files forward_use_*.out next to this theory*)
 theory Forward_Use_Items_Test
   imports Items_Base
 begin
@@ -1015,6 +1015,93 @@ proof -
 qed
 
 declare center_comm [concept_extraction del]
+
+
+section \<open>A law of towers is used forward (28)\<close>
+
+text \<open>sub G H is a structure made of a group and a set, as the library's subgroup is.  tower
+  takes group (sub (sub G H) K) apart to group (sub G K): concept_intro cannot use it, for it
+  leaves ?H without value, and it makes no fact larger, so that concept_extraction accepts it
+  in strict mode.  A tower of 1, 2 and 3 steps gives its goal, also under \<And>i, as a premise of
+  the goal, and by simp; a goal that the tower does not give fails.  Declared concept_intro, the
+  rule gives none of these goals.  Catches: the law refused in strict mode; a step of a tower cut
+  as a loop; a goal proved that the tower does not give.\<close>
+
+axiomatization sub :: "'a group \<Rightarrow> 'a set \<Rightarrow> 'a group"
+  where tower: "Items_Base.group (sub (sub G H) K) \<Longrightarrow> Items_Base.group (sub G K)"
+
+declare [[concept_strict_mode]]
+declare tower [concept_extraction]
+declare [[concept_strict_mode = false]]
+
+ML \<open>
+structure FT =
+struct
+
+(*the goals, each with the facts that give it: steps of a tower, under \<And>i, as a premise*)
+val goals =
+  [("1 step", ["Items_Base.group (sub (sub G H) K)"], "Items_Base.group (sub G K)"),
+   ("2 steps", ["Items_Base.group (sub (sub (sub G H) K) L)"], "Items_Base.group (sub G L)"),
+   ("3 steps", ["Items_Base.group (sub (sub (sub (sub G H) K) L) M)"],
+    "Items_Base.group (sub G M)"),
+   ("under \<And>i", ["\<And>i. i < n \<Longrightarrow> Items_Base.group (sub (sub G H) (N i))"],
+    "i < n \<Longrightarrow> Items_Base.group (sub G (N i))"),
+   ("as a premise of the goal", [],
+    "Items_Base.group (sub (sub G H) K) \<Longrightarrow> Items_Base.group (sub G K)")];
+
+(*by simp, closed by the solver concept_fact*)
+fun simp_proves ctxt s =
+  (case Seq.pull (asm_full_simp_tac ctxt 1 (Goal.init (Thm.cterm_of ctxt (IT.prop ctxt s)))) of
+    SOME (st, _) => Thm.no_prems st
+  | NONE => false);
+
+(*each goal, given its facts, and by simp: whether it is proved*)
+fun proved ctxt =
+  map (fn (name, facts, goal) => (name, IT.proves (IT.assumed facts ctxt) goal)) goals @
+  [("by simp",
+    simp_proves (IT.assumed ["Items_Base.group (sub (sub G H) K)"] ctxt)
+      "Items_Base.group (sub G K)")];
+
+end
+\<close>
+
+lemma
+  fixes G :: "'a group" and H K L M :: "'a set" and N :: "nat \<Rightarrow> 'a set" and i n :: nat
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_tower.out";
+    val ctxt0 = \<^context>;
+    val _ = check "tower: recorded as a forward-use rule"
+      (member (op aconv) (FU.R.forward_use_rules \<^theory>) (FU.R.rule_prop @{thm tower}));
+    val _ = FT.proved ctxt0 |> List.app (fn (name, ok) => check ("proved: " ^ name) ok);
+    val _ = check "not proved: group (sub G K) from group (sub G H)"
+      (not (IT.proves (IT.assumed ["Items_Base.group (sub G H)"] ctxt0)
+        "Items_Base.group (sub G K)"));
+    val _ = check "not proved: group (sub G L) from group (sub (sub G H) K)"
+      (not (IT.proves (IT.assumed ["Items_Base.group (sub (sub G H) K)"] ctxt0)
+        "Items_Base.group (sub G L)"));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare tower [concept_extraction del] and tower [concept_intro]
+
+lemma
+  fixes G :: "'a group" and H K L M :: "'a set" and N :: "nat \<Rightarrow> 'a set" and i n :: nat
+  shows True
+proof -
+  ML_val \<open>
+    val {check, finish, ...} = IT.checker \<^theory> "forward_use_tower_intro.out";
+    val _ =
+      FT.proved \<^context> |> List.app (fn (name, ok) => check ("not proved: " ^ name) (not ok));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare tower [concept_intro del]
 
 
 section \<open>Items that an activation passes over stay passed over (25, 31.4)\<close>

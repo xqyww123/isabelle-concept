@@ -17,16 +17,34 @@ concept 'a cgrp = "'a grp" + assumes cm: "cmon (grp.mon \<S>)"
 concept 'a rng = "'a mon" + add: "'a cgrp" where carrier = carrier
 
 text \<open>pg and cr act forward only; center_comm, rc and rc2 are accepted by concept_intro as
-  well (C ?S ==> D (C.q ?S) for rc and rc2)\<close>
+  well (C ?S ==> D (C.q ?S) for rc and rc2).  sub G H is a structure made of a group and a
+  set, as the library's subgroup is.  tower, tower_inner and pv leave a variable without value,
+  and make no fact larger; tower_block is tower with the group first; nrm_sub leaves no
+  variable; seq_drop is about no concept fact; orbit_step and inclusion can make a fact larger;
+  cgrp_prod is an introduction rule about an arbitrary structure that leaves a variable\<close>
 
 axiomatization gprod :: "'a grp \<Rightarrow> 'b grp \<Rightarrow> ('a \<times> 'b) grp"
   and center :: "'a grp \<Rightarrow> 'a grp" and relc :: "'a grp \<Rightarrow> bool"
   and qm :: "'a mon \<Rightarrow> bool"
+  and sub :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp" and twd :: "'a set \<Rightarrow> 'a grp"
+  and nrm :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp" and seq :: "'a grp list \<Rightarrow> bool"
+  and orbit :: "('a \<Rightarrow> 'a) \<Rightarrow> 'a \<Rightarrow> bool" and subrel :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> bool"
   where pg: "grp (gprod G H) \<Longrightarrow> grp G"
     and cr: "cgrp G \<Longrightarrow> relc G"
     and center_comm: "grp G \<Longrightarrow> cgrp (center G)"
     and rc: "rng R \<Longrightarrow> cmon (rng.mon R)"
     and rc2: "rng R \<Longrightarrow> qm (rng.mon R) \<Longrightarrow> cmon (rng.mon R)"
+
+axiomatization
+  where tower: "grp (sub (sub G H) K) \<Longrightarrow> grp (sub G K)"
+    and tower_inner: "grp (sub (sub G H) K) \<Longrightarrow> cgrp (sub G H)"
+    and tower_block: "grp G \<Longrightarrow> grp (sub (sub G H) K) \<Longrightarrow> grp (sub G K)"
+    and nrm_sub: "grp (nrm G N) \<Longrightarrow> grp (sub G N)"
+    and seq_drop: "seq (G # L # Gs) \<Longrightarrow> seq (G # Gs)"
+    and pv: "grp (sub M H) \<Longrightarrow> cgrp (twd H)"
+    and orbit_step: "orbit f x \<Longrightarrow> orbit f (f x)"
+    and inclusion: "subrel G L \<Longrightarrow> grp (sub G (mon.carrier (grp.mon L)))"
+    and cgrp_prod: "grp G \<Longrightarrow> cgrp (gprod G L) \<Longrightarrow> cgrp G"
 
 ML \<open>
 structure FR =
@@ -107,7 +125,8 @@ section \<open>What the two attributes make of the rules, and say (3.1)\<close>
 text \<open>Catches: sentence 4 still printed; a rule that only acts forward refused, warned of or
   not recorded; the variant first sentence missing for C ?S ==> D (C.q ?S), or printed for
   center_comm; the sentence of concept_intro that points to concept_extraction missing, or
-  printed where concept_extraction does not accept the rule without a word.\<close>
+  printed where concept_extraction does not accept the rule without a word; tower, which
+  concept_intro cannot use, warned of, refused or not recorded.\<close>
 
 ML \<open>
   val _ = FR.note "== the two attributes";
@@ -163,6 +182,11 @@ ML \<open>
       (("forward-use rule", extraction_text "should not" (variant "first premise")),
        (extraction_text "cannot" (variant "first premise"), ""));
   val _ = FR.check_both "rc" "concept_intro" (FR.thm "rc") (("table", ""), ("table", ""));
+  (*tower: it leaves ?H without value and makes no fact larger*)
+  val _ =
+    FR.check_both "tower" "concept_extraction" (FR.thm "tower")
+      (("forward-use rule", ""), ("forward-use rule", ""));
+  val _ = FR.check_both "tower" "concept_intro" (FR.thm "tower") (("table", ""), ("table", ""));
 \<close>
 
 
@@ -187,6 +211,67 @@ ML \<open>
     |> List.app (fn (name, expected) =>
       (FR.check_is ("flex mode, " ^ name) (verdict flex (FR.thm name)) expected;
        FR.check_is ("strict mode, " ^ name) (verdict strict (FR.thm name)) expected));
+\<close>
+
+text \<open>A rule that concept_intro cannot use, for it leaves a variable without value (tower,
+  tower_inner, pv) or check_rule refuses it (seq_drop), and that makes no fact larger, is
+  accepted; one that concept_intro can use (nrm_sub), or that can make a fact larger and has a
+  term in its conclusion that its premise lacks (tower_block, inclusion), is not, as before;
+  orbit_step can grow, but has no such term: accepted, as before.  Catches: tower, pv or
+  seq_drop not accepted, can_grow not asked; tower_inner not accepted, the conclusion that the
+  premise contains judged by check_rule alone; nrm_sub or inclusion accepted, or offered
+  otherwise than as concept_intro; tower_block accepted, can_grow not asked or not believed;
+  orbit_step not accepted.\<close>
+
+ML \<open>
+  val _ = FR.note "== check_extraction, rules that concept_intro cannot use";
+  val _ =
+    [("tower", "accepted"), ("tower_inner", "accepted"), ("pv", "accepted"),
+     ("seq_drop", "accepted"), ("nrm_sub", "not accepted, concept_intro"),
+     ("tower_block", "not accepted, concept_intro"), ("orbit_step", "accepted"),
+     ("inclusion", "not accepted, concept_intro")]
+    |> List.app (fn (name, expected) =>
+      (FR.check_is ("flex mode, " ^ name) (verdict flex (FR.thm name)) expected;
+       FR.check_is ("strict mode, " ^ name) (verdict strict (FR.thm name)) expected));
+\<close>
+
+text \<open>rule_attribute answers concept_extraction for a rule that check_rule accepts and
+  concept_intro cannot use, where the check accepts it (tower, tower_inner, pv), and
+  concept_intro where the check does not (tower_block) or concept_intro can use the rule
+  (nrm_sub).  An introduction rule about an arbitrary structure is answered concept_intro, for
+  both attributes register it alike, also where it leaves a variable without value, as the form
+  of cgrp_prod does.  Catches: a tower answered concept_intro, so that a tool declares it
+  backwards, where its goals fail; tower_block answered concept_extraction without the check;
+  nrm_sub answered concept_extraction; an introduction rule about an arbitrary structure
+  answered by whether it leaves a variable.\<close>
+
+ML \<open>
+  val _ = FR.note "== rule_attribute";
+  fun attribute ctxt th =
+    (case Concept_Reasoner.rule_attribute ctxt th of
+      NONE => "none"
+    | SOME Concept_Reasoner.Concept_Intro => "concept_intro"
+    | SOME Concept_Reasoner.Concept_Extraction => "concept_extraction");
+  val _ =
+    [("tower", "concept_extraction"), ("tower_inner", "concept_extraction"),
+     ("pv", "concept_extraction"), ("tower_block", "concept_intro"),
+     ("nrm_sub", "concept_intro"), ("cgrp_prod", "concept_intro")]
+    |> List.app (fn (name, expected) =>
+      (FR.check_is ("rule_attribute, flex mode, " ^ name) (attribute flex (FR.thm name)) expected;
+       FR.check_is ("rule_attribute, strict mode, " ^ name) (attribute strict (FR.thm name))
+         expected));
+  (*the form of cgrp_prod, as concept_intro registers it: the one rule about an arbitrary
+    structure that the declaration adds*)
+  fun rules thy =
+    map #rule (Concept_Reasoner.arbitrary_structure_rules (Proof_Context.init_global thy));
+  val cgrp_prod_forms =
+    rules (FR.declared "concept_intro" (FR.thm "cgrp_prod") FR.base)
+    |> filter_out (member (op aconv) (map Thm.prop_of (rules FR.base)) o Thm.prop_of);
+  val _ =
+    FR.check_is "cgrp_prod: its form leaves a variable without value"
+      (Bool.toString (length cgrp_prod_forms = 1 andalso
+        Concept_Reasoner.leaves_variable_without_value FR.base (hd cgrp_prod_forms)))
+      "true";
 \<close>
 
 text \<open>A free variable of the rule named as the check names an opened binder (:000, as in a

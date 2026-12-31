@@ -3788,13 +3788,21 @@ fun as_arbitrary_structure_rule ctxt th =
   | Table_Rule _ => NONE)
   handle ERROR _ => NONE;
 
+(*whether concept_intro can use the rule that check_rule makes: an introduction rule about an
+  arbitrary structure, or an entry whose form leaves no variable without value (8.1 of
+  CONCEPT_DESIGN_B_REASONING.md)*)
+fun for_intro _ (Arbitrary_Structure_Rule _) = true
+  | for_intro thy (Table_Rule fact) = not (leaves_variable_without_value thy (Form.thm_of fact));
+
 (** which declarations of concept_extraction are accepted **)
 
 (*An extraction rule takes a fact apart, so its conclusion may speak only of what its first
-  premise already has (3.6 of the entry plan).  The pass over the conclusion reads the text of the
-  rule alone.  Two questions need the form of the conclusion, with the premises held as true:
-  whether its structure is bound by the first premise, and whether check_rule accepts the rule.
-  The rule is not applied and no loop is looked for*)
+  premise already has (3.6 of the entry plan), or, where concept_intro cannot use the rule, of
+  what no instance makes larger than the fact (can_grow).  The pass over the conclusion and
+  can_grow read the text of the rule alone.  Two questions need the form of the conclusion, with
+  the premises held as true: whether its structure is bound by the first premise, and what
+  check_rule makes of the rule, which for_intro reads.  The rule is not applied and no loop is
+  looked for*)
 
 datatype extraction_verdict =
   Accepted
@@ -4023,14 +4031,18 @@ fun found_in_conclusion thy rule =
 in
 
 (*The check of th as an extraction rule.  Where the pass over the conclusion finds nothing, a
-  rule whose first premise is a concept fact and that check_rule accepts, as C ?S ==> D (C.q ?S),
-  is still not accepted: it belongs to concept_intro, which uses it backwards (28 of
-  CONCEPT_DESIGN_B_REASONING.md)*)
-fun extraction_verdict ctxt th =
+  rule whose first premise is a concept fact and that concept_intro can use (for_intro), as
+  C ?S ==> D (C.q ?S), is still not accepted: it belongs to concept_intro, which uses it
+  backwards (28 of CONCEPT_DESIGN_B_REASONING.md).  Where it finds something, a rule that
+  concept_intro cannot use and that makes no fact larger (can_grow) is accepted, as the law of
+  towers C (s (s ?G ?H) ?K) ==> C (s ?G ?K).  intro_rule: what check_rule makes of th, if it
+  accepts it; usable: concept_intro can use the rule*)
+fun extraction_verdict' ctxt th intro_rule =
   let
     val thy = Proof_Context.theory_of ctxt;
     val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
-    fun intro () = (check_rule ctxt rule; true) handle ERROR _ => false;
+    fun intro () = is_some (Lazy.force intro_rule);
+    fun usable () = (case Lazy.force intro_rule of SOME r => for_intro thy r | NONE => false);
     val verb = if Config.get ctxt extraction_strict then "cannot" else "should not";
     val premise = if Thm.nprems_of rule = 1 then "premise" else "first premise";
     (*the two sentences, the first from what the rule has*)
@@ -4048,19 +4060,26 @@ fun extraction_verdict ctxt th =
     | NONE =>
         (case found_in_conclusion thy rule of
           [] =>
-            if is_some (dest_fact thy (hd (Thm.prems_of rule))) andalso intro () then
+            if is_some (dest_fact thy (hd (Thm.prems_of rule))) andalso usable () then
               not_accepted
                 ("a concept fact as its " ^ premise ^ " and a concept fact about the structure " ^
                   quote (Syntax.string_of_term ctxt (concluded_on ())) ^ " as its conclusion")
                 true
             else Accepted
         | found =>
-            not_accepted
-              ("a conclusion containing " ^
-                (case distinct (op aconv) found of [_] => "a term" | _ => "terms") ^ " that its " ^
-                premise ^ " does not contain")
-              (intro ())))
+            if not (Loop.can_grow rule) andalso not (usable ()) then Accepted
+            else
+              not_accepted
+                ("a conclusion containing " ^
+                  (case distinct (op aconv) found of [_] => "a term" | _ => "terms") ^
+                  " that its " ^ premise ^ " does not contain")
+                (intro ())))
   end;
+
+(*the same, check_rule asked at most once*)
+fun extraction_verdict ctxt th =
+  extraction_verdict' ctxt th
+    (Lazy.lazy (fn () => SOME (check_rule ctxt th) handle ERROR _ => NONE));
 
 (*the result of the check; what a tool asks before it declares.  An introduction rule about an
   arbitrary structure, and an entailment, is accepted in both modes: both attributes register it
@@ -4071,15 +4090,24 @@ fun check_extraction ctxt th =
 end;
 
 (*The attribute with which a tool declares th, a theorem in rule form: concept_intro where
-  check_rule accepts it, else concept_extraction where check_extraction accepts it; none where
+  check_rule accepts it and concept_intro can use it (for_intro), else concept_extraction where
+  check_extraction accepts it, else concept_intro where check_rule accepts it; none where
   neither does.  The attribute may be written with "!" exactly where the answer is
   Concept_Intro.  The same in both modes; nothing is printed*)
 datatype rule_attribute = Concept_Intro | Concept_Extraction;
 
 fun rule_attribute ctxt th =
-  (check_rule ctxt th; SOME Concept_Intro)
-    handle ERROR _ =>
-      (case check_extraction ctxt th of Accepted => SOME Concept_Extraction | _ => NONE);
+  (case (SOME (check_rule ctxt th) handle ERROR _ => NONE) of
+    SOME r =>
+      if for_intro (Proof_Context.theory_of ctxt) r then SOME Concept_Intro
+      else
+        (case extraction_verdict' ctxt th (Lazy.value (SOME r)) of
+          Accepted => SOME Concept_Extraction
+        | _ => SOME Concept_Intro)
+  | NONE =>
+      (case extraction_verdict' ctxt th (Lazy.value NONE) of
+        Accepted => SOME Concept_Extraction
+      | _ => NONE));
 
 (*an attribute that its parser makes from the position of its name: it is defined on its whole
   source, which has that position; Attrib.setup hands over the arguments alone*)
