@@ -1811,9 +1811,10 @@ fun concept_premise thy rule =
   concept does (matches_own_premise), and the copy shows its structure (shows_structure).  One
   that is withheld makes the copy a template rule with that attribute (9 of
   CONCEPT_E_DIRECTION_PLAN.md): at the first site on the way of the note that withholds it, where
-  a pattern does or the copy shows its structure, and where the copy has a trigger premise
-  (trigger_premise).  All that a site withholds from one copy with one trigger premise is the
-  list of one template rule, registered after the notes.
+  a pattern does, or the copy shows its structure, or its handler needs it also beside the rule
+  of the concept and the rules that the site of the note compared its rule with; and where the
+  copy has a trigger premise (trigger_premise).  All that a site withholds from one copy with one
+  trigger premise is the list of one template rule, registered after the notes.
   The inner attributes of a note follow its declarations, the first on the copy, each on what
   the one before left (2 of CONCEPT_EXPORT_INNER_ATTRIBUTES_PLAN.md); one with a handler is
   judged on the copy, as one beside a mark that is read, also in a call without names: neither
@@ -1976,47 +1977,55 @@ fun import_notes thy
               (SOME _, true, _) => Delete
             | (SOME (h as {needed, pruned_on_hold, matches_own_premise, ...}), false,
                SOME {copy, fixed, pruned, hosted, ...}) =>
-                if not (as_marked orelse declares_here source) then Skip
-                else if pruned_on_hold andalso not (null pruned) andalso
-                  matched_pruned h rule pruned
-                then Hold
-                else if as_marked then Add
-                else if has_own_copy h (Lazy.force compared) then Stay
-                else if Lazy.force restates then Skip
-                else if
-                  needed ctxt
-                    {general = Lazy.force general, original = original, copy = copy,
-                     source = source, fixed = fixed, holds = holds}
-                then
-                  let
-                    val generals = distinct Thm.eq_thm_prop [Lazy.force general, original];
-                    fun withheld_without left_out = withheld ctxt h left_out generals copy;
-                    (*a site of the host puts its structure term for the structure variable of the
-                      host, and nothing for another variable*)
-                    fun withheld_at_host () =
-                      let val ((x, _), _) = dest_Var (note_structure thy (#1 (Lazy.force hosted)))
-                      in withheld_without [x] end;
-                    (*what a pattern withholds, or what shows its structure, at the first site on
-                      the way of the note that withholds it*)
-                    fun is_template () =
-                      at_site andalso (Lazy.force shown orelse too_general ctxt h [] copy) andalso
-                      (is_none origin orelse not (withheld ctxt h [] (Lazy.force compared) rule));
-                  in
-                    if not at_own andalso withheld_without [] then
-                      Withheld
-                       {stays = is_none (host_of kind) orelse withheld_at_host (),
-                        trigger =
-                          if is_template () then trigger_premise ctxt h generals copy else NONE}
-                    (*step 4a: the tool, solving a premise of the copy's own, would try the copy
-                      again; compared with the rule as it was written, which a user may write so*)
-                    else if
-                      not at_own andalso matches_own_premise ctxt copy andalso
-                      not (matches_own_premise ctxt original)
-                    then Skip
-                    else if Lazy.force shown then Add
-                    else Unshown
-                  end
-                else Skip
+                let
+                  fun needed_against general =
+                    needed ctxt
+                      {general = general, original = original, copy = copy, source = source,
+                       fixed = fixed, holds = holds};
+                in
+                  if not (as_marked orelse declares_here source) then Skip
+                  else if pruned_on_hold andalso not (null pruned) andalso
+                    matched_pruned h rule pruned
+                  then Hold
+                  else if as_marked then Add
+                  else if has_own_copy h (Lazy.force compared) then Stay
+                  else if Lazy.force restates then Skip
+                  else if needed_against (Lazy.force general) then
+                    let
+                      val generals = distinct Thm.eq_thm_prop [Lazy.force general, original];
+                      fun withheld_without left_out = withheld ctxt h left_out generals copy;
+                      (*a site of the host puts its structure term for the structure variable of the
+                        host, and nothing for another variable*)
+                      fun withheld_at_host () =
+                        let val ((x, _), _) = dest_Var (note_structure thy (#1 (Lazy.force hosted)))
+                        in withheld_without [x] end;
+                      (*what a pattern withholds, what shows its structure, or what is needed also
+                        beside the rule of the concept and the rules that the site of the note
+                        compared its rule with, at the first site on the way of the note that
+                        withholds it*)
+                      fun is_template () =
+                        at_site andalso
+                        (Lazy.force shown orelse too_general ctxt h [] copy orelse
+                          forall needed_against
+                            (insert Thm.eq_thm_prop original (Lazy.force compared))) andalso
+                        (is_none origin orelse not (withheld ctxt h [] (Lazy.force compared) rule));
+                    in
+                      if not at_own andalso withheld_without [] then
+                        Withheld
+                         {stays = is_none (host_of kind) orelse withheld_at_host (),
+                          trigger =
+                            if is_template () then trigger_premise ctxt h generals copy else NONE}
+                      (*step 4a: the tool, solving a premise of the copy's own, would try the copy
+                        again; compared with the rule as it was written, which a user may write so*)
+                      else if
+                        not at_own andalso matches_own_premise ctxt copy andalso
+                        not (matches_own_premise ctxt original)
+                      then Skip
+                      else if Lazy.force shown then Add
+                      else Unshown
+                    end
+                  else Skip
+                end
             | (NONE, _, SOME _) => if as_marked then Attribute else Skip
             | _ => Skip);
           val earns =

@@ -391,14 +391,15 @@ qed
 
 declare (in ws) later [iff del]
 
-text \<open>a copy that shows no structure, for which the user has declared no pattern, is only withheld\<close>
+text \<open>a copy that shows no structure and that no pattern matches is a template rule too where no
+  rule from before does what it does: \<open>carrier ?S = {}\<close> does not meet the goal \<open>tN = {}\<close>.  The second
+  law of \<open>inv_law\<close> above is met by the rule itself\<close>
 
-lemma (in ws) restating [simp]: "x \<in> carrier \<Longrightarrow> wR carrier x" sorry
+lemma (in ws) not_empty [simp]: "carrier \<noteq> {}" sorry
 
 ML \<open>
-val _ = WT.registers "restating: no rule" \<^context> "wR ?H" [];
-val _ = WT.check "restating: the goal at tN is left"
-  (not (WT.by_simp \<^context> \<^prop>\<open>x \<in> tN \<Longrightarrow> wR tN x\<close>));
+val _ = WT.registers "not_empty" \<^context> "?H \<noteq> {}" [("ws.not_empty", 1, ["simp"])];
+val _ = WT.check "not_empty: the goal at tN" (WT.by_simp \<^context> \<^prop>\<open>tN \<noteq> {}\<close>);
 \<close>
 
 
@@ -498,6 +499,26 @@ lemma
   using N [apply_templates] x by simp
 
 end
+
+
+section \<open>A copy that a rule of an earlier site covers\<close>
+
+text \<open>the parameter of \<open>wmap\<close> is a whole structure.  Of the rules that come through the view \<open>add\<close>,
+  which shares the carrier, the rule of the concept does not take the left side
+  \<open>one (add ?R) \<in> carrier ?R\<close>; the rule that \<open>add\<close> declares does: no template rule\<close>
+
+concept 'a wr = "'a wm" + add: "'a wm" where carrier = carrier
+concept 'a wh = src: "'a wr" + eta :: "'a \<Rightarrow> 'a"
+
+concept_instance wmap: wh
+  where src = R eta = f (transparent)
+  if ring: "wr R"
+  for R :: "'a wr" and f :: "'a \<Rightarrow> 'a"
+  sorry
+
+ML \<open>
+val _ = WT.check "wmap: the laws of add are only withheld" (null (WT.rules \<^context> "wmap ?R ?f"));
+\<close>
 
 
 text \<open>for Withheld_Merge_B and Withheld_Merge_C\<close>
