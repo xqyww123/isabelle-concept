@@ -637,4 +637,43 @@ ML \<open>
         ["Core_Test.group.sub_s.ambient", "Core_Test.group.sub_s.closed"]);
 \<close>
 
+section \<open>Type arguments that do not meet the sorts of the concept\<close>
+
+text \<open>The type of the instance as written is read as in an if clause: written type arguments that
+  do not meet the sorts of the concept's type parameters get Isabelle's type error, not a raw
+  exception\<close>
+
+class elt = fixes elt0 :: 'a
+
+concept ('a::elt, 'b::elt, 'c::elt) pairing =
+  pair :: "'a \<Rightarrow> 'b \<Rightarrow> 'c" + left :: "'c \<Rightarrow> 'a" + right :: "'c \<Rightarrow> 'b"
+  + assumes left: "left (pair x y) = x" and right: "right (pair x y) = y"
+
+class elt2 = elt + fixes elt1 :: 'a
+
+concept ('a::elt2, 'b::elt, 'c::elt) spairing = "('a, 'b, 'c) pairing"
+  + assumes sp: "left (pair x y) = left (pair x y)"
+
+ML \<open>
+  val at_concept =
+    complaint \<^theory>
+      ("concept_instance std_pairing: \"('a::elt, 'b::elt, 'a \<times> 'b) pairing\"\n" ^
+       "  where pair = Pair  left = fst  right = snd  by auto");
+  val _ =
+    \<^assert> (String.isPrefix "Type unification failed: No type arity prod :: elt" at_concept);
+  (*the same text as in an if clause*)
+  val _ =
+    \<^assert>
+      (complaint \<^theory>
+        ("concept_instance e: monoid" ^ fields ^
+         " if S: \"('a::elt, 'b::elt, 'a \<times> 'b) pairing\"  by auto") = at_concept);
+  (*a refinement whose type parameter has a stronger sort*)
+  val _ =
+    \<^assert>
+      (String.isPrefix "Type unification failed"
+        (complaint \<^theory>
+          ("concept_instance sp: \"('a::elt, 'b::elt, 'c::elt) spairing\"\n" ^
+           "  where pair = undefined  left = undefined  right = undefined  by auto")));
+\<close>
+
 end

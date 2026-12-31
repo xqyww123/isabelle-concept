@@ -496,9 +496,10 @@ fun unknown_concept written = error ("Unknown concept " ^ written);
 
 (*The concept D of the declaration of the instance b, as its type is written.  A name alone
   leaves the type arguments to type inference: each is a parameter of it, of the sort of the
-  type parameter.  A name that is no type gets the error of Isabelle.  Of the types that name
-  no concept as they are written, the user's own abbreviation of the type of a concept has the
-  text of an if clause; any other is an unknown concept*)
+  type parameter.  Written type arguments that do not meet those sorts get Isabelle's type
+  error, as in an if clause.  A name that is no type gets the error of Isabelle.  Of the types
+  that name no concept as they are written, the user's own abbreviation of the type of a concept
+  has the text of an if clause; any other is an unknown concept*)
 fun read_concept ctxt b s : Concept_Type.parent =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -509,8 +510,13 @@ fun read_concept ctxt b s : Concept_Type.parent =
   in
     (case Concept_Package.dest_written thy T of
       SOME (Ts, D) =>
-        (if alone then map_index (uncurry Type_Infer.param) (#args (Concept_Type.the_info thy D))
-         else map (Proof_Context.cert_typ ctxt) Ts, D)
+        if alone then
+          (map_index (uncurry Type_Infer.param) (#args (Concept_Type.the_info thy D)), D)
+        else
+          let
+            val _ =
+              Syntax.check_term ctxt (Const (D, Proof_Context.cert_typ ctxt T --> HOLogic.boolT));
+          in (map (Proof_Context.cert_typ ctxt) Ts, D) end
     | NONE =>
         (case abbreviation_of ctxt T of
           SOME (c, C, T') =>
