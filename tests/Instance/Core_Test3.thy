@@ -1267,7 +1267,7 @@ ML \<open>
   val _ =
     check msg
       (conflict "group.monoid (group.sub9 \<S>) = under \<S>"
-        "group.monoid (group.sub9 \<S>) = group.monoid \<S>" "\"others = \<S>\"⌂");
+        "group.monoid sub9 = group.monoid \<S>" "\"others = \<S>\"⌂");
   val _ = \<^assert> (places_of msg = ["2", "1"]);
   (*the premises of the equation of the type layer are not closed here: a conflict all the same*)
   val _ =

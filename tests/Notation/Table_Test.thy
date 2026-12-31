@@ -884,8 +884,8 @@ val _ = check "the assumption's concept first, then the refinement: refused"
 \<close>
 
 text \<open>No symbol from an instance, with parameters or without: one declared in the block with a
-  condition, in its own proof and after it, its name read right after the declaration; and one
-  with \<open>(in C)\<close> and a parameter (3.6).\<close>
+  condition, in its own proof and after it, its name read as the instance in its own proof (3.7)
+  and right after the declaration; and one with \<open>(in C)\<close> and a parameter (3.6).\<close>
 
 concept 'a hb = "'a group" + assumes hb_triv: "True"
 
@@ -901,14 +901,14 @@ proof -
     val _ = check "in its own proof, the block's symbols"
       (reads ctxt "(x::'a) \<otimes> y" "monoid.mult (group.monoid \<S>) x y");
     val _ = type_clash ctxt "in its own proof, not the instance's" "(A::'a set) \<otimes> B";
-    (*the name is written into the table after the proof (3.7)*)
+    (*the name is written into the table where the constant is defined, before the proof (3.7)*)
     val pwb_read =
       (case Exn.result (fn () => Syntax.read_term ctxt "pwb") () of
         Exn.Res t => "reads " ^ ML_Syntax.print_term t
       | Exn.Exn exn => "refused: " ^ Protocol_Message.clean_output (Runtime.exn_message exn));
     val _ = keep "the name pwb in its own proof" (SOME pwb_read);
-    val _ = check ("in its own proof, the name is not the instance yet, got: " ^ pwb_read)
-      (not (the_default false (try (reads ctxt "pwb") "hb.pwb \<S>")));
+    val _ = check ("in its own proof, the name is the instance, got: " ^ pwb_read)
+      (the_default false (try (reads ctxt "pwb") "hb.pwb \<S>"));
   \<close>
 qed
 
@@ -933,6 +933,105 @@ val _ =
         forall (fn c => length (entry_terms \<^theory> c "_infix_otimes") = n)
           [\<^const_name>\<open>hb\<close>, \<^const_name>\<open>hpp\<close>])
   end;
+\<close>
+
+text \<open>An instance's own rewrites read its name as the new instance too (3.7).\<close>
+
+context hb
+begin
+
+concept_instance pwr: pt
+  where pt_carrier = "{}" (transparent)  pmul = "\<lambda>(A::'a set) B. A \<inter> B" (transparent)
+  rewrites e: "pt.ptc pwr A B = A \<inter> B"
+  by (simp add: pt.ptc_def)
+
+end
+
+ML \<open>
+val _ = check "in its own rewrites, the name is the instance"
+  (case try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl)
+      (Thm.prop_of @{thm hb.pwr.e}) of
+    SOME (Const (\<^const_name>\<open>pt.ptc\<close>, _) $ (Const (\<^const_name>\<open>hb.pwr\<close>, _) $ _) $ _ $ _, _) =>
+      true
+  | _ => false);
+\<close>
+
+text \<open>A declaration whose values give an equality, in two commands: the name is in the table from
+  the end of concept_instance (3.7).  It reads as the instance in between and in the proof of
+  satisfies_concept_axioms, in a block entered again; in between, a refinement below the host
+  cannot define it.\<close>
+
+concept 'a hb3 = "'a hb" + assumes hb3_triv: "True"
+
+context hb
+begin
+
+concept_instance pwt: pt
+  where pt_carrier = "{}"  pmul = "\<lambda>(A::'a set) B. A \<inter> B"  pt_carrier = "{} \<union> {}"
+  by simp
+
+ML \<open>
+val _ = check "between the two commands, the name is the instance"
+  (reads \<^context> "pwt" "hb.pwt \<S>");
+\<close>
+
+end
+
+ML \<open>
+val _ = check "between the two commands, a refinement below the host defines the name"
+  (refusal \<^theory> "context hb3 begin definition pwt :: nat where \"pwt = 0\" end" =
+    SOME (cat_lines
+      ["The name \"pwt\" is already bound to \"hb.pwt\" in concept \"hb\"",
+       "Concept \"hb3\" inherits this name and cannot define it again",
+       "Please use a different name"]));
+\<close>
+
+context hb
+begin
+
+satisfies_concept_axioms
+proof -
+  ML_val \<open>
+    val _ = check "in the proof of satisfies_concept_axioms, the name is the instance"
+      (reads \<^context> "pwt" "hb.pwt \<S>");
+  \<close>
+qed
+
+end
+
+text \<open>In one declaration the name keeps its meaning from before the declaration where it is read
+  before the constant exists, here in where, and is the new instance in rewrites (3.7): an
+  instance in a concept that owns its type, named as a definition of its major parent (C 7.2).\<close>
+
+concept 'a bm = bm_carrier :: "'a set" + assumes bm_triv: "True"
+
+context bm
+begin
+definition bpart :: "'a set" where "bpart = bm_carrier"
+end
+
+concept 'a bg = "'a bm" + bg_one :: 'a + assumes bg_triv: "True"
+
+context bg
+begin
+
+concept_instance bpart: pt
+  where pt_carrier = "{bpart}" (transparent)  pmul = "\<lambda>(A::'a set) B. A \<inter> B" (transparent)
+  rewrites e: "pt.ptc bpart A B = A \<inter> B"
+  by (simp add: pt.ptc_def)
+
+end
+
+ML \<open>
+val _ = check "in where, the name as before the declaration: the major parent's definition"
+  (Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>bm.bpart\<close>)
+    (Thm.prop_of @{thm bg.bpart.pt_carrier}));
+val _ = check "in rewrites, the name is the new instance"
+  (case try (HOLogic.dest_eq o HOLogic.dest_Trueprop o Logic.strip_imp_concl)
+      (Thm.prop_of @{thm bg.bpart.e}) of
+    SOME (Const (\<^const_name>\<open>pt.ptc\<close>, _) $ (Const (\<^const_name>\<open>bg.bpart\<close>, _) $ _) $ _ $ _, _) =>
+      true
+  | _ => false);
 \<close>
 
 text \<open>Declaring an instance changes no reading, in the host's block and below it (3.6): a borrowed

@@ -724,7 +724,7 @@ fun reserved_notation key =
 (*The caches of values computed from a theory (Theory_Cache): a value stays valid while the
   theory data that it is computed from are the same values (pointer_eq; 6.3.1, P1.1).  The data
   of the type layer that the tables read are written for a concept before its declaration here
-  (declared), and for an instance before its name entry (nested_instance_declared), each of
+  (declared), and for an instance before its name entry (nested_instance_defined), each of
   which makes a new value of Own_Entries.  The limits: of the values by concept, owner or key;
   of the values of a whole theory, all under the key "", whose stamps a lookup compares one by
   one.*)
@@ -7224,15 +7224,11 @@ fun nested_instance_binding lthy name =
           (structure_of thy host)}
     end);
 
-(*checked where the command has defined the constant, before the proof (3.7)*)
+(*where the command has defined the constant, as a definition in the block: rewrites, their
+  attributes and the proof read the short name as the new instance (3.7)*)
 fun nested_instance_defined name lthy =
-  (Option.app (check_binding (Proof_Context.theory_of lthy)) (nested_instance_binding lthy name);
-   lthy);
-
-(*written when the instance is declared, after the proof*)
-fun nested_instance_declared ({name, ...}: Concept_Instance.declared) lthy =
   (case nested_instance_binding lthy name of
-    SOME binding => Local_Theory.background_theory (declare_own binding) lthy
+    SOME {concept, key, term} => concept_defined concept (Binding.name key) NoSyn term lthy
   | NONE => lthy);
 
 
@@ -7353,8 +7349,6 @@ val setup =
     Concept_Package.Block_Printed.add 0 (fn lthy => fn prts =>
       prts @ map Pretty.str (automatic_lines lthy)) #>
     Proof_Context.New_Marks.add 0 (fn ctxt => fn () => print_automatic_lines ctxt) #>
-    (*priority: concept_import.ML has 0 in the same theory*)
-    Concept_Instance.Declared.add 5 nested_instance_declared #>
     Concept_Instance.Defined.add 0 nested_instance_defined #>
     Concept_Instance.Link_Reading.add 0 (fn () => type_fit_reading) #>
     Concept_Instance.Value_Reading.add 0 separate_terms #>
