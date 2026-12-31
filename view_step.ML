@@ -19,6 +19,8 @@ sig
   datatype result_class = Res of string option | Alone
   val constant_info: Proof.context -> string ->
     (string option list * result_class list) option
+  val asked_type: Proof.context -> term -> int -> typ option
+  val print_asked_type: Proof.context -> term -> int -> typ option
   val copy_written_types: Proof.context -> term list -> term list
   val insert_views: Proof.context -> term list -> term list
   val around: Proof.context -> (term list -> (term list * Proof.context) option) -> term list ->
@@ -232,6 +234,16 @@ fun const_info ctxt c =
 
 
 (* the concept asked, the table of the variables' concepts *)
+
+(*D 5.10: the type asked at argument i of the head h, by the head's own type (3.3.2), outside any
+  binder: a bound variable has none, whatever its binder writes.  A constant's type is stored
+  certified.*)
+fun asked_type ctxt h i =
+  (case strip_pos h of
+    Const (c, _) =>
+      Type_Infer_Context.const_type ctxt c
+      |> Option.mapPartial (fn T => try (nth (binder_types T)) i)
+  | _ => Option.mapPartial (nth_domain ctxt i) (head_type ctxt [] h));
 
 (*asked: the concept asked at argument i of the head h*)
 fun asked ctxt bs h i =
@@ -738,6 +750,20 @@ fun erase t = Term.map_types (K dummyT) t;
 
 (*the head as the printed text shows it*)
 fun print_asked ctxt h i = asked ctxt [] (erase h) i;
+
+(*D 5.10, 8.1: the type that reading the printed text asks at argument i of the head h, no opened
+  bound variable: a constant's own type; a variable's type, which 8.1 assumes known; that of an
+  abstraction printed as one, only where its bound variable is printed with its type, at its
+  first argument (head_type); none at a bound variable*)
+fun print_asked_type ctxt h i =
+  (case h of
+    Const _ => asked_type ctxt h i
+  | Free (_, T) => nth_domain ctxt i T
+  | Var (_, T) => nth_domain ctxt i T
+  | Abs (_, T, _) =>
+      if i = 0 andalso (Config.get ctxt show_types orelse Config.get ctxt show_sorts)
+      then SOME T else NONE
+  | _ => NONE);
 
 (*P0: the printed text with every candidate stack hidden whole, types erased*)
 fun hidden_all ctxt t =

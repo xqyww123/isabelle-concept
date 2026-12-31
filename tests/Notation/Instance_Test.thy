@@ -244,12 +244,12 @@ val _ = check "a mark after sub K: the instance's table"
 val _ = check "a mark after sub K: as written out"
   (marked aconv
     Syntax.read_prop ctxt "group (sub (K::'a set)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> twice (x::'a) = y");
-val _ = check "a mark after sub K below a connective: no concept fact"
-  (case Exn.result (Syntax.read_prop ctxt) "sub K \<lbrakk>structure\<rbrakk> \<and> True" of
-    Exn.Exn exn =>
-      Protocol_Message.clean_output (Runtime.exn_message exn) =
-        "The term \"sub K\" marked as an implicit structure must be a concept fact"
-  | Exn.Res _ => false);
+(*below a connective, a position that asks bool, as at the whole statement (5.10)*)
+val below = Syntax.read_prop ctxt "sub K \<lbrakk>structure\<rbrakk> \<and> True";
+val _ = check "a mark after sub K below a connective: as written out"
+  (below aconv
+    Syntax.read_prop ctxt "Instance_Test.group (sub K) \<lbrakk>structure\<rbrakk> \<and> True" andalso
+   below aconv Syntax.read_prop ctxt "Instance_Test.group (group.sub \<S> K) \<and> True");
 (*the structure written prints as the rest of the term, here in the names of the block (8.4)*)
 val in_block = Syntax.read_term ctxt "group.sub.twice \<S> K (x::'a)";
 val in_block_printed = XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt in_block));
@@ -1034,15 +1034,10 @@ val typed_variable =
 val _ =
   check ("a variable with a type, a mark after it: no concept fact, got:\n" ^ typed_variable)
     (typed_variable = "The term \"G::'a group\" marked as an implicit structure must be a concept fact");
-val typed_below =
-  the_default "(none)" (message (fn () =>
-    Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: 'a group) \<lbrakk>structure\<rbrakk> \<and> True"));
-val _ =
-  check ("a type written around it, a mark after it, below a connective: no concept fact, got:\n" ^
-      typed_below)
-    (String.isPrefix
-      "The term \"sub\<^bsub>G\<^esub> K::'a group\" marked as an implicit structure must be a concept fact"
-      typed_below);
+(*below a connective, as at the whole statement (5.10)*)
+val _ = reads_like ctxt "a type written around it, a mark after it, below a connective"
+  "(sub\<^bsub>G\<^esub> K :: 'a group) \<lbrakk>structure\<rbrakk> \<and> True"
+  "group (group.sub G K) \<and> True";
 val other_type =
   the_default "(none)" (message (fn () =>
     Syntax.read_prop ctxt "(sub\<^bsub>G\<^esub> K :: bool) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"));
@@ -1105,10 +1100,16 @@ val _ = same "the concept of the declaration, not of the type" "dcm" "cmon dcm";
 val _ = check "not applied to all its arguments: no concept fact"
   (message (fn () => Syntax.read_prop ctxt "group.sub G \<lbrakk>structure\<rbrakk> \<Longrightarrow> True") =
     SOME "The term \"group.sub G\" marked as an implicit structure must be a concept fact");
-val _ = check "below a connective: no proposition"
-  (case message (fn () => Syntax.read_prop ctxt "group.sub G K \<and> True") of
-    SOME msg => String.isPrefix "Type unification failed" msg
-  | NONE => false);
+(*below a connective, a position that asks bool (5.10)*)
+val _ = same "below a connective" "group.sub G K \<and> True" "group (group.sub G K) \<and> True";
+val _ = same "below a quantifier, under a mark"
+  "\<forall>K. group.sub G K \<lbrakk>structure\<rbrakk> \<longrightarrow> True"
+  "\<forall>K. group (group.sub G K) \<longrightarrow> True";
+val _ = check "an operand of = stays a structure"
+  (case HOLogic.dest_Trueprop (Syntax.read_prop ctxt "group.sub G K = group.sub G L") of
+    Const (\<^const_name>\<open>HOL.eq\<close>, _) $ (Const (c, _) $ _ $ _) $ _ =>
+      c = \<^const_name>\<open>group.sub\<close>
+  | _ => false);
 \<close>
 lemma "group.sub G K \<Longrightarrow> True" by simp
 end
@@ -1389,9 +1390,10 @@ val _ =
 val _ = check "a type on e that no candidate has: Isabelle's type error"
   (String.isPrefix "Type unification failed: Clash of types \"_ wp1\" and \"bool\""
     (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'c wp1)")));
-val _ = check "a type on e below a connective: Isabelle's type error"
-  (String.isPrefix "Type unification failed: Clash of types \"_ wp1\" and \"bool\""
-    (said (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1) \<and> True")));
+(*below a connective, as at the whole statement (5.10)*)
+val _ = reads_like ctxt "a type on e below a connective"
+  (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1) \<and> True")
+  (marked ["wp1 A", "wp1 A2"] ^ "wp1 (wp1.wsame A2) \<and> True");
 (*a mark after e: the last line of the ambiguity followed on e reads as C e*)
 val _ = reads_like ctxt "the last line after a mark followed on e"
   (marked ["wp1 A", "wp1 A2"] ^ "(wsame :: 'b wp1) \<lbrakk>structure\<rbrakk> \<Longrightarrow> True")
@@ -1483,18 +1485,22 @@ fun the_constant s T =
 val _ = the_constant "wtst (K :: 'b set)" "'b set";
 val _ = the_constant "wtst\<^sub>\<emptyset> (K :: 'a set)" "'a set";
 val _ = the_constant "Instance_Test.wtst (K :: 'a set)" "'a set";
-(*below a connective no candidate is wrapped: only the field is of type bool*)
-val _ = reads_after ["wp1 A", "wp6 F"] "wsub K \<and> True" "wp6.wsub F K \<and> True";
+(*below a connective, as at the whole statement: the earlier mark's (5.10, section 14 item 115)*)
+val _ = reads_after ["wp1 A", "wp6 F"] "wsub K \<and> True" "wp1 (wp1.wsub A K) \<and> True";
 val _ = reads_after ["wp6 F", "wp1 A"] "wsub K \<and> True" "wp6.wsub F K \<and> True";
+val _ = reads_after ["wp1 A", "wp6 F"] "\<exists>L. wsub L \<and> True" "\<exists>L. wp1 (wp1.wsub A L) \<and> True";
+val _ = reads_after ["wp1 A"] "wtst (K :: 'a set) \<and> True" "wp1 (wp1.wtst A K) \<and> True";
+val _ = reads_after ["wp1 A"] "wtst (K :: 'b set) \<and> True" "Instance_Test.wtst (K :: 'b set) \<and> True";
 (*a type on the name: the candidates that have it, in either order (5.10)*)
 val _ = [["wp1 A", "wp6 F"], ["wp6 F", "wp1 A"]] |> List.app (fn ms =>
   (reads_after ms "(wsub :: 'a set \<Rightarrow> 'a wp1) K" "wp1 (wp1.wsub A K)";
    reads_after ms "(wsub :: 'a set \<Rightarrow> bool) K" "wp6.wsub F K"));
 val _ = reads_after ["wp1 A"] "(wtst :: 'a set \<Rightarrow> 'a wp1) K" "wp1 (wp1.wtst A K)";
 val _ = the_constant "(wtst :: 'a set \<Rightarrow> bool) K" "'a set";
-(*printing a whole statement asks what reading asks there (8.1, 8.4): after A the bare form
-  reads as A's instance, so the next form prints; below a connective, as before; where the types
-  tell them apart, the bare form; a premise is a whole statement too*)
+(*printing at a position that asks bool asks what reading asks there (5.10, 8.1, 8.4): after A
+  the bare form reads as A's instance, so the next form prints, at a whole statement, below a
+  connective and below a quantifier alike; where the types tell them apart, the bare form; a
+  premise asks bool too*)
 fun under order = Proof_Context.read_bracket order ctxt;
 val a_f = [("A", SOME "'a wp1"), ("F", SOME "'a wp6")];
 val f_a = rev a_f;
@@ -1502,13 +1508,200 @@ val field = Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set)";
 val field_and = Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set) \<and> True";
 val _ = prints (under a_f) "wsub\<^bsub>F\<^esub> K" field;
 val _ = prints (under f_a) "wsub K" field;
-val _ = prints (under a_f) "wsub K \<and> True" field_and;
+val _ = prints (under a_f) "wsub\<^bsub>F\<^esub> K \<and> True" field_and;
 val _ = prints (under f_a) "wsub K \<and> True" field_and;
+val field_ex = Syntax.read_prop ctxt "\<exists>L. wp6.wsub F (L :: 'a set) \<and> True";
+val _ = prints (under a_f) "\<exists>L. wsub\<^bsub>F\<^esub> L \<and> True" field_ex;
+val _ = prints (under f_a) "\<exists>L. wsub L \<and> True" field_ex;
+(*equality of bool: an argument of = asks no bool, one of \<longleftrightarrow> does*)
+val _ = reads_after ["wp1 A", "wp6 F"] "wsub K = True" "wp6.wsub F K = True";
+val _ = reads_after ["wp1 A", "wp6 F"] "wsub K \<longleftrightarrow> True" "wp1 (wp1.wsub A K) \<longleftrightarrow> True";
+(*printed: with = in the default print modes, the bare form; with \<longleftrightarrow> in the print mode iff,
+  which contracts the abbreviation at uncheck stage 0, before zone D's stage 2 asks*)
+val field_iff = Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set) \<longleftrightarrow> True";
+val _ = prints (under a_f) "wsub K = True" field_iff;
+val _ = prints (under f_a) "wsub K = True" field_iff;
+val _ = Print_Mode.with_modes ["iff"]
+  (prints (under a_f) "wsub\<^bsub>F\<^esub> K \<longleftrightarrow> True") field_iff;
+val _ = Print_Mode.with_modes ["iff"] (prints (under f_a) "wsub K \<longleftrightarrow> True") field_iff;
 val _ = prints (under [("A", SOME "'a wp1"), ("F2", SOME "'b wp6")]) "wsub K"
   (Syntax.read_prop ctxt "wp6.wsub F2 (K :: 'b set)");
 val _ = prints (under a_f) "wsub\<^bsub>F\<^esub> K \<Longrightarrow> True"
   (Syntax.read_prop ctxt "wp6.wsub F (K :: 'a set) \<Longrightarrow> True");
+(*an argument of a variable of type bool \<Rightarrow> bool asks bool, as at reading, where the variable's
+  type is known (8.1)*)
+val field_p = Syntax.read_prop ctxt "(P :: bool \<Rightarrow> bool) (wp6.wsub F (K :: 'a set))";
+val _ = prints (under a_f) "P (wsub\<^bsub>F\<^esub> K)" field_p;
+val _ = prints (under f_a) "P (wsub K)" field_p;
+val schematic_mode = Proof_Context.set_mode Proof_Context.mode_schematic;
+val _ = prints (schematic_mode (under a_f)) "?P (wsub\<^bsub>F\<^esub> K)"
+  (Syntax.read_prop (schematic_mode ctxt) "(?P :: bool \<Rightarrow> bool) (wp6.wsub F (K :: 'a set))");
+(*an argument of a bound variable asks nothing, with a type at its binder or without (5.10): the
+  types choose the bare form; printed with types, the binder's type lets the text read back*)
+val bound_head = Syntax.read_prop ctxt
+  "\<forall>P :: bool \<Rightarrow> 'a wp1 \<Rightarrow> bool. P (wp6.wsub F (K :: 'a set)) A";
+val printed_bound = plain (Syntax.string_of_term (under a_f) bound_head);
+val _ = check ("a bound variable applied: printed " ^ quote printed_bound)
+  (printed_bound = "\<forall>P. P (wsub K) A");
+val printed_typed =
+  plain (Syntax.string_of_term (Config.put show_types true (under a_f)) bound_head);
+val _ = check ("a bound variable applied, with types: printed " ^ quote printed_typed)
+  (not (String.isSubstring "\<^bsub>" printed_typed) andalso
+    Syntax.read_prop (under a_f) printed_typed aconv bound_head);
+(*a redex, kept for printing: the unchecks at stage 0, Proof_Context.contract_abbrevs and
+  Adhoc_Overloading's, beta-reduce it (Pattern.rewrite_term_yoyo) unless show_abbrevs is off and
+  show_variants on.  An abstraction that the printer contracts asks as its contraction; one that
+  it does not asks only where its bound variable prints with its type, and only at its first
+  argument.  Each reads back as the redex beta-reduced.*)
+val keep_redex =
+  Config.put Proof_Context.show_abbrevs false #> Config.put Adhoc_Overloading.show_variants true;
+val with_types = Config.put show_types true;
+fun redex f args = HOLogic.mk_Trueprop (Term.list_comb (f, args));
+fun reads_back_beta name ctxt' t =
+  let val printed = plain (Syntax.string_of_term ctxt' t) in
+    check (name ^ " reads back, printed " ^ quote printed)
+      (Syntax.read_prop (Variable.declare_term t ctxt') printed aconv Envir.beta_norm t);
+    printed
+  end;
+val field_b = HOLogic.dest_Trueprop field;
+fun abs_bool x b = Abs (x, HOLogic.boolT, b);
+val redex_not = redex (abs_bool "x" (HOLogic.mk_not (Bound 0))) [field_b];
+val _ = [(a_f, "\<not> wsub\<^bsub>F\<^esub> K"), (f_a, "\<not> wsub K")] |> List.app (fn (order, s) =>
+  let val printed = reads_back_beta "\<lambda>x. \<not> x applied" (keep_redex (under order)) redex_not
+  in check ("\<lambda>x. \<not> x applied prints as \<not> applied: " ^ quote printed) (printed = s) end);
+val redex_and = redex (abs_bool "x" (HOLogic.mk_conj (Bound 0, \<^term>\<open>True\<close>))) [field_b];
+val and_plain = reads_back_beta "\<lambda>x. x \<and> True applied" (keep_redex (under a_f)) redex_and;
+val _ = check ("\<lambda>x. x \<and> True applied: printed " ^ quote and_plain)
+  (and_plain = "(\<lambda>x. x \<and> True) (wsub K)");
+val and_typed =
+  reads_back_beta "\<lambda>x. x \<and> True applied, with types" (with_types (keep_redex (under a_f)))
+    redex_and;
+val _ = check ("\<lambda>x. x \<and> True applied, with types: printed " ^ quote and_typed)
+  (String.isSubstring "\<lambda>x::bool. x \<and> True" and_typed andalso
+    String.isSubstring "\<^bsub>" and_typed);
+(*a later argument asks nothing, the binders' types printed or not*)
+val redex_curried =
+  redex (abs_bool "x" (abs_bool "y" (HOLogic.mk_conj (Bound 0, Bound 1))))
+    [\<^term>\<open>True\<close>, field_b];
+val curried_typed =
+  reads_back_beta "\<lambda>x y. y \<and> x applied, with types" (with_types (keep_redex (under a_f)))
+    redex_curried;
+val _ = check ("\<lambda>x y. y \<and> x applied, with types: printed " ^ quote curried_typed)
+  (not (String.isSubstring "\<^bsub>" curried_typed));
 \<close>
+
+section \<open>Every position that asks bool (5.10)\<close>
+
+text \<open>A structure term reads as its concept fact wherever the head's own type asks \<open>bool\<close>:
+  below the connectives, in the bodies of the quantifiers and of a set comprehension, in the
+  condition of \<open>if\<close>, at an argument of a variable declared with that type or of a head
+  with a type written on it (a type synonym expanded), inside the arguments of a long name and in
+  the term of an annotation.  A position whose type is a type variable is none: the
+  operands of \<open>=\<close>, the branches of \<open>if\<close>.  Nor is an argument of a head
+  without an own type: an undeclared variable, a bound variable, a name that zone D reads, a type
+  written at the binder or on the name included.  What prints reads back.\<close>
+
+concept 'a wp7 = wp7_c :: "'a set" + wneg :: "bool \<Rightarrow> bool" + assumes wp7_triv: "True"
+type_synonym bool_syn = bool
+
+context group begin
+ML \<open>
+val ([_, _], ctxt) =
+  Proof_Context.add_fixes
+    [(\<^binding>\<open>G\<close>, SOME \<^typ>\<open>'a group\<close>, NoSyn),
+     (\<^binding>\<open>Q\<close>, SOME \<^typ>\<open>bool \<Rightarrow> bool\<close>, NoSyn)]
+    (Variable.set_body true \<^context>);
+fun like name s t = reads_like ctxt name s t;
+val gS = "Instance_Test.group (group.sub \<S> ";
+val _ = like "a conjunction" "sub H \<and> sub K" (gS ^ "H) \<and> " ^ gS ^ "K)");
+val _ = like "an equivalence, one side with its structure" "sub\<^bsub>G\<^esub> H \<longleftrightarrow> sub H"
+  ("Instance_Test.group (group.sub G H) \<longleftrightarrow> " ^ gS ^ "H)");
+val _ = like "a negation" "\<not> sub H" ("\<not> " ^ gS ^ "H)");
+val _ = like "an existential quantifier" "\<exists>H. sub H" ("\<exists>H. " ^ gS ^ "H)");
+val _ = like "a universal quantifier and an implication" "\<forall>H. sub H \<longrightarrow> H \<noteq> {}"
+  ("\<forall>H. " ^ gS ^ "H) \<longrightarrow> H \<noteq> {}");
+val _ = like "a set comprehension" "{H. sub H} = S" ("{H. " ^ gS ^ "H)} = S");
+val _ = like "the condition of if" "(if sub H then x else y) = z"
+  ("(if " ^ gS ^ "H) then x else y) = z");
+val _ = like "an argument of a variable of type bool \<Rightarrow> bool" "Q (sub H)" ("Q (" ^ gS ^ "H))");
+val _ = like "the operands of =" "sub H = sub K" "group.sub \<S> H = group.sub \<S> K";
+val _ = like "an argument of an undeclared variable" "P (sub H)" "P (group.sub \<S> H)";
+fun type_error name s =
+  check (name ^ ": Isabelle's type error")
+    (case message (fn () => Syntax.read_prop ctxt s) of
+      SOME msg => String.isPrefix "Type unification failed" msg
+    | NONE => false);
+val _ = type_error "the branches of if" "if b then sub H else sub K";
+(*a type written on the bound variable or around the abstraction*)
+val _ = like "a quantifier with a typed bound variable" "\<exists>H :: 'a set. sub H"
+  ("\<exists>H. " ^ gS ^ "H)");
+val _ = like "an abstraction with a type written around it, at an argument of Collect"
+  "Collect ((\<lambda>H. sub H) :: 'a set \<Rightarrow> bool) = S" ("{H. " ^ gS ^ "H)} = S");
+val _ = type_error "an abstraction with a type written around it, at an argument of an undeclared variable"
+  "P ((\<lambda>H. sub H) :: 'a set \<Rightarrow> bool)";
+(*inside the arguments of a long name, where it is a proposition and where it is not*)
+val _ = like "inside the arguments of a long name"
+  "group.sub G {x. \<exists>K. group.sub G K \<and> x \<in> K}"
+  "Instance_Test.group (group.sub G {x. \<exists>K. Instance_Test.group (group.sub G K) \<and> x \<in> K})";
+val _ = like "inside the operands of a short name" "sub {x. \<exists>K. sub K \<and> x \<in> K}"
+  (gS ^ "{x. \<exists>K. " ^ gS ^ "K) \<and> x \<in> K})");
+val _ = like "inside the arguments of a long name at an operand of ="
+  "group.sub G {x. \<exists>K. group.sub G K \<and> x \<in> K} = G"
+  "group.sub G {x. \<exists>K. Instance_Test.group (group.sub G K) \<and> x \<in> K} = G";
+(*the head a variable: declared, or with a type written on it*)
+val _ = like "a long name at an argument of a declared variable" "Q (group.sub G H)"
+  "Q (Instance_Test.group (group.sub G H))";
+val _ = like "a mark after it at an argument of a declared variable" "Q (sub H \<lbrakk>structure\<rbrakk>)"
+  ("Q (" ^ gS ^ "H))");
+val _ = like "an argument of a variable with a type written on it" "(P :: bool \<Rightarrow> bool) (sub H)"
+  ("P (" ^ gS ^ "H))");
+(*bool through a type synonym written on the head*)
+val _ = like "an argument of a variable with a type synonym written on it"
+  "(P :: bool_syn \<Rightarrow> bool) (sub H)" ("P (" ^ gS ^ "H))");
+(*a view's long name*)
+val _ = like "a view's long name below a connective" "group.monoid G \<and> True"
+  "Instance_Test.monoid (group.monoid G) \<and> True";
+val _ = like "a mark after it below a quantifier" "\<forall>K. sub K \<lbrakk>structure\<rbrakk> \<longrightarrow> True"
+  ("\<forall>K. " ^ gS ^ "K) \<longrightarrow> True");
+(*the head a bound variable: its arguments ask nothing, a type written at its binder included; a
+  type written on the head counts*)
+val _ = type_error "an argument of a bound variable typed at its binder"
+  "\<forall>P :: bool \<Rightarrow> 'a group \<Rightarrow> bool. P (sub K) G";
+val _ = type_error "an argument of a bound variable typed at its binder, the long name"
+  "\<forall>P :: bool \<Rightarrow> 'a group \<Rightarrow> bool. P (group.sub G K) G";
+val _ = like "an argument of a bound variable with a type written on it"
+  "\<forall>P. (P :: bool \<Rightarrow> 'a group \<Rightarrow> bool) (sub K) G" ("\<forall>P. P (" ^ gS ^ "K)) G");
+val _ = like "an argument of a bound variable with a type written on it, the long name"
+  "\<forall>P. (P :: bool \<Rightarrow> 'a group \<Rightarrow> bool) (group.sub G K) G"
+  "\<forall>P. P (Instance_Test.group (group.sub G K)) G";
+(*an operand of a name that zone D reads asks nothing, a type written on the name included; an
+  argument of its long name asks what the constant's type asks*)
+val _ = type_error "an operand of a name with a type written on it"
+  "wp7 B \<lbrakk>structure\<rbrakk> \<Longrightarrow> (wneg :: bool \<Rightarrow> bool) (group.sub G H)";
+val _ = like "an argument of the long name of that field" "wp7.wneg B (group.sub G H)"
+  "wp7.wneg B (Instance_Test.group (group.sub G H))";
+(*what prints reads back (8.1)*)
+val _ = ["sub H \<and> (\<exists>K. sub\<^bsub>G\<^esub> K)", "{H. sub H} = S \<longleftrightarrow> \<not> sub K"]
+  |> List.app (fn s =>
+    let
+      val t = Syntax.read_prop ctxt s;
+      val printed = XML.content_of (YXML.parse_body (Syntax.string_of_term ctxt t));
+    in
+      check ("reads back: " ^ quote s ^ ", printed " ^ quote printed)
+        (Syntax.read_prop (Variable.declare_term t ctxt) printed aconv t)
+    end);
+\<close>
+end
+
+context fixes G :: "'a group" begin
+ML \<open>
+(*the term of an annotation in the structure term of a mark asks what the annotation's position
+  asks, as outside it*)
+val _ = reads_like \<^context> "an annotation in the structure term of a mark, below a connective"
+  "group.sub G {x. (sub K \<lbrakk>structure: group G\<rbrakk>) \<and> x \<in> K} \<lbrakk>structure\<rbrakk> \<Longrightarrow> True"
+  "Instance_Test.group (group.sub G {x. Instance_Test.group (group.sub G K) \<and> x \<in> K}) \<Longrightarrow> True";
+\<close>
+end
 
 section \<open>A mark after a proposition whose candidates give different concepts (5.10)\<close>
 
@@ -1577,7 +1770,8 @@ val _ = check "the type of the structure not known, owners of two concepts: no c
 section \<open>A right-hand side that is entirely a mark after a proposition (5.10)\<close>
 
 text \<open>A statement's abbrevs right-hand side is checked on its own: there such a mark is refused, as
-  below a connective; written with its concept, it reads (fable/whole_mark_rhs.md).\<close>
+  at the top of a term that is no proposition; written with its concept, it reads
+  (fable/whole_mark_rhs.md).\<close>
 
 ML \<open>
 fun in_group rhs =
