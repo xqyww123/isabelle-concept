@@ -1264,10 +1264,6 @@ fun lacking (entries: entry list) = lacking_key (map entry_key entries);
 
 fun owner_of thy name = #owner (Concept_Type.the_info thy name);
 
-(*the concept d at the type arguments that its structure has in the term u*)
-fun parent_at thy d u : Concept_Type.parent =
-  (map #2 (Concept_Type.parameters_at thy d (fastype_of u)), d);
-
 (*a proposition that says as a whole a concept D of a structure u without schematic variables:
   D and u*)
 fun structure_fact thy prop =
@@ -1374,7 +1370,8 @@ fun inherited_of table thy ({name, above, sources, views, others, ...}: parts)
     fun add more entries = entries @ filter (lacking entries) (filter (is_symbol_key o #key) more);
     fun add_view (view, u, p as (_, view_concept)) =
       add (compose thy p u (View view) (table thy view_concept));
-    fun add_assumption (d, u) = add (compose thy (parent_at thy d u) u Assumption (table thy d));
+    fun add_assumption (d, u) =
+      add (compose thy (Concept_Type.parent_at thy d u) u Assumption (table thy d));
   in
     parents
     |> fold add_view views
@@ -1783,7 +1780,6 @@ fun checked_type ctxt W =
   as all of it after "fix x"; a variable with a dummy counts as undeclared.  "_::S" is read as a
   type variable*)
 fun written_type ctxt x = the_default dummyT (Proof_Context.def_type ctxt (x, ~1));
-val has_dummy = Term.exists_subtype (fn TFree ("'_dummy_", _) => true | T => T = dummyT);
 
 (*The copies of a structure term K (R6.1, R6.2), found on each part without its position
   constraints: an application is entered unless its head is a placeholder, a trigger or a mark; a
@@ -1794,7 +1790,7 @@ fun map_copies ctxt copy K =
     val opaque_heads =
       [trigger_head, Proof_Context.implicit_structureN, Proof_Context.implicit_structure_scopeN,
        Proof_Context.implicit_structure_annotationN];
-    val undeclared = has_dummy o written_type ctxt;
+    val undeclared = Concept_Type.has_dummy o written_type ctxt;
     fun opaque_head (Const (c, _)) = member (op =) opaque_heads c
       | opaque_head u = is_placeholder u;
     fun head u = (case strip_position u of f $ _ => head f | h => h);
@@ -3115,7 +3111,7 @@ fun place_applied wrap u args =
       (case strip_position a of
         Const ("_type_constraint_", Type ("fun", [Type ("itself", [T]), _])) $
             Const (\<^const_name>\<open>Pure.type\<close>, _) =>
-          if has_dummy T then NONE else SOME T
+          if Concept_Type.has_dummy T then NONE else SOME T
       | _ => NONE);
     (*the parameters of the leading binders that TYPE arguments give types*)
     fun typed (Abs (_, Type ("itself", [p as TVar (xi, _)]), b)) (a :: args') =
@@ -5037,7 +5033,7 @@ fun unmarked_concept_type ctxt c K bound_types =
     val K' = the_default term (Concept_Type.under_views_to thy (owner_of thy c) term);
     val Ts = map #2 (Concept_Type.parameters_at thy c (fastype_of K'));
   in
-    if exists (fn T => Term.exists_subtype is_TVar T orelse has_dummy T) Ts then NONE
+    if exists (fn T => Term.exists_subtype is_TVar T orelse Concept_Type.has_dummy T) Ts then NONE
     else SOME (Type (c, Ts))
   end
   handle Type.TYPE_MATCH => NONE;
@@ -6283,7 +6279,8 @@ fun printing_sources ctxt t =
                     (case AList.lookup (op =) frees x of
                       SOME T => Free (x, T)
                     | NONE =>
-                        let val T = written_type ctxt x in Free (x, if has_dummy T then V else T) end)
+                        let val T = written_type ctxt x
+                        in Free (x, if Concept_Type.has_dummy T then V else T) end)
                 | _ => stand_in V);
             in
               (case try (Sign.typ_unify thy (V, fastype_of a)) (tyenv, maxidx) of
@@ -6840,7 +6837,7 @@ fun where_reading {concept, assumptions, views} ctxt =
     val edges = map_filter (Option.map #2 o class2 ctxt concept) (flat assumptions);
     val earlier = views |> map (fn (q, P) =>
       let val u = Free (q, the (Variable.default_type ctxt q))
-      in (q, u, parent_at thy P u) end);
+      in (q, u, Concept_Type.parent_at thy P u) end);
     val tbl =
       header_table thy concept
         {edges = edges, views = earlier,

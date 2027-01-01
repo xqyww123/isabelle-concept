@@ -37,6 +37,8 @@ sig
   val get_info: theory -> string -> info option
   val the_info: theory -> string -> info
   val parameters_at: theory -> string -> typ -> (typ * typ) list
+  val parent_at: theory -> string -> term -> parent
+  val has_dummy: typ -> bool
   val get_instance: theory -> string -> instance option
   val instances: theory -> instance list
   val owner_of_type: theory -> typ -> (string * typ list) option
@@ -641,6 +643,13 @@ fun parameters_at thy D T =
   in
     args |> map (fn (a, sort) => (TFree (a, sort), Envir.subst_type tyenv (TVar ((a, 0), sort))))
   end;
+
+(*the concept D at the type arguments that its structure has in the term u*)
+fun parent_at thy D u : parent = (map #2 (parameters_at thy D (fastype_of u)), D);
+
+(*whether a type still has a part left open by _: the dummy type, or the type variable that the
+  reader makes of _::S*)
+val has_dummy = Term.exists_subtype (fn TFree ("'_dummy_", _) => true | T => T = dummyT);
 
 (*the hidden field of an instance with these premises: True for none, the one, or their
   conjunction, nested to the right*)

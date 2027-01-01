@@ -470,9 +470,14 @@ ML \<open>
     (structure) left open get the approved text at the parenthesis, on the second line; after
     (structure), at (structure)*)
   val _ =
-    ["(is ?P)", "(foo)", "(structure", "(structure) (is ?P)"] |> List.app (fn after =>
+    ["(is ?P)", "(foo)", "(structure", "(structure)\n(is ?P)"] |> List.app (fn after =>
       let val msg = complaint thy ("concept_instance e: monoid" ^ fields ^ " if c: \"True\"\n" ^ after)
       in check msg instance_syntax; \<^assert> (places_of msg = ["2"]) end);
+  (*(structure) as the last token of the command*)
+  val _ =
+    check
+      (complaint thy ("concept_instance e: monoid" ^ fields ^ " if K: \"'b monoid\" (structure)"))
+      "no error";
   val _ = check (complaint thy "concept_family a b") (cat_lines
       ["Bad syntax⌂. The correct syntax of concept_family is:",
        "  concept_family int"]);
@@ -674,6 +679,111 @@ ML \<open>
         (complaint \<^theory>
           ("concept_instance sp: \"('a::elt, 'b::elt, 'c::elt) spairing\"\n" ^
            "  where pair = undefined  left = undefined  right = undefined  by auto")));
+\<close>
+
+section \<open>Type arguments that are not written\<close>
+
+text \<open>A \<open>_\<close> among the written type arguments leaves them to type inference with the where
+  clauses, as the name alone does; what is written constrains them.  So does a \<open>_\<close> in the type
+  of a for variable and in that of an if clause (CONCEPT_DESIGN_C_INSTANCE.md 2, 4)\<close>
+
+instance nat :: elt ..
+instance prod :: (elt, elt) elt ..
+
+concept 'a uw = g :: "'a \<Rightarrow> 'a" + assumes gx: "g x = g x"
+
+concept_instance uw_nat: "_ uw" where g = "id :: nat \<Rightarrow> nat"
+  .
+
+concept_instance uw_alone: uw where g = "id :: nat \<Rightarrow> nat"
+  .
+
+concept_instance uw_list: "(_ list) uw" where g = "rev :: nat list \<Rightarrow> nat list"
+  .
+
+concept_instance u_pair: "(_, 'b::elt, _) pairing" where pair = Pair  left = fst  right = snd
+  by auto
+
+concept_instance uw_for: "nat uw" where g = "\<lambda>y. hd x" for x :: "_ list"
+  .
+
+concept_instance uw_if: "nat uw" where g = "uw.g K" if K: "_ uw"
+  .
+
+text \<open>A written sort, in D and in an if clause together\<close>
+
+concept_instance uw_sort: "(_::linorder) uw" where g = "\<lambda>x. x"
+  .
+
+concept_instance uw_both: "_ uw" where g = "uw.g K" if K: "(_::linorder) uw"
+  .
+
+text \<open>A family member, and a nested instance\<close>
+
+concept_family fu
+
+concept_instance fu: "(_, _, _ \<times> _) pairing" where pair = Pair  left = fst  right = snd
+  by auto
+
+concept_instance (in uw) un: "_ uw" where g = g
+  .
+
+text \<open>A nested instance records its if clauses with the type arguments as read, a
+  refinement's too\<close>
+
+concept ('b::elt, 'a::elt2, 'c::elt) swp = "('a, 'b, 'c) pairing"
+  + assumes sw: "left (pair x y) = left (pair x y)"
+
+concept_instance (in uw) un2: "nat uw" where g = id
+  if P: "(nat, _, 'c::elt) swp" and Q: "_ uw" for z :: "_ list"
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>uw_nat\<close> = \<^typ>\<open>nat uw\<close>);
+  val _ =
+    \<^assert> (const_type thy \<^const_name>\<open>uw_alone\<close> = const_type thy \<^const_name>\<open>uw_nat\<close>);
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>uw_list\<close> = \<^typ>\<open>nat list uw\<close>);
+  val _ =
+    \<^assert>
+      (const_type thy \<^const_name>\<open>u_pair\<close> = \<^typ>\<open>('a::elt, 'b::elt, 'a \<times> 'b) pairing\<close>);
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>uw_for\<close> = \<^typ>\<open>nat list \<Rightarrow> nat uw\<close>);
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>uw_if\<close> = \<^typ>\<open>nat uw \<Rightarrow> nat uw\<close>);
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>uw_sort\<close> = \<^typ>\<open>'a::linorder uw\<close>);
+  val _ =
+    \<^assert>
+      (const_type thy \<^const_name>\<open>uw_both\<close> = \<^typ>\<open>'a::linorder uw \<Rightarrow> 'a::linorder uw\<close>);
+  val _ =
+    \<^assert>
+      (const_type thy \<^const_name>\<open>fu.pairing\<close> = \<^typ>\<open>('a::elt, 'b::elt, 'a \<times> 'b) pairing\<close>);
+  val _ = \<^assert> (const_type thy \<^const_name>\<open>uw.un\<close> = \<^typ>\<open>'a uw \<Rightarrow> 'a uw\<close>);
+  val _ =
+    (case find_first (fn {name, ...} => name = \<^const_name>\<open>uw.un2\<close>)
+        (Concept_Instance.declared_instances thy) of
+      SOME {if_ = [("P", Concept_Instance.Structure_Clause (Ps, "Core_Test.swp")),
+          ("Q", Concept_Instance.Structure_Clause (Qs, "Core_Test.uw"))], ...} =>
+        \<^assert>
+          (Ps = [\<^typ>\<open>nat\<close>, TFree ("'b", \<^sort>\<open>elt2\<close>), TFree ("'c", \<^sort>\<open>elt\<close>)] andalso
+            not (exists Concept_Type.has_dummy (Ps @ Qs)) andalso length Qs = 1)
+    | _ => error "uw.un2 is not recorded as expected");
+  (*the type of an instance whose obligation is left open: its constant exists in the proof*)
+  fun type_in_proof text c =
+    const_type (Proof.theory_of (Toplevel.proof_of (state_after thy text))) c;
+  (*a _ that nothing determines takes the sort of the type parameter; a refinement as D*)
+  val _ =
+    \<^assert>
+      (type_in_proof
+        ("concept_instance u_open: \"('a::elt, _, 'c::elt) pairing\"\n" ^
+         "  where pair = undefined  left = undefined  right = undefined")
+        "Core_Test.u_open" = \<^typ>\<open>('a::elt, 'b::elt, 'c::elt) pairing\<close>);
+  val _ =
+    \<^assert>
+      (Term.dest_Type_args
+        (type_in_proof
+          ("concept_instance u_ref: \"('a::elt2, _, 'c::elt) spairing\"\n" ^
+           "  where pair = \"\<lambda>x (y::nat). undefined\"  left = undefined  right = undefined")
+          "Core_Test.u_ref") =
+        [TFree ("'a", \<^sort>\<open>elt2\<close>), \<^typ>\<open>nat\<close>, TFree ("'c", \<^sort>\<open>elt\<close>)]);
 \<close>
 
 end
