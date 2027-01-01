@@ -36,6 +36,7 @@ session Concept_Import_Test in "Import" = Concept +
     Concept_Fact_Conditions_Rat_Test
     Withheld_Template_Test
     Withheld_Merge_C
+    Of_Concept_Test
 
 session Concept_Instance_Test in "Instance" = Concept +
   description "

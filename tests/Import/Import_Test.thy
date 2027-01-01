@@ -796,6 +796,7 @@ lemmas oc_cnd = monoid.r_one'[of_concept "monoid cnd"]
 lemmas oc_made = monoid.one_in[of_concept "monoid (shifted 5)"]
 lemmas oc_premise = monoid.r_one'[of_concept "?n = 0 \<Longrightarrow> monoid (shifted ?n)"]
 lemmas oc_quantified = monoid.r_one'[of_concept "\<And>n. n = 0 \<Longrightarrow> monoid (shifted n)"]
+lemmas oc_bare = monoid.r_one'[where \<S> = zint, of_concept _]
 
 ML \<open>
 val _ = Test.check "of_concept: at zint"
@@ -811,9 +812,10 @@ val _ = Test.check "of_concept: a trivial copy, which no site holds, is made"
 val _ = Test.check "of_concept: an outer quantifier of the proposition is read as a schematic variable"
   (Test.fact \<^context> "oc_quantified" "?n = 0 \<Longrightarrow> ?x + ?n - ?n = ?x" andalso
     Thm.eq_thm_prop (@{thm oc_quantified}, @{thm oc_premise}));
-val _ = Test.check "of_concept: no proposition outside a concept"
-  (Test.fails \<^context> ("monoid.r_one'", "of_concept", [])
-    "can be used without a proposition only inside a concept or inside the context of an instance");
+val _ = Test.check "of_concept _ outside a concept: the premise, determined, as of_concept \"P\""
+  (Thm.eq_thm_prop (@{thm oc_bare}, @{thm oc_zint}));
+val _ = Test.check "of_concept _ outside a concept: a variable that gets no value"
+  (Test.fails \<^context> ("monoid.r_one'", "of_concept", []) "concept_fact could not prove");
 val _ = Test.check "of_concept: a rule without a concept premise"
   (Test.fails \<^context> ("refl", "of_concept", ["monoid zint"]) "has no concept premise at all");
 val _ = Test.check "of_concept: a fact of a concept that does not reach that of the premise"

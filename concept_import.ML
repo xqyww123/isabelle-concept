@@ -3472,22 +3472,28 @@ fun name_of_copy thy rule fact =
 
 (*The copy of a rule at a concept fact that fills its concept premise i, for of_concept and
   xOF: the copy made now, by the function that makes every copy, never one that a site holds; it
-  is not judged.  Where the fact does not fill the premise, the approved text where it applies
-  (first: in the words of of_concept), else NONE.  The rule may come with hypotheses*)
+  is not judged.  None where the fact does not fill the premise.  fact: in HHF normal form.  The
+  rule may come with hypotheses*)
+fun made_at ctxt i rule fact =
+  let
+    val parts = proof_parts ctxt [rule] fact;
+    val {term, fact = fact', ...} = #prepared parts;
+  in Option.map #copy (proof_copy parts i (term, false, fact') [] rule) end;
+
+(*the same; where the fact does not fill the premise, the approved text where it applies (first:
+  in the words of of_concept)*)
 fun copy_at ctxt first pos i rule fact =
   let
     (*of_concept proves P as it is written, perhaps with outer quantifiers*)
     val fact = Raw_Simplifier.norm_hhf ctxt fact;
-    val parts = proof_parts ctxt [rule] fact;
-    val {term, fact = fact', ...} = #prepared parts;
   in
-    (case proof_copy parts i (term, false, fact') [] rule of
-      SOME {copy, ...} => SOME copy
-    | NONE => (Concept_Package.refuse_fill ctxt first pos i rule fact; NONE))
+    (case made_at ctxt i rule fact of
+      NONE => (Concept_Package.refuse_fill ctxt first pos i rule fact; NONE)
+    | copy => copy)
   end;
 
-(*r[of_concept "P"] for a theorem of P: the copy at its first concept premise, else what OF
-  says*)
+(*r[of_concept "P"] for a theorem of P, and r[of_concept _] for the fact of premise_fact: the copy
+  at its first concept premise, else what OF says*)
 fun of_concept_copy ctxt pos fact rule =
   let
     val i = concept_premise (Proof_Context.theory_of ctxt) rule;
@@ -3505,29 +3511,43 @@ fun of_concept_copy ctxt pos fact rule =
   is_really_visible: the facts after simp add: and the like are evaluated once, and not really.
   rule: as it is given to the attribute; its first concept premise, on a variable, and the name of
   the copy are read from it, as xOF may instantiate that variable by filling another premise first.
-  filled: as it is where the fact fills its premise i*)
+  Where an attribute before of_concept has instantiated that variable and kept the name of the
+  rule, they are read from the rule that the text names.  filled: as it is where the fact fills
+  its premise i*)
 fun record_use ctxt {rule, filled, i, fact} copy =
   let
     val thy = Proof_Context.theory_of ctxt;
     val fact = Raw_Simplifier.norm_hhf ctxt fact;  (*as copy_at reads it*)
+    val prop = Thm.prop_of fact;
     val name = Concept_Package.name_hint rule;
     val j = concept_premise thy rule;
-    fun names_rule () =
+    (*the rule that the text names, where rule is an instance of it*)
+    fun named () =
       (case try (Global_Theory.get_thm_name thy) (name, Position.none) of
-        SOME general => Pattern.matches thy (apply2 Thm.prop_of (general, rule))
-      | NONE => false);
+        SOME general =>
+          if Pattern.matches thy (apply2 Thm.prop_of (general, rule)) then SOME general else NONE
+      | NONE => NONE);
+    (*with the named rule where the premise is read from it*)
     val given =
       if Config.get ctxt Concept_Import_Cache.enabled andalso
         Context_Position.is_visible ctxt andalso
         j > 0 andalso i > 0 andalso i = concept_premise thy filled
-      then filled_by thy j rule (Thm.prop_of fact)
+      then
+        (case filled_by thy j rule prop of
+          SOME found => SOME (found, NONE)
+        | NONE =>
+            named () |> Option.mapPartial (fn general =>
+              if concept_premise thy general = j
+              then Option.map (rpair (SOME general)) (filled_by thy j general prop)
+              else NONE))
       else NONE;
   in
     (case given of
-      SOME (A, _, u) =>
+      SOME ((A, _, u), general) =>
         if not (Concept_Type.skeleton_is_variable thy u) andalso
           says_something_new ctxt {general = filled, copy = copy, fact = fact} andalso
-          is_none (name_of_copy thy rule (Thm.prop_of fact)) andalso names_rule ()
+          is_none (name_of_copy thy (the_default rule general) prop) andalso
+          (is_some general orelse is_some (named ()))
         then
           Concept_Import_Cache.record_use ctxt
             {rule = name, concept = A, term = Concept_Type.selector_form ctxt u}
@@ -3535,13 +3555,13 @@ fun record_use ctxt {rule, filled, i, fact} copy =
     | NONE => ())
   end;
 
-(*The concept fact that r[of_concept _] means for the rule r (5.3, "sites and triggers"): in the
-  block of a concept its assumption.  In the context of an instance with the term t: where the
-  first concept premise of r is concept _, concept t, which the context assumes, or the type
-  layer gives where the hidden field of t is True; else D t, by the rule of the instance and the
-  condition that the context assumes, not by the name of a fact, which a fact of the proof may
-  shadow.  The approved text elsewhere*)
-fun own_fact ctxt pos rule =
+(*The concept fact that r[of_concept _] tries first for the rule r, whose first concept premise
+  is number i (5.3, "sites and triggers"): in the block of a concept its assumption.  In the
+  context of an instance with the term t: where that premise is concept _, concept t, which the
+  context assumes, or the type layer gives where the hidden field of t is True; else D t, by the
+  rule of the instance and the condition that the context assumes, not by the name of a fact,
+  which a fact of the proof may shadow.  None elsewhere*)
+fun own_fact ctxt i rule =
   let val thy = Proof_Context.theory_of ctxt in
     (case Concept_Package.place_of ctxt of
       Concept_Package.In_Concept C =>
@@ -3549,7 +3569,7 @@ fun own_fact ctxt pos rule =
           Assumption.all_prems_of ctxt |> find_first (fn th =>
             (case dest_fact thy (Thm.prop_of th) of SOME (C', Free _) => C' = C | _ => false))
          of
-          SOME th => th
+          SOME th => SOME th
         | NONE => raise Fail ("of_concept: no assumption of the block of " ^ C))
     | Concept_Package.In_Instance x =>
         let
@@ -3563,25 +3583,70 @@ fun own_fact ctxt pos rule =
                   (the (find_first (fn th => Thm.prop_of th aconv A)
                     (Assumption.all_prems_of ctxt))));
           val t = structure_of thy (Thm.prop_of given);
-          val i = concept_premise thy rule;
           val wants_base =
-            i > 0 andalso
-              Option.map #1 (dest_fact thy (nth (Thm.prems_of rule) (i - 1))) = SOME base;
+            Option.map #1 (dest_fact thy (nth (Thm.prems_of rule) (i - 1))) = SOME base;
           fun assumed () =
             Assumption.all_prems_of ctxt |> find_first (fn th =>
               (case dest_fact thy (Thm.prop_of th) of
                 SOME (C', u) => C' = base andalso u aconv t
               | NONE => false));
         in
-          if not wants_base then given
+          if not wants_base then SOME given
           else
             (case assumed () of
-              SOME th => th
-            | NONE => the (Concept_Type.concept_holds ctxt t))
+              NONE => Concept_Type.concept_holds ctxt t
+            | assumed => assumed)
         end
-    | Concept_Package.Outside =>
-        error ("of_concept" ^ Position.here pos ^ " can be used without a proposition only " ^
-          "inside a concept or inside the context of an instance"))
+    | Concept_Package.Outside => NONE)
+  end;
+
+(*r[of_concept _] by the fact of the block or of the instance context (10.5 step 1), made from
+  the theory and that fact, so the same theorem at every place in the block: the copy where the
+  fact fills the first concept premise, number i, else where what it gives along parent edges
+  and views does, fewer rules first; else what OF gives.  With the fact used; none where nothing
+  fills the premise, and outside*)
+fun own_copy ctxt i rule =
+  own_fact ctxt i rule |> Option.mapPartial (fn fact =>
+    let
+      val thy = Proof_Context.theory_of ctxt;
+      val fact' = Raw_Simplifier.norm_hhf ctxt fact;
+      val C = #1 (the (dest_fact thy (Logic.strip_assums_concl (Thm.prem_of rule i))));
+      fun made th = Option.map (pair th) (made_at ctxt i rule th);
+      fun given () =
+        Concept_Fact.given_facts thy C [fact']
+        |> Seq.filter (fn th => not (Thm.eq_thm_prop (th, fact')))
+        |> Seq.map_filter made |> Seq.pull |> Option.map #1;
+    in
+      (case made fact' of
+        SOME res => SOME res
+      | NONE =>
+          (case given () of
+            SOME res => SOME res
+          | NONE => (SOME (fact, fact RSN (i, rule)) handle THM _ => NONE)))
+    end);
+
+(*The fact that r[of_concept _] fills the first concept premise P of r, number i, with where the
+  fact of the context does not fill it (10.5 step 2): P proved by concept_fact in the context, as
+  the proof method proves a goal.  P with a schematic variable, in design B 8.2's order: by the
+  tactic, P as it stands where the search leaves no condition, else the first values that a fact
+  at hand gives; failing that, and for P without one, as r[of_concept "P"] proves P, with the
+  conditions left and its texts.  Here are the three choices of 10.5: the conditions left
+  (prove_prop), the first of several values (Seq.pull), P as it stands before the values (the
+  order of the tactic)*)
+fun premise_fact ctxt pos i rule =
+  let
+    val prem = Thm.transfer_cterm' ctxt (Thm.cprem_of rule i);
+    fun proved () = Concept_Fact.prove_prop ctxt (Thm.term_of prem, pos);
+    val tac =
+      Concept_Fact.concept_fact_tac
+        {instantiate = true, conditions = false, max_distance = NONE, warn_goal_limit = true}
+        ctxt 1;
+  in
+    if Concept_Fact.has_schematic_fact (Proof_Context.theory_of ctxt) (Thm.term_of prem) then
+      (case Seq.pull (tac (Goal.init prem)) of
+        SOME (st, _) => Goal.conclude st
+      | NONE => proved ())
+    else proved ()
   end;
 
 (*whether a rule is a copy that the instance of the context has by a name, at a site whose
@@ -3606,30 +3671,28 @@ val _ =
               Thm.rule_attribute [] (fn context => fn rule =>
                 let
                   val ctxt = Context.proof_of context;
-                  (*the copy, a use of the rule*)
-                  fun copy pos fact =
-                    of_concept_copy ctxt pos fact rule
-                    |> tap (record_use ctxt
-                      {rule = rule, filled = rule,
-                       i = concept_premise (Proof_Context.theory_of ctxt) rule, fact = fact});
+                  val i = concept_premise (Proof_Context.theory_of ctxt) rule;
+                  (*a use of the rule: its copy at the fact*)
+                  fun used fact =
+                    tap (record_use ctxt {rule = rule, filled = rule, i = i, fact = fact});
+                  fun copy pos fact = used fact (of_concept_copy ctxt pos fact rule);
                 in
                   (case arg of
                     SOME (SOME source) =>
                       copy (Input.pos_of source)
                         (Concept_Fact.prove_proposition ctxt
                           (Syntax.implode_input source, Input.pos_of source))
-                  (*a rule without a concept premise, or a copy that the instance has by a name,
-                    is in the form of this context already; like every copy that of_concept
-                    gives, it has no mark*)
+                  (*r[of_concept _] (10.5).  A rule without a concept premise, or a copy that the
+                    instance has by a name, is in the form of this context already; like every
+                    copy that of_concept gives, it has no mark*)
                   | _ =>
-                      let
-                        val pos = #2 (Token.name_of_src src);
-                        val fact = own_fact ctxt pos rule;
-                      in
-                        if concept_premise (Proof_Context.theory_of ctxt) rule = 0 orelse
-                          is_own_copy ctxt rule
+                      let val pos = #2 (Token.name_of_src src) in
+                        if i = 0 orelse is_own_copy ctxt rule
                         then Thm.untag_rule importedN rule
-                        else copy pos fact
+                        else
+                          (case own_copy ctxt i rule of
+                            SOME (fact, th) => used fact th
+                          | NONE => copy pos (premise_fact ctxt pos i rule))
                       end)
                 end))) src)
       "the copy of a rule of a concept at a concept fact" #> #2);
