@@ -210,11 +210,92 @@ declare [[auto_apply_templates_at_context = false]]
 setup \<open>Context.theory_map (Proof_Context.Indexed_Facts.remove' (901, \<^theory>))\<close>
 ML \<open>val _ = \<^assert> (seen_at_block_fact true)\<close>
 
+text \<open>where the attributes are given a theorem before it is stored, the premises that stand in front
+  of it when it is stored: with them it is the stored theorem, up to local definitions, which the
+  store expands; the attributes are given that afterwards, where there are none coming.  At a lemma of a block, in an unnamed context in it,
+  in one with a local definition, which is no premise, at a definition, stored without the
+  premise of the block, and at an assumption of a header.  Where Pure evaluates the attributes of
+  lemmas, declare or bundle in a block: a fact by its name, which has none; one with the premise
+  of the block as its hyp, which gets it back; one with an assumption of an unnamed context, which
+  leaves as a result; one with the premise of the block in such a context, which gets only that\<close>
+
+ML \<open>val coming_seen = Unsynchronized.ref ([]: (term list option * term) list)\<close>
+attribute_setup coming_seen = \<open>
+  Scan.succeed (Thm.declaration_attribute (fn th => fn context =>
+    let val coming = Concept_Package.coming_premises (Context.proof_of context) th in
+      coming_seen := (Option.map (map Thm.term_of) coming, Thm.prop_of th) :: ! coming_seen;
+      context
+    end))
+\<close>
+ML \<open>
+  (*first with premises coming, each as check says, then without, the stored theorem with n
+    premises*)
+  fun seen_coming_as check n =
+    let
+      val seen = rev (! coming_seen) before coming_seen := [];
+      val (coming, stored) = chop_prefix (is_some o #1) seen;
+      val stored_prop = #2 (List.last stored);
+    in
+      not (null coming) andalso not (null stored) andalso forall (is_none o #1) stored andalso
+      length (Logic.strip_imp_prems stored_prop) = n andalso
+      forall (fn (As, t) => check (the As, t) stored_prop) coming
+    end;
+  (*with the premises in front, the stored proposition up to the variables that the export makes
+    schematic*)
+  fun as_stored thy (As, t) stored_prop =
+    let
+      val varify =
+        Term.map_aterms (fn Free (x, T) => Var ((x, 0), T) | t => t) #>
+        Term.map_types (Term.map_atyps (fn TFree (a, S) => TVar ((a, 0), S) | T => T));
+    in Pattern.equiv thy (varify (Logic.list_implies (As, t)), varify stored_prop) end;
+  fun seen_coming thy = seen_coming_as (as_stored thy);
+  (*none coming, at a definition, whose local form has the local constant*)
+  fun seen_none_coming () = seen_coming_as (fn (As, _) => K (null As)) 0;
+  (*where nothing gives the theorem as stored afterwards (bundle): the first answer*)
+  fun first_coming thy stored_prop =
+    (case rev (! coming_seen) before coming_seen := [] of
+      (SOME As, t) :: _ => as_stored thy (As, t) stored_prop
+    | _ => false);
+\<close>
+context pointed begin
+lemma coming_lemma [coming_seen]: "pt = pt" by (rule refl)
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+context fixes k :: 'a assumes k: "k = pt" begin
+lemma coming_unnamed [coming_seen]: "pt = k" by (rule k[symmetric])
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 2)\<close>
+lemmas coming_k [coming_seen] = k
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 2)\<close>
+lemmas coming_nested [coming_seen] = coming_lemma[OF pointed_axiom]
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+end
+context fixes k :: 'a defines k_def: "k \<equiv> pt" begin
+lemma coming_defined [coming_seen]: "pt = pt" by (rule refl)
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+end
+definition coming_dv where coming_def [coming_seen]: "coming_dv = pt"
+ML \<open>val _ = \<^assert> (seen_none_coming ())\<close>
+declare coming_lemma [coming_seen]
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+lemmas coming_local [coming_seen] = coming_lemma[OF pointed_axiom]
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+bundle coming_bundle = coming_lemma[OF pointed_axiom, coming_seen]
+ML \<open>
+  val _ =
+    \<^assert> (first_coming \<^theory>
+      (Thm.prop_of (the_single (maps #1
+        (Bundle.get \<^context> (Bundle.check \<^context> ("coming_bundle", Position.none)))))))
+\<close>
+end
+concept 'a pcoming = carrier :: "'a set" + assumes nonempty [coming_seen]: "carrier \<noteq> {}"
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+
 text \<open>a theorem that carries the tag of forward_format as it leaves a block: its concept premises
   behind its major premises again, the tag kept; one without the tag as before.  The tag comes
-  through xOF, which keeps it and is not applied again to the stored theorem: as a result
-  (lemmas) and as a fact noted again (declare).  And the form of a result with the attribute in
-  an unnamed context of the block that assumes P, whose premise P counts as a major one\<close>
+  through xOF, which keeps it and is not applied again to the stored theorem: noted again
+  (lemmas, declare) with the premise of the block as its only hyp; as a result, where a hyp of an
+  unnamed context comes too; and by the morphism by which the arguments of attributes leave.
+  Last the form of a result with the attribute, which acts again on the stored theorem, in an
+  unnamed context that assumes P: P counts as a major premise\<close>
 
 ML \<open>val ff_seen = Unsynchronized.ref ([]: (bool * thm) list)\<close>
 attribute_setup ff_seen = \<open>
@@ -227,6 +308,21 @@ lemmas ff_moved = ff_rule [forward_format]
 lemmas ff_tagged = ff_moved [xOF _ pointed_axiom]
   and ff_plain = ff_rule [xOF pointed_axiom]
 declare ff_moved [xOF _ pointed_axiom, ff_seen]
+lemma ff_two: "x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> x \<in> carrier" by assumption
+lemmas ff_two_moved = ff_two [forward_format]
+context fixes y :: 'a assumes py: "y \<in> carrier" begin
+lemmas ff_result = ff_two_moved [xOF _ py pointed_axiom]
+end
+ML \<open>
+  val ff_left =
+    Morphism.thm
+      (Concept_Package.Global_Facts.morphism (SOME (Thm.cprop_of @{thm pointed_axiom})) \<^context>)
+      @{thm ff_moved [xOF _ pointed_axiom]};
+  val _ =
+    \<^assert> (Rule_Cases.is_forward_format ff_left andalso
+      map (fn A => is_some (Concept_Package.dest_fact \<^theory> A)) (Thm.prems_of ff_left) =
+        [false, true]);
+\<close>
 context fixes P :: bool assumes p: P begin
 lemma ff_cases [forward_format]: assumes a: "x \<in> carrier" obtains "x \<in> carrier"
   using a by (rule that)
@@ -242,6 +338,11 @@ ML \<open>
 \<close>
 ML \<open>val _ = \<^assert> (moved (get "pointed.ff_tagged"))\<close>
 ML \<open>val _ = \<^assert> (moved declared)\<close>
+ML \<open>
+  val _ =
+    \<^assert> (Rule_Cases.is_forward_format (get "pointed.ff_result") andalso
+      pointed_premises (get "pointed.ff_result") = [false, false, true]);
+\<close>
 ML \<open>
   val _ =
     \<^assert> (not (Rule_Cases.is_forward_format (get "pointed.ff_plain")) andalso

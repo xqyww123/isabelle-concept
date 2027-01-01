@@ -1369,13 +1369,14 @@ fun check_variable_left_side ctxt shown lhs =
   left side, as it is stored, is a part of a variable, as one so written is when it is read
   (check_variable_left_side).
   declaration: the instance, which declares them; bindings: of each equation, with the equation
-  as it is written; conditioned: they have the premise concept t of their instance in front.
+  as it is written; coming_premises: the premises that leave puts in front of them, concept t of
+  their instance or none (Concept_Package.put_coming_premises).
   context: that of the obligation; premise: D t, by which each of
   proved, D t ==> the equation, is the equation; assumption: that of the block, for a nested
   instance; leave: how a result just proved leaves for the theory, never as a fact that exists
   already: each equation, and a fact among the arguments that the rule for existing facts does
   not take*)
-fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, conditioned}
+fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, coming_premises}
     {context, premise, proved, assumption, leave} lthy =
   let
     val (rules, lthy') =
@@ -1387,7 +1388,7 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
           val ctxt = Proof_Context.transfer thy context;
           val simp = Attrib.internal \<^here> (K Simplifier.simp_add);
           val groups =
-            Concept_Package.evaluate ctxt
+            Concept_Package.evaluate (Concept_Package.put_coming_premises coming_premises ctxt)
               (map2 (fn ((a, atts), _) => fn th =>
                 ((if Binding.is_empty a then a else fact_binding b a, atts @ [simp]),
                   [([Thm.implies_elim th premise], [])])) bindings proved);
@@ -1438,7 +1439,7 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, cond
     lthy'
     |> declare_everywhere
         (Concept_Reasoner.add_instance_equations
-          {declaration = declaration, conditioned = conditioned, rewrites = rules,
+          {declaration = declaration, conditioned = not (null coming_premises), rewrites = rules,
            pos = Binding.pos_of b})
   end;
 
@@ -1540,7 +1541,7 @@ fun finish lthy
       and what they leave of it holds under concept x (CONCEPT_DESIGN_C_INSTANCE.md 7.5)*)
     val assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises);
     val groups =
-      Concept_Package.evaluate ctxt
+      Concept_Package.evaluate (Concept_Package.put_coming_premises [Thm.cprop_of cx] ctxt)
         (map2 (fn ({binding, attributes, ...}: premise, _) => fn A =>
             ((fact_binding b binding, attributes), [([Thm.assume A], [])]))
           given given_props);
@@ -1579,7 +1580,7 @@ fun finish lthy
       lthy2
       |> note_rewrites b
           {declaration = Concept_Reasoner.Instance c, bindings = bindings,
-           conditioned = not (null table)}
+           coming_premises = if null table then [] else [Thm.cprop_of cx]}
           {context = ctxt, premise = dx, proved = proved_equations,
            assumption = assumption, leave = leave}
       (*the rule goes into the intro table, and the fact is activated*)
@@ -1627,7 +1628,7 @@ fun finish_member lthy
       lthy1
       |> note_rewrites b
           {declaration = Concept_Reasoner.Instance name, bindings = bindings,
-           conditioned = is_some assumed}
+           coming_premises = map Thm.cprop_of (the_list assumed)}
           {context = ctxt, premise = ds, proved = proved_equations, assumption = NONE,
            leave = leave}
       (*the fact is the rule of the member, and it is what is activated*)

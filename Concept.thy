@@ -147,7 +147,9 @@ val template_rules =
     Named_Target.init_other []
       (Concept_Package.target
         ((if kind = "concept" then Concept_Package.concept_block
-          else Concept_Instance.instance_block) thy name)) thy};
+          else Concept_Instance.instance_block) thy name)) thy,
+  coming_premises = Concept_Package.coming_premises,
+  concept_positions = Concept.concept_positions};
 
 end;
 

@@ -24,6 +24,11 @@ sig
     forms*)
   val export: cterm option -> Attrib.fact list -> local_theory ->
     (Attrib.fact list * T) * local_theory
+  (*the premises that leaving puts in front of a fact that exists already in a context that
+    assumes A; NONE where it leaves as a result*)
+  val existing_premises: term option -> thm -> cterm list option
+  (*the assumptions that export makes premises of a result, in order*)
+  val result_premises: local_theory -> cterm list
   val dest: T -> Attrib.fact list
   val store: string -> T -> theory -> (string * thm list) list * theory
   val declare: string -> T -> Proof.context -> Proof.context
@@ -177,6 +182,9 @@ sig
   val check_family_name: binding -> Proof.context -> unit
   val block_of: Proof.context -> string option
   val block_abbrevs: Proof.context -> (indexname * term) list
+  val on_level: Context.generic -> bool
+  val coming_premises: Proof.context -> thm -> cterm list option
+  val put_coming_premises: cterm list -> Proof.context -> Proof.context
   val pretty_constant: theory -> string -> Pretty.T
   val pretty_constants: theory -> header -> Pretty.T
 end;
@@ -1525,6 +1533,12 @@ fun regroup facts evaluated =
       let val (decls, (_, fact)) = split_last group in decls @ [((b, []), fact)] end;
   in map2 rebind facts (rev groups) end;
 
+(*where the attributes of a result are evaluated on its local form (evaluate, and the local
+  results of notes): the assumptions, as stated, that its export puts in front of it, in order
+  (coming_premises, below)*)
+structure Coming_Premises = Proof_Data(type T = cterm list lazy option; fun init _ = NONE);
+val put_coming_premises = Coming_Premises.put o SOME o Lazy.value;
+
 (*the attributes once: those that change a theorem act on it, the others stay, for the theorem
   that is stored; the entries of each fact (regroup)*)
 fun evaluate ctxt facts =
@@ -1558,10 +1572,12 @@ fun shift_consumes n th =
   if AList.defined (op =) (Thm.get_tags th) "consumes"
   then Rule_Cases.add_consumes n th else th;
 
-(*a theorem that carries the tag of forward_format as it leaves a block, with the premises that
-  leaving puts in front: its concept premises behind its major premises again, the tag kept*)
-fun forward_format ctxt th =
-  if Rule_Cases.is_forward_format th then Rule_Cases.in_forward_format (ctxt ()) th else th;
+(*th' made of th with n premises put in front as it leaves a block: the case tags of th, its
+  consumes counting them, and where th carries the tag of forward_format its concept premises
+  behind its major premises again, the tag kept*)
+fun put_in_front get_ctxt n th th' =
+  th' |> Rule_Cases.save th |> shift_consumes n
+  |> Rule_Cases.is_forward_format th ? Rule_Cases.in_forward_format (get_ctxt ());
 
 
 (* facts in their global forms *)
@@ -1580,23 +1596,23 @@ fun attributes_on_theorems (facts: Attrib.fact list) : Attrib.fact list =
 fun transform phi = Global o attributes_on_theorems o Attrib.transform_facts phi;
 
 (*A fact that exists already, not a result just proved, as it leaves a context that assumes A:
-  with no hyps, as it is; with A alone, A made a premise again, behind the major premises where
-  the fact carries the tag of forward_format; NONE for any other, which leaves as a result proved
-  in that context does.  A fact that is an argument of an attribute is always
+  none in front where it has no hyps, its hyp where that is A; NONE for any other, which leaves
+  as a result proved in that context does.  A fact that is an argument of an attribute is always
   one*)
-fun existing ctxt A th =
-  let val hyps = Thm.chyps_of th in
-    if null hyps then SOME th
-    else
-      (case A of
-        SOME A' =>
-          if forall (fn h => h aconvc A') hyps then
-            SOME
-              (th |> Thm.implies_intr A' |> Rule_Cases.save th |> shift_consumes 1
-                |> forward_format ctxt)
-          else NONE
-      | NONE => NONE)
-  end;
+fun existing_premises A th =
+  (case (Thm.chyps_of th, A) of
+    ([], _) => SOME []
+  | (hyps as h :: _, SOME A') =>
+      if forall (fn h' => Thm.term_of h' aconv A') hyps then SOME [h] else NONE
+  | _ => NONE);
+
+(*such a fact as it leaves: with no hyps, as it is; with A alone, A made a premise again, behind
+  the major premises where the fact carries the tag of forward_format*)
+fun existing get_ctxt A th =
+  (case existing_premises (Option.map Thm.term_of A) th of
+    SOME [] => SOME th
+  | SOME [A'] => SOME (put_in_front get_ctxt 1 th (Thm.implies_intr A' th))
+  | _ => NONE);
 
 (*by which a fact and the arguments of its attributes leave a context that assumes A: a fact
   that existing takes as it gives it, its fixed variables made schematic by as_it_is;
@@ -1643,10 +1659,15 @@ fun export_thm A (name_pos, th) lthy =
       |> (fn ((local_form, global), lthy') =>
         ((local_form,
           if Rule_Cases.is_forward_format th then
-            global |> Rule_Cases.save th
-            |> shift_consumes (Thm.nprems_of global - Thm.nprems_of th)
-            |> Rule_Cases.in_forward_format lthy'
+            put_in_front (K lthy') (Thm.nprems_of global - Thm.nprems_of th) th global
           else global), lthy')));
+
+(*the assumptions of lthy that the export of a result makes its premises
+  (Generic_Target.thm_definition), in order*)
+fun result_premises lthy =
+  Local_Defs.export lthy (Proof_Context.init_global (Proof_Context.theory_of lthy))
+    Drule.dummy_thm
+  |> #1 |> #2 |> map Thm.cprop_of;
 
 (*the theorems by export_thm, the arguments of the attributes by morphism, both of the same A
   and lthy; the values of the arguments from index 0, as the theorems are (zero)*)
@@ -1920,7 +1941,7 @@ fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
       the arguments of these attributes then leave together: S becomes ?S in
       both*)
     val assumption_facts =
-      evaluate_header ctxt2 scopes
+      evaluate_header (put_coming_premises [assumption] ctxt2) scopes
         (map2 (fn ((a, atts), _) => fn ths =>
             ((Binding.qualify true cname a, atts), [(ths, [])]))
           assumptions
@@ -2273,13 +2294,18 @@ fun notes (block as {whose, ...}: block) kind facts lthy =
       | Instance_Context _ => ());
     (*the attributes once, in the block: those that change a theorem act on the statement as it
       is handed in*)
-    val groups = facts |> Attrib.map_thms (Goal.norm_result lthy) |> evaluate lthy;
+    val assumption = assumption_of block lthy;
+    (*a result just proved; a fact declared again is answered by its theorem (coming_premises)*)
+    val coming =
+      if Local_Theory.redeclaring lthy then I
+      else Coming_Premises.put (SOME (Lazy.lazy (fn () => Global_Facts.result_premises lthy)));
+    val groups = facts |> Attrib.map_thms (Goal.norm_result lthy) |> evaluate (coming lthy);
     val ((local_facts, global_facts), lthy1) =
-      Global_Facts.export (assumption_of block lthy) (flat groups) lthy;
+      Global_Facts.export assumption (flat groups) lthy;
     (*what the caller gets: the local forms with the remaining attributes applied, in a copy of
       the context that is dropped*)
     val local_results =
-      #1 (Attrib.local_notes kind local_facts (Context_Position.not_really lthy1));
+      #1 (Attrib.local_notes kind local_facts (coming (Context_Position.not_really lthy1)));
     (*the global forms, stored in the theory; what their attributes declare, the same at every
       level*)
     val (stored, lthy2) =
@@ -2419,6 +2445,32 @@ structure Block_Printed = Hooks(type arg = local_theory type state = Pretty.T li
 
 (*the concept in whose block a context lies*)
 fun block_of ctxt = (case place_of ctxt of In_Concept name => SOME name | _ => NONE);
+
+(*a level of a local theory: neither a proof body nor a statement*)
+fun on_level (Context.Proof ctxt) =
+      not (Variable.is_body ctxt) andalso not (Proof_Context.is_stmt ctxt)
+  | on_level (Context.Theory _) = false;
+
+(*For the template rules package (Concept.template_rules), which does not ask in its own
+  evaluations: where the attributes are given th before it is stored, the premises, as stated,
+  that stand in front of it then, in order; of a theorem with the tag of forward_format, the
+  concept premises among them go behind its major premises (put_in_front).  At a result
+  (Coming_Premises), those of the context; in any other evaluation on a level of a block, which
+  stores th as a fact declared again (Pure's lemmas, declare, bundle; notes of such a fact),
+  existing_premises, else result_premises.  None elsewhere, and outside blocks*)
+fun coming_premises ctxt th =
+  (case (Coming_Premises.get ctxt, Whose.get ctxt) of
+    (SOME premises, _) => SOME (Lazy.force premises)
+  | (NONE, SOME whose) =>
+      if Context_Position.application_of ctxt = Context_Position.Evaluation andalso
+        on_level (Context.Proof ctxt)
+      then
+        SOME
+          (case Global_Facts.existing_premises (assumption_prop whose) th of
+            SOME premises => premises
+          | NONE => Global_Facts.result_premises ctxt)
+      else NONE
+  | (NONE, NONE) => NONE);
 
 (*In a nested instance the instance's bindings shadow those of the host.*)
 fun abbrevs_of_block thy whose =

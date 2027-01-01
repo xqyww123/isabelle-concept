@@ -3147,9 +3147,7 @@ val extraction_strict = Concept_Package.strict_mode;
   (on_theory).  On a layer of a block, an introduction rule about an arbitrary structure or an
   entailment completes the level, and its deletion takes back what it put there
   (level_registration, level_deletion)*)
-fun on_level (Context.Proof ctxt) =
-      not (Variable.is_body ctxt) andalso not (Proof_Context.is_stmt ctxt)
-  | on_level (Context.Theory _) = false;
+val on_level = Concept_Package.on_level;
 
 (*A registration that takes no effect in its context does not pass silently (the owner,
   2026-12-07): written by the user in a proof it is an error (on_theory), elsewhere a warning.

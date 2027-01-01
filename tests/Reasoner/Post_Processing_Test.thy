@@ -285,8 +285,8 @@ lemma img_C [template [OF ring.one_mem]]:
 lemma img_I [template [THEN conjI[OF TrueI], simplified simp_thms]]:
   "rhom S K h \<Longrightarrow> x \<in> ring.carrier S \<Longrightarrow> h x \<in> ring.carrier K"
   sorry
-lemmas img_K [template] = img_closed[OF _ ring.one_mem]
-lemmas sub_L [template] = sub_img[OF _ sub_mem]
+lemmas img_K [template on "rhom _ _ _"] = img_closed[OF _ ring.one_mem]
+lemmas sub_L [template on "rhom _ _ _"] = sub_img[OF _ sub_mem]
 
 lemma (in ring) lB1 [template on "rhom \<S> K h" [OF one_mem]]:
   "rhom \<S> K h \<Longrightarrow> x \<in> carrier \<Longrightarrow> h x \<in> ring.carrier K"
