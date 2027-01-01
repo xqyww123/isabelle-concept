@@ -31,10 +31,14 @@ struct
     in go conds true end;
 
   (*a step: (goal, rule, conditions, goals); its trying, where a condition is not 0: lazy, or
-    known already where the goal is in known, with the outcome that it would give*)
-  fun step closes known stop_at (goal, rule, conds, goals) : (int, int, int) K.step =
-    {rule = rule, premises = map K.Condition conds @ map (fn g => K.Subgoal (g, true)) goals,
-     leap = 0, after_unconditional = false,
+    known already where the goal is in known, with the outcome that it would give; a goal in far
+    with the rule is a leap of 3 further, the others stay at the distance*)
+  fun step far closes known stop_at (goal, rule, conds, goals) : (int, int, int) K.step =
+    {rule = rule,
+     premises =
+      map K.Condition conds @
+        map (fn g => K.Subgoal (g, not (member (op =) far (rule, g)))) goals,
+     leap = if exists (fn (r, _) => r = rule) far then 3 else 0, after_unconditional = false,
      tried =
       if forall (fn c => c = 0) conds then NONE
       else if member (op =) known (goal, rule) then SOME (Lazy.value (rule, close_in_order closes conds))
@@ -52,8 +56,9 @@ struct
 
   (*the search on a problem: steps as above; unconditional: the goals that must be solved
     without conditions; key and mark_steps: also told the situation, for marks, where a goal is
-    told and where its steps are made*)
-  fun search {steps, closes, unconditional, known, stop_at, key, mark_steps} top =
+    told and where its steps are made; depth: max_search_distance*)
+  fun search_within {depth, far}
+      {steps, closes, unconditional, known, stop_at, key, mark_steps} top =
     (runs := []; told := []; expanded := []; announced := []; judgments := [];
      Timeout.apply (Time.fromSeconds 60) (K.search
       {key = fn situation => fn goal => (Unsynchronized.change told (cons goal); key situation goal),
@@ -61,14 +66,14 @@ struct
         (Unsynchronized.change expanded (cons goal);
          mark_steps situation goal;
          steps |> filter (fn (head, _, _, _) => head = goal)
-           |> map (step closes known stop_at)),
+           |> map (step far closes known stop_at)),
        solved = fn goal => fn made =>
          Unsynchronized.change announced (cons (goal, conds_of (made ()))),
        simplify = K I, as_written = I, reading = V.reading (fn c => c = 0),
        judged = fn K.Depth d => Unsynchronized.change judgments (cons ("depth " ^ string_of_int d))
          | K.Leaps => Unsynchronized.change judgments (cons "leaps"),
        trace = false, unconditional = member (op =) unconditional}
-      {max_search_distance = 100, max_leaps = 20, max_solution_number = 10})
+      {max_search_distance = depth, max_leaps = 20, max_solution_number = 10})
       {goal = top, dist = 0, steps = 0});
 
   fun plain steps closes unconditional =
@@ -94,8 +99,10 @@ struct
 
   (*the result of a search on a problem, or the exception that it raised: a failure of the kernel
     is a failed check, and the later cases still run*)
-  fun outcome problem top =
-    \<^try>\<open>result (search problem top) catch exn => "exception " ^ Runtime.exn_message exn\<close>;
+  fun outcome_within bounds problem top =
+    \<^try>\<open>result (search_within bounds problem top)
+      catch exn => "exception " ^ Runtime.exn_message exn\<close>;
+  fun outcome problem = outcome_within {depth = 100, far = []} problem;
 
   fun ran () = rev (! runs);
   (*the checks that failed, the latest first; finish, at the end of the theory, fails with all of
@@ -384,6 +391,100 @@ ML \<open>
       [(0, 1, [], [2]), (2, 3, [], [1, 8]), (1, 5, [7], []), (1, 6, [], [10]), (10, 11, [], [])]
       [] [1]);
   val _ = expect "goal 10 is told after the confirmation" "0, 0, 2, 1, 8, 10, 8" (told_text ());
+\<close>
+
+text \<open>An entry that was taken back and is solved again: the branch that solves it ends there, as the
+  one that went on from the solution taken back is there still, but where one of its goals may
+  leave conditions, which may have been solved at another distance since (may_differ).\<close>
+
+ML \<open>
+  open T;
+  fun runs_text () = commas (map (fn (g, r) => string_of_int g ^ "/" ^ string_of_int r) (ran ()));
+  fun told_text () = commas (map string_of_int (rev (! told)));
+
+  (*Goal 1 is solved by rule 2, by rule 3 and by rule 4, one later than the other; the conditions
+    of the first two stay open, and the top goal's check takes entry 1 back twice.  The branch
+    that went on from the first solution is at the top goal's Done each time, and gives the
+    solution with that of rule 4, which has another number of steps.  Catches: a branch that goes
+    on from each solution (goal 2 told three times); the solution by the steps of a solution taken
+    back*)
+  val _ = expect "an entry taken back twice, solved a third time"
+    "0 by 1[1 by 4[30 by 7[31 by 8[32 by 9[]]]], 2 by 10[]]; d 0; T"
+    (outcome (plain
+      [(0, 1, [], [1, 2]), (1, 2, [5], []), (1, 3, [7], [20]), (20, 5, [], [21]), (21, 6, [], []),
+       (1, 4, [], [30]), (30, 7, [], [31]), (31, 8, [], [32]), (32, 9, [], []), (2, 10, [], [])]
+      [] [0, 1, 2, 20, 21, 30, 31, 32]) 0);
+  val _ = expect "both tryings, each once" "1/2, 1/3" (runs_text ());
+  val _ = expect "goal 2 is told once" "0, 0, 1, 2, 20, 30, 21, 31, 32" (told_text ());
+
+  (*A loop of two rules beside a rule whose condition stays open: goal i needs 2i or 2i + 1, each
+    with goal 0, which is solved; no rule for a goal above m.  Each goal is solved by its third
+    rule first and taken back.  The 2 m branches of the loop each tell their goal 2i or 2i + 1;
+    goal 0 is told once for each goal from 2 to m, by the branch that goes on from it, and once
+    more by the one that waits for goal 0; the top goal is told twice, goal 1 once.  Catches: a
+    branch that goes on from each solution of a goal (684 goals for m = 100, 1557 for 200)*)
+  fun loop m =
+    (plain
+      ((~1, 0, [], [1]) :: (0, 1, [], []) ::
+        maps (fn i =>
+          [(i, 2, [], [2 * i, 0]), (i, 3, [], [2 * i + 1, 0]), (i, 4, [5], [])]) (1 upto m))
+      [] (~1 upto 2 * m + 1));
+  val _ = [100, 200, 400] |> List.app (fn m =>
+    (expect ("a loop of " ^ string_of_int m ^ " goals") "no plan" (outcome (loop m) ~1);
+     expect ("the goals told in a loop of " ^ string_of_int m) (string_of_int (3 * m + 3))
+       (string_of_int (length (! told)))));
+
+  (*The same loop below goal ~2, which may leave conditions and is under way on every branch of
+    the loop, and not the top goal.  Goal ~2 is not solved at another distance, so the branches
+    end as above; told counts the branches that come to a goal.  Catches: a goal under way that
+    may leave conditions keeps them going, wherever it is solved (may_differ; 685 for m = 100,
+    1558 for 200)*)
+  fun loop_below m =
+    (plain
+      ((~1, 5, [], [~2]) :: (~2, 0, [], [1]) :: (0, 1, [], []) ::
+        maps (fn i =>
+          [(i, 2, [], [2 * i, 0]), (i, 3, [], [2 * i + 1, 0]), (i, 4, [5], [])]) (1 upto m))
+      [] (0 upto 2 * m + 1));
+  val _ = [100, 200, 400] |> List.app (fn m =>
+    (expect ("a loop of " ^ string_of_int m ^ " goals below a goal that may leave conditions")
+       "no plan" (outcome (loop_below m) ~1);
+     expect ("the goals told in that loop of " ^ string_of_int m) (string_of_int (3 * m + 4))
+       (string_of_int (length (! told)))));
+
+  (*A goal of the step that may leave conditions, solved elsewhere since.  Rule 1 needs goal 1,
+    which must be solved without conditions, and goal 2, which may leave some, a leap further:
+    there the bound on the depth cuts rule 12, and no branch solves entry 2.  Goal 1 is solved
+    first by rule 2, whose condition stays open, and taken back at the Done of goal 7; goal 2 is
+    solved at the distance 0 meanwhile.  Goal 1 is solved again by rule 3: this branch takes goal
+    2 as it is solved.  Catches: the branch ends there as in other steps (no plan)*)
+  val _ = expect "a goal still to do was solved at another distance since"
+    "0 by 1[1 by 3[10 by 4[11 by 5[]]], 2 by 12[8 by 13[]]]; d 0; T"
+    (outcome_within {depth = 4, far = [(1, 2)]} (plain
+      [(0, 1, [], [1, 2]), (1, 2, [5], []), (1, 3, [], [10]), (10, 4, [], [11]), (11, 5, [], []),
+       (0, 6, [], [7, 99]), (7, 7, [], [1]), (0, 9, [], [2, 98]), (2, 12, [], [8]), (8, 13, [], [])]
+      [] [1, 10, 11]) 0);
+
+  (*The same with a goal under way.  Goal 3 cannot be told while goal 2 is under way.  Goal 2 is
+    needed a leap further by rule 1; there rule 2 needs goals 1 and 3, which must be solved
+    without conditions, and the bound on the depth cuts the chain of rule 8.  Goal 1 is solved
+    first by rule 3, whose condition stays open, and the branch waits by WAIT in entry 2.  Goal 2
+    is solved at the distance 0, then entry 1 is taken back at the Done of goal 7 and solved again
+    by rule 4: goal 2 is not under way for this branch, which solves entry 2.  Catches: only the
+    goals still to do looked at (no plan)*)
+  val _ = expect "a goal under way was solved at another distance since"
+    "0 by 1[2 by 2[1 by 4[10 by 5[]], 3 by 6[]]]; d 0; T"
+    (outcome_within {depth = 6, far = [(1, 2)]}
+      {steps =
+        [(0, 1, [], [2]), (2, 2, [], [1, 3]), (1, 3, [5], []), (1, 4, [], [10]), (10, 5, [], []),
+         (3, 6, [], []), (0, 7, [], [2, 98]), (2, 8, [], [8]), (8, 9, [], [9]), (9, 10, [], [13]),
+         (13, 11, [], []), (0, 12, [], [7, 99]), (7, 13, [], [70, 1]), (70, 14, [], [71]),
+         (71, 15, [], [72]), (72, 16, [], [73]), (73, 17, [], [])],
+       closes = [], unconditional = [1, 3, 10, 70, 71, 72, 73], known = [], stop_at = [],
+       key = fn {under_way, ...}: int K.situation => fn g =>
+         (case (g, find_first (fn (g', _) => g' = 2) under_way) of
+           (3, SOME (_, k)) => raise K.WAIT k
+         | _ => g),
+       mark_steps = K (K ())} 0);
 \<close>
 
 text \<open>The checks of the theory that failed, all at once\<close>

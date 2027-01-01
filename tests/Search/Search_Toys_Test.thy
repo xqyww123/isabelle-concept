@@ -55,6 +55,8 @@ fun put_config ("concept_fact_condition_solver_goal_limit", n) =
   | put_config ("concept_fact_max_search_distance", n) =
       Config.put Concept_Search.max_search_distance n
   | put_config ("concept_fact_goal_limit", n) = Config.put Concept_Search.goal_limit n
+  | put_config ("concept_fact_max_solution_number", n) =
+      Config.put Concept_Search.max_solution_number n
   | put_config (c, _) = error ("unknown config " ^ c);
 
 (*a text without the positions of rules, " (line n of \"file\")"*)
@@ -6711,7 +6713,9 @@ ML \<open>
     Measured: at the match proved, 7 goals, closings 0 held, 2 open; tried at the Done proved, 9
     goals, closings 0 held, 1 open; in one search without the memo used at the match proved, 10
     goals, closings 0 held, 2 open.  No mutation of the kernel in the survey changes it: it pins the
-    package's outcome.*)
+    package's outcome.  Now 1 open: K is tried for the branch of crG at the top goal's Done and
+    v12_d T taken back; once that is solved again by gV, this branch goes first and proves the
+    goal, and the branch of crI, which would try L1, does not come to the top goal's Done.*)
 
   val _ =
     Toy.check \<^theory> "v12"
@@ -6720,7 +6724,7 @@ ML \<open>
          concl = "tc (v12_a T)", method = "simp", config = []}
         cache)
       (SOME
-        ["proved; goals 10; steps 0; closings 0 held, 2 open; searches 1"]);
+        ["proved; goals 10; steps 0; closings 0 held, 1 open; searches 1"]);
 
   (*attack 2 Finding 1, without serving at least as deep.  The toy's own expectation: proved x3;
     closings at_match 1, lazy 1, single 2 (ringI entered again at the second distance).  Measured:
@@ -7940,6 +7944,49 @@ ML \<open>
       "failed; goals 243; steps 0; closings 0 held, 0 open; searches 1";
 \<close>
 
+text \<open>The order of the alternatives that stay.  tc (oa_g x) has two rules, each with the premise
+  tc y at a value y that a fact oa_c y x gives: oa_gI, tried first as the smaller one, goes on by
+  tc (oa_i x), which leaves oa_q x; oa_gP leaves oa_p x x x x x x itself, after a rule less.
+  tc (oa_v x) is solved by oa_vN, whose condition stays open, is taken back at the Done of
+  tc (oa_g x) and solved again by oa_vY.\<close>
+
+axiomatization oa_g :: "'a tc \<Rightarrow> 'a tc" and oa_i :: "'a tc \<Rightarrow> 'a tc" and oa_v :: "'a tc \<Rightarrow> 'a tc"
+  and oa_c :: "'a tc \<Rightarrow> 'a tc \<Rightarrow> bool" and oa_q :: "'a tc \<Rightarrow> bool" and oa_n :: "'a tc \<Rightarrow> bool"
+  and oa_y :: "'a tc \<Rightarrow> bool"
+  and oa_p :: "'a tc \<Rightarrow> 'a tc \<Rightarrow> 'a tc \<Rightarrow> 'a tc \<Rightarrow> 'a tc \<Rightarrow> 'a tc \<Rightarrow> bool"
+
+axiomatization where
+  oa_gI: "oa_c y x \<Longrightarrow> tc (oa_i x) \<Longrightarrow> tc y \<Longrightarrow> tc (oa_g x)"
+  and oa_gP: "oa_c y x \<Longrightarrow> oa_p x x x x x x \<Longrightarrow> tc y \<Longrightarrow> tc (oa_g x)"
+  and oa_iI: "oa_q x \<Longrightarrow> tc (oa_i x)"
+  and oa_vN: "oa_n x \<Longrightarrow> tc (oa_v x)"
+  and oa_vY: "oa_y x \<Longrightarrow> tc (oa_v x)"
+  and oa_yI: "oa_y x"
+
+declare oa_gI [concept_intro!] and oa_gP [concept_intro!] and oa_iI [concept_intro!]
+  and oa_vN [concept_intro!] and oa_vY [concept_intro!] and oa_yI [simp]
+
+ML \<open>
+  fun order name number expected =
+    Toy.check \<^theory> name
+      (fn cache => Toy.run \<^theory>
+        {facts = ["oa_c (oa_v T) T"], concl = "tc (oa_g T)", method = "concept_fact",
+         config = [("concept_fact_max_solution_number", number)]}
+        cache)
+      (SOME [expected]);
+
+  (*Catches: the branches that go on once tc (oa_v T) is solved again (push_first) go before the
+    others also where they have a step that leaves a condition (oa_q T first, and alone where one
+    solution is wanted)*)
+  val _ =
+    order "oa" 10
+      ("left 1: oa_p T T T T T T \<or> oa_q T; goals 11; steps 0; closings 1 held, 4 open;" ^
+        " searches 1");
+  val _ =
+    order "oa-one" 1
+      "left 1: oa_p T T T T T T; goals 10; steps 0; closings 1 held, 3 open; searches 1";
+\<close>
+
 text \<open>A goal that waits after a give-up.  The goals are of the base concept, as the conditions of
   a selector equation are.  concept (dg_x T) has a rule with a condition that stays open and the
   premise concept (dg_e T), which needs concept (dg_w T); a selector equation on dg_w has the
@@ -7989,6 +8036,90 @@ ML \<open>
   val _ =
     dg "dg-alone" "dg_e" "simp"
       "proved; goals 4; steps 0; closings 0 held, 1 open; searches 2";
+\<close>
+
+text \<open>A goal held back by another one that has become solved for good is told in its turn.  A
+  selector equation on gl_r has the condition concept (gl_q x), so tc (gl_s x (gl_r x)), after 3
+  steps below concept (gl_q T), waits while that goal is under way, entered by gl_tP, whose other
+  premise tc (gl_p x) has no rule.  The branch by gl_tA and gl_aI waits for concept (gl_q T) after
+  2 steps, and proves the goal once that is solved, after 4 steps: it has fewer steps than the one
+  that waits with tc (gl_s T (gl_r T)), so the order of the rules does not matter.\<close>
+
+axiomatization gl_t :: "'a tc \<Rightarrow> 'a tc" and gl_p :: "'a tc \<Rightarrow> 'a tc" and gl_a :: "'a tc \<Rightarrow> 'a tc"
+  and gl_q :: "'a tc \<Rightarrow> 'a tc" and gl_g :: "'a tc \<Rightarrow> 'a tc" and gl_s :: "'a tc \<Rightarrow> 'a set \<Rightarrow> 'a tc"
+  and gl_r :: "'a tc \<Rightarrow> 'a set" and gl_m1 :: "'a tc \<Rightarrow> 'a tc" and gl_m2 :: "'a tc \<Rightarrow> 'a tc"
+  and gl_m3 :: "'a tc \<Rightarrow> 'a tc"
+
+axiomatization where
+  gl_tP: "concept (gl_q x) \<Longrightarrow> tc (gl_p x) \<Longrightarrow> tc (gl_t x)"
+  and gl_tA: "tc (gl_a x) \<Longrightarrow> tc (gl_t x)"
+  and gl_aI: "concept (gl_q x) \<Longrightarrow> tc (gl_a x)"
+  and gl_qG: "tc (gl_g x) \<Longrightarrow> concept (gl_q x)"
+  and gl_gI: "tc (gl_s x (gl_r x)) \<Longrightarrow> tc (gl_g x)"
+  and gl_qM: "tc (gl_m1 x) \<Longrightarrow> concept (gl_q x)"
+  and gl_m1I: "tc (gl_m2 x) \<Longrightarrow> tc (gl_m1 x)"
+  and gl_m2I: "tc (gl_m3 x) \<Longrightarrow> tc (gl_m2 x)"
+  and gl_m3I: "tc (gl_m3 x)"
+  and gl_eq: "concept (gl_q x) \<Longrightarrow> gl_r x = tc.tcar x"
+
+declare gl_tP [concept_intro!] and gl_tA [concept_intro!] and gl_aI [concept_intro!]
+  and gl_qG [concept_intro!] and gl_gI [concept_intro!] and gl_qM [concept_intro!]
+  and gl_m1I [concept_intro!] and gl_m2I [concept_intro!] and gl_m3I [concept_intro!]
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm gl_eq}))\<close>
+
+ML \<open>
+  (*Catches: a goal that waits is told before every other also where the entry is solved for good
+    (push_first ~2; 11 goals at the limit of 10, and not proved)*)
+  val _ =
+    Toy.check \<^theory> "gl"
+      (fn cache => Toy.run \<^theory>
+        {facts = [], concl = "tc (gl_t T)", method = "concept_fact",
+         config = [("concept_fact_goal_limit", 10)]}
+        cache)
+      (SOME ["proved; goals 10; steps 0; closings 0 held, 0 open; searches 2"]);
+\<close>
+
+text \<open>A goal that can be told only while another one is solved for now.  A selector equation on
+  wt_r has the condition concept (wt_q x), so tc (wt_s x (wt_r x)), which a rule for
+  concept (wt_q x) needs, waits while that goal is under way.  concept (wt_q T) is solved by
+  wt_qN, whose condition stays open, and taken back; then by wt_qA, whose premise
+  tc (wt_a T) has a rule with a condition that stays open.  In that time tc (wt_s T (wt_r T)) is
+  told, and it solves concept (wt_q T) for good once this is taken back again.\<close>
+
+axiomatization wt_b :: "'a tc \<Rightarrow> 'a tc" and wt_b1 :: "'a tc \<Rightarrow> 'a tc" and wt_b2 :: "'a tc \<Rightarrow> 'a tc"
+  and wt_m :: "'a tc \<Rightarrow> 'a tc" and wt_q :: "'a tc \<Rightarrow> 'a tc" and wt_a :: "'a tc \<Rightarrow> 'a tc"
+  and wt_s :: "'a tc \<Rightarrow> 'a set \<Rightarrow> 'a tc" and wt_r :: "'a tc \<Rightarrow> 'a set"
+  and wt_n1 :: "'a tc \<Rightarrow> bool" and wt_n2 :: "'a tc \<Rightarrow> bool" and wt_y :: "'a tc \<Rightarrow> bool"
+
+axiomatization where
+  wt_bI: "tc (wt_b1 x) \<Longrightarrow> tc (wt_b2 x) \<Longrightarrow> tc (wt_b x)"
+  and wt_b1I: "concept (wt_q x) \<Longrightarrow> tc (wt_b1 x)"
+  and wt_b2I: "tc (wt_m x) \<Longrightarrow> tc (wt_b2 x)"
+  and wt_mI: "concept (wt_q x) \<Longrightarrow> tc (wt_m x)"
+  and wt_qN: "wt_n1 x \<Longrightarrow> concept (wt_q x)"
+  and wt_qA: "tc (wt_a x) \<Longrightarrow> concept (wt_q x)"
+  and wt_aN: "wt_n2 x \<Longrightarrow> tc (wt_a x)"
+  and wt_qS: "tc (wt_s x (wt_r x)) \<Longrightarrow> concept (wt_q x)"
+  and wt_sY: "wt_y x \<Longrightarrow> tc (wt_s x (wt_r x))"
+  and wt_yI: "wt_y x"
+  and wt_eq: "concept (wt_q x) \<Longrightarrow> wt_r x = tc.tcar x"
+
+declare wt_bI [concept_intro!] and wt_b1I [concept_intro!] and wt_b2I [concept_intro!]
+  and wt_mI [concept_intro!] and wt_qN [concept_intro!] and wt_qA [concept_intro!]
+  and wt_aN [concept_intro!] and wt_qS [concept_intro!] and wt_sY [concept_intro!]
+  and wt_yI [simp]
+
+setup \<open>Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm wt_eq}))\<close>
+
+ML \<open>
+  (*Catches: the goal that waits is told after the branches that had closed a goal with
+    concept (wt_q T): these have it taken back first, and the goal waits for good (failed)*)
+  val _ =
+    Toy.check \<^theory> "wt"
+      (fn cache => Toy.run \<^theory>
+        {facts = [], concl = "tc (wt_b T)", method = "simp", config = []} cache)
+      (SOME ["proved; goals 14; steps 1; closings 1 held, 4 open; searches 4"]);
 
   val _ = Toy.finish ();
 \<close>

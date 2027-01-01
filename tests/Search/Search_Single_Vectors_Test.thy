@@ -81,9 +81,13 @@ local
     one read from the table (1180: 19 goals; 2102: 14): the entry closed was solved again by
     another number of steps, and the branch takes its place in the queue by a stale count.  The
     mutations were run when a goal that must be solved without conditions had an entry for each
-    distance, and 130, 39, 20 and 16 goals were told; it has one entry for all distances now*)
+    distance, and 130, 39, 20 and 16 goals were told; it has one entry for all distances now.
+    Since a branch that solves an entry again ends there, an entry that is solved again does not
+    have its goals to do told once more: 30 for 37 goals at 2026, 19 for 21 at 1180, 14 for 16 at
+    2102, where goal 2 was told only while goal 3 before it in a step stood provisionally, which
+    no rule solves*)
   val pinned =
-    [("all", 284, 16), ("all", 2026, 37), ("all", 1180, 21), ("all", 2102, 16)];
+    [("all", 284, 16), ("all", 2026, 30), ("all", 1180, 19), ("all", 2102, 14)];
   val failures = Unsynchronized.ref ([]: string list);
   fun fail msg = Unsynchronized.change failures (cons msg);
   val _ =

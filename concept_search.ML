@@ -19,16 +19,19 @@ and a branch that can only end in such solutions is not taken further.  While th
 the one solving a goal, it is set aside, until the goal is waited for or solved.
 
 Branches are taken from a queue by effective distance, then by the number of steps that leave
-conditions, then by the number of steps, then by age.  A table has every goal at its distance,
-one that must be solved without conditions once for all distances: being solved, with the
-branches that wait for it, or solved, with its first solution and the solutions recorded after
-it, which tie with it.  A goal solved without conditions serves at every distance.  A recorded
-solution enters the result once its goal is in the result; the result is then evaluated again,
-unless the conditions of the solution outside every disjunction and wrapper show that it says no
-more than an admitted solution of its entry.  An evaluation leaves out each solution that entered
-without one and still says no more than another admitted solution of its entry.  The search gives
-the result as it was last evaluated: the solutions that entered since say no more than another
-solution of their goal.
+conditions, then by the number of steps, then by age.  Two kinds of branches without steps that
+leave conditions go before all others: where a goal is solved for now, by a step whose conditions
+are not yet tried or that rests on such a solution, the branches with a goal that could not be
+told while it was under way; then, where a goal is solved again after its solution was taken back,
+those that had gone on with it.  A table has every goal at its distance, one that must be solved
+without conditions once for all distances: being solved, with the branches that wait for it, or
+solved, with its first solution and the solutions recorded after it, which tie with it.  A goal
+solved without conditions serves at every distance.  A recorded solution enters the result once
+its goal is in the result; the result is then evaluated again, unless the conditions of the
+solution outside every disjunction and wrapper show that it says no more than an admitted solution
+of its entry.  An evaluation leaves out each solution that entered without one and still says no
+more than another admitted solution of its entry.  The search gives the result as it was last
+evaluated: the solutions that entered since say no more than another solution of their goal.
 
 A premise may stand under a wrapper: parameters and hypotheses around its goal.  What a
 solution leaves stands under the wrapper.  The key is the problem's.  In the steps of one goal,
@@ -361,7 +364,8 @@ datatype ('g, 'w, 'r, 's) result =
   must be solved without conditions (entry_key)*)
 structure Keytab = Table(type key = int * int val ord = prod_ord int_ord int_ord);
 
-(*the branches waiting, by effective distance, steps that leave conditions, steps, age*)
+(*the branches waiting, by effective distance, steps that leave conditions, steps, age; ~2 or ~1
+  in the place of the steps for one that goes first (push_first)*)
 structure Queue = Table(type key = int list val ord = dict_ord int_ord);
 
 (*what a branch has to do next: a goal; or the end of the solution of a goal, with the three
@@ -452,9 +456,14 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
 
     val queue = Unsynchronized.ref (Queue.empty: ('g, 'r, 'c) branch Queue.table);
     val age = Unsynchronized.ref 0;
-    fun push (b as {eff, ncond, nrules, ...}: ('g, 'r, 'c) branch) =
+    fun push_at place (b as {eff, ncond, ...}: ('g, 'r, 'c) branch) =
       Unsynchronized.change queue
-        (Queue.update ([eff, ncond, nrules, Unsynchronized.inc age], b));
+        (Queue.update ([eff, ncond, place, Unsynchronized.inc age], b));
+    fun push b = push_at (#nrules b) b;
+    (*a branch without steps that leave conditions goes before every other, by place, ~2 or ~1;
+      one that has such a step keeps its place, since among solutions that tie the steps decide
+      which alternative the user gets first*)
+    fun push_first place b = push_at (if #ncond b = 0 then place else #nrules b) b;
 
 
     (* the table *)
@@ -474,12 +483,17 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       latest first: a branch comes back when the first of these entries is waited for or changes
       its state*)
     val aside = Unsynchronized.ref (Keytab.empty: ('g, 'r, 'c) waiting_cell list Keytab.table);
+    (*of each entry that has been provisional, the entries recorded provisional since it was last
+      solved, by a solution that closed a goal with it, the latest first; one that was taken back
+      and solved again may rest on other entries now.  An entry being solved that is here was
+      taken back*)
+    val resting = Unsynchronized.ref (Keytab.empty: (int * int) list Keytab.table);
     (*the only place where a parked branch returns to the queue*)
-    fun release (b, back) = if ! back then () else (back := true; push b);
+    fun release how (b, back) = if ! back then () else (back := true; how b);
     fun put_back key =
       (case Keytab.lookup (! aside) key of
         SOME cells =>
-          (Unsynchronized.change aside (Keytab.delete key); List.app release (rev cells))
+          (Unsynchronized.change aside (Keytab.delete key); List.app (release push) (rev cells))
       | NONE => ());
     (*a cell that has not come back waits in the entry*)
     fun needed key = exists (fn (_, back) => not (! back)) (#waiting (the_entry key));
@@ -824,7 +838,7 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
         (case (solved, twin) of
           (SOME (_, ncond, _), NONE) => publish key goal ncond
         | _ => ());
-        if first_solution then List.app release (rev waiting) else ();
+        if first_solution then List.app (release push) (rev waiting) else ();
         put_back key
       end;
 
@@ -949,12 +963,11 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       | _ => raise Fail "Concept_Search_Kernel: no provisional entry");
 
     (*The take-back of a provisional entry whose own trying is open, called only where a check
-      finds it so.  One fold over the table maps each entry to the provisional entries whose
-      solution closed a goal with it; the walk goes outward from the root along that map, and
-      each provisional entry that it reaches goes back to being solved (one already being solved
-      is skipped).  So no provisional entry rests on an entry being solved, which a check would
-      otherwise meet: it needs no stack and meets no cycle.  It makes no taker wait: S4 stops
-      takers.  After the whole walk, each twin is judged by the stop function, as at its Done,
+      finds it so.  The walk goes outward from the root along resting, and each provisional entry
+      that it reaches whose solution closed a goal with the entry before goes back to being solved.
+      So no provisional entry rests on an entry being solved, which a check would otherwise meet:
+      it needs no stack and meets no cycle.  It makes no taker wait: S4 stops takers.  After the
+      whole walk, each twin is judged by the stop function, as at its Done,
       without a push: S1 drops one whose own trying is open (the root's among them); S4 makes
       every other wait in the first entry, in the order of the premises, that its frame closed and
       that is being solved.  Every take-back has at its root a step whose own trying is known open,
@@ -967,7 +980,9 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
       Done once per frame; an empty queue is followed by more work only where a confirmation changed
       the state of an entry, at a root or by making an entry settled, once per entry.  This holds
       only while S1 sits in the one stop function, take-backs happen only here, and a take-back
-      keeps the entry*)
+      keeps the entry.  Nor do the branches multiply: one is made for each step, and one more
+      where an entry is first provisional, its twin beside the branch that goes on; an entry that
+      is solved again makes none (record_done), but where may_differ holds*)
     fun take_back root =
       let
         val _ = Unsynchronized.inc roots;
@@ -975,23 +990,20 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
           if ! roots > ! open_tryings then
             raise Fail "Concept_Search_Kernel: more take-backs than tryings found open"
           else ();
-        val rests =
-          Keytab.fold (fn (e, {twin = SOME _, alts = {premises, ...} :: _, ...}) =>
-              fold (fn Subgoal (_, k) => cons (k, e) | Condition _ => I) premises
-            | _ => I) (! table) [];
-        fun walk [] gone = gone
-          | walk (e :: es) gone =
-              if not (provisional e) then walk es gone
-              else
-                let
-                  val tw = the (#twin (the_entry e));
-                  val _ = change e (done_goal tw) {solved = NONE, alts = [], twin = NONE};
-                  val above =
-                    distinct (op =)
-                      (map_filter (fn (k, e') => if k = e then SOME e' else NONE) rests);
-                in walk (es @ above) ((e, tw) :: gone) end;
+        fun rests_on e e' =
+          (case the_entry e' of
+            {twin = SOME {frames = {closed, ...} :: _, ...}, ...} =>
+              exists (fn (_, k) => k = e) closed
+          | _ => false);
+        fun walk e gone =
+          let
+            val tw = the (#twin (the_entry e));
+            val above = Keytab.lookup_list (! resting) e;
+            val _ = Unsynchronized.change resting (Keytab.update (e, []));
+            val _ = change e (done_goal tw) {solved = NONE, alts = [], twin = NONE};
+          in fold (fn e' => rests_on e e' ? walk e') above ((e, tw) :: gone) end;
       in
-        rev (walk [root] []) |> List.app (fn (e, tw) =>
+        rev (walk root []) |> List.app (fn (e, tw) =>
           (case stop_at true e (done_goal tw) (hd (#frames tw)) of
             Void_Step => ()
           | Wait_In k => park (SOME k) [] tw
@@ -1087,6 +1099,19 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
           | NONE => stands));
 
     (* a branch *)
+
+    (*Whether a second branch with these items could go another way than the first.  A goal that
+      may leave conditions has an entry for each distance, and the first branch may wait for one
+      that stays unsolved, while the goal is solved at another distance: a goal to do, whose key
+      is not known before it is told, or a goal under way that unconditional_keys has.  Where the
+      next item is a Done, both branches come to that first, and the question is asked again when
+      its entry is solved again*)
+    fun may_differ (items as Todo _ :: _) =
+          items |> exists
+            (fn Todo {goal, ...} => not (unconditional goal)
+              | Done {key, goal, ...} =>
+                  not (unconditional goal) andalso Inttab.defined (! unconditional_keys) (#1 key))
+      | may_differ _ = false;
 
     fun run (b as {eff, ncond, nrules, items, frames}: ('g, 'r, 'c) branch) =
       (case items of
@@ -1215,18 +1240,44 @@ fun search_told (problem: ('g, 'w, 'r, 'c, 's) problem) (limits: limits)
 
     (*step 6 of the Done: at an entry being solved, its first solution, settled unless the trying
       of the frame has not run or an entry that the frame closed is provisional, else provisional
-      with this branch as its twin; at a settled entry, a tie*)
+      with this branch as its twin; at a settled entry, a tie.  After a first solution the branch
+      goes on with the entry closed.  Where the entry was taken back before, it ends here, and the
+      branches that had closed a goal with the entry go on first in its place: the one that went
+      on from the solution taken back is there still, or ended where this one would end.  It has
+      nothing of that solution but the steps that it counts in the queue: a frame has the key of
+      the entry that closed a goal, and the numbers are read at the Done; and where it is parked,
+      it comes back once this one could go on.  Only where may_differ holds does this one go on
+      too.  Where the entry is solved for now, the branches with a goal that has waited by WAIT go
+      before all these, also those of other entries: they tell it before the entry may be taken
+      back*)
     and record_done (b as {eff, ncond, nrules, frames, ...}: ('g, 'r, 'c) branch) key goal own
         items' =
       let val f = hd frames in
-        (case #solved (the_entry key) of
-          SOME _ => record key f
-        | NONE =>
-            let val settles = is_none (#tried f) andalso forall (settled o #2) (#closed f) in
+        (case the_entry key of
+          {solved = SOME _, ...} => record key f
+        | {waiting, ...} =>
+            let
+              val settles = is_none (#tried f) andalso forall (settled o #2) (#closed f);
+              val ends = Keytab.defined (! resting) key andalso not (may_differ items');
+              fun told_again ({items = Todo {again, ...} :: _, ...}: ('g, 'r, 'c) branch, _) = again
+                | told_again _ = false;
+              fun past ({frames, ...}: ('g, 'r, 'c) branch, _) =
+                exists (exists (fn (_, k) => k = key) o #closed) frames;
+              val cells = rev waiting;
+            in
+              if settles then ()
+              else
+               (Unsynchronized.change resting
+                  (Keytab.default (key, []) #>
+                    fold (fn (_, k) => provisional k ? Keytab.cons_list (k, key)) (#closed f));
+                List.app (release (push_first ~2)) (filter told_again cells));
+              if ends then List.app (release (push_first ~1)) (filter past cells) else ();
               change key goal
                 {solved = SOME own, alts = [alt_of f], twin = if settles then NONE else SOME b};
-              run {eff = eff, ncond = ncond, nrules = nrules, items = items',
-                frames = close (goal, key) (tl frames)}
+              if ends then ()
+              else
+                run {eff = eff, ncond = ncond, nrules = nrules, items = items',
+                  frames = close (goal, key) (tl frames)}
             end)
       end
 
