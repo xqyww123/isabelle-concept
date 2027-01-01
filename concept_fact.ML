@@ -208,7 +208,7 @@ fun subgoal_context assume ctxt subgoal : subgoal_context =
   lifted R1 ==> ... ==> lifted Rr ==> subgoal (the five steps of 7.1 of the B plan, without the
   last).  A condition comes back in HHF normal form, under the parameters and premises of the
   subgoal.  The variables of the subgoal come back as they were; those of the theorem get
-  indexes above maxidx, applied to the parameters where the conclusion does not have them.  The
+  indexes above maxidx, applied to the parameters as Thm.lift_rule applies those of a rule.  The
   order of the steps is that of Subgoal.retrofit, but a parameter is bound by the name of its
   binder, not of its free variable (a counter under bound_focus): where the proposition is in
   HHF normal form the attribute gives back the conclusion as lifted here*)
@@ -216,10 +216,14 @@ fun lift_to_subgoal maxidx
     ({fixed, context = ctxt3, params, asms, thaw_thm, ...}: subgoal_context) th =
   let
     val idx = maxidx + 1;
-    val ps = map #2 params;
+    (*lift_import would leave out the variables of the conclusion, in Subgoal.retrofit those of the
+      goal state*)
+    fun over_params th =
+      Drule.lift_all ctxt3 (fold_rev (Thm.all_name ctxt3) params (Thm.cprop_of th)) th
+      |> Drule.forall_elim_list (map #2 params);
     (*the variables of the theorem start from index 0, as those of a rule that the user applies*)
-    val th' = th |> Raw_Simplifier.norm_hhf ctxt3 |> Drule.zero_var_indexes;
-    val ((rule_inst, th''), ctxt4) = Subgoal.lift_import idx ps th' ctxt3;
+    val th' = th |> Raw_Simplifier.norm_hhf ctxt3 |> over_params |> Drule.zero_var_indexes;
+    val ((rule_inst, th''), ctxt4) = Subgoal.lift_import idx [] th' ctxt3;
     val (conditions, th''') = Subgoal.lift_subgoals ctxt4 params asms th'';
   in
     th'''
@@ -310,11 +314,11 @@ fun told_stopped args ctxt way = ignore (told args ctxt (Intro.Failed Intro.Stop
 
 (** instantiation from facts **)
 
-(*the concept facts on C that a fact without premises gives along parent edges and views, itself
+(*the concept facts on C that the conclusion of a fact gives along parent edges and views, itself
   first: each as the fact, its proposition with its theorem made where it is asked for, the
   structure given and the steps (Concept_Package.by_steps)*)
 fun given_on thy C (fact as (prop, _)) =
-  (case Intro.dest_fact thy prop of
+  (case Intro.dest_fact thy (Logic.strip_imp_concl prop) of
     SOME (D, _, u) =>
       Concept_Package.along_parent_edges_to thy C (D, u)
       |> map (fn (_, w, steps) => (fact, w, steps))
@@ -339,7 +343,7 @@ fun carried n st =
       let
         val last_first = Thm.permute_prems 0 ~1 st';
         val ct = Thm.dest_arg (Thm.cprem_of last_first 1);
-      in (Thm.term_of ct, Thm.implies_elim last_first (Drule.mk_term ct)) end)
+      in (ct, Thm.implies_elim last_first (Drule.mk_term ct)) end)
     st
   |>> rev;
 
@@ -378,29 +382,37 @@ fun instantiation_line goal items =
   of them has no more states for the goal as written.  Only a fact that could unify with the
   goal is carried along its rules.  A source is read only when the states of those before it are
   used up.  Each state once.  A state carries the schematic variables of the subgoal through its
-  resolution, so what the trace says of a state is read off that state.
-  Under the trace the whole sequence is made and said: it ends, since the facts of the sources
-  are finitely many, each gives finitely many facts along parent edges and views, and each
-  composition has finitely many states, the unifier being bounded (unify_search_bound)*)
-fun instantiations ctxt i st
-    (sc as {context = ctxt', prems, concl, thaw, ...}: subgoal_context) =
+  resolution, so its values, and what the trace says of it, are read off that state.
+  Behind them, with prove, come the concept facts with premises of the context of the subgoal, in
+  the same order.  Resolution with the conclusion of such a fact gives values alone, to the
+  schematic variables and with them to the type variables in their types, to no others.  Where it
+  leaves a variable of the goal open, the premises of the fact that have such a variable are
+  closed by facts at hand, the first one first, each in the state that the one before has left:
+  a concept fact by a fact without premises, as here, any other by the solver that looks up
+  facts.  The subgoal at the values, each instance once, is then closed by prove.
+  A state that does not satisfy fits is left out.
+  Under the trace the whole sequence is made and said, so every search of prove is made.  It ends:
+  the facts, also along parent edges and views, are finitely many, each has finitely many states,
+  the unifier being bounded (unify_search_bound), and each search has its limit of goals*)
+fun instantiations fits prove assume ctxt i st
+    (sc as {context = ctxt', asms, prems, concl, thaw, ...}: subgoal_context) =
   let
     val thy = Proof_Context.theory_of ctxt;
     val subgoal = Thm.term_of (Thm.cprem_of st i);
     val goal = thaw concl;
     val (C, _, t) = the (Intro.dest_fact thy goal);
-    val sources =
-      [fn () => map fact_of prems, fn () => map fact_of (Simplifier.prems_of ctxt),
-       fn () => Intro.context_facts {stated = true} ctxt' C,
-       fn () => Intro.context_facts {stated = false} ctxt' C]
-      |> map (fn source => Lazy.lazy (candidates thy C o source));
-    val facts = Seq.of_list sources |> Seq.maps (Seq.of_list o Lazy.force);
-    (*carried through the compositions for the trace alone: those of the goal, then those that
-      only its premises have*)
+    fun assumed ths () = map fact_of (filter Thm.no_prems ths);
+    fun in_context premises stated () =
+      Intro.context_facts {stated = stated, premises = premises} ctxt' C;
+    fun facts premises =
+      (if premises then [] else [assumed prems, assumed (Simplifier.prems_of ctxt)]) @
+        map (in_context premises) [true, false]
+      |> map (fn source => Lazy.lazy (candidates thy C o source))
+      |> Seq.of_list |> Seq.maps (Seq.of_list o Lazy.force);
+    (*carried through the compositions: those of the goal, then those that only its premises
+      have*)
     val vars =
-      if Config.get ctxt trace then
-        rev ([] |> Term.add_vars (Logic.strip_assums_concl subgoal) |> Term.add_vars subgoal)
-      else [];
+      rev ([] |> Term.add_vars (Logic.strip_assums_concl subgoal) |> Term.add_vars subgoal);
     val show = Syntax.string_of_term ctxt';
     (*a state whose subgoal i is the goal in one writing, a goal on the structure s*)
     fun writing s st' =
@@ -420,32 +432,71 @@ fun instantiations ctxt i st
               |> Seq.list_of |> map (writing s)
             end
         | NONE => []));
-    (*the states in which a fact closes the goal in one writing, each with what the trace says
-      of it*)
-    fun closed ((prop, th), w, steps) {structure_term = s, maxidx, state = st'} =
+    (*a premise of a fact, the subgoal j of a state, closed by a fact at hand; the trace says
+      nothing of it*)
+    fun close_premise j st' =
+      let val prem = Thm.prem_of st' j in
+        if is_some (Intro.dest_fact thy (Logic.strip_assums_concl prem)) then
+          instantiations fits NONE assume (Config.put trace false ctxt) j st'
+            (subgoal_context assume ctxt prem)
+        else
+          Concept_Search.distinct_states I
+            (Simplifier.solver ctxt Concept_Search.lookup_solver j st')
+      end;
+    (*of the n premises of a fact, the subgoals from j on, those closed that have a variable
+      without a value, in the conclusion or in a premise of their own; the premises of the
+      subgoal, which stand before these, do not count*)
+    fun close_premises (0, _) st' = Seq.single st'
+      | close_premises (n, j) st' =
+          let
+            val prem = Thm.prem_of st' j;
+            val own =
+              Logic.strip_assums_concl prem :: drop (length asms) (Logic.strip_assums_hyp prem);
+            val values = drop (Thm.nprems_of st' - length vars) (Thm.prems_of st');
+          in
+            if null (inter (op =) (fold Term.add_vars own []) (fold Term.add_vars values []))
+            then close_premises (n - 1, j + 1) st'
+            else close_premise j st' |> Seq.maps (close_premises (n - 1, j))
+          end;
+    (*the states that a fact gives for the goal in one writing, each with what the trace says of
+      it: those in which a fact without premises closes the goal; with premises, st at the values
+      of vars*)
+    fun resolved premises ((prop, th), w, steps) {structure_term = s, maxidx, state = st'} =
       if not (Term.could_unify (s, thaw w)) then Seq.empty
       else
         let val rule = lift_to_subgoal maxidx sc (Concept_Package.by_steps thy steps (th ())) in
           compose ctxt false (Thm.term_of (Thm.cprem_of st' i)) rule i st'
+          |> Seq.maps (fn st'' =>
+            close_premises (Thm.nprems_of st'' - Thm.nprems_of st' + 1, i) st'')
+          |> Seq.filter fits
           |> Seq.map (fn result =>
-            let val (ts, st'') = carried (length vars) result
-            in (st'', fn () => (assignments ctxt' vars ts, show (thaw prop))) end)
+            let val (values, closed) = carried (length vars) result in
+              (if premises then Drule.infer_instantiate_types ctxt (vars ~~ values) st else closed,
+                fn () => (assignments ctxt' vars (map Thm.term_of values), show (thaw prop)))
+            end)
         end;
     val written = writing t st;
-    val results =
-      facts |> Seq.maps (fn fact =>
-        Seq.append (closed fact written)
+    fun by_facts premises =
+      facts premises |> Seq.maps (fn fact =>
+        Seq.append (resolved premises fact written)
           (Seq.make (fn () =>
-            Seq.pull (Seq.maps (closed fact) (Seq.of_list (Lazy.force through_form))))));
+            Seq.pull
+              (Seq.maps (resolved premises fact) (Seq.of_list (Lazy.force through_form))))));
+    val results =
+      Seq.append (by_facts false)
+        (case prove of
+          SOME tac =>
+            by_facts true |> Concept_Search.distinct_states #1
+            |> Seq.maps (fn (st', said) => tac i st' |> Seq.map (rpair said))
+        | NONE => Seq.empty)
+      |> Concept_Search.distinct_states #1;
   in
     if Config.get ctxt trace then
       let
-        (*each state once, the first one staying, as distinct_states gives them*)
-        val kept = distinct (Envir.aeconv o apply2 (Thm.full_prop_of o #1)) (Seq.list_of results);
-        val items = map (fn (_, item) => item ()) kept;
+        val (sts, items) = split_list (map (apsnd (fn said => said ())) (Seq.list_of results));
         val _ = if null items then () else tracing (instantiation_line (show goal) items);
-      in Seq.of_list (map #1 kept) end
-    else Concept_Search.distinct_states (Seq.map #1 results)
+      in Seq.of_list sts end
+    else Seq.map #1 results
   end;
 
 
@@ -456,24 +507,17 @@ fun instantiations ctxt i st
 fun normal_state ctxt st =
   st |> Thm.solve_constraints |> Thm.transfer' ctxt |> Raw_Simplifier.norm_hhf_protect ctxt;
 
-(*Whether the subgoal is a condition of a rewrite rule that simp tries and the schematic variables
-  of its conclusion are the rule's own: simp proves the conditions on the instance of the rule,
-  conditions ==> lhs == rhs, or conditions ==> R lhs rhs for a rule of a registered relation R,
-  where lhs and R are those of the term that it rewrites; the conclusion of a goal state is
-  protected*)
-fun only_variables_of_rule ctxt st subgoal =
-  let
-    fun apart rewritten =
-      null (inter (op =) (fold Term.add_vars rewritten [])
-        (Term.add_vars (Logic.strip_assums_concl subgoal) []));
-  in
-    (case Thm.concl_of st of
-      \<^Const_>\<open>Pure.eq _ for lhs _\<close> => apart [lhs]
-    | concl =>
-        (case Cong_Entailment.read_statement ctxt concl of
-          SOME (R, (lhs, _)) => apart [R, lhs]
-        | NONE => false))
-  end;
+(*What simp rewrites, where a subgoal is a condition of a rewrite rule that simp tries; else
+  nothing.  Simp proves the conditions on the instance of the rule, conditions ==> lhs == rhs, or
+  conditions ==> R lhs rhs for a rule of a registered relation R, where lhs and R are those of
+  the term; the conclusion of a goal state is protected*)
+fun rewritten ctxt st =
+  (case Thm.concl_of st of
+    \<^Const_>\<open>Pure.eq _ for lhs _\<close> => [lhs]
+  | concl =>
+      (case Cong_Entailment.read_statement ctxt concl of
+        SOME (R, (lhs, _)) => [R, lhs]
+      | NONE => []));
 
 (*The subgoal i by a search in the context of the subgoal, where its schematic variables are
   fixed: the way of a subgoal that may leave conditions, and of one whose conclusion is a
@@ -486,12 +530,15 @@ fun only_variables_of_rule ctxt st subgoal =
   only for a conclusion that is a concept fact (fact_tac).  What the search on the goal as it
   stands has to say of finding no plan, or of giving up at the counter of goals, is said only
   where no instantiation proves the subgoal either, when the call has failed; what it says of
-  collecting alternative solutions, in front of the result that it gives.
-  For a condition of a rewrite rule whose schematic variables are the rule's own
-  (only_variables_of_rule), a fact in hand that gives the goal as it stands takes the place of
-  that search.  Such a condition asks for some value, and the search would prove it for every
-  value.  Simp asks it wherever the rule matches, so with a search there one rule marked [simp]
-  by mistake would bring a library to a stop; it must stay harmless*)
+  collecting alternative solutions, in front of the result that it gives.  That the counter has
+  stopped a search at the values of a fact with premises is not said.
+  For a condition of a rewrite rule with a schematic variable that is the rule's own, a fact in
+  hand that gives the goal as it stands takes the place of that search.  Such a condition asks
+  for some value, and the search would prove it for every value.  Simp asks it wherever the rule
+  matches, so with a search there one rule marked [simp] by mistake would bring a library to a
+  stop; it must stay harmless.  At any condition of a rewrite rule, a state in which the term
+  that simp rewrites has changed is left out: simp drops the rule proved for another term, and
+  takes no state behind it*)
 fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
     (how as {closing, assume, from_simp}: how) ctxt i raw_st =
   let val st = normal_state ctxt raw_st in
@@ -501,10 +548,16 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
         val subgoal = Thm.term_of (Thm.cprem_of st i);
         val maxidx = Thm.maxidx_of st;
         val sc as {context = ctxt', concl, ...} = subgoal_context assume ctxt subgoal;
+        val term = if instantiate andalso from_simp then rewritten ctxt st else [];
+        val has_variable_of_rule =
+          not (null term) andalso
+          not (subset (op =) (Term.add_vars (Logic.strip_assums_concl subgoal) [],
+            fold Term.add_vars term []));
+        fun fits st' = null term orelse eq_list Envir.aeconv (term, rewritten ctxt st');
         (*the search on the goal as it stands, as proved_in gives it*)
         val (result, way, report) =
           if conditions then proved_in {max_distance = max_distance, maxidx = maxidx} closing sc
-          else if instantiate andalso from_simp andalso only_variables_of_rule ctxt st subgoal then
+          else if has_variable_of_rule then
             ((case Concept_Search.fact_in_hand ctxt' concl of
                 SOME (_, th) =>
                   Intro.Found
@@ -521,7 +574,18 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
                  way, K ())
             | (Intro.Failed failure, way) => (Intro.Failed failure, way, K ()));
         fun told' () = told {warn_goal_limit = warn_goal_limit} ctxt (result, way);
-        fun instantiated () = if instantiate then instantiations ctxt i st sc else Seq.empty;
+        (*the subgoal at the values of a fact with premises, by the search as any other.  None
+          inside a search, where the instance of the fact whose premise is being closed is the
+          goal under way: a search for it gives up, and that ends the whole application of the
+          solver*)
+        val prove =
+          if Concept_Search.inside_search ctxt then NONE
+          else
+            SOME (general_tac
+              {instantiate = false, conditions = false, max_distance = max_distance,
+               warn_goal_limit = false} how ctxt);
+        fun instantiated () =
+          if instantiate then instantiations fits prove assume ctxt i st sc else Seq.empty;
         fun composed rule =
           Seq.make (fn () =>
             (ignore (told' ());

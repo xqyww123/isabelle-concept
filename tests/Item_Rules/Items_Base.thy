@@ -120,8 +120,10 @@ fun least_limit ctxt goal s =
 fun limit_text NONE = "none"
   | limit_text (SOME n) = string_of_int n;
 
-(*context_facts {stated} for the concept C (a name), as (proposition, theorem) pairs*)
-fun facts stated ctxt C = R.context_facts {stated = stated} ctxt (full (Proof_Context.theory_of ctxt) C);
+(*context_facts for the concept C (a name), those without premises, as (proposition, theorem)
+  pairs*)
+fun facts stated ctxt C =
+  R.context_facts {stated = stated, premises = false} ctxt (full (Proof_Context.theory_of ctxt) C);
 val given = facts false;
 fun show_list ctxt (l: (term * (unit -> thm)) list) = commas (map (show ctxt o fst) l);
 (*the proposition, its schematic variables and its types not counted*)

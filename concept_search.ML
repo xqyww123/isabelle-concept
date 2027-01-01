@@ -1410,6 +1410,7 @@ sig
   val simplifier: int option -> closing
   val fact_in_hand: Proof.context -> term ->
     ((Concept_Reasoner.entry * Concept_Package.step list) * thm lazy) option
+  val inside_search: Proof.context -> bool
   val hypotheses_in_force: Proof.context -> int
   val with_premises: thm list -> Proof.context -> Proof.context
   (*for zone E: Concept_Type's, under the names it reads here*)
@@ -1424,7 +1425,7 @@ sig
   val count_premise_states_for_tests:
     {made: int Unsynchronized.ref, found: int Unsynchronized.ref, noted: int Unsynchronized.ref,
       met: int Unsynchronized.ref} -> Proof.context -> Proof.context
-  val distinct_states: thm Seq.seq -> thm Seq.seq
+  val distinct_states: ('a -> thm) -> 'a Seq.seq -> 'a Seq.seq
   type found = {derivation: Concept_Reasoner.derivation, closed: thm list}
   val search: {max_distance: int option, closing: closing} -> Proof.context -> term ->
     found Concept_Reasoner.result
@@ -1830,16 +1831,16 @@ fun hypotheses_in_force ctxt =
 
 (*each state of a sequence once, the first one staying: a later state with the proposition of an
   earlier one, up to eta, leads where that one leads (Search.DEPTH_FIRST keeps each solution
-  once); the hypotheses of the two may differ*)
-fun distinct_states results =
+  once); the hypotheses of the two may differ.  state: the state of a result*)
+fun distinct_states state results =
   let
     fun pull seen results =
       Seq.make (fn () =>
         (case Seq.pull results of
-          SOME (st, results') =>
-            let val prop = Envir.eta_contract (Thm.full_prop_of st) in
+          SOME (result, results') =>
+            let val prop = Envir.eta_contract (Thm.full_prop_of (state result)) in
               if Termtab.defined seen prop then Seq.pull (pull seen results')
-              else SOME (st, pull (Termtab.insert_set prop seen) results')
+              else SOME (result, pull (Termtab.insert_set prop seen) results')
             end
         | NONE => NONE));
   in pull Termtab.empty results end;
@@ -1849,7 +1850,7 @@ fun distinct_states results =
   proposition of the first: there the first alone is taken, and no later one is made*)
 fun distinct_closings tac =
   SUBGOAL (fn (goal, i) =>
-    if Term.is_schematic goal then distinct_states o SOLVED' tac i
+    if Term.is_schematic goal then distinct_states I o SOLVED' tac i
     else Seq.take 1 o SOLVED' tac i);
 
 (*tac on subgoal i, then the subgoals that it puts in place of i closed by close, the first one
@@ -3702,6 +3703,9 @@ structure Around = Proof_Data
   type T = around option;
   fun init _ = NONE;
 );
+
+(*whether a search is around: a search that starts in this context is inside another one*)
+val inside_search = is_some o Around.get;
 
 (*the parameters of a search: no solution of the effective distance max_leaps; unconditional:
   no rule that leaves a condition; closing: how the conditions are closed, unless the search is

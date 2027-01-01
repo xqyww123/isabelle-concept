@@ -109,7 +109,8 @@ sig
   type matched =
    {premises: term list, rule: thm lazy, concept_distance: int lazy,
     discharged: (entry * Concept_Package.step list) list}
-  val context_facts: {stated: bool} -> Proof.context -> string -> (term * (unit -> thm)) list
+  val context_facts: {stated: bool, premises: bool} -> Proof.context -> string ->
+    (term * (unit -> thm)) list
   datatype match =
       Literal of matched
     | Structure of {matched: matched, forms: thm option list}
@@ -1152,8 +1153,8 @@ fun row_of stated ({stated = s, derived = d}: rows) = if stated then s else d;
 fun put_row stated row ({stated = s, derived = d}: rows) : rows =
   if stated then {stated = SOME row, derived = d} else {stated = s, derived = SOME row};
 
-(*The concept facts without premises that have come into a context, for the instantiation of
-  the schematic variables of a goal (concept_fact.ML).  A row offers one theorem: the form of a
+(*The concept facts that have come into a context, for the instantiation of the schematic
+  variables of a goal (concept_fact.ML).  A row offers one theorem: the form of a
   fact, or the fact as it came in where that is another proposition.  Its key: the proposition
   of the form with that of the theorem offered, so the row of a form has the form twice.  The
   rows of stated facts are apart from the others: their order depends on the stated facts
@@ -2082,7 +2083,7 @@ fun stored_work thy =
      begun = Piece_Ids.keys begun}
   end;
 
-(*A fact without premises is filed: the row of its form, then, where written is given and is
+(*A concept fact is filed: the row of its form, then, where written is given and is
   another proposition, the row of the fact as it came in.  So a fact as it came in is newer
   than its form, and a form that is filed again never comes before it.  A row that serves the
   call stays as it is.  stated: whether the fact is stated (rows).  A stated fact looks at its
@@ -2112,17 +2113,14 @@ fun add_context_fact {stated} mask fact written ctxt =
               by_concept)
             (next + 1)
       end;
+    val F = entry_prop fact;
   in
-    if not (Thm.no_prems form) then ctxt
-    else
-      let val F = entry_prop fact in
-        ctxt |> file (F, F) form
-        |> (case written of
-            SOME th =>
-              let val W = canonical (Thm.prop_of th)
-              in if W aconv F then I else file (F, W) th end
-          | NONE => I)
-      end
+    ctxt |> file (F, F) form
+    |> (case written of
+        SOME th =>
+          let val W = canonical (Thm.prop_of th)
+          in if W aconv F then I else file (F, W) th end
+      | NONE => I)
   end;
 
 (*Whether the proposition is new to the table, and whether the entry is added: neither the
@@ -4693,14 +4691,15 @@ fun mark_rule_at ctxt rule w =
 
 (*The concept facts of the context that a fact of the concept C may follow from along parent
   edges and views (Concept_Package.gives_concept), newest first, each where its mask holds: a
-  fact as it came in before its form.  stated: the stated facts (rows); else the facts given,
-  less those whose key has a usable stated row; and in front of each fact whose list reaches C
-  through items without further premises that an item rule marks (reaching), stated or given,
+  fact as it came in before its form.  premises: the facts that have premises; else those that
+  have none.  stated: the stated facts (rows); else the facts given, less those whose key has a
+  usable stated row; and, among those without premises, in front of each fact whose list reaches
+  C through items without further premises that an item rule marks (reaching), stated or given,
   those items on its form, the last of the list first: an activation may have passed over them
   (may_pass_over).  An item whose proposition has a usable row of its own is not given again.
   Each as its proposition with its theorem, made where it is asked for.  Looked up at the goal: a
   fact that comes in is filed under its own concept alone*)
-fun context_facts {stated} ctxt C =
+fun context_facts {stated, premises} ctxt C =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {facts, by_concept, ...} = context_facts_part ctxt;
@@ -4746,10 +4745,11 @@ fun context_facts {stated} ctxt C =
     Symtab.fold (fn (D, entries) =>
       let
         val given = Concept_Package.gives_concept thy D C;
-        val items = if stated then [] else reaching thy D C;
+        val items = if stated orelse premises then [] else reaching thy D C;
       in
         (given orelse not (null items)) ?
-          fold (fn (n, (stated', key)) => cons (n, (D, given, items, stated', key))) entries
+          fold (fn (n, (stated', key as (F, _))) =>
+            Logic.no_prems F <> premises ? cons (n, (D, given, items, stated', key))) entries
       end)
       by_concept []
     |> sort (rev_order o int_ord o apply2 #1)

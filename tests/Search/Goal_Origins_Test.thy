@@ -5,8 +5,9 @@ begin
 text \<open>The unsafe solver concept_fact of simp at a concept fact with a schematic variable, by where
   the variable comes from (8.2 of CONCEPT_DESIGN_B_REASONING.md): (a) from the rewrite rule whose
   condition it is, (b) from the term that simp rewrites, (c) from the goal that simp is called on.
-  At (a) no search is made: the goals told are 0.  At (b) and (c), and at the method, the goal is
-  searched as it stands before a fact instantiates it.
+  With a variable of (a), also beside one of (b), the goal is not searched as it stands: the goals
+  told are 0, but for a goal at the values of a fact with a premise.  Else, and at the method, the
+  goal is searched as it stands before a fact instantiates it.
 
   gi_kt_grp proves grp (gi_kt G) for every G without a premise, og_ov_grp proves grp (og_ov G)
   for every G through its premise.\<close>
@@ -32,14 +33,20 @@ axiomatization og_ov :: "'a grp \<Rightarrow> 'a grp"
     and og_two_grp [concept_intro]: "grp (gi_two G K)"
     and og_eq: "grp (og_ov (G :: 'a grp)) \<Longrightarrow> og_c \<equiv> og_d"
 
-text \<open>A registered relation with a structure among its parameters, and two rules of it: the variable
-  of the condition is the rule's own, or the parameter.\<close>
+axiomatization og_two :: "'a grp \<Rightarrow> 'a grp \<Rightarrow> 'a grp"
+  where og_two_ov_grp [concept_intro]: "grp (gi_kt G) \<Longrightarrow> grp (og_two G K)"
+    and og_ab_ov: "grp (og_two G K) \<Longrightarrow> og_f G = og_c"
+
+text \<open>A registered relation with a structure among its parameters, and three rules of it: the
+  variable of the condition is the rule's own, or the parameter, or there are both.\<close>
 
 axiomatization og_r :: "nat grp \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" and og_s :: "nat \<Rightarrow> nat"
   where og_r_equivp: "equivp (og_r G)"
     and og_s_cong: "og_r G x y \<Longrightarrow> og_r G (og_s x) (og_s y)"
     and og_r_own: "grp (og_ov (K :: nat grp)) \<Longrightarrow> og_r G og_c og_d"
     and og_r_parameter: "grp (og_ov G) \<Longrightarrow> og_r G og_c og_d"
+
+axiomatization where og_r_both: "grp (og_two G K) \<Longrightarrow> og_r G og_c og_d"
 
 declare og_r_equivp [simplifier_relation "og_r G"] og_s_cong [cong "og_r G"]
 
@@ -103,10 +110,41 @@ in
   (*a fact instantiates it; the first one does not fit the later condition*)
   check "from a fact" "og_q I; goals 0" (st ["gi_sb I H1", "grp H1", "grp H2"] ctxt)
     (GO.by_simp [@{thm og_a_fact}] "og_q I");
+  (*so does the conclusion of a fact with a premise; the goal at the value is searched*)
+  check "from a fact with a premise" "gi_sb I H1 \<Longrightarrow> og_q I; goals 1"
+    (st ["og_p x \<Longrightarrow> grp (H1 :: 'a grp)", "og_p x"] ctxt)
+    (GO.by_solver [@{thm og_a_fact}] "gi_sb I (H1 :: 'a grp) \<Longrightarrow> og_q I");
+  check "from a fact with a premise, for every value" "gi_sb I (og_ov G1) \<Longrightarrow> og_q I; goals 1"
+    (st ["\<And>K :: 'a grp. og_p x \<Longrightarrow> grp (og_ov K)", "og_p x"] ctxt)
+    (GO.by_solver [@{thm og_a_ov_later}] "gi_sb I (og_ov (G1 :: 'a grp)) \<Longrightarrow> og_q I");
   (*the condition of a rule of a relation*)
   check "of a relation, through a premise"
     "og_r H (og_s og_c) (og_s og_d) [og_r H (og_s og_c) (og_s og_d)]; goals 0" ctxt
     (GO.by_solver [@{thm og_r_own}] "og_r H (og_s og_c) (og_s og_d)");
+  (*beside a variable of the term, which stays where an entry gives the condition as it stands*)
+  check "beside one of the term" "og_f ?G = og_c; goals 0"
+    (st ["grp (gi_two H1 H2)"] ctxt) (GO.by_solver [@{thm og_ab}] "og_f (?G :: 'a grp) = og_c");
+  check "beside one of the term, through a premise" "og_f ?G = og_c [og_f ?G = og_c]; goals 0" ctxt
+    (GO.by_solver [@{thm og_ab_ov}] "og_f (?G :: 'a grp) = og_c");
+  check "beside one of the term, from a fact with a premise" "og_f ?G = og_c; goals 1"
+    (st ["\<And>K :: 'a grp. og_p x \<Longrightarrow> grp (og_two K H2)", "og_p x"] ctxt)
+    (GO.by_solver [@{thm og_ab_ov}] "og_f (?G :: 'a grp) = og_c");
+  (*a fact that gives the variable of the term a value is passed over, also before the search at
+    the value: simp would drop the rule and take no later fact*)
+  check "a value for the one of the term" "og_f ?G = og_c [og_f ?G = og_c]; goals 0"
+    (st ["og_p x \<Longrightarrow> grp (og_two (H1 :: 'a grp) H2)", "og_p x"] ctxt)
+    (GO.by_solver [@{thm og_ab_ov}] "og_f (?G :: 'a grp) = og_c");
+  check "a value for the one of the term, a later fact" "og_f ?G = og_c; goals 0"
+    (st ["\<And>K :: 'a grp. grp (og_two K H2)", "grp (og_two (H1 :: 'a grp) H2)"] ctxt)
+    (GO.by_solver [@{thm og_ab_ov}] "og_f (?G :: 'a grp) = og_c");
+  check "a value for the one of the term, a later fact with a premise" "og_f ?G = og_c; goals 1"
+    (st ["\<And>K :: 'a grp. og_p x \<Longrightarrow> grp (og_two K H2)",
+        "og_p x \<Longrightarrow> grp (og_two (H1 :: 'a grp) H2)", "og_p x"] ctxt)
+    (GO.by_solver [@{thm og_ab_ov}] "og_f (?G :: 'a grp) = og_c");
+  check "a value for the parameter of a relation, a later fact"
+    "og_r ?H (og_s og_c) (og_s og_d); goals 0"
+    (st ["\<And>K :: nat grp. grp (og_two K H2)", "grp (og_two (H1 :: nat grp) H2)"] ctxt)
+    (GO.by_solver [@{thm og_r_both}] "og_r ?H (og_s og_c) (og_s og_d)");
   (*in a closing: the one goal is that of the method*)
   check "in a closing" "grp (og_cl x); goals 1" (Simplifier.add_simp @{thm og_a} ctxt)
     (fn c => GI.first_state c (GI.method true c 1) "grp (og_cl x)");
@@ -119,8 +157,6 @@ in
     (GO.by_solver [@{thm og_b}] "og_f (gi_kt (?G :: 'a grp)) = og_c");
   check "of the term, through a premise" "og_f (og_ov ?G) = og_c; goals 1" ctxt
     (GO.by_solver [@{thm og_b_ov}] "og_f (og_ov (?G :: 'a grp)) = og_c");
-  check "of the term and of the rule" "og_f ?G = og_c; goals 1"
-    (st ["grp (gi_two H1 H2)"] ctxt) (GO.by_solver [@{thm og_ab}] "og_f (?G :: 'a grp) = og_c");
   check "of the parameter of a relation" "og_r ?H (og_s og_c) (og_s og_d); goals 1" ctxt
     (GO.by_solver [@{thm og_r_parameter}] "og_r ?H (og_s og_c) (og_s og_d)");
 

@@ -71,8 +71,8 @@ fun on_level ctxt s =
        Concept_Reasoner.entries_for ctxt goal
        |> exists (fn {rule, ...} => Thm.prop_of rule aconv p),
      filed =
-       (Concept_Reasoner.context_facts {stated = true} ctxt C @
-         Concept_Reasoner.context_facts {stated = false} ctxt C)
+       (Concept_Reasoner.context_facts {stated = true, premises = false} ctxt C @
+         Concept_Reasoner.context_facts {stated = false, premises = false} ctxt C)
        |> exists (fn (q, _) => q aconv p)}
   end;
 

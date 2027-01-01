@@ -232,8 +232,10 @@ fun run_main ctxt =
                   in
                     seen :=
                       map (S.show assumed o #1)
-                        (Concept_Reasoner.context_facts {stated = true} assumed base @
-                          Concept_Reasoner.context_facts {stated = false} assumed base);
+                        (maps (fn stated =>
+                          Concept_Reasoner.context_facts {stated = stated, premises = false}
+                            assumed base)
+                          [true, false]);
                     no_tac
                   end) ctxt'');
             val ctxt'' = Simplifier.add_unsafe_solver spy ctxt';
@@ -332,7 +334,8 @@ fun run_main ctxt =
     (*E10 (iii), before gi_in_grp is an extraction rule*)
     case_of "E10 (iii): before the extraction rule" (fn () =>
       by_method true (st ["gi_in H4"] ctxt) one_group);
-    (*E11: resolution lifts over the parameter*)
+    (*E11: resolution lifts over the parameter, the variables of the fact applied to it, as rule
+      does*)
     case_of "E11: a parameter" (fn () =>
       by_method true (st ["grp H"] ctxt) "\<And>y::nat. grp (?G y :: 'a grp)");
     case_of "E11: a fact with a variable of its own" (fn () =>
@@ -449,7 +452,7 @@ fun check () =
       ("E10 (ii): a fact that the theory has too", "[grp gi_lib]"),
       ("E10 (iii): before the extraction rule", "[]"),
       ("E11: a parameter", "[\<And>y. grp H]"),
-      ("E11: a fact with a variable of its own", "[\<And>y. grp (Kn ?x)]"),
+      ("E11: a fact with a variable of its own", "[\<And>y. grp (Kn (?x y))]"),
       ("case 3: auto", "proved"),
       ("case 3: the method", "[gi_qq (grp.mon \<S>)]"),
       ("case 3: the trace",
@@ -671,6 +674,207 @@ proof -
   show ?thesis ..
 qed
 
+text \<open>Facts with premises: the conclusion gives the values, the premises that have a variable left in
+  the goal are closed by facts at hand, and the search proves the goal at the values.  gi_el_mem
+  asks grp ?G wherever simp tries it, so a fact whose premise is a gi_mem leads back to itself.\<close>
+
+axiomatization gi_ix :: "nat \<Rightarrow> bool"
+    and gi_ir :: "nat \<Rightarrow> nat \<Rightarrow> bool"
+    and gi_el :: "'a \<Rightarrow> 'a grp \<Rightarrow> bool"
+    and gi_mem :: "'a \<Rightarrow> bool"
+  where gi_el_mem: "grp G \<Longrightarrow> gi_el x G \<Longrightarrow> gi_mem x"
+
+ML \<open>
+structure GP =
+struct
+
+open GI;
+
+(*a family of groups, each under the premise A of its index i*)
+fun family A = "\<And>i. " ^ A ^ " \<Longrightarrow> grp (Kn i)";
+
+(*every state of the method on grp ?G beside the facts*)
+fun values ctxt facts = by_method true (stating facts ctxt) one_group;
+
+(*what f gives, with the goals that searches tell in it*)
+fun with_goals f ctxt =
+  let
+    val goals = Unsynchronized.ref 0;
+    val text = f (Concept_Search.count_goals_for_tests goals ctxt);
+  in text ^ "; goals " ^ string_of_int (! goals) end;
+
+(*simp on the goal s with gi_el_mem, whose condition grp G has a variable of its own*)
+fun by_simp facts s ctxt =
+  let val ctxt' = stating facts ctxt |> Simplifier.add_simp @{thm gi_el_mem}
+  in first_state ctxt' (asm_full_simp_tac ctxt' 1) s end;
+
+val expected = Unsynchronized.ref ([]: (string * string) list);
+fun check label text f = (Unsynchronized.change expected (cons (label, text)); case_of label f);
+
+fun run ctxt =
+  let
+    fun gives label facts text = check label text (fn () => values ctxt facts);
+    fun at i = "grp (Kn " ^ string_of_int i ^ ")";
+    fun mem i = "gi_mem (e " ^ string_of_int i ^ ")";
+  in
+    gives "a premise at hand" ["gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 3"] "[grp H1]";
+    gives "a premise not at hand" ["gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 4"] "[]";
+    gives "a premise that only simp proves" ["(0::nat) < 3 \<Longrightarrow> grp H1"] "[grp H1]";
+    (*the search proves no premise through another fact with a premise, unless it is a concept
+      fact*)
+    gives "a premise through a fact with a premise"
+      ["gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 4 \<Longrightarrow> gi_ix 3", "gi_ix 4"] "[]";
+    gives "a concept premise through a fact with a premise"
+      ["grp H2 \<Longrightarrow> grp (gi_quot H2)", "gi_ix 3 \<Longrightarrow> grp H2", "gi_ix 3"]
+      "[grp H2 | grp (gi_quot H2)]";
+    (*the premise gives the variable its values, the newest fact first*)
+    gives "a value from each fact" [family "gi_ix i", "gi_ix 3", "gi_ix 4"]
+      "[grp (Kn 4) | grp (Kn 3)]";
+    gives "no fact with a value" [family "gi_ix i", "n = 3"] "[]";
+    gives "a value from a concept fact" ["\<And>K :: 'a grp. grp K \<Longrightarrow> grp (gi_quot K)", "grp H2"]
+      "[grp H2 | grp (gi_quot H2)]";
+    (*a premise without a variable of the goal is the search's: before the values, and after*)
+    gives "the variable is not in the premise" [family "(0::nat) < 3"] "[grp (Kn ?i)]";
+    gives "a second premise that only simp proves" [family "gi_ix i \<Longrightarrow> i < 5", "gi_ix 3", "gi_ix 7"]
+      "[grp (Kn 3)]";
+    gives "a second premise with the value of the first"
+      ["\<And>i j. gi_ix j \<Longrightarrow> gi_ir j i \<Longrightarrow> grp (Kn i)", "gi_ix 3", "gi_ir 3 5"] "[grp (Kn 5)]";
+    gives "a premise with a quantifier"
+      [family "\<forall>x. gi_ir i x \<longrightarrow> gi_ix x", "\<forall>x. gi_ir 3 x \<longrightarrow> gi_ix x"] "[grp (Kn 3)]";
+    (*the order*)
+    gives "facts without premises first" ["grp H2", "gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 3"]
+      "[grp H2 | grp H1]";
+    gives "facts with premises, the newest first"
+      ["gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 3 \<Longrightarrow> grp H2", "gi_ix 3"] "[grp H2 | grp H1]";
+    check "facts with premises, fewer rules first" "[mon M | mon (grp.mon H)]" (fn () =>
+      by_method true (stating ["gi_ix 3 \<Longrightarrow> mon M", "gi_ix 3 \<Longrightarrow> grp H", "gi_ix 3"] ctxt)
+        "mon (?S :: 'a mon)");
+    (*premises of the subgoal alone; with one that has the variable of the goal, a premise of the
+      fact that lacks it is still left to the search*)
+    check "premises of the subgoal"
+      "[\<lbrakk>\<And>i. gi_ix i \<Longrightarrow> grp (Kn i); gi_ix 3\<rbrakk> \<Longrightarrow> grp (Kn 3)]" (fn () =>
+      by_method true ctxt ("(" ^ family "gi_ix i" ^ ") \<Longrightarrow> gi_ix 3 \<Longrightarrow> " ^ one_group));
+    check "premises of the subgoal, by simp"
+      "\<lbrakk>\<And>i. gi_ix i \<Longrightarrow> grp (Kn i); gi_ix 3\<rbrakk> \<Longrightarrow> grp (Kn 3)" (fn () =>
+      first_state ctxt (asm_full_simp_tac ctxt 1)
+        ("(" ^ family "gi_ix i" ^ ") \<Longrightarrow> gi_ix 3 \<Longrightarrow> " ^ one_group));
+    check "a premise of the subgoal with the variable of the goal"
+      "[gi_q (Kn ?i) \<Longrightarrow> grp (Kn ?i)]" (fn () =>
+      by_method true (stating [family "(0::nat) < 3"] ctxt) ("gi_q ?G \<Longrightarrow> " ^ one_group));
+    (*under a parameter, which a premise of the subgoal has*)
+    check "facts with premises, a parameter"
+      "[\<And>y. gi_ix y \<Longrightarrow> grp (Kn y) | \<And>y. gi_ix y \<Longrightarrow> grp (Kn 3)]" (fn () =>
+      by_method true (stating [family "gi_ix i", "gi_ix 3"] ctxt)
+        "\<And>y::nat. gi_ix y \<Longrightarrow> grp (?G y :: 'a grp)");
+    (*the goal through its form*)
+    check "facts with premises, the goal through its form" "[grp (sub H (okcore G))]" (fn () =>
+      by_method true
+        (stating ["cgrp (center G)", "gi_ix 3 \<Longrightarrow> grp (sub H (mon.carrier (grp.mon G)))", "gi_ix 3"]
+          ctxt)
+        "grp (sub (?Y :: 'a grp) (okcore G))");
+    check "facts with premises, a schematic type" "[grp (Kn 3)]" (fn () =>
+      by_method true (stating [family "gi_ix i", "gi_ix 3"] ctxt) "grp (?G :: ?'b grp)");
+    (*one instance is searched once: the goals told are that of the goal as it stands and that of
+      grp H1*)
+    check "two facts with one instance" "[]; goals 2" (fn () =>
+      with_goals (fn ctxt' => values ctxt' ["gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 4 \<Longrightarrow> grp H1"]) ctxt);
+    check "facts with premises, instantiate false" "[]" (fn () =>
+      by_method false (stating ["gi_ix 3 \<Longrightarrow> grp H1", "gi_ix 3"] ctxt) one_group);
+    check "facts with premises, the trace"
+      ("concept_fact: the goal \"grp ?G\" is proved by instantiating its schematic variables; " ^
+        "2 instantiations are found, in this order: \"?G := H2\" from the fact \"grp H2\"; " ^
+        "\"?G := Kn 3\" from the fact \"gi_ix ?i \<Longrightarrow> grp (Kn ?i)\"")
+      (fn () =>
+        let val ctxt' = traced (stating [family "gi_ix i", "gi_ix 3", "grp H2"] ctxt) in
+          instantiation_trace (fn () => Seq.list_of (method true ctxt' 1 (init ctxt' one_group)))
+        end);
+    (*the condition of a simp rule: the second value*)
+    check "facts with premises, a rule of simp" "proved" (fn () =>
+      let
+        val ctxt' =
+          stating [family "gi_ix i", "gi_ix 3", "gi_ix 4", "gi_sb I (Kn 3)"] ctxt
+          |> Simplifier.add_simp @{thm gi_img_big};
+      in
+        proves ctxt'
+          (Method.insert_tac ctxt' [fact ctxt' "gi_sb I (Kn 3)"] 1 THEN asm_full_simp_tac ctxt' 1)
+          "gi_big (gi_img I)"
+      end);
+    (*a premise whose rewriting asks for the same fact again: simp ends, also where the fact leaves
+      a variable open; inside the search for the first instance no fact with a premise gives a
+      value*)
+    List.app (fn (label, goals, facts) =>
+      check ("a fact that leads back to itself, " ^ label)
+        ("gi_mem a [gi_mem a]; goals " ^ string_of_int goals)
+        (fn () => with_goals (by_simp facts "gi_mem a") ctxt))
+     [("one fact", 1, ["gi_mem a \<Longrightarrow> grp H1"]),
+      ("two facts", 2, ["gi_mem a \<Longrightarrow> grp H1", "gi_mem b \<Longrightarrow> grp H2"]),
+      ("ten facts", 22, map (fn i => mem i ^ " \<Longrightarrow> " ^ at i) (1 upto 10)),
+      ("a variable in the premise", 0, ["\<And>i. gi_mem (e i) \<Longrightarrow> grp (Kn i)"]),
+      ("a variable left open", 1, [family "gi_mem a"])];
+    (*a way to grp H1 of four steps, beside twelve that fail, and ten facts that lead back to
+      themselves: these cost the search no goals*)
+    check "facts that lead back to themselves beside a proof" "grp H1; goals 4" (fn () =>
+      with_goals
+        (by_simp
+          (["(0::nat) < 3 \<Longrightarrow> " ^ at 20] @
+            map (fn i => at i ^ " \<Longrightarrow> " ^ at (i + 1)) [20, 21] @ [at 22 ^ " \<Longrightarrow> grp H1"] @
+            map (fn i => mem i ^ " \<Longrightarrow> grp H1") (31 upto 42) @
+            map (fn i => mem i ^ " \<Longrightarrow> " ^ at i) (1 upto 10))
+          "grp H1")
+        ctxt)
+  end;
+
+fun check_all () =
+  (case filter (fn (label, text) => AList.lookup (op =) (! results) label <> SOME text) (! expected) of
+    [] => ()
+  | bad =>
+      error (cat_lines (maps (fn (label, _) =>
+        ["Failed check: " ^ label ^ ":", "  " ^ the (AList.lookup (op =) (! results) label)]) bad)));
+
+end;
+\<close>
+
+lemma
+  fixes G H H1 H2 :: "'a grp" and M :: "'a mon" and I :: "'a set" and n :: nat and a b :: 'a
+    and Kn :: "nat \<Rightarrow> 'a grp" and e :: "nat \<Rightarrow> 'a"
+  shows True
+proof -
+  ML_val \<open>GP.run \<^context>\<close>
+  show ?thesis ..
+qed
+
+text \<open>A fact with a premise that has a premise of its own, where alone the variable of the goal
+  stands; a fact marked [concept_intro] may have one.\<close>
+
+lemma
+  fixes Kn :: "nat \<Rightarrow> 'a grp"
+  assumes [concept_intro]: "\<And>i. (\<And>x. gi_ir i x \<Longrightarrow> gi_ix x) \<Longrightarrow> grp (Kn i)"
+  shows True
+proof -
+  ML_val \<open>
+    GP.check "a premise with a premise of its own"
+      "[(\<And>x. gi_ir 3 x \<Longrightarrow> gi_ix x) \<Longrightarrow> grp (Kn 3)]" (fn () =>
+      GI.by_method true \<^context> "(\<And>x. gi_ir 3 x \<Longrightarrow> gi_ix x) \<Longrightarrow> grp (?G :: 'a grp)")\<close>
+  show ?thesis ..
+qed
+
+text \<open>The premise of the fact is proved by a closure law.  On the way to it simp tries gi_el_mem,
+  whose condition grp ?G the fact itself would answer with the goal under way: a search for that
+  gives up, and simp would never come to the closure law.\<close>
+
+axiomatization gi_m :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  where gi_mem_m: "gi_mem x \<Longrightarrow> gi_mem y \<Longrightarrow> gi_mem (gi_m x y)"
+
+lemma
+  fixes H1 :: "'a grp" and a b :: 'a
+  assumes "gi_mem (gi_m a b) \<Longrightarrow> grp H1" and "gi_mem a" and "gi_mem b"
+  shows "grp H1" and "grp H1" and "grp H1"
+  supply [simp] = gi_mem_m gi_el_mem
+  subgoal by simp
+  subgoal by auto
+  subgoal by concept_fact
+  done
+
 text \<open>Case 3 and E2: the block of grp, whose axiom is grp \<S>.\<close>
 
 context grp begin
@@ -750,5 +954,7 @@ text \<open>The checks, at the end.\<close>
 ML \<open>GI.check ()\<close>
 
 ML \<open>GR.check {merged = true}\<close>
+
+ML \<open>GP.check_all ()\<close>
 
 end
