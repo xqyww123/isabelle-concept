@@ -626,6 +626,55 @@ notepad begin
   \<close>
 end
 
+text \<open>where the copy function makes nothing, the case tags are kept as xOF keeps them, with no name\<close>
+
+lemma ht [consumes 1, case_names a b]:
+  "good (x::nat) \<Longrightarrow> (\<And>y. good y \<Longrightarrow> monoid (md y)) \<Longrightarrow> (good (0::nat) \<Longrightarrow> P) \<Longrightarrow>
+    (good (1::nat) \<Longrightarrow> P) \<Longrightarrow> P"
+  sorry
+lemma hq3 [consumes 1, case_names a b]:
+  "good (x::nat) \<Longrightarrow> (good k \<Longrightarrow> monoid (md k)) \<Longrightarrow> (good (0::nat) \<Longrightarrow> P) \<Longrightarrow>
+    (good (1::nat) \<Longrightarrow> P) \<Longrightarrow> P"
+  sorry
+lemma hb [consumes 1, case_names a b]:
+  "good (x::nat) \<Longrightarrow> (good (0::nat) \<Longrightarrow> monoid (X :: 'b monoid)) \<Longrightarrow> (good X \<Longrightarrow> P) \<Longrightarrow>
+    (good (1::nat) \<Longrightarrow> P) \<Longrightarrow> P"
+  sorry
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = tags ctxt "G7 a premise under a quantifier: composed" "ht[of_concept _]"
+  "\<lbrakk>good ?x; good 0 \<Longrightarrow> ?P; good 1 \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P   consumes 1, cases a, b, no name";
+val _ = tags ctxt "G7r of_concept \"\<And>y. good y \<Longrightarrow> monoid (md y)\""
+  "ht[of_concept \"\<And>y. good y \<Longrightarrow> monoid (md y)\"]"
+  "\<lbrakk>good ?x; good 0 \<Longrightarrow> ?P; good 1 \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P   consumes 1, cases a, b, no name";
+val _ = tags ctxt "G8 a premise with a premise: composed" "hq3[of_concept _]"
+  "\<lbrakk>good ?x3; good 0 \<Longrightarrow> ?P3; good 1 \<Longrightarrow> ?P3\<rbrakk> \<Longrightarrow> ?P3   consumes 1, cases a, b, no name";
+val _ = tags ctxt "G8r its conclusion written: resolved" "hq3[of_concept \"monoid (md ?k)\"]"
+  "\<lbrakk>good ?x; good 0 \<Longrightarrow> ?P; good 1 \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P   consumes 1, cases a, b, no name";
+\<close>
+
+context monoid begin
+ML \<open>
+val ctxt = \<^context>;
+val _ = tags ctxt "G9 block of monoid: by the block's fact as OF" "hb[of_concept _]"
+  "\<lbrakk>good ?x; good \<S> \<Longrightarrow> ?P; good 1 \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P   consumes 1, cases a, b, no name";
+val _ = tags ctxt "G9r of_concept \"monoid S\"" "hb[of_concept \"monoid \<S>\"]"
+  "\<lbrakk>good ?x; good \<S> \<Longrightarrow> ?P; good 1 \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P   consumes 1, cases a, b, no name";
+\<close>
+end
+
+ML \<open>
+val _ = Test.fails \<^theory> "G10 cases rule: ht[of_concept _]"
+  "lemma assumes \"good (3::nat)\" shows Q using assms \
+  \ proof (cases rule: ht[of_concept _]) \
+  \   case a from a have \"good (0::nat)\" . then show ?thesis sorry \
+  \ next \
+  \   case b from b have \"good (1::nat)\" . then show ?thesis sorry \
+  \ qed"
+  "no error";
+\<close>
+
 
 section \<open>A context with an assumption handed over\<close>
 

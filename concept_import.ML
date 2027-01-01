@@ -3492,10 +3492,20 @@ fun copy_at ctxt first pos i rule fact =
     | copy => copy)
   end;
 
+(*premise i of rule discharged by the theorem fact, where the copy function makes nothing: where
+  fact states the premise, by composition, its conditions kept as premises in the place of
+  premise i (as Proof_Context.fact_tac closes a goal); else, as OF, by resolution with its
+  conclusion.  The case tags kept as xOF keeps them*)
+fun discharged ctxt i rule fact =
+  let
+    val conditions = Thm.nprems_of fact - Logic.count_prems (Thm.prem_of rule i);
+    val th =
+      Drule.comp_no_flatten (fact, conditions) i rule
+      handle THM _ => Raw_Simplifier.norm_hhf ctxt fact RSN (i, rule);
+  in Rule_Attributes.keep_cases ctxt rule [(i, Thm.nprems_of th - Thm.nprems_of rule)] th end;
+
 (*r[of_concept "P"] for a theorem of P, and r[of_concept _] for the fact of premise_fact: the copy
-  at its first concept premise; else the premise discharged by the theorem: where P states the
-  premise, by composition, the conditions in front (as Proof_Context.fact_tac closes a goal);
-  else, as OF, by resolution with the conclusion of P*)
+  at its first concept premise, else the premise discharged by the theorem*)
 fun of_concept_copy ctxt pos fact rule =
   let
     val i = concept_premise (Proof_Context.theory_of ctxt) rule;
@@ -3503,11 +3513,7 @@ fun of_concept_copy ctxt pos fact rule =
   in
     (case copy_at ctxt {first = true} pos i rule fact of
       SOME th => th
-    | NONE =>
-        let val conditions = Thm.nprems_of fact - Logic.count_prems (Thm.prem_of rule i) in
-          Drule.comp_no_flatten (fact, conditions) i rule
-          handle THM _ => Raw_Simplifier.norm_hhf ctxt fact RSN (i, rule)
-        end)
+    | NONE => discharged ctxt i rule fact)
   end;
 
 (*A proof text has used the copy of a rule at the concept fact that fills its premise i.  It is
@@ -3628,7 +3634,7 @@ fun own_copy ctxt i rule =
       | NONE =>
           (case given () of
             SOME res => SOME res
-          | NONE => (SOME (fact, fact RSN (i, rule)) handle THM _ => NONE)))
+          | NONE => (SOME (fact, discharged ctxt i rule fact) handle THM _ => NONE)))
     end);
 
 (*The fact that r[of_concept _] fills the first concept premise P of r, number i, with where the
