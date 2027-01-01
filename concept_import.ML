@@ -386,6 +386,14 @@ fun stored_notes thy C : note list = these (Symtab.lookup (#tables (Data.get thy
 
 fun notes_of thy C = map (transfer_note thy) (stored_notes thy C);
 
+(*the stored notes by their tables and identities; a table is indexed where it is first asked*)
+fun notes_by_id thy =
+  let
+    val by_id =
+      #tables (Data.get thy) |> Symtab.map (fn _ => fn notes: note list =>
+        Lazy.lazy (fn () => Idtab.make (map (fn note => (#id note, note)) notes)));
+  in fn C => fn id => the (Idtab.lookup (Lazy.force (the (Symtab.lookup by_id C))) id) end;
+
 fun add_notes notes =
   map_data (fn (handlers, tables, sites, order) =>
     (handlers,
@@ -1777,18 +1785,17 @@ fun last_declarable _ _ [] rule = rule
 
 (*The rules with which the site that made a note compares the rule of the note for the tool of
   h: what last_declarable gives for the note that it is made from, and the rule of the concept,
-  original; none for a rule of the concept.  The note is given by its identity*)
-fun compared_rules _ _ _ (Own _) = []
-  | compared_rules ctxt h original (Made (_, id)) =
+  original; none for a rule of the concept.  The note is given by its identity; the_note: see
+  notes_by_id*)
+fun compared_rules _ _ _ _ (Own _) = []
+  | compared_rules ctxt the_note h original (Made (_, id)) =
       let
         val thy = Proof_Context.theory_of ctxt;
         val rule =
           (case id of
             Own _ => original
-          | Made _ =>
-              #rule (the (find_first (fn note: note => #id note = id)
-                (notes_of thy (source_table thy original id)))));
-        val general = last_declarable ctxt h (compared_rules ctxt h original id) rule;
+          | Made _ => Thm.transfer thy (#rule (the_note (source_table thy original id) id)));
+        val general = last_declarable ctxt h (compared_rules ctxt the_note h original id) rule;
       in distinct Thm.eq_thm_prop [general, original] end;
 
 (*the number of the first concept premise of a rule; 0 for none*)
@@ -1854,6 +1861,7 @@ fun import_notes thy
      templates: template Templates.table} =
   let
     val ctxt = Proof_Context.init_global thy;
+    val the_note = notes_by_id thy;
     val at_view = (case kind of View _ => true | _ => false);
     val at_own = (case kind of Own_Structure => true | _ => false);
     val at_site = (case kind of No_Site => false | Own_Structure => false | _ => true);
@@ -1953,7 +1961,7 @@ fun import_notes thy
             written |> map (fn source =>
               Lazy.lazy (fn () =>
                 (case handler source of
-                  SOME h => compared_rules ctxt h original id
+                  SOME h => compared_rules ctxt the_note h original id
                 | NONE => [])));
           (*the rule that the tool of a declaration has, with which its copy is compared: the last
             on the way to the note that a site could declare*)
@@ -2423,11 +2431,7 @@ fun recorded_at thy taken dest on_host =
   is valid or not for every reader alike.  taken: the groups of every destination*)
 fun valid_notes thy taken =
   let
-    val tables = #tables (Data.get thy);
-    val by_id =
-      tables |> Symtab.map (fn _ => fn notes: note list =>
-        Lazy.lazy (fn () => Idtab.make (map (fn note => (#id note, note)) notes)));
-    fun the_note C id = the (Idtab.lookup (Lazy.force (the (Symtab.lookup by_id C))) id);
+    val the_note = notes_by_id thy;
     fun valid (_, {id = Own _, ...}: note) = true
       | valid (C, {id = Made (maker, id'), rule, origin, ...}) =
           let
