@@ -21,6 +21,8 @@ sig
   val unconditional_fact: Concept_Search.closing -> Proof.context -> term -> thm option
   val bounded_simplifier: Proof.context -> Concept_Search.closing
   val solver_in_simp: bool Config.T
+  val given_facts: theory -> string -> thm list -> thm Seq.seq
+  val has_schematic_fact: theory -> term -> bool
   val concept_fact_tac:
     {instantiate: bool, conditions: bool, max_distance: int option, warn_goal_limit: bool} ->
     Proof.context -> int -> tactic
@@ -331,6 +333,11 @@ fun fact_of th = (Thm.prop_of th, K th);
 fun candidates thy C facts =
   maps (given_on thy C) facts |> sort (int_ord o apply2 (length o #3));
 
+(*the same as theorems, each made when it is pulled*)
+fun given_facts thy C facts =
+  Seq.of_list (candidates thy C (map fact_of facts))
+  |> Seq.map (fn ((_, th), _, steps) => Concept_Package.by_steps thy steps (th ()));
+
 (*A state with terms carried behind its premises, each as a premise TERM t: what instantiates
   the state instantiates them*)
 fun carrying ctxt ts st =
@@ -609,13 +616,16 @@ fun general_tac {instantiate, conditions, max_distance, warn_goal_limit}
       end
   end;
 
-(*the conclusion of the subgoal i is a concept fact with a schematic variable*)
+(*the conclusion of a proposition is a concept fact with a schematic variable*)
+fun has_schematic_fact thy prop =
+  let val concl = Logic.strip_assums_concl prop in
+    Term.exists_subterm is_Var concl andalso is_some (Intro.dest_fact thy concl)
+  end;
+
+(*the same of the subgoal i*)
 fun instantiable ctxt st i =
   i >= 1 andalso i <= Thm.nprems_of st andalso
-  let val concl = Logic.strip_assums_concl (Logic.nth_prem (i, Thm.prop_of st)) in
-    Term.exists_subterm is_Var concl andalso
-    is_some (Intro.dest_fact (Proof_Context.theory_of ctxt) concl)
-  end;
+  has_schematic_fact (Proof_Context.theory_of ctxt) (Logic.nth_prem (i, Thm.prop_of st));
 
 (*The subgoal i by concept_fact.  conditions: the conditions that are left become subgoals;
   else the subgoal is closed.  instantiate: the schematic variables of its conclusion may be
