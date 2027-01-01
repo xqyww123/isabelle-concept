@@ -2556,8 +2556,8 @@ fun site_prefixes thy (site as {prefix, ...}: site) =
 (*A site is taken through the notes of its groups that it has not been through; an instance in
   a concept takes no note that has been through such an instance; of the ways by which the
   rules of one group come, one is taken, see by_one_way.  valid: see valid_notes; taken: the
-  groups of every destination so far, see Groups.  It gives what import_notes gives, with the
-  site as it is afterwards, and the groups taken*)
+  groups of every destination so far, see Groups.  It gives the groups taken at once, and the
+  call apart, to be made later: what import_notes gives, with the site as it is afterwards*)
 fun process thy valid (site: site) taken =
   let
     val at_body = at_body_instance (#kind site);
@@ -2608,7 +2608,7 @@ fun process thy valid (site: site) taken =
   in
     (*a site is prepared only where a note waits for it*)
     if not waits
-    then ({steps = [], bound = [], site = site, notes = []},
+    then (K {steps = [], bound = [], site = site, notes = []},
       record (own (held @ blocked)) taken)
     else
       let
@@ -2623,38 +2623,38 @@ fun process thy valid (site: site) taken =
           offered |> by_one_way thy
             {reader = #name site, held = held, blocked = blocked,
              group_of = group_of thy prepared, valid = valid};
-        val {steps, bound, copies, made, templates, named, notes} =
-          import_notes thy
-           {prepared = prepared,
-            (*the fact of the site is taken apart at the first copy of the call*)
-            make = fn i => make_copy (Lazy.force apart) prepared i,
-            holds = holds, handler = get_handler thy,
-            todo = todo, concepts = map #1 groups,
-            kind = #kind site, name = #name site, prefix = SOME (#prefix site),
-            prefixes = site_prefixes thy site,
-            stored_facts = Global_Theory.facts_of thy, full_name = Sign.full_name thy,
-            named = #named site, copies = #copies site, made = #made site,
-            templates = #templates site};
-        (*the site has been through the notes of its groups: those offered to the ways that it
-          has not taken are passed, every other one is processed, as is one that a fixed
-          judgement leaves out*)
-        fun ids notes = map (fn (_, _, _, note: note) => #id note) notes;
-        val took = Idtab.make_set (ids todo);
-        val declined = Idtab.make_set (filter_out (Idtab.defined took) (ids offered));
-        val (processed, passed) =
-          (groups, (#processed site, #passed site)) |-> fold (fn (A, _, _) =>
-            fold (fn {id, ...}: note =>
-              if Idtab.defined declined id then apsnd (Idtab.update (id, ()))
-              else apfst (Idtab.update (id, ())))
-              (notes_new A));
-        val site' : site =
-          {name = #name site, theorem = #theorem site, kind = #kind site,
-           prefix = #prefix site, processed = processed, passed = passed, copies = copies,
-           made = made, templates = templates, named = named};
-      in
-        ({steps = steps, bound = bound, site = site', notes = notes},
-          record (new @ own (new @ held @ blocked)) taken)
-      end
+        fun call () =
+          let
+            val {steps, bound, copies, made, templates, named, notes} =
+              import_notes thy
+               {prepared = prepared,
+                (*the fact of the site is taken apart at the first copy of the call*)
+                make = fn i => make_copy (Lazy.force apart) prepared i,
+                holds = holds, handler = get_handler thy,
+                todo = todo, concepts = map #1 groups,
+                kind = #kind site, name = #name site, prefix = SOME (#prefix site),
+                prefixes = site_prefixes thy site,
+                stored_facts = Global_Theory.facts_of thy, full_name = Sign.full_name thy,
+                named = #named site, copies = #copies site, made = #made site,
+                templates = #templates site};
+            (*the site has been through the notes of its groups: those offered to the ways that
+              it has not taken are passed, every other one is processed, as is one that a fixed
+              judgement leaves out*)
+            fun ids notes = map (fn (_, _, _, note: note) => #id note) notes;
+            val took = Idtab.make_set (ids todo);
+            val declined = Idtab.make_set (filter_out (Idtab.defined took) (ids offered));
+            val (processed, passed) =
+              (groups, (#processed site, #passed site)) |-> fold (fn (A, _, _) =>
+                fold (fn {id, ...}: note =>
+                  if Idtab.defined declined id then apsnd (Idtab.update (id, ()))
+                  else apfst (Idtab.update (id, ())))
+                  (notes_new A));
+            val site' : site =
+              {name = #name site, theorem = #theorem site, kind = #kind site,
+               prefix = #prefix site, processed = processed, passed = passed, copies = copies,
+               made = made, templates = templates, named = named};
+          in {steps = steps, bound = bound, site = site', notes = notes} end;
+      in (call, record (new @ own (new @ held @ blocked)) taken) end
   end;
 
 (* the line under an error *)
@@ -2786,10 +2786,11 @@ fun number_of_groups taken = Symtab.fold (fn (_, groups) => fn n => n + length g
 fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
   let
     (*the copies of a call are all made from the theory as it is; the groups taken go from
-      site to site in the order of the sites*)
-    val (results0, taken) =
+      site to site in the order of the sites, and the calls are then made in parallel*)
+    val (calls0, taken) =
       (map (the_site thy) (site_names thy), Groups.get thy)
       |-> fold_map (process thy (valid_notes thy (Groups.get thy)));
+    val results0 = Par_List.map (fn call => call ()) calls0;
     (*A name that several sites would bind, as two instances by one name do, is bound by the
       newest of them; the copies of the others have no name (7.4).  Where the name without the
       theory means what the site has bound for the same copies in an earlier theory, that stays,
