@@ -1895,9 +1895,11 @@ fun import_notes thy
       trivial or empty; whether the copy gives its fact the name; whether what it leaves is named:
       what its inner attributes leave, bound by that name as its command states the fact; what is
       done with each of its declarations and of its inner attributes, these judged as beside the
-      mark*)
+      mark.  At a site the notes are judged in parallel; in a proof in order, as proof_copy makes
+      the copies after the first that starts a search where the fact is taken apart*)
+    val map_notes = if at_site then Par_List.map else map;
     val judged =
-      todo |> map (fn (A, u, fact, note as {id, rule, sources, inner, origin, ...}: note) =>
+      todo |> map_notes (fn (A, u, fact, note as {id, rule, sources, inner, origin, ...}: note) =>
         let
           (*the rule of the concept, and the term on which it stands here: for a note made
             at a site, that of the note as the fact instantiates it*)
