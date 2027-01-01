@@ -3636,7 +3636,8 @@ fun own_copy ctxt i rule =
   the proof method proves a goal.  P with a schematic variable, in design B 8.2's order: by the
   tactic, P as it stands where the search leaves no condition, else the first values that a fact
   at hand gives; failing that, and for P without one, as r[of_concept "P"] proves P, with the
-  conditions left and its texts.  Here are the three choices of 10.5: the conditions left
+  conditions left and its texts.  The tactic says nothing at its goal limit: prove_prop tells the
+  user, in the attribute's words (10.6).  Here are the three choices of 10.5: the conditions left
   (prove_prop), the first of several values (Seq.pull), P as it stands before the values (the
   order of the tactic)*)
 fun premise_fact ctxt pos i rule =
@@ -3645,7 +3646,7 @@ fun premise_fact ctxt pos i rule =
     fun proved () = Concept_Fact.prove_prop ctxt (Thm.term_of prem, pos);
     val tac =
       Concept_Fact.concept_fact_tac
-        {instantiate = true, conditions = false, max_distance = NONE, warn_goal_limit = true}
+        {instantiate = true, conditions = false, max_distance = NONE, warn_goal_limit = false}
         ctxt 1;
   in
     if Concept_Fact.has_schematic_fact (Proof_Context.theory_of ctxt) (Thm.term_of prem) then

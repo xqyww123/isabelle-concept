@@ -13,6 +13,8 @@ text \<open>Design E 10.5 (approved 2027-01-01): the steps 0 to 3, facts at hand
   written to of_concept_test.out in this directory; the check at the end fails the theory where a
   case is wrong.\<close>
 
+ML_file "../thread_messages.ML"
+
 ML \<open>
 structure Test =
 struct
@@ -64,6 +66,14 @@ fun result ctxt text =
 fun gives ctxt label text expected =
   let val r = result ctxt text
   in out ("  " ^ text ^ "\n    " ^ r); check label (r = expected) end;
+
+(*the same, with these warnings printed*)
+fun warned ctxt label text expected warnings =
+  let val (r, ws) = Thread_Messages.warnings (fn () => result ctxt text) in
+    out ("  " ^ text ^ "\n    " ^ r);
+    List.app (fn w => out ("    warning: " ^ w)) ws;
+    check label (r = expected andalso ws = warnings)
+  end;
 
 (*the two fact texts give one theorem, with the same hypotheses*)
 fun same ctxt label a b =
@@ -403,8 +413,9 @@ notepad begin
   assume n [extract_concepts]: "monoid N"
   ML_val \<open>
     val ctxt = \<^context>;
-    val _ = Test.gives ctxt "P2 two facts at hand: the newer, without a warning" "monoid.l_one[of_concept _]"
-      "monoid.mult N (monoid.one N) ?x = ?x   [hyps Of_Concept_Test.monoid N]   [name Of_Concept_Test.monoid.l_one]";
+    val _ = Test.warned ctxt "P2 two facts at hand: the newer, without a warning" "monoid.l_one[of_concept _]"
+      "monoid.mult N (monoid.one N) ?x = ?x   [hyps Of_Concept_Test.monoid N]   [name Of_Concept_Test.monoid.l_one]"
+      [];
     val _ = Test.gives ctxt "P2w the other one written" "monoid.l_one[where \<S> = M, of_concept _]"
       "monoid.mult M (monoid.one M) ?x = ?x   [hyps Of_Concept_Test.monoid M]";
   \<close>
@@ -844,6 +855,46 @@ val _ = Test.recorded ctxt "R10 whereN, a rule that says nothing new at zf"
 val _ = Test.recorded ctxt "R11 whereN, l_one at cm" "monoid.l_one[whereN \<S> = cm, of_concept _]"
   "ERROR concept_fact could not prove \"Of_Concept_Test.monoid cm\"" ("monoid", "l_one") \<^term>\<open>cm\<close> false;
 \<close>
+
+
+section \<open>At the goal limit\<close>
+
+text \<open>Six rules on the goal monoid (lw X), as in Looping_Rules_Test, each asking for a goal that
+  nothing proves: at goal limit 3 the search stops there.  r[of_concept _] fails with the
+  attribute's text alone, as r[of_concept "P"] does; the tactic's search before it prints no
+  warning (10.6)\<close>
+
+axiomatization lw :: "int monoid \<Rightarrow> int monoid"
+    and lq1 :: "int monoid \<Rightarrow> int monoid" and lq2 :: "int monoid \<Rightarrow> int monoid"
+    and lq3 :: "int monoid \<Rightarrow> int monoid" and lq4 :: "int monoid \<Rightarrow> int monoid"
+    and lq5 :: "int monoid \<Rightarrow> int monoid" and lq6 :: "int monoid \<Rightarrow> int monoid"
+  where lw_1: "monoid (lq1 X) \<Longrightarrow> monoid (lw X)"
+    and lw_2: "monoid (lq2 X) \<Longrightarrow> monoid (lw X)"
+    and lw_3: "monoid (lq3 X) \<Longrightarrow> monoid (lw X)"
+    and lw_4: "monoid (lq4 X) \<Longrightarrow> monoid (lw X)"
+    and lw_5: "monoid (lq5 X) \<Longrightarrow> monoid (lw X)"
+    and lw_6: "monoid (lq6 X) \<Longrightarrow> monoid (lw X)"
+
+declare lw_1 [concept_intro] and lw_2 [concept_intro] and lw_3 [concept_intro]
+  and lw_4 [concept_intro] and lw_5 [concept_intro] and lw_6 [concept_intro]
+
+declare [[concept_fact_goal_limit = 3]]
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = Test.warned ctxt "L1 a premise with a variable: the attribute's text, no warning"
+  "monoid.l_one[where \<S> = \"lw X\" for X, of_concept _]"
+  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw ?X1)\": it gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"
+  [];
+val _ = Test.warned ctxt "L1r of_concept \"monoid (lw ?X)\"" "monoid.l_one[of_concept \"monoid (lw ?X)\"]"
+  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw ?X)\": it gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"
+  [];
+val _ = Test.warned ctxt "L2 a determined premise" "monoid.l_one[where \<S> = \"lw cm2\", of_concept _]"
+  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw cm2)\": it gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"
+  [];
+\<close>
+
+declare [[concept_fact_goal_limit = 10000]]
 
 ML \<open>Test.finish ()\<close>
 
