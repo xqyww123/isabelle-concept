@@ -3493,7 +3493,9 @@ fun copy_at ctxt first pos i rule fact =
   end;
 
 (*r[of_concept "P"] for a theorem of P, and r[of_concept _] for the fact of premise_fact: the copy
-  at its first concept premise, else what OF says*)
+  at its first concept premise; else the premise discharged by the theorem: where P states the
+  premise, by composition, the conditions in front (as Proof_Context.fact_tac closes a goal);
+  else, as OF, by resolution with the conclusion of P*)
 fun of_concept_copy ctxt pos fact rule =
   let
     val i = concept_premise (Proof_Context.theory_of ctxt) rule;
@@ -3501,7 +3503,11 @@ fun of_concept_copy ctxt pos fact rule =
   in
     (case copy_at ctxt {first = true} pos i rule fact of
       SOME th => th
-    | NONE => fact RSN (i, rule))
+    | NONE =>
+        let val conditions = Thm.nprems_of fact - Logic.count_prems (Thm.prem_of rule i) in
+          Drule.comp_no_flatten (fact, conditions) i rule
+          handle THM _ => Raw_Simplifier.norm_hhf ctxt fact RSN (i, rule)
+        end)
   end;
 
 (*A proof text has used the copy of a rule at the concept fact that fills its premise i.  It is

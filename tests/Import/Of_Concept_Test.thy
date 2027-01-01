@@ -5,11 +5,13 @@ theory Of_Concept_Test
 begin
 
 text \<open>Design E 10.5 (approved 2027-01-01): the steps 0 to 3, facts at hand, the block's rule, the
-  four kinds of instance context, recording, and the failure text of 10.6.  The cases are those
-  of zone E's decision and its review (ai-artifacts/concept_E_import/of_concept_bare_20261231),
-  with stock where for Minilang's xwhere, and whereN, stock where that keeps the name of the
-  rule, for a variant of xwhere that keeps it.  Every case is written to of_concept_test.out in
-  this directory; the check at the end fails the theory where a case is wrong.\<close>
+  four kinds of instance context, recording, and the failure text of 10.6; and of_concept_copy on
+  a premise under a quantifier or with premises of its own.  The cases are those of zone E's
+  decision, its review and the check of that premise (ai-artifacts/concept_E_import/
+  of_concept_bare_20261231, rsn/), with stock where for Minilang's xwhere, and whereN, stock
+  where that keeps the name of the rule, for a variant of xwhere that keeps it.  Every case is
+  written to of_concept_test.out in this directory; the check at the end fails the theory where a
+  case is wrong.\<close>
 
 ML \<open>
 structure Test =
@@ -323,6 +325,54 @@ val _ = Test.gives ctxt "E3b the first determined" "two[where A = zf, of_concept
   "\<lbrakk>Of_Concept_Test.monoid ?B; good zf\<rbrakk> \<Longrightarrow> good ?B";
 val _ = Test.gives ctxt "E3c both determined, twice"
   "two[where A = zf and B = \"md 5\", of_concept _, of_concept _]" "good zf \<Longrightarrow> good (md 5)";
+\<close>
+
+
+section \<open>A premise under a quantifier or with premises of its own\<close>
+
+text \<open>The copy function makes nothing there: the theorem of the premise is composed with it, its
+  conditions in front, else resolved with it as by OF.  r[of_concept _] and r[of_concept "P"] take
+  one path, so they give one theorem\<close>
+
+lemma hh: "(\<And>x. good x \<Longrightarrow> monoid (cnd x)) \<Longrightarrow> good (0::nat)"
+  sorry
+lemma hh2: "(\<And>x. good x \<Longrightarrow> monoid (cnd (n + x))) \<Longrightarrow> good n"
+  sorry
+lemma hp: "(\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)) \<Longrightarrow> good (0::nat)"
+  sorry
+lemma hm: "(\<And>x. good x \<Longrightarrow> monoid (md x)) \<Longrightarrow> good (0::nat)"
+  sorry
+lemma hq: "(good k \<Longrightarrow> monoid (cnd k)) \<Longrightarrow> good (k::nat)"
+  sorry
+lemma hr: "monoid (md 5) \<Longrightarrow> good (0::nat)"
+  sorry
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = Test.gives ctxt "E1 a premise under a quantifier and a premise, no variable" "hh[of_concept _]"
+  "(\<And>x. good x \<Longrightarrow> 0 < x) \<Longrightarrow> good 0";
+val _ = Test.same ctxt "E1r = E1" "hh[of_concept _]"
+  "hh[of_concept \"\<And>x. good x \<Longrightarrow> monoid (cnd x)\"]";
+val _ = Test.gives ctxt "E2 the same with a variable" "hh2[of_concept _]"
+  "(\<And>x. good x \<Longrightarrow> 0 < ?n + x) \<Longrightarrow> good ?n";
+val _ = Test.same ctxt "E2r = E2" "hh2[of_concept _]"
+  "hh2[of_concept \"\<And>x. good x \<Longrightarrow> monoid (cnd (?n + x))\"]";
+val _ = Test.gives ctxt "X3 the premise's premise closes the condition"
+  "hp[of_concept \"\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)\"]" "good 0";
+val _ = Test.same ctxt "X3b = X3" "hp[of_concept _]" "hp[of_concept \"\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)\"]";
+val _ = Test.gives ctxt "X4 no condition" "hm[of_concept \"\<And>x. good x \<Longrightarrow> monoid (md x)\"]"
+  "good 0";
+val _ = Test.same ctxt "X4b = X4" "hm[of_concept _]" "hm[of_concept \"\<And>x. good x \<Longrightarrow> monoid (md x)\"]";
+val _ = Test.gives ctxt "X5 a premise with a premise" "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]"
+  "(good ?k \<Longrightarrow> 0 < ?k) \<Longrightarrow> good ?k";
+val _ = Test.same ctxt "X5b = X5" "hq[of_concept _]" "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]";
+val _ = Test.same ctxt "X5c its conclusion written = X5" "hq[of_concept \"monoid (cnd ?k)\"]"
+  "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]";
+val _ = Test.gives ctxt "X6 a quantified P on an atomic premise" "hr[of_concept \"\<And>n. monoid (md n)\"]"
+  "good 0";
+val _ = Test.gives ctxt "X6b P with a variable" "hr[of_concept \"monoid (md ?n)\"]" "good 0";
+val _ = Test.gives ctxt "X6c of_concept _: the copy, at md 5" "hr[of_concept _]"
+  "good 0   [name Of_Concept_Test.hr]";
 \<close>
 
 
