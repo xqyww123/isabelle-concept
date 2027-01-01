@@ -5,10 +5,11 @@ theory Of_Concept_Test
 begin
 
 text \<open>Design E 10.5 (approved 2027-01-01): the steps 0 to 3, facts at hand, the block's rule, the
-  four kinds of instance context, recording, and the failure text of 10.6; and of_concept_copy on
-  a premise under a quantifier or with premises of its own.  The cases are those of zone E's
-  decision, its review and the check of that premise (ai-artifacts/concept_E_import/
-  of_concept_bare_20261231, rsn/), with stock where for Minilang's xwhere, and whereN, stock
+  four kinds of instance context, recording, and the failure text of 10.6, with no warning at the
+  goal limit; and of_concept_copy on a premise under a quantifier or with premises of its own,
+  with the case tags.  The cases are those of zone E's decision, its review, the check of that
+  premise and the review of the change (ai-artifacts/concept_E_import/of_concept_bare_20261231,
+  rsn/, impl/review/), with stock where for Minilang's xwhere, and whereN, stock
   where that keeps the name of the rule, for a variant of xwhere that keeps it.  Every case is
   written to of_concept_test.out in this directory; the check at the end fails the theory where a
   case is wrong.\<close>
@@ -131,7 +132,7 @@ attribute_setup whereN =
       Parse.for_fixes) >>
     (fn (insts, fixes) => Thm.rule_attribute [] (fn context => fn thm =>
       Rule_Insts.where_rule (Context.proof_of context) insts fixes thm
-      |> Thm.has_name_hint thm ? Thm.put_name_hint (Thm.get_name_hint thm)))\<close>
+      |> Concept_Package.save_hint thm))\<close>
 
 
 section \<open>The world\<close>
@@ -341,8 +342,8 @@ val _ = Test.gives ctxt "E3c both determined, twice"
 section \<open>A premise under a quantifier or with premises of its own\<close>
 
 text \<open>The copy function makes nothing there: the theorem of the premise is composed with it, its
-  conditions in front, else resolved with it as by OF.  r[of_concept _] and r[of_concept "P"] take
-  one path, so they give one theorem\<close>
+  conditions kept as premises in the place of the premise, else resolved with it as by OF.
+  r[of_concept _] and r[of_concept "P"] take one path, so they give one theorem\<close>
 
 lemma hh: "(\<And>x. good x \<Longrightarrow> monoid (cnd x)) \<Longrightarrow> good (0::nat)"
   sorry
@@ -386,6 +387,30 @@ val _ = Test.gives ctxt "X6c of_concept _: the copy, at md 5" "hr[of_concept _]"
 \<close>
 
 
+section \<open>The first concept premise after another premise\<close>
+
+text \<open>Where the copy function makes nothing, the theorem's conditions are kept as premises in the
+  place of the concept premise, number 2 here, also by r[of_concept "P"]; the copy puts them first.
+  More checks in the context of zf and in a proof with a fact at hand\<close>
+
+lemma gm: "good x \<Longrightarrow> monoid S \<Longrightarrow> good S" for x :: nat and S :: "'a monoid"
+  sorry
+lemma gq: "good (k::nat) \<Longrightarrow> (good k \<Longrightarrow> monoid (cnd k)) \<Longrightarrow> good k"
+  sorry
+lemma gz: "good (0::nat) \<Longrightarrow> (\<And>x. good x \<Longrightarrow> monoid S) \<Longrightarrow> good (1::nat)" for S :: "int monoid"
+  sorry
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = Test.gives ctxt "N1 premise 2, determined" "gm[where S = zf, of_concept _]" "good ?x \<Longrightarrow> good zf";
+val _ = Test.gives ctxt "K1 premise 2, the condition left: first, by the copy"
+  "gm[where S = \"cnd n\" for n, of_concept _]" "\<lbrakk>0 < ?n; good ?x\<rbrakk> \<Longrightarrow> good (cnd ?n)";
+val _ = Test.gives ctxt "N4 premise 2 with a premise: composed, the condition in the place of premise 2"
+  "gq[of_concept _]" "\<lbrakk>good ?k; good ?k \<Longrightarrow> 0 < ?k\<rbrakk> \<Longrightarrow> good ?k";
+val _ = Test.same ctxt "N4r = N4" "gq[of_concept _]" "gq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]";
+\<close>
+
+
 section \<open>In a proof: facts at hand\<close>
 
 notepad begin
@@ -409,6 +434,8 @@ notepad begin
     val _ = Test.same ctxt "P1x as xOF" "monoid.l_one[of_concept _]" "monoid.l_one[xOF m0]";
     val _ = Test.gives ctxt "P1d a determined premise beside it"
       "monoid.l_one[where \<S> = zf, of_concept _]" "f e ?x = ?x";
+    val _ = Test.gives ctxt "N7 the first concept premise is number 2" "gm[of_concept _]"
+      "good ?x \<Longrightarrow> good M   [hyps Of_Concept_Test.monoid M]   [name Of_Concept_Test.gm]";
   \<close>
   assume n [extract_concepts]: "monoid N"
   ML_val \<open>
@@ -784,6 +811,28 @@ notepad begin
 end
 end
 
+text \<open>xOF's step at the block's fact comes first: it goes through a registered entailment, which
+  the way along parent edges and views does not take (P6a), and it is taken before a view that
+  is shorter than the way along parent edges\<close>
+
+context fing begin
+ML \<open>
+val _ = Test.gives \<^context> "B10 block of fing: a rule of cgroup, by the entailment cc"
+  "cgroup.comm'[of_concept _]"
+  "monoid.mult (group.monoid \<S>) ?x ?y = monoid.mult (group.monoid \<S>) ?y ?x   [hyps fing \<S>]   [name Of_Concept_Test.cgroup.comm']";
+\<close>
+end
+
+concept 'a rng2 = "'a group" + mul: "'a monoid" where carrier = carrier
+
+context rng2 begin
+ML \<open>
+val _ = Test.gives \<^context> "B11 block of rng2: a rule of monoid, by xOF's step, not by the view mul"
+  "monoid.l_one[of_concept _]"
+  "monoid.mult (group.monoid (rng2.group \<S>)) (monoid.one (group.monoid (rng2.group \<S>))) ?x = ?x   [hyps rng2 \<S>]   [name Of_Concept_Test.monoid.l_one]";
+\<close>
+end
+
 context rg begin
 ML \<open>
 val _ = Test.gives \<^context> "D3d block of rg: gp.gp_l, by the view ad" "gp.gp_l[of_concept _]"
@@ -818,6 +867,10 @@ val _ = Test.gives ctxt "I1c context zf: another structure written"
   "Of_Concept_Test.monoid.r_one[where \<S> = \"md 5\", of_concept _]" "?x \<in> {0..<5} \<Longrightarrow> g 5 ?x 0 = ?x";
 val _ = Test.gives ctxt "I1d context zf: a rule of group, nothing gives it" "group.l_inv[of_concept _]"
   "ERROR concept_fact could not prove \"Of_Concept_Test.group ?\<S>\"";
+val _ = Test.gives ctxt "N5 context zf: the first concept premise is number 2" "gm[of_concept _]"
+  "good ?x \<Longrightarrow> good zf   [name Of_Concept_Test.gm]";
+val _ = Test.gives ctxt "N6 the same, under a quantifier: by the instance's fact as OF" "gz[of_concept _]"
+  "good 0 \<Longrightarrow> good 1";
 \<close>
 end
 
@@ -846,6 +899,8 @@ val _ = Test.gives ctxt "I3b context cnd: the term of the instance written"
   "?x \<in> {..<n} \<Longrightarrow> h n ?x 0 = ?x   [hyps concept (cnd n)]";
 val _ = Test.gives ctxt "I3c context cnd: another value written"
   "Of_Concept_Test.monoid.r_one[where \<S> = \"cnd 3\", of_concept _]" "?x \<in> {..<3} \<Longrightarrow> h 3 ?x 0 = ?x";
+val _ = Test.gives ctxt "I3d context cnd: a premise with a premise, by the instance's fact as OF"
+  "hq[of_concept _]" "good n   [hyps concept (cnd n)]";
 \<close>
 end
 context monoid.sub begin
