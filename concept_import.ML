@@ -3567,22 +3567,22 @@ fun record_use ctxt {rule, filled, i, fact} copy =
     | NONE => ())
   end;
 
-(*The concept fact that r[of_concept _] tries first for the rule r, whose first concept premise
-  is number i (5.3, "sites and triggers"): in the block of a concept its assumption.  In the
-  context of an instance with the term t: where that premise is concept _, concept t, which the
-  context assumes, or the type layer gives where the hidden field of t is True; else D t, by the
-  rule of the instance and the condition that the context assumes, not by the name of a fact,
-  which a fact of the proof may shadow.  None elsewhere*)
-fun own_fact ctxt i rule =
+(*The concept fact that r[of_concept _] tries first for the first concept premise of r, whose
+  concept is C (5.3, "sites and triggers"): in the block of a concept its assumption.  In the
+  context of an instance with the term t: where C is concept, concept t, which the context
+  assumes, or the type layer gives where the hidden field of t is True; else D t, by the rule of
+  the instance and the condition that the context assumes, not by the name of a fact, which a
+  fact of the proof may shadow.  None elsewhere*)
+fun own_fact ctxt C =
   let val thy = Proof_Context.theory_of ctxt in
     (case Concept_Package.place_of ctxt of
-      Concept_Package.In_Concept C =>
+      Concept_Package.In_Concept A =>
         (case
           Assumption.all_prems_of ctxt |> find_first (fn th =>
-            (case dest_fact thy (Thm.prop_of th) of SOME (C', Free _) => C' = C | _ => false))
+            (case dest_fact thy (Thm.prop_of th) of SOME (A', Free _) => A' = A | _ => false))
          of
           SOME th => SOME th
-        | NONE => raise Fail ("of_concept: no assumption of the block of " ^ C))
+        | NONE => raise Fail ("of_concept: no assumption of the block of " ^ A))
     | Concept_Package.In_Instance x =>
         let
           val base = Concept_Type.base_name thy;
@@ -3595,15 +3595,13 @@ fun own_fact ctxt i rule =
                   (the (find_first (fn th => Thm.prop_of th aconv A)
                     (Assumption.all_prems_of ctxt))));
           val t = structure_of thy (Thm.prop_of given);
-          val wants_base =
-            Option.map #1 (dest_fact thy (nth (Thm.prems_of rule) (i - 1))) = SOME base;
           fun assumed () =
             Assumption.all_prems_of ctxt |> find_first (fn th =>
               (case dest_fact thy (Thm.prop_of th) of
                 SOME (C', u) => C' = base andalso u aconv t
               | NONE => false));
         in
-          if not wants_base then SOME given
+          if C <> base then SOME given
           else
             (case assumed () of
               NONE => Concept_Type.concept_holds ctxt t
@@ -3615,27 +3613,31 @@ fun own_fact ctxt i rule =
 (*r[of_concept _] by the fact of the block or of the instance context (10.5 step 1), made from
   the theory and that fact, so the same theorem at every place in the block: the copy where the
   fact fills the first concept premise, number i, else where what it gives along parent edges
-  and views does, fewer rules first; else what OF gives.  With the fact used; none where nothing
-  fills the premise, and outside*)
-fun own_copy ctxt i rule =
-  own_fact ctxt i rule |> Option.mapPartial (fn fact =>
-    let
-      val thy = Proof_Context.theory_of ctxt;
-      val fact' = Raw_Simplifier.norm_hhf ctxt fact;
-      val C = #1 (the (dest_fact thy (Logic.strip_assums_concl (Thm.prem_of rule i))));
-      fun made th = Option.map (pair th) (made_at ctxt i rule th);
-      fun given () =
-        Concept_Fact.given_facts thy C [fact']
-        |> Seq.filter (fn th => not (Thm.eq_thm_prop (th, fact')))
-        |> Seq.map_filter made |> Seq.pull |> Option.map #1;
-    in
-      (case made fact' of
-        SOME res => SOME res
-      | NONE =>
-          (case given () of
-            SOME res => SOME res
-          | NONE => (SOME (fact, discharged ctxt i rule fact) handle THM _ => NONE)))
-    end);
+  and views does, fewer rules first; else what OF gives.  The concept of the premise is read
+  once, from its conclusion.  With the fact used; none where nothing fills the premise, and
+  outside*)
+fun by_own_fact ctxt i rule =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val C = #1 (the (dest_fact thy (Logic.strip_assums_concl (Thm.prem_of rule i))));
+  in
+    own_fact ctxt C |> Option.mapPartial (fn fact =>
+      let
+        val fact' = Raw_Simplifier.norm_hhf ctxt fact;
+        fun made th = Option.map (pair th) (made_at ctxt i rule th);
+        fun given () =
+          Concept_Fact.given_facts thy C [fact']
+          |> Seq.filter (fn th => not (Thm.eq_thm_prop (th, fact')))
+          |> Seq.map_filter made |> Seq.pull |> Option.map #1;
+      in
+        (case made fact' of
+          SOME res => SOME res
+        | NONE =>
+            (case given () of
+              SOME res => SOME res
+            | NONE => (SOME (fact, discharged ctxt i rule fact) handle THM _ => NONE)))
+      end)
+  end;
 
 (*The fact that r[of_concept _] fills the first concept premise P of r, number i, with where the
   fact of the context does not fill it (10.5 step 2): P proved by concept_fact in the context, as
@@ -3703,7 +3705,7 @@ val _ =
                         if i = 0 orelse is_own_copy ctxt rule
                         then Thm.untag_rule importedN rule
                         else
-                          (case own_copy ctxt i rule of
+                          (case by_own_fact ctxt i rule of
                             SOME (fact, th) => used fact th
                           | NONE => copy pos (premise_fact ctxt pos i rule))
                       end)

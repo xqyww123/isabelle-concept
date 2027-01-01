@@ -820,10 +820,20 @@ val _ = Test.gives ctxt "I1d context zf: a rule of group, nothing gives it" "gro
   "ERROR concept_fact could not prove \"Of_Concept_Test.group ?\<S>\"";
 \<close>
 end
+
+lemma hbm0: "concept (md k) \<Longrightarrow> good (k::nat)"
+  sorry
+lemma hbm: "(good k \<Longrightarrow> concept (md k)) \<Longrightarrow> good (k::nat)"
+  sorry
+
 context md begin
 ML \<open>
-val _ = Test.gives \<^context> "I2 context md" "Of_Concept_Test.monoid.r_one[of_concept _]"
+val ctxt = \<^context>;
+val _ = Test.gives ctxt "I2 context md" "Of_Concept_Test.monoid.r_one[of_concept _]"
   "?x \<in> {0..<n} \<Longrightarrow> g n ?x 0 = ?x   [name Of_Concept_Test.monoid.r_one]";
+val _ = Test.gives ctxt "I2b context md: a premise concept with a premise, by concept (md n) as OF"
+  "hbm[of_concept _]" "good n";
+val _ = Test.same ctxt "I2c the same as for the premise alone" "hbm[of_concept _]" "hbm0[of_concept _]";
 \<close>
 end
 context cnd begin
