@@ -429,6 +429,8 @@ ML \<open>
     ("nC", [none, x_in]) ("fC", [x_in]) goal;
   val _ = same "cases fC, both facts" "cases rule:"
     ("nC", [@{thm mon_axiom}, x_in]) ("fC", [x_in, @{thm mon_axiom}]) goal;
+  val _ = same "cases fC, x in car and a further fact" "cases rule:"
+    ("nC", [none, x_in, pw_x]) ("fC", [x_in, pw_x]) goal;
   val _ = same "cases x rule: fC, no fact" "cases x rule:" ("nC", []) ("fC", []) goal;
   val _ = same "cases pw_cases_f, pw x alone" "cases rule:"
     ("pw.cases", [none, pw_x]) ("pw_cases_f", [pw_x]) goal;

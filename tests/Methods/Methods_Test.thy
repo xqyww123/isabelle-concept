@@ -5,7 +5,9 @@ begin
 text \<open>Design B 10: proof methods and the concept premises of a rule.  No method discharges
   them: a concept premise that no chained fact fills is left as a subgoal, in front of the
   subgoals the method makes, without a case name.  cases and induct pick a rule by its first own
-  premise and skip chained concept facts and \<open>_\<close>.  Each check is an assertion.\<close>
+  premise and skip chained facts that are \<open>_\<close> or conclude a concept fact.  In cases, induct,
+  induction and coinduct any other chained fact passes over a concept premise, which is left as
+  by \<open>_\<close>.  Each check is an assertion.\<close>
 
 ML \<open>
   (*each check written to methods_test.out next to this theory; a failed one stops the build*)
@@ -107,6 +109,7 @@ ML \<open>
      induct_candidates: Proof.context -> Proof.context -> thm list -> term option list list ->
        thm list list} =
     {cases_candidates = Induct.cases_candidates, induct_candidates = Induct.induct_candidates};
+  val _ : Proof.context -> thm -> thm list -> thm list = Concept_Export.concept_consume_facts;
 
   val ctxt = \<^context>;
   val {positions, consumes, own_consumes, ...} = Rule_Cases.concept_get ctxt @{thm mon.pw.induct};
@@ -142,6 +145,31 @@ ML \<open>
     | _ => false);
   val _ = check "cases: _ is never the rule fact"
     (is_none (#rule_fact (Induct.cases_candidates ctxt [Drule.asm_rl, pw_x] [])));
+  val cond = Thm.assume (Thm.cterm_of ctxt (Syntax.read_prop ctxt "B \<Longrightarrow> mon \<S>"));
+  val _ = check "induct candidates skip a fact with a premise that concludes a concept fact"
+    (case Induct.induct_candidates ctxt ctxt [cond, pw_x] [] of
+      [[r]] => Thm.eq_thm_prop (r, @{thm pw.induct})
+    | _ => false);
+
+  (*the facts as the method reads them (Minilang's feature Rule_Cases.concept_consume_facts)*)
+  val read_facts = Concept_Export.concept_consume_facts ctxt;
+  val _ = check "concept_consume_facts: _ where a fact passes over the concept premise"
+    (case read_facts @{thm pw.induct} [pw_x] of
+      [d, th] => Rule_Cases.is_dummy_fact d andalso Thm.eq_thm_prop (th, pw_x)
+    | _ => false);
+  val _ = check "concept_consume_facts: a concept fact, with a premise or not, and _ stay"
+    (forall (fn facts =>
+        map Thm.prop_of (read_facts @{thm pw.induct} facts) = map Thm.prop_of facts)
+      [[@{thm mon_axiom}, pw_x], [cond, pw_x], [Drule.asm_rl, pw_x]]);
+  val _ = check "concept_consume_facts: a rule without concept premises keeps the facts"
+    (map Thm.prop_of (read_facts @{thm conjE} [pw_x]) = [Thm.prop_of pw_x]);
+  (*a conclusion with a schematic head is no concept fact: exE passes over as pw x does*)
+  val _ = check "concept_consume_facts: a schematic conclusion passes over the concept premise"
+    (case read_facts @{thm pw.induct} [@{thm exE}, pw_x] of
+      [d, th, th'] =>
+        Rule_Cases.is_dummy_fact d andalso Thm.eq_thm_prop (th, @{thm exE}) andalso
+          Thm.eq_thm_prop (th', pw_x)
+    | _ => false);
 
   (*the concept fact fills the concept premise: only the cases are left*)
   val st = run ctxt [@{thm mon_axiom}, pw_x] "induct" [goal];
@@ -163,13 +191,31 @@ ML \<open>
         p :: _ :: _ :: [] => is_concept_goal ctxt \<^const_name>\<open>mon\<close> p
       | _ => false));
 
-  (*the facts fill the positions from the left: pw x does not fit the concept premise*)
-  val _ = check "induct: pw x alone does not fit the concept premise"
-    (fails ctxt [pw_x] "induct rule: pw.induct" [goal]);
+  (*pw x concludes no concept fact: it passes over the concept premise, left as by _*)
+  val st = run ctxt [pw_x] "induct rule: pw.induct" [goal];
+  val _ = check "induct rule: pw.induct with pw x alone: the concept premise is the first subgoal"
+    (case_names st = ["base", "step"] andalso
+      (case subgoals st of
+        p :: _ :: _ :: [] => is_concept_goal ctxt \<^const_name>\<open>mon\<close> p
+      | _ => false));
+
+  (*a fact beyond consumes is inserted into the goals, as stock does*)
+  val y_in = Thm.assume (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Syntax.read_term ctxt "y \<in> car")));
+  val st = run ctxt [pw_x, y_in] "induct" [goal];
+  val _ = check "induct with pw x and a further fact: that fact inserted, the concept premise first"
+    (case_names st = ["base", "step"] andalso
+      (case subgoals st of
+        p :: base :: _ :: [] =>
+          is_concept_goal ctxt \<^const_name>\<open>mon\<close> p andalso
+            member (op aconv) (Logic.strip_assums_hyp base) (Thm.prop_of y_in)
+      | _ => false));
 \<close>
 
 lemma blk_d: assumes "pw x" shows "x \<in> car"
   using mon_axiom assms by induct (auto intro: e_in closed)
+
+lemma blk_plain: assumes "pw x" shows "x \<in> car"
+  using assms by induct (auto intro: mon_axiom e_in closed)
 
 lemma blk_underscore: assumes "pw x" shows "x \<in> car"
   using _ assms
@@ -336,12 +382,29 @@ ML \<open>
       SOME (Rule_Cases.Case {assumes, ...}) => AList.defined (op =) assumes "IH"
     | NONE => false);
 
-  (*the facts fill the positions: pw x falls on the concept premise, and pw.induct is dropped;
-    induct goes on to the rules of the types, as stock does where a fact does not fit*)
-  val _ = check "using pw x alone: induct does not take pw.induct"
-    (case_names (run ctxt [pw_x] "induct" [goal]) <> ["base", "step"]);
-  val _ = check "using pw x alone: cases falls back to case_split"
-    (case_names (run ctxt [pw_x] "cases" [goal]) = ["True", "False"]);
+  (*pw x passes over the concept premise: the rules of pw are taken, not those of the types*)
+  val st = run ctxt [pw_x] "induct" [goal];
+  val _ = check "using pw x alone: induct takes pw.induct, the concept premise first"
+    (case_names st = ["base", "step"] andalso first_is_concept st);
+  val st = run ctxt [pw_x] "cases" [goal];
+  val _ = check "using pw x alone: cases takes pw.cases, the concept premise first"
+    (case_names st = ["base", "step"] andalso first_is_concept st);
+
+  (*a rule that consumes the concept premise only: a chained fact is inserted, as in a locale*)
+  val lt = Thm.assume (Thm.cterm_of ctxt (HOLogic.mk_Trueprop (Syntax.read_term ctxt "n < (m::nat)")));
+  val st = run ctxt [lt] "induct n rule: pf.induct" ["pf n \<in> car"];
+  val _ = check "pf.induct with a fact to insert: inserted, the concept premise first"
+    (first_is_concept st andalso
+      (case subgoals st of
+        [_, zero, _] => not (null (Logic.strip_assums_hyp zero))
+      | _ => false));
+  (*so does a rule with a schematic conclusion: it is not put on the concept premise*)
+  val st = run ctxt [@{thm exE}] "induct n rule: pf.induct" ["pf n \<in> car"];
+  val _ = check "pf.induct with exE to insert: inserted, the concept premise first"
+    (first_is_concept st andalso
+      (case subgoals st of
+        [_, zero, _] => not (null (Logic.strip_assums_hyp zero))
+      | _ => false));
 
   (*a rule with case names and no consumes written: the concept premise in front is stored as consumed*)
   val _ = check "pf.induct: the concept premise first, stored as consumed"
@@ -394,6 +457,10 @@ ML \<open>
        subgoals (run ctxt [Drule.asm_rl, pw_x] "induct" ["x \<in> car"])));
   val _ = check "coinduct x rule: inf.coinduct: the concept premise first"
     (first_is_concept (run ctxt [] "coinduct x rule: inf.coinduct" ["inf x"]));
+  (*pw x passes over the concept premise and fills ?X x*)
+  val _ = check "coinduct x rule: inf.coinduct with pw x: the concept premise first"
+    (let val st = run ctxt [pw_x] "coinduct x rule: inf.coinduct" ["inf x"]
+     in first_is_concept st andalso length (subgoals st) = 2 end);
 \<close>
 
 text \<open>inductive_cases in the block: its rule takes the main premise after the concept premise
@@ -453,6 +520,10 @@ lemma exu: "mon S \<Longrightarrow> (y \<Longrightarrow> P) \<Longrightarrow> (\
   by blast
 
 lemma lcw [consumes 2]: "x \<in> mon.car S \<Longrightarrow> mon S \<Longrightarrow> (x = x \<Longrightarrow> Q) \<Longrightarrow> Q"
+  by blast
+
+lemma two_mon [consumes 1, case_names c]:
+  "mon G \<Longrightarrow> mon H \<Longrightarrow> x \<in> mon.car G \<Longrightarrow> (mon.e H = mon.e H \<Longrightarrow> Q) \<Longrightarrow> Q"
   by blast
 
 ML \<open>
@@ -522,6 +593,25 @@ ML \<open>
         first_is_concept ctxt st andalso
           Logic.strip_assums_concl q aconv HOLogic.mk_Trueprop (Syntax.read_term ctxt "B")
     | _ => false);
+
+  (*two concept premises: a fact that concludes no concept fact passes over both; a concept fact
+    fills the first concept premise it meets, so the one for the second is written after _*)
+  val ctxt = fixed [("G0", \<^typ>\<open>nat mon\<close>), ("H0", \<^typ>\<open>nat mon\<close>), ("a", \<^typ>\<open>nat\<close>)] ctxt0;
+  val g = assumed ctxt "mon G0";
+  val h = assumed ctxt "mon H0";
+  val a = assumed ctxt "a \<in> mon.car G0";
+  fun concept_firsts n st =
+    length (subgoals st) = n + 1 andalso
+      forall (is_concept_goal ctxt \<^const_name>\<open>mon\<close>) (take n (subgoals st));
+  val _ = check "two concept premises, a alone: both left in front, mon G0 first"
+    (let val st = run ctxt [a] "cases rule: two_mon" ["False"]
+     in concept_firsts 2 st andalso hd (subgoals st) aconv Thm.prop_of g end);
+  val _ = check "two concept premises, mon G0 and a: the second left in front"
+    (concept_firsts 1 (run ctxt [g, a] "cases rule: two_mon" ["False"]));
+  val _ = check "two concept premises, _, mon H0 and a: the first left in front"
+    (concept_firsts 1 (run ctxt [Drule.asm_rl, h, a] "cases rule: two_mon" ["False"]));
+  val _ = check "two concept premises, mon H0 and a: mon H0 fills the first, a does not fit"
+    (fails ctxt [h, a] "cases rule: two_mon" ["False"]);
 \<close>
 
 
