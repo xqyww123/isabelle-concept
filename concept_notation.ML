@@ -1222,16 +1222,23 @@ fun same_registration (r1: registration, r2: registration) =
 fun width s = length (Symbol.explode (XML.content_of (YXML.parse_body s)));
 fun pad n s = s ^ replicate_string (n - width s) " ";
 
+(*the last line of these warnings; what: the symbol quoted, or "a symbol" for a table*)
+fun precedence_line what =
+  "Please use the attribute " ^ quote "notation_precedence" ^ " to give " ^ what ^
+    " another precedence";
+
 (*The warnings D15 and D16: the template in force for a symbol, and the incompatible
   annotations that are ignored.  A row: the symbol quoted, the template in force as the message
   shows it, the ignored annotation, whose it is ("of theory \"T\"", "of \"join\"", ...).  One
-  sentence, or one table for several.*)
+  sentence, or one table for several; then the line that names the attribute.*)
 fun ignored_mixfix_text rows =
   (case distinct (op =) rows of
     [] => NONE
   | [(symbol, in_force, own, whose)] =>
-      SOME ("The mixfix syntax of " ^ symbol ^ " is already specified as " ^ in_force ^
-        ", and the incompatible specification " ^ quote own ^ " " ^ whose ^ " is ignored")
+      SOME (cat_lines
+        ["The mixfix syntax of " ^ symbol ^ " is already specified as " ^ in_force ^
+          ", and the incompatible specification " ^ quote own ^ " " ^ whose ^ " is ignored",
+         precedence_line symbol])
   | rows' =>
       let
         val w1 = fold (Integer.max o width o #1) rows' 0;
@@ -1241,7 +1248,8 @@ fun ignored_mixfix_text rows =
           ("The mixfix syntax of the following symbols is already specified, and the incompatible \
             \specifications are ignored:" ::
            map (fn (symbol, in_force, own, whose) =>
-            "  " ^ pad w1 symbol ^ "    " ^ pad w2 in_force ^ "   ignored: " ^ own ^ " " ^ whose) rows'))
+            "  " ^ pad w1 symbol ^ "    " ^ pad w2 in_force ^ "   ignored: " ^ own ^ " " ^ whose) rows'
+           @ [precedence_line "a symbol"]))
       end);
 
 (*D16, for the parents whose template of a key is not the one in force, with other priorities*)

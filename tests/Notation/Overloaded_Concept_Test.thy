@@ -101,7 +101,8 @@ val here =
     (Position.here (#pos (the (Concept_Notation.registration thy0 otimes))));
 fun warning own =
   "The mixfix syntax of \"\<otimes>\" is already specified as infixl \<open>\<otimes>\<close> 70" ^ here ^
-    ", and the incompatible specification " ^ quote own ^ " in the notation of \"h\" is ignored";
+    ", and the incompatible specification " ^ quote own ^ " in the notation of \"h\" is ignored" ^
+    "\nPlease use the attribute \"notation_precedence\" to give \"\<otimes>\" another precedence";
 fun joined thy =
   constants thy otimes = SOME ([h], []) andalso null (productions_of (Sign.syntax_of thy) h) andalso
   reads (Proof_Context.init_global thy) ("(P::bool) \<otimes> Q \<otimes> R", "h (h P Q) R");

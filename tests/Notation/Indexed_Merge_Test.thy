@@ -37,7 +37,8 @@ val reg = the (Concept_Notation.registration thy "_infix_odot");
 val text = Concept_Notation.displaced_warning_text thy [(#key (#template reg), reg)] removed;
 val _ = check ("D16's variant: " ^ the_default "(none)" text)
   (text = SOME
-    "The mixfix syntax of \"\<odot>\" is already specified as infixl \<open>\<odot>\<close> 65, and the incompatible specification \"infixl \<open>\<odot>\<index>\<close> 70\" of theory \"Concept_Notation_Test.Indexed_Lib\" is ignored");
+    ("The mixfix syntax of \"\<odot>\" is already specified as infixl \<open>\<odot>\<close> 65, and the incompatible specification \"infixl \<open>\<odot>\<index>\<close> 70\" of theory \"Concept_Notation_Test.Indexed_Lib\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"\<odot>\" another precedence"));
 \<close>
 
 end

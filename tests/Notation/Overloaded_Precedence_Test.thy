@@ -23,15 +23,18 @@ val la = \<^const_name>\<open>la\<close>;
 val lb = \<^const_name>\<open>lb\<close>;
 val dollar = "_infix_dollar";
 
-(*the one warning of two precedences at a merge, and on a command*)
+(*the one warning of two precedences at a merge, and on a command, with its last line*)
+fun attribute_line symbol =
+  "\nPlease use the attribute \"notation_precedence\" to give " ^ quote symbol ^
+    " another precedence";
 fun merge_warning symbol in_force ignored theory =
   "The mixfix syntax of " ^ quote symbol ^ " is already specified as " ^ in_force ^
     ", and the incompatible specification " ^ quote ignored ^ " of theory " ^ quote theory ^
-    " is ignored";
+    " is ignored" ^ attribute_line symbol;
 fun declaration_warning symbol in_force by ignored const =
   "The mixfix syntax of " ^ quote symbol ^ " is already specified as " ^ in_force ^ by ^
     ", and the incompatible specification " ^ quote ignored ^ " in the notation of " ^ quote const ^
-    " is ignored";
+    " is ignored" ^ attribute_line symbol;
 \<close>
 
 
@@ -180,7 +183,8 @@ val _ = check ("the warning names the two others, got " ^ commas_quote ws6)
   (ws6 = [cat_lines
     ["The mixfix syntax of the following symbols is already specified, and the incompatible specifications are ignored:",
      "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 60   ignored: infixl \<open>\<otimes>\<close> 65 of theory \"Declared\"",
-     "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 60   ignored: infixl \<open>\<otimes>\<close> 70 of theory \"Declared\""]]);
+     "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 60   ignored: infixl \<open>\<otimes>\<close> 70 of theory \"Declared\"",
+     "Please use the attribute \"notation_precedence\" to give a symbol another precedence"]]);
 
 (*A rebuild reads the order of the declarations off the grammar, which has the productions of one
   command in the order of their declaration in front of the others, and does not keep where a
@@ -235,7 +239,8 @@ val _ = [("W1", [left, right, again]), ("W2", [left, again, right])]
       [cat_lines
         ["The mixfix syntax of the following symbols is already specified, and the incompatible specifications are ignored:",
          "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 70   ignored: infixr \<open>\<otimes>\<close> 65 of theory \"Right\"",
-         "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 70   ignored: infixr \<open>\<otimes>\<close> 65 of theory \"Again\""]]; ()));
+         "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 70   ignored: infixr \<open>\<otimes>\<close> 65 of theory \"Again\"",
+         "Please use the attribute \"notation_precedence\" to give a symbol another precedence"]]; ()));
 (*the import that displaces the production, and that reads \<otimes> by the precedence in force, is not
   named, but the one that has it in its grammar*)
 val displacing = finished "Displacing" [left, again] "notation g2 (infixr \<open>\<otimes>\<close> 65)";

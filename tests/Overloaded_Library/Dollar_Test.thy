@@ -23,7 +23,8 @@ val _ = check "one constant before the bundle"
 val (_, ws) = run \<^theory> "unbundle fps_syntax";
 val _ = check ("the warning, got " ^ commas_quote ws)
   (ws =
-    ["The mixfix syntax of \"$\" is already specified as infixl \<open>$\<close> 90 by \"vec_nth\", and the incompatible specification \"infixl \<open>$\<close> 75\" in the notation of \"fps_nth\" is ignored"]);
+    ["The mixfix syntax of \"$\" is already specified as infixl \<open>$\<close> 90 by \"vec_nth\", and the incompatible specification \"infixl \<open>$\<close> 75\" in the notation of \"fps_nth\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"$\" another precedence"]);
 \<close>
 
 unbundle fps_syntax
