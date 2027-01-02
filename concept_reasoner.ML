@@ -513,41 +513,19 @@ fun of_thm {hold, look_up} ctxt th0 =
                 Form {equation = SOME eq, ...} => Lazy.force eq
               | _ => Thm.reflexive ct)
           | NONE => Thm.reflexive ct);
-        fun first_prem_conv ctxt' =
-          Conv.implies_conv
-            (Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv) ctxt') Conv.all_conv;
-        (*The premises of th1 in turn, then its conclusion; assumed: the premises before th1.  A
-          premise in its form is assumed, by Thm.assume_hyps, so that a procedure may prove from
-          it, and discharged again: it stays a premise.  holding: ctxt' where assumed is held as
-          true, made where a run first needs it, so that each premise is put once; held: whether
-          the run needs it.  Premises held change the tables of the context: holding has no table
-          of the concept cache (4.11 of the plan of the cache)*)
-        fun parts assumed holding ctxt' th1 =
-          let
-            fun convert conv held ctxt'' =
-              Conv.fconv_rule
-                (conv (if held then look_up assumed (Lazy.force holding) else ctxt'')) th1;
-            fun form conv =
-              if null assumed then convert conv false ctxt'
-              else Concept_Type.held_if_needed (convert conv) ctxt';
-          in
-            if Thm.no_prems th1 then form fact_conv
-            else
-              let
-                val th2 = form first_prem_conv;
-                val prem = Thm.cprem_of th2 1;
-                val (prem_th, ctxt1) = Thm.assume_hyps prem ctxt';
-                val holding1 =
-                  Lazy.lazy (fn () => Thm.assume_hyps prem (Lazy.force holding) |-> hold);
-              in
-                parts (assumed @ [prem_th]) holding1 ctxt1 (Thm.implies_elim th2 prem_th)
-                |> Thm.implies_intr prem
-              end
-          end;
+        fun prem_conv ctxt' = Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv) ctxt';
       in
+        (*each premise in its form held by hold, where a run needs it; premises held change the
+          tables of the context, so the context where they are held has no table of the concept
+          cache (4.11 of the plan of the cache)*)
         Concept_Type.fixing ctxt (Thm.prop_of th :: Thm.hyps_of th)
           (fn ctxt' => fn freeze => fn _ =>
-            parts [] (Lazy.lazy (fn () => take_table_out ctxt')) ctxt' (freeze th))
+            Concept_Type.premises_in_turn
+              {hold = fn prem => fn ctxt'' =>
+                 let val (prem_th, ctxt1) = Thm.assume_hyps prem ctxt''
+                 in ([prem_th], hold prem_th ctxt1) end,
+               ready = look_up, premise = prem_conv, conclusion = fact_conv}
+              (fn () => take_table_out ctxt') ctxt' (freeze th))
         |> formed ctxt |> SOME
       end
   end;

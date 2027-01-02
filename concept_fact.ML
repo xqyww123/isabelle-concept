@@ -112,6 +112,12 @@ val assumed_by_simp =
     #> fold (fn prem => #2 o Simplifier.mksimps_context prem) prems
     #> Simplifier.add_prems prems);
 
+(*the handler concept_normalize of the type layer: it assumes the premises of a rule as simp
+  assumes those of a subgoal, to close the conditions of the steps it takes on the rule*)
+val _ =
+  Theory.setup (Context.theory_map (Simplifier.map_simpset
+    (Simplifier.add_mksimps_handler (Concept_Type.normalize_handler assumed_by_simp))));
+
 (*how a call closes the conditions of its search, in the context of the search, and how it
   assumes the premises of its subgoal: it gives them assumed, and the context.  from_simp:
   whether its goal comes from simp, as the solver concept_fact gets it*)

@@ -11,8 +11,8 @@ text \<open>A simp rule is declared with each of its two sides in the form that 
   become one term is kept as it is written
   (ai-artifacts/CONCEPT_COMPLETION_PLAN.md D6, CONCEPT_DESIGN_T_TYPE_LAYER.md
   7.2).  Facts with hypotheses are rewritten too, and so is every premise that
-  simp assumes; the selector Simpset, simp only: and leaves on an instance are
-  left as they are.\<close>
+  simp assumes; the selector Simpset and simp only: are left as they are.  The
+  steps on instances: Normalize_Simp_Instance_Test.\<close>
 
 declare [[quick_and_dirty]]
 
@@ -498,18 +498,19 @@ ML_val \<open>
     "ghom h \<Longrightarrow> tag_u (units (grp.mon (ghom.GA h)))")
 \<close>
 
-text \<open>a leaf on an instance: its value is an equation of the instance, which
-  this rewriting does not use.  The test flips when D4 lands\<close>
+text \<open>a field on an instance that the switch opens (transparent): its value, as the user's simp
+  rewrites it (the decision of 2026-12-31; more in Normalize_Simp_Instance_Test)\<close>
 
 lemma b1 [simp]: "tag_r (mon.carrier mon0)" sorry
 
-ML_val \<open>\<^assert> (N.has_simp \<^context> "tag_r (mon.carrier mon0)")\<close>
+ML_val \<open>
+  \<^assert> (N.has_simp \<^context> "tag_r UNIV");
+  \<^assert> (not (N.has_simp \<^context> "tag_r (mon.carrier mon0)"))
+\<close>
 
-text \<open>a view with a source, where there is a node equation too: the node
-  equation comes first, as in the selector simproc, so that the term is stored
-  by the lower name of the node, and the source, an equation of the instance,
-  is not used.  he0 is a global instance, so that its source has no premise:
-  taken first, it would give tag_h gh0\<close>
+text \<open>a view with a source, where there is a projection equation too: the projection
+  equation comes first, as in the selector simproc, then the source that the user's
+  simp uses, whose equation has no premise, he0 being a global instance\<close>
 
 concept ('a, 'b) hw = h: "('a, 'b) ghom"
 concept ('a, 'b) he = d: "('a, 'b) ghom" + v: "('a, 'b) hw" where h = d
@@ -527,14 +528,17 @@ axiomatization tag_h :: "('a, 'b) ghom \<Rightarrow> bool"
 lemma h0 [simp]: "tag_h (hw.h (he.v he0))" sorry
 
 ML_val \<open>
-  \<^assert> (N.has_simp \<^context> "tag_h (he.d he0)");
-  \<^assert> (not (N.has_simp \<^context> "tag_h (hw.h (he.v he0))"))
+  \<^assert> (N.has_simp \<^context> "tag_h gh0");
+  \<^assert> (not (N.has_simp \<^context> "tag_h (hw.h (he.v he0))"));
+  \<^assert> (not (N.has_simp \<^context> "tag_h (he.d he0)"));
+  \<^assert> (N.simp_proves \<^context> "tag_h (hw.h (he.v he0))")
 \<close>
 
 
 section \<open>The test whether concept_equation_conv may rewrite a theorem\<close>
 
-text \<open>Concept_Type.has_concept_equation_redex, by which the handler skips a theorem, holds
+text \<open>Concept_Type.has_concept_equation_redex, by which the notation table and the block's import
+  into its own structure variable skip a theorem (the handler has a wider test), holds
   at a redex of a projection equation, and at a field on a view only where the field has a
   value there: not in the lower form, which simp itself gives; on a field that a header where
   gives a term (opp.d).  A field whose structure has the variable of a binder above it passes:
