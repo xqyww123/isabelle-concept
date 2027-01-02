@@ -1011,20 +1011,6 @@ fun discharge facts th =
   let val th' = discharge_some facts th
   in if Thm.no_prems th' then SOME th' else NONE end;
 
-(*Trueprop (concept t) == Trueprop (concept u), u being t below the views of major parents*)
-fun below_views ctxt t =
-  Drule.arg_cong_rule \<^cterm>\<open>Trueprop\<close> (Concept_Type.concept_below_views ctxt t);
-
-(*concept u from a theorem Q t for a concept Q, u being t below the views of major parents*)
-fun concept_below ctxt th =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val base = Concept_Type.base_name thy;
-    val (Q, t) = Term.dest_comb (HOLogic.dest_Trueprop (Thm.concl_of th)) |>> dest_Const_name;
-    val concept_t =
-      if Q = base then th else th RS #entailment (the (Concept_Package.entailment thy Q base));
-  in Thm.equal_elim (below_views ctxt t) concept_t end;
-
 
 (*What the type layer gets an implication concept (c ?xs) ==> concept u from, once the proof
   is finished (step 7): a premise that the instance gives, by its name, or the statement on
@@ -1136,7 +1122,7 @@ fun stage_one ctxt {concept = D, x, concept_x, role} =
         val cds = Thm.cterm_of ctxt ds;
         val head = Thm.cterm_of ctxt (Term.head_of (Concept_Package.holds D x));
       in
-        discharge [concept_x, concept_below ctxt (Thm.assume cds)] eq
+        discharge [concept_x, Concept_Package.concept_below ctxt (Thm.assume cds)] eq
         |> Option.map (fn xs =>
           Thm.implies_intr cds
             (Thm.equal_elim
@@ -1535,7 +1521,7 @@ fun finish lthy
     (*each implication concept (c ?xs) ==> concept u, from what gives it*)
     val handed =
       implications |> map (fn {origin, ...} =>
-        export (from_concept (concept_below ctxt
+        export (from_concept (Concept_Package.concept_below ctxt
           (case origin of
             Premise a =>
               #2 (the (find_first (fn ({binding, ...}: premise, _) => Binding.name_of binding = a)

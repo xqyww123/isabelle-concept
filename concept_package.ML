@@ -70,6 +70,8 @@ sig
   val header_assumes: theory -> string -> Attrib.fact list
   val header_rules: theory -> string -> thm list
   val entailment: theory -> string -> string -> entailment option
+  (*... ==> concept u for a theorem ... ==> C t, u being t below the views of major parents*)
+  val concept_below: Proof.context -> thm -> thm
   val ancestor_names: theory -> string -> string list
   (*the entailments as the search reads them, those of the definitions with those that the user
     registers by their propositions (30 of CONCEPT_DESIGN_B_REASONING.md)*)
@@ -895,6 +897,19 @@ fun entailment thy name ancestor =
   Symtab.lookup (#entailments (Data.get thy)) name
   |> Option.mapPartial (fn tab => Symtab.lookup tab ancestor)
   |> Option.map (map_entailment (Concept_Type.stored_in thy));
+
+(*every concept gives the predicate concept, and a view of a major parent keeps the hidden field*)
+fun concept_below ctxt th =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val base = Concept_Type.base_name thy;
+    val (C, _, _) = the (dest_fact thy (Thm.concl_of th));
+  in
+    (if C = base then th else th RS #entailment (the (entailment thy C base)))
+    |> Conv.fconv_rule
+        (Conv.concl_conv ~1
+          (HOLogic.Trueprop_conv (Concept_Type.concept_below_views_conv ctxt)))
+  end;
 
 
 (* entailments as the search reads them *)

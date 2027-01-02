@@ -6,7 +6,8 @@ part, the concept facts of a context, from which a goal is instantiated, and the
 the context was given, by which a deletion on a level of a block takes back what the rule put
 there.  What fills the table
 belongs here too: the attribute concept_intro with strengthening; the declaration of
-extraction rules by the attribute concept_extraction; assumption destruction with activation,
+extraction rules by the attribute concept_extraction, and of those that the package reads off
+the definitions of predicates; assumption destruction with activation,
 for facts with and without premises; the activation list of a concept at its declaration; what
 a declaration in a theory stores, for a rule, an instance and an import, and the completion of
 what is stored, at the equations of declarations, for the rules that act forwards and for those
@@ -208,6 +209,7 @@ sig
   val sources_agree: theory -> bool  (*for tests*)
   val index_agrees: theory -> bool  (*for tests*)
   val forward_use_rules: theory -> term list  (*for tests*)
+  val extraction_declarations: theory -> term list  (*for tests*)
   structure Key_Entries: CONCEPT_KEY_ENTRIES  (*for tests*)
   val context_index_agrees: Proof.context -> bool  (*for tests*)
   val contextual_contents: Proof.context ->
@@ -537,21 +539,11 @@ fun of_thm hold ctxt th0 =
   end;
 
 (*... ==> concept u for a fact ... ==> C t, u being t below the views of major parents at its
-  head: every concept gives the predicate concept, and such a view keeps the hidden field.  t is
-  in its form, and so are its subterms: the selector Simpset does not run again*)
+  head (Concept_Package.concept_below).  t is in its form, and so are its subterms: the selector
+  Simpset does not run again*)
 fun base_fact ctxt (fact as Fact {thm, conclusion = Form {concept = C, ...}}) =
-  let
-    val thy = Proof_Context.theory_of ctxt;
-    val base = Concept_Type.base_name thy;
-  in
-    if C = base then fact
-    else
-      formed ctxt
-        (Conv.fconv_rule
-          (Conv.concl_conv ~1
-            (HOLogic.Trueprop_conv (Concept_Type.concept_below_views_conv ctxt)))
-          (thm RS #entailment (the (Concept_Package.entailment thy C base))))
-  end;
+  if C = Concept_Type.base_name (Proof_Context.theory_of ctxt) then fact
+  else formed ctxt (Concept_Package.concept_below ctxt thm);
 
 (*... ==> D u for a fact of which ... ==> concept u is the base fact, u being made by an instance
   with the theorem of_concept: concept (c ?xs) ==> D (c ?xs); u is as the fact has it, which is
@@ -2624,6 +2616,11 @@ fun entails thy C D = C = D orelse is_some (Concept_Package.entailment thy C D);
 fun entails_in_search thy C D =
   C = D orelse is_some (Concept_Package.entailment_in_search thy C D);
 
+(*whether another of the facts, each a concept and its structure term, gives C t: one on t whose
+  concept entails C by the definitions*)
+fun given_by_another thy facts (C, t) =
+  facts |> exists (fn (D, u) => u aconv t andalso D <> C andalso entails thy D C);
+
 (*for the marks of a declaration; what the search reads is Concept_Package.given_in_search*)
 val gives_along_parent_edges = Concept_Package.gives_along_parent_edges;
 
@@ -3267,7 +3264,7 @@ fun is_handled th = Properties.defined (Thm.get_tags th) handledN;
   of the imports: a theory has more ancestors than each that it imports, so its rules come after
   theirs, in the order of the declarations; unrelated theories are ordered by those numbers, then
   by name.  A rule declared more than once, also with other names of its variables, is used once,
-  at its least key*)
+  at its least key, under the name of the first declaration that has one*)
 
 (*name: that of the theorem as it was declared, empty where it had none; deepens: the rule can
   make a fact deeper, so the detection of loops asks about it and may withhold it*)
@@ -3288,18 +3285,35 @@ structure Extractions = Theory_Data
 
 val extraction_rules = #1 o Extractions.get;
 
+(*for tests: the declarations of extraction rules, by their propositions*)
+fun extraction_declarations thy =
+  map (canonical o Thm.prop_of o #rule) (Item_Net.content (extraction_rules thy));
+
 val extraction_ord: extraction ord =
   prod_ord int_ord (prod_ord string_ord int_ord) o apply2 #key;
 
 (*the rules that retrieve finds for a proposition in beta-eta normal form and whose premise fits
-  it*)
+  it, the declarations of one proposition as one rule*)
 fun extractions_by retrieve fits thy prop =
-  retrieve (extraction_rules thy) prop
-  |> filter (fn {rule, ...}: extraction => fits (hd (Thm.prems_of rule), prop))
-  |> sort extraction_ord
-  |> distinct (op aconv o apply2 (canonical o Thm.prop_of o #rule))
-  |> map (fn {rule, key, name, deepens} =>
-      {rule = Thm.transfer thy rule, key = key, name = name, deepens = deepens}: extraction);
+  let
+    (*the declarations of one proposition, in the order of their keys*)
+    fun joined declared : extraction =
+      let
+        val {rule, key, deepens, ...} = hd declared;
+        val name = find_first (not o Thm_Name.is_empty) (map #name declared);
+      in
+        {rule = Thm.transfer thy rule, key = key, name = the_default Thm_Name.empty name,
+         deepens = deepens}
+      end;
+  in
+    retrieve (extraction_rules thy) prop
+    |> filter (fn {rule, ...} => fits (hd (Thm.prems_of rule), prop))
+    |> sort extraction_ord
+    |> map (`(canonical o Thm.prop_of o #rule))
+    |> Termtab.make_list |> Termtab.dest
+    |> map (joined o #2)
+    |> sort extraction_ord
+  end;
 
 (*those whose premise the proposition matches; those whose premise an instance of the
   proposition, a pattern, matches*)
@@ -7437,11 +7451,8 @@ fun declare_activation name thy =
     fun direct fact =
       eq_list (op aconv) (Thm.prems_of (Form.thm_of fact), [Thm.concl_of holds]);
     fun given fact = structure_of fact aconv S andalso entails thy name (concept_of fact);
-    fun covered fact =
-      facts |> exists (fn fact' =>
-        direct fact' andalso structure_of fact aconv structure_of fact' andalso
-        concept_of fact' <> concept_of fact andalso
-        entails thy (concept_of fact') (concept_of fact));
+    fun read fact = (concept_of fact, structure_of fact);
+    val covered = given_by_another thy (map read (filter direct facts)) o read;
     val kept =
       facts
       |> filter_out (fn fact => direct fact andalso (given fact orelse covered fact))
@@ -7591,6 +7602,14 @@ fun fixed_fact ctxt th =
 
 fun fact_context ctxt th = fixed_fact ctxt th |>> #1;
 
+(*the proposition concept t*)
+fun concept_prop thy t =
+  HOLogic.mk_Trueprop (Concept_Package.holds (Concept_Type.base_name thy) t);
+
+(*what the rule A ==> P says of the proposition Q: P where A matches Q, in beta-eta normal form*)
+fun destructed thy Q rule =
+  read_row thy (curry Logic.nth_prem 1) Q rule |> Option.map (#2 o Logic.dest_implies);
+
 (*The judgment at a declaration (2.3 of the search plan): whether every premise of an entry
   ... ==> D w is had from concept w alone.  A structure that is known gives what it presupposes
   and, headed by an instance with premises, what the destruction lemmas of that instance say of
@@ -7602,14 +7621,6 @@ fun premises_given thy th =
   let
     val (_, _, w) = the (dest_fact thy (Thm.concl_of th));
     val i = Thm.maxidx_of th + 1;
-    (*what a destruction lemma concept s ==> P says of t: P where s is t, its own variables
-      above those of th*)
-    fun destructed t d =
-      let val (prem, P) = Logic.dest_implies (Thm.prop_of (Thm.incr_indexes i d)) in
-        dest_fact thy prem |> Option.mapPartial (fn (_, _, s) =>
-          try (Pattern.match thy (s, t)) (Vartab.empty, Vartab.empty)
-          |> Option.map (fn env => Envir.beta_eta_contract (Envir.subst_term env P)))
-      end;
     (*a statement is a concept fact if it has neither premises nor variables of its own*)
     fun fact_of P =
       if Term.maxidx_of_term P < i then
@@ -7621,7 +7632,10 @@ fun premises_given thy th =
     fun close [] _ facts statements = (facts, statements)
       | close (t :: ts) known facts statements =
           let
-            val stated = map_filter (destructed t) (instance_destructions thy t);
+            (*the own variables of the lemmas stand above those of th*)
+            val stated =
+              instance_destructions thy t
+              |> map_filter (destructed thy (concept_prop thy t) o Thm.incr_indexes i);
             val got = Concept_Package.presupposed thy t @ map_filter fact_of stated;
             val structures = distinct (op aconv) (map #2 got) |> subtract (op aconv) known;
           in
@@ -9002,10 +9016,33 @@ val _ =
            Thm.declaration_attribute (register_rule {safe = safe} pos))))
     "declaring an introduction rule, used to prove that a structure is a concept";
 
-(*an extraction rule declared in the theory; where it is a forward-use rule, whose first premise
-  is a concept fact (28), it is recorded, and the entries of the theory that reach it are walked
-  for it (complete_rule); an introduction rule about an arbitrary structure, or an entailment,
-  is registered as concept_intro registers it.  pos: where the attribute stands*)
+(*A rule of concept_extraction, no introduction rule about an arbitrary structure and no
+  entailment, enters the store.  It gives the rule where that is a forward-use rule, whose first
+  premise is a concept fact (28)*)
+fun store_extraction th thy =
+  let
+    val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
+    val theory_name = Context.theory_long_name thy;
+  in
+    thy
+    |> Extractions.map (fn (rules, declared) =>
+      let val number = the_default 0 (Symtab.lookup declared theory_name) in
+        (Item_Net.update
+          {rule = Thm.trim_context rule,
+           key = (length (Context.ancestors_of thy), (theory_name, number)),
+           name = Concept_Package.name_hint th, deepens = Loop.can_deepen rule}
+          rules,
+         Symtab.update (theory_name, number + 1) declared)
+      end)
+    |> pair
+        (if is_some (dest_fact thy (hd (Thm.prems_of rule)))
+         then [Forward_Use_Rule (rule_prop th)] else [])
+  end;
+
+(*an extraction rule declared in the theory; where it is a forward-use rule it is recorded, and
+  the entries of the theory that reach it are walked for it (complete_rule); an introduction rule
+  about an arbitrary structure, or an entailment, is registered as concept_intro registers it.
+  pos: where the attribute stands*)
 fun extraction_in_theory pos th thy =
   let val ctxt = Proof_Context.init_global thy in
     (case as_arbitrary_structure_rule ctxt th of
@@ -9013,29 +9050,13 @@ fun extraction_in_theory pos th thy =
         register_arbitrary_structure_rule "concept_extraction" Unsafe pos th arbitrary thy
     | NONE =>
         let
-          val rule = Conv.fconv_rule Drule.beta_eta_conversion th;
           val _ =
             (case extraction_verdict ctxt th of
               Accepted => ()
             | Refused msg => error msg
             | Not_Accepted {text, ...} =>
                 (if Config.get ctxt extraction_strict then error else warning) text);
-          val ancestors = length (Context.ancestors_of thy);
-          val name = Context.theory_long_name thy;
-        in
-          thy
-          |> Extractions.map (fn (rules, declared) =>
-            let val number = the_default 0 (Symtab.lookup declared name) in
-              (Item_Net.update
-                {rule = Thm.trim_context rule, key = (ancestors, (name, number)),
-                 name = Concept_Package.name_hint th,
-                 deepens = Loop.can_deepen rule}
-                rules,
-               Symtab.update (name, number + 1) declared)
-            end)
-          |> is_some (dest_fact thy (hd (Thm.prems_of rule))) ?
-              complete_rule (Forward_Use_Rule (rule_prop th))
-        end)
+        in thy |> store_extraction th |-> fold complete_rule end)
   end;
 
 (*the rules live in the theory (on_theory), as introduction rules about an arbitrary structure
@@ -9084,6 +9105,132 @@ val _ =
         (Thm.declaration_attribute (delete_extraction pos)))
     "declaring a so-called extraction rule, used to extract concept facts from the applicable \
     \propositions";
+
+
+
+(** the rules read off the definitions of predicates **)
+
+(*A predicate is a constant other than the predicate of a concept, of a declared type
+  T1 => ... => Tn => bool, with one definition, at that type.  Where a local theory target
+  defines one, p, its definition is read: for each concept fact C x about a parameter x of p that
+  stands there as a conjunct, the predicates in it unfolded and the conditions of instances taken,
+  p ?x1 ... ?xn ==> C ?x is declared as an extraction rule.  The rules of the theory play no part
+  in it*)
+
+(*the definition of the predicate c: the name of its axiom and the head of its right side; none for
+  another constant*)
+fun predicate_definition thy c =
+  (case Defs.specifications_of (Theory.defs_of thy) (Defs.Const, c) of
+    [{def = SOME a, lhs, ...}] =>
+      if body_type (Sign.the_const_type thy c) = HOLogic.boolT andalso Defs.plain_args lhs andalso
+        is_none (Concept.concept_of_predicate thy c)
+      then
+        Name_Space.lookup (Theory.axiom_table thy) a
+        |> Option.map (fn prop =>
+          (a, Term.head_of (Term.strip_abs_body (#2 (Logic.dest_equals prop)))))
+      else NONE
+  | _ => NONE);
+
+(*whether a proposition with this head may have a concept fact as a conjunct, by the heads of the
+  definitions alone: none of a quantifier, nor of what inductive defines*)
+fun may_state thy (Const (c, _)) =
+      c = \<^const_name>\<open>conj\<close> orelse is_some (Concept.concept_of_predicate thy c) orelse
+      (case predicate_definition thy c of SOME (_, h) => may_state thy h | NONE => false)
+  | may_state _ _ = true;
+
+(*The definition of the predicate c as the rule c ?x1 ... ?xn ==> B, in beta-eta normal form; none
+  for another constant, nor where the head of B tells that B states no concept fact (may_state).
+  The theory has a definition without the sorts of its type variables: they come from the declared
+  type of c.  The left side may have fewer arguments than that type*)
+fun definition_rule thy c =
+  (case predicate_definition thy c of
+    NONE => NONE
+  | SOME (a, h) =>
+      if may_state thy h then
+        let
+          val T = Sign.the_const_type thy c;
+          val cert = Thm.global_cterm_of thy;
+          val axm = Thm.axiom thy a;
+          val (head, args) = Drule.strip_comb (Thm.lhs_of axm);
+          val def = Thm.instantiate (Thm.match (head, cert (Const (c, T)))) axm;
+          val (xs, _) =
+            Term.strip_abs_eta (length (binder_types T) - length args)
+              (Thm.term_of (Thm.rhs_of def));
+          fun apply_to (x, U) eq =
+            Drule.fun_cong_rule eq (cert (Var ((x, Thm.maxidx_of def + 1), U)));
+        in
+          fold apply_to xs def
+          |> Drule.arg_cong_rule \<^cterm>\<open>Trueprop\<close>
+          |> Conv.fconv_rule Drule.beta_eta_conversion
+          |> (fn eq => SOME (eq RS Drule.equal_elim_rule1))
+        end
+      else NONE);
+
+(*The concept facts C x about the variables x of the first premise A of a definition rule that
+  the rule gives: each C and x, with the theorem A ==> C x, made where it is asked for.  A
+  proposition is read on its text: of a concept fact about an instance, or about views of major
+  parents of it, what the destruction lemmas of the instance say; a conjunction; a predicate by its
+  definition.  One that has premises gives nothing, nor does any other; one met again is not read
+  again.  It ends: definitions are acyclic, and an instance mentions older constants only*)
+fun definition_facts thy rule =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val params = Term.add_vars (Thm.prem_of rule 1) [];
+    val rule_of = Symtab.apply_unsynchronized_cache (definition_rule thy);
+    (*a destruction lemma with its variables above the parameters, which none of them is*)
+    val above_params = Thm.incr_indexes (Thm.maxidx_of rule + 1);
+    fun step r th = once (fn () => elim_first ctxt r (th ()));
+    fun by_rules rules (P, th) =
+      rules |> map_filter (fn r => destructed thy P r |> Option.map (rpair (step r th)));
+    fun read (P, th) (met, facts) =
+      if Termset.member met P then (met, facts)
+      else
+        let
+          val met' = Termset.insert P met;
+          fun read_all parts = fold read parts (met', facts);
+        in
+          (case dest_fact thy P of
+            SOME (C, _, x as Var v) =>
+              (met', if member (op =) params v then ((C, x), th) :: facts else facts)
+          | SOME (_, _, t) =>
+              let val u = Concept_Type.below_major_views thy t in
+                (concept_prop thy u, once (fn () => Concept_Package.concept_below ctxt (th ())))
+                |> by_rules (map above_params (instance_destructions thy u)) |> read_all
+              end
+          | NONE =>
+              (case P of
+                \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>conj for A B\<close>\<close>\<close> =>
+                  read_all
+                    [(HOLogic.mk_Trueprop A, step @{thm conjunct1} th),
+                     (HOLogic.mk_Trueprop B, step @{thm conjunct2} th)]
+              | \<^Const_>\<open>Trueprop for B\<close> =>
+                  (case Term.head_of B of
+                    Const (c, _) => read_all (by_rules (the_list (rule_of c)) (P, th))
+                  | _ => (met', facts))
+              | _ => (met', facts)))
+        end;
+  in read (Thm.concl_of rule, K rule) (Termset.empty, []) |> #2 |> rev end;
+
+(*The rules of the predicate c, in the store without the check of a declaration, since their shape
+  is that of an extraction rule; none of a fact that another one gives (given_by_another), for the
+  search reads the entailments of the definitions itself.  The definition is read only where a
+  parameter of c has a concept type, for a rule is about such a one*)
+fun declare_definition_rules c thy =
+  if not (exists (concept_typed thy) (binder_types (Sign.the_const_type thy c))) then thy
+  else
+    (case definition_rule thy c of
+      NONE => thy
+    | SOME rule =>
+        let val facts = definition_facts thy rule in
+          facts
+          |> filter_out (given_by_another thy (map #1 facts) o #1)
+          |> map (fn (_, th) => Drule.zero_var_indexes (th ()))
+          |> (fn rules => fold (#2 oo store_extraction) rules thy)
+        end);
+
+val _ =
+  Theory.setup (Generic_Target.add_foundation_interpretation (fn (_, (c, _)) =>
+    Context.mapping (declare_definition_rules (dest_Const_name c)) I));
 
 
 

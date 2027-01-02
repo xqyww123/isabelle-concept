@@ -204,9 +204,12 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     its own functions of Theory.at_begin (Post_Processing_Test;
     CONCEPT_TEMPLATE_RULES_AT_BEGIN_PLAN.md 3), and the rules by which a concept fact fits the
     trigger premises of template rules, with their cache (Fitting_Test;
-    CONCEPT_TEMPLATE_RULES_RECORD_PLAN.md 4); the world of Post_Processing_Test
-    states rules with sorry.  The proofs
-    are checked in place, so that the warnings in them are counted under their section.
+    CONCEPT_TEMPLATE_RULES_RECORD_PLAN.md 4); the extraction rules read off the definitions of
+    predicates (Definition_Rules_Test;
+    ai-artifacts/concept_B7_guarded_definitions_2027-01-01/PREDICATE_DEFINITION_RULES_PLAN.md);
+    the worlds of Post_Processing_Test and Definition_Rules_Test state rules and instances with
+    sorry.  The proofs are checked in place, so that the warnings in them are counted under their
+    section.
   "
   options [parallel_proofs = 0]
   sessions
@@ -234,6 +237,7 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Fitting_Test
   theories [quick_and_dirty]
     Post_Processing_Test
+    Definition_Rules_Test
 
 session Concept_Item_Rules_Test in "Item_Rules" = Concept +
   description "
