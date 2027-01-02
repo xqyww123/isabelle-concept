@@ -3,8 +3,9 @@ theory Forward_Format_Test
 begin
 
 text \<open>The attribute forward_format: the concept premises of a rule, those of its block among
-  them, behind the own premises that the rule consumes.  The checks use the fixtures of
-  Methods_Test and are written to its methods_test.out.\<close>
+  them, behind the own premises that the rule consumes; in the last section, the copies and notes
+  that the import makes of rules with it.  The checks use the fixtures of Methods_Test and are
+  written to its methods_test.out.\<close>
 
 ML \<open>
   fun consumes_tag th = AList.lookup (op =) (Thm.get_tags th) "consumes";
@@ -671,6 +672,343 @@ ML \<open>
   val _ = loses "THEN" @{thm mon.fC[THEN disjI1]};
   val _ = loses "rotated" @{thm mon.fC[rotated]};
   val _ = loses "symmetric" @{thm mon.fS[symmetric]};
+\<close>
+
+
+section \<open>The import: copies of rules with the tag, and their notes\<close>
+
+text \<open>In a copy of a rule with the tag, the premises that the place brings stand where the filled
+  concept premise stands, behind the major premises, as OF puts the premises of a fact: q at an
+  instance with a condition and at a view, the premises of a fact given to xOF or of_concept.
+  consumes counts them, the case names stay, and the note that a host gets has them in front.  A
+  theorem with the tag that a block stores is noted with a concept premise in front.\<close>
+
+concept 'a hm = M: "'a mon" + f :: "'a \<Rightarrow> 'a"
+
+axiomatization Ev Od :: "nat set" and Cnd :: bool
+  where Ev_zero: "0 \<in> Ev" and Ev_add: "x \<in> Ev \<Longrightarrow> y \<in> Ev \<Longrightarrow> x + y \<in> Ev"
+    and Od_zero: "Cnd \<Longrightarrow> 0 \<in> Od" and Od_add: "Cnd \<Longrightarrow> x \<in> Od \<Longrightarrow> y \<in> Od \<Longrightarrow> x + y \<in> Od"
+
+concept_instance ze: "nat mon" where car = "Ev" (transparent) op = "(+)" (transparent)
+  e = "0" (transparent)
+  by (auto intro: Ev_zero Ev_add)
+
+concept_instance zc: "nat mon" where car = "Od" (transparent) op = "(+)" (transparent)
+  e = "0" (transparent)
+  if c: "Cnd"
+  using c by (auto intro: Od_zero Od_add)
+
+axiomatization G :: "nat \<Rightarrow> nat mon" where hG: "0 < n \<Longrightarrow> mon (G n)"
+
+declare hG [concept_intro]
+
+text \<open>Rules of the block with the tag, which every site binds by name; with two concept premises,
+  with the tag and without; one in a context inside the block\<close>
+
+context mon
+begin
+
+lemma iC [consumes 1, case_names sq other, forward_format, concept_export]:
+  "x \<in> car \<Longrightarrow> (op x x \<in> car \<Longrightarrow> P) \<Longrightarrow> (x = e \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: closed[OF mon_axiom])
+lemma iD [forward_format, dest, concept_export]: "x \<in> car \<Longrightarrow> op x x \<in> car"
+  by (blast intro: closed[OF mon_axiom])
+
+lemma fH2 [consumes 1, case_names sq, forward_format, concept_export]:
+  "hm T \<Longrightarrow> x \<in> car \<Longrightarrow> (op x x \<in> car \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: closed[OF mon_axiom])
+lemma nH2 [consumes 1, case_names sq, concept_export]:
+  "hm T \<Longrightarrow> x \<in> car \<Longrightarrow> (op x e \<in> car \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: closed[OF mon_axiom] e_in[OF mon_axiom])
+
+lemma fI2 [forward_format, intro]:
+  "hm T \<Longrightarrow> x \<in> car \<Longrightarrow> x \<in> mon.car (hm.M T) \<Longrightarrow> op x x \<in> car"
+  by (blast intro: closed[OF mon_axiom])
+lemma nI2 [intro]:
+  "hm T \<Longrightarrow> x \<in> car \<Longrightarrow> x \<in> mon.car (hm.M T) \<Longrightarrow> op x e \<in> car"
+  by (blast intro: closed[OF mon_axiom] e_in[OF mon_axiom])
+
+lemma fJ [forward_format, intro]:
+  "hm T \<Longrightarrow> x \<in> car \<Longrightarrow> x \<in> mon.car (hm.M T) \<Longrightarrow> op (op x x) x \<in> car"
+  by (blast intro: closed[OF mon_axiom])
+lemma nJ [intro]:
+  "hm T \<Longrightarrow> x \<in> car \<Longrightarrow> x \<in> mon.car (hm.M T) \<Longrightarrow> op e x \<in> car"
+  by (blast intro: closed[OF mon_axiom] e_in[OF mon_axiom])
+
+context fixes n :: nat assumes pos: "0 < n"
+begin
+lemma rN [forward_format, dest]: "x \<in> car \<Longrightarrow> op x (op x x) \<in> car"
+  by (blast intro: closed[OF mon_axiom])
+end
+
+end
+
+text \<open>Facts that a block stores as they are: with the tag and without, written with the major
+  premise first; declared in the block of another concept; with a first concept premise of the
+  base concept; with one concept premise, which the part that simp matches does not have\<close>
+
+lemma tW [consumes 1, case_names sq, forward_format]:
+  "x \<in> mon.car S \<Longrightarrow> mon S \<Longrightarrow> hm T \<Longrightarrow> (mon.op S x x \<in> mon.car S \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast dest: memD)
+lemma tV [consumes 1, case_names sq]:
+  "x \<in> mon.car S \<Longrightarrow> mon S \<Longrightarrow> hm T \<Longrightarrow> (mon.op S x x \<in> mon.car S \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast dest: memD)
+
+lemma tHm [consumes 1, case_names sq, forward_format]:
+  "x \<in> mon.car S \<Longrightarrow> mon S \<Longrightarrow> hm T \<Longrightarrow> (mon.op S (mon.e S) x \<in> mon.car S \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: mon.closed mon.e_in)
+lemma nHm [consumes 1, case_names sq]:
+  "mon S \<Longrightarrow> hm T \<Longrightarrow> x \<in> mon.car S \<Longrightarrow> (mon.op S x (mon.e S) \<in> mon.car S \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: mon.closed mon.e_in)
+
+lemma tB [forward_format]:
+  "x \<in> mon.car S \<Longrightarrow> concept (K :: 'b mon) \<Longrightarrow> mon S \<Longrightarrow> mon.op S x (mon.op S x x) \<in> mon.car S"
+  by (blast intro: mon.closed)
+
+axiomatization Pt :: "'a \<Rightarrow> bool" where Pt_mon: "mon S \<Longrightarrow> x \<in> mon.car S \<Longrightarrow> Pt x"
+
+lemma tS [forward_format]: "x \<in> mon.car S \<Longrightarrow> mon S \<Longrightarrow> Pt x = True"
+  by (simp add: Pt_mon[of S])
+
+declare (in mon) tW [concept_export]
+declare (in mon) tV [concept_export]
+declare (in hm) tHm [concept_export]
+declare (in hm) nHm [concept_export]
+declare (in mon) tB [concept_export]
+declare (in mon) tS [simp]
+
+text \<open>An assumption of a header with the tag\<close>
+
+concept 'a hq = qc :: "'a set" + qo :: "'a \<Rightarrow> 'a"
+  + assumes qa [forward_format, dest]: "x \<in> qc \<Longrightarrow> qo x \<in> qc"
+    and qb [dest]: "x \<in> qc \<Longrightarrow> qo (qo x) \<in> qc"
+
+axiomatization Eq :: "nat set" where Eq_Suc: "x \<in> Eq \<Longrightarrow> Suc x \<in> Eq"
+
+concept_instance zq: "nat hq" where qc = "Eq" (transparent) qo = "Suc" (transparent)
+  by (auto intro: Eq_Suc)
+
+ML \<open>
+  type note = Concept_Import.note;
+
+  (*the notes of the concept c with the name b, as a site binds it*)
+  fun notes_named thy c b =
+    Concept_Import.notes_of thy (Sign.intern_const thy c)
+    |> filter (fn {binding, ...}: note =>
+      (case binding of SOME b' => Binding.long_name_of b' = b | NONE => false));
+
+  (*its one note that is no deletion: its concept premise first and the tag*)
+  fun noted_in_front ctxt c b positions =
+    (case notes_named (Proof_Context.theory_of ctxt) c b |> filter_out (fn {sources, ...}: note =>
+        exists Concept_Import.is_deletion sources) of
+      [{rule, ...}: note] =>
+        Concept.concept_positions ctxt rule = positions andalso Rule_Cases.is_forward_format rule
+    | _ => false);
+
+  fun fixed_point ctxt th = Thm.eq_thm_prop (th, Rule_Cases.in_forward_format ctxt th);
+
+  fun in_claset ctxt th =
+    not (null (Classical.dest_decls ctxt (fn (th', _) => Thm.eq_thm_prop (th, th'))));
+
+  fun schematic_prop ctxt = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
+
+  val ctxt = \<^context>;
+  val get = check_get ctxt;
+
+  (*q behind the major premises*)
+  val _ = get "zc.mon.iC, q concept zc" @{thm zc.mon.iC}
+    {positions = [2], consumes = 2, own_consumes = 1, cases = ["sq", "other"]};
+  val _ = get "hm.M.mon.iC, q hm ?S" @{thm hm.M.mon.iC}
+    {positions = [2], consumes = 2, own_consumes = 1, cases = ["sq", "other"]};
+  val _ = check "zc.mon.iD: q behind the major premise"
+    (Concept.concept_positions ctxt @{thm zc.mon.iD} = [2] andalso Thm.nprems_of @{thm zc.mon.iD} = 2);
+  val _ = check "zc.mon.iC, hm.M.mon.iC, zc.mon.iD: the tag, in forward format"
+    (forall (fn th => Rule_Cases.is_forward_format th andalso fixed_point ctxt th)
+      @{thms zc.mon.iC hm.M.mon.iC zc.mon.iD});
+  val _ = check "the note of hm that the view gives: hm ?S first, the tag"
+    (noted_in_front ctxt "hm" "M.mon.iC" [1]);
+
+  (*every copy with the tag that a site holds, that of an untagged twin beside it too*)
+  val held =
+    Concept_Import.site_names \<^theory>
+    |> maps (Concept_Import.copies_at \<^theory> #> maps (fn {held, ...}: Concept_Import.copy => held))
+    |> filter Rule_Cases.is_forward_format;
+  val bad = filter_out (fixed_point ctxt) held;
+  val _ = List.app (fn th => out ("     not in forward format: " ^
+    Syntax.string_of_term ctxt (Thm.prop_of th))) bad;
+  val _ = check ("the copies with the tag at the sites are in forward format: " ^
+      string_of_int (length held) ^ " copies")
+    (not (null held) andalso null bad);
+
+  (*uses with the major fact alone, and OF by position*)
+  val ctxt = fixed [("x", \<^typ>\<open>nat\<close>)] \<^context>;
+  val x_od = assumed ctxt "x \<in> Od";
+  val is_zc = is_concept_goal ctxt \<^const_name>\<open>concept\<close>;
+  val st = run ctxt [x_od] "cases rule: zc.mon.iC" ["Q (x::nat) :: bool"];
+  val _ = check "cases rule: zc.mon.iC with x in Od: concept zc first, the cases sq, other"
+    ((case subgoals st of [p, _, _] => is_zc p | _ => false) andalso case_names st = ["sq", "other"]);
+  val _ = check "rule zc.mon.iD with x in Od: the subgoal concept zc alone"
+    (case subgoals (run ctxt [x_od] "rule zc.mon.iD" ["x + x \<in> Od"]) of
+      [p] => is_zc p
+    | _ => false);
+  val _ = check "zc.mon.iD[OF x in Od]: concept zc left"
+    (case Thm.prems_of (@{thm zc.mon.iD} OF [x_od]) of [p] => is_zc p | _ => false);
+  val ctxt = fixed [("T", \<^typ>\<open>nat hm\<close>), ("x", \<^typ>\<open>nat\<close>)] \<^context>;
+  val x_m = assumed ctxt "x \<in> mon.car (hm.M T)";
+  val st = run ctxt [x_m] "cases rule: hm.M.mon.iC" ["Q (x::nat) :: bool"];
+  val _ = check "cases rule: hm.M.mon.iC with x in car: hm T first, the cases sq, other"
+    ((case subgoals st of
+      [p, _, _] => is_concept_goal ctxt \<^const_name>\<open>hm\<close> p
+    | _ => false) andalso case_names st = ["sq", "other"]);
+\<close>
+
+ML \<open>
+  val ctxt = \<^context>;
+  (*xOF at a fact with a premise that is no concept fact: as OF puts it*)
+  val th = @{thm mon.fC[xOF _ hG]};
+  val _ = check "mon.fC[xOF _ hG]: 0 < n behind the major premise, as mon.fC[OF _ hG]"
+    (Pattern.matches \<^theory> (Thm.prop_of th, Thm.prop_of @{thm mon.fC[OF _ hG]}) andalso
+      Pattern.matches \<^theory> (Thm.prop_of @{thm mon.fC[OF _ hG]}, Thm.prop_of th) andalso
+      Rule_Cases.is_forward_format th);
+  val _ = check_get ctxt "mon.fC[xOF _ hG]" th
+    {positions = [], consumes = 2, own_consumes = 2, cases = ["sq", "other"]};
+  val ctxt = fixed [("x", \<^typ>\<open>nat\<close>), ("n", \<^typ>\<open>nat\<close>)] \<^context>;
+  val x_g = assumed ctxt "x \<in> mon.car (G n)";
+  val pos = \<^prop>\<open>0 < (n::nat)\<close>;
+  val st = run ctxt [x_g] "cases rule: mon.fC[xOF _ hG]" ["Q (x::nat) :: bool"];
+  val _ = check "cases rule: mon.fC[xOF _ hG] with x in car: 0 < n first, the cases sq, other"
+    ((case subgoals st of [p, _, _] => p aconv pos | _ => false) andalso
+      case_names st = ["sq", "other"]);
+  val _ = check "drule mon.fD[xOF _ hG]: 0 < n left"
+    (case subgoals (run ctxt [] "drule mon.fD[xOF _ hG]"
+        ["x \<in> mon.car (G n) \<Longrightarrow> mon.op (G n) x x \<in> mon.car (G n)"]) of
+      p :: _ => Logic.strip_assums_concl p aconv pos
+    | [] => false);
+\<close>
+
+context fixes n :: nat
+begin
+ML \<open>
+  (*of_concept at a fact with a premise: the same*)
+  val ctxt = fixed [("x", \<^typ>\<open>nat\<close>)] \<^context>;
+  val th = @{thm mon.fC[of_concept "mon (G n)"]};
+  val _ = check "mon.fC[of_concept \"mon (G n)\"]: x in car (G n), then 0 < n"
+    (case Thm.prems_of th of
+      a :: b :: _ => a aconv schematic_prop ctxt "?x \<in> mon.car (G n)" andalso b aconv \<^prop>\<open>0 < n\<close>
+    | _ => false);
+  val st = run ctxt [assumed ctxt "x \<in> mon.car (G n)"]
+    "cases rule: mon.fC[of_concept \"mon (G n)\"]" ["Q (x::nat) :: bool"];
+  val _ = check "cases rule: mon.fC[of_concept \"mon (G n)\"] with x in car: 0 < n first"
+    ((case subgoals st of [p, _, _] => p aconv \<^prop>\<open>0 < n\<close> | _ => false) andalso
+      case_names st = ["sq", "other"]);
+\<close>
+end
+
+ML \<open>
+  val ctxt = \<^context>;
+  (*a block result with two concept premises is a note, with copies*)
+  val _ = check "fH2: a note of mon, mon ?S first, the tag" (noted_in_front ctxt "mon" "fH2" [1, 3]);
+  val _ = get "zc.mon.fH2" @{thm zc.mon.fH2}
+    {positions = [2, 3], consumes = 3, own_consumes = 1, cases = ["sq"]};
+  val _ = check "fH2: copies at ze, zc and hm.M, in forward format"
+    (forall (fixed_point ctxt) @{thms ze.mon.fH2 zc.mon.fH2 hm.M.mon.fH2});
+  val _ = check "fI2: a note of mon, mon ?S first, the tag" (noted_in_front ctxt "mon" "fI2" [1, 4]);
+  (*a result in a context inside the block, a header assumption*)
+  val _ = check "rN: a note of mon, mon ?S first, the tag" (noted_in_front ctxt "mon" "rN" [1]);
+  val _ = check "rN: its copy at ze" (Thm.nprems_of @{thm ze.mon.rN} = 2);
+  val _ = check "qa: a note of hq, hq ?S first, the tag" (noted_in_front ctxt "hq" "qa" [1]);
+  val _ = check "qa: its copy at zq, declared dest"
+    (Thm.prop_of @{thm zq.hq.qa} aconv schematic_prop ctxt "?x \<in> Eq \<Longrightarrow> Suc ?x \<in> Eq" andalso
+      in_claset ctxt @{thm zq.hq.qa});
+  (*facts stored as they are*)
+  val _ = check "tW, the tag, x first: a note of mon" (noted_in_front ctxt "mon" "tW" [1, 3]);
+  val _ = check "tV, no tag, x first: no note" (null (notes_named \<^theory> "mon" "tV"));
+  val _ = check "tHm, declared in hm: a note of mon" (noted_in_front ctxt "mon" "tHm" [1, 3]);
+  val _ = check "nHm, declared in hm: a note of mon" (length (notes_named \<^theory> "mon" "nHm") = 1);
+  val _ = check "tB, concept ?K first: no note"
+    (null (notes_named \<^theory> "mon" "tB") andalso null (notes_named \<^theory> "hm" "tB"));
+  val _ = check "tS, one concept premise: a note of mon, its copy at ze"
+    (noted_in_front ctxt "mon" "tS" [1] andalso
+      Thm.prop_of @{thm ze.mon.tS} aconv schematic_prop ctxt "?x \<in> Ev \<Longrightarrow> Pt ?x");
+\<close>
+
+text \<open>A copy at a view declared again in the block of the host; deletions in a theory and in the
+  block\<close>
+
+declare (in hm) hm.M.mon.fH2 [elim]
+declare (in hm) hm.M.mon.nH2 [elim]
+
+declare mon.fI2 [rule del]
+declare mon.nI2 [rule del]
+declare (in mon) fJ [rule del]
+declare (in mon) nJ [rule del]
+
+ML \<open>
+  val ctxt = \<^context>;
+  val thy = \<^theory>;
+  (*the own notes of hm with elim, not made at a site: the two copies declared again*)
+  val again =
+    Concept_Import.notes_of thy \<^const_name>\<open>hm\<close>
+    |> filter (fn {origin, sources, ...}: note =>
+      is_none origin andalso exists (fn src => #1 (Token.name_of_src src) = "HOL.elim") sources);
+  val _ = check "hm.M.mon.fH2 [elim] in the block of hm: an own note, hm ?S first, the tag"
+    (exists (fn {rule, ...}: note =>
+        Rule_Cases.is_forward_format rule andalso Concept.concept_positions ctxt rule = [1, 3] andalso
+          Thm.concl_of rule aconv Thm.concl_of @{thm hm.M.mon.fH2})
+      again);
+  val _ = check "hm.M.mon.nH2 [elim] in the block of hm: an own note"
+    (exists (fn {rule, ...}: note =>
+        not (Rule_Cases.is_forward_format rule) andalso
+          Thm.concl_of rule aconv Thm.concl_of @{thm hm.M.mon.nH2})
+      again);
+  (*a deletion note of the rule as its note has it*)
+  fun deleted b =
+    (case notes_named thy "mon" b |> filter_out (fn {sources, ...}: note =>
+        exists Concept_Import.is_deletion sources) of
+      [{rule, ...}: note] =>
+        Concept_Import.notes_of thy \<^const_name>\<open>mon\<close>
+        |> exists (fn {sources, rule = rule', ...}: note =>
+          exists Concept_Import.is_deletion sources andalso Thm.eq_thm_prop (rule, rule'))
+    | _ => false);
+  val _ = check "rule del at theory level: deletion notes of fI2 and nI2" (deleted "fI2" andalso deleted "nI2");
+  val _ = check "rule del in the block: deletion notes of fJ and nJ" (deleted "fJ" andalso deleted "nJ");
+\<close>
+
+text \<open>A rule with the tag whose copy at an instance in a concept is withheld: the template rule
+  has the concept premise where it stands in forward format, and its instance at a fact with a
+  premise has that premise there\<close>
+
+concept 'a ws = wc :: "'a set" + wm :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a wg = "'a ws" + wi :: "'a \<Rightarrow> 'a"
+
+consts wP :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
+axiomatization where wP_ws: "ws S \<Longrightarrow> x \<in> ws.wc S \<Longrightarrow> wP x x"
+
+lemma (in ws) tD [forward_format, dest]: "x \<in> wc \<Longrightarrow> wP x x"
+  by (rule wP_ws[OF ws_axiom])
+
+concept_instance (in wg) sub: wg
+  where wc = H (transparent) wm = wm (transparent) wi = wi (transparent)
+  if subset: "H \<subseteq> wc"
+  for H :: "'a set"
+  .
+
+axiomatization tM :: "nat wg" and tF :: "nat set" where tQ: "finite tF \<Longrightarrow> wg (wg.sub tM tF)"
+
+template_instantiation tQ
+
+ML \<open>
+  val ctxt = \<^context>;
+  val _ = check "the template rule of ws.tD: trigger 2"
+    (Template_Rules.rules_of (Context.Proof ctxt)
+      |> exists (fn {binding, trigger, ...} => Binding.long_name_of binding = "ws.tD" andalso trigger = 2));
+  val _ = check "tQ.ws.tD: finite tF behind x in tF"
+    (Thm.prop_of @{thm tQ.ws.tD} aconv schematic_prop ctxt "?x \<in> tF \<Longrightarrow> finite tF \<Longrightarrow> wP ?x ?x");
+  val ctxt' = fixed [("x", \<^typ>\<open>nat\<close>)] ctxt;
+  val _ = check "drule tQ.ws.tD: finite tF left"
+    (case subgoals (run ctxt' [] "drule tQ.ws.tD" ["x \<in> tF \<Longrightarrow> Q x"]) of
+      p :: _ => Logic.strip_assums_concl p aconv \<^prop>\<open>finite tF\<close>
+    | [] => false);
 \<close>
 
 end
