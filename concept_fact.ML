@@ -109,7 +109,7 @@ fun with_assumed_cache subgoal f ctxt x =
 val assumed_by_simp =
   assuming (fn prems =>
     Concept_Type.keep_contextual_simpset
-    #> fold (fn prem => #2 o Simplifier.mksimps_context prem) prems
+    #> fold (fn prem => #2 o Simplifier.mksimps_prem prem) prems
     #> Simplifier.add_prems prems);
 
 (*the handler concept_normalize of the type layer: it assumes the premises of a rule as simp

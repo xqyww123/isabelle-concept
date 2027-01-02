@@ -25,6 +25,11 @@ fun rules ctxt th = map Thm.prop_of (#1 (Simplifier.mksimps_context th ctxt));
 fun rules_without ctxt =
   rules (Simplifier.del_mksimps_handler "concept_normalize" ctxt);
 
+(*the same for a premise that is assumed as the simplifier assumes it*)
+fun prem_rules ctxt th = map Thm.prop_of (#1 (Simplifier.mksimps_prem th ctxt));
+fun prem_rules_without ctxt =
+  prem_rules (Simplifier.del_mksimps_handler "concept_normalize" ctxt);
+
 (*two propositions the same up to the names of their schematic variables*)
 fun same ctxt (t, u) =
   let val thy = Proof_Context.theory_of ctxt
@@ -38,6 +43,7 @@ fun stored_as ctxt th s = stored_as_rules ctxt th [s];
 
 (*the handler leaves th as the simpset without it makes it*)
 fun unchanged ctxt th = eq_list (op aconv) (rules ctxt th, rules_without ctxt th);
+fun unchanged_prem ctxt th = eq_list (op aconv) (prem_rules ctxt th, prem_rules_without ctxt th);
 
 (*whether a simp rule of the context is the proposition s*)
 fun has_simp ctxt s =
@@ -396,7 +402,18 @@ ML_val \<open>
   val assumed =
     Thm.assume (Thm.cterm_of \<^context>
       (NI.prop \<^context> "\<And>x. grp (grp.nrm a x) \<Longrightarrow> tag_w (uu (grp.mon (grp.nrm a x)))"));
-  \<^assert> (NI.unchanged \<^context> assumed)
+  \<^assert> (NI.unchanged_prem \<^context> assumed)
+\<close>
+
+text \<open>the same theorem given as a rule is walked, whatever its hypotheses: the simplifier tells
+  which of the two the handler has got (Simplifier.assuming_prem), the theorem does not\<close>
+
+ML_val \<open>
+  val assumed =
+    Thm.assume (Thm.cterm_of \<^context>
+      (NI.prop \<^context> "\<And>x. grp (grp.nrm a x) \<Longrightarrow> tag_w (uu (grp.mon (grp.nrm a x)))"));
+  \<^assert> (eq_list (NI.same \<^context>) (NI.rules \<^context> assumed,
+    [NI.prop \<^context> "grp (grp.nrm a ?x) \<Longrightarrow> tag_w (uu (grp.mon (grp.subg a ?x))) \<equiv> True"]))
 \<close>
 
 text \<open>an assumed premise that is an if simp cannot decide keeps its branches as written: the rule
@@ -412,12 +429,20 @@ proof -
   show True ..
 qed
 
-text \<open>the same premise from an assumption of the context, as using inserts it, is walked: simp
-  (no_asm_simp) proves the goal\<close>
+text \<open>the same premise from an assumption of the context, as using inserts it, is a premise that
+  simp assumes too: simp proves the goal, simp (no_asm_simp) does not; given as a rule, simp add: H,
+  it is walked, and simp (no_asm_simp) proves the goal\<close>
 
 lemma assumes F: "grp (grp.nrm a b)" and H: "tag_k (uu (grp.mon (grp.nrm a b)))"
   shows "tag_k (uu (grp.mon (grp.subg a b)))"
-  using H by (simp (no_asm_simp))
+proof -
+  ML_val \<open>
+    \<^assert> (not (NI.proves (fn ctxt => Method.insert_tac ctxt @{thms H} THEN' asm_simp_tac ctxt)
+      \<^context> "tag_k (uu (grp.mon (grp.subg a b)))"))
+  \<close>
+  have "tag_k (uu (grp.mon (grp.subg a b)))" using H by simp
+  show ?thesis by (simp (no_asm_simp) add: H)
+qed
 
 text \<open>simp only: keeps the rule as written\<close>
 

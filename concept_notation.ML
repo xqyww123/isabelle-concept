@@ -2728,6 +2728,35 @@ fun earlier_sources thy (sources: source list) cands =
       then acc else acc @ [c];
   in fold add cands [] end;
 
+(*The candidates of the sources for a bare name, without those whose term Isabelle's reading of the
+  name (own) applies to more arguments (2.4): own is then an abbreviation, its right-hand side that
+  term, at a type that unifies, with further arguments.  So reads a constant that uses variables of
+  an unnamed context, where they are fixed (Concept_Package.declare_const); where only some of them
+  are, the abbreviation abstracts over the others, which eta-contraction removes.  A candidate is
+  compared below its abstractions, those over its copies, as an entry without the structure is one
+  term on all structures of a type.  Below an abstraction of the entry itself its variable is
+  loose, a constant function aside, so the term is no part u of the closed right-hand side, and no
+  type is asked.*)
+fun not_applied_here ctxt key (own: candidate list) (cands: candidate list) =
+  (case (cands, is_symbol_key key, own) of
+    (_ :: _, false, [{term = Const (c, _), ...}]) =>
+      (case try (Consts.the_abbreviation (Proof_Context.consts_of ctxt)) c of
+        SOME (_, rhs) =>
+          let
+            val thy = Proof_Context.theory_of ctxt;
+            fun applies (u $ _) t =
+                  Term.aconv_untyped (u, t) andalso
+                    is_some (unifier thy (fastype_of u, fastype_of t)) orelse
+                  applies u t
+              | applies _ _ = false;
+            val rhs' = Envir.eta_contract rhs;
+          in
+            cands |> filter_out (fn {term, ...}: candidate =>
+              applies rhs' (Term.strip_abs_body term))
+          end
+      | NONE => cands)
+  | _ => cands);
+
 (*the candidates of the key from the sources, then, with default, from Isabelle's default
   structure, then own, what the type has of its own (6.1)*)
 fun candidates ctxt default (own: candidate list) (sources: source list) key
@@ -2737,12 +2766,13 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
     val of_sources =
       source_candidates ctxt close_over sources key @
       (if default then default_candidates ctxt key (length sources) else []);
-    (*the copies: those of each source that gave a candidate, in source order*)
+    (*a candidate that own applies further still hides those of later sources at its type*)
+    val of_sources' = earlier_sources thy sources of_sources |> not_applied_here ctxt key own;
+    (*the copies: those of each source that gives a candidate, in source order*)
     val copied =
       sources |> map_index I |> map_filter (fn (i, {structure_term = {copies, ...}, ...}: source) =>
-        if not (null copies) andalso exists (fn c => #source c = SOME i) of_sources
+        if not (null copies) andalso exists (fn c => #source c = SOME i) of_sources'
         then SOME (i, copies) else NONE);
-    val of_sources' = earlier_sources thy sources of_sources;
     val of_type = own;
     (*every candidate closed over all the copies: one from a source with copies takes its own
       slots; the other slots are vacuous, of the types of their copies, apart, their parameters

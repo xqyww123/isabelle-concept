@@ -6250,7 +6250,7 @@ fun work_of_premise ctxt P () : premise_work option =
     val data0 as (tab0, seen0, facts0) = data_of ctxt0;
     fun assumed () =
       let val (asm, ctxt1) = Thm.assume_hyps (Thm.cterm_of ctxt0 P) ctxt0
-      in #2 (Simplifier.mksimps_context asm ctxt1) end;
+      in #2 (Simplifier.mksimps_prem asm ctxt1) end;
   in
     (case Exn.result assumed () of
       Exn.Res ctxt2 =>

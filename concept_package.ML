@@ -16,19 +16,23 @@ sig
   (*the morphism by which a fact and the arguments of its attributes leave a context that
     assumes A.  A fact with no hyps leaves as it is, its fixed variables made schematic: a caller
     may export its theorems by its own means first*)
-  val leaving: cterm option -> {export: morphism, as_it_is: morphism} -> morphism
+  val leaving: Proof.context -> term option -> {export: morphism, as_it_is: morphism} -> morphism
   val transform: morphism -> Attrib.fact list -> T
   (*from the working context of a block that assumes A to the theory*)
-  val morphism: cterm option -> local_theory -> morphism
+  val morphism: term option -> local_theory -> morphism
   (*the facts of a block that assumes A: their local forms, for the caller, and their global
     forms*)
-  val export: cterm option -> Attrib.fact list -> local_theory ->
+  val export: term option -> Attrib.fact list -> local_theory ->
     (Attrib.fact list * T) * local_theory
   (*the premises that leaving puts in front of a fact that exists already in a context that
     assumes A; NONE where it leaves as a result*)
   val existing_premises: term option -> thm -> cterm list option
   (*the assumptions that export makes premises of a result, in order*)
   val result_premises: local_theory -> cterm list
+  (*from the working context to a level, of a block that assumes A, that keeps local forms*)
+  val to_level: term option -> local_theory -> Proof.context -> morphism
+  (*facts whose attributes go on to the consumes of their stored form, as in store*)
+  val concept_consumes: Attrib.fact list -> Attrib.fact list
   val dest: T -> Attrib.fact list
   val store: string -> T -> theory -> (string * thm list) list * theory
   val declare: string -> T -> Proof.context -> Proof.context
@@ -1550,8 +1554,8 @@ fun regroup facts evaluated =
       let val (decls, (_, fact)) = split_last group in decls @ [((b, []), fact)] end;
   in map2 rebind facts (rev groups) end;
 
-(*where the attributes of a result are evaluated on its local form (evaluate, and the local
-  results of notes): the assumptions, as stated, that its export puts in front of it, in order
+(*where the attributes of a result are evaluated before its export (evaluate): the assumptions, as
+  stated, that the export puts in front of it, in order; its hyps do not say them yet
   (coming_premises, below)*)
 structure Coming_Premises = Proof_Data(type T = cterm list lazy option; fun init _ = NONE);
 val put_coming_premises = Coming_Premises.put o SOME o Lazy.value;
@@ -1589,12 +1593,25 @@ fun shift_consumes n th =
   if AList.defined (op =) (Thm.get_tags th) "consumes"
   then Rule_Cases.add_consumes n th else th;
 
-(*th' made of th with n premises put in front as it leaves a block: the case tags of th, its
-  consumes counting them, and where th carries the tag of forward_format its concept premises
-  behind its major premises again, the tag kept*)
-fun put_in_front get_ctxt n th th' =
-  th' |> Rule_Cases.save th |> shift_consumes n
-  |> Rule_Cases.is_forward_format th ? Rule_Cases.in_forward_format (get_ctxt ());
+(*th' is made of th, as it leaves a context, with premises put in front: those of them that are
+  no concept premises are marked for the attributes still to run, whose consumes counts the
+  premises of th (Rule_Cases.context_prems)*)
+fun mark_in_front ctxt th th' =
+  let
+    fun marked n =
+      1 upto n |> subtract (op =) (Concept.concept_positions ctxt th') |> length;
+    val n = Thm.nprems_of th' - Thm.nprems_of th;
+  in
+    Rule_Cases.put_context_prems (Rule_Cases.context_prems th + (if n = 0 then 0 else marked n)) th'
+  end;
+
+(*the same, with the case tags of th, its consumes counting the premises put in front; where th
+  carries the tag of forward_format its concept premises go behind its major premises again, the
+  tag kept*)
+fun put_in_front ctxt th th' =
+  th' |> Rule_Cases.save th |> shift_consumes (Thm.nprems_of th' - Thm.nprems_of th)
+  |> mark_in_front ctxt th
+  |> Rule_Cases.is_forward_format th ? Rule_Cases.in_forward_format ctxt;
 
 
 (* facts in their global forms *)
@@ -1623,61 +1640,50 @@ fun existing_premises A th =
       if forall (fn h' => Thm.term_of h' aconv A') hyps then SOME [h] else NONE
   | _ => NONE);
 
-(*such a fact as it leaves: with no hyps, as it is; with A alone, A made a premise again, behind
-  the major premises where the fact carries the tag of forward_format*)
-fun existing get_ctxt A th =
-  (case existing_premises (Option.map Thm.term_of A) th of
-    SOME [] => SOME th
-  | SOME [A'] => SOME (put_in_front get_ctxt 1 th (Thm.implies_intr A' th))
-  | _ => NONE);
-
-(*by which a fact and the arguments of its attributes leave a context that assumes A: a fact
-  that existing takes as it gives it, its fixed variables made schematic by as_it_is;
-  everything else by export*)
-fun leaving A {export, as_it_is} =
+(*by which a fact and the arguments of its attributes leave the working context of a block that
+  assumes A: a fact that existing_premises takes by as_it_is, its premise put in front by
+  introduce; any other by export; either way with its case tags and its name.  Everything else
+  leaves by standard, the standard morphism*)
+fun leaving_by ctxt introduce A {standard, export, as_it_is} =
   Morphism.morphism "Concept_Package.Global_Facts.leaving"
-   {binding = [K (Morphism.binding export)],
-    typ = [K (Morphism.typ export)],
-    term = [K (Morphism.term export)],
-    fact = [fn thy => map (fn th =>
-      (case
-        existing
-          (fn () => Proof_Context.init_global (the_default (Thm.theory_of_thm th) thy)) A th
-       of
-        SOME th' => Rule_Cases.save th' (Morphism.thm as_it_is th')
-      | NONE => Morphism.thm export th))]};
+   {binding = [K (Morphism.binding standard)],
+    typ = [K (Morphism.typ standard)],
+    term = [K (Morphism.term standard)],
+    fact = [K (map (fn th =>
+      (case existing_premises A th of
+        SOME premises => as_it_is (introduce premises th)
+      | NONE => export th)
+      |> put_in_front ctxt th |> save_hint th))]};
+
+val introduce = fold_rev Thm.implies_intr;
+
+fun leaving ctxt A {export, as_it_is} =
+  leaving_by ctxt introduce A
+   {standard = export, export = Morphism.thm export, as_it_is = Morphism.thm as_it_is};
+
+(*the same to a level that keeps local forms (notes): it assumes A as well, so a fact that
+  existing_premises takes keeps its hyp; as_it_is is export with the assumptions put aside.
+  Theorems go as by the standard morphism, which would make contexts for each of them*)
+fun to_level A lthy ctxt =
+  let
+    fun export (inner, outer) =
+      singleton (Proof_Context.export inner outer) #> Goal.norm_result outer;
+  in
+    leaving_by ctxt (K I) A
+     {standard = Local_Theory.standard_morphism lthy ctxt,
+      export = export (lthy, ctxt),
+      as_it_is =
+        #1 (Assumption.suspend_result Local_Defs.is_def_assms apply2 (`export) (lthy, ctxt))}
+  end;
 
 (*the standard morphism from the working context of a block to the theory, with as_it_is the
   same export with the assumptions put aside*)
 fun morphism A lthy =
-  leaving A
+  leaving lthy A
    {export = Local_Theory.standard_morphism_theory lthy,
     as_it_is =
       #1 (Local_Theory.global_form_result (`Local_Theory.standard_morphism_theory) lthy)}
   |> Morphism.set_context' lthy;
-
-(*a theorem of a block to its local and its global form: the stock export makes each
-  assumption of the context a premise.  Under the mark of declaring again, a theorem that
-  existing takes is stored as it gives it, by the same export with the assumptions put aside,
-  which only makes the fixed variables schematic, and keeps its name, which a fact declared
-  again without a name has no other (the command declare).  A result just proved has all the
-  assumptions as hyps or only those it uses, as its proof was forked or not.  A theorem with the
-  tag of forward_format leaves with its concept premises behind its major premises again, the
-  assumptions put in front counted by its consumes*)
-fun export_thm A (name_pos, th) lthy =
-  (case (if Local_Theory.redeclaring lthy then existing (K lthy) A th else NONE) of
-    SOME th' =>
-      Local_Theory.global_form_result (Generic_Target.thm_definition (name_pos, th')) lthy
-      |>> (fn (_, global) =>
-        (Global_Theory.name_thm Global_Theory.unofficial2 name_pos th,
-          Rule_Cases.save th' global |> save_hint th))
-  | NONE =>
-      Generic_Target.thm_definition (name_pos, th) lthy
-      |> (fn ((local_form, global), lthy') =>
-        ((local_form,
-          if Rule_Cases.is_forward_format th then
-            put_in_front (K lthy') (Thm.nprems_of global - Thm.nprems_of th) th global
-          else global), lthy')));
 
 (*the assumptions of lthy that the export of a result makes its premises
   (Generic_Target.thm_definition), in order*)
@@ -1686,16 +1692,47 @@ fun result_premises lthy =
     Drule.dummy_thm
   |> #1 |> #2 |> map Thm.cprop_of;
 
+(*a theorem of a block to its local and its global form: the stock export makes each
+  assumption of the context a premise.  Under the mark of declaring again, a theorem that
+  existing_premises takes is stored with that premise, by the same export with the assumptions
+  put aside, which only makes the fixed variables schematic; and every theorem keeps its case
+  tags and its name, which a fact declared again without a name has no other (the command
+  declare).  A result just proved has all the assumptions as hyps or only those it uses, as its
+  proof was forked or not; one declared again, whose hyps are kept as they are, gets all of them:
+  so on every level the hyps tell it from a theorem that existing_premises takes
+  (coming_premises).  A theorem with the tag of forward_format leaves with its concept premises
+  behind its major premises again, the assumptions put in front counted by its consumes.
+  premises: what result_premises gives, lazy*)
+fun export_thm A premises (name_pos, th) lthy =
+  let
+    fun export th0 = Generic_Target.thm_definition (name_pos, th0);
+    fun finish front = apsnd (front lthy th);
+  in
+    if Local_Theory.redeclaring lthy then
+      (case existing_premises A th of
+        SOME premises =>
+          Local_Theory.global_form_result (export (introduce premises th)) lthy |>> apfst (K th)
+      | NONE => export th lthy |>> apfst (K (fold Thm.weaken (Lazy.force premises) th)))
+      |>> finish put_in_front
+      |>> (fn (local_th, global) =>
+        (Global_Theory.name_thm Global_Theory.unofficial2 name_pos local_th, save_hint th global))
+    else
+      export th lthy
+      |>> finish (if Rule_Cases.is_forward_format th then put_in_front else mark_in_front)
+  end;
+
 (*the theorems by export_thm, the arguments of the attributes by morphism, both of the same A
   and lthy; the values of the arguments from index 0, as the theorems are (zero)*)
 fun export A facts lthy =
   let
     val psi = morphism A lthy;
+    val premises = Lazy.lazy (fn () => result_premises lthy);
     val (exported, lthy') =
       (facts, lthy) |-> fold_map (fn (a, thms) => fn lthy1 =>
         let val thms' = Thm_Name.expr (Local_Theory.full_name_pos lthy1 (#1 a)) thms in
           lthy1
-          |> fold_map (fn (args, atts) => fold_map (export_thm A) args #>> rpair atts) thms'
+          |> fold_map (fn (args, atts) =>
+            fold_map (export_thm A premises) args #>> rpair atts) thms'
           |>> pair a
         end);
     val global =
@@ -1707,18 +1744,22 @@ fun export A facts lthy =
 fun dest (Global facts) = facts;
 
 (*After the attributes: a rule with case names and without consumes gets as its consumes the
-  concept premises in front of its first own premise, as the methods read it
-  (Rule_Cases.concept_get); Rule_Cases.get would take them for cases*)
+  premises in front of its first own premise, or behind those of the unnamed contexts, as the
+  methods read it (Rule_Cases.concept_get); Rule_Cases.get would take them for cases.  The mark
+  of the unnamed contexts goes: a consumes written later on the fact counts the premises as they
+  are.  A copy that an attribute took (named_theorems) keeps the mark*)
 val concept_consumes =
-  Attrib.internal \<^here> (fn _ => Thm.rule_attribute [] (fn context => fn th =>
-    if AList.defined (op =) (Thm.get_tags th) "case_names" then
-      let val k = #consumes (Rule_Cases.concept_get (Context.proof_of context) th)
-      in if Rule_Cases.get_consumes th = k then th else Rule_Cases.put_consumes (SOME k) th end
-    else th));
+  let
+    val complete =
+      Attrib.internal \<^here> (fn _ => Thm.rule_attribute [] (fn context => fn th =>
+        (if AList.defined (op =) (Thm.get_tags th) "case_names" then
+           let val k = #consumes (Rule_Cases.concept_get (Context.proof_of context) th)
+           in if Rule_Cases.get_consumes th = k then th else Rule_Cases.put_consumes (SOME k) th end
+         else th)
+        |> Rule_Cases.put_context_prems 0));
+  in map (apfst (apsnd (fn atts => atts @ [complete]))) end;
 
-fun store kind (Global facts) =
-  Attrib.global_notes kind
-    ((map o apsnd o map o apsnd) (fn atts => atts @ [concept_consumes]) facts);
+fun store kind (Global facts) = Attrib.global_notes kind (concept_consumes facts);
 
 (*under no name: the name is bound in the theory alone*)
 fun declare kind (Global facts) =
@@ -1894,7 +1935,7 @@ fun define b {context = header_ctxt, S, substitution} (scopes, bindings)
       let
         val thy_ctxt = Proof_Context.init_global thy1;
         val leave =
-          Global_Facts.leaving (SOME assumption)
+          Global_Facts.leaving thy_ctxt (SOME (Thm.term_of assumption))
            {export = Proof_Context.export_morphism ctxt2 thy_ctxt,
             as_it_is = Variable.export_morphism ctxt2 thy_ctxt}
           |> Morphism.set_context thy1;
@@ -2225,10 +2266,6 @@ fun qualifiers thy name = lookup_chain thy (concept_block thy name);
 fun registered whose f =
   (case whose of Concept_Block {concept, ...} => f concept | Instance_Context _ => I);
 
-(*the assumption of a block in lthy, where it has one*)
-fun assumption_of ({whose, ...}: block) lthy =
-  Option.map (Thm.cterm_of lthy) (assumption_prop whose);
-
 
 (* notes *)
 
@@ -2301,39 +2338,82 @@ fun check_not_concept what b ctxt =
 val check_instance_name = check_not_concept "an instance";
 val check_family_name = check_not_concept "a family";
 
-(*the facts of a block are stored in the theory in their global forms and bound nowhere else;
-  the caller gets the local forms, as from the stock notes*)
-fun notes (block as {whose, ...}: block) kind facts lthy =
+(*the working context as its innermost level has it: without what the command at hand has added,
+  as the local definition of Generic_Target.define*)
+val innermost = Local_Theory.begin_nested #> #2 #> Local_Theory.end_nested;
+
+(*the levels of lthy, by their number in map_contexts and their context, that keep local forms:
+  those that assume or define more than the bottom of the block, also where global_form has put
+  that aside for the command at hand; the working context as the innermost level.  Not for the
+  theory, whose context lacks what the bottom assumes*)
+fun keeps_local_forms lthy =
+  let
+    val assms_of = Assumption.local_assms_of o Assumption.resume_all;
+    val bottom = Assumption.resume_all (Local_Theory.target_of lthy);
+    fun assumes_more ctxt = not (null (assms_of ctxt bottom));
+    val working = assumes_more (innermost lthy);
+  in fn level => if level = Local_Theory.level lthy then K working else assumes_more end;
+
+(*the facts of a block are stored in the theory in their global forms.  A level that keeps local
+  forms gets them as Isabelle exports them to it, under their names, what the attributes declare
+  with them; the other levels what the attributes declare with the global forms, and no name but
+  a private one.  The caller gets the local forms, as from the stock notes*)
+fun notes ({whose, ...}: block) kind facts lthy =
   let
     val _ =
       (case whose of
         Concept_Block {concept, ...} => check_fact_names concept facts lthy
       | Instance_Context _ => ());
-    (*the attributes once, in the block: those that change a theorem act on the statement as it
-      is handed in*)
-    val assumption = assumption_of block lthy;
-    (*a result just proved; a fact declared again is answered by its theorem (coming_premises)*)
+    (*a result just proved; every other theorem answers itself (coming_premises)*)
     val coming =
       if Local_Theory.redeclaring lthy then I
       else Coming_Premises.put (SOME (Lazy.lazy (fn () => Global_Facts.result_premises lthy)));
+    (*the attributes once, in the block: those that change a theorem act on the statement as it
+      is handed in*)
     val groups = facts |> Attrib.map_thms (Goal.norm_result lthy) |> evaluate (coming lthy);
     val ((local_facts, global_facts), lthy1) =
-      Global_Facts.export assumption (flat groups) lthy;
-    (*what the caller gets: the local forms with the remaining attributes applied, in a copy of
-      the context that is dropped*)
-    val local_results =
-      #1 (Attrib.local_notes kind local_facts (coming (Context_Position.not_really lthy1)));
-    (*the global forms, stored in the theory; what their attributes declare, the same at every
-      level*)
+      Global_Facts.export (assumption_prop whose) (flat groups) lthy;
     val (stored, lthy2) =
       lthy1 |> Local_Theory.background_theory_result (Global_Facts.store kind global_facts);
-    val lthy3 = lthy2 |> Local_Theory.map_contexts (K (Global_Facts.declare kind global_facts));
-    val results =
-      unflat groups (map2 (fn (a, _) => fn (_, ths) => (a, ths)) stored local_results)
-      |> map List.last;
+
+    val keeps_local = keeps_local_forms lthy2;
+    val working = Local_Theory.level lthy2;
+    val is_local = keeps_local working lthy2;
+    fun note_local ctxt =
+      Attrib.local_notes kind
+        (Attrib.transform_facts (Global_Facts.to_level (assumption_prop whose) lthy2 ctxt)
+           local_facts
+         |> Global_Facts.concept_consumes) ctxt
+      |> #2;
+    (*a private name cannot be read from the theory: the nested levels bind it, in its scope*)
+    fun private_name b =
+      let val b' = Name_Space.transform_binding (Proof_Context.naming_of lthy2) b in
+        if #restriction (Binding.name_spec [] [] b') = SOME true then b' else Binding.empty
+      end;
+    fun declare_global level =
+      if level = 0 then Global_Facts.declare kind global_facts
+      else
+        #2 o Attrib.local_notes kind
+          (Global_Facts.dest global_facts |> (map o apfst o apfst) private_name
+            |> Global_Facts.concept_consumes);
+    val lthy3 =
+      lthy2 |> Local_Theory.map_contexts (fn level => fn ctxt =>
+        if level = working andalso is_local then ctxt
+        else if keeps_local level ctxt then note_local ctxt else declare_global level ctxt);
+    (*the working context, where it keeps local forms, gets them as they are; else the caller gets
+      them with the remaining attributes applied, in a copy of the context that is dropped; each
+      under the name that reads it back in the working context*)
+    val (results0, lthy4) =
+      if is_local then Attrib.local_notes kind local_facts lthy3
+      else
+        (map2 (fn (((b, _), _), (global_name, _)) => fn (name, ths) =>
+            (if Binding.is_empty (private_name b) then global_name else name, ths))
+          (local_facts ~~ stored)
+          (#1 (Attrib.local_notes kind local_facts (Context_Position.not_really lthy1))), lthy3);
+    val results = map List.last (unflat groups results0);
   in
     (results,
-      lthy3 |> registered whose (fn concept => fn lthy' =>
+      lthy4 |> registered whose (fn concept => fn lthy' =>
         Noted.invoke (Context.Proof lthy')
           {concept = concept, kind = kind,
            facts = as_stored (Global_Facts.dest global_facts) stored} lthy'))
@@ -2344,22 +2424,29 @@ fun notes (block as {whose, ...}: block) kind facts lthy =
 
 (*the data of a package go to the theory and to every level of the block, as in the stock theory
   target, each by the morphism to it; they are not replayed when the block is opened again.  A
-  declaration under the mark of declaring again, a bundle that is defined, goes to each by the
-  one morphism of the block to the theory, as the facts of notes do*)
-fun declaration block (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl lthy =
+  declaration under the mark of declaring again, a bundle that is defined, goes to each as the
+  facts of notes do*)
+fun declaration ({whose, ...}: block) (_: {syntax: bool, pervasive: bool, pos: Position.T}) decl
+    lthy =
   let
-    val phi =
-      if Local_Theory.redeclaring lthy
-      then K (Global_Facts.morphism (assumption_of block lthy) lthy)
-      else Local_Theory.standard_morphism lthy;
+    fun form phi = Morphism.form (Morphism.transform phi decl);
+    val (to_theory, to_level) =
+      if Local_Theory.redeclaring lthy then
+        let
+          val A = assumption_prop whose;
+          val stored = Global_Facts.morphism A lthy;
+          val keeps_local = keeps_local_forms lthy;
+        in
+          (K stored, fn level => fn ctxt =>
+            if keeps_local level ctxt then Global_Facts.to_level A lthy ctxt else stored)
+        end
+      else let val phi = Local_Theory.standard_morphism lthy in (phi, K phi) end;
   in
     lthy
     |> Local_Theory.background_theory (Context.theory_map (fn context =>
-        Morphism.form
-          (Morphism.transform (phi (Proof_Context.init_global (Context.theory_of context))) decl)
-          context))
-    |> Local_Theory.map_contexts (fn _ => fn ctxt =>
-        Context.proof_map (Morphism.form (Morphism.transform (phi ctxt) decl)) ctxt)
+        form (to_theory (Proof_Context.init_global (Context.theory_of context))) context))
+    |> Local_Theory.map_contexts (fn level => fn ctxt =>
+        Context.proof_map (form (to_level level ctxt)) ctxt)
   end;
 
 
@@ -2369,8 +2456,9 @@ type defined = {whose: whose, binding: binding, mixfix: mixfix, lhs: term};
 
 (*a constant that a block has defined or abbreviated, or that another package has declared in
   the background theory of a block (declared_elsewhere): whose block it is, the binding and the
-  mixfix as written, the constant applied to its parameters.  For those that give it a short
-  name in the block and a dot access; without them the constant has its long name only*)
+  mixfix as written, the constant applied to the parameters that the bottom of the block fixes;
+  NoSyn where it awaits more (declare_const).  For those that give it a short name in the block
+  and a dot access; without them the constant has its long name only*)
 structure Defined = Hooks(type arg = defined type state = local_theory);
 
 (*a concealed constant is internal to the package that defined it*)
@@ -2406,19 +2494,50 @@ fun check_constant name b ctxt =
 (*the name of a constant that a block declares, checked in the block of a concept*)
 fun check_name whose b = registered whose (fn name => tap (check_constant name b));
 
-(*the constant of the theory as in a theory target, but the levels of the block get no
-  abbreviation for its short name, and the theory no mixfix: both are left to those that listen.
+(*the lowest level of lthy that fixes one of the variables, none of which the bottom fixes*)
+fun lowest_fixing xs lthy =
+  if exists (Variable.is_fixed (innermost lthy)) xs
+  then lowest_fixing xs (Local_Theory.end_nested lthy)
+  else Local_Theory.level lthy;
+
+(*A constant on its parameters.  Those that listen are told the constant on the parameters that the
+  bottom of the block fixes (target_params of Generic_Target.background_foundation): it still awaits
+  the variables of the unnamed contexts, which come last.  A constant that awaits some gets
+  Isabelle's abbreviation of a locale (Generic_Target.locale_const) on the levels that fix one of
+  them, with its mixfix, which has no other place.  Not on the nested levels further out, as in a
+  locale: there those that listen give the name, and the abbreviation would be read before them*)
+fun declare_const whose prmode (b, mx) const (type_params, term_params) lthy =
+  let
+    val kept =
+      take_prefix is_Free
+        (Variable.export_terms lthy (Local_Theory.target_of lthy) term_params);
+    val awaited = drop (length kept) term_params;
+    fun applied ts = Term.list_comb (const, type_params @ ts);
+  in
+    if null awaited then defined whose (b, mx) (applied term_params) lthy
+    else
+      let val lowest = lowest_fixing (map (#1 o dest_Free) awaited) lthy in
+        lthy
+        |> defined whose (b, NoSyn) (applied kept)
+        |> Generic_Target.standard_const (fn (this, other) => this <> other andalso other >= lowest)
+          prmode ((b, mx), applied term_params)
+      end
+  end;
+
+(*the constant of the theory as in a theory target, but the theory gets no mixfix, and the levels
+  of the block no abbreviation but that of declare_const: both are left to those that listen.
   The local name that the stock lifting binds lasts until the end of the command*)
 fun foundation whose (((b, U), mx), (b_def, rhs)) params =
   check_name whose b
   #> Generic_Target.background_foundation (((b, U), NoSyn), (b_def, rhs)) params
-  #-> (fn (lhs, def) => defined whose (b, mx) lhs #> pair (lhs, def));
+  #-> (fn (lhs, def) =>
+    declare_const whose Syntax.mode_default (b, mx) (head_of lhs) params #> pair (lhs, def));
 
 fun target_abbrev whose prmode (b, mx) global_rhs (_, term_params) =
   check_name whose b
   #> Local_Theory.background_theory_result (Sign.add_abbrev (#1 prmode) (b, global_rhs))
   #-> (fn (lhs, _) =>
-    defined whose (b, mx) (Term.list_comb (Logic.unvarify_global lhs, term_params)));
+    declare_const whose prmode (b, mx) (Logic.unvarify_global lhs) ([], term_params));
 
 (*a constant that another package declares in the background theory of a block
   (Local_Theory.Local_Const_Names), checked and told as the foundation does with its own, but
@@ -2471,22 +2590,32 @@ fun on_level (Context.Proof ctxt) =
 (*For the template rules package (Concept.template_rules), which does not ask in its own
   evaluations: where the attributes are given th before it is stored, the premises, as stated,
   that stand in front of it then, in order; of a theorem with the tag of forward_format, the
-  concept premises among them go behind its major premises (put_in_front).  At a result
-  (Coming_Premises), those of the context; in any other evaluation on a level of a block, which
-  stores th as a fact declared again (Pure's lemmas, declare, bundle; notes of such a fact),
-  existing_premises, else result_premises.  None elsewhere, and outside blocks*)
+  concept premises among them go behind its major premises (put_in_front).  At a result before its
+  export, as notes says (Coming_Premises).  Otherwise the hyps of th say them: in any other
+  evaluation on a level of a block, which stores th (Pure's lemmas, declare, bundle; the local
+  results of notes), and at a local form, which has hyps, where a level keeps it or a bundle
+  that holds it is applied.  None elsewhere, and outside blocks*)
 fun coming_premises ctxt th =
   (case (Coming_Premises.get ctxt, Whose.get ctxt) of
     (SOME premises, _) => SOME (Lazy.force premises)
   | (NONE, SOME whose) =>
-      if Context_Position.application_of ctxt = Context_Position.Evaluation andalso
-        on_level (Context.Proof ctxt)
-      then
-        SOME
-          (case Global_Facts.existing_premises (assumption_prop whose) th of
-            SOME premises => premises
-          | NONE => Global_Facts.result_premises ctxt)
-      else NONE
+      let
+        val on_level = on_level (Context.Proof ctxt);
+        val is_local = not (null (Thm.chyps_of th));
+        val is_asked =
+          (case Context_Position.application_of ctxt of
+            Context_Position.Evaluation => on_level
+          | Context_Position.Command => on_level andalso is_local
+          | Context_Position.Inclusion => is_local
+          | Context_Position.Activation => false);
+      in
+        if is_asked then
+          SOME
+            (case Global_Facts.existing_premises (assumption_prop whose) th of
+              SOME premises => premises
+            | NONE => Global_Facts.result_premises ctxt)
+        else NONE
+      end
   | (NONE, NONE) => NONE);
 
 (*In a nested instance the instance's bindings shadow those of the host.*)
