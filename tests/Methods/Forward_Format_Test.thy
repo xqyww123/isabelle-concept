@@ -973,27 +973,62 @@ ML \<open>
     Concept_Import.notes_of thy \<^const_name>\<open>hm\<close>
     |> filter (fn {origin, sources, ...}: note =>
       is_none origin andalso exists (fn src => #1 (Token.name_of_src src) = "HOL.elim") sources);
-  val _ = check "hm.M.mon.fH2 [elim] in the block of hm: an own note, hm ?S first, the tag"
+  (*the same as a note of hm that the host's view made*)
+  fun as_host b rule =
+    exists (fn {rule = host, ...}: note => Thm.eq_thm_prop (rule, host)) (notes_named thy "hm" b);
+  val _ =
+    check "hm.M.mon.fH2 [elim] in the block of hm: an own note as the host's note M.mon.fH2, the tag"
+      (exists (fn {rule, ...}: note =>
+          Rule_Cases.is_forward_format rule andalso Concept.concept_positions ctxt rule = [1, 3] andalso
+            as_host "M.mon.fH2" rule)
+        again);
+  val _ = check "hm.M.mon.nH2 [elim] in the block of hm: an own note as the host's note M.mon.nH2"
     (exists (fn {rule, ...}: note =>
-        Rule_Cases.is_forward_format rule andalso Concept.concept_positions ctxt rule = [1, 3] andalso
-          Thm.concl_of rule aconv Thm.concl_of @{thm hm.M.mon.fH2})
+        not (Rule_Cases.is_forward_format rule) andalso as_host "M.mon.nH2" rule)
       again);
-  val _ = check "hm.M.mon.nH2 [elim] in the block of hm: an own note"
-    (exists (fn {rule, ...}: note =>
-        not (Rule_Cases.is_forward_format rule) andalso
-          Thm.concl_of rule aconv Thm.concl_of @{thm hm.M.mon.nH2})
-      again);
-  (*a deletion note of the rule as its note has it*)
-  fun deleted b =
+  (*the note of the rule that is no deletion*)
+  fun block_note b =
     (case notes_named thy "mon" b |> filter_out (fn {sources, ...}: note =>
         exists Concept_Import.is_deletion sources) of
-      [{rule, ...}: note] =>
-        Concept_Import.notes_of thy \<^const_name>\<open>mon\<close>
-        |> exists (fn {sources, rule = rule', ...}: note =>
-          exists Concept_Import.is_deletion sources andalso Thm.eq_thm_prop (rule, rule'))
-    | _ => false);
-  val _ = check "rule del at theory level: deletion notes of fI2 and nI2" (deleted "fI2" andalso deleted "nI2");
-  val _ = check "rule del in the block: deletion notes of fJ and nJ" (deleted "fJ" andalso deleted "nJ");
+      [{rule, ...}: note] => SOME rule
+    | _ => NONE);
+  (*one deletion note of the rule as its note has it*)
+  fun deleted b =
+    (case block_note b of
+      SOME rule =>
+        length (Concept_Import.notes_of thy \<^const_name>\<open>mon\<close>
+          |> filter (fn {sources, rule = rule', ...}: note =>
+            exists Concept_Import.is_deletion sources andalso Thm.eq_thm_prop (rule, rule'))) = 1
+    | NONE => false);
+  val _ = check "rule del at theory level: one deletion note each of fI2 and nI2"
+    (deleted "fI2" andalso deleted "nI2");
+  val _ = check "rule del in the block: one deletion note each of fJ and nJ"
+    (deleted "fJ" andalso deleted "nJ");
+  (*before fI2 and nI2 are added again*)
+  val mon_notes = length (Concept_Import.notes_of thy \<^const_name>\<open>mon\<close>);
+  val fI2_note = the (block_note "fI2");
+  val nI2_note = the (block_note "nI2");
+\<close>
+
+text \<open>Rules that are notes added again in a theory after their deletion\<close>
+
+declare mon.fI2 [intro]
+declare mon.nI2 [intro]
+
+ML \<open>
+  (*the notes of mon that the two declarations add: as the notes of the block, source intro*)
+  val added = drop mon_notes (Concept_Import.notes_of \<^theory> \<^const_name>\<open>mon\<close>);
+  fun added_as rule =
+    exists (fn {rule = rule', sources, origin, ...}: note =>
+        Thm.eq_thm_prop (rule, rule') andalso is_none origin andalso
+          exists (fn src => #1 (Token.name_of_src src) = "HOL.intro") sources)
+      added;
+  val _ = check "intro again in a theory after rule del: two notes of mon more"
+    (length added = 2);
+  val _ = check "intro again in a theory after rule del: fI2 as its note has it, the tag"
+    (added_as fI2_note andalso Rule_Cases.is_forward_format fI2_note);
+  val _ = check "intro again in a theory after rule del: nI2 as its note has it"
+    (added_as nI2_note);
 \<close>
 
 text \<open>A rule with the tag whose copy at an instance in a concept is withheld: the template rule
