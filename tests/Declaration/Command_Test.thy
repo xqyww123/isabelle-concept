@@ -210,14 +210,16 @@ declare [[auto_apply_templates_at_context = false]]
 setup \<open>Context.theory_map (Proof_Context.Indexed_Facts.remove' (901, \<^theory>))\<close>
 ML \<open>val _ = \<^assert> (seen_at_block_fact true)\<close>
 
-text \<open>where the attributes are given a theorem before it is stored, the premises that stand in front
-  of it when it is stored: with them it is the stored theorem, up to local definitions, which the
-  store expands; the attributes are given that afterwards, where there are none coming.  At a lemma of a block, in an unnamed context in it,
-  in one with a local definition, which is no premise, at a definition, stored without the
-  premise of the block, and at an assumption of a header.  Where Pure evaluates the attributes of
-  lemmas, declare or bundle in a block: a fact by its name, which has none; one with the premise
-  of the block as its hyp, which gets it back; one with an assumption of an unnamed context, which
-  leaves as a result; one with the premise of the block in such a context, which gets only that\<close>
+text \<open>where the attributes are given a theorem that is not the stored one, the premises that stand in
+  front of it when it is stored: with them it is the stored theorem, up to local definitions, which
+  the store expands; the stored theorem itself has none coming.  At a lemma of a block, in an
+  unnamed context in it, in one with a local definition, which is no premise, at a definition,
+  stored without the premise of the block, and at an assumption of a header.  Where Pure evaluates
+  the attributes of lemmas, declare or bundle in a block: a fact by its name, which has none; one
+  with the premise of the block as its hyp, which gets it back; one with an assumption of an unnamed
+  context, which leaves as a result; one with the premise of the block in such a context, which gets
+  only that.  In an unnamed context in another, and where a declaration gives the attribute a fact
+  of such a context\<close>
 
 ML \<open>val coming_seen = Unsynchronized.ref ([]: (term list option * term) list)\<close>
 attribute_setup coming_seen = \<open>
@@ -228,16 +230,16 @@ attribute_setup coming_seen = \<open>
     end))
 \<close>
 ML \<open>
-  (*first with premises coming, each as check says, then without, the stored theorem with n
-    premises*)
+  (*the stored theorem has n premises; each application is given it, with none coming, or a theorem
+    with premises coming, as check says; both are there*)
   fun seen_coming_as check n =
     let
-      val seen = rev (! coming_seen) before coming_seen := [];
-      val (coming, stored) = chop_prefix (is_some o #1) seen;
-      val stored_prop = #2 (List.last stored);
+      val seen = ! coming_seen before coming_seen := [];
+      val (stored, coming) = List.partition (is_none o #1) seen;
+      val stored_prop = #2 (hd stored);
     in
-      not (null coming) andalso not (null stored) andalso forall (is_none o #1) stored andalso
-      length (Logic.strip_imp_prems stored_prop) = n andalso
+      not (null coming) andalso length (Logic.strip_imp_prems stored_prop) = n andalso
+      forall (fn (_, t) => t aconv stored_prop) stored andalso
       forall (fn (As, t) => check (the As, t) stored_prop) coming
     end;
   (*with the premises in front, the stored proposition up to the variables that the export makes
@@ -267,6 +269,20 @@ lemmas coming_k [coming_seen] = k
 ML \<open>val _ = \<^assert> (seen_coming \<^theory> 2)\<close>
 lemmas coming_nested [coming_seen] = coming_lemma[OF pointed_axiom]
 ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+context fixes l :: 'a assumes l: "l = k" begin
+lemma coming_two [coming_seen]: "pt = l" by (simp only: l k)
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 3)\<close>
+lemmas coming_outer [coming_seen] = k
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 3)\<close>
+lemmas coming_two_nested [coming_seen] = coming_lemma[OF pointed_axiom]
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 1)\<close>
+end
+declaration \<open>
+  let val [att] = map (Attrib.attribute \<^context>) @{attributes [coming_seen]} in
+    fn phi => Thm.attribute_declaration att (Morphism.thm phi @{thm coming_unnamed})
+  end
+\<close>
+ML \<open>val _ = \<^assert> (seen_coming \<^theory> 2)\<close>
 end
 context fixes k :: 'a defines k_def: "k \<equiv> pt" begin
 lemma coming_defined [coming_seen]: "pt = pt" by (rule refl)
@@ -316,7 +332,7 @@ end
 ML \<open>
   val ff_left =
     Morphism.thm
-      (Concept_Package.Global_Facts.morphism (SOME (Thm.cprop_of @{thm pointed_axiom})) \<^context>)
+      (Concept_Package.Global_Facts.morphism (SOME (Thm.prop_of @{thm pointed_axiom})) \<^context>)
       @{thm ff_moved [xOF _ pointed_axiom]};
   val _ =
     \<^assert> (Rule_Cases.is_forward_format ff_left andalso

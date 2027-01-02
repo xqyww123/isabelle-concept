@@ -1290,7 +1290,7 @@ fun store_evaluated {context, assumption, leave} facts lthy =
     val to_theory = Proof_Context.export_morphism ctxt thy_ctxt;
     val global =
       Concept_Package.Global_Facts.transform
-        (Concept_Package.Global_Facts.leaving assumption
+        (Concept_Package.Global_Facts.leaving thy_ctxt (Option.map Thm.term_of assumption)
           {export =
             Morphism.morphism "Concept_Instance.store_evaluated"
              {binding = [], typ = [K (Morphism.typ to_theory)],
