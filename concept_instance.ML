@@ -985,7 +985,8 @@ fun given_from ctxt eq (premises as {host, written}: premises) concept_x =
           val here = Thm.cterm_of ctxt (Logic.list_implies (map #prop written, prop));
         in
           (ambient,
-            Drule.implies_elim_list (Thm.instantiate (Thm.match (Thm.cprop_of th', here)) th')
+            Drule.implies_elim_list
+              (Drule.instantiate_normalize (Thm.match (Thm.cprop_of th', here)) th')
               (map #2 stored)) :: stored
         end
     | _ => stored)

@@ -786,4 +786,28 @@ ML \<open>
         [TFree ("'a", \<^sort>\<open>elt2\<close>), \<^typ>\<open>nat\<close>, TFree ("'c", \<^sort>\<open>elt\<close>)]);
 \<close>
 
+
+section \<open>A condition about the host under a quantifier\<close>
+
+text \<open>The conditions give the host, here under a binder: the theorem that says so has schematic
+  variables applied to bound ones, and is instantiated at the declaration as it is written.\<close>
+
+concept_instance (in group) cut_all: group = "\<S>" if all: "\<forall>i::nat. sub (H i)" for H :: "nat \<Rightarrow> 'a set"
+  .
+
+concept_instance (in group) cut_meta: group = "\<S>" if all: "\<And>i::nat. sub (H i)" for H :: "nat \<Rightarrow> 'a set"
+  .
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    \<^assert>
+      (const_type thy \<^const_name>\<open>group.cut_all\<close> =
+        \<^typ>\<open>'a group \<Rightarrow> (nat \<Rightarrow> 'a set) \<Rightarrow> 'a group\<close>);
+  val _ =
+    \<^assert>
+      (const_type thy \<^const_name>\<open>group.cut_meta\<close> =
+        \<^typ>\<open>'a group \<Rightarrow> (nat \<Rightarrow> 'a set) \<Rightarrow> 'a group\<close>);
+\<close>
+
 end
