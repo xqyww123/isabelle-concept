@@ -349,6 +349,122 @@ val _ =
 \<close>
 
 
+section \<open>A fact that as a whole is its premise, the hypotheses included\<close>
+
+text \<open>it closes the premise, as the method \<open>fact\<close> closes a goal; filled as by OF, the hypotheses
+  would be left to be proved from themselves\<close>
+
+consts Md :: "nat \<Rightarrow> int monoid" Zm :: "int monoid \<Rightarrow> bool" Nice :: "int monoid \<Rightarrow> bool"
+
+lemma pq: "P x \<Longrightarrow> Q x" sorry
+lemma qp: "Q x \<Longrightarrow> P x" sorry
+lemma q_any: "Q x" sorry
+lemma q_if: "C \<Longrightarrow> Q x" sorry
+lemma p_if: "C \<Longrightarrow> P x" sorry
+lemma a_if: "C \<Longrightarrow> A" sorry
+lemma ab: "A \<Longrightarrow> B" sorry
+lemma all_b: "\<forall>x::nat. B" sorry
+lemma p_step: "P n \<Longrightarrow> P (Suc n)" sorry
+lemma md_if: "P n \<Longrightarrow> monoid (Md n)" sorry
+lemma all_hyp: "(\<And>x. P x \<Longrightarrow> Q x) \<Longrightarrow> A" sorry
+lemma one_hyp: "(P n \<Longrightarrow> Q n) \<Longrightarrow> P (Suc n)" sorry
+lemma two_hyp: "(\<And>x. P x \<Longrightarrow> Q x) \<Longrightarrow> B \<Longrightarrow> (\<And>x. Q x \<Longrightarrow> P x) \<Longrightarrow> A" sorry
+lemma md_hyp: "(\<And>n. P n \<Longrightarrow> monoid (Md n)) \<Longrightarrow> A" sorry
+lemma chain: "(X \<Longrightarrow> Y) \<Longrightarrow> (Y \<Longrightarrow> Z) \<Longrightarrow> X \<longrightarrow> Z" sorry
+lemma c_if: "D \<Longrightarrow> C" sorry
+lemma about: "monoid M \<Longrightarrow> (Zm M \<Longrightarrow> A) \<Longrightarrow> Nice M" sorry
+lemma zm_z: "Zm zint \<Longrightarrow> A" sorry
+lemma zm_md: "Zm (Md 3) \<Longrightarrow> A" sorry
+lemma then_imp: "(\<And>x. P x \<Longrightarrow> Q x) \<Longrightarrow> A \<longrightarrow> B" sorry
+lemma two_md_hyp: "monoid M \<Longrightarrow> (\<And>n. P n \<Longrightarrow> monoid (Md n)) \<Longrightarrow> Nice M" sorry
+lemma same_hyps: "(\<And>x. P x \<Longrightarrow> Q x) \<Longrightarrow> (\<And>x. P x \<Longrightarrow> Q x) \<Longrightarrow> A" sorry
+
+lemmas stated = all_hyp[xOF pq]
+lemmas stated_no_all = one_hyp[xOF pq]
+lemmas stated_by_vars = impI[xOF ab]
+lemmas only_conclusion = all_hyp[xOF q_any]
+lemmas only_conclusion_if = all_hyp[xOF q_if]
+lemmas atomic_if = conjI[xOF ab _]
+lemmas stated_and_resolved = two_hyp[xOF pq b p_if]
+lemmas resolved_and_stated = two_hyp[xOF q_if b qp]
+lemmas skipped_and_stated = two_hyp[xOF _ _ qp]
+lemmas stated_one_by_one = two_hyp[xOF pq all_b qp]
+lemmas stated_in_iff = iff2[xOF pq c]
+lemmas stated_concept = md_hyp[xOF md_if]
+lemmas concept_if = two[xOF mz md_if]
+lemmas judged_last = nat_induct[xOF p0 p_step]
+lemmas one_of_two = iffI[xOF ab a_if]
+lemmas one_of_two_in_chain = chain[xOF ab c_if]
+lemmas beside_concept = about[xOF mz zm_z]
+lemmas beside_other_concept = about[xOF mz zm_md]
+lemmas closed_then_conclusion = then_imp[xOF pq a]
+lemmas second_concept = two_md_hyp[xOF mz md_if]
+lemmas at_two_positions = same_hyps[xOF pq pq]
+lemmas applied_variable = ballI[xOF spec]
+lemmas applied_variable_closes = impI[xOF spec]
+lemmas no_guess = nat_induct[xOF _ asm_rl]
+
+lemma by_assumption:
+  assumes h: "\<And>x. P x \<Longrightarrow> Q x"
+  shows A
+  by (rule all_hyp[xOF h])
+
+ML \<open>
+val _ = Test.check "a fact that states a premise with a quantifier and a hypothesis"
+  (Test.fact \<^context> "stated" "A");
+val _ = Test.check "a fact that states a premise with a hypothesis and no quantifier"
+  (Test.fact \<^context> "stated_no_all" "P (Suc ?n)");
+val _ = Test.check "a hypothesis that is a variable of the rule takes the premise of the fact"
+  (Test.fact \<^context> "stated_by_vars" "A \<longrightarrow> B");
+val _ = Test.check "a fact that states only the conclusion of its premise: as OF"
+  (Test.fact \<^context> "only_conclusion" "A");
+val _ = Test.check "a fact that states only the conclusion, under another condition: as OF"
+  (Test.fact \<^context> "only_conclusion_if" "(\<And>x. P x \<Longrightarrow> C) \<Longrightarrow> A");
+val _ = Test.check "a premise without hypotheses: as OF"
+  (Test.fact \<^context> "atomic_if" "\<lbrakk>A; ?Q\<rbrakk> \<Longrightarrow> B \<and> ?Q");
+val _ = Test.check "one fact states its premise, a later one only the conclusion"
+  (Test.fact \<^context> "stated_and_resolved" "(\<And>x. Q x \<Longrightarrow> C) \<Longrightarrow> A");
+val _ = Test.check "one fact states its premise, an earlier one only the conclusion"
+  (Test.fact \<^context> "resolved_and_stated" "(\<And>x. P x \<Longrightarrow> C) \<Longrightarrow> A");
+val _ = Test.check "positions skipped before a premise that its fact states"
+  (Test.fact \<^context> "skipped_and_stated" "\<lbrakk>\<And>x. P x \<Longrightarrow> Q x; B\<rbrakk> \<Longrightarrow> A");
+val _ = Test.check "facts that state their premises beside one that is read as a rule"
+  (Test.fact \<^context> "stated_one_by_one" "A");
+val _ = Test.check "a fact that states a conjunct of an iff"
+  (Test.fact \<^context> "stated_in_iff" "D \<Longrightarrow> A");
+val _ = Test.check "a concept fact that states a concept premise with a hypothesis"
+  (Test.fact \<^context> "stated_concept" "A");
+val _ = Test.check "a concept fact with a condition at a concept premise without hypotheses: as OF"
+  (Test.fact \<^context> "concept_if" "P ?n \<Longrightarrow> P2 zint (Md ?n)");
+val _ = Test.check "a fact that is its premise once another fact has instantiated the rule"
+  (Test.fact \<^context> "judged_last" "P ?n");
+val _ = Test.check "the same alone, where it is the premise in several ways: as OF"
+  (Test.error_of \<^theory> "lemmas x = nat_induct[xOF _ p_step]" =
+    "\"P ?n \<Longrightarrow> P (Suc ?n)\" (line 1) cannot fill premise 2, which is \"\<And>n. ?P n \<Longrightarrow> ?P (Suc n)\"");
+val _ = Test.check "two facts of which one is its premise once the other's conclusion is in"
+  (Test.fact \<^context> "one_of_two" "(B \<Longrightarrow> C) \<Longrightarrow> A = B");
+val _ = Test.check "the same, where the premise closed instantiates the conclusion"
+  (Test.fact \<^context> "one_of_two_in_chain" "(B \<Longrightarrow> D) \<Longrightarrow> A \<longrightarrow> C");
+val _ = Test.check "a premise closed beside a concept fact about the same structure"
+  (Test.fact \<^context> "beside_concept" "Nice zint");
+val _ = Test.check "a premise closed would leave none for the concept fact: as OF"
+  (Test.fact \<^context> "beside_other_concept" "(Zm zint \<Longrightarrow> Zm (Md 3)) \<Longrightarrow> Nice zint");
+val _ = Test.check "a premise closed, then the conclusion read as a rule"
+  (Test.fact \<^context> "closed_then_conclusion" "B");
+val _ = Test.check "a concept fact that closes the second concept premise"
+  (Test.fact \<^context> "second_concept" "Nice zint");
+val _ = Test.check "one fact at two positions" (Test.fact \<^context> "at_two_positions" "A");
+val _ = Test.check "a fact that closes nothing, its conclusion a variable applied: as OF"
+  (Test.fact \<^context> "applied_variable"
+      "(\<And>x. x \<in> ?A \<Longrightarrow> \<forall>xa. ?P x xa) \<Longrightarrow> \<forall>x\<in>?A. ?P x (?x x)");
+val _ = Test.check "such a fact that closes its premise"
+  (Test.fact \<^context> "applied_variable_closes" "(\<forall>x. ?P x) \<longrightarrow> ?P ?x");
+val _ = Test.check "a fact that would close its premise only by a guess: as OF"
+  (Test.fact \<^context> "no_guess"
+    "\<lbrakk>?P 0; \<And>n. ?P n \<Longrightarrow> ?P (Suc n)\<rbrakk> \<Longrightarrow> ?P ?n");
+\<close>
+
+
 section \<open>Case tags\<close>
 
 text \<open>kept as of keeps them: a consumed premise filled lowers what is consumed by one, the
@@ -437,6 +553,30 @@ val _ = Test.check "the conclusions of a case kept"
   (cases_of \<^context> "tcc_major" = (0, SOME [("yes", []), ("no", [])]) andalso
     map #2 (#1 (Rule_Cases.get (the_single (Proof_Context.get_thms \<^context> "tcc_major")))) =
       [["a1", "a2"], []]);
+\<close>
+
+text \<open>a premise closed by a fact that states it: nothing in its place, so a consumed one is no more
+  consumed, and a case premise loses its case\<close>
+
+lemma th [consumes 1, case_names yes [hy] no [hn]]:
+  "(\<And>y. P y \<Longrightarrow> y \<in> Sc) \<Longrightarrow> (pc x \<Longrightarrow> R) \<Longrightarrow> (\<not> pc x \<Longrightarrow> R) \<Longrightarrow> R" sorry
+lemma p_sc: "P y \<Longrightarrow> y \<in> Sc" sorry
+lemma pc_a: "pc y \<Longrightarrow> A" sorry
+
+lemmas th_major = th[xOF p_sc]
+lemmas tb_stated = tb[xOF _ pc_a]
+lemmas th_both = th[xOF p_sc pc_a]
+
+ML \<open>
+val _ = Test.check "a consumed premise that its fact states: one fewer consumed, the cases kept"
+  (Test.fact \<^context> "th_major" "\<lbrakk>pc ?x \<Longrightarrow> ?R; \<not> pc ?x \<Longrightarrow> ?R\<rbrakk> \<Longrightarrow> ?R" andalso
+    cases_of \<^context> "th_major" = (0, SOME [("yes", ["hy"]), ("no", ["hn"])]));
+val _ = Test.check "a case premise that its fact states: its case gone"
+  (Test.fact \<^context> "tb_stated" "\<lbrakk>?x \<in> Sc; \<not> pc ?x \<Longrightarrow> A\<rbrakk> \<Longrightarrow> A" andalso
+    cases_of \<^context> "tb_stated" = (1, SOME [("no", ["hn"])]));
+val _ = Test.check "a consumed premise and a case premise that their facts state"
+  (Test.fact \<^context> "th_both" "(\<not> pc ?x \<Longrightarrow> A) \<Longrightarrow> A" andalso
+    cases_of \<^context> "th_both" = (0, SOME [("no", ["hn"])]));
 \<close>
 
 text \<open>the cases of the rule filled, in a proof\<close>

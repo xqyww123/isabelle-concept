@@ -1,10 +1,11 @@
 (*  Title:      rule_attributes.ML
 
-Attributes on rules.  xOF: the facts given fill the premises of a rule by position, as OF fills
-them, _ skipping a position.  An iff or a definition of a proposition is read as its rule: the
-conjuncts of its right side, each read as a rule, are the premises.  Where more facts are given
-than the rule has premises, its conclusion is read as a rule first, and the result is atomized
-back.
+Attributes on rules.  xOF: the facts given fill the premises of a rule by position, _ skipping a
+position.  A fact that as a whole is the premise, its hypotheses included, closes it, and nothing
+is left in its place; any other fills it as OF does.  An iff or a definition of a proposition is
+read as its rule: the conjuncts of its right side, each read as a rule, are the premises.  Where
+more facts are given than the rule has premises, its conclusion is read as a rule first, and the
+result is atomized back.
 
 A concept fact at a concept premise, and the number of premises of an iff, go through Pure's
 Concept (is_concept_prop, fill_premise, copy_rule, iff_premise_count), where session Concept
@@ -211,6 +212,24 @@ local
 fun given_positions args =
   map_index (fn (j, arg) => Option.map (pair (j + 1)) arg) args |> map_filter I;
 
+(*Premise i of the rule closed by a fact that as a whole is that premise, its hypotheses
+  included, as the method fact closes a goal.  None where it is not, or where a function variable
+  would have to be guessed or a flex-flex pair left: there are several ways then*)
+fun close_prem ctxt fact i rule =
+  let val ctxt' = ctxt |> Context_Position.set_visible false |> Config.put Unify.search_bound 0 in
+    (case Seq.pull (Proof_Context.fact_tac ctxt' [fact] i rule) of
+      SOME (closed, _) =>
+        if length (Thm.tpairs_of closed) > length (Thm.tpairs_of rule) then NONE
+        else SOME (Thm.solve_constraints closed)
+    | NONE => NONE)
+  end;
+
+(*a fact with its m premises as one, and the rule that gives this one from the m: it closes a
+  premise filled by the former exactly where the fact is that premise as a whole*)
+fun as_one m fact =
+  Drule.comp_no_flatten (Drule.protectD, 1) 1 (Conjunction.uncurry_balanced m fact);
+fun one_from m = Conjunction.curry_balanced m Drule.protectI;
+
 in
 
 fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
@@ -268,38 +287,89 @@ fun xOF ({prove_premise, too_many, unfilled}: params) ctxt args rule =
                 | NONE => fail ()));
       in keep_cases ctxt current [(at, Thm.nprems_of th - Thm.nprems_of current)] th end;
 
-    (* the plain positions: all at once by OF, else from right to left, so that each fact meets
-       its premise as read *)
+    (*The facts that may be their premises as a whole, in rule form, with the number of their
+      premises: that of the hypotheses of the premise, at least one*)
+    val candidates =
+      given |> map_filter (fn (j, (fact, _)) =>
+        (case length (Logic.strip_assums_hyp (Thm.prem_of read j)) of
+          0 => NONE
+        | m =>
+            let val fact' = Raw_Simplifier.norm_hhf ctxt fact
+            in if Thm.nprems_of fact' = m then SOME (j, (m, fact')) else NONE end));
 
-    (*the rule, and for each plain position filled the premises that the filling added*)
-    val (filled, added) =
-      if null plain then (read, [])
-      else
-        let val added = map (fn (j, (fact, _)) => (j, Thm.nprems_of fact - 1)) plain in
-          ((read OF
-              map (fn j =>
-                (case AList.lookup (op =) plain j of SOME (fact, _) => fact | NONE => Drule.asm_rl))
-                (1 upto fold (Integer.max o #1) plain 0))
-            |> keep_cases ctxt read added,
-           added)
-        end
-        handle THM _ =>
-          fold_rev (fn arg as (j, _) => fn (current, added) =>
-              let val current' = discharge arg j current
-              in (current', (j, Thm.nprems_of current' - Thm.nprems_of current) :: added) end)
-            plain (read, []);
-    (*where premise j of read now is: positions are filled from right to left, so only those left
-      of it move it*)
-    val now = moved added;
+    (*the rule filled; whole: the candidates that are to close their premises*)
+    fun fill whole =
+      let
+        fun close fact at current =
+          close_prem ctxt fact at current |> Option.map (keep_cases ctxt current [(at, ~1)]);
 
-    (* the concept positions: k last, by the copy of the rule at its fact *)
+        (*the rule with position j filled too, and for each position the premises more in its
+          place*)
+        fun add j filled (current, added) =
+          (filled, AList.update (op =) (j, Thm.nprems_of filled - Thm.nprems_of current) added);
 
-    fun by hook (j, (fact, pos)) =
-      hook {context = ctxt, rule = rule, fact = fact, i = now j, pos = pos}
-        (fn ({i, ...}: Concept.fill) => discharge (j, (fact, pos)) i);
+        (* the plain positions: all at once by OF, else from right to left, so that each fact
+           meets its premise as read *)
+
+        (*a fact of whole at first as one premise, which is judged when all the facts have
+          instantiated the rule*)
+        fun first (j, (fact, _)) =
+          (case AList.lookup (op =) whole j of
+            SOME (m, fact') => as_one m fact'
+          | NONE => fact);
+        val filled_at_first =
+          if null plain then (read, [])
+          else
+            let val added = map (fn arg as (j, _) => (j, Thm.nprems_of (first arg) - 1)) plain in
+              ((read OF
+                  map (fn j =>
+                    (case AList.lookup (op =) plain j of
+                      SOME arg => first (j, arg)
+                    | NONE => Drule.asm_rl))
+                    (1 upto fold (Integer.max o #1) plain 0))
+                |> keep_cases ctxt read added,
+               added)
+            end
+            handle THM _ =>
+              fold_rev (fn arg as (j, _) => fn state as (current, _) =>
+                  if AList.defined (op =) whole j then
+                    (add j (keep_cases ctxt current [(j, 0)] (first arg RSN (j, current))) state
+                      handle THM _ => state)
+                  else add j (discharge arg j current) state)
+                plain (read, []);
+
+        (*left: the facts of whole that do not close their premises*)
+        val ((filled, added), left) =
+          fold_rev (fn (j, (m, fact')) => fn (state as (current, added), left) =>
+              (case close (if AList.defined (op =) added j then one_from m else fact')
+                  (moved added j) current of
+                SOME closed => (add j closed state, left)
+              | NONE => (state, j :: left)))
+            (filter_out (AList.defined (op =) conceptual o #1) whole) (filled_at_first, []);
+        (*where premise j of read now is: positions are filled from right to left, so only those
+          left of it move it*)
+        val now = moved added;
+
+        (* the concept positions: k last, by the copy of the rule at its fact *)
+
+        fun by hook (arg as (j, (fact, pos))) =
+          hook {context = ctxt, rule = rule, fact = fact, i = now j, pos = pos}
+            (fn ({i, ...}: Concept.fill) => fn current =>
+              (case Option.mapPartial (fn (_, fact') => close fact' i current)
+                  (AList.lookup (op =) whole j) of
+                SOME closed => closed
+              | NONE => discharge arg i current));
+      in
+        if null left then
+          fold_rev (by Concept.fill_premise) others filled
+          |> (case k of NONE => I | SOME arg => by Concept.copy_rule arg)
+        else fill (filter_out (member (op =) left o #1) whole)
+      end;
+
+    (*a premise closed can leave a concept fact without a way to fill its own: then none is
+      closed*)
     val result =
-      fold_rev (by Concept.fill_premise) others filled
-      |> (case k of NONE => I | SOME arg => by Concept.copy_rule arg);
+      if null candidates then fill [] else (fill candidates handle ERROR _ => fill []);
   in
     if conclusion_read then Conv.fconv_rule (atomize_conv ctxt) result else result
   end;
