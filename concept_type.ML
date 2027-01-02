@@ -4380,15 +4380,6 @@ fun walked assume ctxt rules =
     |> map (Drule.implies_intr_list cprems #> thaw_thm)
   end;
 
-(*a theorem with a hypothesis that is no assumption of the context: a premise that the
-  simplifier has assumed, not a fact of the proof*)
-fun assumed_by_simplifier ctxt th =
-  (case Thm.hyps_of th of
-    [] => false
-  | hyps =>
-      let val assms = map Thm.term_of (Assumption.all_assms_of ctxt)
-      in exists (fn h => not (member (op aconv) assms h)) hyps end);
-
 (*what normalized_rules does with a rule: keeps it, rewrites it by the steps without premises
   (then walks it where that brings a conditional view), or walks it*)
 datatype rule_plan = Keep | Pass | Walk;
@@ -4403,13 +4394,13 @@ datatype rule_plan = Keep | Pass | Walk;
   (has_conditional_view), or in what the steps without premises make of it, so that steps with
   premises are taken where ctxt proves their condition under the premises of the rule, which
   assume assumes: a rule with premises, and one without that has no schematic variables; neither
-  where it is made of a premise that the simplifier assumed, which simp simplifies itself except
-  under (no_asm_simp).  None where nothing changes, without a run of simp where no rule is walked
-  and no step without premises applies (unconditional_change).  A rule whose two sides become one
-  term states what the equations of this layer give: it stays as it is written.  A rule of which
-  the simpset takes nothing as it is written (Simplifier.mk_rrules without this handler), such as
-  one that a condition of its own gives, stays as it is written, so that the simpset leaves it
-  out as it does without the handler*)
+  where the simplifier hands over a premise that it assumes (Simplifier.assuming_prem), which
+  simp simplifies itself except under (no_asm_simp).  None where nothing changes, without a run
+  of simp where no rule is walked and no step without premises applies (unconditional_change).  A
+  rule whose two sides become one term states what the equations of this layer give: it stays as
+  it is written.  A rule of which the simpset takes nothing as it is written (Simplifier.mk_rrules
+  without this handler), such as one that a condition of its own gives, stays as it is written,
+  so that the simpset leaves it out as it does without the handler*)
 fun normalized_rules assume ctxt th =
   let val thy = Proof_Context.theory_of ctxt in
     if not (has_normalize_redex thy (Thm.concl_of th)) then NONE
@@ -4421,7 +4412,7 @@ fun normalized_rules assume ctxt th =
             Const (\<^const_name>\<open>Pure.eq\<close>, _) $ _ $ _ => true
           | _ => false);
         fun may_walk rule =
-          not (assumed_by_simplifier ctxt rule) andalso
+          not (Simplifier.assuming_prem ctxt) andalso
             (not (Thm.no_prems rule) orelse Term.maxidx_of_term (Thm.prop_of rule) < 0);
         fun conditional rule = has_conditional_view thy (Thm.concl_of rule);
         fun plan rule =
