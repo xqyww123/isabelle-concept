@@ -1656,10 +1656,13 @@ fun fixed_types_as from ctxt =
 
 (*f in a context that fixes the schematic variables of the terms; it gets this fixing for
   theorems and for terms.  Its theorem comes back with these variables schematic again, so
-  nothing that f does can rename them*)
+  nothing that f does can rename them.  Terms without schematic variables are not declared: f
+  gets ctxt as it is*)
 fun fixing ctxt ts f =
-  let val {context, fix, freeze, thaw_thm, ...} = fix_schematics ctxt ts
-  in thaw_thm (f context freeze fix) end;
+  if fold Term.maxidx_term ts ~1 = ~1 then f ctxt I I
+  else
+    let val {context, fix, freeze, thaw_thm, ...} = fix_schematics ctxt ts
+    in thaw_thm (f context freeze fix) end;
 
 (*Subgoal.FOCUS_PREMS after fix_schematics_except has fixed what the focus would import, the
   type variables of the state and the variables of the premises of the subgoal, so that the
@@ -3388,10 +3391,8 @@ fun at_source ctxt x cnx ({fields, equation, forward, ...}: stored source_of) =
     val nx = Thm.term_of cnx;
     val eq = instantiate_at_cterm lhs_of_cterm cnx (stored_in thy equation);
     fun fixed () =
-      if Term.maxidx_of_term nx = ~1 then at_source_fixed ctxt x nx fields forward
-      else
-        fixing ctxt [nx] (fn ctxt' => fn _ => fn fix =>
-          at_source_fixed ctxt' (fix x) (fix nx) fields forward);
+      fixing ctxt [nx] (fn ctxt' => fn _ => fn fix =>
+        at_source_fixed ctxt' (fix x) (fix nx) fields forward);
   in
     if Thm.no_prems eq then eq
     else if not (null (Assumed_Implications.get ctxt)) then fixed ()
