@@ -811,14 +811,15 @@ ML \<open>
     not (null (Classical.dest_decls ctxt (fn (th', _) => Thm.eq_thm_prop (th, th'))));
 
   fun schematic_prop ctxt = Syntax.read_prop (Proof_Context.set_mode Proof_Context.mode_schematic ctxt);
+\<close>
 
+ML \<open>
   val ctxt = \<^context>;
-  val get = check_get ctxt;
 
   (*q behind the major premises*)
-  val _ = get "zc.mon.iC, q concept zc" @{thm zc.mon.iC}
+  val _ = check_get ctxt "zc.mon.iC, q concept zc" @{thm zc.mon.iC}
     {positions = [2], consumes = 2, own_consumes = 1, cases = ["sq", "other"]};
-  val _ = get "hm.M.mon.iC, q hm ?S" @{thm hm.M.mon.iC}
+  val _ = check_get ctxt "hm.M.mon.iC, q hm ?S" @{thm hm.M.mon.iC}
     {positions = [2], consumes = 2, own_consumes = 1, cases = ["sq", "other"]};
   val _ = check "zc.mon.iD: q behind the major premise"
     (Concept.concept_positions ctxt @{thm zc.mon.iD} = [2] andalso Thm.nprems_of @{thm zc.mon.iD} = 2);
@@ -835,7 +836,7 @@ ML \<open>
     |> filter Rule_Cases.is_forward_format;
   val bad = filter_out (fixed_point ctxt) held;
   val _ = List.app (fn th => out ("     not in forward format: " ^
-    Syntax.string_of_term ctxt (Thm.prop_of th))) bad;
+    Protocol_Message.clean_output (Pretty.unformatted_string_of (Thm.pretty_thm ctxt th)))) bad;
   val _ = check ("the copies with the tag at the sites are in forward format: " ^
       string_of_int (length held) ^ " copies")
     (not (null held) andalso null bad);
@@ -867,9 +868,7 @@ ML \<open>
   (*xOF at a fact with a premise that is no concept fact: as OF puts it*)
   val th = @{thm mon.fC[xOF _ hG]};
   val _ = check "mon.fC[xOF _ hG]: 0 < n behind the major premise, as mon.fC[OF _ hG]"
-    (Pattern.matches \<^theory> (Thm.prop_of th, Thm.prop_of @{thm mon.fC[OF _ hG]}) andalso
-      Pattern.matches \<^theory> (Thm.prop_of @{thm mon.fC[OF _ hG]}, Thm.prop_of th) andalso
-      Rule_Cases.is_forward_format th);
+    (Thm.equiv_thm \<^theory> (th, @{thm mon.fC[OF _ hG]}) andalso Rule_Cases.is_forward_format th);
   val _ = check_get ctxt "mon.fC[xOF _ hG]" th
     {positions = [], consumes = 2, own_consumes = 2, cases = ["sq", "other"]};
   val ctxt = fixed [("x", \<^typ>\<open>nat\<close>), ("n", \<^typ>\<open>nat\<close>)] \<^context>;
@@ -930,7 +929,7 @@ ML \<open>
   val ctxt = \<^context>;
   (*a block result with two concept premises is a note, with copies*)
   val _ = check "fH2: a note of mon, mon ?S first, the tag" (noted_in_front ctxt "mon" "fH2" [1, 3]);
-  val _ = get "zc.mon.fH2" @{thm zc.mon.fH2}
+  val _ = check_get ctxt "zc.mon.fH2" @{thm zc.mon.fH2}
     {positions = [2, 3], consumes = 3, own_consumes = 1, cases = ["sq"]};
   val _ = check "fH2: copies at ze, zc and hm.M, in forward format"
     (forall (fixed_point ctxt) @{thms ze.mon.fH2 zc.mon.fH2 hm.M.mon.fH2});
