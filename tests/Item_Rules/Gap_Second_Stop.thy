@@ -7,33 +7,37 @@
   Both are checked in a proof and in the theory; the warnings of each hand-over are checked,
   but for those of the setup and at the limit 1, which are noted*)
 theory Gap_Second_Stop
-  imports Late_Block_Put
+  imports S4_World
 begin
 
 ML_file "../thread_messages.ML"
 
 ML \<open>S1.start \<^theory>\<close>
 
-text \<open>Two nested subgroups.  nested_zx, the relation rgr of Late_Blocks, handed over at the limit
-  1, gives group (group.sub (group.sub zx hn1) hn2), whose instance term is not taken apart:
-  piece 1, named under that entry (at the fact handed over itself the step would begin whatever
-  the limit).  Continued, it gives group (group.sub zx hn1), whose instance term the limit may
-  refuse in turn: piece 2.  gnest has that product as an item, which its activation on zx does
-  not store; gmove has an item that the selector Simpset moves onto it (mv to group.sub), which
-  its activation stores: the control\<close>
+text \<open>Two nested subgroups.  nested_zx, a relation of which rgr_group makes a fact, handed over at
+  the limit 1, gives group (group.sub (group.sub zx hn1) hn2), whose instance term is not taken
+  apart: piece 1, named under that entry (at the fact handed over itself the step would begin
+  whatever the limit).  Continued, it gives group (group.sub zx hn1), whose instance term the
+  limit may refuse in turn: piece 2.  gnest has that product as an item, which its activation on
+  zx does not store; gmove has an item that the selector Simpset moves onto it (mv to group.sub),
+  which its activation stores: the control\<close>
 
 consts hn1 :: "'a set" hn2 :: "'a set" mv :: "'a group \<Rightarrow> 'a group"
 
 concept 'a gnest = "'a group" + assumes gn: "group (group.sub (group.sub \<S> hn1) hn2)"
 concept 'a gmove = "'a group" + assumes gm: "group (mv \<S>)"
 
-axiomatization zx :: "int group"
+axiomatization rgr :: "'a group \<Rightarrow> bool"
   where mvs: "mv G = group.sub (group.sub G hn1) hn2"
-    and nested_zx: "rgr (group.sub (group.sub zx hn1) hn2)"
+    and rgr_group: "rgr G \<Longrightarrow> group G"
+axiomatization zx :: "int group"
+  where nested_zx: "rgr (group.sub (group.sub zx hn1) hn2)"
     and gnest_zx: "gnest zx"
     and gmove_zx: "gmove zx"
 setup \<open>Context.theory_map
   (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms mvs}))\<close>
+
+declare rgr_group [concept_extraction]
 
 ML \<open>
 structure Gap =
@@ -56,6 +60,32 @@ fun limit_line_alone n [w] =
           string_of_int n ^ ")") w
   | limit_line_alone _ _ = false;
 
+fun note_line thy words = S1.note thy (space_implode " | " ("NOTE" :: words));
+
+(*whether entries_for finds the entry given as text on the level ctxt*)
+fun finds ctxt s =
+  let val p = S1.prop ctxt s in
+    Concept_Reasoner.entries_for ctxt (Logic.strip_imp_concl p)
+    |> exists (fn {rule, ...} => Thm.prop_of rule aconv p)
+  end;
+
+fun eq_row ((stated, (F, W)), (stated', (F', W'))) =
+  stated = stated' andalso F aconv F' andalso W aconv W';
+
+(*the entries of the contextual part of ctxt and the rows of its concept facts that
+  context_facts offers: not a given row whose key has a stated row*)
+fun contents ctxt =
+  let val {entries, facts} = Concept_Reasoner.contextual_contents ctxt in
+    (entries,
+     facts |> filter_out (fn (stated, key) => not stated andalso member eq_row facts (true, key)))
+  end;
+
+(*the contents in the first and not in the second, as text*)
+fun apart ctxt (es, fs) (es', fs') =
+  commas (map (S1.show ctxt) (subtract (op aconv) es' es)) ^ "; rows " ^
+  commas (fs |> filter_out (member eq_row fs') |> map (fn (stated, (F, W)) =>
+    (if stated then "stated " else "given ") ^ S1.show ctxt F ^ " at " ^ S1.show ctxt W));
+
 end
 \<close>
 
@@ -67,7 +97,7 @@ local
   val thy = \<^theory>;
   val show = S1.show ctxt0;
   val prop = S1.prop ctxt0;
-  val note = Late.note_line thy;
+  val note = Gap.note_line thy;
   (*the context that ths, handed over at the limit n, give, with the warnings of the hand-over*)
   fun at n ths ctxt =
     Thread_Messages.warnings (fn () =>
@@ -113,7 +143,7 @@ local
   fun report label th s stored =
     let
       val fact = prop s;
-      val {found, ...} = Blocks.on_level (#1 (at 100 [th] ctxt0)) Gap.outer;
+      val found = Gap.finds (#1 (at 100 [th] ctxt0)) Gap.outer;
       val _ =
         S1.pass thy (found = stored)
           [label, "the setup", "taken in at 100 without nested_zx, the item is " ^
@@ -131,9 +161,9 @@ local
             let
               val under_fact = named_under fact inner ctxt;
               val (again, again_said) = at 100 [th] ctxt;
-              val (a, r) = (Put_Blocks.contents again, Put_Blocks.contents reference);
+              val (a, r) = (Gap.contents again, Gap.contents reference);
               val alike =
-                eq_list (op aconv) (#1 a, #1 r) andalso eq_list Put_Blocks.eq_row (#2 a, #2 r);
+                eq_set (op aconv) (#1 a, #1 r) andalso eq_set Gap.eq_row (#2 a, #2 r);
             in
               S1.pass thy (capped_at fact ctxt = SOME n andalso under_fact)
                 [label, "stopped twice at the limit " ^ string_of_int n ^
@@ -151,8 +181,8 @@ local
                 [label, "handed over again at 100: no warning", Gap.print_said again_said];
               S1.pass thy alike
                 [label, "handed over again at 100: the contents of the reference",
-                 "only again: " ^ Put_Blocks.apart ctxt0 a r,
-                 "only in the reference: " ^ Put_Blocks.apart ctxt0 r a]
+                 "only again: " ^ Gap.apart ctxt0 a r,
+                 "only in the reference: " ^ Gap.apart ctxt0 r a]
             end);
       val (low, low_said) = at 1 [th] stated;
       val (low_again, low_again_said) = at 100 [th] low;
@@ -194,11 +224,12 @@ local
   val ctxt0 = \<^context>;
   val show = S1.show ctxt0;
   val prop = S1.prop ctxt0;
-  val note = Late.note_line world;
+  val note = Gap.note_line world;
   (*the theory that th, declared extract_concepts at the limit n, gives, with the warnings*)
   fun declared n th thy =
     Thread_Messages.warnings (fn () =>
-      Put.extracted th (Config.put_global Concept_Reasoner.extraction_limit n thy));
+      S1.declared "extract_concepts" th
+        (Config.put_global Concept_Reasoner.extraction_limit n thy));
 
   val outer = prop Gap.outer;
   val inner = prop Gap.inner;
@@ -211,7 +242,8 @@ local
 
   (*piece 1*)
   val (stated, stated_said) =
-    declared 1 @{thm nested_zx} (Put.made world "Gap_Second_Stop_Theory" []);
+    declared 1 @{thm nested_zx}
+      (Theory.begin_theory ("Gap_Second_Stop_Theory", Position.none) [world]);
 
   (*A case: the least limit up to 60 at which the declaration of th begins piece 1 and leaves
     piece 2; then th declared again at 100*)

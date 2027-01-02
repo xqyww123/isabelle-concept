@@ -173,6 +173,7 @@ session Concept_Declaration_Test in "Declaration" = Concept +
     Header_For_Test
     Header_Hooks_Test
     Normalize_Simp_Test
+    Normalize_Simp_Instance_Test
     Where_Clauses_Test
     Print_Concept_Test
 
@@ -191,19 +192,15 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     6.4), and that each premise is brought into its form with those before it held
     (G9_Premises); that simp uses a relation declared in the header of a concept, whose
     reflexivity and transitivity have the concept fact as condition (Condition_Solver_Slot_Test;
-    CONCEPT_DESIGN_B_REASONING.md 6.1); the forward
-    half: the kinds of row of the introduction rules about an arbitrary structure that only
-    activation reads, their deletion, and the step to the predicate concept on a fact of a
-    schematic type (Forward_Half_Test; CONCEPT_DESIGN_B_REASONING.md 31); the entailments that
-    the user registers: how the search reads them, and what the attributes concept_intro and
-    concept_extraction make of them, delete and say (Entailment_Storage_Test,
-    Entailment_Registration_Test; CONCEPT_DESIGN_B_REASONING.md 30); what the two attributes
-    make of forward-use rules, and say (Forward_Use_Rules_Test; CONCEPT_DESIGN_B_REASONING.md
-    28).  And the record Concept.template_rules for the template rules package: the hook of
-    indexed facts that it alone holds, and how a concept fact becomes known before the templates
-    run (Indexed_Facts_Test), the post-processing of an instance and the instances at a merge,
-    made after what concept does there, since Concept registers the package's completion behind
-    its own functions of Theory.at_begin (Post_Processing_Test;
+    CONCEPT_DESIGN_B_REASONING.md 6.1); the entailments that the user registers: how the search
+    reads them, and what the attributes concept_intro and concept_extraction make of them, delete
+    and say (Entailment_Storage_Test, Entailment_Registration_Test; CONCEPT_DESIGN_B_REASONING.md
+    30); what the two attributes make of forward-use rules, and say (Forward_Use_Rules_Test;
+    CONCEPT_DESIGN_B_REASONING.md 28).  And the record Concept.template_rules for the template
+    rules package: the hook of indexed facts that it alone holds, and how a concept fact becomes
+    known before the templates run (Indexed_Facts_Test), the post-processing of an instance and
+    the instances at a merge, made after what concept does there, since Concept registers the
+    package's completion behind its own functions of Theory.at_begin (Post_Processing_Test;
     CONCEPT_TEMPLATE_RULES_AT_BEGIN_PLAN.md 3), and the rules by which a concept fact fits the
     trigger premises of template rules, with their cache (Fitting_Test;
     CONCEPT_TEMPLATE_RULES_RECORD_PLAN.md 4); the extraction rules read off the definitions of
@@ -223,7 +220,6 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     Attribute_Table_Test
     Item_Rule_Names_Test
     Arbitrary_Structure_Rules_Test
-    Forward_Half_Test
     Entailment_Storage_Test
     Entailment_Registration_Test
     Forward_Use_Rules_Test
@@ -260,16 +256,18 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     completing at the instance's declaration, at registration and at a merge, with a condition, a
     parameter, rewrites in the same declaration, a right side that is a variable and a source of
     the instance's own type, deletion, and which completions are taken apart; that the completion
-    finds the rule of the instance (S4_Own_Rule); and the values of the fields of instances
-    (S4_Selector_Values); their test worlds state rules with sorry.  And
-    the forward half: the extra items that the rows of the introduction rules about an arbitrary
-    structure give at a fact, their count, the loops through them, and the continuation of
-    stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31); and the
+    finds the rule of the instance (S4_Own_Rule); the whole table in each order of a rule and its
+    equations, after a merge and after a deletion (S4_Tables); and the values of the fields of
+    instances (S4_Selector_Values); their test worlds state rules with sorry.  And
+    what is taken out of a theorem and when: which theorems are rules, stored as they stand, and
+    which are facts, in each order of a declaration, a hand-over and an equation
+    (Nothing_Joined_Tables), and the goals that need a rule and then something taken out of its
+    conclusion (Nothing_Joined_Goals); the
     forward-use rules in a traversal: where they act, their products, the count and the limit,
-    the root, and the items passed over; and on the entries of a theory: completion, merge and
-    deletion (Forward_Use_Items_Test; CONCEPT_DESIGN_B_REASONING.md 28, 32); and the items with
+    the root, and the items passed over, and that a theory has nothing of them
+    (Forward_Use_Items_Test; CONCEPT_DESIGN_B_REASONING.md 28); and the items with
     further premises: their item rules and marks of the second kind, the registration, the
-    search, concept_instance and the extra items of a row, and the two orders of declarations
+    search and concept_instance, and the two orders of declarations
     (Items_Further, Items_Further_Order; CONCEPT_DESIGN_B_REASONING.md 27).  And the rules that
     concept_import_simp adds to the selector Simpset and deletes from it
     (Selector_Rule_World and the theories after it; CONCEPT_DESIGN_B_REASONING.md 33.6): the
@@ -415,67 +413,21 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Source_Of_Own_Type
     S4_Taken_Apart
     S4_Own_Rule
+    S4_Tables
+    Nothing_Joined_World
+    Nothing_Joined_Tables
+    Nothing_Joined_Goals
     S4_Selector_Values
     Items_Moved
-    Forward_Half_Items_Test
     Forward_Use_Items_Test
-    Late_World
-    Late_Rules_First
-    Late_Lcg_Last
-    Late_L2_Last
-    Late_L3_Last
-    Late_Orders
-    Late_Alone_First
-    Late_Alone_Last
-    Late_Delete_First
-    Late_Delete_Last
-    Late_Given_First
-    Late_Given_Last
-    Late_Delete_Given_First
-    Late_Delete_Given_Last
-    Late_Merge_A
-    Late_Merge_B
-    Late_Merge
-    Late_Items_First
-    Late_Items_Last
-    Late_FG_World
-    Late_FG_Alone_First
-    Late_FG_Alone_Last
-    Late_FG_Apart_First
-    Late_FG_Apart_Last
-    Late_Put_Back_Intro
-    Late_Put_Back_Extraction
-    Late_Item_Path_First
-    Late_Item_Path_Last
-    Late_Ancestor_First
-    Late_Ancestor_Last
-    Late_Base_First
-    Late_Base_Last
-    Late_Kept
-    Late_Road_A
-    Late_Road_B
-    Late_Sweep
-    Late_Merge_Skip
-    Late_Blocks
-    Late_Put_World
-    Late_Block_Put
-    Late_Trigger
     Gap_Second_Stop
-    Gap_Relation
     Own_Steps_Base
     Own_Steps_Fact
     Own_Steps_Item
-    Own_Steps_Extra
-    Own_Steps_Deep
-    Own_Steps_Relation
-    Own_Steps_Companion
     Forward_Use_Key
     Given_By_Premise_Eta
     Depth_Note_Names
     Count_Searches
-    Extra_Items_Types
-    Late_Block_Warn
-    Late_Compare
     Items_Further
     Items_Further_Order
     Selector_Rule_World

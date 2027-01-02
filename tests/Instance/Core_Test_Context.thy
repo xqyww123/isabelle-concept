@@ -117,6 +117,14 @@ context group.sub begin
 lemma "group (group.sub \<S> H)" by safe
 end
 
+text \<open>The declaration of zg has made its fact such a rule in the theory: the context of zg, which
+  takes it apart again, opens without a warning.\<close>
+
+ML \<open>
+  val (_, said) = Thread_Messages.warnings (fn () => state_after \<^theory> "context zg begin");
+  val _ = \<^assert> (null said);
+\<close>
+
 
 section \<open>The lookup chain\<close>
 

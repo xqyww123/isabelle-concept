@@ -1367,9 +1367,11 @@ ML \<open>
     (case warnings of
       [w] =>
         (case split_lines w of
-          first :: "The following rule may loop:" :: rule :: _ =>
-            (check first
-              "Tactic concept_fact gave up after searching 20 goals (please increase it by \"declare [[concept_fact_goal_limit = 40]]\")";
+          [first, "The following rule may loop:", rule, last] =>
+            (check first "Tactic concept_fact gave up after searching 20 goals";
+             check last
+              ("If you are sure that a larger search is needed, increase the limit by " ^
+                "\"declare [[concept_fact_goal_limit = 40]]\"");
              \<^assert> (String.isSubstring "lw (lw" rule))
         | _ => error ("Unexpected warning: " ^ w))
     | _ => error ("Expected one warning, got " ^ string_of_int (length warnings)));

@@ -2267,6 +2267,27 @@ fun same_structure thy (K, L) =
   let fun norm t = Concept_Type.below_major_views thy (Type.strip_constraints (Term_Position.strip_positions t))
   in Term.aconv_untyped (norm K, norm L) end;
 
+(*The subterms of the structure term K, an outer one before those inside it, otherwise in the order
+  of the text, each with the function that takes what stands at its place out of a text of K: with
+  the major views directly over it.  A view over a place where K does not have it is passed.*)
+fun structure_places thy K =
+  let
+    fun added_view f g =
+      (case unconstrained g of
+        v as Const (c, _) =>
+          not (Term.aconv_untyped (v, f)) andalso is_some (Concept_Type.major_view thy c)
+      | _ => false);
+    fun dest f u =
+      (case unconstrained u of
+        g $ b => if added_view f g then dest f b else (g, b)
+      | _ => raise TERM ("Text of another structure", [K, u]));
+    fun walk (t, text) =
+      cons (t, text) #>
+      (case t of
+        f $ a => walk (f, #1 o dest f o text) #> walk (a, #2 o dest f o text)
+      | _ => I);
+  in rev (walk (K, I) []) end;
+
 
 (* sources *)
 
@@ -2301,6 +2322,17 @@ fun checked_type ctxt W =
   type variable*)
 fun written_type ctxt x = the_default dummyT (Proof_Context.def_type ctxt (x, ~1));
 
+(*T with its inference parameters ordinary schematic type variables, at indices from i*)
+fun schematic_parameters i =
+  Term.map_atyps (fn U as TVar ((x, j), S) =>
+      if Type_Infer.is_param (x, j) then TVar ((unprefix "?" x, i + j), S) else U
+    | U => U);
+
+(*the same of a structure, apart from its other type variables*)
+fun schematic_structure {term, copies} : structure_term =
+  let val schematic = Term.map_types (schematic_parameters (Term.maxidx_of_term term + 1))
+  in {term = schematic term, copies = map (apfst schematic) copies} end;
+
 (*The copies of a structure term K (R6.1, R6.2), found on each part without its position
   constraints: an application is entered unless its head is a placeholder, a trigger or a mark; a
   constant or a declared variable stays; anything else, with its position constraints, is a copy,
@@ -2330,7 +2362,8 @@ fun map_copies ctxt copy K =
   checked.  Each copy u (map_copies), of the bound variable i or of none, is a new variable in
   the term at the type copy_type u i, named apart from K and the context, whose names type
   inference reads.  Where the type of K is no more than a type variable it is unified with T;
-  where inference fails, K is one copy of type T.*)
+  where inference fails, K is one copy of type T.  What the inference leaves open is a schematic
+  type variable of the result, never an inference parameter, which a batch would know by its name.*)
 fun infer_structure ctxt copy_type T K : structure_term =
   let
     val thy = Proof_Context.theory_of ctxt;
@@ -2360,6 +2393,7 @@ fun infer_structure ctxt copy_type T K : structure_term =
           fun typed (Free (x, _), u) = (Free (x, the (AList.lookup (op =) frees x)), u);
         in {term = t', copies = map typed copies} end
     | _ => {term = whole, copies = [(whole, K)]})
+    |> schematic_structure
   end;
 
 (*K as read (R6.1, R6.2): a copy of a bound variable at the type in its binder's slot, like a
@@ -2409,23 +2443,13 @@ fun structure_alone ctxt K =
         (TVar (("'a", 0), [])) (Term.map_aterms (fn Const (c, _) => Const (c, dummyT) | u => u) K);
   in if is_TVar (fastype_of term) then NONE else SOME term end;
 
-(*T with its inference parameters ordinary schematic type variables, at indices from i*)
-fun schematic_parameters i =
-  Term.map_atyps (fn U as TVar ((x, j), S) =>
-      if Type_Infer.is_param (x, j) then TVar ((unprefix "?" x, i + j), S) else U
-    | U => U);
-
 (*The structure K of a mark of the concept c, read (R6.1, R6.2): at the type written for it,
-  checked, else at the type of c where its type is no more than a variable.  The inference
-  parameters that the reading leaves open are schematic type variables: in the structure of a
-  mark the only inference parameters are those that with_parameters makes in a batch.*)
+  checked, else at the type of c where its type is no more than a variable*)
 fun read_mark_structure ctxt bound_types c K written_type =
   let
     val scheme = Logic.varifyT_global (#scheme (Concept_Type.the_info (Proof_Context.theory_of ctxt) c));
     val T = the_default scheme (Option.mapPartial (checked_type ctxt) written_type);
-    val {term, copies} = read_structure ctxt bound_types T K;
-    val schematic = Term.map_types (schematic_parameters (Term.maxidx_of_term term + 1));
-  in {term = schematic term, copies = map (apfst schematic) copies} end;
+  in read_structure ctxt bound_types T K end;
 
 (*The structures of the block that the context lies in, each with its concept: the structure of
   the block of a concept; in the context of an instance the instance term and, for an instance in
@@ -2527,7 +2551,8 @@ fun printed_concept_fact ctxt C K =
   in (if in_header then Free (Long_Name.base_name C, T) else Const (C, T)) $ K end;
 
 (*A candidate of an occurrence.  term: what the occurrence is read as if it is chosen, typed;
-  its type variables other than those of the structure are schematic.  pattern: its type.
+  its type variables other than those of the structure are schematic, and so are a mark's
+  inference parameters unless it is linked (structure_in_candidates).  pattern: its type.
   source: its rank, the place of its source in the list, one past the last for Isabelle's default
   structure (2.11); none for what the type has of its own (the original constants of a symbol,
   Isabelle's own reading of a name here), which comes after every source, unless the exception
@@ -2566,9 +2591,53 @@ fun close_over inst ({copies, ...}: structure_term) t =
       | _ => Term.lambda (Term.map_types inst v) u))
     copies t;
 
-(*t over the copies of S that are parts of a written structure (an instance's entry), closed over
-  them and applied to what they stand for*)
-fun with_parts S t = Term.betapplys (close_over I S t, map #2 (#copies S));
+(*The candidates, which are closed over the structure term K, closed over its parts too, after K;
+  with the function that takes the parts out of a text of K, where there are any: the largest
+  proper subterms of K in the candidates, types aside, in which a copy stands, in the order of
+  structure_places.*)
+fun close_over_parts thy ({term = K, copies}: structure_term) (cands: candidate list) =
+  (case filter is_Free (map #1 copies) of
+    [] => (cands, NONE)
+  | vs =>
+      let
+        val has_copy = Term.exists_subterm (member Term.aconv_untyped vs);
+        val used =
+          Name.build_context (fold (fn g: candidate => Term.declare_free_names (#term g)) cands);
+        val slots =
+          tl (structure_places thy K) |> filter (has_copy o #1) |> Name.invent_names used "part";
+        fun open_parts t =
+          (case find_first (fn (_, (p, _)) => Term.aconv_untyped (p, t)) slots of
+            SOME (x, _) => Free (x, fastype_of t)
+          | NONE =>
+              (case t of
+                f $ a => open_parts f $ open_parts a
+              | Abs (x, T, b) => Abs (x, T, open_parts b)
+              | _ => t));
+        val opened = map (fn g: candidate => open_parts (#term g)) cands;
+        val found = fold Term.add_free_names opened [];
+        val parts = filter (member (op =) found o #1) slots;
+        val S = {term = K, copies = map (fn (x, (p, _)) => (Free (x, fastype_of p), p)) parts};
+        fun close t =
+          let val (s, b) = Term.dest_abs_global t in Term.absfree s (close_over I S b) end;
+      in
+        if null parts then (cands, NONE)
+        else
+          (map2 (fn g => fn t => with_term (close t) NONE g) cands opened,
+           SOME (fn w => map (fn (_, (_, text)) => text w) parts))
+      end);
+
+(*t is one variable, under its constraints*)
+fun single_variable t =
+  (case Type.strip_constraints t of Free _ => true | Var _ => true | Bound _ => true | _ => false);
+
+(*the structure term is linked (link)*)
+fun linked ({term, copies}: structure_term) =
+  exists (fn (v, u) => v aconv term andalso not (single_variable u)) copies;
+
+(*The structure as the candidates of its source have it: a linked one keeps its inference
+  parameters, which the batch has where the mark is written (5.5); the types of any other are
+  schematic, a new instance at each reading.*)
+fun structure_in_candidates S = if linked S then S else schematic_structure S;
 
 (*the candidates that the sources give the key, in source order, before any is left out or ranked*)
 fun source_candidates ctxt close (sources: source list) key : candidate list =
@@ -2586,8 +2655,9 @@ fun source_candidates ctxt close (sources: source list) key : candidate list =
       | Block => "from " ^ quote (line_of_term ctxt (printed_concept_fact ctxt name K)));
     (*R1 and the tables of instances (structure_entries); a source with copies gives closures
       over them (R6.2)*)
-    fun of_source (i, {structure_term = S as {term = K, ...}, concepts, origin}: source) =
+    fun of_source (i, {structure_term, concepts, origin}: source) =
       let
+        val S as {term = K, ...} = structure_in_candidates structure_term;
         val K' = the_default K (Concept_Type.under_views_to thy (owner_of thy (hd concepts)) K);
         (*an instance's entry comes from the source's first mark*)
         fun from name =
@@ -2595,10 +2665,8 @@ fun source_candidates ctxt close (sources: source list) key : candidate list =
             (if is_some (Concept_Type.get_info thy name) then name else hd concepts);
       in
         structure_entries ctxt key concepts K' |> map (fn (t, name, e, inst) =>
-          let val t' = close inst S t in
-            {term = t', source = SOME i, concept = SOME name, entry = e,
-             from = from name, wrapped = NONE}
-          end)
+          {term = close inst S t, source = SOME i, concept = SOME name, entry = e,
+           from = from name, wrapped = NONE})
       end;
   in sources |> map_index of_source |> flat end;
 
@@ -2677,8 +2745,9 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
     val of_sources' = earlier_sources thy sources of_sources;
     val of_type = own;
     (*every candidate closed over all the copies: one from a source with copies takes its own
-      slots; the other slots are vacuous, of the types of their copies, apart; the slots are
-      named apart from the candidate's frees*)
+      slots; the other slots are vacuous, of the types of their copies, apart, their parameters
+      made schematic, as a shifted one could be another of the batch; the slots are named apart
+      from the candidate's frees*)
     val step = fold (fn (_, cs) => fold (Integer.max o Term.maxidx_of_term o #1) cs) copied 0 + 1;
     fun over_copies (cand as {term, source, ...}: candidate) =
       if null copied then cand
@@ -2691,7 +2760,9 @@ fun candidates ctxt default (own: candidate list) (sources: source list) key
             copied |> map_index (fn (j, (_, cs)) =>
               cs |> map_index (fn (k, (v, _)) =>
                 ("copy" ^ string_of_int j ^ "_" ^ string_of_int k ^ "__",
-                  if j = own then nth own_types k else Logic.incr_tvar (base + j * step) (fastype_of v))));
+                  if j = own then nth own_types k
+                  else
+                    schematic_parameters 0 (fastype_of v) |> Logic.incr_tvar (base + j * step))));
           val xss = unflat slots (map Free (Term.variant_bounds term (flat slots)));
           val body = if own >= 0 then Term.betapplys (term, nth xss own) else term;
         in with_term (fold_rev Term.lambda (flat xss) body) NONE cand end;
@@ -2817,8 +2888,20 @@ fun anti_unify thy base_sort (fresh: int -> sort -> typ) Ts =
 
 fun schematic_fresh n S = TVar (("'c" ^ string_of_int n, 0), S);
 
-(*a type written into a term for inference: its schematic variables are fresh parameters*)
-fun parameters i T = Type_Infer.paramify_vars (Logic.incr_tvar i T);
+(*The inference parameter that zone D makes of a type variable x.  Only zone D gives its name, and
+  the name is a fixed one-to-one function of x, as equal names mean one parameter.*)
+val own_prefix = "'_concept_";
+fun own_param i (x, S) = Type_Infer.param i (own_prefix ^ x, S);
+fun is_own_param (x, _: int) = String.isPrefix ("?" ^ own_prefix) x;
+
+(*A type written into a term for inference: its type variables are fresh parameters.  Those that
+  are zone D's own parameters stay, as they stand in the batch: a candidate has the ones of its
+  source where that is linked (structure_in_candidates).*)
+fun parameters i =
+  Term.map_atyps
+    (fn TVar ((x, j), S) =>
+        if is_own_param (x, j) then raise Same.SAME else own_param (i + j) (x, S)
+      | _ => raise Same.SAME);
 
 (*at least the number of indices from i on that the types of t take, written with parameters i*)
 fun span t = Term.fold_types Term.maxidx_typ t ~1 + 2;
@@ -2842,9 +2925,9 @@ type placeholder =
   (*the subscript as written, how to print it from the first argument, and whether its
     type was not wholly known at lookup (5.4)*)
   form: (term * (term -> term) * bool) form,
-  (*the parts of the written structure that the candidates need (an instance's entry): the
-    copies of its structure term, each with what it stands for in the first argument as inferred*)
-  parts: (term -> structure_term) option,
+  (*the parts of the written structure that the candidates need (close_over_parts), the copies
+    after the structure: taken from it as it stands*)
+  parts: (term -> term list) option,
   (*the marks on the written structure, read by type as none of them provides the key (B10): the
     meaning of each and where it is written*)
   unprovided: (term * Position.T) list};
@@ -2992,14 +3075,18 @@ fun positions_of ctxt (Type ("fun", [U, _])) =
       |> sort (int_ord o apply2 (the_default 0 o Position.offset_of o #pos))
   | positions_of _ _ = [];
 
-(*the first position in a pre-term; in a concept fact C K: of C, or of K where C is not written
-  (5.10)*)
+(*the first position in a pre-term, that of a placeholder from the table; in a concept fact C K:
+  of C, or of K where C is not written (5.10)*)
 fun first_pos ctxt e =
   let
     fun first (Const ("_type_constraint_", T) $ u) =
           (case positions_of ctxt T of {pos, ...} :: _ => SOME pos | [] => first u)
       | first (t $ u) = (case first t of NONE => first u | pos => pos)
       | first (Abs (_, _, t)) = first t
+      | first (Var (xi, _)) =
+          (case Vartab.lookup (Placeholders.get ctxt) xi of
+            SOME ({positions = {pos, ...} :: _, ...}: placeholder) => SOME pos
+          | _ => NONE)
       | first _ = NONE;
   in the_default Position.none (first e) end;
 
@@ -3217,9 +3304,7 @@ fun final_message ctxt
         SOME (_, cs) => if exists Term.is_open cs then NONE else SOME cs
       | NONE => NONE);
     val copies_for_lines = the_default copies_written closed_copies;
-    fun apply cs t =
-      let val u = (case parts of NONE => t | SOME inferred => with_parts (inferred (hd cs)) t)
-      in Envir.beta_norm (Term.betapplys (u, cs)) end;
+    fun apply cs t = Envir.beta_norm (Term.betapplys (t, cs));
     val operand_type = funpow copies range_type tau;
     val copy_types = take copies (binder_types tau);
     val rest = map #2 (remaining thy candidates tau);
@@ -3302,8 +3387,12 @@ fun final_message ctxt
         (*where the operands exclude every candidate, all of them are listed (10.1 A1)*)
         val rows =
           (if null rest then candidates else rest) |> map (fn {term, ...} =>
-            let val pattern' = canonical_tvars (fastype_of term) in
-              (line_of_term stock (apply [s] term),
+            let
+              (*from the structure to what the copies leave*)
+              val T = fastype_of term;
+              val pattern' = canonical_tvars (domain_type T --> funpow copies range_type T);
+            in
+              (line_of_term stock (apply (s :: tl copies_written) term),
                str_free (range_type pattern'),
                "(if " ^ line_of_term ctxt s ^ " :: " ^ str_free (domain_type pattern') ^ ")")
             end)
@@ -3387,8 +3476,9 @@ fun final_message ctxt
         saying the type its copy needs, and the user writes one.  Else B7, which asks for the
         open type at the occurrence.*)
       let
-        (*the first leading copy whose type has a type variable of tau that unifying tau with
-          the pattern of g instantiates, and its type under that unification*)
+        (*the first leading copy, no part of a written structure, whose type has a type variable
+          of tau that unifying tau with the pattern of g instantiates, and its type under that
+          unification*)
         fun open_copy_at (g: candidate) =
           (case unifier thy (tau, pattern_of g) of
             NONE => NONE
@@ -3401,7 +3491,10 @@ fun final_message ctxt
                   | _ => true);
                 val vs = map #1 (filter instantiated image);
               in
-                (case find_index (exists_subtype (fn TVar v => member (op =) vs v | _ => false)) copy_types of
+                (case
+                  find_index (exists_subtype (fn TVar v => member (op =) vs v | _ => false))
+                    (take (if is_some parts then 1 else copies) copy_types)
+                 of
                   ~1 => NONE
                 | k => SOME (k, Envir.norm_type env (nth copy_types k)))
               end);
@@ -3647,11 +3740,8 @@ fun place_applied wrap u args =
   end;
 
 (*Contract the entry before substituting any part of the written structure.*)
-fun place wrap parts t copies =
-  let
-    val u = Envir.eta_contract t;
-    val u' = (case parts of NONE => u | SOME inferred => with_parts (inferred (hd copies)) u);
-  in place_applied wrap (Term.betapplys (u', copies)) end;
+fun place wrap t copies =
+  place_applied wrap (Term.betapplys (Envir.eta_contract t, copies));
 
 (* structure terms as propositions (6.11) *)
 
@@ -3847,38 +3937,38 @@ fun on_the_spot form split skip n ones t =
   | ([_], _) => uses_once skip n t
   | _ => false);
 
-(*what an occurrence reads as once a candidate is chosen, its type variables new parameters of
-  index i*)
+(*what an occurrence reads as once a candidate is chosen, its type variables parameters, the new
+  ones from index i*)
 fun emit wrap cand i copies args =
   in_concept cand
-    (place wrap NONE (Term.map_types (parameters i) (original cand)) copies args);
+    (place wrap (Term.map_types (parameters i) (original cand)) copies args);
 
 
 
 (** reading: the term check at stage ~200 **)
 
+(*the reports of the markup of x on each of the positions*)
+fun reports_at ps markup x =
+  let
+    val reports = Unsynchronized.ref ([]: Position.report_text list);
+    val _ = Term_Position.store_reports reports ps markup x;
+  in ! reports end;
+
 (*the entity of the constant at the head of what an occurrence is read as, on each of its
   positions; for Isabelle's own reading of a name, what Isabelle reports there*)
-fun report_reading ctxt (ps: Term_Position.T list) key (cand as {concept, ...}: candidate) =
-  if null ps then ()
+fun reports_of_reading ctxt (ps: Term_Position.T list) key (cand as {concept, ...}: candidate) =
+  if null ps then []
   else if is_none concept andalso not (is_symbol_key key) then
-    Context_Position.reports ctxt
+    map (rpair "")
       (#2 (Proof_Context.check_const {proper = true, strict = false} ctxt (key, map #pos ps)))
   else
     (case head_of (Term.strip_abs_body (original cand)) of
-      Const (c, _) =>
-        let
-          val reports = Unsynchronized.ref ([]: Position.report_text list);
-          val _ = Term_Position.store_reports reports ps (Syntax_Phases.markup_const ctxt) c;
-        in Context_Position.reports_text ctxt (! reports) end
-    | _ => ());
+      Const (c, _) => reports_at ps (Syntax_Phases.markup_const ctxt) c
+    | _ => []);
 
 (*a name read as a variable: what Isabelle reports for a free variable, on each position*)
-fun report_variable ctxt (ps: Term_Position.T list) x =
-  let
-    val reports = Unsynchronized.ref ([]: Position.report_text list);
-    val _ = Term_Position.store_reports reports ps (Syntax_Phases.markup_free ctxt) x;
-  in Context_Position.reports_text ctxt (! reports) end;
+fun reports_of_variable ctxt (ps: Term_Position.T list) x =
+  reports_at ps (Syntax_Phases.markup_free ctxt) x;
 
 
 (* errors *)
@@ -4481,6 +4571,24 @@ fun mark_source ctxt place bound_types c K written written_type ps : source =
   end;
 
 
+(* the state of a reading *)
+
+(*What the reading of a batch adds up.  next: the next free index; table: the placeholders;
+  position_types: for the position of each occurrence that became a placeholder, by the inference
+  parameter of its position constraint, which leaves the term, the type of the occurrence after
+  its copies (5.7); reports: those of what is read on the spot, for when the whole check
+  succeeds (2.2), the last first*)
+type reading =
+ {next: int Unsynchronized.ref,
+  table: placeholder Vartab.table Unsynchronized.ref,
+  position_types: typ Vartab.table Unsynchronized.ref,
+  reports: (unit -> Position.report_text list) list Unsynchronized.ref};
+
+fun start_reading next table : reading =
+ {next = Unsynchronized.ref next, table = Unsynchronized.ref table,
+  position_types = Unsynchronized.ref Vartab.empty, reports = Unsynchronized.ref []};
+
+
 (* the inference parameters of the marks of a batch (5.5) *)
 
 (*the type U of a structure under the views to the owner of the concept c*)
@@ -4490,7 +4598,9 @@ fun type_at thy c U =
 (*The source of a mark of the batch whose structure has a type with parts not known yet: those
   parts inference parameters, fresh in the batch (5.5).  The type is first unified with the
   scheme of its owner, which gives the sorts that the views of major parents need, then, under
-  the views, with the scheme of the mark's concept, which may be an instance of its owner's.*)
+  the views, with the scheme of the mark's concept, which may be an instance of its owner's.
+  A type variable of the structure term that its type does not have stays schematic: each
+  occurrence has its own (5.5).*)
 fun with_parameters thy next (source as {structure_term = {term, copies}, concepts, origin}: source) =
   let val T = fastype_of term in
     (case (Term.exists_subtype is_TVar T, Concept_Type.owner_of_type thy T) of
@@ -4506,7 +4616,10 @@ fun with_parameters thy next (source as {structure_term = {term, copies}, concep
               SOME U => unify_with (hd concepts) U env1
             | NONE => env1);
           val norm = Envir.norm_type (#1 env2);
-          val typ = parameters (fresh_for next (Term.map_types norm term)) o norm;
+          val i = fresh_for next (Term.map_types norm term);
+          val vars = Term.add_tvarsT (norm T) [];
+          val typ =
+            Term_Subst.instantiateT (TVars.make (vars ~~ map (parameters i o TVar) vars)) o norm;
         in
           {structure_term =
             {term = Term.map_types typ term, copies = map (apfst (Term.map_types typ)) copies},
@@ -4542,10 +4655,6 @@ fun map_source_types f ({structure_term = {term, copies}, concepts, origin}: sou
           {meaning = Term.map_types f meaning, pos = pos, consts = consts}) os)
     | Block => Block)};
 
-(*t is one variable, under its constraints*)
-fun single_variable t =
-  (case Type.strip_constraints t of Free _ => true | Var _ => true | Bound _ => true | _ => false);
-
 (*5.5: the structure K' of a mark, as the batch has it, that is no single variable and that its
   source reads whole as one copy, or whose type has an inference parameter that the type of no
   variable copied has, is linked: the source's term stands for one more copy, after the others,
@@ -4565,10 +4674,6 @@ fun link K' (source as {structure_term = {term, copies}, concepts, origin}: sour
       {structure_term = {term = term, copies = parts @ [(term, Type.constraint T K')]},
        concepts = concepts, origin = origin}
   end;
-
-(*the structure term is linked (link)*)
-fun linked ({term, copies}: structure_term) =
-  exists (fn (v, u) => v aconv term andalso not (single_variable u)) copies;
 
 (*a copy's text as messages print it: a linked one without zone D's constraint around it (link).
   A written structure whose own inference failed, one copy (R2.3), loses its outermost constraint
@@ -4621,8 +4726,9 @@ fun maxidx_of_sources (sources: source list) =
   parameters per structure term (5.5): the marks of the batch on one structure, with the sources
   that the context carries on it, at one type (structure_types); those that govern only their own
   term (own) within it, with those for all terms; those with loose bound variables only within one
-  scope.  next: the next free index of the batch.*)
-fun share_parameters thy next (ts, env as {block, marks, outer, structures}: env) =
+  scope.*)
+fun share_parameters thy ({next, position_types, ...}: reading)
+    (ts, env as {block, marks, outer, structures}: env) =
   let
     val (closed, others) =
       List.partition (fn {source, ...}: batch_mark =>
@@ -4639,13 +4745,15 @@ fun share_parameters thy next (ts, env as {block, marks, outer, structures}: env
     (*the type variable that unifying makes for the meet of two sorts (Type.unify) is an
       inference parameter, as with_parameters makes them*)
     val f =
-      Term.map_atyps (fn U as TVar ((x, i), S) => if i > start then Type_Infer.param i (x, S) else U
+      Term.map_atyps (fn U as TVar ((x, i), S) => if i > start then own_param i (x, S) else U
         | U => U) o Envir.norm_type tyenv;
     fun shared ({source, scope, bracket, own, path}: batch_mark) : batch_mark =
       {source = map_source_types f source, scope = scope, bracket = bracket, own = own, path = path};
   in
     if Vartab.is_empty tyenv then (ts, env)
-    else (map (Term.map_types f) ts, map_marks (map shared) env)
+    else
+      (Unsynchronized.change position_types (Vartab.map (K f));
+       (map (Term.map_types f) ts, map_marks (map shared) env))
   end;
 
 
@@ -4777,9 +4885,10 @@ fun nested_mark_error ctxt ps t a ({meaning, pos, ...}: inside) =
   The marks of the batch are read already: a mark of the whole statement is left as it is, a
   mark whose scope a binder limits gives its concept fact, the terms of annotations and brackets
   are read.  inside: the structure term of a mark being read (pass 1); there an annotation is
-  read on the spot, and another mark is an error.  next: the next free index; table: the
-  placeholders.  The result takes the type that the term's place asks (5.10).*)
-fun read_text ctxt (env: env) (inside: inside option) next table =
+  read on the spot, and another mark is an error.  The result takes the type that the term's
+  place asks (5.10).*)
+fun read_text ctxt (env: env) (inside: inside option)
+    (reading as {next, table, position_types, reports}: reading) =
   let
     val thy = Proof_Context.theory_of ctxt;
     val search = Search_Pattern.get ctxt;
@@ -4790,6 +4899,8 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
     fun fresh () = let val i = ! next in next := i + 1; i end;
     (*an index for the type variables of a term made inference parameters: above all of them*)
     val fresh_for = fresh_for next;
+
+    fun add_reports f = Unsynchronized.change reports (cons f);
 
     (*a message prints the placeholders made so far as written*)
     fun message_ctxt () = Placeholders.put (! table) ctxt;
@@ -4810,13 +4921,18 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
           | NONE => ());
       in
         (case (variable, inside) of
-          (SOME v, _) => (report_variable ctxt ps key; Term.list_comb (wrap v, args))
+          (SOME v, _) =>
+            (add_reports (fn () => reports_of_variable ctxt ps key);
+             Term.list_comb (wrap v, args))
         | (NONE, SOME _) => Term.list_comb (wrap (trigger key body), args)
         | (NONE, NONE) => no_candidate ctxt ps key)
       end;
 
-    (*form: what the placeholder records of the form written (the field form)*)
-    fun new_placeholder at wrap ps key form unprovided parts copies args
+    (*The placeholder applied to the copies and the operands, one spine: the position constraint
+      leaves the term, its type is recorded (position_types); a written type stays around the
+      copies.  The slots of the parts, the last copies, stay open until the views are inserted
+      (write_parts).  form: what the placeholder records of the form written (the field form)*)
+    fun new_placeholder at constraint ps key form unprovided parts copies args
         (cands: candidate list) =
       let
         val i = fresh ();
@@ -4824,17 +4940,28 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
           (case cands of
             [cand] => parameters (fresh_for (#term cand)) (pattern_of cand)
           | _ =>
-              anti_unify thy base_sort
-                (fn n => fn S => Type_Infer.param i ("'c" ^ string_of_int n, S))
+              anti_unify thy base_sort (fn n => fn S => own_param i ("c" ^ string_of_int n, S))
                 (map pattern_of cands));
         val ph =
          {key = key, positions = ps, operands = length args, candidates = cands,
           copies = length copies,
           copies_written = map (as_written o named_bounds at o unlinked) copies,
-          copy_positions = fn () => map (first_pos ctxt) copies,
+          copy_positions = fn () => map (first_pos (message_ctxt ())) copies,
           form = form, parts = parts, unprovided = unprovided};
         val _ = Unsynchronized.change table (Vartab.update_new ((placeholder_name, i), ph));
-      in Term.list_comb (wrap (Term.list_comb (Var ((placeholder_name, i), T), copies)), args) end;
+        val slots =
+          if is_some parts then hd copies :: map (K Term.dummy) (tl copies) else copies;
+        val u = Term.list_comb (Var ((placeholder_name, i), T), slots);
+        val u' =
+          (case constraint of
+            SOME (c as Const (_, Type (_, [U, _]))) =>
+              if is_position c then
+                (Unsynchronized.change position_types
+                  (Vartab.update (#1 (dest_TVar U), funpow (length copies) range_type T));
+                 u)
+              else c $ u
+          | _ => u);
+      in Term.list_comb (u', args) end;
 
     (*the occurrence at the place; payload: the place of its written structure; at_bool: the
       place asks bool; spine: there, the rest of its spine (dest_typed_trigger_comb), the operands
@@ -4871,9 +4998,9 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
               in
                 around
                   (if spot then
-                    (report_reading ctxt ps key cand;
+                    (add_reports (fn () => reports_of_reading ctxt ps key cand);
                      emit wrap cand (fresh_for (#term cand)) copies args')
-                  else new_placeholder at wrap ps key form unprovided parts copies args' ones)
+                  else new_placeholder at constraint ps key form unprovided parts copies args' ones)
               end);
       in
         (case form_of_body body of
@@ -4896,7 +5023,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
       end
 
     (*The first argument is the whole written structure w (K in C K), even for an entry
-      that uses only its parts. Instance entries may also need those parts as copies.*)
+      that uses only its parts. The parts that entries use are copies after it.*)
     and explicit at sources resolve ps key r =
       let
         val as_written_here = as_written o named_bounds at;
@@ -4907,26 +5034,13 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
           found |> map (fn (t, c, e, inst) =>
             {term = close inst S t, source = NONE, concept = SOME c, entry = e,
              from = K "", wrapped = NONE});
-        (*An instance entry uses parameters of the structure. Find the copies
-          that remain free in it in the inferred argument, never duplicating
-          a nested placeholder in the input. Copies never lie under a binder.*)
-        fun parts ({term, copies}: structure_term) cands =
-          let
-            fun needed (Free (x, _), _) = exists (fn g: candidate => Term.used_free x (#term g)) cands
-              | needed _ = false;
-            val vs = map #1 (filter needed copies);
-            fun collect (v as Free _, u) =
-                  if member (op aconv) vs v then cons (v, u) else I
-              | collect (p $ q, u $ v) = collect (p, u) #> collect (q, v)
-              | collect _ = I;
-            fun inferred w : structure_term =
-              {term = term,
-               copies = collect (Concept_Type.below_major_views thy term,
-                 Concept_Type.below_major_views thy (Type.strip_constraints w)) []};
-          in if null vs then NONE else SOME inferred end;
+        (*the candidates on the structure written as w; S: w read alone*)
+        fun over_parts form unprovided w S cands =
+          let val (cands', parts) = close_over_parts thy S cands
+          in resolve form unprovided parts (cands', w :: maps (fn f => f w) (the_list parts)) end;
         fun on_structure put by_type unprovided w S found =
-          let val cands = closures S found |> distinct (op aconv o apply2 #term)
-          in resolve (recorded put by_type) unprovided (parts S cands) (cands, [w]) end;
+          over_parts (recorded put by_type) unprovided w S
+            (closures S found |> distinct (op aconv o apply2 #term));
         fun by_type unprovided =
           let val S = read_structure ctxt (map #typ (#binders at)) unknown r in
             (case fastype_of (#term S) of
@@ -4965,7 +5079,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 on_structure I (exists_subtype is_TVar T) unprovided r S
                   (entries_by_type ctxt key (#term S)) (fn () =>
                     cannot_resolve (message_ctxt ()) ps key (as_written_here r)
-                      (no_concept_provides ctxt key T (Syntax.string_of_typ ctxt T)
+                      (no_concept_provides ctxt key T (string_of_type ctxt {sorts = false} T)
                         (Syntax.string_of_term (message_ctxt ()) (as_written_here r)))))
           end;
         val same_sources =
@@ -5012,9 +5126,13 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
             if read_by_type thy cands then fallback ()
             else
               let
-                val S = #structure_term (nth srcs (the (#source (hd cands))));
-                val w = if linked S then Type.constraint (fastype_of (written (#term S))) r else r;
-              in resolve (recorded I false) [] (parts S cands) (cands, [w]) fallback end
+                val S =
+                  structure_in_candidates (#structure_term (nth srcs (the (#source (hd cands)))));
+                val K = written (#term S);
+                val w = if linked S then Type.constraint (fastype_of K) r else r;
+              in
+                over_parts (recorded I false) [] w {term = K, copies = #copies S} cands fallback
+              end
           end;
       in
         (case (case strip_position r of h $ K => (strip_position h, K) | u => (u, u)) of
@@ -5053,7 +5171,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 marks @
                  [{source = source, scope = SOME {root = #path at_u, depth = #depth at_u},
                    bracket = NONE, own = false, path = #path at}]);
-            val u' = read_text ctxt env' inside next table asked at_u u;
+            val u' = read_text ctxt env' inside reading asked at_u u;
             val a'' =
               (case used_constraint source of
                 SOME T => constrain_structure thy T a'
@@ -5127,7 +5245,7 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
                 (Const (\<^const_name>\<open>Ctr_Sugar.case_elem\<close>, _), pattern :: rest, Search _) =>
                   (*5.11 item 5: the pattern of a case clause*)
                   Term.list_comb (head,
-                    read_text (Search_Pattern.put In_Case_Pattern ctxt) env inside next table
+                    read_text (Search_Pattern.put In_Case_Pattern ctxt) env inside reading
                       asks_nothing (comb_place at m 1) pattern :: walk_args at m 2 rest)
               | _ => Term.list_comb (head, walk_asked at m head args))
             end)
@@ -5143,7 +5261,8 @@ fun read_text ctxt (env: env) (inside: inside option) next table =
   marks on one structure term that can govern one place share their inference parameters
   (share_parameters).
   The terms with the structures read, and env with the marks.*)
-fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
+fun read_marks ctxt (reading as {next, table, ...}: reading) (env0: env)
+    (its: (int * term) list) =
   let
     val thy = Proof_Context.theory_of ctxt;
 
@@ -5252,7 +5371,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
               (as_written (case written of SOME (c, K) => Const (c, dummyT) $ K | NONE => a)),
           pos = (case positions of {pos, ...} :: _ => pos | [] => Position.none),
           pending = pending};
-        val a' = read_text ctxt seen (SOME ins) next table asks_nothing (arg_place at) a;
+        val a' = read_text ctxt seen (SOME ins) reading asks_nothing (arg_place at) a;
         val (c, K) =
           (case (written, proposition_concepts ctxt (! table) a') of
             (SOME fact, _) => fact
@@ -5311,7 +5430,7 @@ fun read_marks ctxt next table (env0: env) (its: (int * term) list) =
       end;
     val (ts1, env2) =
       fold_map (fn (i, t) => walk_places ctxt mark (term_place i t) t) its env1
-      |> share_parameters thy next;
+      |> share_parameters thy reading;
 
     (*what no mark read after it provides, and is no variable*)
     val _ =
@@ -5352,14 +5471,13 @@ fun parsed_sources ctxt : source list =
             map (fn m => ([m], statement_term m)) statement
           |> split_list;
         val ts = terms |> prepare_parsed ctxt' |> expand_written ctxt';
-        val next = Unsynchronized.ref (next_index ts);
-        val table = Unsynchronized.ref (Placeholders.get ctxt');
+        val reading = start_reading (next_index ts) (Placeholders.get ctxt');
         fun stored m ({source, scope, bracket, own, path}: batch_mark) : batch_mark =
           {source = stored_source m source, scope = scope, bracket = bracket, own = own, path = path};
         fun read (it, ms) env =
           the_default env (try (fn () =>
             let
-              val env' = #2 (read_marks ctxt' next table env [it]);
+              val env' = #2 (read_marks ctxt' reading env [it]);
               val (old, new) = chop (length (#marks env)) (#marks env');
             in map_marks (K (old @ map2 stored ms new)) env' end) ());
       in statement_sources (fold read (map_index I ts ~~ groups) (context_env ctxt')) end
@@ -5634,9 +5752,9 @@ fun judging ctxt (fields: (string * term list) list) none answer =
                 if not (exists has_mark ts) then context_env ctxt'
                 else
                   let val ctxt'' = Statement_Sources.put (SOME (Read [])) ctxt' in
-                    #2 (read_marks ctxt'' (Unsynchronized.ref (next_index ts))
-                      (Unsynchronized.ref (Placeholders.get ctxt'')) (context_env ctxt'')
-                      (reading_order ctxt' ts))
+                    #2 (read_marks ctxt''
+                      (start_reading (next_index ts) (Placeholders.get ctxt''))
+                      (context_env ctxt'') (reading_order ctxt' ts))
                   end;
               val sources =
                 map (fn (_, (_, at)) => Lazy.lazy (fn () => sources_at thy env at)) occs;
@@ -5916,10 +6034,35 @@ fun clause_refused (ctxt, props) msg =
 
 (* the term check *)
 
+(*The parts of the written structures, each written into its slot as it stands in the structure
+  (5.7); the occurrences inside first.  A slot left open would be read as a "_".  The slots of a
+  placeholder that an earlier check has left (5.11) are filled already.*)
+fun write_parts table =
+  let
+    fun parts_at (Var (xi, _)) =
+          (case Vartab.lookup table xi of
+            SOME ({parts = SOME parts, copies, ...}: placeholder) => SOME (parts, copies - 1)
+          | _ => NONE)
+      | parts_at _ = NONE;
+    fun write t =
+      (case strip_comb t of
+        (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, write b), map write args)
+      | (h, args) =>
+          (case (parts_at h, map write args) of
+            (SOME (parts, n), w :: args') =>
+              let
+                val (slots, operands) = chop n args';
+                val slots' = if exists Term.is_dummy_pattern slots then parts w else slots;
+              in Term.list_comb (h, w :: slots' @ operands) end
+          | (_, args') => Term.list_comb (h, args')));
+    fun has_parts (_, {parts, ...}: placeholder) = is_some parts;
+  in if Vartab.exists has_parts table then map write else I end;
+
 (*Zone D's term check at stage ~200, with the step that inserts the views of major parents
   around it (SPEC_v4 3.4): composite names and propositions expanded; A0, the types written on
   binders copied; zone D's reading, the marks first; A4, the views inserted, by the concepts of
-  the variables in the batch as zone D left it.
+  the variables in the batch as zone D left it; then the parts of the written structures, which
+  A4 so sees once (write_parts).
   It is registered through Syntax_Phases.marks_term_check, which runs it once per check.  Level 3
   holds for the rest of the check (Statement_Sources).*)
 fun check written ctxt =
@@ -5940,26 +6083,39 @@ fun check written ctxt =
     |> Concept_View_Step.around ctxt1 (fn ts0 =>
         if exists (fn t => has_trigger t orelse has_mark t) ts0 then
           let
-            val next = Unsynchronized.ref (Int.max (next_index ts0, first));
-            val table = Unsynchronized.ref start;
+            val reading as {next, table, position_types, reports} =
+              start_reading (Int.max (next_index ts0, first)) start;
             val separate = is_separate ctxt;
             val its = reading_order ctxt ts0;
-            val (ts, env) = read_marks ctxt next table (context_env ctxt) its;
+            val (ts, env) = read_marks ctxt reading (context_env ctxt) its;
             fun read (i, _) t =
-              (i, read_text ctxt env NONE next table asks_nothing (term_place i t) t
+              (i, read_text ctxt env NONE reading asks_nothing (term_place i t) t
                 |> separate i ? drop_marks ctxt);
             val read_its = sort (int_ord o apply2 #1) (map2 read its ts);
             (*level 3, for the messages of this check (P1.7): the marks that govern every term,
               those of the bracket read first*)
             val statement = statement_sources env;
-            val ts1 = map2 drop_vacated ts0 (map #2 read_its);
+            (*the TYPE term that the check appends for a position (Syntax_Phases.check_terms_marks),
+              by which it reports the type there: of an occurrence that became a placeholder*)
+            fun position_term t =
+              (case try Logic.dest_type t of
+                SOME (TVar (xi, _)) =>
+                  (case Vartab.lookup (! position_types) xi of
+                    SOME T => Logic.mk_type T
+                  | NONE => t)
+              | _ => t);
+            val ts1 = map2 drop_vacated ts0 (map #2 read_its)
+              |> not (Vartab.is_empty (! position_types)) ? map position_term;
             val ctxt' = ctxt
               |> Placeholders.put (! table)
-              |> Statement_Sources.put (SOME (Read statement));
+              |> Statement_Sources.put (SOME (Read statement))
+              |> Syntax_Phases.add_term_check_reports
+                (fn () => maps (fn f => f ()) (rev (! reports)));
             (*and hands both on*)
             val _ = Option.app (fn var => Synchronized.change var (K (! next, ! table))) search_var;
           in SOME (ts1, ctxt') end
         else NONE)
+    |> (fn (ts, ctxt') => (write_parts (Placeholders.get ctxt') ts, ctxt'))
   end;
 
 
@@ -5984,8 +6140,12 @@ fun placeholder_check ts ctxt =
     else
       let
         val thy = Proof_Context.theory_of ctxt;
-        val base = next_index ts;
         val phs = Vartab.dest table;
+        (*above the candidates' own parameters too, which stay (parameters) and need not occur in
+          ts*)
+        val base =
+          next_index
+            (ts @ maps (fn (_, {candidates, ...}: placeholder) => map #term candidates) phs);
         (*each placeholder's emission takes the indices that its candidates' types take*)
         val offsets =
           #1 (fold (fn (xi, {candidates, ...}: placeholder) => fn (tab, i) =>
@@ -6000,11 +6160,13 @@ fun placeholder_check ts ctxt =
               [g] => (pattern_of g, SOME 0)
             | _ => (anti_unify thy [] schematic_fresh (map pattern_of candidates), NONE))));
 
+        (*the type of stage ~200 stays on the placeholder: the types reported at positions
+          (position_types) have its parameters*)
         fun write state =
-          Term.map_aterms (fn Var (xi, T) =>
+          Term.map_aterms (fn v as Var (xi, _) =>
               (case Vartab.lookup state xi of
-                SOME (U, _) => Var (xi, parameters (offset xi) U)
-              | NONE => Var (xi, T))
+                SOME (U, _) => Type.constraint (parameters (offset xi) U) v
+              | NONE => v)
             | t => t);
 
         fun types_of ts' =
@@ -6100,18 +6262,29 @@ fun placeholder_check ts ctxt =
               (case Vartab.lookup state xi of
                 SOME (_, SOME k) =>
                   let
-                    val {candidates, key, positions, copies, parts, ...} = the (Vartab.lookup table xi);
+                    val {candidates, copies, ...} = the (Vartab.lookup table xi);
                     val g = nth candidates k;
-                    val _ = report_reading ctxt positions key g;
                     val fresh = parameters (offset xi);
                     val u = Envir.expand_atom T (fresh (pattern_of g), Term.map_types fresh (original g));
                     val (cps, rest) = chop copies (map replace args);
-                  in in_concept g (place I parts u cps rest) end
+                  in in_concept g (place I u cps rest) end
               | SOME (_, NONE) => Term.list_comb (Term.dummy_pattern T, map replace args)
               | NONE => Term.list_comb (v, map replace args))
           | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, replace b), map replace args)
           | (head, args) => Term.list_comb (head, map replace args));
-      in SOME (map (fn t => drop_vacated t (replace t)) typed, Placeholders.put Vartab.empty ctxt) end
+
+        (*once for each placeholder, which may stand at several places (the parts of a written
+          structure)*)
+        fun reports () =
+          phs |> maps (fn (xi, {key, positions, candidates, ...}: placeholder) =>
+            (case Vartab.lookup state xi of
+              SOME (_, SOME k) => reports_of_reading ctxt positions key (nth candidates k)
+            | _ => []));
+      in
+        SOME
+          (map (fn t => drop_vacated t (replace t)) typed,
+           ctxt |> Placeholders.put Vartab.empty |> Syntax_Phases.add_term_check_reports reports)
+      end
   end;
 
 
@@ -6138,7 +6311,7 @@ fun check_alone ctxt ((P, tau), (k, n)) =
     copies_unifier thy (take k Ts) P' (Int.max (Term.maxidx_of_typ tau, Term.maxidx_of_typ P'))
     |> Option.mapPartial (fn (env, _) =>
       let
-        val typ = Type_Infer.paramify_vars o Envir.norm_type env;
+        val typ = parameters 0 o Envir.norm_type env;
         fun typed T x = Type.constraint (typ T) (Free (x, dummyT));
         val (names, ctxt') = Variable.variant_fixes (replicate (k + n) "x" @ ["h"]) ctxt;
         val (xs, h) = split_last names;
@@ -6213,41 +6386,11 @@ fun search_paragraphs ctxt table places =
         | _ => NONE)
   end;
 
-(*the result (5.11, the contract): a placeholder whose candidates need parts of a written
-  structure applied to the parts first, its candidates closed over them; inference parameters
-  schematic*)
-fun search_result table t places =
-  let
-    fun parts_at xi args =
-      (case Vartab.lookup table xi of
-        SOME ({parts = SOME inferred, ...}: placeholder) => SOME (inferred (hd args))
-      | _ => NONE);
-    (*the types of the parts, at the first occurrence*)
-    val part_types =
-      places
-      |> map_filter (fn ((xi, _, _, binders, args), _) =>
-          parts_at xi args |> Option.map (fn S =>
-            (xi, map (fn (_, p) => fastype_of1 (rev (map #2 binders), p)) (#copies S))))
-      |> Vartab.make;
-    (*a placeholder inside a part takes its own parts there too*)
-    fun put_parts u =
-      (case strip_comb u of
-        (v as Var (xi, T), args) =>
-          (case (Vartab.lookup part_types xi, parts_at xi args) of
-            (SOME Ts, SOME S) =>
-              Term.list_comb (Var (xi, Ts ---> T),
-                map (put_parts o #2) (#copies S) @ map put_parts args)
-          | _ => Term.list_comb (v, map put_parts args))
-      | (Abs (x, T, b), args) => Term.list_comb (Abs (x, T, put_parts b), map put_parts args)
-      | (h, args) => Term.list_comb (h, map put_parts args));
-    fun result ((xi, {form, ...}: placeholder, _, _, args), cands) =
-      let
-        val closed = (case parts_at xi args of SOME S => close_over I S | NONE => I);
-        fun schematic c = Term.map_types (schematic_parameters (Term.maxidx_of_term c + 1)) c;
-      in
-        (xi, {candidates = map (schematic o closed) cands, emptyset_index = is_emptyset_index form})
-      end;
-  in (if Vartab.is_empty part_types then t else put_parts t, map result places) end;
+(*a placeholder in the result (5.11, the contract), with the candidates it keeps: their inference
+  parameters schematic*)
+fun search_result ((xi, {form, ...}: placeholder, _, _, _), cands) =
+  let fun schematic c = Term.map_types (schematic_parameters (Term.maxidx_of_term c + 1)) c
+  in (xi, {candidates = map schematic cands, emptyset_index = is_emptyset_index form}) end;
 
 (*5.11: one result for each parse tree that reads, in pattern mode; where parsing raises ERROR,
   the trees noted in Pure's check, in syntax_term_ord (item 8); where none gives a result, the
@@ -6275,7 +6418,7 @@ fun read_search_pattern ctxt0 s =
       let
         val places = search_places ctxt alone table u;
         val paragraphs = search_paragraphs ctxt table places;
-      in (paragraphs, if null paragraphs then SOME (search_result table u places) else NONE) end;
+      in (paragraphs, if null paragraphs then SOME (u, map search_result places) else NONE) end;
     val trees = Synchronized.var "Concept_Notation.read_search_pattern" ([]: term list);
     val parse_ctxt =
       ctxt
@@ -7411,10 +7554,9 @@ fun fact_concepts ctxt e =
               Term.list_comb (constrained (trigger key body'), dummies args)
               |> put_written_types (map (apsnd dummies) spine)
               |> singleton (prepare_parsed ctxt' #> expand_composite_names ctxt');
-            val table = Unsynchronized.ref Vartab.empty;
-            val next = Unsynchronized.ref (next_index [t]);
+            val reading as {table, ...} = start_reading (next_index [t]) Vartab.empty;
             val t' =
-              read_text ctxt' (context_env ctxt') NONE next table asks_nothing (term_place 0 t) t;
+              read_text ctxt' (context_env ctxt') NONE reading asks_nothing (term_place 0 t) t;
           in proposition_concepts ctxt' (! table) t' end;
         fun known s = #1 (map_copies ctxt' (fn _ => fn _ => pair Term.dummy) s ());
         val bodies =

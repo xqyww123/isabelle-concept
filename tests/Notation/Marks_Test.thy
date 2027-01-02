@@ -3261,14 +3261,8 @@ val _ = check "G marked, H unmarked, of another type: no entry, no single readin
 (*Syntax_Phases.parse_term checks each parse tree in a context that is not visible: the reports
   come from the command's check of the tree that is left (design D 9.1; of two trees in the last
   section)*)
-fun reports_of ctxt text =
-  #2 (Thread_Messages.reports (fn () =>
-    Options.strict_thread_update [Options.spec "pide_reports" "true"]
-      (Print_Mode.setmp [Print_Mode.PIDE] (Syntax.read_prop ctxt))
-      (Syntax.implode_input
-        (Input.source true text (Position.put_id "0" Position.start, Position.none)))));
 fun reported ctxt name text =
-  let val rs = reports_of ctxt text in
+  let val rs = Thread_Messages.reports_of (Syntax.read_prop ctxt) text in
     check (name ^ ": the typing reported") (exists (String.isSubstring Markup.typingN) rs);
     check (name ^ ": the operation that a symbol reads as reported")
       (exists (String.isSubstring "smon.smult") rs)

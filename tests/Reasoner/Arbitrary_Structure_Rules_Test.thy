@@ -609,4 +609,94 @@ ML \<open>
   val _ = List.app (fn (name, r, expected) => AR.check name r expected) results;
 \<close>
 
+
+section \<open>A premise on a view that a projection equation changes\<close>
+
+text \<open>In kk the view ring.monoid (kk.r X) is kk.m X, so that the first fact is not in the form that
+  Lm writes: the search proves the premise of Lm all the same, and an item of ufield through it.
+  The item of with_extra is about a structure of its own, which no item rule gives: it is there
+  once with_extra (kk.r X) is a fact\<close>
+
+concept 'a kk = m: "'a monoid" + r: "'a ring" where monoid = m
+
+axiomatization Extra :: "int group"
+concept 'a with_extra = "'a ring" + assumes extra: "group Extra"
+
+axiomatization where
+  Lm: "monoid (ring.monoid R) \<Longrightarrow> comm_group (ring.add R) \<Longrightarrow> q R \<Longrightarrow> ufield R"
+  and Lm_extra:
+    "monoid (ring.monoid R) \<Longrightarrow> comm_group (ring.add R) \<Longrightarrow> q R \<Longrightarrow> with_extra R"
+
+declare Lm [concept_intro] and Lm_extra [concept_intro]
+
+context
+  notes [[auto_concept_extraction]]
+begin
+
+lemma
+  fixes X :: "int kk"
+  assumes m: "monoid (ring.monoid (kk.r X))" and "comm_group (ring.add (kk.r X))" and "q (kk.r X)"
+  shows True
+proof -
+  ML_val \<open>
+    val form = the (Concept_Reasoner.form_of_goal \<^context> (Thm.prop_of @{thm m}));
+    val _ =
+      AR.check "the projection equation changes the form of the first fact"
+        (Value.print_bool (Concept_Reasoner.form_prop form aconv \<^prop>\<open>monoid (kk.m X)\<close>)) "true";
+  \<close>
+  have "comm_group (units (kk.m X))" by concept_fact
+  have "ufield (kk.r X)" by concept_fact
+  ML_val \<open>
+    AR.check "group Extra, before with_extra (kk.r X) is a fact"
+      (AR.proves \<^context> "group Extra") "not proved"
+  \<close>
+  have "with_extra (kk.r X)" by concept_fact
+  have "group Extra" by concept_fact
+  show True ..
+qed
+
+end
+
+declare Lm [concept_intro del] and Lm_extra [concept_intro del]
+
+
+section \<open>The host premise of an instance by a rule whose first premise is a relation (C 7.4)\<close>
+
+text \<open>The conditions of the instance are premises in force where its host is proved, the relation
+  q R among them: so ringI_q gives the host ring R without a condition, and the iff of the instance
+  has no conjunct ring S\<close>
+
+declare ringI_q [concept_extraction]
+
+ML \<open>
+  val host =
+    Concept_Fact.host_premise \<^theory>
+      {host = \<^prop>\<open>ring R\<close>,
+       conditions =
+        [\<^prop>\<open>q R\<close>, \<^prop>\<open>comm_group (ring.add R)\<close>, \<^prop>\<open>monoid (ring.monoid R)\<close>]};
+  val _ =
+    AR.check "the host premise ring R from q R and the views of R"
+      (Bool.toString (is_some host)) "true";
+\<close>
+
+concept_instance (in ring) hq: ring = "\<S>"
+  if r: "q \<S>" and a: "comm_group (ring.add \<S>)" and m: "monoid (ring.monoid \<S>)"
+  .
+
+lemma "ring (ring.hq S) \<longleftrightarrow> q S \<and> comm_group (ring.add S) \<and> monoid (ring.monoid S)"
+  by (rule ring.hq)
+
+declare ringI_q [concept_extraction del]
+
+
+section \<open>An entailment gives a variable of the goal no value\<close>
+
+ML \<open>
+  val ctxt =
+    AR.handed (AR.declared "concept_intro" (AR.thm "fd") AR.base) ["domain R"]
+    |> Proof_Context.set_mode Proof_Context.mode_schematic;
+  val _ = AR.check "domain R in hand: field R" (AR.proves ctxt "field R") "proved";
+  val _ = AR.check "domain R in hand: field ?A" (AR.proves ctxt "field ?A") "not proved";
+\<close>
+
 end

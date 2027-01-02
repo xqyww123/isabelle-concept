@@ -3,9 +3,10 @@
   from C ?S (the second kind), and which register nothing; the registration and its safety,
   judged on each premise; what a fact handed over stores; the search and its effective distances
   (5.3); a further premise that is a concept fact; the candidates of a goal with a schematic
-  variable; deletion and names; concept_instance; the extra items of a row (31.2).  The material:
-  concepts whose items have further premises of each shape, and two instances, on the world of
-  Items_Base.  What each check checks goes to items_further.out next to this theory*)
+  variable; deletion and names; concept_instance; an item rule and an entailment after one
+  another.  The material: concepts whose items have further premises of each shape, and two
+  instances, on the world of Items_Base.  What each check checks goes to items_further.out next
+  to this theory*)
 theory Items_Further
   imports Items_Moved
 begin
@@ -461,10 +462,9 @@ section \<open>Test 4: a fact handed over\<close>
 text \<open>On gfam G, rfam R and P \<Longrightarrow> gfam G the items with further premises are passed over: the
   hand-over puts the fact alone.  On wk W and P \<Longrightarrow> wk W neither item of wk with the further
   premise is stored, its first one included, which a rule without the premise reaches.  On the
-  instances, P \<Longrightarrow> gfam Gi and P \<Longrightarrow> rfam Ri: the declaration of the instance has stored the moved
-  items under the instance's own fact (gfam Gi \<Longrightarrow> ?x \<in> gfam.idx Gi \<Longrightarrow> comm_group Za, unsafe, and so
-  on), and the hand-over puts the fact alone, nothing under P.  That a hand-over stores such an
-  item is test 10 (Items_Further_Order).\<close>
+  instances, P \<Longrightarrow> gfam Gi and P \<Longrightarrow> rfam Ri, the hand-over puts the moved items too, under the
+  instance's own fact, as the declaration of the instance has stored them (gfam Gi \<Longrightarrow>
+  ?x \<in> gfam.idx Gi \<Longrightarrow> comm_group Za, unsafe, and so on): what the theory has does not count.\<close>
 
 ML \<open>
   val thy = \<^theory>;
@@ -475,8 +475,14 @@ ML \<open>
   val _ = hand "P \<Longrightarrow> gfam G" ["(P :: bool) \<Longrightarrow> gfam (G :: 'a gfam)"] ["P \<Longrightarrow> gfam G"];
   val _ = hand "wk W" ["wk (W :: 'a wk)"] ["wk W"];
   val _ = hand "P \<Longrightarrow> wk W" ["(P :: bool) \<Longrightarrow> wk (W :: 'a wk)"] ["P \<Longrightarrow> wk W"];
-  val _ = hand "P \<Longrightarrow> gfam Gi" ["(P :: bool) \<Longrightarrow> gfam Gi"] ["P \<Longrightarrow> gfam Gi"];
-  val _ = hand "P \<Longrightarrow> rfam Ri" ["(P :: bool) \<Longrightarrow> rfam Ri"] ["P \<Longrightarrow> rfam Ri"];
+  val _ = hand "P \<Longrightarrow> gfam Gi" ["(P :: bool) \<Longrightarrow> gfam Gi"]
+    ["P \<Longrightarrow> gfam Gi", "gfam Gi \<Longrightarrow> ?x \<in> gfam.idx Gi \<Longrightarrow> comm_group Za",
+     "gfam Gi \<Longrightarrow> comm_group Za"];
+  val _ = hand "P \<Longrightarrow> rfam Ri" ["(P :: bool) \<Longrightarrow> rfam Ri"]
+    ["P \<Longrightarrow> rfam Ri", "rfam Ri \<Longrightarrow> ?x \<in> rfam.ridx Ri \<Longrightarrow> field Zf", "rfam Ri \<Longrightarrow> field Zf",
+     "rfam Ri \<Longrightarrow> ?x \<in> rfam.ridx Ri \<Longrightarrow> comm_group Za", "ring Zf \<Longrightarrow> comm_group Za",
+     "rfam Ri \<Longrightarrow> ?x \<in> rfam.ridx Ri \<Longrightarrow> Items_Base.comm_monoid Zm",
+     "Items_Base.cring Zf \<Longrightarrow> Items_Base.comm_monoid Zm"];
   val ctxt_thy = Proof_Context.init_global thy;
   fun stored_unsafe goal rule =
     check ("4: the theory has " ^ rule ^ ", unsafe")
@@ -710,17 +716,14 @@ concept_instance Hr1: rholder where rh = "rfam.rcomp R1" (transparent)
   sorry
 
 
-section \<open>Test 12: the extra items of a row (31.2)\<close>
+section \<open>Test 12: an item rule, then an entailment\<close>
 
-text \<open>gfamt restates the item of gfam under ?i < 3; gk_t, a rule about an arbitrary structure,
-  gives gfamt s from gfamk s, which does not give it by the definitions.  Handed over on a
-  variable s, gfamk s walks the row of gk_t; the extra items of gfamt, its restated items with
-  the further premise, have their own item rules, so the fast step passes them over and nothing
-  is stored: the hand-over puts the fact alone.  Their goal is proved through gfamt's item rule
-  and gk_t, gfamt s a goal that gk_t closes from gfamk s in hand: no step leaves a condition (0).
-  With P \<Longrightarrow> gfamk s in hand: the item rule, unsafe, puts gfamt s a leap further, at 1; gk_t,
-  unsafe, puts gfamk s at 2; the fact, unsafe, leaves P there (2 + 1): the leaps of the three
-  steps added.\<close>
+text \<open>gfamt restates the item of gfam under ?i < 3; gk_t, an entailment, gives gfamt s from gfamk
+  s, which does not give it by the definitions.  Handed over on a variable s, gfamk s is put
+  alone.  The goal of the restated item is proved through gfamt's item rule and gk_t, gfamt s a
+  goal that gk_t closes from gfamk s in hand: no step leaves a condition (0).  With P \<Longrightarrow> gfamk s
+  in hand: the item rule, unsafe, puts gfamt s a leap further, at 1; gk_t, unsafe, puts gfamk s
+  at 2; the fact, unsafe, leaves P there (2 + 1): the leaps of the three steps added.\<close>
 
 concept 'a gfamk = "'a gfam" + assumes gk: "True"
 

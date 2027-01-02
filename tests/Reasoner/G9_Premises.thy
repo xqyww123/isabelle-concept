@@ -3,7 +3,8 @@
   under concept (rv x), the form of concept (rw x) there.  A premise does not see one that comes
   later, nor the premises of another premise; a premise that is no concept fact is held, and
   stays as it is written.  Last, the goals that are told where no premise gives the condition of
-  the equation that meets each of them*)
+  the equation that meets each of them, also where the selector Simpset moves the items of the
+  fact*)
 theory G9_Premises
   imports G_World
 begin
@@ -47,17 +48,31 @@ ML \<open>
     "\<lbrakk>concept (tw ?x); concept (ov ?x)\<rbrakk> \<Longrightarrow> concept (rf ?x)";
 \<close>
 
+concept 'a many = m1 :: "'a monoid" + m2 :: "'a monoid" + m3 :: "'a monoid" + m4 :: "'a monoid"
+  + assumes w1: "monoid m1" and w2: "monoid m2" and w3: "monoid m3" and w4: "monoid m4"
+
+axiomatization mm :: "nat \<Rightarrow> int many" and mi :: "nat \<Rightarrow> nat \<Rightarrow> int monoid"
+  where m1_mm: "many.m1 (mm x) = mi 1 x" and m2_mm: "many.m2 (mm x) = mi 2 x"
+    and m3_mm: "many.m3 (mm x) = mi 3 x" and m4_mm: "many.m4 (mm x) = mi 4 x"
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms m1_mm m2_mm m3_mm m4_mm}))\<close>
+
 ML \<open>
-  (*each premise is put into the context once: the goals grow with the number of premises*)
-  fun told n =
+  (*each premise is put into the context once: the goals grow with the number of premises, and not
+    with the items*)
+  fun told fact item n =
     let
       val goals = Unsynchronized.ref 0;
       val ctxt = Concept_Search.count_goals_for_tests goals (G.fixed [("x", "nat")] \<^context>);
       fun prem i = "concept (kw " ^ string_of_int i ^ " x) \<Longrightarrow> ";
-      val _ = G.handed ctxt [implode (map prem (1 upto n)) ^ "concept (ra x)"];
+      val ctxt' = G.handed ctxt [implode (map prem (1 upto n)) ^ fact];
+      val _ = if G.entries ctxt' [item] = "" then error ("no entry for " ^ item) else ();
     in string_of_int n ^ " premises: " ^ string_of_int (! goals) end;
-  val _ = G.expect \<^theory> (commas (map told [5, 10, 20]))
-    "5 premises: 18, 10 premises: 38, 20 premises: 78";
+  fun check_told fact item =
+    G.expect \<^theory> (commas (map (told fact item) [5, 10, 20]))
+      "5 premises: 18, 10 premises: 38, 20 premises: 78";
+  val _ = check_told "concept (ra x)" "concept (ra x)";
+  val _ = check_told "many (mm x)" "monoid (mi 3 x)";
 \<close>
 
 end

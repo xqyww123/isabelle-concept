@@ -1539,12 +1539,17 @@ fun finish lthy
     val intro = if conditional then Classical.unsafe_intro NONE else Classical.safe_intro NONE;
     (*the destruction lemmas as they are bound: the attributes written on an if clause are
       evaluated once in the context of the obligation, on the condition as it is assumed there,
-      and what they leave of it holds under concept x (CONCEPT_DESIGN_C_INSTANCE.md 7.5)*)
+      its own variables schematic and its own premises premises, and what they leave of it holds
+      under concept x.  There concept is a template parameter, so that template without a
+      pattern takes concept x as the trigger premise (CONCEPT_DESIGN_C_INSTANCE.md 7.5)*)
     val assumption = Option.map (Thm.cterm_of ctxt o #prop o #1) (#host premises);
     val groups =
-      Concept_Package.evaluate (Concept_Package.put_coming_premises [Thm.cprop_of cx] ctxt)
+      Concept_Package.evaluate
+        (ctxt
+          |> Concept_Package.put_coming_premises [Thm.cprop_of cx]
+          |> Context.proof_map (Thm.attribute_declaration Template_Declaration.parameter_add eq))
         (map2 (fn ({binding, attributes, ...}: premise, _) => fn A =>
-            ((fact_binding b binding, attributes), [([Thm.assume A], [])]))
+            ((fact_binding b binding, attributes), [([Assumption.assume ctxt A], [])]))
           given given_props);
     val (stored, lthy0) =
       lthy |> store_evaluated {context = ctxt, assumption = assumption, leave = leave}

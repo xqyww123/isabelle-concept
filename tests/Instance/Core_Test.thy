@@ -810,4 +810,92 @@ ML \<open>
         \<^typ>\<open>'a group \<Rightarrow> (nat \<Rightarrow> 'a set) \<Rightarrow> 'a group\<close>);
 \<close>
 
+
+section \<open>A condition with variables of its own, and its attributes\<close>
+
+text \<open>The attributes of an if clause get the condition as the obligation assumes it: its own
+  variables schematic and its own premises premises, as on an assumption of a concept.  There
+  template without a pattern takes the fact of the instance as the trigger premise, whatever
+  premises the condition has (CONCEPT_DESIGN_C_INSTANCE.md 7.5).\<close>
+
+concept 'a opc = car :: "'a set" + op :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + big :: "'a set"
+
+concept_instance od: opc where car = H op = "f" big = B
+  if cn [dest]: "\<And>x. x \<in> H \<Longrightarrow> x \<in> B" for H B and f :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  .
+
+lemma "concept (od H B f) \<Longrightarrow> x \<in> H \<Longrightarrow> x \<in> B" by fast
+
+concept_instance oi: opc where car = H op = "f" big = B
+  if cn [intro]: "\<And>x. x \<in> H \<Longrightarrow> x \<in> B" for H B and f :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  .
+
+lemma "x \<in> H \<Longrightarrow> x \<in> B" if "concept (oi H B f)" using that by fast
+
+concept_instance oo: opc where car = H op = "f" big = B
+  if cn [of 5]: "\<And>k::nat. k < card H + 9" for H B and f :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  .
+
+concept_instance os: opc where car = H op = "f" big = B
+  if cn [symmetric]: "\<And>x. x \<in> H \<Longrightarrow> f x x = x" for H B and f :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  .
+
+ML \<open>
+  val ctxt = \<^context>;
+  val shown_prop = shown_text o Syntax.string_of_term ctxt o Thm.prop_of;
+  val _ = check (shown_prop @{thm oo.cn}) "concept (oo ?H ?B ?f) \<Longrightarrow> 5 < card ?H + 9";
+  val _ =
+    check (shown_prop @{thm os.cn}) "\<lbrakk>concept (os ?H ?B ?f); ?t \<in> ?H\<rbrakk> \<Longrightarrow> ?t = ?f ?t ?t";
+\<close>
+
+text \<open>template without a pattern on conditions with premises of their own, with and without
+  their own variables, also in a concept\<close>
+
+declare [[auto_apply_templates, auto_apply_templates_at_context]]
+
+concept_instance ot: opc where car = H op = "f" big = B
+  if cn [template [simp]]: "\<And>x. x \<in> H \<Longrightarrow> x \<in> B"
+    and ne [template [simp]]: "H \<noteq> {} \<Longrightarrow> B \<noteq> {}"
+    and tr [template [intro, simp]]: "\<And>x. x \<in> B \<Longrightarrow> f x x \<in> H"
+  for H B and f :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  .
+
+lemma "x \<in> H \<Longrightarrow> x \<in> B" if T: "concept (ot H B f)" using T by simp
+lemma "B \<noteq> {}" if T: "concept (ot H B f)" and "H \<noteq> {}" using that by simp
+lemma "x \<in> B \<Longrightarrow> f x x \<in> H" if T: "concept (ot H B f)" using T by fast
+
+context opc begin
+
+concept_instance otn: opc where car = H op = "opc.op \<S>" big = "opc.big \<S>"
+  if cn [template [simp]]: "\<And>x. x \<in> H \<Longrightarrow> x \<in> opc.big \<S>" for H
+  .
+
+lemma "x \<in> H \<Longrightarrow> x \<in> opc.big \<S>" if T: "concept (otn H)" using T by simp
+
+end
+
+declare [[auto_apply_templates = false, auto_apply_templates_at_context = false]]
+
+text \<open>a pattern may name a premise of the condition itself\<close>
+
+concept_instance opn: opc where car = H op = "f" big = B
+  if cn [template on "_ \<in> H" [simp]]: "\<And>x. x \<in> H \<Longrightarrow> x \<in> B"
+  for H B and f :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+  .
+
+text \<open>a premise of the condition about a template parameter: the trigger premise must be written\<close>
+
+definition mkp :: "'a set \<Rightarrow> ('a \<Rightarrow> 'a) \<Rightarrow> bool"
+  where [template_parameter]: "mkp H g \<longleftrightarrow> (\<forall>x\<in>H. g x \<in> H)"
+
+ML \<open>
+  val _ =
+    \<^assert>
+      (String.isSubstring "several of its premises are template parameters"
+        (complaint \<^theory>
+          ("concept_instance om: opc where car = H op = \"f\" big = B\n" ^
+           "  if cn [template [simp]]: \"\<And>g. mkp H g \<Longrightarrow> g ` H \<subseteq> B\"\n" ^
+           "  for H B and f :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\"\n  .")));
+\<close>
+
 end

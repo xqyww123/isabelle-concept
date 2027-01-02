@@ -1037,13 +1037,13 @@ ML \<open>
 val ctxt = \<^context>;
 val _ = Test.warned ctxt "L1 a premise with a variable: the attribute's text, no warning"
   "monoid.l_one[where \<S> = \"lw X\" for X, of_concept _]"
-  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw ?X1)\": it gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"
+  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw ?X1)\": it gave up after searching 3 goals\nIf you are sure that a larger search is needed, increase the limit by \"declare [[concept_fact_goal_limit = 6]]\""
   [];
 val _ = Test.warned ctxt "L1r of_concept \"monoid (lw ?X)\"" "monoid.l_one[of_concept \"monoid (lw ?X)\"]"
-  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw ?X)\": it gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"
+  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw ?X)\": it gave up after searching 3 goals\nIf you are sure that a larger search is needed, increase the limit by \"declare [[concept_fact_goal_limit = 6]]\""
   [];
 val _ = Test.warned ctxt "L2 a determined premise" "monoid.l_one[where \<S> = \"lw cm2\", of_concept _]"
-  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw cm2)\": it gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"
+  "ERROR concept_fact could not prove \"Of_Concept_Test.monoid (lw cm2)\": it gave up after searching 3 goals\nIf you are sure that a larger search is needed, increase the limit by \"declare [[concept_fact_goal_limit = 6]]\""
   [];
 \<close>
 

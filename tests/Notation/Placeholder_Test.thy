@@ -554,4 +554,28 @@ in
 end;
 \<close>
 
+text \<open>Of two entries of one table, where only one takes a part of the written structure, the more
+  specific one comes first as elsewhere (6.12).\<close>
+
+concept 'a tact = "'a act" + tag :: 'a
+
+context tact
+begin
+
+definition scale3 :: "'b \<Rightarrow> 'a \<Rightarrow> 'a" (infixl \<open>\<otimes>\<close> 70)
+  where "scale3 c x = (if x = tag then x else tag)"
+
+end
+
+ML \<open>
+local val ctxt = \<^context>; in
+  val _ = check "the more specific entry, where the other takes a part"
+    (Syntax.read_prop ctxt "tact G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) \<otimes>\<^bsub>tact.act G\<^esub> x = z" aconv
+      Syntax.read_prop ctxt "tact G \<Longrightarrow> act.op (tact.act G) (x::'a) x = z");
+  val _ = check "the entry that takes the part, by type"
+    (Syntax.read_prop ctxt "tact G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (c::nat) \<otimes>\<^bsub>tact.act G\<^esub> (x::'a) = z" aconv
+      Syntax.read_prop ctxt "tact G \<Longrightarrow> tact.scale3 G (c::nat) (x::'a) = z");
+end;
+\<close>
+
 end

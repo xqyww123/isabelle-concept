@@ -108,6 +108,10 @@ sig
   val selector_conv: Proof.context -> conv
   val has_concept_equation_redex: theory -> term -> bool
   val concept_equation_conv: Proof.context -> conv
+  val has_normalize_redex: theory -> term -> bool
+  val has_conditional_view: theory -> term -> bool
+  val normalize_handler: (cterm list -> Proof.context -> thm list * Proof.context) ->
+    string * Simplifier.mksimps_handler
   val selector_full_conv: Proof.context -> conv
   val selector_simp_tac: Proof.context -> thm list -> int -> tactic
   val meta_true_conv: Proof.context -> conv
@@ -165,6 +169,11 @@ sig
   val selector_has_procedure: Proof.context -> bool
   val selector_has_extended_rule: Proof.context -> bool
   val held_if_needed: (bool -> Proof.context -> 'a) -> Proof.context -> 'a
+  val premises_in_turn:
+    {hold: cterm -> Proof.context -> thm list * Proof.context,
+     ready: thm list -> Proof.context -> Proof.context,
+     premise: Proof.context -> conv, conclusion: Proof.context -> conv} ->
+    (unit -> Proof.context) -> Proof.context -> thm -> thm
   val condition_solver_step_limit: int Config.T
   val put_closing_simpset: closing_simpset -> Proof.context -> Proof.context
   val closing_rewrite: Proof.context -> closing_simpset -> cterm -> thm option
@@ -1728,6 +1737,12 @@ fun concept_holds ctxt t =
     | _ => NONE)
   end;
 
+(*whether concept_holds gives concept t, by the theory alone*)
+fun holds_by_hidden_field thy t =
+  (case hidden_field thy (below_major_views thy t) of
+    SOME (_, \<^Const_>\<open>True\<close>) => true
+  | _ => false);
+
 
 (** the selector Simpset **)
 
@@ -1990,6 +2005,20 @@ fun is_concept_condition ctxt goal =
 fun simp_solvers_tac ctxt =
   FIRST' (map (Simplifier.solver ctxt) (rev (#1 (Simplifier.solvers ctxt))));
 
+(*The subgoaler of the selector Simpset and of normalize_base.  It notes each call
+  (unless_prover_called); a condition that concept_condition takes (is_concept_condition) it closes
+  by a premise of the simplifier that states it, else hands it to the solvers as written, as
+  asm_simp_tac hands them a subgoal after its rewriting; every other condition it hands to HOL's
+  subgoaler, asm_simp_tac*)
+fun condition_subgoaler ctxt =
+  (note_prover ctxt;
+   SUBGOAL (fn (goal, i) =>
+     if is_concept_condition ctxt goal
+     then
+       (SOLVED' (match_tac ctxt (Simplifier.prems_of ctxt)) ORELSE'
+         simp_solvers_tac (Concept.simp_entry ctxt)) i
+     else Simplifier.asm_simp_tac ctxt i));
+
 (*only here is the selector Simpset put on a context: map_selector_simpset does it to change it,
   the entries to run it, each within a bound.  A procedure that the selector Simpset calls
   gets a context with the counters of the entry*)
@@ -2081,10 +2110,7 @@ fun with_heads own ss =
   theory would prove conditions and facts of their own, as linear arithmetic does.  The
   selector simprocs are added to it.  Under these congruence rules the simplifier assumes one
   side while it rewrites the other, and what it assumes becomes rewrite rules there, as in
-  simp.  Its subgoaler notes each call (unless_prover_called); a condition that
-  concept_condition takes (is_concept_condition) it closes by a premise of the simplifier that
-  states it, else hands it to the solvers as written, as asm_simp_tac hands them a subgoal
-  after its rewriting; every other condition it hands to HOL's subgoaler, asm_simp_tac.  Its
+  simp.  Its subgoaler is condition_subgoaler.  Its
   rules are a fixed set of HOL's that take away UNIV, which values give, and the True and False
   this leaves (6.6 of CONCEPT_DESIGN_E_IMPORT.md).  The selector Simpset starts as this;
   concept_import_simp adds rules to it and deletes rules from it, the fixed ones included*)
@@ -2093,19 +2119,11 @@ val selector_simpset_init =
     val ctxt = Context.the_local_context ();
     val congs =
       filter rewrites_all_args (map #2 (Simplifier.dest_congs (Simplifier.simpset_of ctxt)));
-    fun subgoaler ctxt' =
-      (note_prover ctxt';
-       SUBGOAL (fn (goal, i) =>
-         if is_concept_condition ctxt' goal
-         then
-           (SOLVED' (match_tac ctxt' (Simplifier.prems_of ctxt')) ORELSE'
-             simp_solvers_tac (Concept.simp_entry ctxt')) i
-         else Simplifier.asm_simp_tac ctxt' i));
   in
     Simplifier.clear_simpset ctxt
     |> Simplifier.set_safe_solver Simpdata.safe_solver
     |> Simplifier.set_unsafe_solver Simpdata.unsafe_solver
-    |> Simplifier.set_subgoaler subgoaler
+    |> Simplifier.set_subgoaler condition_subgoaler
     |> fold Simplifier.add_eqcong congs
     |> Simplifier.add_simps
       @{thms UNIV_I subset_UNIV not_top_less ball_UNIV bex_UNIV UNIV_not_empty empty_not_UNIV
@@ -2222,6 +2240,40 @@ fun held_if_needed f ctxt =
     (case unless_prover_called (f false) ctxt of
       SOME result => Exn.release result
     | NONE => f true ctxt);
+
+(*th, which has no schematic variables, by conversions at its premises in turn and then at its
+  conclusion, as Simplifier.asm_lr_simplify goes: premise ctxt' converts a premise, conclusion
+  ctxt' the conclusion.  A premise so converted is assumed (Thm.assume_hyps) and discharged
+  again: it stays a premise.  A conversion runs in ctxt, the premises before it assumed, and,
+  where that run called the prover (held_if_needed), again where they are held: in holding (),
+  where hold prem has held each of them, in their order, made where a run first needs it, so
+  that each premise is held once; ready, with the theorems that hold has given, appended in
+  their order, makes that context ready for a run*)
+fun premises_in_turn {hold, ready, premise, conclusion} holding ctxt th =
+  let
+    fun parts first holding ctxt' th1 =
+      let
+        fun convert conv held ctxt'' =
+          Conv.fconv_rule (conv (if held then uncurry ready (Lazy.force holding) else ctxt'')) th1;
+        fun form conv =
+          if first then convert conv false ctxt' else held_if_needed (convert conv) ctxt';
+      in
+        if Thm.no_prems th1 then form conclusion
+        else
+          let
+            val th2 = form (fn ctxt'' => Conv.implies_conv (premise ctxt'') Conv.all_conv);
+            val prem = Thm.cprem_of th2 1;
+            val (prem_th, ctxt1) = Thm.assume_hyps prem ctxt';
+            val holding1 =
+              Lazy.lazy (fn () =>
+                let val (ths, ctxt'') = Lazy.force holding
+                in hold prem ctxt'' |>> append ths end);
+          in
+            parts false holding1 ctxt1 (Thm.implies_elim th2 prem_th)
+            |> Thm.implies_intr prem
+          end
+      end;
+  in parts true (Lazy.lazy (fn () => ([], holding ()))) ctxt th end;
 
 (*the step of meta_true_conv at the head of a term: an implication has the premise True, or the
   conclusion True, or the premise False and a Trueprop at the end of the chain; or a \<And> binds a
@@ -2595,37 +2647,61 @@ fun member_term thy (inst as {sources, ...}: instance_entry) x =
       SOME (instance_term thy inst (fastype_of (Term.head_of x)) (snd (strip_comb x)) term)
     | _ => NONE);
 
+(*where stored_value takes the value of field j of an instance: the instance's own, where the
+  field unfolds or the request in force covers the instance (requested); else a header's mapping
+  first, then the member's, where the instance takes the field over from the member it continues,
+  having no value of its own, or the mapping only*)
+datatype field_reading = Own_Value | Member_Value | Mapping_Only;
+
+fun field_reading requested ({unfolds, value_positions, sources, ...}: instance_entry) j =
+  if nth unfolds j orelse requested then Own_Value
+  else if
+    is_none (nth value_positions j) andalso
+    exists (fn {origin = From_Member, ...} => true | _ => false) sources
+  then Member_Value
+  else Mapping_Only;
+
 (*The value of a selector on a structure, ct being the selector applied to the structure: that of
-  skeleton_value, at ct, where the selector reads a field of an instance x that unfolds, or that
-  the request in force covers.  Where it does not unfold: what the reading gives with a variable
-  in place of x, which only a header's mapping answers; else, for a field that x takes over from
-  the member it continues, that field read on the member*)
+  skeleton_value, at ct, where the selector reads a field of an instance x whose own value is
+  taken (field_reading).  Else what the reading gives with a variable in place of x, which only a
+  header's mapping answers; else, for a field that x takes over from the member it continues, that
+  field read on the member*)
 fun stored_value ctxt ct =
   let
     val thy = Proof_Context.theory_of ctxt;
     val t = Thm.term_of ct;
   in
     (case instance_field thy t of
-      SOME (inst as {name, unfolds, value_positions, ...}, x, j, around) =>
-        if nth unfolds j orelse requested ctxt name then value_at thy ct
-        else
-          (case
-            skeleton_value thy (around (Var (("x", Term.maxidx_of_term t + 1), fastype_of x)))
-            |> Option.map (fn th => Conv.rewr_conv (Thm.transfer thy th) ct)
-           of
-            NONE =>
-              if is_some (nth value_positions j) then NONE
-              else
-                member_term thy inst x |> Option.mapPartial (fn m =>
-                  let val on_m = Thm.cterm_of ctxt (read_field thy (concept_of_structure thy m) j m)
-                  in
-                    (case (value_at thy ct, value_at thy on_m) of
-                      (SOME l, SOME r) => join_converted (l, r)
-                    | _ => NONE)
-                  end)
-          | value => value)
+      SOME (inst as {name, ...}, x, j, around) =>
+        (case field_reading (requested ctxt name) inst j of
+          Own_Value => value_at thy ct
+        | reading =>
+            (case
+              skeleton_value thy (around (Var (("x", Term.maxidx_of_term t + 1), fastype_of x)))
+              |> Option.map (fn th => Conv.rewr_conv (Thm.transfer thy th) ct)
+             of
+              NONE =>
+                if reading = Mapping_Only then NONE
+                else
+                  member_term thy inst x |> Option.mapPartial (fn m =>
+                    let
+                      val on_m = Thm.cterm_of ctxt (read_field thy (concept_of_structure thy m) j m)
+                    in
+                      (case (value_at thy ct, value_at thy on_m) of
+                        (SOME l, SOME r) => join_converted (l, r)
+                      | _ => NONE)
+                    end)
+            | value => value))
     | NONE => value_at thy ct)
   end;
+
+(*Whether stored_value gives a value to t, a field f w read on an instance, where no request is
+  in force, by the theory alone (the test of normalized_rules): it takes the instance's own value
+  or the member's.  The branch of a header's mapping is a concept equation, which on_view finds*)
+fun switched_field thy t =
+  (case instance_field thy t of
+    SOME (inst, _, j, _) => field_reading false inst j <> Mapping_Only
+  | NONE => false);
 
 (*t is a selector that reads a field of an instance that does not unfold*)
 fun reads_folded_field thy t =
@@ -3962,16 +4038,16 @@ fun concept_equation_step ctxt ct =
   then selector_proc ctxt ct
   else NONE;
 
-(*Whether the step of concept_equation_conv may apply in t, a test that costs little:
-  concept_equation_redex holds at a subterm, at a field only where skeleton_value gives a value or
-  the subterm has loose bound variables, which a skeleton cannot take.  The test of select for a
-  value that begins with a pattern needs a context and is not made: such a field passes, which costs
-  only a walk that changes nothing.  Inner subterms first, so that a field above a redex of a
-  projection equation is not looked up*)
-fun has_concept_equation_redex thy =
+(*Whether a step may apply in t where at says that the selector simproc looks for it, a test that
+  costs little: at holds at a subterm, at a field only where skeleton_value gives a value or the
+  subterm has loose bound variables, which a skeleton cannot take.  The test of select for a value
+  that begins with a pattern needs a context and is not made: such a field passes, which costs only
+  a walk that changes nothing.  Inner subterms first, so that a field above a redex of a projection
+  equation is not looked up*)
+fun has_redex at thy =
   let
     fun redex (t as Const (c, _) $ _) =
-          concept_equation_redex thy t andalso
+          at thy t andalso
           (not (is_field thy c) orelse loose_bvar (t, 0) orelse is_some (skeleton_value thy t))
       | redex _ = false;
     fun ex (t as u $ v) = ex u orelse ex v orelse redex t
@@ -3979,23 +4055,37 @@ fun has_concept_equation_redex thy =
       | ex _ = false;
   in ex end;
 
-(*the step at a constant with a selector simproc (kind_arities) applied to one argument, the only
-  terms where concept_equation_redex holds.  A field applied to further arguments needs no left side
-  of its own: simp rewrites its function part, the field on the structure, first.  No left side
-  where the theory has no such constant*)
-fun concept_equation_simproc thy =
+(*whether the step of concept_equation_conv may apply in t*)
+val has_concept_equation_redex = has_redex concept_equation_redex;
+
+val has_beta_redex = Term.exists_subterm (fn Abs _ $ _ => true | _ => false);
+
+(*a simproc with step at each constant with a selector simproc, on the left sides with the numbers
+  of arguments that arities gives for it; none where the theory has no such constant*)
+fun step_simproc name arities step thy =
   let
-    fun add_lhs (c, _) =
-      if null (kind_arities thy c) then I
-      else
-        let val T = Sign.the_const_type thy c
-        in cons (Const (c, T) $ Var (("x", 0), domain_type T)) end;
+    fun add_lhss (c, _) =
+      (case arities thy c of
+        [] => I
+      | ns =>
+          let val T = Sign.the_const_type thy c in
+            fold (fn n =>
+                cons (list_comb (Const (c, T),
+                  map_index (fn (i, U) => Var (("x", i), U)) (take n (binder_types T)))))
+              ns
+          end);
   in
     Simplifier.cert_simproc thy
-      {name = "Concept_Type.node_leaf_step", kind = Simplifier.Simproc,
-       lhss = Symtab.fold add_lhs (Kinds.get thy) [],
-       proc = Morphism.entity (K concept_equation_step), identifier = []}
+      {name = name, kind = Simplifier.Simproc, lhss = Symtab.fold add_lhss (Kinds.get thy) [],
+       proc = Morphism.entity (K step), identifier = []}
   end;
+
+(*the step at a constant with a selector simproc (kind_arities) applied to one argument, the only
+  terms where concept_equation_redex holds.  A field applied to further arguments needs no left side
+  of its own: simp rewrites its function part, the field on the structure, first*)
+val concept_equation_simproc =
+  step_simproc "Concept_Type.concept_equation_step"
+    (fn thy => fn c => if null (kind_arities thy c) then [] else [1]) concept_equation_step;
 
 (*the simpset of concept_equation_conv without the congruence rules of a context: HOL_basic_ss,
   whose subgoaler and solvers rewrite the conditions of the congruence rules, with the step of the
@@ -4005,44 +4095,143 @@ fun concept_equation_base thy =
   Simplifier.simpset_map (Config.put Simplifier.simp_trace false (Proof_Context.init_global thy))
     (Simplifier.add_proc (concept_equation_simproc thy)) HOL_basic_ss;
 
-(*for the theory named, concept_equation_base, made when first asked for, and the simpset made last
-  from it with congruence rules (concept_equation_simpset), with those rules.  The base is made
-  again where a constant is registered and for a theory whose parents have different bases; the
-  simpset made last is kept for each theory apart, as Code keeps its data*)
+(*The source that the selector simproc takes at t, a view of an instance, where no request is in
+  force: one that the user's simp uses (in_simp, the switch).  By the theory alone, as
+  source_equation_cterm finds it*)
+fun switched_source thy t =
+  (case source_at thy t of
+    SOME (_, At_Views (source as {in_simp = true, ...})) => SOME source
+  | SOME (_, Of_Whole (source as {in_simp = true, ...})) => SOME source
+  | _ => NONE);
+
+(*whether the equation of a source has premises concept _, as where the instance has conditions*)
+fun conditional_source ({equation, ...}: stored source_of) =
+  not (Logic.no_prems (stored_prop equation));
+
+(*Whether t is where the selector simproc looks for a step of normalized_rules, by the theory
+  alone: where concept_equation_redex holds; at a field that switched_field opens; at a view with
+  a source that the user's simp uses (switched_source).  Unless conditional, only a step that may
+  come without premises: at a source whose equation has premises, only where concept holds by the
+  hidden field at the instance or at the view, which is how at_source drops the premise concept x*)
+fun step_at conditional thy t =
+  (case t of
+    Const (c, _) $ w =>
+      (case get_kind thy c of
+        SOME (View_Const _) =>
+          is_some (projection_equation_at thy t) orelse
+            (case switched_source thy t of
+              SOME source =>
+                conditional orelse not (conditional_source source) orelse
+                holds_by_hidden_field thy t orelse
+                holds_by_hidden_field thy (#2 (strip_views thy t))
+            | NONE => false)
+      | SOME (Field_Sel _) => on_view thy w orelse switched_field thy t
+      | _ => false)
+  | _ => false);
+
+val normalize_at = step_at true;
+
+(*whether a step of normalized_rules may apply in t*)
+val has_normalize_redex = has_redex normalize_at;
+
+(*whether a step of normalized_rules without premises may apply in t, or beta: where neither
+  does, the rewriting of normalized_rules outside a walk leaves t as it is*)
+fun unconditional_change thy t = has_redex (step_at false) thy t orelse has_beta_redex t;
+
+(*a conditional view: t a view of an instance with a source that the user's simp uses, whose
+  equation has premises, and no projection equation, which the selector simproc takes first*)
+fun conditional_view_at thy t =
+  (case t of
+    Const (c, _) $ _ =>
+      is_some (view_concept thy c) andalso is_none (projection_equation_at thy t) andalso
+      (case switched_source thy t of
+        SOME source => conditional_source source
+      | NONE => false)
+  | _ => false);
+
+(*whether a conditional view occurs in t, by the theory alone*)
+fun has_conditional_view thy =
+  let
+    fun ex (t as u $ v) = conditional_view_at thy t orelse ex u orelse ex v
+      | ex (Abs (_, _, b)) = ex b
+      | ex _ = false;
+  in ex end;
+
+(*whether normalize_step takes the steps that have premises: in a walk of normalized_rules*)
+structure Conditional_Steps = Proof_Data
+(
+  type T = bool;
+  fun init _ = false;
+);
+
+(*The step of the selector simproc at ct, where normalize_at holds at the head of ct applied to
+  its first argument: read by the switch alone, with no request in force.  One without premises;
+  where Conditional_Steps holds, one with premises concept _ too*)
+fun normalize_step ctxt ct =
+  (case strip_comb (Thm.term_of ct) of
+    (f, w :: _) =>
+      if normalize_at (Proof_Context.theory_of ctxt) (f $ w) then
+        (case selector_proc (no_request ctxt) ct of
+          SOME th => if Thm.no_prems th orelse Conditional_Steps.get ctxt then SOME th else NONE
+        | NONE => NONE)
+      else NONE
+  | _ => NONE);
+
+(*the step on the terms where the selector simprocs look (kind_arities)*)
+val normalize_simproc = step_simproc "Concept_Type.normalize_step" kind_arities normalize_step;
+
+(*the simpset of normalized_rules without the congruence rules of a context: that of
+  concept_equation_base, with normalize_step in place of the step of the concept equations, and
+  with condition_subgoaler, which a walk asks to close the conditions of the steps with premises*)
+fun normalize_base thy =
+  Simplifier.simpset_map (Config.put Simplifier.simp_trace false (Proof_Context.init_global thy))
+    (Simplifier.add_proc (normalize_simproc thy) #>
+      Simplifier.set_subgoaler condition_subgoaler) HOL_basic_ss;
+
+(*a base, made when first asked for, and the simpset made last from it with congruence rules
+  (simpset_with_congs), with those rules*)
+type step_simpsets = {base: simpset lazy, last: (thm list * simpset) option Synchronized.var};
+
+(*For the theory named, the simpsets of concept_equation_conv (concept_equation_base) and of
+  normalized_rules (normalize_base).  The bases are made again where a constant is registered
+  and for a theory whose parents have different bases; the simpset made last is kept for each
+  theory apart, as Code keeps its data*)
 structure Concept_Equation_Simpsets = Theory_Data
 (
-  type T =
-    {theory: string, base: simpset lazy, last: (thm list * simpset) option Synchronized.var}
-      option;
+  type T = {theory: string, equation: step_simpsets, normalize: step_simpsets} option;
   val empty = NONE;
-  fun merge (data1 as SOME {base = base1, ...}, SOME {base = base2, ...}) =
-        if pointer_eq (base1, base2) then data1 else NONE
+  fun merge (data1 as SOME {equation = e1, ...}, SOME {equation = e2, ...}) =
+        if pointer_eq (#base e1, #base e2) then data1 else NONE
     | merge _ = NONE;
 );
 
-(*the simpsets of concept_equation_conv for thy: the base given, none made from it yet*)
-fun put_concept_equation_simpsets base thy =
-  Concept_Equation_Simpsets.put
-    (SOME {theory = Context.theory_long_name thy, base = base,
-      last = Synchronized.var "Concept_Type.concept_equation_simpset" NONE}) thy;
+(*the simpsets for thy: the bases given, none made from them yet*)
+fun put_concept_equation_simpsets (equation, normalize) thy =
+  let fun simpsets name base : step_simpsets = {base = base, last = Synchronized.var name NONE} in
+    Concept_Equation_Simpsets.put
+      (SOME {theory = Context.theory_long_name thy,
+        equation = simpsets "Concept_Type.concept_equation_simpset" equation,
+        normalize = simpsets "Concept_Type.normalize_simpset" normalize}) thy
+  end;
+
+(*the same, the bases made from thy*)
+fun new_concept_equation_simpsets thy =
+  put_concept_equation_simpsets
+    (Lazy.lazy (fn () => concept_equation_base thy), Lazy.lazy (fn () => normalize_base thy)) thy;
 
 val _ =
   Theory.setup (Theory.at_begin (fn thy =>
     (case Concept_Equation_Simpsets.get thy of
-      SOME {theory, base, ...} =>
+      SOME {theory, equation, normalize} =>
         if theory = Context.theory_long_name thy then NONE
-        else SOME (put_concept_equation_simpsets base thy)
-    | NONE =>
-        SOME
-          (put_concept_equation_simpsets (Lazy.lazy (fn () => concept_equation_base thy))
-            thy))));
+        else SOME (put_concept_equation_simpsets (#base equation, #base normalize) thy)
+    | NONE => SOME (new_concept_equation_simpsets thy))));
 
 (*what a constant is to this package, with the simproc where its kind gives it one*)
 fun register c kind thy =
   let
     val thy' = Kinds.map (Symtab.update (c, kind)) thy;
-    val thy'' =
-      put_concept_equation_simpsets (Lazy.lazy (fn () => concept_equation_base thy')) thy';
+    val thy'' = new_concept_equation_simpsets thy';
   in
     (case kind_arities thy' c of
       [] => thy''
@@ -4052,15 +4241,16 @@ fun register c kind thy =
 
 val _ = Theory.setup (register concept_const Predicate);
 
-(*The simpset of concept_equation_conv in ctxt: concept_equation_base with the congruence rules of
-  the simpset of ctxt that leave an argument as it is (not rewrites_all_args): the branches of if
-  and case.  Those of the context where a rule is declared stand for those where simp uses or
-  deletes it; otherwise simp del warns "Rewrite rule not in simpset" and the rule stays.  Congruence
-  procedures and extended congruence rules are not taken.
+(*The simpset made from the base of the simpsets which picks (Concept_Equation_Simpsets) with the
+  congruence rules of the simpset of ctxt that leave an argument as it is (not rewrites_all_args):
+  the branches of if and case.  Those of the context where a rule is declared stand for those
+  where simp uses or deletes it; otherwise simp del warns "Rewrite rule not in simpset" and the
+  rule stays.  Congruence procedures and extended congruence rules are not taken.
   Made again only where these congruence rules are not the same as for the simpset made last in
   the theory.  A congruence rule must be the same theorem: one with the same statement may come
-  from an unrelated theory (a theory checked again), where simp cannot use it*)
-fun concept_equation_simpset ctxt =
+  from an unrelated theory (a theory checked again), where simp cannot use it.  base: the base
+  where the theory has no simpsets of its own*)
+fun simpset_with_congs which base ctxt =
   let
     val thy = Proof_Context.theory_of ctxt;
     val congs =
@@ -4068,105 +4258,240 @@ fun concept_equation_simpset ctxt =
     fun made base = Simplifier.simpset_map ctxt (fold Simplifier.add_eqcong congs) base;
   in
     (case Concept_Equation_Simpsets.get thy of
-      SOME {base, last, ...} =>
-        let fun fits (congs', _) = eq_list pointer_eq (congs, congs') in
+      SOME data =>
+        let
+          val {base, last}: step_simpsets = which data;
+          fun fits (congs', _) = eq_list pointer_eq (congs, congs');
+        in
           (case Option.mapPartial (Option.filter fits) (Synchronized.value last) of
             SOME (_, ss) => ss
           | NONE =>
               let val ss = made (Lazy.force base)
               in Synchronized.change last (K (SOME (congs, ss))); ss end)
         end
-    | NONE => made (concept_equation_base thy))
+    | NONE => made (base thy))
   end;
 
-(*ct rewritten by simp with the step alone (concept_equation_simpset), as simp rewrites with the
-  selector simproc: bottom-up to the end, beta redexes contracted on the way, the branches of
-  if and case left as they are.  A term where the step or a beta step applies is eta-contracted
-  first; a term where neither applies is returned as it is, without a run of simp*)
-fun concept_equation_conv ctxt ct =
+(*the simpset of concept_equation_conv in ctxt*)
+val concept_equation_simpset = simpset_with_congs #equation concept_equation_base;
+
+(*the simpset of normalized_rules in ctxt*)
+val normalize_simpset = simpset_with_congs #normalize normalize_base;
+
+(*ct rewritten by simp in the context that prepare makes of ctxt, with a step whose places has
+  finds, as simp rewrites with the selector simproc: bottom-up to the end, beta redexes contracted
+  on the way, the branches of if and case left as they are.  A term where the step or a beta step
+  applies is eta-contracted first; a term where neither applies is returned as it is, without a run
+  of simp*)
+fun step_conv has prepare ctxt ct =
   let val t = Thm.term_of ct in
-    if has_concept_equation_redex (Proof_Context.theory_of ctxt) t orelse
-      Term.exists_subterm (fn Abs _ $ _ => true | _ => false) t
-    then Simplifier.rewrite (Simplifier.put_simpset (concept_equation_simpset ctxt) ctxt) ct
+    if has (Proof_Context.theory_of ctxt) t orelse has_beta_redex t
+    then Simplifier.rewrite (prepare ctxt) ct
     else Conv.all_conv ct
   end;
 
-(*whether concept_equation_conv, rewriting t as a whole, leaves t itself as it is: the head of t is
-  a variable or a constant at which concept_equation_redex never holds, so that neither the step nor
+(*ct rewritten by the step alone (concept_equation_simpset)*)
+val concept_equation_conv =
+  step_conv has_concept_equation_redex
+    (fn ctxt => Simplifier.put_simpset (concept_equation_simpset ctxt) ctxt);
+
+(*ct rewritten by normalize_step, in ctxt as normalize_context or walk_context makes it*)
+val normalize_conv = step_conv has_normalize_redex I;
+
+(*ctxt with the simpset of normalized_rules (normalize_simpset), the steps without premises
+  alone*)
+fun normalize_context ctxt =
+  ctxt
+  |> Simplifier.put_simpset (normalize_simpset ctxt)
+  |> Conditional_Steps.put false;
+
+(*ctxt with the simpset of normalized_rules and the steps with premises too: their conditions
+  closed by condition_subgoaler and the solvers of ctxt, with the premises of the simplifier of
+  ctxt*)
+fun walk_context ctxt =
+  ctxt
+  |> Simplifier.put_simpset (normalize_simpset ctxt)
+  |> Simplifier.put_solvers (Simplifier.solvers ctxt)
+  |> Simplifier.add_prems (Simplifier.prems_of ctxt)
+  |> Conditional_Steps.put true;
+
+(*whether normalize_conv, rewriting t as a whole, leaves t itself as it is: the head of t is
+  a variable or a constant at which normalize_at never holds, so that neither the step nor
   beta applies at t or at a function part of t, whatever its arguments become*)
 fun root_kept thy t =
   (case Term.head_of t of
-    (*a constant without a selector simproc, hence where concept_equation_redex never holds*)
+    (*a constant without a selector simproc, hence where normalize_at never holds*)
     Const (c, _) => null (kind_arities thy c)
   | Abs _ => false
   | _ => true);
 
 (*a side of a rule as simp has rewritten a term where it tries its rules: a beta redex at the
-  root contracted, the proper subterms by concept_equation_conv, the side itself kept.  Where
-  root_kept holds, concept_equation_conv on the whole side, so that simp applies the congruence rule
+  root contracted, the proper subterms by normalize_conv, the side itself kept.  Where
+  root_kept holds, normalize_conv on the whole side, so that simp applies the congruence rule
   of its head as well (an if or a case at the root); else on each part of the root apart, then
-  again where a beta redex is at the root, which can bring a term where concept_equation_redex holds
+  again where a beta redex is at the root, which can bring a term where normalize_at holds
   below it*)
 fun side_conv ctxt ct =
   (case Thm.term_of ct of
     Abs _ $ _ => (Thm.beta_conversion false then_conv side_conv ctxt) ct
   | t =>
-      if root_kept (Proof_Context.theory_of ctxt) t then concept_equation_conv ctxt ct
+      if root_kept (Proof_Context.theory_of ctxt) t then normalize_conv ctxt ct
       else
-        (Conv.sub_conv concept_equation_conv ctxt then_conv
+        (Conv.sub_conv normalize_conv ctxt then_conv
           (fn ct' =>
             (case Thm.term_of ct' of
               Abs _ $ _ => side_conv ctxt ct'
             | _ => Conv.all_conv ct'))) ct);
 
-(*The rules that the mksimps function makes of a theorem, each side of each
-  rule by side_conv: that is the form that simp has given a
-  term when it tries its rules there, since it rewrites the subterms first and
-  tries the rules before the selector simproc.  So a left side meets a goal
-  that simp has rewritten, also where simp leaves the branches of if and case
-  as they are written until the condition is decided; a right side is what
-  simp would rewrite it to.  None where nothing changes.  A rule whose two
-  sides become one term states what the equations of this layer give: it
-  stays as it is written*)
-fun normalized_rules ctxt th =
-  if not (has_concept_equation_redex (Proof_Context.theory_of ctxt) (Thm.concl_of th)) then NONE
-  else
-    let
-      val rules = #1 (Simplifier.get_mksimps_context ctxt th ctxt);
-      fun normal rule =
-        (case Thm.concl_of rule of
-          Const (\<^const_name>\<open>Pure.eq\<close>, _) $ _ $ _ =>
-            let
-              val rule' =
-                Conv.fconv_rule
-                  (Conv.concl_conv ~1 (Conv.binop_conv (side_conv ctxt))) rule;
-            in
-              if op aconv (Logic.dest_equals (Thm.concl_of rule')) then rule
-              else rule'
-            end
-        | _ => rule);
-      val rules' = map normal rules;
-    in
-      if eq_list Thm.eq_thm_prop (rules, rules') then NONE
-      else SOME (rules', ctxt)
-    end;
+val normalize_handler_name = "concept_normalize";
 
-(*in the simpset only: in the selector Simpset it would rewrite the rules of
-  that simpset by themselves.  Not kept by clear_simpset: without the selector
-  simproc, as in simp only:, a rule meets the goal as written.  It also gets
-  every premise that simp assumes, at every call of simp, and facts that use an
-  assumption of their context; those that assumption destruction takes apart
-  reach it through the handler "concept", which gives the rules of the
-  handlers after it: hence the priority below that of "concept"*)
-val _ =
-  Theory.setup (Context.theory_map (Simplifier.map_simpset
-    (Simplifier.add_mksimps_handler
-      ("concept_normalize",
-        Simplifier.make_mksimps_handler
-         {patterns =
-           [HOLogic.mk_Trueprop (Free ("P", HOLogic.boolT)),
-            Logic.mk_equals (Free ("x", TFree ("'a", [])), Free ("y", TFree ("'a", [])))],
-          priority = ~2, kept_by_clear_simpset = false, handler = normalized_rules}))));
+(*The walk of rules that have the same premises: their variables fixed, their premises assumed
+  by assume one after the other, as Simplifier.asm_lr_simplify assumes them, and the two sides of
+  each by side_conv in walk_context, so that a step with premises is taken where the context
+  proves its condition; the rules go through premises_in_turn as one theorem, their premises and
+  the conjunction of their conclusions.  The premises reach the solvers alone: they make no
+  rewrite rule.  They are held where held_if_needed asks for them, without a table of the concept
+  cache, which would span their going in (4.11 of the plan of the cache), and without this
+  handler, whose rules of them would be dropped.  The simpset of ctxt stays that of
+  the call and the contextual simpset, as put_selector_simpset keeps them*)
+fun walked assume ctxt rules =
+  let
+    val {context = ctxt1, freeze, thaw_thm, ...} = fix_schematics ctxt (map Thm.prop_of rules);
+    val ctxt2 =
+      ctxt1 |> note_call_simpset (Simplifier.simpset_of ctxt1) |> keep_contextual_simpset;
+    val frozen = map freeze rules;
+    val cprems = Thm.cprems_of (hd frozen);
+    val asms = map Thm.assume cprems;
+    val joined =
+      Conjunction.intr_balanced (map (fn rule => Drule.implies_elim_list rule asms) frozen)
+      |> Drule.implies_intr_list cprems;
+    val walked =
+      premises_in_turn
+        {hold = fn prem => assume [prem], ready = K I, premise = K Conv.all_conv,
+         conclusion = fn ctxt' =>
+          Conjunction.convs (Conv.binop_conv (side_conv (walk_context ctxt')))}
+        (fn () =>
+          ctxt2
+          |> Simplifier.del_mksimps_handler normalize_handler_name
+          |> Concept.put_slot Concept.No_Table)
+        ctxt2 joined;
+  in
+    Conjunction.elim_balanced (length frozen) (Drule.implies_elim_list walked asms)
+    |> map (Drule.implies_intr_list cprems #> thaw_thm)
+  end;
+
+(*a theorem with a hypothesis that is no assumption of the context: a premise that the
+  simplifier has assumed, not a fact of the proof*)
+fun assumed_by_simplifier ctxt th =
+  (case Thm.hyps_of th of
+    [] => false
+  | hyps =>
+      let val assms = map Thm.term_of (Assumption.all_assms_of ctxt)
+      in exists (fn h => not (member (op aconv) assms h)) hyps end);
+
+(*what normalized_rules does with a rule: keeps it, rewrites it by the steps without premises
+  (then walks it where that brings a conditional view), or walks it*)
+datatype rule_plan = Keep | Pass | Walk;
+
+(*The rules that the mksimps function makes of a theorem, each side of each rule by side_conv:
+  that is the form that simp has given a term when it tries its rules there, since it rewrites
+  the subterms first and tries the rules before the selector simproc.  So a left side meets a
+  goal that simp has rewritten, also where simp leaves the branches of if and case as they are
+  written until the condition is decided; a right side is what simp would rewrite it to.  The
+  steps are those of the selector simproc without premises, by the switch (normalize_step).  A
+  rule that a walk may take is walked (walked) where a conditional view occurs in its conclusion
+  (has_conditional_view), or in what the steps without premises make of it, so that steps with
+  premises are taken where ctxt proves their condition under the premises of the rule, which
+  assume assumes: a rule with premises, and one without that has no schematic variables; neither
+  where it is made of a premise that the simplifier assumed, which simp simplifies itself except
+  under (no_asm_simp).  None where nothing changes, without a run of simp where no rule is walked
+  and no step without premises applies (unconditional_change).  A rule whose two sides become one
+  term states what the equations of this layer give: it stays as it is written.  A rule of which
+  the simpset takes nothing as it is written (Simplifier.mk_rrules without this handler), such as
+  one that a condition of its own gives, stays as it is written, so that the simpset leaves it
+  out as it does without the handler*)
+fun normalized_rules assume ctxt th =
+  let val thy = Proof_Context.theory_of ctxt in
+    if not (has_normalize_redex thy (Thm.concl_of th)) then NONE
+    else
+      let
+        val rules = #1 (Simplifier.get_mksimps_context ctxt th ctxt);
+        fun is_eq rule =
+          (case Thm.concl_of rule of
+            Const (\<^const_name>\<open>Pure.eq\<close>, _) $ _ $ _ => true
+          | _ => false);
+        fun may_walk rule =
+          not (assumed_by_simplifier ctxt rule) andalso
+            (not (Thm.no_prems rule) orelse Term.maxidx_of_term (Thm.prop_of rule) < 0);
+        fun conditional rule = has_conditional_view thy (Thm.concl_of rule);
+        fun plan rule =
+          if not (is_eq rule) then Keep
+          else if may_walk rule andalso conditional rule then Walk
+          else if unconditional_change thy (Thm.concl_of rule) then Pass
+          else Keep;
+        val without =
+          Lazy.lazy (fn () => Simplifier.del_mksimps_handler normalize_handler_name ctxt);
+        fun says_nothing rule =
+          not (Thm.no_prems rule) andalso null (Simplifier.mk_rrules (Lazy.force without) rule);
+        fun plan' rule =
+          (case plan rule of Keep => Keep | p => if says_nothing rule then Keep else p);
+        val plans = map plan' rules;
+      in
+        if forall (fn Keep => true | _ => false) plans then NONE
+        else
+          let
+            val ctxt' = Lazy.lazy (fn () => normalize_context ctxt);
+            (*a rule: NONE where it is walked, else what the steps without premises make of it*)
+            fun first_pass (rule, Keep) = SOME rule
+              | first_pass (_, Walk) = NONE
+              | first_pass (rule, Pass) =
+                  let
+                    val rule' =
+                      Conv.fconv_rule
+                        (Conv.concl_conv ~1 (Conv.binop_conv (side_conv (Lazy.force ctxt')))) rule;
+                  in if may_walk rule andalso conditional rule' then NONE else SOME rule' end;
+            val passed = map first_pass (rules ~~ plans);
+            (*the rules walked, by their numbers, each group with the same premises walked once:
+              rules of one theorem have several premises of their own only where the mksimps
+              function splits a bounded quantifier (Ball)*)
+            val walked_rules =
+              map_index I (rules ~~ passed)
+              |> map_filter (fn (i, (rule, NONE)) => SOME (i, rule) | _ => NONE)
+              |> partition_eq (eq_list (op aconv) o apply2 (Thm.prems_of o #2))
+              |> maps (fn group => map #1 group ~~ walked assume ctxt (map #2 group));
+            fun normal (i, (rule, pass)) =
+              let
+                val rule' =
+                  (case pass of
+                    SOME rule' => rule'
+                  | NONE => the (AList.lookup (op =) walked_rules i));
+              in
+                if is_eq rule' andalso op aconv (Logic.dest_equals (Thm.concl_of rule'))
+                then rule else rule'
+              end;
+            val rules' = map_index normal (rules ~~ passed);
+          in
+            if eq_list Thm.eq_thm_prop (rules, rules') then NONE
+            else SOME (rules', ctxt)
+          end
+      end
+  end;
+
+(*The handler of normalized_rules, the premises of a rule assumed by assume; concept_fact.ML
+  puts it in the simpset of the theory.  In the simpset only: in the selector Simpset it would
+  rewrite the rules of that simpset by themselves.  Not kept by clear_simpset: without the
+  selector simproc, as in simp only:, a rule meets the goal as written.  It also gets every
+  premise that simp assumes, at every call of simp, and facts that use an assumption of their
+  context; those that assumption destruction takes apart reach it through the handler
+  "concept", which gives the rules of the handlers after it: hence the priority below that of
+  "concept"*)
+fun normalize_handler assume =
+  (normalize_handler_name,
+    Simplifier.make_mksimps_handler
+     {patterns =
+       [HOLogic.mk_Trueprop (Free ("P", HOLogic.boolT)),
+        Logic.mk_equals (Free ("x", TFree ("'a", [])), Free ("y", TFree ("'a", [])))],
+      priority = ~2, kept_by_clear_simpset = false, handler = normalized_rules assume});
 
 
 (** text that reads back **)

@@ -2,15 +2,14 @@
   part_d_plan.md 2.1, 2.4, 2.5): what concept_intro and concept_extraction make of C ?S ==> D ?S;
   the warning for one that the definitions give, and its deletion; the search through a
   registered entailment, xOF and of_concept through one, stage one of concept_instance; a cycle;
-  a refinement of the source declared after the registration; activation through one, with
-  entailments the only forward-acting rules of the theory, and a row of its conclusion's concept
-  reached through it (31.4); both orders of an entailment and an instance (32.5); the deletion
+  a refinement of the source declared after the registration; that nothing of its conclusion is
+  taken out at a fact (28); both orders of an entailment and an instance; the deletion
   by each attribute; a merge with a parent that has deleted it (35); a registered path shorter
   than that of the definitions; a merge that makes the closure again from two different lists;
-  the layer of a block completed through one (32.7), and the export of a block that is one
-  (38.1).  The texts in a proof, in a locale, a class and a bundle are in
-  Local_Context_Warn_Test, which counts the warnings of the session.  Each check is an
-  assertion; what is checked goes to entailment_registration_test.out next to this theory*)
+  one declared in a block, and the export of a block that is one (38.1).  The texts in a proof,
+  in a locale, a class and a bundle are in Local_Context_Warn_Test, which counts the warnings of
+  the session.  Each check is an assertion; what is checked goes to
+  entailment_registration_test.out next to this theory*)
 theory Entailment_Registration_Test
   imports Concept.Concept
 begin
@@ -23,14 +22,13 @@ concept 'a fin_domain = "'a domain" + assumes fin: "finite carrier"
 concept 'a division = "'a monoid" + assumes one_in: "one \<in> carrier"
 concept 'a field = "'a division" + assumes field_nontrivial: "carrier \<noteq> {}"
 
-text \<open>Items on a structure that is not the concept's own: an activation that reaches them
-  stores them (31.2), and no rule proves them otherwise\<close>
+text \<open>An item on a structure that is not the concept's own: an activation of cmon stores it, and no
+  rule proves it otherwise\<close>
 
-axiomatization Extra :: "int monoid" and Extra2 :: "int monoid"
+axiomatization Extra :: "int monoid"
 
 concept 'a cyc = "'a monoid" + assumes cyc_one: "one \<in> carrier"
 concept 'a cmon = "'a monoid" + assumes cmon_fin: "finite carrier" and cmon_extra: "domain Extra"
-concept 'a rich = "'a field" + assumes rich_extra: "division Extra2"
 
 text \<open>A chain of refinements from k4 up to k1, and kb below k1: the definitions go from k4 to
   k1 in 3 steps, k4kb and the definition of kb in 2\<close>
@@ -41,13 +39,12 @@ concept 'a k3 = "'a k2" + assumes k3_fin: "finite carrier"
 concept 'a k4 = "'a k3" + assumes k4_triv: "True"
 concept 'a kb = "'a k1" + assumes kb_triv: "True"
 
-axiomatization pq :: "'a monoid \<Rightarrow> bool" and q :: "'a monoid \<Rightarrow> bool"
+axiomatization pq :: "'a monoid \<Rightarrow> bool"
   and P :: "nat \<Rightarrow> bool" and mk :: "nat \<Rightarrow> int monoid"
   and zfd :: "int monoid" and Z7 :: "int monoid"
   where fd: "fin_domain S \<Longrightarrow> field S"
     and cc: "cyc S \<Longrightarrow> cmon S"
     and mc: "cmon S \<Longrightarrow> cyc S"
-    and L2: "cmon S \<Longrightarrow> q S \<Longrightarrow> rich S"
     and cf: "concept S \<Longrightarrow> field S"
     and fin_dom: "fin_domain S \<Longrightarrow> domain S"
     and cyc_concept: "cyc S \<Longrightarrow> concept S"
@@ -141,9 +138,6 @@ fun distance thy C D = Option.map #distance (P.entailment_in_search thy C D);
 fun registered thy C D =
   is_some (P.entailment_in_search thy C D) andalso is_none (P.entailment thy C D);
 
-(*the rows under the name that only activation reads, each by the proposition of its rule*)
-fun rows_of thy name = map #source (R.activation_rules (Proof_Context.init_global thy) name);
-
 (*the rules about an arbitrary structure that the search reads, by their propositions*)
 fun searched thy =
   map (R.rule_prop o #rule) (R.arbitrary_structure_rules (Proof_Context.init_global thy));
@@ -223,9 +217,9 @@ end
 
 section \<open>What the attributes make of C ?S ==> D ?S (30, 29)\<close>
 
-text \<open>Catches: an entailment refused, or put among the rules that the search reads, or
-  without its row under C (31.3, 31.6), by any of the three ways of writing the attributes; a
-  C ?S ==> D ?S at one type, or with the premise concept ?S, registered as an entailment.\<close>
+text \<open>Catches: an entailment refused, or put into the table, by any of the three ways of writing
+  the attributes; a C ?S ==> D ?S at one type, or with the premise concept ?S, registered as an
+  entailment.\<close>
 
 ML \<open>
   val _ = ER.note "== what the attributes make of C ?S ==> D ?S";
@@ -240,11 +234,9 @@ ML \<open>
           ER.distance thy ER.fin_domain ER.field = SOME 1 andalso null warnings);
       ER.check (text ^ ", fd: not among the rules that the search reads")
         (not (ER.has_prop (ER.searched thy) fd));
-      ER.check (text ^ ", fd: one row under fin_domain, none under field")
-        (eq_list (op aconv) (ER.rows_of thy ER.fin_domain, [Concept_Reasoner.rule_prop fd]) andalso
-          null (ER.rows_of thy ER.field));
-      ER.check (text ^ ", fd: the record of forward-acting rules agrees with the declarations")
-        (Concept_Reasoner.index_agrees thy)
+      ER.check (text ^ ", fd: no entry of the table, the indexes agree")
+        (not (ER.has_prop (Concept_Reasoner.theory_propositions thy) fd) andalso
+          Concept_Reasoner.index_agrees thy)
     end);
   val fd_int = ER.thm "fd_int" and cf = ER.thm "cf";
   val _ = ["concept_intro", "concept_extraction"] |> List.app (fn text =>
@@ -361,13 +353,12 @@ ML \<open>
 \<close>
 
 
-section \<open>Registration in the theory: search, xOF, of_concept, stage one, activation\<close>
+section \<open>Registration in the theory: search, xOF, of_concept, stage one, a fact\<close>
 
 text \<open>Catches: the search not reading a registered entailment, or at another distance (30);
   the fill of xOF and of_concept not following it; stage one not counting a rule that reaches
-  the obligation through it (30); the forward half off where entailments are the only
-  forward-acting rules of the theory, so that the extra items of cmon on R are not stored
-  (2.5 of the plan; 31.2).\<close>
+  the obligation through it (30); what cmon R gives taken out at the fact cyc R, where only the
+  fact cmon R gives it (28).\<close>
 
 declare fd [concept_intro] and cc [concept_extraction]
 
@@ -401,37 +392,18 @@ ML \<open>
     ER.check "stage one: cyc Z7 in hand, a rule can be used on cmon Z7"
       (ER.applicable (ER.handed thy ["cyc Z7"]) "cmon Z7");
   val _ =
-    ER.check_is "activation: cyc R in hand, domain Extra"
-      (ER.proves (ER.handed thy ["cyc R"]) "domain Extra") "proved";
+    ER.check_is "cyc R in hand: domain Extra"
+      (ER.proves (ER.handed thy ["cyc R"]) "domain Extra") "not proved";
+  val _ =
+    ER.check_is "cyc R and cmon R in hand: domain Extra"
+      (ER.proves (ER.handed thy ["cyc R", "cmon R"]) "domain Extra") "proved";
   val _ = ER.check "the index agrees" (Concept_Reasoner.index_agrees thy);
-\<close>
-
-
-section \<open>A row of the conclusion's concept, reached through the entailment (31.4)\<close>
-
-text \<open>Catches: the D t that the entailment walks not fetching the rows under D: L2, filed
-  under cmon, at cmon R; the item of rich that it gives, rich R ==> division Extra2, not
-  stored.\<close>
-
-ML \<open>
-  val _ = ER.note "== a row reached through the entailment";
-  val _ =
-    ER.check_is "before L2: cyc R and q R in hand, division Extra2"
-      (ER.proves (ER.handed \<^theory> ["cyc R", "q R"]) "division Extra2") "not proved";
-\<close>
-
-declare L2 [concept_intro]
-
-ML \<open>
-  val _ =
-    ER.check_is "L2: cyc R and q R in hand, division Extra2"
-      (ER.proves (ER.handed \<^theory> ["cyc R", "q R"]) "division Extra2") "proved";
 \<close>
 
 
 section \<open>A cycle of two registered entailments\<close>
 
-text \<open>Catches: the cycle not read both ways; a traversal through it that does not end.\<close>
+text \<open>Catches: the cycle not read both ways.\<close>
 
 declare mc [concept_intro]
 
@@ -442,16 +414,12 @@ ML \<open>
     (ER.distance thy ER.cyc ER.cmon = SOME 1 andalso ER.distance thy ER.cmon ER.cyc = SOME 1);
   val _ =
     ER.check_is "cmon R in hand: cyc R" (ER.proves (ER.handed thy ["cmon R"]) "cyc R") "proved";
-  val _ =
-    ER.check_is "cyc R in hand: domain Extra, the traversal ends"
-      (ER.proves (ER.handed thy ["cyc R"]) "domain Extra") "proved";
 \<close>
 
 
 section \<open>A refinement of the source declared after the registration\<close>
 
-text \<open>Catches: a concept below cyc, declared later, that does not entail cmon, or whose facts
-  do not fetch the row of cc under its ancestor cyc.\<close>
+text \<open>Catches: a concept below cyc, declared later, that does not entail cmon.\<close>
 
 concept 'a scyc = "'a cyc" + assumes scyc_fin: "finite carrier"
 
@@ -462,48 +430,45 @@ ML \<open>
   val _ = ER.check "scyc to cmon 2" (ER.distance thy scyc ER.cmon = SOME 2);
   val c = ER.handed thy ["scyc R"];
   val _ = ER.check_is "scyc R in hand: cmon R" (ER.proves c "cmon R") "proved";
-  val _ = ER.check_is "scyc R in hand: domain Extra" (ER.proves c "domain Extra") "proved";
 \<close>
 
 
-section \<open>Deletion by each attribute (31.6, 35)\<close>
+section \<open>Deletion by each attribute (35)\<close>
 
-text \<open>Catches: a deletion that leaves the entailment to the search, or its row, or what its
-  row stored (domain Extra, at the fact cyc Z7 of the theory); a deletion that warns of a rule
+text \<open>Catches: a deletion that leaves the entailment to the search; a deletion that warns of a rule
   that is declared; concept_extraction del that misses an entailment.\<close>
 
 ML \<open>
   val _ = ER.note "== deletion";
   val thy = ER.declared "concept_intro" @{thm cyc_Z7} \<^theory>;
   val _ =
-    ER.check_is "cyc Z7 in the theory: domain Extra"
-      (ER.proves (Proof_Context.init_global thy) "domain Extra") "proved";
+    ER.check_is "cyc Z7 in the theory: cmon Z7"
+      (ER.proves (Proof_Context.init_global thy) "cmon Z7") "proved";
   val _ = ["concept_intro del", "concept_extraction del"] |> List.app (fn deletion =>
     let
       val (res, warnings) = ER.said (ER.declared deletion @{thm cc}) thy;
       val thy' = Exn.release res;
     in
-      ER.check (deletion ^ " of cc: no warning, no entailment from cyc to cmon, no row")
+      ER.check (deletion ^ " of cc: no warning, no entailment from cyc to cmon")
         (null warnings andalso is_none (ER.distance thy' ER.cyc ER.cmon) andalso
-          null (ER.rows_of thy' ER.cyc) andalso Concept_Reasoner.index_agrees thy');
+          Concept_Reasoner.index_agrees thy');
       ER.check_is (deletion ^ " of cc: cyc R in hand, cmon R")
         (ER.proves (ER.handed thy' ["cyc R"]) "cmon R") "not proved";
-      ER.check_is (deletion ^ " of cc: the theory, domain Extra")
-        (ER.proves (Proof_Context.init_global thy') "domain Extra") "not proved"
+      ER.check_is (deletion ^ " of cc: the theory, cmon Z7")
+        (ER.proves (Proof_Context.init_global thy') "cmon Z7") "not proved"
     end);
   val (res, warnings) = ER.said (ER.declared "concept_extraction del" @{thm fd}) \<^theory>;
   val thy' = Exn.release res;
   val _ =
     ER.check "concept_extraction del of fd, declared by concept_intro: gone, no warning"
-      (null warnings andalso is_none (ER.distance thy' ER.fin_domain ER.field) andalso
-        null (ER.rows_of thy' ER.fin_domain));
+      (null warnings andalso is_none (ER.distance thy' ER.fin_domain ER.field));
 \<close>
 
 
-section \<open>Both orders of an entailment and an instance (32.5)\<close>
+section \<open>Both orders of an entailment and an instance\<close>
 
-text \<open>Catches: an instance of cyc declared before cc that the registration of cc does not
-  walk (the late pass), so that the goals proved differ from those of the other order.\<close>
+text \<open>Catches: tables, or goals proved, that differ with the order of cc and an instance of
+  cyc.\<close>
 
 ML \<open>
   val _ = ER.note "== both orders of an entailment and an instance";
@@ -512,23 +477,17 @@ ML \<open>
     [("cc first", ER.run ER.base ("declare cc [concept_intro]\n" ^ instance)),
      ("the instance first", ER.run ER.base (instance ^ "\ndeclare cc [concept_intro]"))];
   val _ = orders |> List.app (fn (name, (res, _)) =>
-    let
-      val thy = Exn.release res;
-      val ctxt = Proof_Context.init_global thy;
-    in
-      ER.note ("  " ^ name ^ ": " ^
-        string_of_int (length (Concept_Reasoner.theory_propositions thy)) ^ " entries");
-      ER.check_is (name ^ ": cmon z7") (ER.proves ctxt "cmon z7") "proved";
-      ER.check_is (name ^ ": domain Extra") (ER.proves ctxt "domain Extra") "proved"
-    end);
+    ER.check_is (name ^ ": cmon z7")
+      (ER.proves (Proof_Context.init_global (Exn.release res)) "cmon z7") "proved");
+  val tables = map (Concept_Reasoner.theory_propositions o Exn.release o #1 o #2) orders;
+  val _ = ER.check "one table in both orders" (eq_set (op aconv) (hd tables, hd (tl tables)));
 \<close>
 
 
-section \<open>A merge with a parent that has deleted the entailment (35, 32.6)\<close>
+section \<open>A merge with a parent that has deleted the entailment (35)\<close>
 
-text \<open>Catches: an entailment that comes back to the search but not to activation, or without
-  its record, so that the beginning of the merge does not walk the entry cyc Z7 of the parent
-  that deleted it; a result that depends on the order of the parents.\<close>
+text \<open>Catches: an entailment that does not come back to the search; a result that depends on the
+  order of the parents.\<close>
 
 ML \<open>
   val _ = ER.note "== a merge with a parent that has deleted the entailment";
@@ -540,20 +499,18 @@ ML \<open>
   val has2 =
     ER.child "Entailment_Registration_Has2" [ER.base] (ER.declared "concept_extraction" cc);
   val _ =
-    ER.check "the parent that deleted it: no entailment, no row, domain Extra not proved"
-      (is_none (ER.distance deleted ER.cyc ER.cmon) andalso null (ER.rows_of deleted ER.cyc) andalso
-        ER.proves (Proof_Context.init_global deleted) "domain Extra" = "not proved");
+    ER.check "the parent that deleted it: no entailment, cmon Z7 not proved"
+      (is_none (ER.distance deleted ER.cyc ER.cmon) andalso
+        ER.proves (Proof_Context.init_global deleted) "cmon Z7" = "not proved");
   val _ =
     [("deleted, has", "Entailment_Registration_DH", [deleted, has2]),
      ("has, deleted", "Entailment_Registration_HD", [has2, deleted])]
     |> List.app (fn (name, theory_name, parents) =>
       let val thy = ER.child theory_name parents I in
-        ER.check (name ^ ": the entailment and its row back")
-          (ER.distance thy ER.cyc ER.cmon = SOME 1 andalso
-            eq_list (op aconv) (ER.rows_of thy ER.cyc, [Concept_Reasoner.rule_prop cc]) andalso
-            Concept_Reasoner.index_agrees thy);
-        ER.check_is (name ^ ": its record back, the entry cyc Z7 walked: domain Extra")
-          (ER.proves (Proof_Context.init_global thy) "domain Extra") "proved"
+        ER.check (name ^ ": the entailment is back")
+          (ER.distance thy ER.cyc ER.cmon = SOME 1 andalso Concept_Reasoner.index_agrees thy);
+        ER.check_is (name ^ ": cmon Z7") (ER.proves (Proof_Context.init_global thy) "cmon Z7")
+          "proved"
       end);
 \<close>
 
@@ -630,34 +587,29 @@ ML \<open>
 \<close>
 
 
-section \<open>Block layers (32.7) and the export of a block (38.1)\<close>
+section \<open>An entailment declared in a block, and the export of a block (38.1)\<close>
 
-text \<open>Catches: the layer of the block of cyc, which has cyc S, not completed for the
-  entailment cc declared there (level_registration, complete_layer), so that the item domain
-  Extra that the row of cc gives on S is missing from the layer, or put into the theory; a lemma
+text \<open>Catches: cc declared in the block of cyc not registered in the theory, or something of
+  cmon S taken out on the level of the block, which has cyc S; a lemma
   cmon S proved in a block that assumes cyc S, whose export is exactly cyc ?S ==> cmon ?S, not
   registered as an entailment, by either attribute or by a declaration after the block (38.1);
   cc declared in that block registered as an entailment, although the theory gets it with the
   assumption of the block as a premise (32.7).\<close>
 
 ML \<open>
-  val _ = ER.note "== block layers and the export of a block";
+  val _ = ER.note "== in a block, and the export of a block";
   val cc = ER.thm "cc";
-  val (res, _) = ER.in_block ER.base "context cyc\nbegin";
-  val in_cyc = Exn.release res;
-  val _ =
-    ER.check_is "the block of cyc, before cc: domain Extra" (ER.proves in_cyc "domain Extra")
-      "not proved";
   val (res, warnings) = ER.in_block ER.base "context cyc\nbegin\ndeclare cc [concept_intro]";
   val after = Exn.release res;
   val after_thy = Proof_Context.theory_of after;
   val _ =
-    ER.check "cc declared in the block of cyc: an entailment of the theory, its row, no warning"
-      (null warnings andalso ER.registered after_thy ER.cyc ER.cmon andalso
-        eq_list (op aconv) (ER.rows_of after_thy ER.cyc, [Concept_Reasoner.rule_prop cc]));
+    ER.check "cc declared in the block of cyc: an entailment of the theory, no warning"
+      (null warnings andalso ER.registered after_thy ER.cyc ER.cmon);
   val _ =
-    ER.check_is "cc declared in the block of cyc: the layer, domain Extra"
-      (ER.proves after "domain Extra") "proved";
+    ER.check_is "cc declared in the block of cyc: cmon S there" (ER.proves after "cmon \<S>") "proved";
+  val _ =
+    ER.check_is "cc declared in the block of cyc: domain Extra there"
+      (ER.proves after "domain Extra") "not proved";
   val _ =
     ER.check_is "cc declared in the block of cyc: the theory, domain Extra"
       (ER.proves (Proof_Context.init_global after_thy) "domain Extra") "not proved";
@@ -676,14 +628,13 @@ ML \<open>
       ER.check (name ^ ": the theorem of the theory is cyc ?S ==> cmon ?S")
         (Concept_Reasoner.rule_prop (Global_Theory.get_thm thy "cm_S") aconv
           Concept_Reasoner.rule_prop cc);
-      ER.check (name ^ ": an entailment of the theory, its row, no rule that the search reads, " ^
+      ER.check (name ^ ": an entailment of the theory, no rule that the search reads, " ^
           "no warning")
         (null warnings andalso ER.registered thy ER.cyc ER.cmon andalso
           ER.distance thy ER.cyc ER.cmon = SOME 1 andalso
-          eq_list (op aconv) (ER.rows_of thy ER.cyc, [Concept_Reasoner.rule_prop cc]) andalso
           null (ER.searched thy));
-      ER.check_is (name ^ ": cyc R in hand, domain Extra")
-        (ER.proves (ER.handed thy ["cyc R"]) "domain Extra") "proved"
+      ER.check_is (name ^ ": cyc R in hand, cmon R")
+        (ER.proves (ER.handed thy ["cyc R"]) "cmon R") "proved"
     end);
   val (res, warnings) = ER.run ER.base (assuming ^ "declare cc [concept_intro]\nend");
   val thy = Exn.release res;

@@ -567,7 +567,8 @@ axiomatization mid :: "'a grp \<Rightarrow> 'a grp"
     and gam_mon: "H \<subseteq> mon.carrier M \<Longrightarrow> mon M \<Longrightarrow> mon (gam.mon M H)"
 
 declare mid_at [concept_intro!] and pick_at [concept_intro!]
-declare pam_grp [concept_intro!] and fam_grp [concept_intro!] and gam_mon [concept_intro!]
+declare pam_grp [concept_intro!, extract_concepts] and fam_grp [concept_intro!, extract_concepts]
+  and gam_mon [concept_intro!]
 declare tw_one [concept_intro] and tw_two [concept_intro]
 
 lemma

@@ -12,6 +12,7 @@ sig
   val tracing: (unit -> 'a) -> 'a * string list
   val writelns: (unit -> 'a) -> 'a * string list
   val reports: (unit -> 'a) -> 'a * string list
+  val reports_of: (string -> 'a) -> string -> string list
 end;
 
 structure Thread_Messages: THREAD_MESSAGES =
@@ -59,5 +60,13 @@ fun tracing f = capture Protocol_Message.clean_output tracing_hook f;
 fun writelns f = capture Protocol_Message.clean_output writeln_hook f;
 (*with their markup, which is all that a report is*)
 fun reports f = capture I report_hook f;
+
+(*what read reports on a text, as at line 1 of no file*)
+fun reports_of read text =
+  #2 (reports (fn () =>
+    Options.strict_thread_update [Options.spec "pide_reports" "true"]
+      (Print_Mode.setmp [Print_Mode.PIDE] read)
+      (Syntax.implode_input
+        (Input.source true text (Position.put_id "0" Position.start, Position.none)))));
 
 end;

@@ -1,6 +1,7 @@
 (*Step 4 of the completion and 32.4 of CONCEPT_DESIGN_B_REASONING.md: what the source equations of
-  an instance complete is stored alone, and what its rewrites complete is taken apart.  Both
-  instances complete a rule to comm_group (group.sub (gq zm) zH), whose instance in the concept
+  an instance complete of a theorem that is taken apart is stored alone, and what its rewrites
+  complete of one is taken apart.  Both instances complete such a theorem to
+  comm_group (group.sub (gq zm) zH), whose instance in the concept
   group gives the ambient group (gq zm) when it is taken apart: zs by its source equation, and
   taking apart gives none of its entries there; zw by its rewrite, and taking apart gives one*)
 theory S4_Taken_Apart
@@ -11,7 +12,7 @@ ML \<open>S1.start \<^theory>\<close>
 
 consts gq :: "'a monoid \<Rightarrow> 'a group"  zH :: "int set"
 
-lemma cg_s [concept_intro]:
+lemma cg_s [concept_intro, extract_concepts]:
   "cg G \<Longrightarrow> comm_group (group.sub (gq (group.monoid G)) zH)" sorry
 lemma pc_s [concept_intro]: "Pc M \<Longrightarrow> comm_group (group.sub (gq (fx M)) zH)" sorry
 
