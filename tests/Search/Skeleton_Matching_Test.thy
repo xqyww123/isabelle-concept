@@ -263,6 +263,74 @@ proof -
 qed
 
 
+section \<open>A variable that a closed argument equation leaves\<close>
+
+text \<open>slx makes vac ?A ?B ?H ?t into ?A, and a hypothesis False closes an equation as it stands:
+  the closed argument equation still has ?B, ?H or the type of ?t.  The facts in hand give these
+  their values afterwards, where the conditions are tried (sla_r, slt_r) or, where a concept
+  premise has the variable, at the match (slh_r); slb_r does both.  The closed equation is taken
+  at those values too.\<close>
+
+axiomatization sla :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and slh :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and slb :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and slt :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+    and vac :: "'a set \<Rightarrow> 'a set \<Rightarrow> 'a grp \<Rightarrow> 'b itself \<Rightarrow> 'a set"
+    and Pa :: "'a set \<Rightarrow> bool" and Pg :: "'a grp \<Rightarrow> bool" and Pt :: "'b itself \<Rightarrow> bool"
+  where sla_r: "Pa B \<Longrightarrow> cgrp (sla G (vac A B H t))"
+    and slh_r: "Pg H \<Longrightarrow> grp H \<Longrightarrow> cgrp (slh G (vac A B H t))"
+    and slb_r: "Pa B \<Longrightarrow> Pg H \<Longrightarrow> grp H \<Longrightarrow> cgrp (slb G (vac A B H t))"
+    and slt_r: "Pt TYPE('b) \<Longrightarrow> cgrp (slt G (vac A B H TYPE('b)))"
+
+declare sla_r [concept_intro] and slh_r [concept_intro] and slb_r [concept_intro]
+declare slt_r [concept_intro]
+
+axiomatization where slx [simp]: "vac A B H t = A"
+
+text \<open>An equation closed by its form leaves a variable too: the carrier of slc ?A ?B is ?A.\<close>
+
+concept_instance slc: grp
+  where carrier = "A" (transparent)  mult = "\<lambda>x y. x" (transparent)
+    one = "undefined" (transparent)  inv = "\<lambda>x. x" (transparent)
+  for A :: "'a set" and B :: "'a set"
+  sorry
+
+axiomatization slf :: "('a set \<Rightarrow> 'a set \<Rightarrow> 'a grp) \<Rightarrow> 'a set \<Rightarrow> 'a grp"
+  where slf_r: "Pa B \<Longrightarrow> cgrp (slf F (mon.carrier (grp.mon (F A B))))"
+
+declare slf_r [concept_intro]
+
+lemma
+  fixes G K :: "'a grp" and S C :: "'a set"
+  assumes a: "Pa C" and g: "Pg K" and k [concept_intro]: "grp K" and t: "Pt TYPE(nat)"
+  shows True
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = S.expect
+     [("a value at the trying", "true", K.by "" (C.search C.simp ctxt "cgrp (sla G S)")),
+      ("a value at the match", "true", K.by "" (C.search C.simp ctxt "cgrp (slh G S)")),
+      ("one value at each", "true", K.by "" (C.search C.simp ctxt "cgrp (slb G S)")),
+      ("a type", "true", K.by "" (C.search C.simp ctxt "cgrp (slt G S)")),
+      ("an equation closed by its form", "true",
+        K.by "" (C.search C.simp ctxt "cgrp (slf slc S)"))];
+  \<close>
+  show ?thesis ..
+qed
+
+lemma
+  fixes G :: "'a grp" and S :: "'a set"
+  shows "False \<Longrightarrow> cgrp (sla G S)"
+proof -
+  ML_val \<open>
+    val _ = S.expect
+     [("False closes the equation and the condition, each with variables of its own", "true",
+        K.by "" (C.search C.simp (C.assuming \<^context> ["False"]) "cgrp (sla G S)"))];
+  \<close>
+  show "False \<Longrightarrow> cgrp (sla G S)" by concept_fact
+qed
+
+
 section \<open>A value argument equal by a fact in hand\<close>
 
 text \<open>n = 5 is in the lookup table, not a rewrite rule; the entry grp (skz n) and the goal

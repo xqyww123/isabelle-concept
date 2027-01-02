@@ -2517,12 +2517,12 @@ fun steps
        register = K (K true)}: goal Kernel.situation;
 
     (*the premises of a step of a rule as it is matched, numbered as the rule has them: one that
-      a run for values at the match closed is that condition, also where the value makes a
-      concept fact of it; of the others, a concept premise is a goal, and a condition is as it is
-      written.  at_value: whether the premise of a number has a variable of a set with values*)
+      closed has by its number is that condition, also where a value makes a concept fact of it;
+      of the others, a concept premise is a goal, and a condition is as it is written.  at_value:
+      whether the premise of a number has a variable of a set with values*)
     fun premises way closed at_value prems =
       prems |> map_index (fn (i, prem) =>
-        (case closed i of
+        (case AList.lookup (op =) closed i of
           SOME c => Kernel.Condition c
         | NONE =>
             if is_concept prem then
@@ -2539,15 +2539,14 @@ fun steps
             else Kernel.Condition (written around prem)));
 
     (*The conditions of a step as its trying closes them, by close', in the situation of the
-      trying, in their order, up to the first that stays open; closed: of a number, the
-      condition as a run for values closed it, at its position also where the value makes a
-      concept fact of it; stopped: what the run of the set of a condition says of it where it
-      stays open*)
+      trying, in their order, up to the first that stays open; closed: by number, the
+      conditions closed before, each at its position also where a value makes a concept fact of
+      it; stopped: what the run of the set of a condition says of it where it stays open*)
     fun tried_conditions close' way closed stopped prems =
       let
         fun make [] _ = []
           | make ((i, prem) :: prems) trying =
-              (case closed i of
+              (case AList.lookup (op =) closed i of
                 SOME c => c :: make prems trying
               | NONE =>
                   if is_concept prem then make prems trying
@@ -2563,13 +2562,30 @@ fun steps
     (*the numeral writings of the goal's value arguments, each made once for the goal*)
     val goal_numeral = Termtab.apply_unsynchronized_cache (numeral_writing ctxt);
 
+    (*closed conditions, each as its rule writes it, at values found later for variables that
+      the closing has left; the hypotheses in force have none of these variables*)
+    fun closed_at inst =
+      let
+        val cinst = Lazy.lazy (fn () => Concept_Type.certify ctxt inst);
+        val normal = Conv.concl_conv (length (#hyps around)) Drule.beta_eta_conversion;
+        fun at_inst th = Conv.fconv_rule normal (Thm.instantiate (Lazy.force cinst) th);
+      in
+        fn c as {cond, closed, how, ...}: cond =>
+          let val cond' = Envir.beta_eta_contract (Term_Subst.instantiate inst cond) in
+            if cond' aconv cond then c
+            else
+              {cond = cond', simp = NONE, closed = Option.map at_inst closed, how = how,
+               around = around}
+          end
+      end;
+
     (*The argument equations w = u of a matched rule, its first premises, one for each of forms
       (CONCEPT_SKELETON_MATCHING_PLAN.md 2.1, 2.2, 11.4): those that forms has a theorem of,
       closed by it.  Of the others, those that to_closing takes, a free variable counting on the
       goal's side, are closed at the match in the situation of the step, by equations; the rest
       by same_numerals.  Matching (may_close, with to_closing and same_numerals at the same
       arguments as here) has let through only rules whose open equations one of the two takes.
-      The rule at the values that the run of equations gives, and of a number, the equation
+      The rule at the values that the run of equations gives, and by number, the equations
       closed.  None where one stays open, or where a premise is the goal itself at the values:
       the rule gives no step.  The discharge at the match comes after, so it takes the premises
       that have these values*)
@@ -2613,11 +2629,11 @@ fun steps
               val closed = closed_eqs @ by_theorems;
             in
               if exists (fn prem => prem aconv prop) (#premises matched') then NONE
-              else SOME (matched', AList.lookup (op =) closed)
+              else SOME (matched', closed)
             end))
       end;
 
-    (*the steps of a matched rule; closed0: of a number, the argument equation closed*)
+    (*the steps of a matched rule; closed0: by number, the argument equations closed*)
     fun closed_rule_steps (entry: Intro.entry, matched0: Intro.matched, closed0) =
       let
         val matched = discharged matched0;
@@ -2636,7 +2652,8 @@ fun steps
           | SOME _ =>
               let
                 (*the argument equations, closed, are in no set*)
-                val numbered = filter (is_none o closed0 o #1) (map_index I (#premises matched));
+                val numbered =
+                  filter_out (AList.defined (op =) closed0 o #1) (map_index I (#premises matched));
               in
                 linked_sets (variables_of [prop]) (map #2 numbered)
                 |> map_filter (fn free =>
@@ -2667,21 +2684,20 @@ fun steps
             SOME (_, _, _, stopped, _) => stopped
           | NONE => other i);
         (*The rule at one solution of each set of a choice, the sets sharing no variable: the
-          matched rule at the values, and the conditions of those sets as the runs closed them*)
-        fun at_values (matched': Intro.matched) choice =
+          matched rule at the values, and its closed conditions: those of the sets as the runs
+          closed them, and those closed before at the values too, since an argument equation may
+          have left a variable of a set*)
+        fun at_values (matched': Intro.matched, closed) choice =
           let
             val inst =
               fold (fn (_, {values = (instT, inst), ...}: valued) => fn (accT, acc) =>
                   (TVars.fold TVars.add instT accT, Vars.fold Vars.add inst acc))
                 choice (TVars.empty, Vars.empty);
             val matched'' = Intro.instantiate_matched ctxt inst matched';
-            val closed =
+            val closed' =
               choice |> maps (fn (conditions, {closed, ...}: valued) =>
                 conditions ~~ closed (map (nth (#premises matched'')) conditions));
-          in
-            (matched'',
-              fn i => (case AList.lookup (op =) closed i of NONE => closed0 i | c => c))
-          end;
+          in (matched'', closed' @ map (apsnd (closed_at inst)) closed) end;
         (*The runs of the sets without a concept premise, once for the rule however many steps
           it gives, in the situation of the trying: the first solution of each set that has one,
           and what the runs say.  Where one has a solution, they count as one goal of the call.
@@ -2716,10 +2732,7 @@ fun steps
               let
                 val (choice, ran) = Lazy.force runs_of_tryings;
                 val (matched'', closed') =
-                  if null choice then (matched', closed)
-                  else
-                    let val (matched'', by) = at_values matched' choice
-                    in (matched'', fn i => (case by i of NONE => closed i | c => c)) end;
+                  if null choice then (matched', closed) else at_values (matched', closed) choice;
               in
                 (Rule {entry = entry, matched = matched''},
                  tried_conditions close way closed' (stopped_of ran stopped) (#premises matched''))
@@ -2740,7 +2753,7 @@ fun steps
 
         (*the step at one solution of each set run at the match*)
         fun with_values stopped at_value choice =
-          let val (matched', closed) = at_values matched choice
+          let val (matched', closed) = at_values (matched, closed0) choice
           in step matched' closed stopped at_value end;
 
         val ran = (case values of SOME run => map (run_set run situation) at_match | NONE => []);
@@ -2765,7 +2778,7 @@ fun steps
             end)
       end;
 
-    fun rule_steps (entry, matched) = closed_rule_steps (entry, matched, K NONE);
+    fun rule_steps (entry, matched) = closed_rule_steps (entry, matched, []);
 
     (*the steps of a matched rule whose first premises are argument equations, where they
       close*)
