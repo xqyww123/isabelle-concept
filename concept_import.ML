@@ -1475,6 +1475,17 @@ fun premise_in_front i rule =
   |> Rule_Cases.save rule
   |> i >= Rule_Cases.get_consumes rule ? Concept_Package.shift_consumes 1;
 
+(*A copy th with the n premises of the place in front, and its tags for that, of a rule with the
+  tag of forward_format: those premises moved behind the m premises after them, the major premises
+  that the copy has kept, where the filled premise stands in the rule in forward format, as OF puts
+  the premises of a fact (as at the instance of a template rule); consumes counts them there as in
+  front.  Then in forward format, which moves those of them that are concept premises behind the
+  others*)
+fun premises_in_place ctxt n m th =
+  Drule.rearrange_prems (n upto n + m - 1) th
+  |> Thm.map_tags (K (Thm.get_tags th))
+  |> Rule_Cases.in_forward_format ctxt;
+
 (*The copy of a rule (5.3, "the function"), made in the context ctxt of the place: its first
   concept premise filled by the fact of its group, its own variables fixed, rewritten once by
   the selector Simpset (for a cong rule with a subscript premise, the first form that is still a
@@ -1490,10 +1501,12 @@ fun premise_in_front i rule =
   of their own, under the premises of the rule as filled (2.3 of the plan of attribute
   arguments).  Where a variable of the place and one of the rule have one name, that of the rule
   keeps it, as in an export of Isabelle (Variable.export); the term and the terms are renamed
-  with the copy.  fixed: the copy discharged but
+  with the copy.  Of a rule with the tag of forward_format the copy has the premises of the place
+  behind its major premises (premises_in_place).  fixed: the copy discharged but
   not exported, the premises of the place in front and its variables still fixed.  hosted: what
-  a note of the host has, with the term and the terms in its variables: the copy, at an
-  instance in a concept under the premise of the concept.  pruned: the own premises of the rule
+  a note of the host has, with the term and the terms in its variables: the copy with the
+  premises of the place in front, at an instance in a concept under the premise of the concept
+  too.  pruned: the own premises of the rule
   that the copy has lost, by their positions among them.  None where the fact does not fill the
   premise*)
 type made =
@@ -1558,6 +1571,17 @@ fun make_copy ctxt ({in_front, discharge, thaw, thaw_above, ambient, ...}: prepa
       fun tagged front =
         Rule_Attributes.keep_cases ctxt rule' ((1, front - 1) :: map (fn k => (k + 2, ~1)) true_at)
         #> Concept_Package.save_hint rule;
+      (*of a rule with the tag of forward_format, the major premises that the copy keeps: those in
+        front of the filled premise in the rule in forward format, but the pruned ones*)
+      val in_place =
+        if Rule_Cases.is_forward_format rule then
+          let
+            val major =
+              (case Concept.concept_positions ctxt (Rule_Cases.in_forward_format ctxt rule') of
+                p :: _ => p - 1
+              | [] => 0);
+          in premises_in_place ctxt in_front (major - length (filter (fn k => k < major) true_at)) end
+        else I;
       (*exported, the variables of the place above those of the rule, and then the variables from
         zero, those of the term and of the terms with them; the tags*)
       fun normal front th =
@@ -1574,13 +1598,13 @@ fun make_copy ctxt ({in_front, discharge, thaw, thaw_above, ambient, ...}: prepa
           | _ => raise Match)
         end;
       val discharged = discharge within;
-      val (copy, landing, terms'') = normal in_front discharged;
+      val (in_front_form, landing, terms'') = normal in_front discharged;
     in
-      {copy = copy, terms = terms'',
+      {copy = in_place in_front_form, terms = terms'',
        fixed = fn () => tagged in_front discharged,
        hosted =
         (case ambient of
-          NONE => Lazy.value (copy, landing, terms'')
+          NONE => Lazy.value (in_front_form, landing, terms'')
         | SOME prem =>
             Lazy.lazy (fn () => normal (in_front + 1) (Thm.implies_intr prem discharged))),
        pruned = pruned}
