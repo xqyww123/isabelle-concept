@@ -1895,8 +1895,9 @@ fun import_notes thy
       trivial or empty; whether the copy gives its fact the name; whether what it leaves is named:
       what its inner attributes leave, bound by that name as its command states the fact; what is
       done with each of its declarations and of its inner attributes, these judged as beside the
-      mark.  At a site the notes are judged in parallel; in a proof in order, as proof_copy makes
-      the copies after the first that starts a search where the fact is taken apart*)
+      mark.  At a site the notes are judged in parallel; in a call with no site in order, as
+      proof_copy makes the copies after the first that starts a search where the fact is taken
+      apart*)
     val map_notes = if at_site then Par_List.map else map;
     val judged =
       todo |> map_notes (fn (A, u, fact, note as {id, rule, sources, inner, origin, ...}: note) =>
@@ -2562,8 +2563,8 @@ fun site_prefixes thy (site as {prefix, ...}: site) =
 (*A site is taken through the notes of its groups that it has not been through; an instance in
   a concept takes no note that has been through such an instance; of the ways by which the
   rules of one group come, one is taken, see by_one_way.  valid: see valid_notes; taken: the
-  groups of every destination so far, see Groups.  It gives the groups taken at once, and the
-  call apart, to be made later: what import_notes gives, with the site as it is afterwards*)
+  groups of every destination so far, see Groups.  It gives what import_notes gives, with the
+  site as it is afterwards, as a call to be made later, and the groups taken*)
 fun process thy valid (site: site) taken =
   let
     val at_body = at_body_instance (#kind site);
@@ -2793,10 +2794,10 @@ fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
   let
     (*the copies of a call are all made from the theory as it is; the groups taken go from
       site to site in the order of the sites, and the calls are then made in parallel*)
-    val (calls0, taken) =
+    val (results0, taken) =
       (map (the_site thy) (site_names thy), Groups.get thy)
-      |-> fold_map (process thy (valid_notes thy (Groups.get thy)));
-    val results0 = Par_List.map (fn call => call ()) calls0;
+      |-> fold_map (process thy (valid_notes thy (Groups.get thy)))
+      |>> Par_List.map (fn call => call ());
     (*A name that several sites would bind, as two instances by one name do, is bound by the
       newest of them; the copies of the others have no name (7.4).  Where the name without the
       theory means what the site has bound for the same copies in an earlier theory, that stays,
