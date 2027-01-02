@@ -886,6 +886,28 @@ ML \<open>
     | [] => false);
 \<close>
 
+axiomatization K :: "nat \<Rightarrow> nat hm \<Rightarrow> nat mon" and X :: "nat hq \<Rightarrow> nat hm"
+  where hK: "hm T \<Longrightarrow> 0 < n \<Longrightarrow> mon (K n T)" and hX: "hq U \<Longrightarrow> hm (X U)"
+
+ML \<open>
+  val ctxt = \<^context>;
+  (*xOF at a fact with a concept premise before a plain one, at a rule with two major premises:
+    the fact's premises behind both, its concept premise last*)
+  val th = @{thm mon.fC2[xOF _ _ hK]};
+  val _ = check "mon.fC2[xOF _ _ hK]: x, y, 0 < n, hm T"
+    (eq_list (Pattern.matches \<^theory>)
+      (map (schematic_prop ctxt) ["?x \<in> mon.car (K ?n ?T)", "?y \<in> mon.car (K ?n ?T)",
+         "0 < (?n::nat)", "hm (?T::nat hm)"],
+       take 4 (Thm.prems_of th)));
+  val _ = check_get ctxt "mon.fC2[xOF _ _ hK]" th
+    {positions = [4], consumes = 4, own_consumes = 3, cases = ["both"]};
+  (*xOF at the second concept premise, at a fact whose premise is a concept fact: that premise
+    behind the rule's first concept premise, as OF puts it*)
+  val th = @{thm mon.fH2[xOF _ _ hX]};
+  val _ = check "mon.fH2[xOF _ _ hX]: hq U behind mon ?S, as mon.fH2[OF _ _ hX]"
+    (Thm.equiv_thm \<^theory> (th, @{thm mon.fH2[OF _ _ hX]}) andalso Rule_Cases.is_forward_format th);
+\<close>
+
 context fixes n :: nat
 begin
 ML \<open>
@@ -1009,6 +1031,92 @@ ML \<open>
     (case subgoals (run ctxt' [] "drule tQ.ws.tD" ["x \<in> tF \<Longrightarrow> Q x"]) of
       p :: _ => Logic.strip_assums_concl p aconv \<^prop>\<open>finite tF\<close>
     | [] => false);
+\<close>
+
+text \<open>The note that a host gets at an instance with a condition in a concept, with the tag: the
+  filled premise and concept t in front, the major premise behind them.  Its copies have the
+  premises of the place behind the major premise and in front of concept t, at a fact with a
+  premise, at an instance with a condition and at a view; the copy at the view declared again in
+  the block of the view's host is a note of the host\<close>
+
+concept 'a bm = bc :: "'a set" + bo :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+
+consts bP :: "'a \<Rightarrow> bool"
+axiomatization where bP_all: "bP x"
+
+lemma (in bm) bfC [consumes 1, case_names sq, forward_format, concept_export]:
+  "x \<in> bc \<Longrightarrow> (bP (bo x x) \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: bP_all)
+
+concept_instance (in bm) bsub: bm where bc = H (transparent) bo = bo (transparent)
+  if hs: "H \<subseteq> bc"
+  for H :: "'a set"
+  .
+
+concept_instance bq: "nat bm" where bc = "Od" (transparent) bo = "(+)" (transparent)
+  if c: "Cnd"
+  .
+
+axiomatization B :: "nat \<Rightarrow> nat bm" where hB: "0 < n \<Longrightarrow> bm (B n)"
+
+lemma
+  fixes n y :: nat and L :: "nat set"
+  shows True
+proof -
+  use_concept U: "0 < n \<Longrightarrow> bm (B n)"
+    by (rule hB)
+  ML_val \<open>
+    val ctxt = \<^context>;
+    (*at a fact with a premise that is no concept fact*)
+    val th = @{thm U.bm.bsub.bm.bfC};
+    val _ = check "U.bm.bsub.bm.bfC: x in H, 0 < n, concept (bm.bsub (B n) H), the case"
+      (Pattern.equiv \<^theory> (Thm.prop_of th, schematic_prop ctxt
+          "\<lbrakk>?x \<in> ?H; 0 < n; concept (bm.bsub (B n) ?H); bP (bm.bo (B n) ?x ?x) \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P") andalso
+        Rule_Cases.is_forward_format th);
+    val y_L = assumed ctxt "y \<in> L";
+    val st = run ctxt [y_L] "cases rule: U.bm.bsub.bm.bfC" ["Q (y::nat) :: bool"];
+    val _ = check "cases rule: U.bm.bsub.bm.bfC with y in L alone: 0 < n second, the case sq"
+      ((case subgoals st of [_, p, _] => p aconv \<^prop>\<open>0 < n\<close> | _ => false) andalso
+        case_names st = ["sq"]);
+    val _ = check "U.bm.bsub.bm.bfC[OF y in L]: 0 < n, then concept (bm.bsub (B n) L)"
+      (case Thm.prems_of (th OF [y_L]) of
+        p :: q :: _ =>
+          p aconv \<^prop>\<open>0 < n\<close> andalso q aconv \<^prop>\<open>concept (bm.bsub (B n) L)\<close>
+      | _ => false);
+  \<close>
+  show ?thesis ..
+qed
+
+concept 'a hb = W: "'a bm" + g :: "'a \<Rightarrow> 'a"
+
+ML \<open>
+  val ctxt = \<^context>;
+  (*at an instance with a condition, q concept bq*)
+  val th = @{thm bq.bm.bsub.bm.bfC};
+  val _ = check "bq.bm.bsub.bm.bfC: x in H, concept bq, concept (bm.bsub bq H), the case"
+    (Pattern.equiv \<^theory> (Thm.prop_of th, schematic_prop ctxt
+      "\<lbrakk>?x \<in> ?H; concept bq; concept (bm.bsub bq ?H); bP (?x + ?x) \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P"));
+  val _ = check_get ctxt "bq.bm.bsub.bm.bfC" th
+    {positions = [2, 3], consumes = 3, own_consumes = 1, cases = ["sq"]};
+  (*at a view, q hb ?S*)
+  val th = @{thm hb.W.bm.bsub.bm.bfC};
+  val _ = check "hb.W.bm.bsub.bm.bfC: hb ?S second, concept (bm.bsub (hb.W ?S) H) third, the tag"
+    ((case Thm.prems_of th of
+      [_, q, _, _] => is_concept_goal ctxt \<^const_name>\<open>hb\<close> q
+    | _ => false) andalso Concept.concept_positions ctxt th = [2, 3] andalso
+      Rule_Cases.is_forward_format th);
+\<close>
+
+declare (in hb) hb.W.bm.bsub.bm.bfC [elim]
+
+ML \<open>
+  (*an own note of hb: the copy with its first concept premise in front, the tag*)
+  val _ = check "hb.W.bm.bsub.bm.bfC [elim] in the block of hb: an own note, hb ?S in front, the tag"
+    (Concept_Import.notes_of \<^theory> \<^const_name>\<open>hb\<close>
+      |> exists (fn {rule, origin, sources, ...}: note =>
+        is_none origin andalso exists (fn src => #1 (Token.name_of_src src) = "HOL.elim") sources andalso
+          Thm.eq_thm_prop (rule, Drule.rearrange_prems [1] @{thm hb.W.bm.bsub.bm.bfC}) andalso
+          Rule_Cases.is_forward_format rule));
 \<close>
 
 end
