@@ -221,14 +221,11 @@ structure Value_Reading = Hooks(type arg = int list type state = Proof.context);
   there (CONCEPT_DESIGN_C_INSTANCE.md 7.2)*)
 structure Defined = Hooks(type arg = string type state = local_theory);
 
-(*the end of a declaration, after its facts and the equations of its rewrites are stored: what
-  its context is opened from is kept, with the declaration as it is written, its rule goes into
-  the intro table and its theorem is activated, then the hooks run; the copies of the import
-  need all of these*)
-fun declared rule written (arg as {name, binding = b, theorem, ...}: declared) =
-  Local_Theory.raw_theory
-    (keep_for_context name b theorem written #>
-     Concept_Reasoner.add_instance_entries (Binding.pos_of b) {rule = rule, theorem = theorem}) #>
+(*the end of a declaration, after its facts, its entries in the intro table and the equations of
+  its rewrites are stored: what its context is opened from is kept, with the declaration as it is
+  written, then the hooks run; the copies of the import need all of these*)
+fun declared written (arg as {name, binding = b, theorem, ...}: declared) =
+  Local_Theory.raw_theory (keep_for_context name b theorem written) #>
   (fn lthy => Declared.invoke (Context.Proof lthy) arg lthy);
 
 
@@ -1361,7 +1358,8 @@ fun check_variable_left_side ctxt shown lhs =
   rewrite rule of simp; all of them by the name rewrites; and, through the reasoner, in the
   selector Simpset, with the entries of the theory completed by them and by the equations that
   the type layer gives for the instance, as one declaration; the reasoner is called also where
-  there are no rewrites.
+  there are no rewrites, and puts the rule of the instance into the intro table and activates its
+  theorem before the completion.
   The attributes of an equation, the user's and then simp, are evaluated once in the context of
   the obligation, on the equation as it is proved there (CONCEPT_DESIGN_A_DECLARATION.md 7.5):
   those that change it act on it.  Then it is stored (stored_equation) and leaves for the
@@ -1369,15 +1367,16 @@ fun check_variable_left_side ctxt shown lhs =
   What the attributes leave is refused after the proof where it is no equation, and where its
   left side, as it is stored, is a part of a variable, as one so written is when it is read
   (check_variable_left_side).
-  declaration: the instance, which declares them; bindings: of each equation, with the equation
-  as it is written; coming_premises: the premises that leave puts in front of them, concept t of
-  their instance or none (Concept_Package.put_coming_premises).
+  declaration: the instance, which declares them; entries: its rule and its theorem; bindings: of
+  each equation, with the equation as it is written; coming_premises: the premises that leave puts
+  in front of them, concept t of their instance or none (Concept_Package.put_coming_premises).
   context: that of the obligation; premise: D t, by which each of
   proved, D t ==> the equation, is the equation; assumption: that of the block, for a nested
   instance; leave: how a result just proved leaves for the theory, never as a fact that exists
   already: each equation, and a fact among the arguments that the rule for existing facts does
   not take*)
-fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, coming_premises}
+fun note_rewrites b
+    {declaration, entries, bindings: (Attrib.binding * string) list, coming_premises}
     {context, premise, proved, assumption, leave} lthy =
   let
     val (rules, lthy') =
@@ -1439,7 +1438,7 @@ fun note_rewrites b {declaration, bindings: (Attrib.binding * string) list, comi
   in
     lthy'
     |> declare_everywhere
-        (Concept_Reasoner.add_instance_equations
+        (Concept_Reasoner.add_instance entries
           {declaration = declaration, conditioned = not (null coming_premises), rewrites = rules,
            pos = Binding.pos_of b})
   end;
@@ -1580,12 +1579,12 @@ fun finish lthy
     val lthy' =
       lthy2
       |> note_rewrites b
-          {declaration = Concept_Reasoner.Instance c, bindings = bindings,
+          {declaration = Concept_Reasoner.Instance c,
+           entries = {rule = noted_rule, theorem = of_concept}, bindings = bindings,
            coming_premises = if null table then [] else [Thm.cprop_of cx]}
           {context = ctxt, premise = dx, proved = proved_equations,
            assumption = assumption, leave = leave}
-      (*the rule goes into the intro table, and the fact is activated*)
-      |> declared noted_rule written
+      |> declared written
           {name = c, binding = b, theorem = of_concept, has_rewrites = not (null bindings)};
     val thy' = Proof_Context.theory_of lthy';
     val _ =
@@ -1628,12 +1627,13 @@ fun finish_member lthy
     val lthy' =
       lthy1
       |> note_rewrites b
-          {declaration = Concept_Reasoner.Instance name, bindings = bindings,
+          {declaration = Concept_Reasoner.Instance name,
+           (*the fact is the rule of the member, and it is what is activated*)
+           entries = {rule = noted_fact, theorem = fact}, bindings = bindings,
            coming_premises = map Thm.cprop_of (the_list assumed)}
           {context = ctxt, premise = ds, proved = proved_equations, assumption = NONE,
            leave = leave}
-      (*the fact is the rule of the member, and it is what is activated*)
-      |> declared noted_fact written
+      |> declared written
           {name = name, binding = b, theorem = fact, has_rewrites = not (null bindings)};
     val thy' = Proof_Context.theory_of lthy';
     val _ =

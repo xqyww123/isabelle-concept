@@ -187,8 +187,9 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     proves with them (ai-artifacts/CONCEPT_ENTAILMENT_WITH_CONDITIONS_PLAN.md 3.1, 3.3, 8.5);
     the guard of Form.of_thm, which first brings a theorem with premises into its form with
     nothing held (G_World and the theories after it; ai-artifacts/CONCEPT_DESIGN_B_REASONING.md
-    6.4); that simp uses a relation declared in the header of a concept, whose reflexivity and
-    transitivity have the concept fact as condition (Condition_Solver_Slot_Test;
+    6.4), and that each premise is brought into its form with those before it held
+    (G9_Premises); that simp uses a relation declared in the header of a concept, whose
+    reflexivity and transitivity have the concept fact as condition (Condition_Solver_Slot_Test;
     CONCEPT_DESIGN_B_REASONING.md 6.1); the forward
     half: the kinds of row of the introduction rules about an arbitrary structure that only
     activation reads, their deletion, and the step to the predicate concept on a fact of a
@@ -233,6 +234,7 @@ session Concept_Reasoner_Test in "Reasoner" = Concept +
     G6_Extended_Held
     G7_Procedure_Held
     G8_Entry
+    G9_Premises
     Indexed_Facts_Test
     Fitting_Test
   theories [quick_and_dirty]
@@ -256,8 +258,9 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     it; and step 4 (S4_World and the theories after it): the source equations of instances
     completing at the instance's declaration, at registration and at a merge, with a condition, a
     parameter, rewrites in the same declaration, a right side that is a variable and a source of
-    the instance's own type, deletion, and which completions are taken apart; and the values of
-    the fields of instances (S4_Selector_Values); their test worlds state rules with sorry.  And
+    the instance's own type, deletion, and which completions are taken apart; that the completion
+    finds the rule of the instance (S4_Own_Rule); and the values of the fields of instances
+    (S4_Selector_Values); their test worlds state rules with sorry.  And
     the forward half: the extra items that the rows of the introduction rules about an arbitrary
     structure give at a fact, their count, the loops through them, and the continuation of
     stopped work (Forward_Half_Items_Test; CONCEPT_DESIGN_B_REASONING.md 31); and the
@@ -410,6 +413,7 @@ session Concept_Item_Rules_Test in "Item_Rules" = Concept +
     S4_Variable_Right_Side
     S4_Source_Of_Own_Type
     S4_Taken_Apart
+    S4_Own_Rule
     S4_Selector_Values
     Items_Moved
     Forward_Half_Items_Test

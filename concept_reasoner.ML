@@ -191,7 +191,13 @@ sig
   datatype declaration = Concept_Definition of string | Instance of string
   val left_side: thm -> term
   val variable_below_views: theory -> term -> term option
+  (*add_instance without what it puts into the table for the instance itself: only tests call it*)
   val add_instance_equations:
+    {declaration: declaration, conditioned: bool, rewrites: thm list, pos: Position.T} ->
+      Context.generic -> Context.generic
+  (*an instance declared: its rewrites into the selector Simpset, its rule and its theorem into the
+    table, and the table completed against its equations*)
+  val add_instance: {rule: thm, theorem: thm} ->
     {declaration: declaration, conditioned: bool, rewrites: thm list, pos: Position.T} ->
       Context.generic -> Context.generic
   (*a rule of the user put into the selector Simpset of a theory, declared at the position, and
@@ -273,9 +279,11 @@ sig
   val of_goal: Proof.context -> term -> form option
   val of_value_arg: Proof.context -> term -> thm option
   type fact
-  (*the first argument holds the premises of the theorem as true in the context where the
-    selector Simpset rewrites its conclusion*)
-  val of_thm: (thm list -> Proof.context -> Proof.context) -> Proof.context -> thm -> fact option
+  (*hold: a premise of the theorem held as true in the context where the selector Simpset
+    rewrites what follows it; look_up: those held put into the lookup table there*)
+  val of_thm:
+    {hold: thm -> Proof.context -> Proof.context,
+      look_up: thm list -> Proof.context -> Proof.context} -> Proof.context -> thm -> fact option
   (*a theorem whose premises and conclusion are in their forms already, as a piece of work that
     a theory keeps has it*)
   val formed: Proof.context -> thm -> fact
@@ -379,16 +387,15 @@ fun inner (Form {inner, ...}) = inner;
 fun prop (Form {prop, ...}) = prop;
 fun equation (Form {equation, ...}) = equation;
 
-(*no schematic variables; selector: the context in which the selector Simpset rewrites, made of
-  ctxt where it does; ct: C t certified, where the caller has it*)
-fun fixed_form ctxt selector (C, c, t) ct =
+(*no schematic variables; ct: C t certified, where the caller has it*)
+fun fixed_form ctxt (C, c, t) ct =
   let
     val thy = Proof_Context.theory_of ctxt;
     fun normal t1 =
       if Envir.beta_eta_contract t1 aconv t1 then NONE else SOME Drule.beta_eta_conversion;
     fun simp t1 =
       if Concept_Type.may_rewrite ctxt t1 then
-        SOME (Conv.arg_conv (Concept_Type.selector_conv (selector ctxt)))
+        SOME (Conv.arg_conv (Concept_Type.selector_conv ctxt))
       else NONE;
     (*for the predicate concept, whose views of major parents keep the hidden field*)
     fun below t1 =
@@ -428,12 +435,12 @@ fun fixed_form ctxt selector (C, c, t) ct =
 
 fun of_goal ctxt goal =
   dest_fact (Proof_Context.theory_of ctxt) goal |> Option.map (fn (C, c, t) =>
-    if Term.maxidx_of_term goal = ~1 then fixed_form ctxt I (C, c, t) NONE
+    if Term.maxidx_of_term goal = ~1 then fixed_form ctxt (C, c, t) NONE
     else
       let
         val {context, fix, thaw, thaw_thm, ...} = Concept_Type.fix_schematics ctxt [goal];
         val Form {structure_term, inner, prop, equation, ...} =
-          fixed_form context I (C, c, fix t) NONE;
+          fixed_form context (C, c, fix t) NONE;
       in
         Form
          {concept = C, structure_term = thaw structure_term, inner = thaw inner,
@@ -468,9 +475,9 @@ fun of_prop thy prop =
   end;
 
 (*A theorem ... ==> C t in beta-eta normal form, with its conclusion in the form, and each
-  premise that concludes a concept fact; its schematic variables have index 0.  The conclusion
-  is brought into its form where the premises of the theorem are held as true (3.1 of the plan
-  of fact entries); a premise is brought into its form with nothing held*)
+  premise that concludes a concept fact; its schematic variables have index 0.  Each is brought
+  into its form where the premises before it are held as true (3.1 of the plan of fact entries),
+  as Simplifier.asm_lr_simplify does, which would rewrite the other premises too*)
 datatype fact = Fact of {thm: thm, conclusion: form};
 
 fun thm_of (Fact {thm, ...}) = thm;
@@ -491,7 +498,7 @@ fun formed ctxt th0 =
           prop = Thm.concl_of th, equation = NONE}}
   end;
 
-fun of_thm hold ctxt th0 =
+fun of_thm {hold, look_up} ctxt th0 =
   let
     val thy = Proof_Context.theory_of ctxt;
     val th = Conv.fconv_rule Drule.beta_eta_conversion th0;
@@ -499,41 +506,48 @@ fun of_thm hold ctxt th0 =
     if is_none (dest_fact thy (Thm.concl_of th)) then NONE
     else
       let
-        fun fact_conv selector ctxt' ct =
+        fun fact_conv ctxt' ct =
           (case dest_fact thy (Thm.term_of ct) of
             SOME (C, c, t) =>
-              (case fixed_form ctxt' selector (C, c, t) (SOME (Thm.dest_arg ct)) of
+              (case fixed_form ctxt' (C, c, t) (SOME (Thm.dest_arg ct)) of
                 Form {equation = SOME eq, ...} => Lazy.force eq
               | _ => Thm.reflexive ct)
           | NONE => Thm.reflexive ct);
-        fun prem_conv ctxt' = Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv I) ctxt';
-        (*the premises are assumed, by Thm.assume_hyps, so that a procedure may prove from them,
-          and discharged again: they stay premises; held: whether they are held as true
-          meanwhile.  Premises held change the tables of the context: where there are any, the
-          conversion runs without a table of the concept cache (4.11 of the plan of the
-          cache)*)
-        fun conclusion_with held ctxt' th1 =
+        fun first_prem_conv ctxt' =
+          Conv.implies_conv
+            (Conv.params_conv ~1 (Conv.concl_conv ~1 o fact_conv) ctxt') Conv.all_conv;
+        (*The premises of th1 in turn, then its conclusion; assumed: the premises before th1.  A
+          premise in its form is assumed, by Thm.assume_hyps, so that a procedure may prove from
+          it, and discharged again: it stays a premise.  holding: ctxt' where assumed is held as
+          true, made where a run first needs it, so that each premise is put once; held: whether
+          the run needs it.  Premises held change the tables of the context: holding has no table
+          of the concept cache (4.11 of the plan of the cache)*)
+        fun parts assumed holding ctxt' th1 =
           let
-            val prems = Thm.cprems_of th1;
-            val (assumed, ctxt1) = fold_map Thm.assume_hyps prems ctxt';
-            val selector = if held then hold assumed else I;
+            fun convert conv held ctxt'' =
+              Conv.fconv_rule
+                (conv (if held then look_up assumed (Lazy.force holding) else ctxt'')) th1;
+            fun form conv =
+              if null assumed then convert conv false ctxt'
+              else Concept_Type.held_if_needed (convert conv) ctxt';
           in
-            Drule.implies_elim_list th1 assumed
-            |> without_cache_where (held andalso not (null prems))
-                (fn ctxt'' => Conv.fconv_rule (fact_conv selector ctxt'')) ctxt1
-            |> Drule.implies_intr_list prems
+            if Thm.no_prems th1 then form fact_conv
+            else
+              let
+                val th2 = form first_prem_conv;
+                val prem = Thm.cprem_of th2 1;
+                val (prem_th, ctxt1) = Thm.assume_hyps prem ctxt';
+                val holding1 =
+                  Lazy.lazy (fn () => Thm.assume_hyps prem (Lazy.force holding) |-> hold);
+              in
+                parts (assumed @ [prem_th]) holding1 ctxt1 (Thm.implies_elim th2 prem_th)
+                |> Thm.implies_intr prem
+              end
           end;
-        fun conclusion ctxt' th1 =
-          if Thm.no_prems th1 then conclusion_with true ctxt' th1
-          else
-            Concept_Type.held_if_needed (fn held => fn ctxt'' => conclusion_with held ctxt'' th1)
-              ctxt';
       in
         Concept_Type.fixing ctxt (Thm.prop_of th :: Thm.hyps_of th)
           (fn ctxt' => fn freeze => fn _ =>
-            freeze th
-            |> Conv.fconv_rule (Conv.prems_conv ~1 (prem_conv ctxt'))
-            |> conclusion ctxt')
+            parts [] (Lazy.lazy (fn () => take_table_out ctxt')) ctxt' (freeze th))
         |> formed ctxt |> SOME
       end
   end;
@@ -3468,7 +3482,7 @@ fun simp_premises ctxt =
   in (maps (map Thm.prop_of o fst) batches, map (apfst length) batches) end;
 
 (*The premises dealt with in a context, by the handler of simp or held while a fact is brought
-  into its form (hold_premises), the latest first: each as the theorem dealt with (its
+  into its form (hold_premise), the latest first: each as the theorem dealt with (its
   proposition and hypotheses), how, and the premises of the simplifier in the context it was
   dealt with in, with their batches (simp_premises).  The key of the concept cache reads them
   (item 7 of 4.3 of the plan of the cache).  fresh: where the work on it started a search inside
@@ -3601,7 +3615,7 @@ fun relation_predicate prop =
 datatype leaf = Concept_Fact of Form.fact | Relation of term | Nothing;
 
 fun leaf_of ctxt th =
-  (case Form.of_thm hold_premises ctxt th of
+  (case fact_of ctxt th of
     SOME fact =>
       if is_some (schematic_head (Form.conclusion fact)) orelse is_some (meta_premise ctxt th)
       then Nothing else Concept_Fact fact
@@ -3627,23 +3641,25 @@ and put_premise th0 =
        | _ => ctxt))
     end))
 
-(*The premises of a theorem held as true while its conclusion is brought into its form; nowhere
-  else is a premise of a fact held.  The concept facts among their parts are put as a premise
-  in force is put; then each premise is a premise of the simplifier, which makes the masks of
-  those entries hold; then it enters the lookup table.  Nothing is taken apart, and all of it
-  lives in the context of that one run of the selector Simpset*)
-and hold_premises [] ctxt = ctxt
-  | hold_premises prems ctxt =
-      ctxt
-      |> fold put_premise (maps (open_fact o normal ctxt) prems)
-      |> Simplifier.add_prems prems
-      |> fold enter_lookup prems;
+(*the theorem as a fact, its premises held as true*)
+and fact_of ctxt = Form.of_thm {hold = hold_premise, look_up = fold enter_lookup} ctxt
+
+(*A premise of a theorem held as true while what follows it is brought into its form; nowhere else
+  is a premise of a fact held.  The concept facts among its parts are put as a premise in force
+  is put, with those held before it in force; then it is a premise of the simplifier, which makes
+  the masks of those entries hold.  Nothing is taken apart, and all of it lives in the context of
+  the runs of the selector Simpset on that theorem*)
+and hold_premise prem ctxt =
+  ctxt |> fold put_premise (open_fact (normal ctxt prem)) |> Simplifier.add_prems [prem];
+
+(*the lookup table last: its entries are simplified with the concept facts of all of them known*)
+fun hold_premises prems = fold hold_premise prems #> fold enter_lookup prems;
 
 (*from here on a theorem becomes a fact only with its premises held as true*)
 structure Form =
 struct
   open Form;
-  val of_thm = of_thm hold_premises;
+  val of_thm = fact_of;
 end;
 
 (*Whether a rule ... ==> D ?S in its form, ?S a bare structure variable, is an introduction rule
@@ -8508,21 +8524,29 @@ fun add_rewrite_concept_rules pos through_body equations thy =
       add_system_entries pos
         (map (fn rule => {rule = rule, safety = Unsafe, through_body = through_body}) rules) thy);
 
+(*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
+  from concept t to the declared concept is taken apart.  pos: where the instance is declared*)
+fun add_instance_entries pos (instance as {rule, ...}) =
+  register_theory
+    (rule_entries
+      {user = false, safety = Safe_By_System, pos = pos, name = Concept_Package.name_hint rule}
+      instance);
+
 (*The way of an instance declaration to put its rewrites into a selector Simpset and all of its
   equations to completion; those that the type layer gives are not put in, as the selector
   simproc applies them already.  declaration: what declares them, which gives all of its
   equations in one call; conditioned: each rewrite has one condition in front, concept (c ?xs),
   which the command rewrites left there.  On a theory the rewrites are put into its selector
-  Simpset, and the theory is completed against them and those the type layer gives, as the one
-  declaration: a completion is taken apart where a rewrite of an instance is among the
-  equations of its step, and stored alone where only the others are (32.4).  On a context, as at
-  a level of a block, the rewrites are put into its selector Simpset and nothing more: the
-  application to the theory has recorded the declaration and completed the entries, which every
-  context reads, and the contextual part is not completed.  A Concept_Definition, as tests feed
-  one, has its equations completed as those of a concept are: not taken apart, and with none of
-  the type layer.  Last, on a theory, the rule about concept that each rewrite proves is
+  Simpset, prepare is applied to it, and then it is completed against them and those the type
+  layer gives, as the one declaration: a completion is taken apart where a rewrite of an instance
+  is among the equations of its step, and stored alone where only the others are (32.4).  On a
+  context, as at a level of a block, the rewrites are put into its selector Simpset and nothing
+  more: the application to the theory has recorded the declaration and completed the entries,
+  which every context reads, and the contextual part is not completed.  A Concept_Definition, as
+  tests feed one, has its equations completed as those of a concept are: not taken apart, and with
+  none of the type layer.  Last, on a theory, the rule about concept that each rewrite proves is
   registered (add_rewrite_concept_rules)*)
-fun add_instance_equations {declaration, conditioned, rewrites, pos} =
+fun add_equations_after prepare {declaration, conditioned, rewrites, pos} =
   let
     val taken_apart = (case declaration of Instance _ => true | Concept_Definition _ => false);
     fun rewrite e =
@@ -8532,10 +8556,18 @@ fun add_instance_equations {declaration, conditioned, rewrites, pos} =
     not (null rewrites) ? Concept_Type.map_selector_simpset (Simplifier.add_simps rewrites)
     #> Context.mapping (fn thy =>
       thy
+      |> prepare
       |> complete_against declaration
         (map rewrite rewrites @ type_layer_equations thy declaration)
       |> add_rewrite_concept_rules pos (in_body thy declaration) rewrites) I
   end;
+
+val add_instance_equations = add_equations_after I;
+
+(*An instance, its entries and then its equations: the entries are formed with its rewrites, and
+  the completion, which searches for concept facts about the instance, finds them*)
+fun add_instance entries (equations as {pos, ...}) =
+  add_equations_after (add_instance_entries pos entries) equations;
 
 (*A rule that the user adds to the selector Simpset (33.6 of CONCEPT_DESIGN_B_REASONING.md, 6.6 of
   CONCEPT_DESIGN_E_IMPORT.md): the rule put in and recorded, and the entries that it rewrites as
@@ -8570,14 +8602,6 @@ fun add_selector_rule pos th thy =
 fun delete_selector_rule th =
   Context.theory_map (Concept_Type.map_selector_simpset (Simplifier.del_simp th)) #>
   forget_declaration (selector_rule_name (rule_prop th));
-
-(*an instance: its rule goes in as it is, safe, and is not taken apart as a rule; its theorem
-  from concept t to the declared concept is taken apart.  pos: where the instance is declared*)
-fun add_instance_entries pos (instance as {rule, ...}) =
-  register_theory
-    (rule_entries
-      {user = false, safety = Safe_By_System, pos = pos, name = Concept_Package.name_hint rule}
-      instance);
 
 (*What the declaration of a concept C registers on views (5 of the plan of the reasoner): the rules
   of its views and of its assumptions under views of major parents, and the fact
