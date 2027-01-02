@@ -495,6 +495,10 @@ fun first_note_concept thy th =
   plan)*)
 fun own_prems thy th = filter_out (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of th);
 
+(*the number of the first concept premise of a rule; 0 for none*)
+fun concept_premise thy rule =
+  find_index (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of rule) + 1;
+
 fun is_Var_concl th =
   (case Thm.concl_of th of \<^Const_>\<open>Trueprop for \<open>Var _\<close>\<close> => true | Var _ => true | _ => false);
 
@@ -1475,16 +1479,21 @@ fun premise_in_front i rule =
   |> Rule_Cases.save rule
   |> i >= Rule_Cases.get_consumes rule ? Concept_Package.shift_consumes 1;
 
-(*A copy th with the n premises of the place in front, and its tags for that, of a rule with the
-  tag of forward_format: those premises moved behind the m premises after them, the major premises
-  that the copy has kept, where the filled premise stands in the rule in forward format, as OF puts
-  the premises of a fact (as at the instance of a template rule); consumes counts them there as in
-  front.  Then in forward format, which moves those of them that are concept premises behind the
-  others*)
-fun premises_in_place ctxt n m th =
-  Drule.rearrange_prems (n upto n + m - 1) th
-  |> Thm.map_tags (K (Thm.get_tags th))
-  |> Rule_Cases.in_forward_format ctxt;
+(*th with the n premises of the place in front and its tags for that: those premises moved behind
+  the first m own and the first c concept premises after them, as OF puts a fact's premises, the
+  tags kept (a count they store covers them all); then in forward format, which puts the own
+  premises among the n in front of the concept premises*)
+fun premises_in_place ctxt n (m, c) th =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val (concept, own) =
+      List.partition (Concept_Reasoner.is_concept_premise thy o #2)
+        (drop n (map_index I (Thm.prems_of th)));
+  in
+    Drule.rearrange_prems (map #1 (take m own @ take c concept)) th
+    |> Thm.map_tags (K (Thm.get_tags th))
+    |> Rule_Cases.in_forward_format ctxt
+  end;
 
 (*The copy of a rule (5.3, "the function"), made in the context ctxt of the place: its first
   concept premise filled by the fact of its group, its own variables fixed, rewritten once by
@@ -1502,13 +1511,12 @@ fun premises_in_place ctxt n m th =
   arguments).  Where a variable of the place and one of the rule have one name, that of the rule
   keeps it, as in an export of Isabelle (Variable.export); the term and the terms are renamed
   with the copy.  Of a rule with the tag of forward_format the copy has the premises of the place
-  behind its major premises (premises_in_place).  fixed: the copy discharged but
-  not exported, the premises of the place in front and its variables still fixed.  hosted: what
-  a note of the host has, with the term and the terms in its variables: the copy with the
-  premises of the place in front, at an instance in a concept under the premise of the concept
-  too.  pruned: the own premises of the rule
-  that the copy has lost, by their positions among them.  None where the fact does not fill the
-  premise*)
+  where the filled premise stands in the rule in forward format (premises_in_place).  fixed: the
+  copy discharged but not exported, the premises of the place in front and its variables still
+  fixed.  hosted: what a note of the host has, with the term and the terms in its variables: the
+  copy with the premises of the place in front, at an instance in a concept under the premise of
+  the concept too.  pruned: the own premises of the rule that the copy has lost, by their
+  positions among them.  None where the fact does not fill the premise*)
 type made =
  {copy: thm, terms: term list, fixed: unit -> thm, hosted: (thm * term * term list) lazy,
   pruned: int list};
@@ -1571,16 +1579,19 @@ fun make_copy ctxt ({in_front, discharge, thaw, thaw_above, ambient, ...}: prepa
       fun tagged front =
         Rule_Attributes.keep_cases ctxt rule' ((1, front - 1) :: map (fn k => (k + 2, ~1)) true_at)
         #> Concept_Package.save_hint rule;
-      (*of a rule with the tag of forward_format, the major premises that the copy keeps: those in
-        front of the filled premise in the rule in forward format, but the pruned ones*)
+      (*of a rule with the tag of forward_format, the premises that the copy keeps in front of the
+        filled premise in the rule in forward format: its major premises and the concept premises
+        in front of premise i, but the pruned ones*)
       val in_place =
         if Rule_Cases.is_forward_format rule then
           let
-            val major =
-              (case Concept.concept_positions ctxt (Rule_Cases.in_forward_format ctxt rule') of
-                p :: _ => p - 1
-              | [] => 0);
-          in premises_in_place ctxt in_front (major - length (filter (fn k => k < major) true_at)) end
+            val major = concept_premise thy (Rule_Cases.in_forward_format ctxt rule') - 1;
+            val ahead = subtract (op =) true_at (0 upto i - 2);
+          in
+            premises_in_place ctxt in_front
+              (major - length (filter (fn j => j < major) pruned),
+               length (filter_out (nth own) ahead))
+          end
         else I;
       (*exported, the variables of the place above those of the rule, and then the variables from
         zero, those of the term and of the terms with them; the tags*)
@@ -1821,10 +1832,6 @@ fun compared_rules _ _ _ _ (Own _) = []
           | Made _ => Thm.transfer thy (#rule (the_note (source_table thy original id) id)));
         val general = last_declarable ctxt h (compared_rules ctxt the_note h original id) rule;
       in distinct Thm.eq_thm_prop [general, original] end;
-
-(*the number of the first concept premise of a rule; 0 for none*)
-fun concept_premise thy rule =
-  find_index (Concept_Reasoner.is_concept_premise thy) (Thm.prems_of rule) + 1;
 
 (*What a call does with notes, at a site or at a fact in a proof.  prepared: the place; todo:
   the notes in the order of the tables, the root first, each with its concept, the structure
