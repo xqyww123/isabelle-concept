@@ -254,14 +254,21 @@ fun instantiation_fails label f =
 fun where_P ctxt th s () = Rule_Insts.where_rule ctxt [((("P", 0), Position.none), s)] [] th;
 fun of_P ctxt th s () = Rule_Insts.of_rule ctxt ([SOME s], []) [] th;
 
-(*one notation for two constants: what the printed text reads back as*)
-datatype back = Same | Different | Ambiguous;
+(*one notation for two constants: what the printed text reads back as, t itself, or the type error
+  at an operand, given with its type*)
+datatype back = Same | Unreadable of string;
 
 fun reads_back_as ctxt printed t expected =
   (case (reading read_as_term ctxt printed, expected) of
-    (Read u, Same) => Term.aconv_untyped (t, u)
-  | (Read u, Different) => not (Term.aconv_untyped (t, u))
-  | (Read_Error msg, Ambiguous) => String.isSubstring "Ambiguous input" msg
+    (Read u, Same) =>
+      Term.aconv_untyped (t, u) orelse
+        failed (quote printed ^ " reads back as " ^ pr (plain ctxt) u)
+  | (Read_Error msg, Unreadable operand) =>
+      let val text = Protocol_Message.clean_output msg in
+        String.isPrefix "Type unification failed: Clash of types" text andalso
+          member (op =) (split_lines text) ("Operand:   " ^ operand) orelse
+        failed (quote printed ^ " gives another error: " ^ text)
+      end
   | _ => false);
 
 (*s, read without the step, prints as p and reads back with the step and without it*)
@@ -768,6 +775,10 @@ ML_val \<open>
 
 section \<open>J4: one notation for two constants\<close>
 
+text \<open>The two constants share the symbol, which is displaced (overloaded syntax, 2.3 of
+  ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md): an occurrence is read by the type
+  of its operand, before the step inserts a view.  Without folding both print by their names.\<close>
+
 definition uM :: "'a mon \<Rightarrow> 'a set" where "uM M = {}"
 definition uG :: "'a grp \<Rightarrow> 'a set" where "uG G = {}"
 notation uM (\<open>UU _\<close> [1000] 999)
@@ -776,10 +787,15 @@ notation uG (\<open>UU _\<close> [1000] 999)
 context fixes G :: "'a grp" and M :: "'a mon" begin
 ML_val \<open>
   List.app (two_constants \<^context>)
-   [("uM (grp.mon G)", "UU G", Ambiguous, Different),
-    ("uG G", "UU G", Ambiguous, Same),
-    ("uM M", "UU M", Same, Same),
-    ("uM (grp.mon (id G))", "UU (id G)", Ambiguous, Different)]
+   [("uM (grp.mon G)", "uM G", Same, Unreadable "G :: 'a grp"),
+    ("uG G", "uG G", Same, Same),
+    ("uM M", "uM M", Same, Same),
+    ("uM (grp.mon (id G))", "uM (id G)", Same, Unreadable "id G :: 'a grp")];
+  List.app (line read_as_term \<^context>)
+   [("UU G", SOME "uG G"),
+    ("UU M", SOME "uM M"),
+    ("UU (grp.mon G)", SOME "uM (grp.mon G)"),
+    ("UU (id G)", SOME "uG (id G)")]
 \<close>
 end
 

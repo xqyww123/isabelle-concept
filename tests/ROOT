@@ -537,8 +537,12 @@ session Concept_Notation_Test in "Notation" = Concept +
   description "
     Zone D: the notation of concepts (ai-artifacts/CONCEPT_DESIGN_D_NOTATION.md), and the step
     that inserts the views of major parents (view_step.ML, SPEC_v4); the proof method rewrite
-    with patterns that write notation of concepts (Rewrite_Test).  Some tests also write the
-    messages they check to a file NAME.out next to their theory.
+    with patterns that write notation of concepts (Rewrite_Test).  And overloaded syntax
+    (ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md): the symbols that constants
+    share, as declarations, removals, merges, the option overloaded_syntax and the attribute
+    notation_precedence make and change them, and how their constants print (the theories
+    Overloaded_*; each check is an assertion, and the commands it speaks of are run in ML).
+    Some tests also write the messages they check to a file NAME.out next to their theory.
   "
   sessions
     "HOL-Library"
@@ -584,6 +588,42 @@ session Concept_Notation_Test in "Notation" = Concept +
     Header_Test
     Rewrite_Test
     Search_Reader_Test
+    Overloaded_Routes_Test
+    Overloaded_Lib_A
+    Overloaded_Lib_B
+    Overloaded_Precedence_Test
+    Overloaded_Stock_Lib
+    Overloaded_Stock_Lib2
+    Overloaded_Parents_Test
+    Overloaded_Removal_Test
+    Overloaded_Attribute_Test
+    Overloaded_Print_Test
+    Overloaded_Option_Test
+    Overloaded_Not_Shared_Test
+    Overloaded_Local_Test
+    Overloaded_Concept_Test
+
+session Concept_Overloaded_Library_Test in "Overloaded_Library" = Concept +
+  description "
+    Zone D: overloaded syntax (ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md) on
+    libraries of Isabelle that do not know it: $ of HOL-Analysis and HOL-Computational_Algebra
+    (Dollar_Test), <+> of HOL-Algebra, an indexed constant, and its direct product on the symbol
+    of products of sets (Set_Add_Test), the infix >> of HOL-Library.Monad_Syntax, a syntax
+    constant (Then_Test), and !! of IArray and Stream (Nth_Test).  A session of its own, for it
+    loads these libraries.  Each check is an assertion, which fails the build; no NAME.out is
+    written.
+  "
+  sessions
+    "HOL-Library"
+    "HOL-Algebra"
+    "HOL-Analysis"
+    "HOL-Computational_Algebra"
+  theories
+    Dollar_Test
+    Set_Add_Test
+    Then_Lib
+    Then_Test
+    Nth_Test
 
 session Concept_Methods_Test in "Methods" = Concept +
   description "

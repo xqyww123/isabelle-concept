@@ -12,8 +12,8 @@ fun check name b = if b then () else error ("Indexed_Merge_Test: failed: " ^ nam
 val thy = \<^theory>;
 val indexed_target = Lexicon.mark_indexed (Lexicon.mark_const \<^const_name>\<open>mmul\<close>);
 val _ = check "the indexed productions are gone"
-  (null (#1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target)
-    (Sign.syntax_of thy))));
+  (null (Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target)
+    (Sign.syntax_of thy)));
 val _ = check "its rules are gone" (null (Syntax.parse_rules (Sign.syntax_of thy) indexed_target));
 val _ = check "the indexed constant is recorded"
   (#indexed (the (Concept_Notation.registration thy "_infix_odot")) = [\<^const_name>\<open>mmul\<close>]);
@@ -32,7 +32,7 @@ ML \<open>
   gave it*)
 val lib = the (find_first (fn t => Context.theory_long_name t = "Concept_Notation_Test.Indexed_Lib") (Theory.ancestors_of thy));
 val removed =
-  #1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target) (Sign.syntax_of lib));
+  Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target) (Sign.syntax_of lib);
 val reg = the (Concept_Notation.registration thy "_infix_odot");
 val text = Concept_Notation.displaced_warning_text thy [(#key (#template reg), reg)] removed;
 val _ = check ("D16's variant: " ^ the_default "(none)" text)

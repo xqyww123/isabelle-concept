@@ -8,6 +8,14 @@ Templates.  The key of a template is what its production consists of: its delimi
 argument positions, without priorities and layout.  Each key has one syntax constant, whose
 name is the key name of the symbol; in one theory one template is in force for a key.
 
+Overloaded syntax.  A symbol that two logical constants share, or that a concept asks for, is
+displaced: the productions of its constants leave the grammar, one production of its own takes
+their place, and types tell which constant an occurrence is.  A theory keeps a record of the
+productions of each symbol, which Sign.syntax tells of each declaration, so that a symbol is
+displaced where the second constant is declared, and where a merge of theories brings it.  The
+formats of its constants stay in the print tables: a constant prints through the symbol where
+the notation that Isabelle would use for it is on that symbol.
+
 Tables.  Each concept has a static notation table: key name ~> terms over \<S>, its own
 entries and those that its major parent and its views bring.  Nothing but the structures in
 scope says which table a bare symbol or name is read by; no fact is looked at.
@@ -103,12 +111,18 @@ sig
   val key_of_xprod: Syntax_Ext.xprod -> key
   val key_name: key -> string
   val written: key -> string
-  type template = {key: key, text: string, priorities: int list, priority: int}
-  datatype owner = Of_Concept of string | Of_Constant of string
+  type template =
+   {key: key, xsymbs: Syntax_Ext.xsymb list, priorities: int list, priority: int}
+  val template_text: string -> Syntax_Ext.xsymb list -> string
+  datatype owner = Of_Annotation | Of_Constant of string
   type registration =
-   {template: template, theory: string, owner: owner, pos: Position.T,
+   {template: template, theory: string, owner: owner, pos: Position.T, asked: bool,
     originals: string list, indexed: string list}
   val registration: theory -> string -> registration option
+  val overloaded_syntax: bool Config.T
+  val recorded: theory -> string -> Syntax_Ext.xprod list
+  val complete: theory -> bool
+  val grammar_passes: theory -> int
   val merge_warning_text: (string * registration * registration) list -> string option
   val displaced_warning_text: theory -> (key * registration) list -> Syntax_Ext.xprod list ->
     string option
@@ -116,8 +130,7 @@ sig
   val alias_error_text: local_theory -> {kind: string, binding: binding, name: string} -> string option
   val alias_warning_text: local_theory -> {kind: string, binding: binding, name: string} -> string option
   val is_template: theory -> string -> bool
-  val register_template: Proof.context ->
-    {name: string, typ: typ, mixfix: mixfix, owner: owner} -> theory ->
+  val register_template: Proof.context -> {name: string, typ: typ, mixfix: mixfix} -> theory ->
     {key: string, own: template, in_force: registration} * theory
   val is_name_key: theory -> string -> bool
   val add_name_key: string -> theory -> theory
@@ -282,6 +295,13 @@ fun key_of_xprod (Syntax_Ext.XProd (_, xsymbs, _, _)) : key =
 fun is_delimiter (Delimiter _) = true
   | is_delimiter _ = false;
 
+fun slot_ord (Delimiter d1, Delimiter d2) = fast_string_ord (d1, d2)
+  | slot_ord slots =
+      let fun rank Term_Slot = 0 | rank Binder_Slot = 1 | rank (Delimiter _) = 2
+      in int_ord (apply2 rank slots) end;
+
+structure Key_Table = Table(type key = key val ord = list_ord slot_ord);
+
 fun is_binder_key (key: key) = member (op =) key Binder_Slot;
 
 (*the priorities of the arguments of a production, the index left out*)
@@ -289,6 +309,8 @@ fun argument_priorities (Syntax_Ext.XProd (_, xsymbs, _, _)) =
   xsymbs |> map_filter
     (fn arg as Syntax_Ext.Argument (_, p) => if is_index_argument arg then NONE else SOME p
       | _ => NONE);
+
+fun production_priority (Syntax_Ext.XProd (_, _, _, p)) = p;
 
 
 (* key names *)
@@ -368,9 +390,11 @@ fun written_with (form: string form) (key: key) =
     | [Delimiter d] => symbol d
     | _ =>
         let
-          val opening = member (op =) ["(", "[", "{", "\<lbrakk>", "\<langle>", "\<lparr>"];
+          val opening =
+            member (op =) ["(", "[", "{", "\<lbrakk>", "\<langle>", "\<llangle>", "\<lparr>"];
           val closing =
-            member (op =) [")", "]", "}", "\<rbrakk>", "\<rangle>", "\<rparr>", ",", ";", "."];
+            member (op =)
+              [")", "]", "}", "\<rbrakk>", "\<rangle>", "\<rrangle>", "\<rparr>", ",", ";", "."];
           fun join _ [] = ""
             | join first (a :: rest) =
                 let
@@ -395,79 +419,65 @@ val written = written_with Implicit_Form;
 
 (** templates **)
 
-(*a template: its key, the text of its annotation in the form of a plain mixfix template, and
-  the priorities of its arguments and of the whole; the index is in none of them*)
-type template = {key: key, text: string, priorities: int list, priority: int};
+(*a template: its key; the symbols of its annotation, an argument as Syntax_Ext.read_mfix gives
+  it, without nonterminal and priority; the priorities of its arguments and of the whole.  The
+  index is in none of them*)
+type template =
+ {key: key, xsymbs: Syntax_Ext.xsymb list, priorities: int list, priority: int};
 
-(*the annotation mx in the form in which Pure expands it*)
-fun plain_template ctxt mx =
+(*the template of a production, its index left out*)
+fun production_template (xprod as Syntax_Ext.XProd (_, xsymbs, _, _)) : template =
+ {key = key_of_xprod xprod,
+  xsymbs =
+    filter_out is_index_argument xsymbs
+    |> map (fn Syntax_Ext.Argument _ => Syntax_Ext.Argument ("", 0) | xsymb => xsymb),
+  priorities = argument_priorities xprod, priority = production_priority xprod};
+
+fun same_precedence (t1: template, t2: template) =
+  #priorities t1 = #priorities t2 andalso #priority t1 = #priority t2;
+
+(*an index right after the first delimiter*)
+fun insert_index xsymbs =
+  let val (xsymbs1, xsymbs2) = chop_prefix (fn Syntax_Ext.Delim _ => false | _ => true) xsymbs
+  in xsymbs1 @ take 1 xsymbs2 @ Syntax_Ext.Argument ("index", 1000) :: drop 1 xsymbs2 end;
+
+(*without blocks and breaks, as messages quote a template (2.7)*)
+fun without_layout xsymbs =
+  xsymbs |> map_filter
+    (fn Syntax_Ext.Bg _ => NONE
+      | Syntax_Ext.En => NONE
+      | Syntax_Ext.Brk 0 => NONE
+      | Syntax_Ext.Brk n => SOME (Syntax_Ext.Space (Symbol.spaces (Int.abs n)))
+      | xsymb => SOME xsymb);
+
+(*the text that Syntax_Ext.read_mfix reads as these symbols, with their blocks and breaks, and
+  with the text index for an index; two delimiters next to each other are kept apart*)
+fun template_text index xsymbs =
   let
-    fun infix_text sy =
-      let val ss = Input.source_explode sy in
-        "(" ^ Syntax_Ext.block_annotation 0 Markup_Kind.markup_infix (Syntax_Ext.mfix_name ctxt ss) ^
-          "_ " ^ Symbol_Pos.content ss ^ "/ _)"
-      end;
-    fun binder_text sy =
-      let val ss = Input.source_explode sy in
-        "(" ^ Syntax_Ext.block_annotation 3 Markup_Kind.markup_binder (Syntax_Ext.mfix_name ctxt ss) ^
-          Symbol_Pos.content ss ^ "_./ _)"
-      end;
-  in
-    (case mx of
-      Mixfix (sy, _, _, _) => Input.string_of sy
-    | Infix (sy, _, _) => infix_text sy
-    | Infixl (sy, _, _) => infix_text sy
-    | Infixr (sy, _, _) => infix_text sy
-    | Binder (sy, _, _, _) => binder_text sy
-    | _ => raise Fail "plain_template: no template")
-  end;
-
-(*The text of a mixfix template with inserted right after its first delimiter, by the scanner
-  of Syntax_Ext.read_mfix*)
-fun insert_after_delimiter inserted text =
-  let
-    val meta = member (op =) ["'", "(", ")", "/", "_", "\<index>", Symbol.open_, Symbol.close];
-    fun plain s = not (meta s) andalso not (Symbol.is_blank s);
-
-    (*the cartouche at the head of ss, reversed onto acc*)
-    fun cartouche depth (s :: ss) acc =
-          if s = Symbol.open_ then cartouche (depth + 1) ss (s :: acc)
-          else if s = Symbol.close then
-            if depth = 1 then (s :: acc, ss) else cartouche (depth - 1) ss (s :: acc)
-          else cartouche depth ss (s :: acc)
-      | cartouche _ [] acc = (acc, []);
-
-    (*the delimiter at the head of ss, reversed onto acc: empty where none starts here*)
-    fun delimiter ss acc =
-      (case ss of
-        "'" :: s :: rest =>
-          if Symbol.is_blank s then (acc, ss) else delimiter rest (s :: "'" :: acc)
-      | s :: (rest as s' :: _) =>
-          if Symbol.is_control s andalso s' = Symbol.open_ then
-            let val (acc', rest') = cartouche 0 rest (s :: acc) in delimiter rest' acc' end
-          else if plain s then delimiter rest (s :: acc)
-          else (acc, ss)
-      | [s] => if plain s then ([s] @ acc, []) else (acc, ss)
-      | [] => (acc, []));
-
-    fun scan ss acc =
-      (case delimiter ss [] of
-        (d as _ :: _, rest) => implode (rev acc) ^ implode (rev d) ^ inserted ^ implode rest
-      | ([], _) =>
-          (case ss of
-            [] => implode (rev acc) ^ inserted
-          | "'" :: s :: rest => scan rest (s :: "'" :: acc)
-          | "(" :: (rest as s :: _) =>
-              if s = Symbol.open_ then
-                let val (acc', rest') = cartouche 0 rest ("(" :: acc) in scan rest' acc' end
-              else
-                let val (digits, rest') = chop_prefix Symbol.is_digit rest
-                in scan rest' (rev digits @ ("(" :: acc)) end
-          | s :: rest => scan rest (s :: acc)));
-  in scan (Symbol.explode text) [] end;
-
-(*one more argument right after the first delimiter*)
-val insert_argument = insert_after_delimiter "_";
+    fun property a b = Properties.print_eq (a, cartouche b);
+    fun markup_text (a, props) =
+      if a = Markup.notationN then
+        (case map_filter (Properties.get props) [Markup.kindN, Markup.nameN] of
+          [] => [Markup.notationN]
+        | words => [property Markup.notationN (implode_space words)])
+      else property Markup.markupN a :: map (uncurry property) props;
+    fun flag a b = if b then [a] else [];
+    fun block_text ({markup, open_block, consistent, unbreakable, indent}: Syntax_Ext.block) =
+      "(" ^ cartouche (implode_space
+        (maps markup_text markup @ flag Markup.open_blockN open_block @
+          flag Markup.consistentN consistent @ flag Markup.unbreakableN unbreakable @
+          (if indent = 0 then [] else [property Markup.indentN (Value.print_int indent)])));
+    fun text (Syntax_Ext.Delim d) = Syntax_Ext.escape d
+      | text (arg as Syntax_Ext.Argument _) = if is_index_argument arg then index else "_"
+      | text (Syntax_Ext.Space s) = s
+      | text (Syntax_Ext.Brk n) = if n < 0 then "//" else "/" ^ Symbol.spaces n
+      | text (Syntax_Ext.Bg block) = block_text block
+      | text Syntax_Ext.En = ")";
+    fun texts (Syntax_Ext.Delim d :: (rest as Syntax_Ext.Delim _ :: _)) =
+          Syntax_Ext.escape d :: "' " :: texts rest
+      | texts (xsymb :: rest) = text xsymb :: texts rest
+      | texts [] = [];
+  in implode (texts xsymbs) end;
 
 
 (* the productions of a key *)
@@ -478,30 +488,39 @@ val indexT = Type (concept_index, []);
 fun first_delimiter (key: key) =
   (case find_index is_delimiter key of ~1 => length key | i => i);
 
-(*the syntax declarations of a template: the index comes right after the first delimiter; an
-  infix has a section too, where the parenthesis and the symbol are two delimiters, so that
-  "(-" is no keyword*)
-fun declarations ({key, text, priorities, priority}: template) =
+(*the arguments of a symbol's own syntax constant for these operands: the index comes right after
+  the first delimiter, and first in a section, which has fewer operands than the key has slots*)
+fun with_index (key: key) index operands =
+  let
+    val is_section = length operands < length (filter_out is_delimiter key);
+    val (args1, args2) = chop (if is_section then 0 else first_delimiter key) operands;
+  in args1 @ index :: args2 end;
+
+(*the syntax declarations of a template, the index as with_index puts it: an infix has a section
+  too, where the parenthesis and the symbol are two delimiters, so that "(-" is no keyword;
+  before it its section without an index as one delimiter, as Pure's infixes have it, for beside
+  an infix of Pure "(\<otimes>)" is one token*)
+fun declarations ({key, xsymbs, priorities, priority}: template) =
   let
     val name = key_name key;
-    val n = first_delimiter key;
     val argTs = key |> map_filter
       (fn Term_Slot => SOME logicT | Binder_Slot => SOME (Type ("idts", [])) | Delimiter _ => NONE);
-    val (Ts1, Ts2) = chop n argTs;
-    val (ps1, ps2) = chop n priorities;
-    val text' = insert_argument text;
+    val text = template_text "_" (insert_index xsymbs);
     val main =
-      (name, (Ts1 @ [indexT] @ Ts2) ---> logicT,
-        Mixfix (Input.string text', ps1 @ [1000] @ ps2, priority, Position.no_range));
+      (name, with_index key indexT argTs ---> logicT,
+        Mixfix (Input.string text, with_index key 1000 priorities, priority, Position.no_range));
     val section =
       (case key of
         [Term_Slot, Delimiter d, Term_Slot] =>
-          [(name, indexT --> logicT,
+          [(name, logicT,
+            Mixfix (Input.string ("'(" ^ Syntax_Ext.escape d ^ "')"), [], 1000,
+              Position.no_range)),
+           (name, indexT --> logicT,
             Mixfix (Input.string ("'(' " ^ Syntax_Ext.escape d ^ "_')"), [1000], 1000,
               Position.no_range))]
       | _ => []);
   (*the printer tries the formats of a constant in the reverse order of declaration, and a format
-    with fewer arguments takes the head of a longer application: the section goes first, as with
+    with fewer arguments takes the head of a longer application: the sections go first, as with
     Pure's own infixes*)
   in section @ [main] end;
 
@@ -516,7 +535,8 @@ fun dest_index (Const ("_concept_noindex", _)) = SOME (Bound 0)
   | dest_index _ = NONE;
 
 (*the first argument is the position of the delimiters (Syntax_Phases.Head_Position); among the
-  others the index is found by its shape, so a section and arguments added outside are fine*)
+  others the index is found by its shape, so a section and arguments added outside are fine; a
+  section without an index is the implicit form*)
 fun template_tr name binder _ (pos :: args) =
       let
         val (body, args') =
@@ -542,29 +562,42 @@ fun template_tr name binder _ (pos :: args) =
   is the same in every theory*)
 val concept_stamp = stamp ();
 
-fun add_productions (template as {key, ...}: template) thy =
-  let val name = key_name key in
-    thy
-    |> Sign.syntax_global true Syntax.mode_default (declarations template)
-    |> Sign.map_syn (Syntax.update_trfuns (Proof_Context.init_global thy)
-        ([], [Syntax_Ext.stamp_trfun concept_stamp (name, template_tr name (is_binder_key key))],
-          [], []))
+(*not by Sign.syntax, whose declarations are those of others (Sign.Syntax_Declarations)*)
+fun add_productions (templates: template list) thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    fun translation ({key, ...}: template) =
+      let val name = key_name key
+      in Syntax_Ext.stamp_trfun concept_stamp (name, template_tr name (is_binder_key key)) end;
+  in
+    thy |> Sign.map_syn
+     (Syntax.update_const_gram ctxt true (Sign.logical_types thy) Syntax.mode_default
+        (maps declarations templates) #>
+      Syntax.update_trfuns ctxt ([], map translation templates, [], []))
   end;
 
 
 (* the registry *)
 
-(*who gave a key the template in force: a concept, or a displaced constant*)
-datatype owner = Of_Concept of string | Of_Constant of string;
+(*whether the symbols that constants share are overloaded: read from the theory whose grammar
+  changes*)
+val overloaded_syntax =
+  Attrib.setup_config_bool \<^binding>\<open>overloaded_syntax\<close> (K true);
 
-(*pos: where the annotation of the template was written, none for a displaced constant;
-  originals: the displaced constants; indexed: the displaced indexed constants*)
+(*what the template in force of a key is taken from: an annotation, of a package or of the
+  attribute notation_precedence, or the notation of a displaced constant*)
+datatype owner = Of_Annotation | Of_Constant of string;
+
+(*pos: where that annotation was written, none for a displaced constant; asked:
+  whether a package asked for the symbol, which then stays also without a constant; originals:
+  the displaced constants; indexed: the displaced indexed constants*)
 type registration =
- {template: template, theory: string, owner: owner, pos: Position.T,
+ {template: template, theory: string, owner: owner, pos: Position.T, asked: bool,
   originals: string list, indexed: string list};
 
 fun merge_registration (r1: registration, r2: registration) : registration =
  {template = #template r1, theory = #theory r1, owner = #owner r1, pos = #pos r1,
+  asked = #asked r1 orelse #asked r2,
   originals = Library.union (op =) (#originals r1) (#originals r2),
   indexed = Library.union (op =) (#indexed r1) (#indexed r2)};
 
@@ -591,6 +624,34 @@ val map_registry = Templates.map;
 
 val registration = Symtab.lookup o registry;
 val is_template = Symtab.defined o registry;
+fun the_key thy key_name = #key (#template (the (registration thy key_name)));
+
+
+(* passes over the grammar *)
+
+(*the passes that a theory has made over its whole grammar, with its name: none in a theory that
+  imports it*)
+structure Grammar_Passes = Theory_Data
+(
+  type T = string * int;
+  val empty = ("", 0);
+  fun merge _ = ("", 0);
+);
+
+fun grammar_passes thy =
+  let val (name, n) = Grammar_Passes.get thy
+  in if name = Context.theory_long_name thy then n else 0 end;
+
+(*Every such pass is made and counted here.  f: the productions found, and the grammar without
+  them or as it was*)
+fun pass_over_grammar f thy =
+  let
+    val syn = Sign.syntax_of thy;
+    val (xprods, syn') = f syn;
+    val thy' = thy
+      |> not (pointer_eq (syn, syn')) ? Sign.map_syn (K syn')
+      |> Grammar_Passes.put (Context.theory_long_name thy, grammar_passes thy + 1);
+  in (xprods, thy') end;
 
 
 (* existing notation of a key *)
@@ -616,64 +677,208 @@ fun target_const xprod =
     SOME c => SOME c
   | NONE => dest_indexed (target xprod));
 
-(*the productions of the grammar at the level of terms that satisfy pred*)
-fun existing_productions thy pred =
-  #1 (Syntax.remove_xprods (fn xprod => term_level xprod andalso pred xprod) (Sign.syntax_of thy));
+(*the constants of Pure's own notation are never displaced*)
+fun reserved c = Long_Name.qualifier c = "Pure";
+
+(*a production that gives a proposition of Pure or takes one as an argument: a symbol's own
+  productions, which are of terms (declarations), cannot read its text*)
+fun on_propositions (Syntax_Ext.XProd (lhs, xsymbs, _, _)) =
+  let val is_prop = member (op =) ["prop", "prop'", "aprop"] in
+    is_prop lhs orelse exists (fn Syntax_Ext.Argument (s, _) => is_prop s | _ => false) xsymbs
+  end;
+
+(*a production whose constant a symbol can have: of a logical constant that is not reserved, and
+  not on propositions*)
+fun is_displaceable xprod =
+  (case target_const xprod of
+    SOME c => not (reserved c orelse on_propositions xprod)
+  | NONE => false);
+
+(*the productions of the grammar at the level of terms that satisfy pred, latest first*)
+fun existing_productions pred =
+  pass_over_grammar (fn syn =>
+    (Syntax.get_xprods (fn xprod => term_level xprod andalso pred xprod) syn, syn));
 
 (*the infix key of which a production with this key is a section, as a constant has it in a
   declaration of its own: (d) as one delimiter; or, for an indexed infix, "(d" and ")" around
   its index*)
 fun section_infix (key: key) =
-  (case key of
-    [Delimiter s] => try (unsuffix ")" o unprefix "(") s
-  | [Delimiter s, Delimiter ")"] => try (unprefix "(") s
-  | _ => NONE)
-  |> Option.map (fn d => [Term_Slot, Delimiter d, Term_Slot]);
+  (case
+    (case key of
+      [Delimiter s] => try (unsuffix ")" o unprefix "(") s
+    | [Delimiter s, Delimiter ")"] => try (unprefix "(") s
+    | _ => NONE)
+   of
+    NONE => NONE
+  | SOME "" => NONE
+  | SOME d => SOME [Term_Slot, Delimiter d, Term_Slot]);
 
-(*the productions of a template as the grammar has them*)
-fun productions thy template =
-  let val Syntax_Ext.Syn_Ext {xprods, ...} =
-    Mixfix.syn_ext_consts (Proof_Context.init_global thy) (Sign.logical_types thy) (declarations template)
-  in xprods end;
-
-(*Which registrations of templates displace a production of the grammar, by their keys (2.6, 2.7,
-  indexed plan 3.3): one of the key, or a section of it, whose target is an original constant of
-  the key or an indexed logical constant; for the keys named in changed, one whose target is the
-  key's syntax constant but which is not of the template in force, as a merge with an import
-  whose template of the key differs brings.  The key of each production is looked up, not each
-  key tried.  Registering and the beginning of a theory both remove these.*)
-fun displacing thy (regs: (key * registration) list) changed =
+(*the constant of a production added to those that a registration has, or removed*)
+fun map_constant f xprod
+    ({template, theory, owner, pos, asked, originals, indexed}: registration) : registration =
   let
-    val by_name = Symtab.make (map (fn reg as (key, _) => (key_name key, reg)) regs);
+    val (originals', indexed') =
+      (case (try Lexicon.unmark_const (target xprod), dest_indexed (target xprod)) of
+        (SOME c, _) => (f c originals, indexed)
+      | (NONE, SOME c) => (originals, f c indexed)
+      | (NONE, NONE) => (originals, indexed));
+  in
+   {template = template, theory = theory, owner = owner, pos = pos, asked = asked,
+    originals = originals', indexed = indexed'}
+  end;
+
+val add_constant = map_constant (insert (op =));
+val remove_constant = map_constant (remove (op =));
+
+(*whether the constant of a production is one that a registration has*)
+fun has_constant ({originals, indexed, ...}: registration) xprod =
+  (case try Lexicon.unmark_const (target xprod) of
+    SOME c => member (op =) originals c
+  | NONE =>
+      (case dest_indexed (target xprod) of
+        SOME c => member (op =) indexed c
+      | NONE => false));
+
+(*what lookup has for the symbols that a production or a format with this key can belong to: the
+  symbol with the key, and for a section its infix*)
+fun symbols_at lookup key = map_filter lookup (key :: the_list (section_infix key));
+
+(*whether the constant of a production with this key is on the displaced symbol of the key*)
+fun is_displaced thy (key, xprod) =
+  exists (fn reg => has_constant reg xprod) (symbols_at (registration thy o key_name) key);
+
+
+(* the record of overloaded syntax *)
+
+(*ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md, cited as OS*)
+
+(*The productions of each symbol, by its key name, that were declared and not removed, at the
+  level of terms and whatever their target, latest first: also those of constants on a displaced
+  symbol, which are in no grammar.  Not a symbol's own productions, nor the sections of infixes.
+  In a merge those of an earlier import are the earlier ones.*)
+structure Recorded = Theory_Data
+(
+  type T = Syntax_Ext.xprod list Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.join (fn _ => fn (xprods1, xprods2) =>
+    if pointer_eq (xprods1, xprods2) then raise Symtab.SAME
+    else
+      (case subtract (op =) xprods1 xprods2 of
+        [] => raise Symtab.SAME
+      | more => more @ xprods1));
+);
+
+val recorded = Symtab.lookup_list o Recorded.get;
+val record_production = Recorded.map o Symtab.insert_list (op =);
+
+(*Whether nothing is left to do for the grammar of a theory: the record agrees with it, every
+  symbol that constants share is displaced, and no production of a constant stands beside a
+  displaced symbol.  Read from each parent: a merge does not see a parent that has no entry,
+  that is, a theory without the package.*)
+structure Complete = Theory_Data
+(
+  type T = bool;
+  val empty = false;
+  fun merge (b1, b2) = b1 andalso b2;
+);
+
+val complete = Complete.get;
+
+(*the record read off the grammar; the productions of constants on displaced symbols are kept*)
+fun rebuild_record thy =
+  let
+    val kept =
+      Symtab.build (registry thy |> Symtab.fold (fn (name, reg) =>
+        (case filter (has_constant reg) (recorded thy name) of
+          [] => I
+        | xprods => Symtab.update (name, xprods))));
+    fun add xprod =
+      let val key = key_of_xprod xprod in
+        if is_some (section_infix key) then I
+        else Symtab.insert_list (op =) (key_name key, xprod)
+      end;
+    val (xprods, thy') = existing_productions (not o is_template thy o target) thy;
+  in Recorded.put (fold_rev add xprods kept) thy' end;
+
+(*the production of a declaration that the record looks at, with its key: an infix has its section
+  before it*)
+fun declared_production ctxt thy (decl as (_, _, mx)) =
+  if Mixfix.is_empty mx then NONE
+  else
+    let
+      val Syntax_Ext.Syn_Ext {xprods, ...} =
+        Mixfix.syn_ext_consts ctxt (Sign.logical_types thy) [decl];
+      val xprod = List.last xprods;
+    in if term_level xprod then SOME (key_of_xprod xprod, xprod) else NONE end;
+
+(*the registration of a symbol whose productions are these, of logical constants only, latest
+  first: the earliest is in force*)
+fun shared_registration thy xprods : registration =
+  let val earliest = List.last xprods in
+   {template = production_template earliest, theory = Context.theory_long_name thy,
+    owner = Of_Constant (the (target_const earliest)), pos = Position.none, asked = false,
+    originals = [], indexed = []}
+  end
+  |> fold_rev add_constant xprods;
+
+(*whether two logical constants share the symbol with these productions, and nothing else has it
+  (OS 2.3)*)
+fun is_shared (xprods as _ :: _ :: _) =
+      forall is_displaceable xprods andalso
+      (case distinct (op =) (map target_const xprods) of _ :: _ :: _ => true | _ => false)
+  | is_shared _ = false;
+
+(*The registration that the record of a symbol calls for, where the theory has another (OS 2.3):
+  every constant with a production of a displaced symbol is on it; with share, a symbol that
+  constants share is displaced.*)
+fun due_registration thy share (name, xprods) =
+  (case registration thy name of
+    SOME reg =>
+      (case filter (fn x => is_displaceable x andalso not (has_constant reg x)) xprods of
+        [] => NONE
+      | joining => SOME (fold_rev add_constant joining reg))
+  | NONE => if share andalso is_shared xprods then SOME (shared_registration thy xprods) else NONE);
+
+
+(* displacing *)
+
+(*the productions of templates as the grammar has them*)
+fun productions thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val types = Sign.logical_types thy;
+  in
+    fn template =>
+      let val Syntax_Ext.Syn_Ext {xprods, ...} =
+        Mixfix.syn_ext_consts ctxt types (declarations template)
+      in xprods end
+  end;
+
+(*Whether the registrations of the keys names displace a production of the grammar (2.6, 2.7,
+  indexed plan 3.3): one of the key, or a section of it, whose constant the registration has; for
+  the keys named in changed, one whose target is the key's syntax constant but which is not of the
+  template in force, as a merge with an import whose template of the key differs brings.  The key
+  of each production is looked up, not each key tried.  Registering, a declaration and the
+  beginning of a theory all remove these.*)
+fun displacing thy names changed =
+  let
+    val regs = map (the o registration thy) names;
+    val by_key = Key_Table.make (map (fn reg as {template, ...} => (#key template, reg)) regs);
+    val own_productions = productions thy;
     val in_force =
       Symtab.make (changed |> map (fn name =>
-        let val (key, {template, ...}: registration) = the (Symtab.lookup by_name name)
-        in (name, (key, productions thy template)) end));
-    fun displaces xprod =
-      (case target_const xprod of
-        SOME c =>
-          if not (term_level xprod) then []
-          else
-            let val key = key_of_xprod xprod in
-              (key :: the_list (section_infix key)) |> filter (fn k =>
-                (case Symtab.lookup by_name (key_name k) of
-                  SOME (_, {originals, ...}) =>
-                    is_some (dest_indexed (target xprod)) orelse member (op =) originals c
-                | NONE => false))
-            end
-      | NONE =>
-          (case Symtab.lookup in_force (target xprod) of
-            SOME (key, xprods) => if member (op =) xprods xprod then [] else [key]
-          | NONE => []));
-  in displaces end;
-
-fun add_original c ({template, theory, owner, pos, originals, indexed}: registration) : registration =
- {template = template, theory = theory, owner = owner, pos = pos,
-  originals = insert (op =) c originals, indexed = indexed};
-
-fun add_indexed c ({template, theory, owner, pos, originals, indexed}: registration) : registration =
- {template = template, theory = theory, owner = owner, pos = pos, originals = originals,
-  indexed = insert (op =) c indexed};
+        (name, own_productions (#template (the (registration thy name))))));
+  in
+    fn xprod =>
+      term_level xprod andalso
+      (if is_some (target_const xprod) then
+        exists (fn reg => has_constant reg xprod)
+          (symbols_at (Key_Table.lookup by_key) (key_of_xprod xprod))
+       else
+        (case Symtab.lookup in_force (target xprod) of
+          SOME xprods => not (member (op =) xprods xprod)
+        | NONE => false))
+  end;
 
 (*where the index sits among the arguments of an indexed production, and of the left side of the
   parse rule it brings (syntax_ext.ML:386-392)*)
@@ -686,34 +891,29 @@ fun rule_shape (Ast.Appl (_ :: args), _) =
 
 (*The grammar without what the registrations displace, and without the parse and print rules of
   displaced indexed productions that no remaining production brings (identical rules are stored
-  once); each displaced indexed constant recorded under the key that displaced it.  With the
-  productions removed.*)
-fun remove_displaced regs changed thy =
+  once).  The formats of plain constants stay, for they say how Isabelle would print the constant
+  (original_notation).  With the productions removed.*)
+fun remove_displaced names changed thy =
   let
     val syn = Sign.syntax_of thy;
-    val which = displacing thy regs changed;
-    val (removed, syn') = Syntax.remove_xprods (not o null o which) syn;
+    val (removed, thy1) = thy
+      |> pass_over_grammar (Syntax.remove_xprods {keep_formats = Lexicon.is_const o target}
+          (displacing thy names changed));
     val targets = distinct (op =) (filter (is_some o dest_indexed) (map target removed));
-    val staying = #1 (Syntax.remove_xprods (member (op =) targets o target) syn');
+    val (staying, thy2) =
+      if null targets then ([], thy1)
+      else existing_productions (member (op =) targets o target) thy1;
     fun brought t r = exists (fn x => target x = t andalso index_shape x = rule_shape r) staying;
     val rules =
       targets |> maps (fn t => filter_out (brought t) (Syntax.parse_rules syn t))
       |> map Syntax.Parse_Print_Rule;
-    fun record xprod =
-      (case dest_indexed (target xprod) of
-        SOME c =>
-          fold (fn key => Symtab.map_entry (key_name key) (add_indexed c)) (which xprod)
-      | NONE => I);
   in
     (removed,
-      thy
-      |> not (null removed) ? Sign.map_syn (K syn')
-      |> not (null rules) ? Sign.translations_global false rules
-      |> map_registry (fold record removed))
+      thy2
+      (*not by Sign.translations_global, which adds the rules where the polarity is negative*)
+      |> not (null rules) ?
+          Sign.map_syn (Syntax.update_trrules (Proof_Context.init_global thy) false rules))
   end;
-
-(*the constants of Pure's own notation are never displaced*)
-fun reserved c = Long_Name.qualifier c = "Pure";
 
 fun reserved_notation key =
   error ("Notation " ^ quote (written key) ^ " is reserved and cannot be used for user constants");
@@ -733,46 +933,99 @@ val whole_limit = 16;
 
 structure Template_Cache = Theory_Cache(type dep = Templates.T val eq_dep = pointer_eq);
 
+(*the constants on displaced symbols, plain and indexed*)
+val displaced_constants =
+  Template_Cache.make whole_limit Templates.get
+    (fn _ => fn thy => fn _: string =>
+      Symset.build (registry thy |> Symtab.fold (fn (_, {originals, indexed, ...}: registration) =>
+        fold Symset.insert originals #> fold Symset.insert indexed)));
 
-(* the print translations of original constants (8.4) *)
+
+(* printing original constants (8.4, OS 2.8) *)
 
 (*folding operations back into notation, when printing (6.8 P2): off for the candidates of a
   message, which types tell apart*)
 val folding = Config.declare_bool ("concept_notation_folding", \<^here>) (K true);
 
-(*each original constant with the keys of which it is one*)
+(*each original constant with the symbols that it is on, by their keys and key names*)
 val original_keys =
   Template_Cache.make whole_limit Templates.get
     (fn _ => fn thy => fn _: string =>
-      Symtab.fold (fn (key, {originals, ...}: registration) =>
-        fold (fn c => Symtab.cons_list (c, key)) originals) (registry thy) Symtab.empty);
+      Symtab.fold (fn (name, {template, originals, ...}: registration) =>
+        fold (fn c => Symtab.cons_list (c, (#key template, name))) originals)
+      (registry thy) Symtab.empty);
 
-(*the key in which c at type T prints through its print translation (8.4): c is an original
-  constant of that key only, and T mentions no concept type, so that no view stands next to it
-  (8.5)*)
-fun printed_key thy c T =
-  (case Symtab.lookup (original_keys thy "") c of
-    SOME [key] => if Concept_View_Step.raw_mentions thy T then NONE else SOME key
+(*How an application of a constant is written.  An original constant takes the notation that
+  Isabelle has for it in the current print modes: By_Symbol, with the key name, where that is the
+  notation of a displaced symbol that the constant is on; By_Isabelle where it is another one, or
+  where there is none and the constant prints by its name.*)
+datatype original_notation = Not_Original | By_Isabelle | By_Symbol of string;
+
+(*For c applied to n arguments: one lookup for each constant, and one query of the print tables
+  for an original one.*)
+fun original_notation ctxt =
+  let
+    val keys = original_keys (Proof_Context.theory_of ctxt) "";
+    val format_of = Syntax.print_format (Proof_Context.syntax_of ctxt);
+    fun slot (SOME d) = Delimiter d
+      | slot NONE = Term_Slot;
+  in
+    fn c => fn n =>
+      (case Symtab.lookup keys c of
+        NONE => Not_Original
+      | SOME symbols =>
+          (case format_of (Lexicon.mark_const c) n of
+            NONE => By_Isabelle
+          | SOME format =>
+              (case symbols_at (AList.lookup (op =) symbols) (map slot format) of
+                [] => By_Isabelle
+              | name :: _ => By_Symbol name)))
+  end;
+
+(*the symbol through which an original constant at type T prints where the uncheck leaves it as it
+  is, notation as original_notation gives it: T mentions no concept type, so that no view stands
+  next to the constant (8.5)*)
+fun printed_symbol thy notation T =
+  (case notation of
+    By_Symbol name => if Concept_View_Step.raw_mentions thy T then NONE else SOME name
   | _ => NONE);
 
-(*An original constant that the uncheck leaves as it is (8.4): the trigger of its key in the
-  implicit form.  Not where folding is off; not on a constant without a type, that is, text as
-  parsed, for which no form was chosen; not where printed_key gives no key: there it prints by
-  its name.*)
+(*An original constant that the uncheck leaves and that prints by its name because of its type
+  (8.4): one without a type, that is, text as parsed, for which no form was chosen; one whose
+  type mentions a concept type (printed_symbol).  The print rules do not see it.  Where folding is
+  off, original_ast_tr' prints every one by its name.*)
 fun original_tr' c ctxt T args =
-  if T = dummyT orelse not (Config.get ctxt folding) then raise Match
-  else
-    (case printed_key (Proof_Context.theory_of ctxt) c T of
-      SOME key =>
-        Term.list_comb
-          (Const (Lexicon.mark_const trigger_head, dummyT) $ payload key dummyT (Bound 0), args)
-    | NONE => raise Match);
+  if Config.get ctxt folding andalso
+    (T = dummyT orelse Concept_View_Step.raw_mentions (Proof_Context.theory_of ctxt) T)
+  then
+    (case original_notation ctxt c (length args) of
+      By_Symbol _ =>
+        Term.list_comb (Const (Lexicon.mark_extern (Lexicon.mark_const c), T), args)
+    | _ => raise Match)
+  else raise Match;
+
+(*An original constant prints through its symbol, in the implicit form, or by its name where
+  folding is off.  A translation of the print AST, which comes after the print rules: they see the
+  constant.*)
+fun original_ast_tr' c ctxt args =
+  (case original_notation ctxt c (length args) of
+    By_Symbol name =>
+      if Config.get ctxt folding then
+        Ast.mk_appl (Ast.Constant name)
+          (with_index (the_key (Proof_Context.theory_of ctxt) name)
+            (Ast.Constant "_concept_noindex") args)
+      else Ast.mk_appl (Ast.Constant (Lexicon.mark_extern (Lexicon.mark_const c))) args
+  | _ => raise Match);
 
 (*the print translations of the original constants cs, with one stamp, so that a merge keeps one*)
 fun add_original_translations cs thy =
-  thy |> Sign.map_syn (Syntax.update_trfuns (Proof_Context.init_global thy)
-    ([], [], map (fn c => Syntax_Ext.stamp_trfun concept_stamp
-      (Lexicon.mark_const c, original_tr' c)) cs, []));
+  let
+    fun translations tr' =
+      map (fn c => Syntax_Ext.stamp_trfun concept_stamp (Lexicon.mark_const c, tr' c)) cs;
+  in
+    thy |> Sign.map_syn (Syntax.update_trfuns (Proof_Context.init_global thy)
+      ([], [], translations original_tr', translations original_ast_tr'))
+  end;
 
 
 (* obsolete usage: Isabelle's indexed syntax (2.11, 12.4) *)
@@ -808,59 +1061,103 @@ fun index_argument_text is_error c mx =
 
 (* registration *)
 
-(*Registers the template of an annotation and gives the key name.  Where the key has a
-  template in force already, that one stays, and the caller compares priorities.  Else the
-  notation of logical constants with this key is displaced: their productions leave the
-  grammar, ours take their priorities, and the constants are kept as the originals.*)
-fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
+(*Brings the grammar in line with the registry, which was old before, at the keys names: what they
+  displace leaves (remove_displaced), a template that is new enters, and the original constants
+  that are new get their print translations.  With the productions removed.*)
+fun update_grammar (old: registration Symtab.table) names changed thy =
+  let
+    val regs = names |> map (fn name => (Symtab.lookup old name, the (registration thy name)));
+    val templates =
+      regs |> map_filter (fn (old_reg, {template, ...}: registration) =>
+        if Option.map (fn {template = t, ...}: registration => t) old_reg = SOME template then NONE
+        else SOME template);
+    val originals =
+      regs |> maps (fn (old_reg, {originals, ...}: registration) =>
+        (case old_reg of
+          SOME {originals = cs, ...} => subtract (op =) cs originals
+        | NONE => originals))
+      |> distinct (op =);
+    val (removed, thy') = remove_displaced names changed thy;
+  in
+    (removed,
+      thy'
+      |> not (null templates) ? add_productions templates
+      |> not (null originals) ? add_original_translations originals)
+  end;
+
+(*the template of the annotation mx of x at type T, which writes no \<index> (2.11): refused
+  before Pure's checks on the declared type*)
+fun annotated_template ctxt thy (x, T, mx) : template =
   let
     val _ =
       (case mx of
-        NoSyn => raise Fail "register_template: no mixfix annotation"
+        NoSyn => raise Fail "annotated_template: no mixfix annotation"
       | _ => ());
-    (*a template writes no \<index> (2.11): before Pure's checks on the declared type*)
-    val _ = if writes_index ctxt name mx then error (index_annotation_text true name mx) else ();
+    val _ = if writes_index ctxt x mx then error (index_annotation_text true x mx) else ();
     (*Pure's own checks and reports of the annotation as written, (structure) refused among them*)
     val Syntax_Ext.Syn_Ext {xprods, ...} =
-      Mixfix.syn_ext_consts ctxt (Sign.logical_types thy) [(name, typ, mx)];
-    val main = List.last xprods;
-    val key = key_of_xprod main;
-    val own: template =
-     {key = key, text = plain_template ctxt mx, priorities = argument_priorities main,
-      priority = (case main of Syntax_Ext.XProd (_, _, _, p) => p)};
+      Mixfix.syn_ext_consts ctxt (Sign.logical_types thy) [(x, T, mx)];
+  in production_template (List.last xprods) end;
+
+(*the productions of the grammar with the key, without the symbol's own*)
+fun other_productions key =
+  let val name = key_name key in
+    existing_productions (fn xprod => target xprod <> name andalso key_of_xprod xprod = key)
+  end;
+
+(*the registration of a key with the constants of the productions found of it in the grammar; none
+  where no logical constant has the key and it is not registered*)
+fun registration_with thy key found =
+  (case (registration thy (key_name key), found) of
+    (SOME reg, _) => SOME (fold_rev add_constant found reg)
+  | (NONE, []) => NONE
+  | (NONE, _) => SOME (shared_registration thy found));
+
+(*the key gets the registration reg, with the constants of the productions found: these leave the
+  grammar and stay in the record*)
+fun register key found reg thy =
+  let val name = key_name key in
+    thy
+    |> fold_rev (fn xprod => record_production (name, xprod)) found
+    |> map_registry (Symtab.update (name, reg))
+    |> update_grammar (registry thy) [name] [name] |> #2
+  end;
+
+(*Registers the template of an annotation for a package and gives the key name.  Where the key has
+  a template in force already, that one stays, and the caller compares priorities.  Else the
+  notation of logical constants with this key is displaced: their productions leave the
+  grammar, ours take their priorities, and the constants are kept as the originals.*)
+fun register_template ctxt {name, typ, mixfix = mx} thy =
+  let
+    val own = annotated_template ctxt thy (name, typ, mx);
+    val key = #key own;
     val name' = key_name key;
+    fun registered thy' =
+      ({key = name', own = own, in_force = the (registration thy' name')}, thy');
   in
-    (case registration thy name' of
-      SOME in_force => ({key = name', own = own, in_force = in_force}, thy)
-    | NONE =>
-        let
-          val found = existing_productions thy (equal key o key_of_xprod);
-          val _ = found |> List.app (fn xprod =>
-            (case target_const xprod of
-              SOME c => if reserved c then reserved_notation key else ()
-            | NONE => reserved_notation key));
-          (*the original constants: those of the plain productions*)
-          val originals =
-            found |> filter_out (is_some o dest_indexed o target) |> map (the o target_const)
-            |> distinct (op =);
-          (*the displaced notation counts as registered first: its priorities stay*)
-          val (template, owner') =
-            (case found of
-              [] => (own, owner)
-            | xprod :: _ =>
-               ({key = key, text = #text own, priorities = argument_priorities xprod,
-                 priority = (case xprod of Syntax_Ext.XProd (_, _, _, p) => p)},
-                Of_Constant (the (target_const xprod))));
-          val in_force: registration =
-           {template = template, theory = Context.theory_long_name thy, owner = owner',
-            pos = (case owner' of Of_Concept _ => Mixfix.pos_of mx | Of_Constant _ => Position.none),
-            originals = originals, indexed = []};
-          val thy' = thy
-            |> map_registry (Symtab.update (name', in_force))
-            |> remove_displaced [(key, in_force)] [] |> #2
-            |> add_productions template
-            |> not (null originals) ? add_original_translations originals;
-        in ({key = name', own = own, in_force = the (registration thy' name')}, thy') end)
+    if (case registration thy name' of SOME {asked, ...} => asked | NONE => false)
+    then registered thy
+    else
+      let
+        val (found, thy1) = other_productions key thy;
+        val _ = if forall is_displaceable found then () else reserved_notation key;
+        val {template, theory, owner, pos, originals, indexed, ...} =
+          (case registration_with thy1 key found of
+            SOME reg => reg
+          | NONE =>
+             {template = own, theory = Context.theory_long_name thy, owner = Of_Annotation,
+              pos = Mixfix.pos_of mx, asked = true, originals = [], indexed = []});
+        (*the displaced notation counts as registered first: its priorities stay, here in the layout
+          of the annotation*)
+        val template' =
+          if is_template thy name' then template
+          else
+           {key = key, xsymbs = #xsymbs own, priorities = #priorities template,
+            priority = #priority template};
+        val reg =
+         {template = template', theory = theory, owner = owner, pos = pos, asked = true,
+          originals = originals, indexed = indexed};
+      in registered (register key found reg thy1) end
   end;
 
 
@@ -868,14 +1165,14 @@ fun register_template ctxt {name, typ, mixfix = mx, owner} thy =
 (* theory merges (6.12 (1), (2)) *)
 
 (*the annotation of a template, as messages and the list of notations quote it (2.7): an infix
-  or a binder as such, else the template, without a list of priorities that are all 0 and without
-  the priority 1000; index: what follows the first delimiter, "\<index>" for an indexed
-  production; quote_with: cartouche or quote*)
-fun annotation_with quote_with index ({key, text, priorities, priority}: template) =
+  or a binder as such, else the template without its layout, without a list of priorities that are
+  all 0 and without the priority 1000; index: the text of the index, "" where there is none;
+  quote_with: cartouche or quote*)
+fun annotation_with quote_with index ({key, xsymbs, priorities, priority}: template) =
   let
     val p = string_of_int priority;
     fun template () =
-      quote_with text ^
+      quote_with (template_text index (without_layout xsymbs)) ^
       (if forall (fn q => q = 0) priorities then "" else " [" ^ commas (map string_of_int priorities) ^ "]") ^
       (if priority = 1000 then "" else " " ^ p);
   in
@@ -902,33 +1199,21 @@ fun form_on (SOME s) = Explicit_Form s
 (*the annotation of the template in force for a symbol key, with the index of the form right
   after its first delimiter; quote_with: cartouche or quote*)
 fun key_annotation_with thy (form: string form) key quote_with =
-  let
-    val {key = k, text, priorities, priority} = #template (the (registration thy key));
-    val index = index_text form;
-  in
-    annotation_with quote_with index
-      {key = k, text = insert_after_delimiter index text, priorities = priorities, priority = priority}
+  let val {key = k, xsymbs, priorities, priority} = #template (the (registration thy key)) in
+    annotation_with quote_with (index_text form)
+      {key = k, xsymbs = xsymbs |> form <> Implicit_Form ? insert_index, priorities = priorities,
+       priority = priority}
   end;
 
 (*with the given structure, or none*)
 fun key_annotation thy key on = key_annotation_with thy (form_on on) key;
 
-(*a production as its library wrote it, for D16's variant: the template it amounts to, an index
-  written "\<index>"*)
-fun production_annotation key (xprod as Syntax_Ext.XProd (_, xsymbs, _, p)) =
-  let
-    fun text (Syntax_Ext.Delim d) = Syntax_Ext.escape d
-      | text (arg as Syntax_Ext.Argument _) = if is_index_argument arg then "\<index>" else "_"
-      | text (Syntax_Ext.Space s) = s
-      | text _ = "";
-    val index = if exists is_index_argument xsymbs then "\<index>" else "";
-  in
-    annotation_with cartouche index
-      {key = key, text = implode (map text xsymbs), priorities = argument_priorities xprod, priority = p}
-  end;
-
-fun same_priorities (t1: template, t2: template) =
-  #priorities t1 = #priorities t2 andalso #priority t1 = #priority t2;
+(*a production as its library or the declaration wrote it, for D16's variant and for D15: the
+  template it amounts to, an index written "\<index>"*)
+fun production_annotation (xprod as Syntax_Ext.XProd (_, xsymbs, _, _)) =
+  annotation_with cartouche (if exists is_index_argument xsymbs then "\<index>" else "")
+    {key = key_of_xprod xprod, xsymbs = xsymbs, priorities = argument_priorities xprod,
+     priority = production_priority xprod};
 
 fun same_registration (r1: registration, r2: registration) =
   #template r1 = #template r2 andalso eq_set (op =) (#originals r1, #originals r2);
@@ -961,64 +1246,117 @@ fun ignored_mixfix_text rows =
 
 (*D16, for the parents whose template of a key is not the one in force, with other priorities*)
 fun merge_warning_rows (diffs: (string * registration * registration) list) =
-  diffs |> filter (fn (_, r, merged) => not (same_priorities (#template r, #template merged)))
+  diffs |> filter (fn (_, r, merged) => not (same_precedence (#template r, #template merged)))
   |> map (fn (_, r, merged) =>
     (quote (written (#key (#template r))), annotation (#template merged), annotation (#template r),
       "of theory " ^ quote (#theory r)));
 
 val merge_warning_text = ignored_mixfix_text o merge_warning_rows;
 
+(*The theory that a warning at the beginning of thy names for a production: the first import that
+  has it in its grammar.  Not in its record, which has also what that import displaces.*)
+fun import_with thy xprod =
+  let
+    fun has parent = not (null (Syntax.get_xprods (fn x => x = xprod) (Sign.syntax_of parent)));
+  in Context.theory_long_name (the_default thy (find_first has (Theory.parents_of thy))) end;
+
 (*D16's variant, for a displaced production of a logical constant, plain or indexed, with
-  priorities other than those of the template in force (2.7, indexed plan 3.3): the library's
-  annotation as written, by the theory of its constant*)
-fun displaced_warning_rows thy (regs: (key * registration) list) removed =
-  regs |> maps (fn (key, {template, ...}: registration) =>
-    removed |> filter (fn xprod => key_of_xprod xprod = key andalso is_some (target_const xprod))
-    |> filter_out (fn xprod =>
-        argument_priorities xprod = #priorities template andalso
-        (case xprod of Syntax_Ext.XProd (_, _, _, p) => p = #priority template))
-    |> map (fn xprod =>
-      (quote (written key), annotation template, production_annotation key xprod,
-       "of theory " ^
-        quote (Name_Space.theory_name {long = true} (Sign.const_space thy) (the (target_const xprod))))));
+  priorities other than those of the template in force (2.7, indexed plan 3.3): the annotation as
+  written, and the theory that origin gives for it, asked only for these*)
+fun displaced_warning_rows origin (regs: (key * registration) list) removed =
+  let
+    val by_key =
+      removed |> filter (is_some o target_const) |> map (`key_of_xprod) |> Key_Table.make_list;
+  in
+    regs |> maps (fn (key, {template, ...}: registration) =>
+      Key_Table.lookup_list by_key key
+      |> filter_out (fn xprod => same_precedence (production_template xprod, template))
+      |> map (fn xprod =>
+        (quote (written key), annotation template, production_annotation xprod,
+         "of theory " ^ quote (origin xprod))))
+  end;
 
 fun displaced_warning_text thy regs removed =
-  ignored_mixfix_text (displaced_warning_rows thy regs removed);
+  ignored_mixfix_text (displaced_warning_rows (import_with thy) regs removed);
 
 (*a registration whose annotation is ignored, with other priorities than the template in force*)
 fun ignored_registration
     (registered as {own, in_force, ...}: {key: string, own: template, in_force: registration}) =
-  if same_priorities (own, #template in_force) then NONE else SOME registered;
+  if same_precedence (own, #template in_force) then NONE else SOME registered;
 
-(*D15, for declarations in a concept whose annotation is not the template in force: where the
-  template in force was written, or the displaced constant it comes from*)
+(*D15, for declarations whose annotation is not the template in force: where the template in force
+  was written, or the displaced constant it comes from*)
+fun declaration_warning_row ({template, owner, pos, ...}: registration) own whose =
+  (quote (written (#key template)),
+   annotation template ^
+    (case owner of
+      Of_Constant c => " by " ^ quote (Long_Name.base_name c)
+    | Of_Annotation => Position.here pos),
+   own, whose);
+
 fun declaration_warning_text items =
   items |> map (fn ({own, in_force, ...}: {key: string, own: template, in_force: registration}, whose) =>
-    (quote (written (#key own)),
-     annotation (#template in_force) ^
-      (case #owner in_force of
-        Of_Constant c => " by " ^ quote (Long_Name.base_name c)
-      | Of_Concept _ => Position.here (#pos in_force)),
-     annotation own, whose))
+    declaration_warning_row in_force (annotation own) whose)
   |> ignored_mixfix_text;
 
+
+(*Puts the grammar of a theory in order, asking nothing about its parents (OS 5): the record, which
+  rebuild reads off the grammar anew, gives every displaced symbol the constants that have a
+  production of it, and with share displaces the symbols that constants share; what the
+  registrations displace leaves the grammar.  differs: whether a parent does not have a
+  registration as it is, so that it can bring what this theory displaces; changed: the keys of
+  which a parent has another template (displacing).  With the rows of the warning for the
+  annotations ignored, each with the theory that origin gives.*)
+fun put_in_order {rebuild, share, differs} changed origin thy =
+  let
+    val old = registry thy;
+    val thy1 = thy |> rebuild ? rebuild_record;
+    val due =
+      Symtab.fold_rev (fn (name, xprods) =>
+        (case due_registration thy1 share (name, xprods) of
+          SOME reg => cons (name, reg)
+        | NONE => I)) (Recorded.get thy1) [];
+    val thy2 = thy1 |> map_registry (fold Symtab.update due) |> Complete.put share;
+    val regs = registry thy2;
+  in
+    if Symtab.is_empty regs orelse (not rebuild andalso not differs andalso null due)
+    then ([], thy2)
+    else
+      let
+        val (removed, thy3) = update_grammar old (Symtab.keys regs) changed thy2;
+        val by_key = Symtab.dest regs |> map (fn (_, r) => (#key (#template r), r));
+      in (displaced_warning_rows origin by_key removed, thy3) end
+  end;
+
+(*in the middle of a theory: with its own grammar alone*)
+fun complete_theory thy =
+  let
+    val (rows, thy') = thy
+      |> put_in_order {rebuild = true, share = true, differs = false} []
+        (K (Context.theory_long_name thy));
+    val _ = Option.app warning (ignored_mixfix_text rows);
+  in thy' end;
 
 (*At the beginning of a theory (2.7), after the merge of its imports: every production of the
   grammar whose key is registered and whose target is a logical constant outside the reserved set
   leaves it, wherever it came from.  A plain one's constant joins the original constants of the
   key, with its print translation (8.4), as registering does with the notation it finds; an
   indexed one is recorded.  Where a parent's registration of a key differs from the merged one,
-  the productions of a template not in force leave too.  By the function that registering uses.*)
+  the productions of a template not in force leave too.  By the function that registering uses.
+  Unless overloaded_syntax is off, a symbol that the constants of the merged record share is
+  displaced (OS 2.5).  The record is read off the grammar where a parent's is not complete.  With
+  one parent whose record is complete nothing is left to do.*)
 fun tidy thy =
   let
-    val keys = registry thy;
     val name = Context.theory_long_name thy;
+    val parents = Theory.parents_of thy;
+    val rebuild = not (forall complete parents);
   in
-    if Tidied.get thy = name orelse Symtab.is_empty keys then NONE
+    if Tidied.get thy = name orelse (length parents = 1 andalso not rebuild) then NONE
     else
       let
-        val parent_keys =
-          Theory.parents_of thy |> map registry |> filter_out (fn pk => pointer_eq (pk, keys));
+        val keys = registry thy;
+        val parent_keys = parents |> map registry |> filter_out (fn pk => pointer_eq (pk, keys));
         val diffs =
           Symtab.dest keys |> maps (fn (key, merged) =>
             parent_keys |> map_filter (fn pk =>
@@ -1026,36 +1364,212 @@ fun tidy thy =
                 NONE => SOME NONE
               | SOME r => if same_registration (r, merged) then NONE else SOME (SOME r)))
             |> map (pair key) |> map (fn (k, r) => (k, r, merged)));
-        val changed = distinct (op =) (map #1 diffs);
-        (*the stock notation of registered keys whose constants are no original constants yet:
-          plain logical constants outside the reserved set*)
-        fun joining xprod =
-          (case try Lexicon.unmark_const (target xprod) of
-            SOME c =>
-              not (reserved c) andalso
-                (case Symtab.lookup keys (key_name (key_of_xprod xprod)) of
-                  SOME r => not (member (op =) (#originals r) c)
-                | NONE => false)
-          | NONE => false);
-        val added =
-          existing_productions thy joining
-          |> map (fn xprod => (key_name (key_of_xprod xprod), Lexicon.unmark_const (target xprod)))
+        val changed =
+          diffs |> map_filter
+            (fn (k, SOME r, m) => if #template r = #template m then NONE else SOME k | _ => NONE)
           |> distinct (op =);
-        val thy' = thy |> map_registry (fold (fn (key, c) => Symtab.map_entry key (add_original c)) added);
-        val regs = Symtab.dest (registry thy') |> map (fn (_, r) => (#key (#template r), r));
-        val (removed, thy'') = remove_displaced regs changed thy';
+        val share = Config.get_global thy overloaded_syntax;
+        (*for what is displaced; the record stays incomplete without share*)
+        val rebuild' = rebuild andalso (share orelse not (Symtab.is_empty keys));
+        val (rows, thy') = thy
+          |> put_in_order {rebuild = rebuild', share = share, differs = not (null diffs)} changed
+            (import_with thy);
         val _ =
           ignored_mixfix_text
             (merge_warning_rows (map_filter (fn (k, SOME r, m) => SOME (k, r, m) | _ => NONE) diffs) @
-             displaced_warning_rows thy regs removed)
+             rows)
           |> Option.app warning;
-      in
-        thy''
-        |> not (null added) ? add_original_translations (distinct (op =) (map #2 added))
-        |> Tidied.put name
-        |> SOME
-      end
+      in SOME (Tidied.put name thy') end
   end;
+
+
+(* declarations (OS 2.4, 2.6) *)
+
+(*the registration that the record calls for, in the registry*)
+fun settle name thy =
+  (case due_registration thy true (name, recorded thy name) of
+    SOME reg => map_registry (Symtab.update (name, reg)) thy
+  | NONE => thy);
+
+(*the production of a declaration in the record and the registry; the grammar follows when all
+  declarations of a command are in*)
+fun add_declared (key, xprod) thy =
+  if is_some (section_infix key) then thy
+  else
+    let val name = key_name key
+    in thy |> record_production (name, xprod) |> settle name end;
+
+(*A removal takes the equal production from the record.  A constant without a production of a
+  displaced symbol leaves the symbol; a symbol without a constant is displaced no more, unless a
+  package asked for it.*)
+fun remove_declared (key, xprod) thy =
+  if is_some (section_infix key) then thy
+  else
+    let
+      val name = key_name key;
+      val thy' = Recorded.map (Symtab.remove_list (op =) (name, xprod)) thy;
+      val stays = exists (fn x => target x = target xprod) (recorded thy' name);
+      fun leave (reg as {asked, originals, indexed, ...}: registration) =
+        if asked orelse not (null originals) orelse not (null indexed)
+        then Symtab.update (name, reg) else Symtab.delete name;
+    in
+      (case registration thy' name of
+        SOME reg =>
+          if stays orelse not (has_constant reg xprod) then thy'
+          else map_registry (leave (remove_constant xprod reg)) thy'
+      | NONE => thy')
+      |> settle name
+    end;
+
+(*the grammar after declarations at the keys names, where the registry was old before them: for the
+  symbols that have a constant more, and for those displaced no more, whose own productions leave*)
+fun follow_declarations old names thy =
+  let
+    fun more_constants name =
+      (case (Symtab.lookup old name, registration thy name) of
+        (_, NONE) => false
+      | (NONE, SOME _) => true
+      | (SOME (r: registration), SOME r') =>
+          not (subset (op =) (#originals r', #originals r) andalso
+            subset (op =) (#indexed r', #indexed r)));
+    val displaced = filter more_constants names;
+    fun is_freed name = Symtab.defined old name andalso not (is_template thy name);
+    val freed = filter is_freed names;
+  in
+    thy
+    |> not (null displaced) ? (update_grammar old displaced [] #> #2)
+    |> not (null freed) ?
+        (pass_over_grammar
+          (Syntax.remove_xprods {keep_formats = K false} (member (op =) freed o target)) #> #2)
+  end;
+
+(*the warning D15 for the productions that declarations have added at the keys names, where the
+  registry was old before; for a symbol displaced since then, for all its constants*)
+fun warn_of_declarations old made names thy =
+  names |> maps (fn name =>
+    (case registration thy name of
+      NONE => []
+    | SOME (reg as {template, ...}) =>
+        (if Symtab.defined old name
+         then made |> filter (fn (key, _) => key_name key = name) |> map #2
+         else rev (recorded thy name))
+        |> filter (fn xprod =>
+            has_constant reg xprod andalso
+            not (same_precedence (production_template xprod, template)))
+        |> map (fn xprod =>
+            declaration_warning_row reg (production_annotation xprod)
+              ("in the notation of " ^
+                quote (Long_Name.base_name (the (target_const xprod)))))))
+  |> ignored_mixfix_text |> Option.app warning;
+
+(*The mode in which a declaration of this mode is left to Isabelle, by its production that the
+  record looks at, if any.  That of a constant on the displaced symbol of its annotation affects
+  printing only: what it says for reading is in the registry, and its formats say how Isabelle
+  would print the constant (original_notation).  Nothing is left of an indexed one, as of a
+  displaced indexed production (remove_displaced).*)
+fun mode_left _ mode NONE = SOME mode
+  | mode_left thy (mode as (name, _): Syntax.mode) (SOME (made as (_, xprod))) =
+      if not (is_displaced thy made) then SOME mode
+      else if is_indexed xprod then NONE
+      else SOME (name, false);
+
+(*The answer to Sign.Syntax_Declarations.  Of the declarations that add to the grammar, those of
+  constants on displaced symbols are taken (mode_left).  Where overloaded_syntax is off, all is
+  left to Isabelle, and the record is no longer complete.*)
+fun syntax_declarations (ctxt, add) (thy, groups) =
+  let
+    fun changes_grammar ((_, input), decls) =
+      input andalso exists (fn (_, _, mx) => not (Mixfix.is_empty mx)) decls;
+  in
+    if not (exists changes_grammar groups) then (thy, groups)
+    else if not (Config.get_global thy overloaded_syntax) then
+      (thy |> complete thy ? Complete.put false, groups)
+    else
+      let
+        val thy1 = if complete thy then thy else complete_theory thy;
+        val old = registry thy1;
+        val hidden_ctxt = Context_Position.set_visible false ctxt;
+        val groups' = groups |> map (fn (mode as (_, input), decls) =>
+          (mode, decls |> map (fn decl =>
+            (if input then declared_production hidden_ctxt thy1 decl else NONE, decl))));
+        val made = maps (map_filter #1 o #2) groups';
+        val names =
+          made |> map #1 |> filter_out (is_some o section_infix) |> map key_name |> distinct (op =);
+        val thy2 = fold (if add then add_declared else remove_declared) made thy1;
+        val _ = warn_of_declarations old (if add then made else []) names thy2;
+        val thy3 = follow_declarations old names thy2;
+        fun left (mode, decls) =
+          decls |> map_filter (fn (made, decl) =>
+            (case mode_left thy3 mode made of
+              SOME mode' => SOME (mode', decl)
+            | NONE =>
+                (*it reports its annotation as Isabelle does for the others*)
+                (Mixfix.syn_ext_consts ctxt (Sign.logical_types thy3) [decl]; NONE)));
+      in (thy3, if add then AList.coalesce (op =) (maps left groups') else groups) end
+  end;
+
+(*The answer to Local_Syntax.Const_Declarations, whatever overloaded_syntax says: the stored
+  notation of a constant on the displaced symbol of its annotation adds nothing to the grammar
+  of a context (mode_left).  It is asked at every build of one: the annotation is read only for
+  the constants on displaced symbols.*)
+fun local_declarations (thy, add) groups =
+  if not add then groups
+  else
+    let
+      val consts = displaced_constants thy "";
+      val ctxt =
+        Lazy.lazy (fn () => Context_Position.set_visible false (Proof_Context.init_global thy));
+      fun left (mode as (_, input)) (decl as (c, _, _)) =
+        (if input andalso Symset.member consts (Lexicon.unmark_const c)
+         then declared_production (Lazy.force ctxt) thy decl else NONE)
+        |> mode_left thy mode |> Option.map (rpair decl);
+    in
+      groups |> maps (fn (mode, decls) => map_filter (left mode) decls) |> AList.coalesce (op =)
+    end;
+
+
+(* the attribute notation_precedence (OS 2.3) *)
+
+(*the production in force of the symbol of the annotation mx becomes that of mx; a symbol that is
+  not displaced is displaced by it*)
+fun set_precedence mx thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val template =
+      annotated_template ctxt thy ("notation_precedence", Mixfix.default_constraint ctxt mx, mx);
+    val key = #key template;
+    val pos = Mixfix.pos_of mx;
+    val quoted = quote (written key) ^ Position.here pos;
+    val (found, thy1) = other_productions key thy;
+    val _ =
+      if forall is_displaceable found then ()
+      else
+        error ("The precedence of the notation " ^ quoted ^
+          " cannot be set: the notation is reserved");
+  in
+    (case registration_with thy1 key found of
+      SOME {asked, originals, indexed, ...} =>
+        register key found
+          {template = template, theory = Context.theory_long_name thy, owner = Of_Annotation,
+           pos = pos, asked = asked, originals = originals, indexed = indexed} thy1
+    | NONE => error ("The notation " ^ quoted ^ " is not declared for any constant"))
+  end;
+
+(*an infix annotation without its parentheses, or any annotation as a declaration has it*)
+val precedence_annotation =
+  let
+    fun infix_ (keyword, make) =
+      Parse.$$$ keyword |-- Parse.!!! (Parse.input (Parse.string || Parse.cartouche) -- Parse.nat)
+      >> (fn (sy, p) => fn range => make (sy, p, range));
+  in
+    Scan.trace (infix_ ("infixl", Infixl) || infix_ ("infixr", Infixr) || infix_ ("infix", Infix))
+      >> (fn (mx, toks) => mx (Token.range_of toks)) ||
+    Parse.mixfix
+  end;
+
+val notation_precedence: attribute context_parser =
+  Scan.lift precedence_annotation >> (fn mx =>
+    Thm.declaration_attribute (fn _ => Context.mapping (set_precedence mx) I));
 
 
 
@@ -1120,8 +1634,6 @@ fun name_index_tr ctxt [x, r] =
 
 
 (** the entries of a concept **)
-
-fun the_key thy key_name = #key (#template (the (registration thy key_name)));
 
 (*the key as a message quotes it, with the form given as text*)
 fun written_key_with thy (form: string form) key =
@@ -1224,7 +1736,7 @@ fun declare_notation {concept, name, term, mixfix} thy =
   let
     val ({key, ...}, thy') =
       register_template (Proof_Context.init_global thy)
-        {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
+        {name = name, typ = fastype_of term, mixfix = mixfix} thy;
   in declare_own {concept = concept, key = key, term = term} thy' end;
 
 
@@ -5956,14 +6468,32 @@ fun typed_trigger key T body = Const (trigger_head, (T --> T) --> T) $ payload k
 (*the trigger of key at type T, in the given form*)
 fun trigger_of key T (form: term form) = typed_trigger key T (body_of_form T form);
 
-(*h, where its print translation would print it in its key's notation (printed_key) and it is not
-  to: the trigger of its key whose body is concept_by_name applied to h, which prints h by its
-  name, out of reach of its print translation*)
-fun by_name thy (h as Const (c, T)) =
-      (case printed_key thy c T of
-        SOME key => typed_trigger key T (Const (concept_by_name, T --> T) $ h)
-      | NONE => h)
-  | by_name _ h = h;
+(*The constant h at type T where it is not to be written with a symbol; notation: as
+  original_notation gives it.  Where its print AST translation would do that (original_ast_tr',
+  printed_symbol): the trigger of the symbol whose body is concept_by_name applied to h, which
+  prints h by its name, out of reach of its translations.  Else h itself, which prints by its name
+  (original_tr') or by Isabelle.*)
+fun by_name thy notation T h =
+  (case printed_symbol thy notation T of
+    SOME key => typed_trigger key T (Const (concept_by_name, T --> T) $ h)
+  | NONE => h);
+
+(*t with every original constant by its name that would be written with a symbol*)
+fun originals_by_name ctxt =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val notation_of = original_notation ctxt;
+    fun walk (Abs (x, T, b)) = Abs (x, T, walk b)
+      | walk t =
+          let
+            val (h, args) = strip_comb t;
+            val h' =
+              (case h of
+                Const (c, T) => by_name thy (notation_of c (length args)) T h
+              | Abs _ => walk h
+              | _ => h);
+          in Term.list_comb (h', map walk args) end;
+  in walk end;
 
 (*Another library glues the first delimiter of the key (the name, for a name) to what an index
   starts with, as Jinja's \<sqsubseteq>\<^bsub>: printed, k\<^bsub>r\<^esub> or k\<^sub>\<emptyset> would be read by that delimiter.  Asked of
@@ -6083,19 +6613,34 @@ fun typed_candidate (term, c, e, _) : candidate =
   K's own type (P1.1 (二)).  In a written structure (in_structure) a form is printed only where
   reading substitutes it on the spot (8.4).  By type, where the types of K's variables do not fix
   its type, k\<^bsub>K\<^esub> also needs one candidate (as_one) at the type that reading infers for K
-  alone (one_alone K key, 8.4).  Each form gives a head for the arguments from the walk that
-  prints its structure, applied only to the form chosen: a trigger, or u's own head where the
-  form without a structure reads back as what the type has of its own and its print translation
-  writes the key (printed_key, 8.4).  At a position that asks bool (at_bool: the operands after
-  u), the candidates are as reading has them there (5.10), each term wrapped by wrapped m
-  (wrapped_term without copies, m operands).*)
-fun forms_of ctxt sources one_alone wrapped bound_names known in_structure at_bool (row: row) u =
+  alone (one_alone K key, 8.4).  What the type has of its own is written only with the symbol
+  that original_notation gives for u's head, else Isabelle prints it (8.4, OS 2.8).  Each form
+  gives a head for the arguments from the walk that prints its structure, applied only to
+  the form chosen: a trigger, or u's own head where the form without a structure reads back as
+  what the type has of its own and its print AST translation (original_ast_tr') writes the key
+  (printed_symbol, 8.4).
+  At a position that asks bool (at_bool: the operands after u), the candidates are as reading has
+  them there (5.10), each term wrapped by wrapped m (wrapped_term without copies, m operands).*)
+fun forms_of ctxt sources one_alone wrapped bound_names known in_structure notation at_bool
+    (row: row) u =
   let
     val thy = Proof_Context.theory_of ctxt;
     val {key, pattern, structure_var, concepts, ...} = row;
     val show = Config.get ctxt Concept_View_Step.show_concepts;
+    (*Isabelle prints u's head by itself, in a notation that is on no symbol or by its name, which
+      comes where the form without a structure would: after those of the sources, before every
+      form with an index*)
+    val by_isabelle = (notation = By_Isabelle);
+    (*whether the key may write what the type has of its own*)
+    val own_written =
+      (case notation of
+        Not_Original => true
+      | By_Isabelle => false
+      | By_Symbol name => name = key orelse not (is_symbol_key key));
+    (*the row of an original constant; an entry that reads as the constant has its own row*)
+    val is_original = null concepts andalso is_none structure_var;
   in
-    (case match_row thy row u of
+    (case if is_original andalso not own_written then NONE else match_row thy row u of
       NONE => []
     | SOME (env, slots', R') =>
         let
@@ -6112,14 +6657,16 @@ fun forms_of ctxt sources one_alone wrapped bound_names known in_structure at_bo
               SOME more => map (prop_candidate (wrapped (length args + length more)))
             | NONE => I);
           (*the candidate chosen, where it reads back as u in the form, a wrapped one with the
-            operands after u; in a written structure only where reading substitutes it on the
-            spot (5.3 d).  Printing sources have no copies.*)
+            operands after u; what the type has of its own only where own_written; in a written
+            structure only where reading substitutes it on the spot (5.3 d).  Printing sources
+            have no copies.*)
           fun reads_back form cands0 =
             let val cands = as_asked cands0 in
               (case reading_at thy key cands op_type of
                 SOME (t, g) =>
                   let val after = if is_some (#wrapped g) then the at_bool else [] in
-                    if Envir.beta_norm (Term.list_comb (t, args @ after)) aconv
+                    if (is_some (#concept g) orelse own_written) andalso
+                      Envir.beta_norm (Term.list_comb (t, args @ after)) aconv
                         Term.list_comb (u, after) andalso
                       (not in_structure orelse
                         on_the_spot form false 0 (length args) (as_one cands) (closed form t))
@@ -6131,12 +6678,12 @@ fun forms_of ctxt sources one_alone wrapped bound_names known in_structure at_bo
           fun place_of (g: candidate) =
             the_default no_place (Option.mapPartial (AList.lookup (op =) concepts) (#concept g));
           val symbol_rank = if is_symbol_key key then 0 else 1;
-          (*what the type has of its own stays itself where its print translation writes this
-            key (printed_key, 8.4)*)
+          (*what the type has of its own stays itself where its print AST translation
+            (original_ast_tr') writes this key (printed_symbol, 8.4)*)
           fun implicit (g: candidate) =
             let val h = head_of u in
               if is_none (#concept g) andalso
-                printed_key thy (dest_Const_name h) (fastype_of h) = SOME key
+                printed_symbol thy notation (fastype_of h) = SOME key
               then h else trigger_of key op_type Implicit_Form
             end;
           val bare =
@@ -6238,7 +6785,11 @@ fun forms_of ctxt sources one_alone wrapped bound_names known in_structure at_bo
                   else maps forms (below s)
                 end
                 end);
-        in if not (null bare) then bare else emptyset () @ explicit () end)
+        in
+          if not (null bare) then bare
+          else if by_isabelle then []
+          else emptyset () @ explicit ()
+        end)
   end;
 
 (* the sources where a term is printed (ruling 10) *)
@@ -6306,10 +6857,10 @@ fun printing_rows ctxt =
   | NONE => printing_table (Proof_Context.theory_of ctxt));
 
 (*Each operation that reads back as itself in some written form takes the head of the best form
-  (forms_of); one with none stays as it is, an original constant of one key by its name (8.4).
-  The structure written in that form is walked as the rest of the term, once, and there a form is
-  printed only where reading substitutes it on the spot (8.4).  Bound variables are opened while
-  walking, so that patterns match.*)
+  (forms_of); one with none stays as it is, but an original constant that would be written with a
+  symbol prints by its name (8.4).  The structure written in that form is walked as the rest of
+  the term, once, and there a form is printed only where reading substitutes it on the spot
+  (8.4).  Bound variables are opened while walking, so that patterns match.*)
 fun fold_notation ctxt rows t =
   (*no head constant of any row in t: nothing to fold (P1.1)*)
   if not (Term.exists_Const (fn (c, _) => Symtab.defined rows c) t) then t
@@ -6333,6 +6884,7 @@ and fold_rows ctxt rows t =
     val wrapped =
       Inttab.apply_unsynchronized_cache (fn m =>
         Termtab.apply_unsynchronized_cache (wrapped_term thy 0 m));
+    val notation_of = original_notation ctxt;
     (*an opened bound variable is apart from the frees that forms compare it with: those of t and
       of the sources, which keep a statement's undeclared frees and the stand-ins*)
     val used =
@@ -6368,8 +6920,9 @@ and fold_rows ctxt rows t =
               map2 (walk in_structure known) (asked_types own_type asks_nothing h args) args;
           in
             (case strip_comb u of
-              (h as Const (c, _), args) =>
+              (h as Const (c, T), args) =>
                 let
+                  val notation = notation_of c (length args);
                   (*every form that reads back; the best by its rank (6.4 "打印" steps 2 and 3)*)
                   val forms =
                     (case rows_at thy rows c (length args) of
@@ -6378,7 +6931,7 @@ and fold_rows ctxt rows t =
                         let val at_bool = asks_bool asked in
                           rs |> maps (fn (r, j) =>
                             forms_of ctxt sources one_alone wrapped bound_names known in_structure
-                              (if at_bool then SOME (drop j args) else NONE) r
+                              notation (if at_bool then SOME (drop j args) else NONE) r
                               (Term.list_comb (h, take j args))
                             |> map (fn (rank, (head, slot_args)) => (rank, (head, slot_args, j))))
                         end);
@@ -6389,7 +6942,7 @@ and fold_rows ctxt rows t =
                       (*the structure of the chosen form alone is walked*)
                       Term.list_comb (head (walk true known asks_nothing),
                         map walk_here slot_args @ map walk_here (drop j args))
-                  | [] => Term.list_comb (by_name thy h, walk_asked h args))
+                  | [] => Term.list_comb (by_name thy notation T h, walk_asked h args))
                 end
             | (h as Abs _, args) =>
                 (*one that the printer contracts (Syntax_Trans.eta_contract) is printed as its
@@ -6479,7 +7032,7 @@ fun uncheck ctxt ts =
       nothing folds, and an original constant prints by its name (8.4), so a library's print
       translation on it (\<forall>x\<le>y. P) does not apply there*)
     else if own_output ts' then
-      ts' |> (folds andalso not (own_output ts)) ? map (Term.map_aterms (by_name thy))
+      ts' |> (folds andalso not (own_output ts)) ? map (originals_by_name ctxt)
     else
       ts'
       |> folds ? map (fold_notation ctxt rows)
@@ -6501,12 +7054,7 @@ fun form_tr' ctxt key form args =
         | Emptyset_Index => Syntax.const "_concept_original"
         | Explicit_Form s => Syntax.const "_concept_index" $ s);
       val n_slots = length (filter_out is_delimiter k);
-      val before_index = length (filter_out is_delimiter (take (first_delimiter k) k));
-      fun applied operands =
-        let
-          val (args1, rest) = chop before_index operands;
-          val (args2, more) = chop (n_slots - before_index) rest;
-        in Term.list_comb (Term.list_comb (Syntax.const key, args1 @ [index] @ args2), more) end;
+      fun applied operands = Term.list_comb (Syntax.const key, with_index k index operands);
     in
       if is_binder_key k then
         (case args of
@@ -6517,18 +7065,17 @@ fun form_tr' ctxt key form args =
       else if length args >= n_slots then applied args
       else
         (case k of
-          [Term_Slot, Delimiter _, Term_Slot] => Term.list_comb (Syntax.const key $ index, args)
+          [Term_Slot, Delimiter _, Term_Slot] => applied args
         | _ =>
             (*operands of a template that binds nothing, taken by the printer's
               eta-contraction: bound variables of _abs (P1.3)*)
             let
               val xs =
-                Syntax_Trans.variant_bounds ctxt (Term.list_comb (Syntax.const key, index :: args))
+                Syntax_Trans.variant_bounds ctxt (applied args)
                   (replicate (n_slots - length args) ("x", dummyT));
-              val (args1, args2) = chop before_index (args @ map Syntax_Trans.mark_bound_body xs);
             in
               fold_rev (fn x => fn u => Syntax.const "_abs" $ Syntax_Trans.mark_bound_abs x $ u) xs
-                (Term.list_comb (Syntax.const key, args1 @ [index] @ args2))
+                (applied (args @ map Syntax_Trans.mark_bound_body xs))
             end)
     end
   else
@@ -6538,21 +7085,16 @@ fun form_tr' ctxt key form args =
     | Emptyset_Index => raise Match
     | Explicit_Form s => Term.list_comb (Syntax.const "_concept_name_index" $ Syntax.free key $ s, args));
 
-(*the marked constant of a body that prints it by its name (by_name)*)
-fun by_name_body (Const (m, _) $ Const (c, _)) =
-      if m = Lexicon.mark_const concept_by_name then SOME c else NONE
-  | by_name_body _ = NONE;
-
-(*A constant by its name: a term would meet the constant's print translation, so the term holds
-  it as a variable under this syntax constant, whose AST translation makes it the constant.*)
-val by_nameN = "_concept_by_name";
-
-fun by_name_ast_tr' _ (Ast.Variable c :: args) = Ast.mk_appl (Ast.Constant c) args
-  | by_name_ast_tr' _ _ = raise Match;
+(*the constant of a body that prints it by its name (by_name), its name marked to print so, out
+  of reach of its translations*)
+fun by_name_constant (Const (m, _) $ Const (c, T)) =
+      if m = Lexicon.mark_const concept_by_name
+      then SOME (Const (Lexicon.mark_extern c, T)) else NONE
+  | by_name_constant _ = NONE;
 
 fun notation_tr' ctxt (Abs (x, _, body) :: args) =
-      (case by_name_body body of
-        SOME c => Term.list_comb (Syntax.const by_nameN $ Syntax.free c, args)
+      (case by_name_constant body of
+        SOME c => Term.list_comb (c, args)
       | NONE => form_tr' ctxt (payload_key x) (form_of_body body) args)
   | notation_tr' _ _ = raise Match;
 
@@ -6740,8 +7282,7 @@ fun header_symbols {concept, fields, qualifiers} thy =
       let
         val x = Binding.name_of b;
         val (registered as {key, ...}, thy') =
-          register_template (Proof_Context.init_global thy)
-            {name = x, typ = T, mixfix = mx, owner = Of_Concept concept} thy;
+          register_template (Proof_Context.init_global thy) {name = x, typ = T, mixfix = mx} thy;
         val ignored =
           ignored_registration registered |> Option.map (rpair ("of the component " ^ quote x));
       in (((x, key), ignored), thy') end;
@@ -7045,7 +7586,7 @@ fun bind_symbol {concept, name, term, mixfix} thy =
   let
     val (registered as {key, ...}, thy') =
       register_template (Proof_Context.init_global thy)
-        {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
+        {name = name, typ = fastype_of term, mixfix = mixfix} thy;
     val _ = check_binding thy' {concept = concept, key = key, term = term};
   in (ignored_registration registered, declare_own {concept = concept, key = key, term = term} thy') end;
 
@@ -7083,10 +7624,9 @@ fun check_instance_binding thy {instance, instance_term = K, key, term} =
   bind_symbol*)
 fun bind_instance_symbol {instance, instance_term, name, term, mixfix} thy =
   let
-    val concept = #2 (Concept_Instance.instance_term_and_concept thy instance);
     val (registered as {key, ...}, thy') =
       register_template (Proof_Context.init_global thy)
-        {name = name, typ = fastype_of term, mixfix = mixfix, owner = Of_Concept concept} thy;
+        {name = name, typ = fastype_of term, mixfix = mixfix} thy;
     val _ =
       check_instance_binding thy' {instance = instance, instance_term = instance_term, key = key, term = term};
   in
@@ -7335,6 +7875,8 @@ fun alias_check lthy alias =
 
 val setup =
   Theory.at_begin tidy
+  #> Attrib.setup \<^binding>\<open>notation_precedence\<close> notation_precedence
+      "precedence of an overloaded notation"
   #> Context.theory_map
    (Syntax_Phases.Head_Position.add 0
       (fn (ctxt, c) => fn b => b orelse is_template (Proof_Context.theory_of ctxt) c) #>
@@ -7364,6 +7906,8 @@ val setup =
     Proof_Context.Implicit_Structure_Type.add 0 (fn (ctxt, T) => fn b =>
       b orelse is_some (concept_of_written_type ctxt T)) #>
     Syntax.New_Mixfix.add 0 (fn (ctxt, decls) => fn () => check_obsolete_usage ctxt decls) #>
+    Sign.Syntax_Declarations.add 0 syntax_declarations #>
+    Local_Syntax.Const_Declarations.add 0 local_declarations #>
     Proof_Context.Printable_Const.add 0 printable_const #>
     Proof_Context.Short_Name_Consts.add 0 short_name_consts #>
     Syntax_Phases.Term_Check_Stages.add 0 say_unmarked_structures #>
@@ -7372,6 +7916,7 @@ val setup =
     Syntax_Phases.term_uncheck 2 "concept_notation" uncheck)
   #> Sign.parse_translation [("_concept_name_index", name_index_tr)]
   #> Sign.print_translation [(Lexicon.mark_const trigger_head, notation_tr')]
-  #> Sign.print_ast_translation [(by_nameN, by_name_ast_tr')];
+  (*the theory of the package starts complete, so that those that import it alone pay nothing*)
+  #> complete_theory;
 
 end;

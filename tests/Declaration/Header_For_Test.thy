@@ -504,48 +504,6 @@ end
 \<close>
 lemma (in ab_attr) last: "?att = False" by (rule refl)
 
-text \<open>Disambiguation checks each parse tree with the right-hand sides written in, of local and
-  inherited bindings and of a where: a type constraint selects one tree, and so does the type
-  of a right-hand side.\<close>
-
-consts ab_nat :: "nat \<Rightarrow> nat" ("ABTEST _" [1000] 999)
-consts ab_bool :: "nat \<Rightarrow> bool" ("ABTEST _" [1000] 999)
-concept ab_parse = ab_arg :: nat
-  + abbrevs ?arg = ab_arg
-  + assumes local_test: "(ABTEST ?arg :: nat) = ab_arg"
-concept ab_parse_child = ab_parse
-  + assumes inherited_test: "(ABTEST ?arg :: nat) = ab_arg"
-ML \<open>
-val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_nat\<close> o Thm.prop_of)
-  [@{thm ab_parse.local_test}, @{thm ab_parse_child.inherited_test}]);
-val _ = HA.check (run_in \<^theory>
-  \<^verbatim>\<open>concept ab_bad = n :: nat + abbrevs ?x = n + assumes a: "(ABTEST ?missing :: nat) = n"\<close>)
-  "Unbound schematic variable: ?missing";
-\<close>
-
-consts ab_on_nat :: "nat \<Rightarrow> bool" ("ABARG _" [1000] 999)
-consts ab_on_bool :: "bool \<Rightarrow> bool" ("ABARG _" [1000] 999)
-concept ab_decide = ab_dn :: nat
-  + abbrevs ?dn = ab_dn
-  + assumes local_arg: "ABARG ?dn"
-  + assumes where_arg: "ABARG ?db" where ?db = "ab_dn = 0"
-concept ab_decide_child = ab_decide
-  + assumes inherited_arg: "ABARG ?dn"
-ML \<open>
-val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_on_nat\<close> o Thm.prop_of)
-  [@{thm ab_decide.local_arg}, @{thm ab_decide_child.inherited_arg}]);
-val _ = \<^assert> (HF.has_const \<^const_name>\<open>ab_on_bool\<close> (Thm.prop_of @{thm ab_decide.where_arg}));
-\<close>
-
-text \<open>Beside an ambiguous parse too, each use of a polymorphic binding has its own type.\<close>
-
-concept ab_poly = ab_m :: nat + abbrevs ?e = "[]"
-  + assumes a: "(ABTEST ab_m :: nat) = ab_m \<and> (?e :: nat list, ?e :: bool list) = ([], [])"
-  + assumes b: "(ABTEST ab_m :: nat) = ab_m \<and> (?d :: nat list, ?d :: bool list) = ([], [])"
-      where ?d = "[]"
-concept ab_poly_child = ab_poly
-  + assumes c: "(ABTEST ab_m :: nat) = ab_m \<and> (?e :: nat list, ?e :: bool list) = ([], [])"
-
 text \<open>The bindings of a concept with a type parameter, in an instance.\<close>
 
 concept 'a ab_typed = ab_g :: "'a \<Rightarrow> 'a" + abbrevs ?pair = "(ab_g, [] :: 'a list)"
@@ -645,8 +603,6 @@ val _ = \<^assert> (case Recorded.get (Context.Theory \<^theory>) of
 
 concept 'a aw_poly = "'a ab_root"
   + assumes a: "?xy = ([], [])" where ?xy = "(?xs :: nat list, ?xs :: bool list)"
-concept aw_parse = aw_n :: nat + assumes a: "(ABTEST ?arg :: nat) = aw_n" where ?arg = aw_n
-ML \<open>val _ = \<^assert> (HF.has_const \<^const_name>\<open>ab_nat\<close> (Thm.prop_of @{thm aw_parse.a}))\<close>
 
 text \<open>A right-hand side is read in the propositions only, as if written there: with the marks
   of each, and with a mark of its own. Each assumption is followed by the one in full.\<close>
@@ -704,5 +660,60 @@ in
     [([[]], [["w"]])]);
 end;
 \<close>
+
+
+section \<open>Several parse trees\<close>
+
+text \<open>Two constants with one notation give two parse trees where the option \<open>overloaded_syntax\<close>
+  is off: to the end of this theory.\<close>
+
+declare [[overloaded_syntax = false]]
+
+text \<open>Disambiguation checks each parse tree with the right-hand sides written in, of local and
+  inherited bindings and of a where: a type constraint selects one tree, and so does the type
+  of a right-hand side.\<close>
+
+consts ab_nat :: "nat \<Rightarrow> nat" ("ABTEST _" [1000] 999)
+consts ab_bool :: "nat \<Rightarrow> bool" ("ABTEST _" [1000] 999)
+concept ab_parse = ab_arg :: nat
+  + abbrevs ?arg = ab_arg
+  + assumes local_test: "(ABTEST ?arg :: nat) = ab_arg"
+concept ab_parse_child = ab_parse
+  + assumes inherited_test: "(ABTEST ?arg :: nat) = ab_arg"
+ML \<open>
+val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_nat\<close> o Thm.prop_of)
+  [@{thm ab_parse.local_test}, @{thm ab_parse_child.inherited_test}]);
+val _ = HA.check (run_in \<^theory>
+  \<^verbatim>\<open>concept ab_bad = n :: nat + abbrevs ?x = n + assumes a: "(ABTEST ?missing :: nat) = n"\<close>)
+  "Unbound schematic variable: ?missing";
+\<close>
+
+consts ab_on_nat :: "nat \<Rightarrow> bool" ("ABARG _" [1000] 999)
+consts ab_on_bool :: "bool \<Rightarrow> bool" ("ABARG _" [1000] 999)
+concept ab_decide = ab_dn :: nat
+  + abbrevs ?dn = ab_dn
+  + assumes local_arg: "ABARG ?dn"
+  + assumes where_arg: "ABARG ?db" where ?db = "ab_dn = 0"
+concept ab_decide_child = ab_decide
+  + assumes inherited_arg: "ABARG ?dn"
+ML \<open>
+val _ = \<^assert> (forall (HF.has_const \<^const_name>\<open>ab_on_nat\<close> o Thm.prop_of)
+  [@{thm ab_decide.local_arg}, @{thm ab_decide_child.inherited_arg}]);
+val _ = \<^assert> (HF.has_const \<^const_name>\<open>ab_on_bool\<close> (Thm.prop_of @{thm ab_decide.where_arg}));
+\<close>
+
+text \<open>Beside an ambiguous parse too, each use of a polymorphic binding has its own type.\<close>
+
+concept ab_poly = ab_m :: nat + abbrevs ?e = "[]"
+  + assumes a: "(ABTEST ab_m :: nat) = ab_m \<and> (?e :: nat list, ?e :: bool list) = ([], [])"
+  + assumes b: "(ABTEST ab_m :: nat) = ab_m \<and> (?d :: nat list, ?d :: bool list) = ([], [])"
+      where ?d = "[]"
+concept ab_poly_child = ab_poly
+  + assumes c: "(ABTEST ab_m :: nat) = ab_m \<and> (?e :: nat list, ?e :: bool list) = ([], [])"
+
+text \<open>The where of a clause\<close>
+
+concept aw_parse = aw_n :: nat + assumes a: "(ABTEST ?arg :: nat) = aw_n" where ?arg = aw_n
+ML \<open>val _ = \<^assert> (HF.has_const \<^const_name>\<open>ab_nat\<close> (Thm.prop_of @{thm aw_parse.a}))\<close>
 
 end

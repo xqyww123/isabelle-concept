@@ -10,11 +10,11 @@ fun check name b = if b then () else error ("Template_Test: failed: " ^ name);
 
 fun register name typ mx thy =
   #2 (Concept_Notation.register_template (Proof_Context.init_global thy)
-    {name = name, typ = typ, mixfix = mx, owner = Concept_Notation.Of_Concept "test"} thy);
+    {name = name, typ = typ, mixfix = mx} thy);
 
 fun registered name typ mx thy =
   #1 (Concept_Notation.register_template (Proof_Context.init_global thy)
-    {name = name, typ = typ, mixfix = mx, owner = Concept_Notation.Of_Concept "test"} thy);
+    {name = name, typ = typ, mixfix = mx} thy);
 
 val binT = \<^typ>\<open>'a \<Rightarrow> 'a \<Rightarrow> 'a\<close>;
 fun infixl_ s p = Infixl (Input.string s, p, Position.no_range);
@@ -213,8 +213,43 @@ val _ = check "its key" (key = "_infix_otimes");
 val _ = check "its own priorities" (#priorities own = [66, 65] andalso #priority own = 65);
 val _ = check "the priorities in force"
   (#priorities (#template in_force) = [70, 71] andalso #priority (#template in_force) = 70);
-val _ = check "who owns the template in force"
-  (#owner in_force = Concept_Notation.Of_Concept "test");
+val _ = check "the template in force is an annotation's"
+  (#owner in_force = Concept_Notation.Of_Annotation);
+\<close>
+
+text \<open>A template has the symbols of its annotation, not its text, which is made where a symbol is
+  declared and where a message quotes the annotation.\<close>
+
+ML \<open>
+fun own_template text =
+  #own (registered "diam" binT (Mixfix (Input.string text, [60, 61], 60, Position.no_range)) thy);
+val _ = check "two spellings of one layout are one template"
+  (own_template "(2_ \<diamondop>/ _)" = own_template "(\<open>indent=2\<close>_ \<diamondop>/ _)");
+val _ = check "another layout is another template"
+  (own_template "(2_ \<diamondop>/ _)" <> own_template "(_ \<diamondop>/ _)");
+
+(*every production of a logical constant in Main: the text of its symbols is read as them*)
+fun symbols (Syntax_Ext.XProd (_, xsymbs, _, _)) =
+  xsymbs |> map
+    (fn Syntax_Ext.Argument (s, p) => Syntax_Ext.Argument (if s = "index" then s else "", p)
+      | xsymb => xsymb);
+fun text_of (Syntax_Ext.XProd (_, xsymbs, _, _)) =
+  Concept_Notation.template_text "\<index>" xsymbs;
+fun read_back (xprod as Syntax_Ext.XProd (_, xsymbs, _, p)) =
+  let
+    val ps = xsymbs |> map_filter
+      (fn Syntax_Ext.Argument (s, p) => if s = "index" then NONE else SOME p | _ => NONE);
+    val mx = Mixfix (Input.string (text_of xprod), ps, p, Position.no_range);
+    val decl = (Lexicon.mark_const "c", Mixfix.default_constraint \<^context> mx, mx);
+    val Syntax_Ext.Syn_Ext {xprods, ...} = Mixfix.syn_ext_consts \<^context> [] [decl];
+  in map symbols xprods = [symbols xprod] end;
+val constants_of_main =
+  Sign.syntax_of (Context.get_theory {long = false} thy "Main")
+  |> Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, c, _) =>
+      Lexicon.is_const (perhaps (try (unprefix (Lexicon.mark_indexed ""))) c));
+val wrong = filter_out (fn xprod => the_default false (try read_back xprod)) constants_of_main;
+val _ = check ("the texts read as other symbols: " ^ commas_quote (map text_of wrong))
+  (not (null constants_of_main) andalso null wrong);
 \<close>
 
 text \<open>The right-hand side of a rule has no positions: the translation still gets its arguments
@@ -240,10 +275,10 @@ fun originals_of mx typ =
   let
     val ({in_force, ...}, thy') =
       Concept_Notation.register_template (Proof_Context.init_global thy)
-        {name = "c", typ = typ, mixfix = mx, owner = Concept_Notation.Of_Concept "test"} thy;
+        {name = "c", typ = typ, mixfix = mx} thy;
     fun count thy c =
-      length (#1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = Lexicon.mark_const c)
-        (Sign.syntax_of thy)));
+      length (Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = Lexicon.mark_const c)
+        (Sign.syntax_of thy));
   in map (fn c => (c, count thy c - count thy' c)) (#originals in_force) end;
 
 val _ = check "+" (originals_of (infixl_ "+" 65) binT = [(\<^const_name>\<open>plus\<close>, 2)]);
@@ -277,6 +312,12 @@ val _ = check "a binder of Isabelle is reserved"
   (message (fn () => registered "c" \<^typ>\<open>('a \<Rightarrow> bool) \<Rightarrow> bool\<close>
       (Binder (Input.string "\<forall>", 10, 10, Position.no_range)) thy) =
     SOME "Notation \"\<forall> _. _\" is reserved and cannot be used for user constants");
+(*and so is the notation of a constant on propositions of Pure
+  (2.3 of ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md)*)
+val _ = check "=simp=> is reserved"
+  (message (fn () =>
+      registered "c" \<^typ>\<open>bool \<Rightarrow> bool \<Rightarrow> bool\<close> (infixr_ "=simp=>" 1) thy) =
+    SOME "Notation \"=simp=>\" is reserved and cannot be used for user constants");
 \<close>
 
 setup \<open>register "mult" binT (infixl_ "*" 70) #> register "sub" binT (infixl_ "-" 65)\<close>
