@@ -281,37 +281,38 @@ fun compose ctxt match subgoal rule i st =
 
 (** what the user is told about the limit on the goals of a call **)
 
-fun searching n = "searching " ^ string_of_int n ^ (if n = 1 then " goal" else " goals");
-
-fun increase n =
-  "(please increase it by \"declare [[concept_fact_goal_limit = " ^ string_of_int (2 * n) ^ "]]\")";
-
-fun gave_up ctxt =
-  let val n = Config.get ctxt Concept_Search.goal_limit
-  in "gave up after " ^ searching n ^ " " ^ increase n end;
+fun gave_up searching = "gave up after " ^ searching;
 
 (*outputs: what the caller hands to the user*)
-fun stopped_collecting ctxt outputs =
+fun stopped_collecting outputs searching =
+  "stopped collecting alternative solutions after " ^ searching ^ ", so " ^ outputs ^
+  " may not be the weakest and may thus be unprovable";
+
+(*what happened, one of the two above; the rules that may loop, the likely reason; and last how to
+  raise the limit*)
+fun at_goal_limit ctxt way happened =
   let val n = Config.get ctxt Concept_Search.goal_limit in
-    "stopped collecting alternative solutions after " ^ searching n ^ ", so " ^ outputs ^
-    " may not be the weakest and may thus be unprovable " ^ increase n
+    happened ("searching " ^ string_of_int n ^ (if n = 1 then " goal" else " goals")) ^
+    Concept_Search.may_loop ctxt way ^
+    "\nIf you are sure that a larger search is needed, increase the limit by \
+      \\"declare [[concept_fact_goal_limit = " ^ string_of_int (2 * n) ^ "]]\""
   end;
 
 (*the rule of a search on a subgoal, and what the user is told of the limit, where the position
-  is visible: with the rules that may loop*)
+  is visible*)
 fun told {warn_goal_limit} ctxt (result, way) =
   let
-    fun warn text =
+    fun warn happened =
       if warn_goal_limit andalso Context_Position.is_visible ctxt
-      then warning ("Tactic concept_fact " ^ text ^ Concept_Search.may_loop ctxt way)
+      then warning ("Tactic concept_fact " ^ at_goal_limit ctxt way happened)
       else ();
   in
     (case result of
       Intro.Found {value, cut_short} =>
-        (if cut_short then warn (stopped_collecting ctxt "the proof obligations it outputs")
+        (if cut_short then warn (stopped_collecting "the proof obligations it outputs")
          else ();
          SOME value)
-    | Intro.Failed Intro.Stopped => (warn (gave_up ctxt); NONE)
+    | Intro.Failed Intro.Stopped => (warn gave_up; NONE)
     | Intro.Failed _ => NONE)
   end;
 
@@ -745,21 +746,21 @@ fun prove_prop ctxt (prop, pos) =
     val subgoal = Thm.term_of (Thm.rhs_of hhf);
     val (result, way, report) =
       prove_subgoal {max_distance = NONE, maxidx = Term.maxidx_of_term prop} ctxt subgoal;
-    fun may_loop () = Concept_Search.may_loop ctxt way;
   in
     (case result of
       Intro.Found {value, cut_short} =>
         (if cut_short andalso Context_Position.is_visible ctxt then
           warning
-            ("concept_fact " ^ stopped_collecting ctxt "the premises of the theorem it returns" ^
-              may_loop ())
+            ("concept_fact " ^
+              at_goal_limit ctxt way
+                (stopped_collecting "the premises of the theorem it returns"))
          else ();
          (*behind the conditions that are left, P as it was written*)
          Conv.fconv_rule
            (Conv.concl_conv (Thm.nprems_of value - Logic.count_prems subgoal)
              (K (Thm.symmetric hhf))) value |> tap (fn _ => report ()))
     | Intro.Failed Intro.No_Plan => (report (); fail "")
-    | Intro.Failed Intro.Stopped => fail (": it " ^ gave_up ctxt ^ may_loop ())
+    | Intro.Failed Intro.Stopped => fail (": it " ^ at_goal_limit ctxt way gave_up)
     | Intro.Failed Intro.Not_Concept_Goal =>
         fail
           (if null (Logic.strip_assums_hyp subgoal) then ": it is not a concept fact"

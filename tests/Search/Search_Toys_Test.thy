@@ -7733,11 +7733,12 @@ ML \<open>
         cache)
       (SOME
         ["failed; goals 10001; steps 0; closings 0 held, 0 open; searches 1",
-         "  told | warning: Tactic concept_fact gave up after searching 10000 goals (please" ^
-          " increase it by \"declare [[concept_fact_goal_limit = 20000]]\")",
+         "  told | warning: Tactic concept_fact gave up after searching 10000 goals",
          "  told | warning: The following rules may loop:",
          "  told | warning: \"\<lbrakk>fj_s1c ?a; tc (fj_f (fj_L ?a))\<rbrakk> \<Longrightarrow> tc (fj_f ?a)\"",
-         "  told | warning: \"\<lbrakk>fj_s2c ?a; tc (fj_f (fj_R ?a))\<rbrakk> \<Longrightarrow> tc (fj_f ?a)\""]);
+         "  told | warning: \"\<lbrakk>fj_s2c ?a; tc (fj_f (fj_R ?a))\<rbrakk> \<Longrightarrow> tc (fj_f ?a)\"",
+         "  told | warning: If you are sure that a larger search is needed, increase the limit by" ^
+          " \"declare [[concept_fact_goal_limit = 20000]]\""]);
 
   (*EWC 6.15 row 2: the attribute concept_fact on the proposition tc (fj_f T).  No mutation of the
     kernel in the survey changes it: it pins the package's outcome.*)
@@ -7748,9 +7749,10 @@ ML \<open>
         cache)
       (SOME
         ["error: concept_fact could not prove \"tc (fj_f T)\": it gave up after searching" ^
-          " 10000 goals (please increase it by \"declare [[concept_fact_goal_limit =" ^
-          " 20000]]\") The following rules may loop: \"\<lbrakk>fj_s1c ?a; tc (fj_f (fj_L ?a))\<rbrakk> \<Longrightarrow> tc" ^
-          " (fj_f ?a)\" \"\<lbrakk>fj_s2c ?a; tc (fj_f (fj_R ?a))\<rbrakk> \<Longrightarrow> tc (fj_f ?a)\"; goals 10001;" ^
+          " 10000 goals The following rules may loop: \"\<lbrakk>fj_s1c ?a; tc (fj_f (fj_L ?a))\<rbrakk> \<Longrightarrow> tc" ^
+          " (fj_f ?a)\" \"\<lbrakk>fj_s2c ?a; tc (fj_f (fj_R ?a))\<rbrakk> \<Longrightarrow> tc (fj_f ?a)\" If you are" ^
+          " sure that a larger search is needed, increase the limit by \"declare" ^
+          " [[concept_fact_goal_limit = 20000]]\"; goals 10001;" ^
           " steps 0; closings 0 held, 0 open; searches 1"]);
 \<close>
 

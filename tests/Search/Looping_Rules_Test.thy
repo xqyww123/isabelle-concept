@@ -95,6 +95,10 @@ proof -
     val ctxt = Context_Position.set_visible true \<^context>;
     fun limited n = Config.put Concept_Search.goal_limit n ctxt;
     val clean = Looping.without_positions o Protocol_Message.clean_output;
+    (*the last line of what the user is told*)
+    fun larger n =
+      "If you are sure that a larger search is needed, increase the limit by \
+        \\"declare [[concept_fact_goal_limit = " ^ string_of_int n ^ "]]\"";
 
     (*the first state of the tactic on a goal, within a limit on the goals, and what it warns
       of*)
@@ -127,58 +131,66 @@ proof -
 
     (*two rules that loop, nothing found: both are named, the one applied more often first*)
     val gave_up_on_gs =
-      ["Tactic concept_fact gave up after searching 40 goals (please increase it by \"declare [[concept_fact_goal_limit = 80]]\")",
+      ["Tactic concept_fact gave up after searching 40 goals",
       "The following rules may loop:",
       "  \"m (gs (gh ?X)) \<Longrightarrow> m (gs ?X)\"<here>",
-      "  \"m (gs (gk ?X)) \<Longrightarrow> m (gs ?X)\"<here>"];
+      "  \"m (gs (gk ?X)) \<Longrightarrow> m (gs ?X)\"<here>",
+      larger 80];
     val _ = Looping.expect "the tactic on m (gs X), 40 goals" gave_up_on_gs (tactic 40 "m (gs X)");
     val _ =
       Looping.expect "the attribute on m (gs X), 40 goals"
-        ["error: concept_fact could not prove \"m (gs X)\": it gave up after searching 40 goals (please increase it by \"declare [[concept_fact_goal_limit = 80]]\")",
+        ["error: concept_fact could not prove \"m (gs X)\": it gave up after searching 40 goals",
         "The following rules may loop:",
         "  \"m (gs (gh ?X)) \<Longrightarrow> m (gs ?X)\"<here>",
-        "  \"m (gs (gk ?X)) \<Longrightarrow> m (gs ?X)\"<here>"]
+        "  \"m (gs (gk ?X)) \<Longrightarrow> m (gs ?X)\"<here>",
+        larger 80]
         (attribute 40 "m (gs X)");
     (*one rule that loops, without a condition, beside a rule that leaves one: the loop is
       taken first, and the search gives up*)
     val _ =
       Looping.expect "the tactic on m (gl X), 20 goals"
-        ["Tactic concept_fact gave up after searching 20 goals (please increase it by \"declare [[concept_fact_goal_limit = 40]]\")",
+        ["Tactic concept_fact gave up after searching 20 goals",
         "The following rule may loop:",
-        "  \"m (gl (gh ?X)) \<Longrightarrow> m (gl ?X)\"<here>"]
+        "  \"m (gl (gh ?X)) \<Longrightarrow> m (gl ?X)\"<here>",
+        larger 40]
         (tactic 20 "m (gl X)");
     val _ =
       Looping.expect "the attribute on m (gl X), 20 goals"
-        ["error: concept_fact could not prove \"m (gl X)\": it gave up after searching 20 goals (please increase it by \"declare [[concept_fact_goal_limit = 40]]\")",
+        ["error: concept_fact could not prove \"m (gl X)\": it gave up after searching 20 goals",
         "The following rule may loop:",
-        "  \"m (gl (gh ?X)) \<Longrightarrow> m (gl ?X)\"<here>"]
+        "  \"m (gl (gh ?X)) \<Longrightarrow> m (gl ?X)\"<here>",
+        larger 40]
         (attribute 20 "m (gl X)");
     (*a rule that loops, leaving a condition that is tried at its Done: the loop comes first,
       and the search gives up*)
     val _ =
       Looping.expect "the tactic on m (lb X), 6 goals"
-        ["Tactic concept_fact gave up after searching 6 goals (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        ["Tactic concept_fact gave up after searching 6 goals",
         "The following rule may loop:",
-        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
+        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>",
+        larger 12]
         (tactic 6 "m (lb X)");
     (*the same loop after the first solution: found, the collecting cut short*)
     val _ =
       Looping.expect "the tactic on m (lf X), 6 goals"
-        ["Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        ["Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable",
         "The following rule may loop:",
-        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
+        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>",
+        larger 12]
         (tactic 6 "m (lf X)");
     val _ =
       Looping.expect "the attribute on m (lf X), 6 goals"
         ["theorem, premises: 1",
-        "concept_fact stopped collecting alternative solutions after searching 6 goals, so the premises of the theorem it returns may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        "concept_fact stopped collecting alternative solutions after searching 6 goals, so the premises of the theorem it returns may not be the weakest and may thus be unprovable",
         "The following rule may loop:",
-        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
+        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>",
+        larger 12]
         (attribute 6 "m (lf X)");
-    (*no rule stands twice on the way: nothing is added*)
+    (*no rule stands twice on the way: none is named*)
     val _ =
       Looping.expect "the tactic on m (lw X), 3 goals"
-        ["Tactic concept_fact gave up after searching 3 goals (please increase it by \"declare [[concept_fact_goal_limit = 6]]\")"]
+        ["Tactic concept_fact gave up after searching 3 goals",
+        larger 6]
         (tactic 3 "m (lw X)");
 
     (*a premise of the subgoal that loops: the bound on leaps ends it, nothing is said*)
@@ -274,9 +286,10 @@ proof -
     val _ =
       Looping.expect "the tactic on m (lf ?Y) with the premise m (lf X), no instantiation, 6 goals"
         ["open",
-        "Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable (please increase it by \"declare [[concept_fact_goal_limit = 12]]\")",
+        "Tactic concept_fact stopped collecting alternative solutions after searching 6 goals, so the proof obligations it outputs may not be the weakest and may thus be unprovable",
         "The following rule may loop:",
-        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>"]
+        "  \"\<lbrakk>m (lb (gh ?X)); lbcond2 ?X\<rbrakk> \<Longrightarrow> m (lb ?X)\"<here>",
+        larger 12]
         (outcome_at 6 {instantiate = false, conditions = true} lf_premise);
     val _ =
       Looping.expect "the tactic on m (lf ?Y) with the premise m (lf X), 6 goals"
