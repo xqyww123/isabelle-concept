@@ -171,12 +171,6 @@ concept 'a relation_op = compare_op :: "'a \<Rightarrow> 'a \<Rightarrow> bool" 
 concept 'a first_op = "'a base_op" + r: "'a relation_op"
   where compare_op = "\<lambda>x y. x \<in> elems"
 
-text \<open>one syntax of two constants: two parse trees\<close>
-
-consts
-  quote_nat :: "nat \<Rightarrow> nat"  (\<open>\<lblot>_\<rblot>\<close>)
-  quote_bool :: "bool \<Rightarrow> bool"  (\<open>\<lblot>_\<rblot>\<close>)
-
 context group
 begin
 ML \<open>val group_ctxt = \<^context>;\<close>
@@ -561,42 +555,6 @@ val _ = check "the same constructor outside a case: read"
 \<close>
 
 
-section \<open>Several parse trees (5.11 item 8)\<close>
-
-ML \<open>
-val ctxt = \<^context>;
-val quote_nat = \<^const_name>\<open>quote_nat\<close> and quote_bool = \<^const_name>\<open>quote_bool\<close>;
-fun term_heads rs = map (fn (t, _) => head t) rs;
-
-val rs = search ctxt "\<lblot>?n\<rblot>";
-val _ = record ctxt "\<lblot>?n\<rblot>" rs;
-val _ = check "two trees that check: two results"
-  (length rs = 2 andalso eq_set (op =) (term_heads rs, [quote_nat, quote_bool]));
-val _ = check "two trees: the same list in each read"
-  (eq_list same (rs, search ctxt "\<lblot>?n\<rblot>"));
-val _ = check "one tree that checks: one result"
-  (term_heads (search ctxt "\<lblot>(?n::nat)\<rblot>") = [quote_nat]);
-(*the tree of bool passes Pure's check, but leaves * no candidate*)
-val s = "\<lblot>?n\<rblot> * (?x::nat)";
-val rs = search ctxt s;
-val _ = record ctxt s rs;
-val _ = check "two trees that check, one keeps a candidate at each placeholder: its result alone"
-  (case rs of
-    [(t, _)] => has_const quote_nat t andalso not (has_const quote_bool t)
-  | _ => false);
-val s = "\<lblot>(?n::int)\<rblot>";
-val m = message (fn () => search ctxt s);
-val _ = keep ("no tree checks: " ^ s) m;
-val _ = keep "the location's reader on it"
-  (message (fn () => Proof_Context.read_term_pattern ctxt (text s)));
-val _ = check "no tree checks: an error" (is_some m);
-(*where no tree checks, the only checks are Pure's own of the trees*)
-val _ = check "no tree checks: no check but Pure's"
-  (checks_of (fn ctxt' => search ctxt' s) ctxt =
-    checks_of (fn ctxt' => Proof_Context.read_term_pattern ctxt' (text s)) ctxt);
-\<close>
-
-
 section \<open>Errors (5.11 item 7, 12.2)\<close>
 
 ML \<open>
@@ -615,16 +573,6 @@ val _ = check "a name: the first line alone, no line for a variable"
 val _ = check "one paragraph for each, in the order of the text"
   (error_of "(?b::bool) * (?x::real) = ?z \<and> inv (?c::bool) = (?r::real)" =
     SOME (no_fit ^ "\n\n" ^ no_fit_inv));
-val m = error_of "(\<lblot>?n\<rblot>, (?b::bool) * (?x::real))";
-val _ = check "two trees that check, neither keeps a candidate: the paragraph once"
-  (m = SOME no_fit);
-(*the tree of nat leaves only the second * without a candidate, the tree of bool both*)
-val no_fit_int =
-  "Notation \"*\" (line 1) cannot be resolved: no candidate fits its type \"bool \<Rightarrow> int \<Rightarrow> int\"";
-val m = error_of "(\<lblot>?n\<rblot> * (?x::real), (?b::bool) * (?y::int))";
-val _ = check
-  "two trees that check, neither keeps a candidate: each paragraph once, in the order of the text"
-  (m = SOME (no_fit ^ "\n\n" ^ no_fit_int));
 
 (*a written structure: the texts of 12.2 as they are, with their candidates*)
 val m = error_of "(?b::bool) *\<^bsub>?G\<^esub> (?x::real)";
@@ -759,19 +707,6 @@ val _ = check "T11 Isabelle's type error: the part's placeholder as written"
   (is_some m andalso String.isSubstring "?x * ?y" (the m) andalso
     not (String.isSubstring "placeholder" (the m)));
 
-(*T12: Pure's checks of the parse trees write placeholders and disturb nothing*)
-val s = "(\<lblot>?n\<rblot> * (?z::nat), CHECKED (?x * ?y))";
-val rs = search ctxt s;
-val _ = record ctxt s rs;
-val _ = check "T12 two trees and a CHECKED part: the result of the tree of nat, two entries"
-  (case rs of
-    [(t, places)] =>
-      has_const quote_nat t andalso not (has_const quote_bool t) andalso length places = 2
-  | _ => false);
-val rs' = search ctxt s;
-val _ = check "T12 a second read: the same list" (eq_list same (rs, rs'));
-val _ = check "T12 a second read: numbered alike" (rs = rs');
-
 (*a check made during parsing in each of two parts: their instance's parameters share no
   variable*)
 val _ = check "two CHECKED parts with an instance's entry: the parameters share no variable"
@@ -856,6 +791,77 @@ val _ = check "outside every block * reads as times, as before"
   (case Proof_Context.read_term_pattern \<^context> "?x * ?y" of
     Const (d, _) $ Var (("x", 0), _) $ Var (("y", 0), _) => d = \<^const_name>\<open>times\<close>
   | _ => false);
+\<close>
+
+
+section \<open>Several parse trees (5.11 item 8)\<close>
+
+text \<open>One syntax of two constants gives two parse trees where the option \<open>overloaded_syntax\<close> is
+  off: to the end of this theory.\<close>
+
+declare [[overloaded_syntax = false]]
+
+consts
+  quote_nat :: "nat \<Rightarrow> nat"  (\<open>\<lblot>_\<rblot>\<close>)
+  quote_bool :: "bool \<Rightarrow> bool"  (\<open>\<lblot>_\<rblot>\<close>)
+
+ML \<open>
+val ctxt = \<^context>;
+fun error_of s = let val m = message (fn () => search ctxt s) in keep s m; m end;
+val quote_nat = \<^const_name>\<open>quote_nat\<close> and quote_bool = \<^const_name>\<open>quote_bool\<close>;
+fun term_heads rs = map (fn (t, _) => head t) rs;
+
+val rs = search ctxt "\<lblot>?n\<rblot>";
+val _ = record ctxt "\<lblot>?n\<rblot>" rs;
+val _ = check "two trees that check: two results"
+  (length rs = 2 andalso eq_set (op =) (term_heads rs, [quote_nat, quote_bool]));
+val _ = check "two trees: the same list in each read"
+  (eq_list same (rs, search ctxt "\<lblot>?n\<rblot>"));
+val _ = check "one tree that checks: one result"
+  (term_heads (search ctxt "\<lblot>(?n::nat)\<rblot>") = [quote_nat]);
+(*the tree of bool passes Pure's check, but leaves * no candidate*)
+val s = "\<lblot>?n\<rblot> * (?x::nat)";
+val rs = search ctxt s;
+val _ = record ctxt s rs;
+val _ = check "two trees that check, one keeps a candidate at each placeholder: its result alone"
+  (case rs of
+    [(t, _)] => has_const quote_nat t andalso not (has_const quote_bool t)
+  | _ => false);
+val s = "\<lblot>(?n::int)\<rblot>";
+val m = message (fn () => search ctxt s);
+val _ = keep ("no tree checks: " ^ s) m;
+val _ = keep "the location's reader on it"
+  (message (fn () => Proof_Context.read_term_pattern ctxt (text s)));
+val _ = check "no tree checks: an error" (is_some m);
+(*where no tree checks, the only checks are Pure's own of the trees*)
+val _ = check "no tree checks: no check but Pure's"
+  (checks_of (fn ctxt' => search ctxt' s) ctxt =
+    checks_of (fn ctxt' => Proof_Context.read_term_pattern ctxt' (text s)) ctxt);
+
+(*errors (5.11 item 7, 12.2)*)
+val m = error_of "(\<lblot>?n\<rblot>, (?b::bool) * (?x::real))";
+val _ = check "two trees that check, neither keeps a candidate: the paragraph once"
+  (m = SOME no_fit);
+(*the tree of nat leaves only the second * without a candidate, the tree of bool both*)
+val no_fit_int =
+  "Notation \"*\" (line 1) cannot be resolved: no candidate fits its type \"bool \<Rightarrow> int \<Rightarrow> int\"";
+val m = error_of "(\<lblot>?n\<rblot> * (?x::real), (?b::bool) * (?y::int))";
+val _ = check
+  "two trees that check, neither keeps a candidate: each paragraph once, in the order of the text"
+  (m = SOME (no_fit ^ "\n\n" ^ no_fit_int));
+
+(*T12: Pure's checks of the parse trees write placeholders and disturb nothing*)
+val s = "(\<lblot>?n\<rblot> * (?z::nat), CHECKED (?x * ?y))";
+val rs = search ctxt s;
+val _ = record ctxt s rs;
+val _ = check "T12 two trees and a CHECKED part: the result of the tree of nat, two entries"
+  (case rs of
+    [(t, places)] =>
+      has_const quote_nat t andalso not (has_const quote_bool t) andalso length places = 2
+  | _ => false);
+val rs' = search ctxt s;
+val _ = check "T12 a second read: the same list" (eq_list same (rs, rs'));
+val _ = check "T12 a second read: numbered alike" (rs = rs');
 \<close>
 
 end

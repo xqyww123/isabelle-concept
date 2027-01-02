@@ -32,8 +32,8 @@ val _ = check "the indexed constant is recorded" (#indexed reg = [\<^const_name>
 val _ = check "no original constant" (null (#originals reg));
 val indexed_target = Lexicon.mark_indexed (Lexicon.mark_const \<^const_name>\<open>mmul\<close>);
 val _ = check "the indexed productions are gone"
-  (null (#1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target)
-    (Sign.syntax_of thy))));
+  (null (Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = indexed_target)
+    (Sign.syntax_of thy)));
 val _ = check "its rules are gone"
   (null (Syntax.parse_rules (Sign.syntax_of thy) indexed_target));
 \<close>

@@ -644,12 +644,14 @@ ML \<open>
 
 text \<open>A header with a where clause is parsed once before the views exist, as a trial reading
   that is not visible: the warning of an ambiguous parse comes once, and a variable of a for is
-  defined once, by the reading that is kept.\<close>
+  defined once, by the reading that is kept.  Two constants with one notation give two parse
+  trees, as the option \<open>overloaded_syntax\<close> is off.\<close>
 
 ML \<open>
   local
     val text =
-      "consts amb1 :: \"nat \<Rightarrow> nat\" amb2 :: \"bool \<Rightarrow> bool\"\n\
+      "declare [[overloaded_syntax = false]]\n\
+      \consts amb1 :: \"nat \<Rightarrow> nat\" amb2 :: \"bool \<Rightarrow> bool\"\n\
       \notation amb1 (\<open>AMB _\<close> [100] 100) and amb2 (\<open>AMB _\<close> [100] 100)\n\
       \concept 'a am0 = carrier :: \"'a set\"\n\
       \concept 'a am = carrier :: \"'a set\" + M: \"'a am0\" where carrier = carrier\n\

@@ -12,7 +12,7 @@ fun check name b = if b then () else error ("Indexed_Two_Merge_After: failed: " 
 val thy = \<^theory>;
 val target = Lexicon.mark_indexed (Lexicon.mark_const \<^const_name>\<open>nmul\<close>);
 fun productions_of thy =
-  #1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = target) (Sign.syntax_of thy));
+  Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = target) (Sign.syntax_of thy);
 val _ = check "only the productions of the other key stay"
   (eq_set (op =) (map Concept_Notation.key_of_xprod (productions_of thy),
     [[Concept_Notation.Term_Slot, Concept_Notation.Delimiter "\<boxplus>", Concept_Notation.Term_Slot],

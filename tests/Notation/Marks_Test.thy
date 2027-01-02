@@ -2489,92 +2489,6 @@ val _ = check "not for fun"
 \<close>
 
 
-section \<open>Bindings in the parse-time disambiguation (4.7, 9.1, §14 item 91)\<close>
-
-text \<open>Where a text has several parse trees, each tree is checked alone with the bindings substituted,
-  so a text with bindings reads as the text written out.  \<open>\<boxplus>\<close>, \<open>PICK\<close> and \<open>TEST\<close> are each
-  written for two constants: a text with one of them has two parse trees.\<close>
-
-definition dn :: "nat \<Rightarrow> nat \<Rightarrow> nat" where "dn x y = x + y"
-definition di :: "int \<Rightarrow> int \<Rightarrow> int" where "di x y = x + y"
-notation dn (infixl \<open>\<boxplus>\<close> 65) and di (infixl \<open>\<boxplus>\<close> 65)
-
-definition pick_nat :: "'a \<times> nat \<Rightarrow> bool" where "pick_nat p = True"
-definition pick_int :: "'a \<times> int \<Rightarrow> bool" where "pick_int p = True"
-notation pick_nat (\<open>PICK _\<close> [1000] 999) and pick_int (\<open>PICK _\<close> [1000] 999)
-
-definition test_mg :: "nat mg \<Rightarrow> bool" where "test_mg K = True"
-definition test_nat :: "nat \<Rightarrow> bool" where "test_nat n = True"
-notation test_mg (\<open>TEST _\<close> [1000] 999) and test_nat (\<open>TEST _\<close> [1000] 999)
-
-inductive dr :: "nat \<Rightarrow> bool" where
-  a: "dr n" if "?a \<boxplus> ?a = ?a" abbrevs ?a = "0::nat"
-
-ML \<open>
-val ctxt = \<^context>;
-val thy = \<^theory>;
-fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
-val _ = check "the type of a binding chooses the parse tree of a rule"
-  (same_rule @{thm dr.a} "dn 0 0 = (0::nat) \<Longrightarrow> dr n");
-val _ = check "control: a binding without a type leaves the rule ambiguous"
-  (case run thy ("inductive dr2 :: \"nat \<Rightarrow> bool\" where " ^
-      "\"dr2 n\" if \"?a \<boxplus> ?a = ?a\" abbrevs ?a = \"x\"") of
-    SOME msg => String.isSubstring "2 terms are type correct" msg
-  | NONE => false);
-val _ = check "Specification.parse_prop_abbrevs: the type of a binding chooses the parse tree"
-  (Syntax.check_prop ctxt (Specification.parse_prop_abbrevs ctxt [(("a", 0), "0::nat")] "?a \<boxplus> ?a = ?a")
-    aconv Syntax.read_prop ctxt "(0::nat) \<boxplus> 0 = 0");
-
-(*the mark in another proposition: no tree sees it, as written out; a binding no longer hides its
-  right-hand side from the trees*)
-val statement = "lemma fixes G :: \"'a grp\" and x y :: 'a ";
-fun no_tree_well_formed text =
-  (case run thy (statement ^ text) of
-    SOME msg => String.isPrefix "Ambiguous input" msg andalso
-      String.isSubstring "no implicit structure here provides it" msg
-  | NONE => false);
-val _ = check "control: written out, a mark in another proposition leaves no tree well-formed"
-  (no_tree_well_formed
-    "assumes \"grp G \<lbrakk>structure\<rbrakk>\" shows \"PICK (x \<otimes> y, 0::nat)\" oops");
-val _ = check "a binding in the ambiguous text, the mark in another proposition: as written out"
-  (no_tree_well_formed ("abbrevs ?p = \"x \<otimes> y\" assumes \"grp G \<lbrakk>structure\<rbrakk>\" " ^
-    "shows \"PICK (?p, 0::nat)\" oops"));
-\<close>
-
-lemma fixes G :: "'a grp" and x y :: 'a
-  abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
-  shows "?g \<longrightarrow> PICK (x \<otimes> y, 0::nat)"
-proof -
-  ML_val \<open>
-    val ctxt = \<^context>;
-    val _ = check "a mark in a right-hand side governs the tree being checked"
-      (reads_prop ctxt "?thesis" "grp G \<lbrakk>structure\<rbrakk> \<longrightarrow> PICK (x \<otimes> y, 0::nat)" andalso
-       reads_prop ctxt "?thesis" ("grp G \<longrightarrow> pick_nat (" ^ on "G" "x" "y" ^ ", 0::nat)"));
-  \<close>
-  oops
-
-lemma fixes G :: "'a grp" and x y :: 'a
-  abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
-  shows "?g \<and> ?g \<longrightarrow> PICK (x \<otimes> y, 0::nat)"
-proof -
-  ML_val \<open>
-    val _ = check "the same right-hand side with a mark twice in one proposition"
-      (reads_prop \<^context> "?thesis" ("grp G \<and> grp G \<longrightarrow> pick_nat (" ^ on "G" "x" "y" ^ ", 0::nat)"));
-  \<close>
-  oops
-
-lemma fixes G :: "nat mg"
-  structure "qf G" :: "nat mg" (is ?X)
-  abbrevs ?K = "qf G"
-  shows "TEST ?X \<and> TEST ?K"
-proof -
-  ML_val \<open>
-    val _ = check "(is ?X) and abbrevs choose the parse tree (§14 item 91)"
-      (reads_prop \<^context> "?thesis" "test_mg (qf G) \<and> test_mg (qf G)");
-  \<close>
-  oops
-
-
 section \<open>Structures left unmarked: the judging function of 9.5\<close>
 
 text \<open>A statement is parsed as TAT parses one, by
@@ -2912,9 +2826,9 @@ fun with_texts_before n msg texts =
     val (checked, added) = chop (length lines - n) lines;
   in cat_lines (checked @ texts @ added) end;
 val with_texts = with_texts_before 1;
-(*a statement that reads: the texts are its warnings.  One that is refused: no warning, and the
-  texts follow the message that the check has with the option of the error off*)
-fun says name text (refused, expected) =
+(*A statement on a theory.  One that reads: the texts are its warnings.  One that is refused: no
+  warning, and the texts follow the message that the check has with the option of the error off*)
+fun says_in thy name text (refused, expected) =
   let
     val (failed, ws) = said true thy text;
     val plain = if refused then #1 (said true thy (hint_off ^ text)) else NONE;
@@ -2926,6 +2840,7 @@ fun says name text (refused, expected) =
           null ws andalso not (says_structure msg0) andalso msg = with_texts msg0 expected
       | _ => false)
   end;
+val says = says_in thy;
 (*12.2 with one key: the structure s, its concept fact C s as written, on line l, and the key as
   messages quote it, its occurrence that counts on line k; one_key, both on line 1*)
 fun one_key_text (at_key, at_fact) s fact key =
@@ -3051,14 +2966,6 @@ val _ =
        "  wp1 (wp1.wsame A)   : bool    (from \"wp1 A\")",
        "  wp1 (wp1.wsame A2)  : bool    (from \"wp1 A2\")",
        "Please write one of the above terms"]);
-val _ = says "a text with two parse trees: one warning, from the command's check"
-  (fix_S ^ "shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (false, [on_S]);
-(*alone the conclusion reads by times; with the other propositions x is of type 'a*)
-val _ = says "a text with two parse trees, the one left refused by the command's check: once"
-  (fix_S ^ "and a :: 'a assumes \"smon S\" and \"x = a\" shows \"PICK (x * y, 0::nat)\" oops")
-  (true, [on_S]);
-val _ = says "a text whose parse trees all fail: nothing (design D 14, item 106)"
-  (fix_S ^ "and x y :: 'a shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (true, []);
 
 (*positions on several lines: the key's is that of its first occurrence in the text that
   counts, the fact's where it is written*)
@@ -3352,26 +3259,22 @@ val _ = check "G marked, H unmarked, of another type: no entry, no single readin
   | _ => false);
 
 (*Syntax_Phases.parse_term checks each parse tree in a context that is not visible: the reports
-  come from the command's check of the tree that is left (design D 9.1)*)
+  come from the command's check of the tree that is left (design D 9.1; of two trees in the last
+  section)*)
 fun reports_of ctxt text =
   #2 (Thread_Messages.reports (fn () =>
     Options.strict_thread_update [Options.spec "pide_reports" "true"]
       (Print_Mode.setmp [Print_Mode.PIDE] (Syntax.read_prop ctxt))
       (Syntax.implode_input
         (Input.source true text (Position.put_id "0" Position.start, Position.none)))));
-val _ =
-  let
-    fun reported name text =
-      let val rs = reports_of S_ctxt text in
-        check (name ^ ": the typing reported") (exists (String.isSubstring Markup.typingN) rs);
-        check (name ^ ": the operation that a symbol reads as reported")
-          (exists (String.isSubstring "smon.smult") rs)
-      end;
-  in
-    reported "one parse tree" "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = y * x";
-    reported "the tree left of two"
-      "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> PICK ((x::'a) * y, 0::nat)"
+fun reported ctxt name text =
+  let val rs = reports_of ctxt text in
+    check (name ^ ": the typing reported") (exists (String.isSubstring Markup.typingN) rs);
+    check (name ^ ": the operation that a symbol reads as reported")
+      (exists (String.isSubstring "smon.smult") rs)
   end;
+val _ =
+  reported S_ctxt "one parse tree" "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> (x::'a) * y = y * x";
 \<close>
 
 text \<open>Where each term of the batch is a statement of its own (\<open>Proof_Context.separate_statements\<close>:
@@ -3623,6 +3526,116 @@ val _ =
   type_error_is "a binder named like the stand-in for a copy in a mark's structure"
     "mon (h (\<lambda>x::nat. x)) \<lbrakk>structure\<rbrakk> \<Longrightarrow> (\<lambda>S::nat \<Rightarrow> nat. carrier\<^bsub>h S\<^esub>) = True"
     "(=) (\<lambda>S. carrier\<^bsub>h S\<^esub>) :: ((nat \<Rightarrow> nat) \<Rightarrow> ??'a set) \<Rightarrow> bool";
+\<close>
+
+
+section \<open>Bindings in the parse-time disambiguation (4.7, 9.1, §14 item 91)\<close>
+
+text \<open>Where a text has several parse trees, each tree is checked alone with the bindings substituted,
+  so a text with bindings reads as the text written out.  \<open>\<boxplus>\<close>, \<open>PICK\<close> and \<open>TEST\<close> are each
+  written for two constants: a text with one of them has two parse trees, as the option
+  \<open>overloaded_syntax\<close> is off, to the end of this theory.\<close>
+
+declare [[overloaded_syntax = false]]
+
+definition dn :: "nat \<Rightarrow> nat \<Rightarrow> nat" where "dn x y = x + y"
+definition di :: "int \<Rightarrow> int \<Rightarrow> int" where "di x y = x + y"
+notation dn (infixl \<open>\<boxplus>\<close> 65) and di (infixl \<open>\<boxplus>\<close> 65)
+
+definition pick_nat :: "'a \<times> nat \<Rightarrow> bool" where "pick_nat p = True"
+definition pick_int :: "'a \<times> int \<Rightarrow> bool" where "pick_int p = True"
+notation pick_nat (\<open>PICK _\<close> [1000] 999) and pick_int (\<open>PICK _\<close> [1000] 999)
+
+definition test_mg :: "nat mg \<Rightarrow> bool" where "test_mg K = True"
+definition test_nat :: "nat \<Rightarrow> bool" where "test_nat n = True"
+notation test_mg (\<open>TEST _\<close> [1000] 999) and test_nat (\<open>TEST _\<close> [1000] 999)
+
+inductive dr :: "nat \<Rightarrow> bool" where
+  a: "dr n" if "?a \<boxplus> ?a = ?a" abbrevs ?a = "0::nat"
+
+ML \<open>
+val ctxt = \<^context>;
+val thy = \<^theory>;
+fun same_rule thm s = Thm.prop_of thm aconv Logic.varify_global (Syntax.read_prop ctxt s);
+val _ = check "the type of a binding chooses the parse tree of a rule"
+  (same_rule @{thm dr.a} "dn 0 0 = (0::nat) \<Longrightarrow> dr n");
+val _ = check "control: a binding without a type leaves the rule ambiguous"
+  (case run thy ("inductive dr2 :: \"nat \<Rightarrow> bool\" where " ^
+      "\"dr2 n\" if \"?a \<boxplus> ?a = ?a\" abbrevs ?a = \"x\"") of
+    SOME msg => String.isSubstring "2 terms are type correct" msg
+  | NONE => false);
+val _ = check "Specification.parse_prop_abbrevs: the type of a binding chooses the parse tree"
+  (Syntax.check_prop ctxt (Specification.parse_prop_abbrevs ctxt [(("a", 0), "0::nat")] "?a \<boxplus> ?a = ?a")
+    aconv Syntax.read_prop ctxt "(0::nat) \<boxplus> 0 = 0");
+
+(*the mark in another proposition: no tree sees it, as written out; a binding no longer hides its
+  right-hand side from the trees*)
+val statement = "lemma fixes G :: \"'a grp\" and x y :: 'a ";
+fun no_tree_well_formed text =
+  (case run thy (statement ^ text) of
+    SOME msg => String.isPrefix "Ambiguous input" msg andalso
+      String.isSubstring "no implicit structure here provides it" msg
+  | NONE => false);
+val _ = check "control: written out, a mark in another proposition leaves no tree well-formed"
+  (no_tree_well_formed
+    "assumes \"grp G \<lbrakk>structure\<rbrakk>\" shows \"PICK (x \<otimes> y, 0::nat)\" oops");
+val _ = check "a binding in the ambiguous text, the mark in another proposition: as written out"
+  (no_tree_well_formed ("abbrevs ?p = \"x \<otimes> y\" assumes \"grp G \<lbrakk>structure\<rbrakk>\" " ^
+    "shows \"PICK (?p, 0::nat)\" oops"));
+\<close>
+
+lemma fixes G :: "'a grp" and x y :: 'a
+  abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
+  shows "?g \<longrightarrow> PICK (x \<otimes> y, 0::nat)"
+proof -
+  ML_val \<open>
+    val ctxt = \<^context>;
+    val _ = check "a mark in a right-hand side governs the tree being checked"
+      (reads_prop ctxt "?thesis" "grp G \<lbrakk>structure\<rbrakk> \<longrightarrow> PICK (x \<otimes> y, 0::nat)" andalso
+       reads_prop ctxt "?thesis" ("grp G \<longrightarrow> pick_nat (" ^ on "G" "x" "y" ^ ", 0::nat)"));
+  \<close>
+  oops
+
+lemma fixes G :: "'a grp" and x y :: 'a
+  abbrevs ?g = "grp G \<lbrakk>structure\<rbrakk>"
+  shows "?g \<and> ?g \<longrightarrow> PICK (x \<otimes> y, 0::nat)"
+proof -
+  ML_val \<open>
+    val _ = check "the same right-hand side with a mark twice in one proposition"
+      (reads_prop \<^context> "?thesis" ("grp G \<and> grp G \<longrightarrow> pick_nat (" ^ on "G" "x" "y" ^ ", 0::nat)"));
+  \<close>
+  oops
+
+lemma fixes G :: "nat mg"
+  structure "qf G" :: "nat mg" (is ?X)
+  abbrevs ?K = "qf G"
+  shows "TEST ?X \<and> TEST ?K"
+proof -
+  ML_val \<open>
+    val _ = check "(is ?X) and abbrevs choose the parse tree (§14 item 91)"
+      (reads_prop \<^context> "?thesis" "test_mg (qf G) \<and> test_mg (qf G)");
+  \<close>
+  oops
+
+
+section \<open>Structures left unmarked in a text with two parse trees (9.5)\<close>
+
+ML \<open>
+val says = says_in \<^theory>;
+val _ = says "a text with two parse trees: one warning, from the command's check"
+  (fix_S ^ "shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (false, [on_S]);
+(*alone the conclusion reads by times; with the other propositions x is of type 'a*)
+val _ = says "a text with two parse trees, the one left refused by the command's check: once"
+  (fix_S ^ "and a :: 'a assumes \"smon S\" and \"x = a\" shows \"PICK (x * y, 0::nat)\" oops")
+  (true, [on_S]);
+val _ = says "a text whose parse trees all fail: nothing (design D 14, item 106)"
+  (fix_S ^ "and x y :: 'a shows \"smon S \<Longrightarrow> PICK (x * y, 0::nat)\" oops") (true, []);
+
+val S_ctxt =
+  #2 (Proof_Context.add_fixes [(\<^binding>\<open>S\<close>, SOME \<^typ>\<open>'a smon\<close>, NoSyn)] \<^context>);
+val _ =
+  reported S_ctxt "the tree left of two"
+    "smon S \<lbrakk>structure\<rbrakk> \<Longrightarrow> PICK ((x::'a) * y, 0::nat)";
 \<close>
 
 end

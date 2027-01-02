@@ -509,11 +509,11 @@ end;
 section \<open>Original constants (design D 8.4)\<close>
 
 text \<open>An operation that prints without a structure and reads back as what its type has of its
-  own stays its original constant, which zone D's print translation of the constant prints in
-  the notation; so a print translation of a library that looks for the constant still applies
-  (HOL's \<open>\<forall>x\<le>y. P\<close>).  Where no form reads back, the constant prints by its name, and so
-  where folding is off.  A constant that is the original constant of two keys becomes a trigger,
-  as before.\<close>
+  own stays its original constant, which zone D's print AST translation of the constant prints in
+  the notation; so the print translations of a library that look for the constant still apply
+  (HOL's \<open>\<forall>x\<le>y. P\<close>), and so do its print rules.  Where no form reads back, the constant prints
+  by its name, and so where folding is off.  The original constant of two keys prints in the
+  notation that Isabelle would use for it, the newer one.\<close>
 
 consts
   apg :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
@@ -582,15 +582,12 @@ val _ = prints ctxt "m \<lessapprox> n" (rel \<^const_name>\<open>apn\<close> na
 val _ = prints ctxt "p \<lessapprox> q"
   (rel \<^const_name>\<open>apg\<close> HOLogic.boolT $ Free ("p", HOLogic.boolT) $ Free ("q", HOLogic.boolT));
 
-(*the original constant of two keys: a trigger, printed in one of them*)
+(*the original constant of two keys stays its constant as any other, and prints in its newest
+  notation (2.8 of ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md)*)
 val tw_mn = rel \<^const_name>\<open>tw\<close> nat $ m $ n;
-val _ = check "the original constant of two keys becomes a trigger"
-  (Term.exists_Const (fn (c, _) => c = Concept_Notation.trigger_head)
-    (singleton (Syntax.uncheck_terms ctxt) tw_mn));
-val printed_tw = print ctxt tw_mn;
-val _ = check ("the original constant of two keys prints in one of them: " ^ printed_tw)
-  (member (op =) ["m \<lhd> n", "m \<rhd> n"] printed_tw);
-val _ = prints ctxt printed_tw tw_mn;
+val _ = check "the original constant of two keys stays its constant"
+  (eq_list (op aconv) (Syntax.uncheck_terms ctxt [tw_mn], [tw_mn]));
+val _ = prints ctxt "m \<rhd> n" tw_mn;
 
 (*text as parsed, whose constants have no type: no form was chosen, and an original constant
   prints by its name*)
@@ -648,11 +645,11 @@ val _ = check ("the list in ordp's block: " ^ listed ctxt false)
      "infix \<open>\<le>\<^sub>\<emptyset>\<close> 50    ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  less_eq",
      "infix \<open>\<lessapprox>\<close> 50",
      "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.papx \<S>",
-     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  apg",
      "  nat \<Rightarrow> nat \<Rightarrow> bool  \<leadsto>  apn",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  apg",
      "infix \<open>\<lessapprox>\<^sub>\<emptyset>\<close> 50",
-     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  apg",
      "  nat \<Rightarrow> nat \<Rightarrow> bool  \<leadsto>  apn",
+     "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  apg",
      "infix \<open>\<lhd>\<close> 50",
      "  'a \<Rightarrow> 'a \<Rightarrow> bool    \<leadsto>  ordp.plhd \<S>",
      "  ?'a \<Rightarrow> ?'a \<Rightarrow> bool  \<leadsto>  tw",

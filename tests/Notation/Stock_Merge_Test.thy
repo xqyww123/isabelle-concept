@@ -9,10 +9,11 @@ text \<open>The stock notation of registered keys that the merge brings from an 
   associativity differ from the template in force, the warning of 12.5 is given at the theory
   line with the library's annotation as written; where only the layout differs, none.  A statement
   with a mark in its head reads the mark's operation at the stock constant's type, for one parse
-  tree is left (6.1 (1) of the decision).  At the end, stock notation of \<open>\<otimes>\<close> and \<open>\<oplus>\<close> is
-  declared on top of the keys, and unbundle declares the notation of \<open>smul\<close> again: both stay
-  until the end of this theory, with two parse trees (section 14 item 79), and leave at the
-  beginning of \<open>Stock_Below_Test\<close>.  Every failed check fails the build.\<close>
+  tree is left (6.1 (1) of the decision).  At the end, with the option \<open>overloaded_syntax\<close> off,
+  stock notation of \<open>\<otimes>\<close> and \<open>\<oplus>\<close> is declared on top of the keys, and unbundle declares the
+  notation of \<open>smul\<close> again: both stay until the end of this theory, with two parse trees
+  (section 14 item 79), and leave at the beginning of \<open>Stock_Below_Test\<close>.  The same declarations
+  with the option on are in \<open>Overloaded_Routes_Test\<close>.  Every failed check fails the build.\<close>
 
 ML_file "../thread_messages.ML"
 
@@ -31,7 +32,7 @@ fun prints ctxt s t =
   end;
 (*the productions of the grammar of thy whose target is the syntax constant t*)
 fun productions_of thy t =
-  #1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, t', _) => t' = t) (Sign.syntax_of thy));
+  Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, t', _) => t' = t) (Sign.syntax_of thy);
 fun plain c = Lexicon.mark_const c;
 fun indexed c = Lexicon.mark_indexed (Lexicon.mark_const c);
 
@@ -129,10 +130,13 @@ val _ = check ("the sentence for one plain notation, got " ^ the_default "(none)
     "The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" of theory \"Concept_Notation_Test.Stock_Lib\" is ignored");
 \<close>
 
-text \<open>Stock notation declared on top of registered keys, at another type: it stays until the end
-  of the theory beside the concept's productions (section 14 item 79).  At \<open>int\<close> only its tree is
-  type correct, read with Isabelle's warning of the ambiguity.  \<open>Stock_Below_Test\<close> checks that
-  they leave at its beginning, and the warning for \<open>padd\<close>.\<close>
+text \<open>Stock notation declared on top of registered keys, at another type, with the option
+  \<open>overloaded_syntax\<close> off: it stays until the end of the theory beside the concept's productions
+  (section 14 item 79; 2.7 of ai-artifacts/overloaded_syntax_feature_2027-01-01/DESIGN.md).  At
+  \<open>int\<close> only its tree is type correct, read with Isabelle's warning of the ambiguity.
+  \<open>Stock_Below_Test\<close> checks that they leave at its beginning, and the warning for \<open>padd\<close>.\<close>
+
+declare [[overloaded_syntax = false]]
 
 definition pmul :: "int \<Rightarrow> int \<Rightarrow> int" (infixl \<open>\<otimes>\<close> 70) where "pmul i j = i * j"
 definition padd :: "int \<Rightarrow> int \<Rightarrow> int" (infixr \<open>\<oplus>\<close> 65) where "padd i j = i + j"

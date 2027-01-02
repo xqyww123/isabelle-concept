@@ -9,7 +9,7 @@ ML \<open>
 fun check name b = if b then () else error ("Indexed_Two_Rev: failed: " ^ name);
 fun indexed_target c = Lexicon.mark_indexed (Lexicon.mark_const c);
 fun productions_of thy c =
-  #1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = indexed_target c) (Sign.syntax_of thy));
+  Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = indexed_target c) (Sign.syntax_of thy);
 fun keys_of thy c = map Concept_Notation.key_of_xprod (productions_of thy c);
 fun rules_of thy c = Syntax.parse_rules (Sign.syntax_of thy) (indexed_target c);
 fun infix_key d = [Concept_Notation.Term_Slot, Concept_Notation.Delimiter d, Concept_Notation.Term_Slot];

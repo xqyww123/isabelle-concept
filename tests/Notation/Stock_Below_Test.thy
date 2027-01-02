@@ -4,11 +4,12 @@ begin
 
 text \<open>The notation that \<open>Stock_Merge_Test\<close> declared on top of registered keys, and declared
   again by unbundle, leaves the grammar at the beginning of this theory, though its only parent
-  has the registry of this theory (design D 2.7, section 14 item 79).  \<open>\<otimes>\<close> reads \<open>smul\<close> by one
-  parse tree again.  \<open>pmul\<close> and \<open>padd\<close> join the original constants of their keys, read as the
-  type's own and printed through their print translations.  \<open>padd\<close> has the other associativity
-  than the template in force: the warning of 12.5 is given at the theory line.  Every failed check
-  fails the build.\<close>
+  has the registry of this theory (design D 2.7, section 14 item 79), and though the option
+  \<open>overloaded_syntax\<close> is off here too.  \<open>\<otimes>\<close> reads \<open>smul\<close> by one parse tree again.
+  \<open>pmul\<close> and \<open>padd\<close> join the original constants of their keys, read as the type's own and
+  printed through their print translations.  \<open>padd\<close> has the other associativity than the
+  template in force: the warning of 12.5 is given at the theory line.  Every failed check fails
+  the build.\<close>
 
 ML \<open>
 fun check name b = if b then () else error ("Stock_Below_Test: failed: " ^ name);
@@ -21,8 +22,8 @@ fun prints ctxt s t =
   end;
 (*the productions of the grammar of thy whose target is the constant c*)
 fun productions_of thy c =
-  #1 (Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = Lexicon.mark_const c)
-    (Sign.syntax_of thy));
+  Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, t, _) => t = Lexicon.mark_const c)
+    (Sign.syntax_of thy);
 val thy = \<^theory>;
 val ctxt = \<^context>;
 fun originals key = #originals (the (Concept_Notation.registration thy key));

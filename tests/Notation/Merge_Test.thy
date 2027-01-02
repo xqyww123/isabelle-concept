@@ -31,9 +31,9 @@ end
 ML \<open>
 (*one production of each kind for the key: the stock + did not come back with Main*)
 val plus_target = Lexicon.mark_const \<^const_name>\<open>plus\<close>;
-val (found, _) =
-  Syntax.remove_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = plus_target) (Sign.syntax_of \<^theory>);
-val _ = check "the productions of plus are gone" (null found);
+val _ = check "the productions of plus are gone"
+  (null (Syntax.get_xprods (fn Syntax_Ext.XProd (_, _, c, _) => c = plus_target)
+    (Sign.syntax_of \<^theory>)));
 val _ = check "m + n at nat reads plus"
   (Syntax.read_term \<^context> "(m::nat) + n" aconv
     Const (\<^const_name>\<open>plus\<close>, \<^typ>\<open>nat \<Rightarrow> nat \<Rightarrow> nat\<close>) $ Free ("m", \<^typ>\<open>nat\<close>) $ Free ("n", \<^typ>\<open>nat\<close>));
