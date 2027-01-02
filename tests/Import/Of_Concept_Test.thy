@@ -7,12 +7,12 @@ begin
 text \<open>Design E 10.5 (approved 2027-01-01): the steps 0 to 3, facts at hand, the block's rule, the
   four kinds of instance context, recording, and the failure text of 10.6, with no warning at the
   goal limit; and of_concept_copy on a premise under a quantifier or with premises of its own,
-  with the case tags.  The cases are those of zone E's decision, its review, the check of that
-  premise and the review of the change (ai-artifacts/concept_E_import/of_concept_bare_20261231,
-  rsn/, impl/review/), with stock where for Minilang's xwhere, and whereN, stock
-  where that keeps the name of the rule, for a variant of xwhere that keeps it.  Every case is
-  written to of_concept_test.out in this directory; the check at the end fails the theory where a
-  case is wrong.\<close>
+  with the case tags and r[xOF th] beside r[of_concept "P"].  The cases are those of zone E's
+  decision, its review, the check of that premise and the review of the change
+  (ai-artifacts/concept_E_import/of_concept_bare_20261231, rsn/, impl/review/), with stock where
+  for Minilang's xwhere, and whereN, stock where that keeps the name of the rule, for a variant of
+  xwhere that keeps it.  Every case is written to of_concept_test.out in this directory; the check
+  at the end fails the theory where a case is wrong.\<close>
 
 ML_file "../thread_messages.ML"
 
@@ -76,15 +76,18 @@ fun warned ctxt label text expected warnings =
     check label (r = expected andalso ws = warnings)
   end;
 
+(*whether the two fact texts, each giving one theorem, give the same one, with the same
+  hypotheses; NONE where one does not give one theorem*)
+fun equal ctxt a b =
+  try (apply2 (the_single o read_thms ctxt)) (a, b) |> Option.map (fn (x, y) =>
+    Thm.eq_thm_prop (x, y) andalso eq_set (op aconv) (Thm.hyps_of x, Thm.hyps_of y));
+
 (*the two fact texts give one theorem, with the same hypotheses*)
-fun same ctxt label a b =
-  let
-    val ok =
-      (case try (apply2 (the_single o read_thms ctxt)) (a, b) of
-        SOME (x, y) =>
-          Thm.eq_thm_prop (x, y) andalso eq_set (op aconv) (Thm.hyps_of x, Thm.hyps_of y)
-      | NONE => false);
-  in out ("  " ^ a ^ " = " ^ b); check label ok end;
+fun same ctxt label a b = (out ("  " ^ a ^ " = " ^ b); check label (equal ctxt a b = SOME true));
+
+(*the two fact texts give one theorem each, not the same*)
+fun differ ctxt label a b =
+  (out ("  " ^ a ^ " <> " ^ b); check label (equal ctxt a b = SOME false));
 
 (*the first error of the commands of a text, run in the theory, without markup*)
 fun error_of thy text =
@@ -343,7 +346,9 @@ section \<open>A premise under a quantifier or with premises of its own\<close>
 
 text \<open>The copy function makes nothing there: the theorem of the premise is composed with it, its
   conditions kept as premises in the place of the premise, else resolved with it as by OF.
-  r[of_concept _] and r[of_concept "P"] take one path, so they give one theorem\<close>
+  r[of_concept _] and r[of_concept "P"] take one path, so they give one theorem.  r[xOF th], th
+  the theorem of P, gives it too (design E 10.1), except where th is conditions \<Longrightarrow> P and P has
+  premises of its own: xOF fills the premise with th as OF does (zone A, 2027-01-02)\<close>
 
 lemma hh: "(\<And>x. good x \<Longrightarrow> monoid (cnd x)) \<Longrightarrow> good (0::nat)"
   sorry
@@ -364,26 +369,60 @@ val _ = Test.gives ctxt "E1 a premise under a quantifier and a premise, no varia
   "(\<And>x. good x \<Longrightarrow> 0 < x) \<Longrightarrow> good 0";
 val _ = Test.same ctxt "E1r = E1" "hh[of_concept _]"
   "hh[of_concept \"\<And>x. good x \<Longrightarrow> monoid (cnd x)\"]";
+(*intended: xOF fills a conditional fact as OF does (zone A, 2027-01-02)*)
+val _ = Test.differ ctxt "E1x xOF differs from E1r"
+  "hh[of_concept \"\<And>x. good x \<Longrightarrow> monoid (cnd x)\"]"
+  "hh[xOF [[concept_fact \"\<And>x. good x \<Longrightarrow> monoid (cnd x)\"]]]";
+val _ = Test.gives ctxt "X1 the premise's conclusion written" "hh[of_concept \"monoid (cnd ?x)\"]"
+  "(\<And>x. good x \<Longrightarrow> 0 < x) \<Longrightarrow> good 0";
+val _ = Test.same ctxt "X1x as xOF" "hh[of_concept \"monoid (cnd ?x)\"]"
+  "hh[xOF [[concept_fact \"monoid (cnd ?x)\"]]]";
 val _ = Test.gives ctxt "E2 the same with a variable" "hh2[of_concept _]"
   "(\<And>x. good x \<Longrightarrow> 0 < ?n + x) \<Longrightarrow> good ?n";
 val _ = Test.same ctxt "E2r = E2" "hh2[of_concept _]"
   "hh2[of_concept \"\<And>x. good x \<Longrightarrow> monoid (cnd (?n + x))\"]";
+(*intended: xOF fills a conditional fact as OF does (zone A, 2027-01-02)*)
+val _ = Test.differ ctxt "E2x xOF differs from E2r"
+  "hh2[of_concept \"\<And>x. good x \<Longrightarrow> monoid (cnd (?n + x))\"]"
+  "hh2[xOF [[concept_fact \"\<And>x. good x \<Longrightarrow> monoid (cnd (?n + x))\"]]]";
+val _ = Test.gives ctxt "X2 the premise's conclusion written, with a variable"
+  "hh2[of_concept \"monoid (cnd (?n + ?x))\"]" "(\<And>x. good x \<Longrightarrow> 0 < ?n + x) \<Longrightarrow> good ?n";
+val _ = Test.same ctxt "X2x as xOF" "hh2[of_concept \"monoid (cnd (?n + ?x))\"]"
+  "hh2[xOF [[concept_fact \"monoid (cnd (?n + ?x))\"]]]";
 val _ = Test.gives ctxt "X3 the premise's premise closes the condition"
   "hp[of_concept \"\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)\"]" "good 0";
 val _ = Test.same ctxt "X3b = X3" "hp[of_concept _]" "hp[of_concept \"\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)\"]";
+val _ = Test.same ctxt "X3x as xOF" "hp[of_concept \"\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)\"]"
+  "hp[xOF [[concept_fact \"\<And>x. 0 < x \<Longrightarrow> monoid (cnd x)\"]]]";
 val _ = Test.gives ctxt "X4 no condition" "hm[of_concept \"\<And>x. good x \<Longrightarrow> monoid (md x)\"]"
   "good 0";
 val _ = Test.same ctxt "X4b = X4" "hm[of_concept _]" "hm[of_concept \"\<And>x. good x \<Longrightarrow> monoid (md x)\"]";
+val _ = Test.same ctxt "X4x as xOF" "hm[of_concept \"\<And>x. good x \<Longrightarrow> monoid (md x)\"]"
+  "hm[xOF [[concept_fact \"\<And>x. good x \<Longrightarrow> monoid (md x)\"]]]";
 val _ = Test.gives ctxt "X5 a premise with a premise" "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]"
   "(good ?k \<Longrightarrow> 0 < ?k) \<Longrightarrow> good ?k";
 val _ = Test.same ctxt "X5b = X5" "hq[of_concept _]" "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]";
+(*intended: xOF fills a conditional fact as OF does (zone A, 2027-01-02)*)
+val _ = Test.differ ctxt "X5x xOF differs from X5" "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]"
+  "hq[xOF [[concept_fact \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]]]";
 val _ = Test.same ctxt "X5c its conclusion written = X5" "hq[of_concept \"monoid (cnd ?k)\"]"
   "hq[of_concept \"good ?k \<Longrightarrow> monoid (cnd ?k)\"]";
+val _ = Test.same ctxt "X5cx as xOF" "hq[of_concept \"monoid (cnd ?k)\"]"
+  "hq[xOF [[concept_fact \"monoid (cnd ?k)\"]]]";
 val _ = Test.gives ctxt "X6 a quantified P on an atomic premise" "hr[of_concept \"\<And>n. monoid (md n)\"]"
   "good 0";
+val _ = Test.same ctxt "X6x as xOF" "hr[of_concept \"\<And>n. monoid (md n)\"]"
+  "hr[xOF [[concept_fact \"\<And>n. monoid (md n)\"]]]";
 val _ = Test.gives ctxt "X6b P with a variable" "hr[of_concept \"monoid (md ?n)\"]" "good 0";
+val _ = Test.same ctxt "X6bx as xOF" "hr[of_concept \"monoid (md ?n)\"]"
+  "hr[xOF [[concept_fact \"monoid (md ?n)\"]]]";
 val _ = Test.gives ctxt "X6c of_concept _: the copy, at md 5" "hr[of_concept _]"
   "good 0   [name Of_Concept_Test.hr]";
+val _ = Test.gives ctxt "X7 a quantified P with a premise"
+  "monoid.r_one[of_concept \"\<And>n. 0 < n \<Longrightarrow> monoid (cnd n)\"]"
+  "\<lbrakk>0 < ?n; ?x \<in> {..<?n}\<rbrakk> \<Longrightarrow> h ?n ?x 0 = ?x   [name Of_Concept_Test.monoid.r_one]";
+val _ = Test.same ctxt "X7x as xOF" "monoid.r_one[of_concept \"\<And>n. 0 < n \<Longrightarrow> monoid (cnd n)\"]"
+  "monoid.r_one[xOF [[concept_fact \"\<And>n. 0 < n \<Longrightarrow> monoid (cnd n)\"]]]";
 \<close>
 
 
