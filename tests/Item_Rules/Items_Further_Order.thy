@@ -263,11 +263,15 @@ ML \<open>
     check "11: fb last: gqb T \<Longrightarrow> comm_group (gqb.a T) not proved"
       (not (IT.proves ctxt "gqb T \<Longrightarrow> comm_group (gqb.a T)"));
   val _ =
-    check "11: fb last, on the fact gqb T1: gqb.c T1 \<Longrightarrow> comm_group (gqb.a T1) proved"
-      (IT.proves ctxt "gqb.c T1 \<Longrightarrow> comm_group (gqb.a T1)");
+    check "11: fb last, the theory has gqb T1: gqb.c T1 \<Longrightarrow> comm_group (gqb.a T1) not proved"
+      (not (IT.proves ctxt "gqb.c T1 \<Longrightarrow> comm_group (gqb.a T1)"));
+  val (_, ctxt1) = IF.handed ["gqb T1"] \<^context>;
   val _ =
-    check "11: fb last, on the fact gqb T1: comm_group (gqb.a T1) not proved"
-      (not (IT.proves ctxt "comm_group (gqb.a T1)"));
+    check "11: fb last, gqb T1 handed over: gqb.c T1 \<Longrightarrow> comm_group (gqb.a T1) proved"
+      (IT.proves ctxt1 "gqb.c T1 \<Longrightarrow> comm_group (gqb.a T1)");
+  val _ =
+    check "11: fb last, gqb T1 handed over: comm_group (gqb.a T1) not proved"
+      (not (IT.proves ctxt1 "comm_group (gqb.a T1)"));
 \<close>
 
 ML \<open>finish ()\<close>

@@ -1,12 +1,12 @@
 (*Step 4 of the completion (38.2 of CONCEPT_DESIGN_B_REASONING.md, item 4, and 33.1, 32.4): the
-  rewrites of an instance and its source equations are one declaration, recorded in one call.
-  The rewrite fx zm = zm completes the rule pc_fx (a control: rewrites were completed before step
-  4 too); the source equation of zr completes the rule cg_cm; the rule two needs both in one
-  step, and what that step completes is taken apart, as a rewrite is among its equations: so
-  comm_group (group.sub (pr zm zm) zH), an instance in the concept group, gives the ambient
-  group (pr zm zm).  A rewrite of cz, with a condition and a parameter that its right side
-  lacks, completes pc_fx to an entry whose parameter a condition has too: it is stored, and a
-  fact on that condition in hand gives the parameter its value (33.1, 8.1)*)
+  rewrites of an instance and its source equations are one declaration, recorded in one call. The
+  rewrite fx zm = zm completes the rule pc_fx (a control: rewrites were completed before step 4
+  too); the source equation of zr completes the rule cg_cm; the rule two, which is handed over
+  too, needs both in one step, and what that step completes is taken apart, as a rewrite is among
+  its equations: so comm_group (group.sub (pr zm zm) zH), an instance in the concept group, gives
+  the ambient group (pr zm zm).  A rewrite of cz, with a condition and a parameter that its right
+  side lacks, completes pc_fx to an entry whose parameter a condition has too: it is stored, and
+  a fact on that condition in hand gives the parameter its value (33.1, 8.1)*)
 theory S4_Rewrites_And_Source
   imports S4_World
 begin
@@ -17,7 +17,7 @@ consts pr :: "'a monoid \<Rightarrow> 'a monoid \<Rightarrow> 'a group"  zH :: "
 
 lemma cg_cm [concept_intro]: "cg G \<Longrightarrow> comm_monoid (group.monoid G)" sorry
 lemma pc_fx [concept_intro]: "Pc M \<Longrightarrow> comm_monoid (fx M)" sorry
-lemma two [concept_intro]:
+lemma two [concept_intro, extract_concepts]:
   "cg G \<Longrightarrow> Pc M \<Longrightarrow>
     comm_group (group.sub (pr (group.monoid G) (fx M)) zH)" sorry
 

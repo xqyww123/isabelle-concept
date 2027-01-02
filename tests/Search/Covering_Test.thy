@@ -128,14 +128,7 @@ lemma rel_cgrp: "relc H \<Longrightarrow> cgrp H" sorry
 lemma rr_rng: "rr R \<Longrightarrow> rng R" sorry
 lemma rr_crng: "rr R \<Longrightarrow> crng R" sorry
 lemma rng_crng: "rng S \<Longrightarrow> crng S" sorry
-lemma rng_crng2: "rng S \<Longrightarrow> mon (rng.mon S) \<Longrightarrow> crng S" sorry
 lemma rr_cm: "rr (mkr M) \<Longrightarrow> cmon M" sorry
-lemma rr_cm2: "rr (mkr M) \<Longrightarrow> crng (mkr M) \<Longrightarrow> cmon M" sorry
-
-concept 'a amon = "'a mon" + assumes amon_triv: "True"
-
-lemma cm_amon: "cmon S \<Longrightarrow> crng (mkr S) \<Longrightarrow> amon S" sorry
-lemma rr_amon: "rr (mkr M) \<Longrightarrow> amon M" sorry
 
 lemma normal_rel: "normal N G \<Longrightarrow> relc N \<Longrightarrow> cgrp N" sorry
 lemma normal_rel2: "normal K L \<Longrightarrow> relc K \<Longrightarrow> cgrp K" sorry
@@ -378,10 +371,10 @@ ML \<open>
     val _ = check "a parent of a given premise" [] "fam_grp" "no rule";
     val _ = check "the simplified shape of what a rule gives" [extraction "fam_sum"] "fam_zero"
       "by fam_sum";
-    (*famr_qr makes the relation qr (K i) of the first premise, and qr_rng filled by it is put
-      (B 31.2): the way to it names both*)
-    val _ = check "the product of a relation that a rule makes of the first premise"
-      [extraction "famr_qr", extraction "qr_rng"] "famr_rng" "by qr_rng, famr_qr";
+    (*famr_qr makes the relation qr (K i) of the first premise, which is not at hand for the
+      condition of qr_rng*)
+    val _ = check "a relation that a rule makes of the first premise, a condition of another"
+      [extraction "famr_qr", extraction "qr_rng"] "famr_rng" "not covered";
   end
 \<close>
 
@@ -395,11 +388,8 @@ text \<open>They come after the rules that the search applies, the one applied l
   made of normal N G itself comes first.
   The condition grp G of the instance grp.opp, and the base fact concept H beside
   mon (grp.mon H), have the way of the fact that gives them.
-  The item cmon M of crng (mkr M) is put where the activation reaches crng (mkr M): by rr_crng;
-  or by rng_crng, an introduction rule that acts forwards on rng (mkr M) and so is on the way.
-  rng_crng2 has a further premise: the item is put under the premise crng (mkr M), and the
-  search proves that with rng_crng2; of rr_cm2, whose second premise it is, the proof takes no
-  rule.  For rr_amon the search applies rng_crng, and it is on the way to cmon M too.
+  The item cmon M of crng (mkr M) is put where the activation reaches crng (mkr M): by rr_crng,
+  and not by rng_crng, which is used backwards alone.
   normal_rel keeps its premise relc N on what it gives.\<close>
 
 ML \<open>
@@ -409,8 +399,8 @@ ML \<open>
     val normal_sub_grp = [extraction "normal_sub", extraction "sub_grp"];
   in
     val _ =
-      ["normal_grp", "normal_cgrp", "normal_rel2", "rel_opp", "rel_concept", "rr_cm", "rr_cm2",
-       "rr_amon", "rel_cgrp"]
+      ["normal_grp", "normal_cgrp", "normal_rel2", "rel_opp", "rel_concept", "rr_cm",
+       "rel_cgrp"]
       |> List.app (fn name =>
         check_is ("the attribute of " ^ name)
           (attribute (Proof_Context.init_global base) name) "concept_extraction");
@@ -425,15 +415,8 @@ ML \<open>
     val _ = check "a condition of an instance" [extraction "rel_grp"] "rel_opp" "by rel_grp";
     val _ = check "a base fact" [extraction "rel_mon"] "rel_concept" "by rel_mon";
     val _ = check "an item of an activation" [extraction "rr_crng"] "rr_cm" "by rr_crng";
-    val _ = check "an item by an introduction rule that acts forwards"
-      [extraction "rr_rng", intro "rng_crng"] "rr_cm" "by rng_crng, rr_rng";
-    val _ = check "an item under the conclusion of such a rule"
-      [extraction "rr_rng", intro "rng_crng2"] "rr_cm" "by rng_crng2, rr_rng";
-    val _ = check "such an item, its premise given" [extraction "rr_rng", intro "rng_crng2"]
-      "rr_cm2" "no rule";
-    val _ = check "a rule that the search applies and that is on a way"
-      [extraction "rr_rng", intro "rng_crng", intro "cm_amon"] "rr_amon"
-      "by cm_amon, rng_crng, rr_rng";
+    val _ = check "no item by an introduction rule"
+      [extraction "rr_rng", intro "rng_crng"] "rr_cm" "not covered";
     val _ = check "a copy of an extraction rule with a further premise" [extraction "normal_rel"]
       "normal_rel2" "by normal_rel";
   end

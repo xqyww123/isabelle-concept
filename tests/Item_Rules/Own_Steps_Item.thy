@@ -2,32 +2,33 @@
   too (CONCEPT_EXTRACTION_OWN_STEPS_PLAN.md 3.9; 13.3, 26 and 34 of CONCEPT_DESIGN_B_REASONING.md),
   so that the item handed over meets the work and, its place being the stand-in of its own entry,
   continues it whatever the limit.  hold has one item without a mark, bag Bc, stored on
-  Q \<Longrightarrow> hold Hc as Q \<Longrightarrow> bag Bc; under bag the forward-use rule bq and the row rb, which gives
-  sbag, whose list has one item that bag does not give: "rb was applied" shows as the entry
-  sbag Bc \<Longrightarrow> pt Pc.  Where the item is itself a later part of the fact, the batch at it is a
-  step at the fact itself whichever part comes to it first (13.2), by its theorem, not by its
-  place: a batch on another theorem at the same stand-in stays a node below.  The extra item of
-  the forward half and the two levels are in Own_Steps_Extra and Own_Steps_Deep, apart from the
-  rules declared here.  Each check is an assertion; what the hand-overs leave goes to the files
-  own_steps_item_*.out next to this theory*)
+  Q \<Longrightarrow> hold Hc as Q \<Longrightarrow> bag Bc; under bag the forward-use rules bq and rb: where rb was applied,
+  an entry concludes pt Pc.  Where the item is itself a later part of the fact, the batch at it is
+  a step at the fact itself whichever part comes to it first (13.2), by its theorem, not by its
+  place: a batch on another theorem at the same stand-in stays a node below.  Each check is an
+  assertion; what the hand-overs leave goes to the files own_steps_item_*.out next to this
+  theory*)
 theory Own_Steps_Item
   imports Own_Steps_Base
 begin
 
 concept 'a pt = pv :: "'a set"
 axiomatization Pc :: "int pt"
-concept 'a sbag = "'a bag" + assumes sx: "pt (Pc :: int pt)"
 concept 'a hold = hs :: "'a set" + assumes hx: "bag (Bc :: int bag)"
 concept 'a hold2 = hs2 :: "'a set" + assumes hx2: "bag (Bc :: int bag)"
 
-axiomatization where rb: "bag B \<Longrightarrow> sbag B"
-declare rb [concept_intro]
+axiomatization where rb: "bag B \<Longrightarrow> pt Pc"
+declare rb [concept_extraction]
 
-axiomatization Hc :: "int hold" and Hd :: "int hold2" and Qc :: bool
-  where qh: "Qc \<Longrightarrow> hold Hc" and qb: "Qc \<Longrightarrow> bag Bc"
+axiomatization Hc :: "int hold" and Hd :: "int hold2"
+
+ML \<open>
+(*whether rb was applied*)
+fun by_rb ({ctxt, ...}: OS.seen) = not (null (IT.rules_for ctxt "pt Pc"));
+\<close>
 
 
-section \<open>The item after its fact, in a proof and in a theory\<close>
+section \<open>The item after its fact\<close>
 
 text \<open>Q \<Longrightarrow> hold Hc at a small limit stores the item and the batch at it is refused, named under
   the item's entry too; then Q \<Longrightarrow> bag Bc at the same limit continues it, and rb is applied.  At 3
@@ -50,8 +51,7 @@ proof -
         check ("the fact" ^ at ^ ": the batch at the item stopped, named under the item")
           (OS.piece_named s1 "bag Bc \<Longrightarrow> bag Bc" "Q \<Longrightarrow> bag Bc" andalso OS.limit_line s1);
         check ("the stored item" ^ at ^ ": it continues the piece; rb is applied")
-          (OS.continued_at ctxt0 1 "Q \<Longrightarrow> bag Bc" s2 andalso
-            OS.has_rule s2 "pt Pc" "sbag Bc \<Longrightarrow> pt Pc");
+          (OS.continued_at ctxt0 1 "Q \<Longrightarrow> bag Bc" s2 andalso by_rb s2);
         check ("the stored item" ^ at ^ ": none is left, not capped, no warning")
           (OS.no_pieces s2 andalso OS.not_capped s2 "Q \<Longrightarrow> bag Bc" andalso OS.quiet s2);
         check ("the item again" ^ at ^ ": nothing") (OS.silent s3)
@@ -59,30 +59,11 @@ proof -
     val s1 = OS.hand note "the fact" 3 "Q \<Longrightarrow> hold Hc" ctxt0;
     val s2 = OS.next note "the stored item" 3 "Q \<Longrightarrow> bag Bc" s1;
     val _ = check "at 3 nothing is stopped: rb applied in the fact's own traversal"
-      (OS.no_pieces s1 andalso OS.has_rule s1 "pt Pc" "sbag Bc \<Longrightarrow> pt Pc" andalso OS.silent s2);
+      (OS.no_pieces s1 andalso by_rb s1 andalso OS.silent s2);
     val _ = finish ();
   \<close>
   show True ..
 qed
-
-ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "own_steps_item_theory.out";
-  val _ = [0, 1, 2] |> List.app (fn n =>
-    let
-      val at = " at " ^ string_of_int n;
-      val thy = OS.below \<^theory> ("Own_Steps_Item_" ^ string_of_int n);
-      val t1 = OS.declare note "the fact" n "qh" thy;
-      val t2 = OS.declare_next note "the stored item" n "qb" t1;
-    in
-      check ("the fact" ^ at ^ ": the kept piece is named under the item's entry")
-        (OS.kept_named t1 "bag Bc \<Longrightarrow> bag Bc" "Qc \<Longrightarrow> bag Bc" andalso OS.limit_line_d t1);
-      check ("the stored item" ^ at ^ ": it begins the kept piece, no line")
-        (OS.begun_at t2 "bag Bc \<Longrightarrow> bag Bc" andalso OS.continued_d t2 andalso
-          not (OS.limit_line_d t2) andalso OS.theory_has t2 "sbag Bc \<Longrightarrow> pt Pc")
-    end);
-  val _ = finish ();
-\<close>
-
 
 section \<open>The item as a later part of the fact\<close>
 
@@ -98,14 +79,13 @@ proof -
   ML_val \<open>
     val {check, note, finish} = IT.checker \<^theory> "own_steps_item_part.out";
     val ctxt0 = \<^context>;
-    val by_rb = "sbag Bc \<Longrightarrow> pt Pc";
-    val _ = check "rb's entry is not in the table before" (not (IT.has_rule ctxt0 "pt Pc" by_rb));
+    val _ = check "no entry of rb in the table before" (null (IT.rules_for ctxt0 "pt Pc"));
     val _ = ["Q \<Longrightarrow> hold Hc \<and> bag Bc", "Q \<Longrightarrow> bag Bc \<and> hold Hc"] |> List.app (fn s =>
       [0, 1, 2, 3, 4] |> List.app (fn n =>
         let val a = OS.hand note "the fact" n s ctxt0 in
           check (s ^ " at " ^ string_of_int n ^
               ": rb applied; nothing stopped, not capped, nothing said")
-            (OS.adds a by_rb andalso OS.no_pieces a andalso OS.not_capped a s andalso OS.silent a)
+            (by_rb a andalso OS.no_pieces a andalso OS.not_capped a s andalso OS.silent a)
         end));
     val _ = finish ();
   \<close>
@@ -137,7 +117,7 @@ proof -
         check ("two facts" ^ at ^ ": two pieces at the item") (length (#pieces b) = 2);
         check ("the stored item" ^ at ^ ": it continues both, rb applied, none left, no warning")
           (OS.continued_at ctxt0 2 "Q \<Longrightarrow> bag Bc" c andalso
-            OS.has_rule c "pt Pc" "sbag Bc \<Longrightarrow> pt Pc" andalso OS.no_pieces c andalso OS.quiet c)
+            by_rb c andalso OS.no_pieces c andalso OS.quiet c)
       end);
     val _ = [3, 4, 5] |> List.app (fn n =>
       let
@@ -153,6 +133,43 @@ proof -
           check ("the second fact" ^ at ^ ": it continues the piece; none is left")
             (OS.continued 1 b andalso OS.no_pieces b andalso OS.quiet b)
       end);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+
+section \<open>Two levels below a stored item (13.3)\<close>
+
+text \<open>hold3 has the item bag (bprod Ba Bb), on which pb gives bag Ba.  At the limit 0 the stored
+  item continues its batch, and the batch at bag Ba is refused, named under the item too, which is
+  capped; what pb gave, handed over, continues it.  The stored item handed over at 100 instead
+  does everything.\<close>
+
+concept 'a hold3 = hs3 :: "'a set" + assumes hx3: "bag (bprod Ba Bb)"
+axiomatization He :: "int hold3"
+
+lemma
+  fixes Q :: bool
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "own_steps_item_levels.out";
+    val ctxt0 = \<^context>;
+    val (item, below) = ("Q \<Longrightarrow> bag (bprod Ba Bb)", "bag (bprod Ba Bb) \<Longrightarrow> bag Ba");
+    val a = OS.hand note "the fact" 0 "Q \<Longrightarrow> hold3 He" ctxt0;
+    val b = OS.next note "the stored item" 0 item a;
+    val c = OS.next note "what pb gave" 0 below b;
+    val d = OS.next note "the stored item at 100" 100 item b;
+    val _ = check "the stored item: it continues its piece; pb applied"
+      (OS.continued_at ctxt0 1 item b andalso OS.adds b below);
+    val _ = check "the stored item: the batch below refused, named under it; capped, the line"
+      (OS.piece_named b "bag Ba \<Longrightarrow> bag Ba" item andalso OS.capped_fact b item = SOME 0 andalso
+        OS.limit_line b);
+    val _ = check "what pb gave: it continues that piece; none left, no warning"
+      (OS.continued_at ctxt0 1 below c andalso OS.no_pieces c andalso OS.quiet c);
+    val _ = check "the stored item at 100: it does the rest; none left, no warning"
+      (OS.no_pieces d andalso OS.quiet d);
     val _ = finish ();
   \<close>
   show True ..
@@ -194,7 +211,7 @@ proof -
             OS.piece_named a "bag (Fh c) \<Longrightarrow> bag (Fh c)" stored);
         check ("the stored item" ^ at ^ ": it continues the piece, rb applied, none left")
           (OS.continued_at ctxt0 1 stored b andalso
-            OS.has_rule b "pt Pc" "sbag (Fh c) \<Longrightarrow> pt Pc" andalso OS.no_pieces b);
+            by_rb b andalso OS.no_pieces b);
         check ("the stored item" ^ at ^ ": not capped, no warning")
           (OS.not_capped b stored andalso OS.quiet b);
         check ("the stored item again" ^ at ^ ": nothing") (OS.silent c)
@@ -208,17 +225,14 @@ qed
 section \<open>An item with premises passed over (34)\<close>
 
 text \<open>The item comm_group (ring.add R) of Q \<Longrightarrow> ring R is passed over; the theorem at its place is
-  the rule of its mark, ring R \<Longrightarrow> comm_group (ring.add R), and the batch refused there (qa, cgs) is
+  the rule of its mark, ring R \<Longrightarrow> comm_group (ring.add R), and the batch refused there (qa) is
   named under it.  Q \<Longrightarrow> cring R, whose list passes the same item, meets the piece: it continues it
   where the count allows, else it prints the line (34)\<close>
 
-concept 'a scg = "'a comm_group" + assumes gx: "pt (Pc :: int pt)"
-
 axiomatization qrr :: "'a ring \<Rightarrow> bool"
   where qa: "comm_group (ring.add R) \<Longrightarrow> qrr R"
-    and cgs: "comm_group G \<Longrightarrow> scg G"
 
-declare qa [concept_extraction] and cgs [concept_intro]
+declare qa [concept_extraction]
 
 lemma
   fixes R :: "'a ring" and Q :: bool
@@ -227,7 +241,7 @@ proof -
   ML_val \<open>
     val {check, note, finish} = IT.checker \<^theory> "own_steps_item_passed.out";
     val ctxt0 = \<^context>;
-    val _ = [3, 4, 5, 100] |> List.app (fn n =>
+    val _ = [2, 3, 4, 100] |> List.app (fn n =>
       let
         val at = " at " ^ string_of_int n;
         val a = OS.hand note "the fact at 1" 1 "Q \<Longrightarrow> ring R" ctxt0;
@@ -236,7 +250,7 @@ proof -
         check ("the fact at 1: the piece at the item is named under the rule of its mark")
           (OS.piece_named a "comm_group (ring.add R) \<Longrightarrow> comm_group (ring.add R)"
             "ring R \<Longrightarrow> comm_group (ring.add R)");
-        if n = 3 then
+        if n = 2 then
           check ("the second fact" ^ at ^ ": the piece is not continued, the line")
             (OS.not_continued b andalso OS.limit_line b)
         else
@@ -248,7 +262,7 @@ proof -
   show True ..
 qed
 
-declare qa [concept_extraction del] and cgs [concept_intro del]
+declare qa [concept_extraction del]
 
 
 section \<open>A part's place, another theorem (13.2)\<close>

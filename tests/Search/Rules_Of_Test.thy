@@ -38,8 +38,7 @@ lemma quot_center: "fin G \<Longrightarrow> cgrp (quot G (center G))" sorry
 
 lemma cgrp_fin: "cgrp S \<Longrightarrow> fin S \<Longrightarrow> agrp S" sorry
 lemma grp_fin: "grp S \<Longrightarrow> fin S \<Longrightarrow> agrp S" sorry
-lemma conc_fin: "concept S \<Longrightarrow> fin S \<Longrightarrow> agrp S" sorry
-lemma conc_mon_fin: "concept (grp.mon S) \<Longrightarrow> fin S \<Longrightarrow> agrp S" sorry
+lemma conc_fin: "concept S \<Longrightarrow> fin S" sorry
 lemma cgrp_agrp: "cgrp S \<Longrightarrow> agrp S" sorry
 lemma cgrp_ngrp: "cgrp S \<Longrightarrow> ngrp S" sorry
 lemma ngrp_sgrp: "ngrp S \<Longrightarrow> sgrp S" sorry
@@ -313,8 +312,8 @@ section \<open>The rules of a fact\<close>
 
 text \<open>For a relation the extraction rules whose first premise it matches, in the order of their
   declarations.  For a concept fact first the forward-use rules under its concept and its
-  ancestors, in one order too; then the items of the list of its concept; then the rules about
-  an arbitrary structure, and the entailments, with a premise on its structure.\<close>
+  ancestors, in one order too; then the items of the list of its concept.  A rule about an
+  arbitrary structure and an entailment are used backwards alone, so they are not among them.\<close>
 
 ML \<open>
   val _ = RO.note "== the rules of a fact";
@@ -338,14 +337,14 @@ ML \<open>
     val _ = forward "an assumption of the concept" (with_rules base []) \<open>cgrp H\<close> "cgrp.cm";
     val _ = forward "an item by a rule of another concept" (with_rules base []) \<open>agrp H\<close>
       "a rule without a name that states agrp_mon";
-    val _ = forward "every kind, the first and the last under an ancestor"
-      (with_rules base all) \<open>cgrp (gprod G H)\<close> "prod_grp, cgrp.cm, cgrp_fin, grp_fin";
+    val _ = forward "every kind, the first under an ancestor"
+      (with_rules base all) \<open>cgrp (gprod G H)\<close> "prod_grp, cgrp.cm";
     val _ = forward "two forward-use rules, that of the ancestor first"
       (with_rules base prods) \<open>cgrp (gprod G H)\<close> "prod_grp, prod_cgrp, cgrp.cm";
     val _ = forward "declared the other way round" (with_rules base (rev prods))
       \<open>cgrp (gprod G H)\<close> "prod_cgrp, prod_grp, cgrp.cm";
     val _ = forward "an entailment" (with_rules base [intro "cgrp_agrp"]) \<open>cgrp H\<close>
-      "cgrp.cm, cgrp_agrp";
+      "cgrp.cm";
     val _ = forward "a rule used backwards, whose conclusion it is"
       (with_rules base [intro "center_cgrp"]) \<open>cgrp (center H)\<close> "cgrp.cm";
   end
@@ -353,40 +352,31 @@ ML \<open>
 
 text \<open>The predicate concept: a rule with the premise concept S is one of every fact on a
   structure of its type, and of concept on a structure whose type is open, not of one on a
-  structure of another type.  The premise of conc_mon_fin has the form of that of conc_fin: the
-  two rules are one entry, with the name of the first.\<close>
+  structure of another type.\<close>
 
 ML \<open>
   local
     open RO;
-    val ctxt = with_rules base [intro "conc_fin"];
-    val twice = with_rules base [intro "conc_fin", intro "conc_mon_fin"];
+    val ctxt = with_rules base [extraction "conc_fin"];
   in
     val _ = forward "a fact of concept" ctxt \<open>concept H\<close> "conc_fin";
     val _ = forward "no rule on concept" (with_rules base []) \<open>concept H\<close> "no rule";
-    val _ = forward "a fact of a concept" ctxt \<open>grp H\<close> "grp.mon, conc_fin";
+    val _ = forward "a fact of a concept" ctxt \<open>grp H\<close> "conc_fin, grp.mon";
     val _ = forward "a structure whose type is open" ctxt \<open>concept _\<close> "conc_fin";
     val _ = forward "a structure of another type" ctxt \<open>concept (M :: 'a mon)\<close> "no rule";
-    val _ = forward "two rules with one form" twice \<open>concept H\<close> "conc_fin";
-    val _ = forward "two rules with one form, on a fact of a concept" twice \<open>grp H\<close>
-      "grp.mon, conc_fin";
   end
 \<close>
 
 text \<open>A rule that concludes what the definitions give of the fact is used on no instance of
-  it: agrp H gives grp H and concept H, under which grp_fin and conc_fin are found, and is what
-  they conclude; center_down concludes a parent of its premise.  prod_swap concludes the fact
-  itself where the two parts are one, and only there.\<close>
+  it: center_down concludes a parent of its premise.  prod_swap concludes the fact itself where
+  the two parts are one, and only there.\<close>
 
 ML \<open>
   local
     open RO;
-    val ctxt = with_rules base [intro "grp_fin", intro "conc_fin"];
     val down = with_rules base [extraction "center_down"];
     val swap = with_rules base [extraction "prod_swap"];
   in
-    val _ = forward "rules that conclude it" ctxt \<open>agrp H\<close>
-      "a rule without a name that states agrp_mon";
     val _ = forward "a forward-use rule that concludes a parent" down \<open>cgrp (center H)\<close>
       "cgrp.cm";
     val _ = forward "a forward-use rule on two parts" swap \<open>grp (gprod G H)\<close>
@@ -571,9 +561,8 @@ ML \<open>
 
 section \<open>Rules about an arbitrary structure with no premise on it\<close>
 
-text \<open>The premises of add_crng are on views of S: a fact about the view that premise 1 is on
-  fetches it, and one about S itself, but crng S, which it concludes.  pw_crng is fetched by its
-  first premise, a relation.\<close>
+text \<open>The premises of add_crng are on views of S, and the first of pw_crng is a relation: each is
+  a rule of a goal, and of no fact.\<close>
 
 consts pw :: "'a rng \<Rightarrow> bool"
 
@@ -595,12 +584,9 @@ ML \<open>
       check_is ("fact " ^ Input.string_of source ^ ", the rule " ^ name) (among ctxt source name)
         expected;
   in
-    val _ = check_among ctxt \<open>cgrp (rng.add K)\<close> "add_crng" "there";
-    val _ = check_among ctxt \<open>cgrp H\<close> "add_crng" "not there";
-    val _ = check_among ctxt \<open>cgrp ?K\<close> "add_crng" "there";
-    val _ = check_among ctxt \<open>rng K\<close> "add_crng" "there";
-    val _ = check_among ctxt \<open>crng K\<close> "add_crng" "not there";
-    val _ = forward "a relation" pw \<open>pw K\<close> "pw_crng";
+    val _ = check_among ctxt \<open>cgrp (rng.add K)\<close> "add_crng" "not there";
+    val _ = check_among ctxt \<open>rng K\<close> "add_crng" "not there";
+    val _ = forward "a relation" pw \<open>pw K\<close> "no rule";
     val _ = backward "both" (with_rules \<^theory> [intro "add_crng", intro "pw_crng"])
       \<open>crng K\<close> (commas (sort (Thm.thm_ord o apply2 (Global_Theory.get_thm \<^theory>))
         ["add_crng", "pw_crng"]));

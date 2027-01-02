@@ -2,9 +2,10 @@
   (CONCEPT_EXTRACTION_OWN_STEPS_PLAN.md 3.1 to 3.7; 13.2 of CONCEPT_DESIGN_B_REASONING.md): its
   rules, the taking apart of its instance term, the batch at each of its entries, and the
   continuation of the work that the limit stopped before at it, the stand-in of an entry with
-  premises included, whichever part of a conjunction met that work.  Nodes below look at the
-  count as before.  Each check is an assertion; what the hand-overs leave goes to the files
-  own_steps_*.out next to this theory*)
+  premises included, whichever part of a conjunction met that work, also where strengthening puts a
+  companion in the place of what a rule gives, and by the stand-in of the fact as stated.  Nodes
+  below look at the count as before.  Each check is an assertion; what the hand-overs leave goes to
+  the files own_steps_*.out next to this theory*)
 theory Own_Steps_Fact
   imports Own_Steps_Base
 begin
@@ -116,48 +117,18 @@ proof -
   show True ..
 qed
 
-axiomatization where f1: "bag (bprod (bprod Ba Bb) Bc)" and f2: "bag (bprod Ba Bb)"
-  and f3: "bag Ba"
-
-ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "own_steps_chain_theory.out";
-  val _ = [0, 1, 2] |> List.app (fn n =>
-    let
-      val at = " at " ^ string_of_int n;
-      val thy = OS.below \<^theory> ("Own_Steps_Chain_" ^ string_of_int n);
-      val d1 = OS.declare note "the fact" n "f1" thy;
-      val d2 = OS.declare_next note "the node below" n "f2" d1;
-      val d3 = OS.declare_next note "the node below it" n "f3" d2;
-      val {pieces, begun, ...} = d3;
-    in
-      check ("the fact" ^ at ^ ": the theory keeps the batch at the node below, the line")
-        (OS.kept_at d1 "bag (bprod Ba Bb)" andalso OS.limit_line_d d1);
-      check ("the node below" ^ at ^ ": it begins that piece and leaves the batch below it")
-        (OS.begun_at d2 "bag (bprod Ba Bb)" andalso OS.kept_at d2 "bag Ba" andalso
-          OS.limit_line_d d2);
-      check ("the node below it" ^ at ^ ": it begins its piece, no line")
-        (OS.begun_at d3 "bag Ba" andalso not (OS.limit_line_d d3));
-      check ("the three" ^ at ^ ": every piece kept is begun")
-        (forall (fn {kind, key, ...} =>
-          exists (fn (kind', key') => kind' = kind andalso key' aconv key) begun) pieces)
-    end);
-  val _ = finish ();
-\<close>
-
-
 section \<open>The continuation of work stopped at the fact itself (3.2, place 4)\<close>
 
 text \<open>A node below with a premise, handed over itself: the batch at its entry was kept at the
   stand-in bag Ba \<Longrightarrow> bag Ba, which is its own place; it continues that piece whatever the limit.
-  Under bag the rows rb and rc, which give sbag and tbag, each with an item that bag does not
-  give: where they are applied, those items are stored\<close>
+  Where the forward-use rule rb is applied, an entry concludes pt Pc\<close>
 
-concept 'a sbag = "'a bag" + assumes sx: "comm_group (undefined :: int group)"
-concept 'a tbag = "'a bag" + assumes tx: "comm_monoid (undefined :: int monoid)"
+concept 'a pt = pv :: "'a set"
 
-axiomatization where rb: "bag B \<Longrightarrow> sbag B" and rc: "bag B \<Longrightarrow> relb B \<Longrightarrow> tbag B"
+axiomatization Pc :: "int pt" where rb: "bag B \<Longrightarrow> pt Pc"
 
-declare rb [concept_intro] and rc [concept_intro]
+declare rb [concept_extraction]
+
 
 lemma
   fixes Q :: bool
@@ -179,11 +150,8 @@ proof -
           (OS.continued_at ctxt0 1 "Q \<Longrightarrow> bag Ba" h2 andalso OS.no_pieces h2);
         check ("the node below" ^ at ^ ": not capped, no warning")
           (OS.not_capped h2 "Q \<Longrightarrow> bag Ba" andalso OS.quiet h2);
-        check ("the node below" ^ at ^ ": the rows are applied")
-          (OS.has_rule h2 "comm_group (undefined :: int group)"
-              "sbag Ba \<Longrightarrow> comm_group (undefined :: int group)" andalso
-            OS.has_rule h2 "comm_monoid (undefined :: int monoid)"
-              "tbag Ba \<Longrightarrow> comm_monoid (undefined :: int monoid)");
+        check ("the node below" ^ at ^ ": its rules are applied")
+          (OS.has_rule h2 "pt Pc" "bag Ba \<Longrightarrow> pt Pc");
         check ("the node below again" ^ at ^ ": nothing") (OS.silent h3 andalso null (#new h3))
       end);
     val _ = finish ();
@@ -196,20 +164,15 @@ section \<open>The continuation against every part of the fact (3.2, place 4)\<c
 
 text \<open>A fact at a small limit, then the fact and B in one conjunction, B in either order, at the
   same limit.  J: ring R, and B its item comm_group (ring.add R), at which the forward-use rule qa
-  was stopped; under comm_group also the row cgs, which gives scg, whose list has pt Pc.  G:
-  bag (bprod Ba Bb), and B its product bag Ba, at which the batch of bq, rb and rc was stopped.
-  Whichever part met the piece, it is the work of a part: it is continued, B's rows are applied,
+  was stopped.  G: bag (bprod Ba Bb), and B its product bag Ba, at which the batch of bq and rb
+  was stopped.
+  Whichever part met the piece, it is the work of a part: it is continued, B's rules are applied,
   none is left, the conjunction is not capped, no warning\<close>
-
-concept 'a pt = pv :: "'a set"
-axiomatization Pc :: "int pt"
-concept 'a scg = "'a comm_group" + assumes gx: "pt (Pc :: int pt)"
 
 axiomatization qrr :: "'a ring \<Rightarrow> bool"
   where qa: "comm_group (ring.add R) \<Longrightarrow> qrr R"
-    and cgs: "comm_group G \<Longrightarrow> scg G"
 
-declare qa [concept_extraction] and cgs [concept_intro]
+declare qa [concept_extraction]
 
 lemma
   fixes R :: "'a ring"
@@ -234,7 +197,7 @@ proof -
           check (label ^ at ^ ": B's rules are applied") (ok b);
           check (label ^ at ^ ": the conjunction again: nothing") (OS.silent c)
         end);
-    fun j b = OS.in_hand b "qrr R" andalso OS.has b "pt Pc";
+    fun j b = OS.in_hand b "qrr R";
     val _ = case_of "J1, the fact first" ("ring R", "ring R \<and> comm_group (ring.add R)") [0, 1] j;
     val _ = case_of "J2, the item first" ("ring R", "comm_group (ring.add R) \<and> ring R") [0, 1] j;
     val _ = finish ();
@@ -242,7 +205,7 @@ proof -
   show True ..
 qed
 
-declare qa [concept_extraction del] and cgs [concept_intro del]
+declare qa [concept_extraction del]
 
 lemma True
 proof -
@@ -263,14 +226,136 @@ proof -
             (OS.continued 1 b andalso OS.no_pieces b);
           check (label ^ at ^ ": the conjunction is not capped, no warning")
             (OS.not_capped b conj andalso OS.quiet b);
-          check (label ^ at ^ ": B's rows are applied")
-            (OS.in_hand b "relb Ba" andalso
-              OS.has_rule b "comm_monoid (undefined :: int monoid)"
-                "tbag Ba \<Longrightarrow> comm_monoid (undefined :: int monoid)");
+          check (label ^ at ^ ": B's rules are applied") (OS.in_hand b "relb Ba");
           check (label ^ at ^ ": the conjunction again: nothing") (OS.silent c)
         end);
     val _ = case_of "G1, G first" "bag (bprod Ba Bb) \<and> bag Ba";
     val _ = case_of "G2, B first" "bag Ba \<and> bag (bprod Ba Bb)";
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+
+section \<open>A fact that a rule gives, in whose place its companion is\<close>
+
+text \<open>rsx_c gives monoid (group.monoid X) of rsx X.  On the instance gsub of group in comm_group
+  strengthening puts the companion group (comm_group.gsub Gc Hc) in its place.  At the limits
+  where the taking apart of the instance term is refused, the piece is at the companion: the trace
+  names it, and the companion handed over continues it; so does the product handed over.  In a
+  theory the companion declared continues the piece, and every piece kept is begun\<close>
+
+concept_instance (in comm_group) gsub: group
+  where carrier = "H" (transparent)
+    mult = "monoid.mult (group.monoid \<S>)" (transparent)
+    one = "monoid.one (group.monoid \<S>)" (transparent)
+    inv = "group.inv \<S>" (transparent)
+  for H :: "'a set"
+  sorry
+
+axiomatization rsx :: "'a group \<Rightarrow> bool"
+  where rsx_c: "rsx X \<Longrightarrow> Items_Base.monoid (group.monoid X)"
+axiomatization Gc :: "int group" and Hc :: "int set"
+  where rsx_gsub: "rsx (comm_group.gsub Gc Hc)"
+    and gsub_group: "Items_Base.group (comm_group.gsub Gc Hc)"
+
+declare rsx_c [concept_extraction]
+
+lemma True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "own_steps_companion.out";
+    val ctxt0 = \<^context>;
+    val companion = "Items_Base.group (comm_group.gsub Gc Hc)";
+    val product = "Items_Base.monoid (group.monoid (comm_group.gsub Gc Hc))";
+    val _ = [0, 1] |> List.app (fn n =>
+      let
+        val at = " at " ^ string_of_int n;
+        val r = OS.hand note "the relation" n "rsx (comm_group.gsub Gc Hc)" ctxt0;
+        val by_companion = OS.next note "the companion" n companion r;
+        val by_product = OS.next note "the product" n product r;
+      in
+        check ("the relation" ^ at ^ ": the instance is not taken apart, named by the companion")
+          (OS.tells ctxt0 ("instance not taken apart: ", "") companion r andalso
+            not (OS.tells ctxt0 ("instance not taken apart: ", "") product r));
+        check ("the companion" ^ at ^ ": it continues the piece; none is left, no line")
+          (OS.continued 1 by_companion andalso not (OS.not_continued by_companion) andalso
+            OS.no_pieces by_companion andalso not (OS.limit_line by_companion));
+        check ("the product" ^ at ^ ": it continues the piece") (OS.continued 1 by_product)
+      end);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+ML_val \<open>
+  val {check, note, finish} = IT.checker \<^theory> "own_steps_companion_theory.out";
+  val _ = [0, 1] |> List.app (fn n =>
+    let
+      val at = " at " ^ string_of_int n;
+      val thy = OS.below \<^theory> ("Own_Steps_Companion_" ^ string_of_int n);
+      val d1 = OS.declare note "the relation" n "rsx_gsub" thy;
+      val d2 = OS.declare_next note "the companion" n "gsub_group" d1;
+    in
+      check ("the relation" ^ at ^ ": the taking apart is kept at the companion")
+        (OS.kept_at d1 "Items_Base.group (comm_group.gsub Gc Hc)");
+      check ("the companion" ^ at ^ ": it continues the piece, every piece is begun, no line")
+        (OS.continued_d d2 andalso OS.all_begun d2 andalso not (OS.limit_line_d d2))
+    end);
+  val _ = finish ();
+\<close>
+
+declare rsx_c [concept_extraction del]
+
+
+section \<open>The stand-in of a stated key that is not its entry\<close>
+
+text \<open>The item monoid (tw Zk) of kt Zk is moved to monoid (group.monoid gi), whose companion on
+  the instance gi is group gi.  The forward-use rule fg is asked at monoid (group.monoid gi), which
+  the definition of group gives below the companion, and at the limit 3 its batch is refused
+  there, on that fact's stand-in.  The item as a statement writes it has this stand-in, though its
+  entry is the companion: it continues the piece whatever its limit.  The companion has not: at
+  the limit 0 it does not continue it\<close>
+
+concept_instance gi: group
+  where carrier = "UNIV :: int set" (transparent)  mult = "(+)" (transparent)
+    one = "0" (transparent)  inv = "uminus" (transparent)
+  sorry
+
+axiomatization tw :: "'a monoid \<Rightarrow> 'a monoid"
+concept 'a kt = "'a monoid" + assumes kt_i: "Items_Base.monoid (tw \<S>)"
+
+axiomatization Zk :: "int monoid" and rg :: "'a group \<Rightarrow> bool"
+  where tw_Zk: "tw Zk = group.monoid gi"
+    and fg: "Items_Base.monoid (group.monoid G) \<Longrightarrow> rg G"
+
+setup \<open>Context.theory_map
+  (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms tw_Zk}))\<close>
+
+declare fg [concept_extraction]
+
+lemma
+  fixes Q :: bool
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "own_steps_stated_key.out";
+    val ctxt0 = \<^context>;
+    val stand_in =
+      "Items_Base.monoid (group.monoid gi) \<Longrightarrow> Items_Base.monoid (group.monoid gi)";
+    val companion = "Q \<Longrightarrow> Items_Base.group gi";
+    val name = "kt Zk \<Longrightarrow> Items_Base.group gi";
+    val f = OS.hand note "the fact" 3 "Q \<Longrightarrow> kt Zk" ctxt0;
+    val by_item = OS.next note "the item" 0 "Q \<Longrightarrow> Items_Base.monoid (group.monoid gi)" f;
+    val by_companion = OS.next note "the companion" 0 companion f;
+    val _ = check "the fact at 3: one piece, at the stand-in below the companion"
+      (length (#pieces f) = 1 andalso OS.piece_named f stand_in name);
+    val _ = check "the item at 0: its entry is the companion, and it continues the piece"
+      (OS.adds by_item companion andalso OS.continued 1 by_item andalso
+        not (OS.not_continued by_item) andalso not (OS.piece_named by_item stand_in name));
+    val _ = check "the companion at 0: it does not continue the piece"
+      (OS.not_continued by_companion andalso not (OS.continued_any by_companion) andalso
+        OS.piece_named by_companion stand_in name);
     val _ = finish ();
   \<close>
   show True ..

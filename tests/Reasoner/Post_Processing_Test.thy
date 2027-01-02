@@ -677,7 +677,8 @@ section \<open>The instances at a merge, made after what concept does at the beg
 text \<open>Each case: a base, A and B, theories made here; A + B and B + A, B's text on A and A's on
   B.  At a merge the package's completion makes the instance, on one parent the command; at a
   merge TN's copy at the site mi is made by the sites' catch-up.  TN gives the same on the base;
-  MO and EQ guard the registration\<close>
+  EQ guards the registration, and MO that what a forward-use rule gives of a theorem of the theory
+  is not in the table, whichever comes first\<close>
 
 ML \<open>
   (*the theory Post_Processing_Test_name of the text on the parents, with the instances made
@@ -694,8 +695,8 @@ ML \<open>
       (thy, made)
     end;
 
-  (*MO: in A a forward-use rule and the template rule, in B the fact whose product proves the
-    instance's premise grp Z0 only after complete_merge*)
+  (*MO: in A a forward-use rule and the template rule, in B the fact whose product is the
+    instance's premise grp Z0, which the instance keeps*)
   val mo =
     PP.theory_of_text "Post_Processing_Test_MO" [\<^theory>]
       "concept 'a grp = carrier :: \"'a set\" + one :: 'a\n\
@@ -715,10 +716,10 @@ ML \<open>
   val _ = PP.take ();
 \<close>
 
-ML \<open>val _ = merge_case "MO_AB" [mo_a, mo_b] "" [("qz.pq", "P Z0")]\<close>
-ML \<open>val _ = merge_case "MO_BA" [mo_b, mo_a] "" [("qz.pq", "P Z0")]\<close>
-ML \<open>val _ = merge_case "MO_L" [mo_a] mo_b_text [("qz.pq", "P Z0")]\<close>
-ML \<open>val _ = merge_case "MO_L2" [mo_b] mo_a_text [("qz.pq", "P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_AB" [mo_a, mo_b] "" [("qz.pq", "grp Z0 \<Longrightarrow> P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_BA" [mo_b, mo_a] "" [("qz.pq", "grp Z0 \<Longrightarrow> P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_L" [mo_a] mo_b_text [("qz.pq", "grp Z0 \<Longrightarrow> P Z0")]\<close>
+ML \<open>val _ = merge_case "MO_L2" [mo_b] mo_a_text [("qz.pq", "grp Z0 \<Longrightarrow> P Z0")]\<close>
 
 ML \<open>
   (*EQ: in A an instance of cg at the transparent instance zm, its pending equation; in B a rule

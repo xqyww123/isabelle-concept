@@ -86,6 +86,7 @@ sig
   (*the closure of the registered entailments: a change of them gives a value that is not
     pointer_eq to the old one*)
   val registered_closure: theory -> {distance: int, path: term list} Symtab.table Symtab.table
+  val is_registered_entailment: theory -> term -> bool
   val register_entailment: term -> thm -> theory -> theory
   val delete_entailment: term -> theory -> theory
   val view_rules: theory -> string -> {rule: thm, concept: string, views: string list} list
@@ -112,7 +113,6 @@ sig
   val dest_fact: theory -> term -> (string * string * term) option
   (*the parent edge that a proposition about the structure is: its concept and views*)
   val dest_edge: theory -> term -> term -> (string * string list) option
-  val base_premise_term: theory -> term -> term -> term option
   val fill_concept_premise: Proof.context -> int -> thm -> thm -> thm option
   val refuse_fill: Proof.context -> {first: bool} -> Position.T -> int -> thm -> thm -> unit
   val no_concept_premise: Proof.context -> thm -> 'a
@@ -1005,14 +1005,16 @@ fun map_registered f =
         else close entailments registered'}
     end);
 
+(*whether the user registers an entailment by this proposition*)
+fun is_registered_entailment thy = Termtab.defined (#registered (Data.get thy));
+
 (*the name hint of a theorem; empty where it has none*)
 fun name_hint th =
   if Thm.has_name_hint th then Thm.get_name_hint th else Thm_Name.empty;
 
 (*An entailment C ?S ==> D ?S at every type of C that the user registers (30 of
-  CONCEPT_DESIGN_B_REASONING.md), by the proposition prop by which the caller knows it; the
-  search reads it at once, so a registration writes it before it searches.  Its name is the
-  name hint of th*)
+  CONCEPT_DESIGN_B_REASONING.md), by the proposition prop by which the caller knows it.  Its
+  name is the name hint of th*)
 fun register_entailment prop th thy =
   let val concept_of = #1 o the o dest_fact thy in
     thy |> map_registered (Termtab.update (prop,

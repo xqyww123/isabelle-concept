@@ -1366,7 +1366,7 @@ fun prepare_parts thy declared ({theorem, view, ambient}: place) : parts =
       ||> filter_out (is_some o dest_fact thy o Thm.prop_of);
     fun apart () =
       ctxt2
-      |> taking_apart Concept_Reasoner.Theory_Level
+      |> taking_apart Concept_Reasoner.In_Context
           (if view then map #2 assumed else fact :: concept_prems)
       |> not (view orelse null other_prems) ? Simplifier.add_prems other_prems;
     val discharge = Drule.implies_intr_list (map #1 assumed);

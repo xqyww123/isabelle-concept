@@ -50,6 +50,48 @@ fun with_conclusion thy ctxt s props =
 fun has_conclusion thy ctxt s =
   not (null (with_conclusion thy ctxt s (Concept_Reasoner.theory_propositions thy)));
 
+(*an entry of the theory of ctxt, a global context, printed with its sources and its depth note;
+  a declaration walked by its kind and the base name of its constant, so that the tables of two
+  theories that declare zq each compare*)
+fun entry_line ctxt p =
+  let
+    val thy = Proof_Context.theory_of ctxt;
+    val declaration = space_implode " " o map Long_Name.base_name o space_explode " ";
+    val sources =
+      (case Concept_Reasoner.entry_sources thy p of
+        SOME {rules, given, completions_of} =>
+          "rules " ^ commas (sort_strings (map (S1.show ctxt) rules)) ^
+          (if given then "; given" else "") ^
+          "; completions of " ^ commas (sort_strings (map (S1.show ctxt) completions_of))
+      | NONE => "no sources");
+    val note =
+      (case Concept_Reasoner.entry_note thy p of
+        SOME (SOME {walked, ...}, through_body) =>
+          "walked " ^ commas (map declaration walked) ^
+          (if through_body then "; through a body" else "")
+      | SOME (NONE, through_body) =>
+          "own right" ^ (if through_body then "; through a body" else "")
+      | NONE => "no note");
+  in S1.show ctxt p ^ " | " ^ sources ^ " | " ^ note end;
+
+(*the table of the theory: each entry printed, sorted*)
+fun table thy =
+  let val ctxt = Proof_Context.init_global thy
+  in sort_strings (map (entry_line ctxt) (Concept_Reasoner.theory_propositions thy)) end;
+
+(*a check, in the output of out, that these theories, each with its name, have one table*)
+fun check_tables _ _ [] = ()
+  | check_tables out label ((name0, thy0) :: others) =
+      let val table0 = table thy0 in
+        others |> List.app (fn (name, thy) =>
+          let val t = table thy in
+            S1.pass out (t = table0)
+              [label, name ^ ": the table of " ^ name0, string_of_int (length table0) ^ " entries",
+               "only here: " ^ commas (subtract (op =) table0 t),
+               "only there: " ^ commas (subtract (op =) t table0)]
+          end)
+      end;
+
 end
 \<close>
 

@@ -66,12 +66,13 @@ fun continued k ({said, ...}: seen) =
   exists (String.isPrefix
     ("concept extraction continued " ^ pieces_of_work k ^ " that the limit had stopped /")) said;
 val squeeze = String.translate (fn c => if Char.isSpace c orelse c = #"/" then "" else str c);
-fun continued_at ctxt k e (seen as {said, ...}: seen) =
-  continued k seen andalso
+(*whether a message has the fact e, given as text, as the trace prints it, between these two*)
+fun tells ctxt (before, after) e ({said, ...}: seen) =
   exists (String.isSubstring
-      ("entry:" ^ squeeze (IT.clean (Syntax.string_of_term ctxt (IT.prop ctxt e))) ^
-        "countedfor:") o squeeze)
+      (squeeze (before ^ IT.clean (Syntax.string_of_term ctxt (IT.prop ctxt e)) ^ after)) o squeeze)
     said;
+fun continued_at ctxt k e seen =
+  continued k seen andalso tells ctxt ("entry: ", "counted for: ") e seen;
 fun continued_any ({said, ...}: seen) =
   exists (String.isPrefix "concept extraction continued") said;
 fun not_continued ({said, ...}: seen) =
@@ -144,6 +145,12 @@ fun declare note tag n name thy : declared =
 
 fun declare_next note tag n name ({thy, ...}: declared) = declare note tag n name thy;
 
+(*every piece of work that the theory keeps is begun*)
+fun all_begun ({pieces, begun, ...}: declared) =
+  forall (fn {kind, key, ...} =>
+      exists (fn (kind', key') => kind' = kind andalso key' aconv key) begun)
+    pieces;
+
 (*a theory below thy, with this name*)
 fun below thy name = Theory.begin_theory (name, Position.none) [thy];
 
@@ -155,18 +162,7 @@ fun limit_line_d ({said, ...}: declared) =
   exists (String.isPrefix "concept extraction stopped at its limit") said;
 fun continued_d ({said, ...}: declared) =
   exists (String.isPrefix "concept extraction continued") said;
-fun theory_has ({thy, ...}: declared) s =
-  let val p = IT.shape (IT.prop (Proof_Context.init_global thy) s)
-  in exists (fn q => IT.shape q aconv p) (R.theory_propositions thy) end;
-(*a piece kept at the key given as text, of any kind, named under the entry given as text; a
-  piece of the key begun*)
-fun kept_named ({thy, pieces, ...}: declared) key name =
-  let val ctxt = Proof_Context.init_global thy in
-    exists (fn {key = k, names, ...} =>
-        IT.shape k aconv IT.shape (IT.prop ctxt key) andalso
-        exists (fn n => IT.shape n aconv IT.shape (IT.prop ctxt name)) names)
-      pieces
-  end;
+(*a piece kept at the key given as text, of any kind; a piece of the key begun*)
 fun kept_at ({thy, pieces, ...}: declared) key =
   let val ctxt = Proof_Context.init_global thy in
     exists (fn {key = k, ...} => IT.shape k aconv IT.shape (IT.prop ctxt key)) pieces

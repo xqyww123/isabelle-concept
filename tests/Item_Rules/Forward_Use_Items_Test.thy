@@ -1,19 +1,18 @@
 (*Forward-use rules in a traversal (28 and 31.4 of CONCEPT_DESIGN_B_REASONING.md; part_d_plan.md
-  3.2): where they act, on the form of a walked concept fact and through its definitional
-  ancestors, the predicate concept included; their products, with the premises of the place's
-  theorem; the count, the limit, the continuation, of a piece that the theory keeps too, and a
-  fact taken apart again; the identical-fact skip, which holds only without premises, and the
-  root; the path, the items before in the activation among it, whose refusal is not a use; the
-  items that an activation passes over, which stay passed over; the items that the
-  conclusion of a row gives beyond those of its fact (31.2); a rule that comes back to itself,
-  and its next round; a law of towers, used forward; a rule whose first premise names a view
-  (5.8 of DECISION.md of concept_B2_forward_use_rules_pending_2026-12-14); the base fact beside
-  an item that an activation stores; and the activation list of a concept declared after such a
-  rule (4.7 there, test 8).  Then what such a rule gives on the entries of a theory (32.4 to 32.8;
-  4.7 and 6.6 there): item rules, rules of the user and completions, in each order of declarations;
-  at the beginning of a theory; after a deletion; at the limit; and in a block, whose layers are not
-  completed.  Last, a companion kept beside its fact.  Each check is an assertion; what is checked
-  goes to the files forward_use_*.out next to this theory*)
+  3.2): where they act, on the form of a concept fact that is taken apart and through its
+  definitional ancestors, the predicate concept included; their products, with the premises of
+  the place's theorem; the count, the estimate, the limit, the continuation, and a fact taken
+  apart again; the identical-fact skip, which holds only without premises and where the context
+  itself has the fact, and the root; the path, the items before in the activation among it, whose
+  refusal is not a use; the items that an activation passes over, which stay passed over; a rule
+  that comes back to itself, and its next round; a round that a selector rewrite hides from the
+  detection, and the rules that the detection withheld at a batch that is continued; a law of
+  towers, used forward; a rule whose first premise names a view (5.8 of DECISION.md of
+  concept_B2_forward_use_rules_pending_2026-12-14); and the base fact beside an item that an
+  activation stores.  Then what a theory has of such a rule, which is nothing: in the activation
+  list of a concept, in its table, whatever is declared and in whatever order, and in the work
+  that it keeps; and in a block.  Last, a companion kept beside its fact.  Each check is an
+  assertion; what is checked goes to the files forward_use_*.out next to this theory*)
 theory Forward_Use_Items_Test
   imports Items_Base
 begin
@@ -44,6 +43,25 @@ fun stopped ctxt = #stopped (R.destruction_state ctxt);
 fun concluding ctxt goal =
   IT.rules_for ctxt goal |> filter (fn r =>
     Logic.strip_imp_concl r aconv R.canonical (IT.prop ctxt goal));
+
+(*the theory that the attribute text gives on the theorem of this name*)
+fun declared text name thy =
+  let
+    val ctxt = Proof_Context.init_global thy;
+    val toks =
+      Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
+    val src =
+      Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
+    val th = Global_Theory.get_thm thy name;
+  in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] th thy) end;
+val extraction = declared "concept_extraction";
+val intro = declared "concept_intro";
+
+(*the context of thy with the facts, handed over before the forward-use rules of these names are
+  declared*)
+fun handed_before names facts thy =
+  Proof_Context.init_global thy |> handed facts
+  |> Proof_Context.transfer (fold extraction names thy);
 
 end
 \<close>
@@ -207,122 +225,6 @@ qed
 declare pd [concept_extraction del]
 
 
-section \<open>At a walked fact without premises (31.2, 31.4)\<close>
-
-text \<open>At cyc (gprod A B) the rule ccg gives comm_group (gprod A B), which is walked with a
-  theorem without premises.  pcg acts there alone: the definition of cyc does not give
-  comm_group (gprod A B).\<close>
-
-axiomatization
-  where ccg: "cyc G \<Longrightarrow> comm_group G"
-    and pcg: "comm_group (gprod G H) \<Longrightarrow> comm_group G"
-
-declare ccg [concept_intro] and pcg [concept_extraction]
-
-lemma
-  fixes A :: "'a group" and B :: "'b group"
-  shows True
-proof -
-  ML_val \<open>
-    val {check, finish, ...} = IT.checker \<^theory> "forward_use_entailment.out";
-    val _ = check "at the walked comm_group (gprod A B), without premises: comm_group A"
-      (IT.has (IT.assumed ["cyc (gprod A B)"] \<^context>) "comm_group A");
-    val _ = finish ();
-  \<close>
-  show True ..
-qed
-
-declare pcg [concept_extraction del]
-
-text \<open>kc is asked at comm_group G, walked from cyc G, only where the table does not have it
-  (28).  Where the table has it, cyc G counts 1, and the batch at the item comm_group (sq G) gives
-  relk (sq G) at the limit 2.  Where it has not, the batch at the walked comm_group G counts 1
-  before that: the limit 3.\<close>
-
-axiomatization relk :: "'a group \<Rightarrow> bool"
-  where kc: "comm_group G \<Longrightarrow> relk G"
-
-declare kc [concept_extraction]
-
-lemma
-  fixes G :: "'a group"
-  shows True
-proof -
-  ML_val \<open>
-    val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_in_table.out";
-    val ctxt0 = \<^context>;
-    fun least ctxt = FU.least_in_hand ctxt "relk (sq G)" "cyc G";
-    val without = least ctxt0;
-    val known = least (FU.handed ["comm_group G"] ctxt0);
-    val _ = note ("the least limits for relk (sq G): the table without comm_group G " ^
-      IT.limit_text without ^ ", with it " ^ IT.limit_text known);
-    val _ = check "without comm_group G in the table, kc is asked at the walked fact"
-      (without = SOME 3);
-    val _ = check "with comm_group G in the table, it is not: no batch there" (known = SOME 2);
-    val _ = finish ();
-  \<close>
-  show True ..
-qed
-
-text \<open>The limit 1 refuses the batch of kc at comm_group G, so that the entry has not had kc: there
-  comm_group G is a node below, which hkc gives of the relation hk G handed over, for at the fact
-  itself the batch begins whatever the limit.  cyc G walks comm_group G, where kc is left out as
-  the table has it; there it meets the entry, and the stopped batch goes on (4A.5).  The other way
-  round, cyc G at the limit 1 leaves the batch at the walked comm_group G, whose entry is not put;
-  comm_group G handed over then meets that entry, new as it is, and continues the batch, at the
-  limit 1 and at 100 alike (25).\<close>
-
-axiomatization hk :: "'a group \<Rightarrow> bool"
-  where hkc: "hk G \<Longrightarrow> comm_group G"
-
-declare hkc [concept_extraction]
-
-lemma
-  fixes G :: "'a group"
-  shows True
-proof -
-  ML_val \<open>
-    val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_meets.out";
-    val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
-    val stopped_ctxt = FU.handed_at 1 traced "hk G";
-    val _ = check "at the limit 1: the batch at comm_group G is stopped work"
-      (IT.has stopped_ctxt "comm_group G" andalso not (null (FU.stopped stopped_ctxt)));
-    val _ = check "at the limit 1: no relk G" (not (FU.in_hand stopped_ctxt "relk G"));
-    val (met, at_meeting) = IT.warned (FU.handed_at 100 stopped_ctxt) "cyc G";
-    val _ = List.app note at_meeting;
-    val _ = check "comm_group G walked from cyc G meets its entry: the piece is continued"
-      (exists (String.isSubstring "continued 1 piece") at_meeting);
-    val _ = check "... and kc acts in it: relk G" (FU.in_hand met "relk G");
-    val _ = check "... no work is left" (null (FU.stopped met));
-    val walked_ctxt = FU.handed_at 1 traced "cyc G";
-    val entry = IT.prop \<^context> "comm_group G";
-    fun at_entry ctxt = filter (fn (key, _) => key aconv entry) (FU.stopped ctxt);
-    fun print_pieces ctxt =
-      "pieces: " ^ commas (map (IT.show \<^context> o #1) (FU.stopped ctxt));
-    val _ = note ("cyc G at the limit 1, " ^ print_pieces walked_ctxt);
-    val _ = check "cyc G at the limit 1: the batch at the walked comm_group G is stopped work"
-      (not (null (at_entry walked_ctxt)) andalso not (FU.in_hand walked_ctxt "relk G"));
-    val _ = [1, 100] |> List.app (fn n =>
-      let
-        val at = " at the limit " ^ string_of_int n;
-        val (walked, said) = IT.warned (FU.handed_at n walked_ctxt) "comm_group G";
-        val _ = List.app note said;
-        val _ = note ("comm_group G handed over" ^ at ^ ", " ^ print_pieces walked);
-      in
-        check ("comm_group G handed over" ^ at ^ ": it meets its new entry, the piece is continued")
-          (exists (String.isSubstring "continued 1 piece") said);
-        check ("comm_group G handed over" ^ at ^ ": relk G, no work left at it, no limit line")
-          (FU.in_hand walked "relk G" andalso null (at_entry walked) andalso
-            not (exists (String.isPrefix "concept extraction stopped at its limit") said))
-      end);
-    val _ = finish ();
-  \<close>
-  show True ..
-qed
-
-declare ccg [concept_intro del] and kc [concept_extraction del] and hkc [concept_extraction del]
-
-
 section \<open>A rule whose first premise names a view (DECISION.md 5.8)\<close>
 
 text \<open>qa's first premise is on ring.add.  1: on the variable R the fast step passes the item
@@ -463,34 +365,6 @@ qed
 
 declare pqa [concept_extraction del]
 
-text \<open>cring_field has a premise besides its concept fact, and field's list has no concept fact
-  that cring's does not give: on the variable R its row takes no item (31.2), so that qa acts on
-  comm_group (ring.add R) once, at the item of cring R itself, and qr R comes at the limit 2.
-  Taken whole, field's list would hand that item to qa under premises first, in a batch that
-  counts 1, and qr R would come at 3.\<close>
-
-axiomatization side :: "'a ring \<Rightarrow> bool"
-  where cring_field:
-    "Items_Base.cring R \<Longrightarrow> side R \<Longrightarrow> Items_Base.field R"
-
-declare cring_field [concept_intro]
-
-lemma
-  fixes R :: "'a ring"
-  shows True
-proof -
-  ML_val \<open>
-    val {check, note, finish} = IT.checker \<^theory> "forward_use_extra_items.out";
-    val least = FU.least_in_hand \<^context> "qr R" "Items_Base.cring R";
-    val _ = note ("the least limit for qr R from cring R: " ^ IT.limit_text least);
-    val _ = check "cring R counts 1, the row of cring_field nothing: qr R at 2" (least = SOME 2);
-    val _ = finish ();
-  \<close>
-  show True ..
-qed
-
-declare cring_field [concept_intro del]
-
 declare rq [concept_extraction]
 
 lemma
@@ -540,15 +414,15 @@ text \<open>kt's item monoid (tw \<S>) is moved by the selector Simpset at zm on
   monoid (group.monoid (cg 3)); cg is a plain constant, so the item is stored with the base fact
   concept (cg 3) beside it (strengthen).  That base fact, new in the table, is activated as the
   base fact of a fact handed over is: fc, filed under the predicate concept, acts on it, and rc_c
-  makes the product an entry.  1: kt zm gives comm_monoid (wc 3); under the row Lk,
-  comm_monoid zm stores kt zm ==> comm_monoid (wc 3).  2: the batch counts 1 and may be stopped:
+  makes the product an entry.  1: kt zm gives comm_monoid (wc 3); below a premise it stores
+  kt zm ==> comm_monoid (wc 3).  2: the batch counts 1 and may be stopped:
   at the limit 0 the piece is at concept (cg 3), and the item handed over continues it.  3: a base
   fact that the table has is not new: no batch.  5: the item handed over is complete from the
   limit 3, kt zm from 4; at 3, kt zm and then the item give the product without the limit's
   line.\<close>
 
 consts tw :: "'a monoid \<Rightarrow> 'a monoid" tz :: "'a monoid \<Rightarrow> 'a monoid"
-  cg :: "nat \<Rightarrow> int group" wc :: "nat \<Rightarrow> int monoid" Qc :: "'a monoid \<Rightarrow> bool"
+  cg :: "nat \<Rightarrow> int group" wc :: "nat \<Rightarrow> int monoid"
 
 concept 'a kt = "'a comm_monoid" + assumes kt_c: "monoid (tw \<S>)"
 concept 'a pt = pp :: "'a set"
@@ -560,19 +434,10 @@ axiomatization zm :: "int monoid" and rc :: "nat \<Rightarrow> bool"
   where twz: "tw M = tz M" and tzc: "tz zm = group.monoid (cg 3)" and pfh: "pf M = ph M"
     and fc: "concept (cg n) \<Longrightarrow> rc n"
     and rc_c: "rc n \<Longrightarrow> comm_monoid (wc n)"
-    and Lk: "comm_monoid M \<Longrightarrow> Qc M \<Longrightarrow> kt M"
-    and Lm: "concept (M :: 'a monoid) \<Longrightarrow> Qc M \<Longrightarrow> km M"
     and s_kt: "kt zm"
 
 setup \<open>Context.theory_map
   (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms twz tzc pfh}))\<close>
-
-ML \<open>
-  (*whether km's item on the term s is stored again under km s*)
-  fun km_copied ctxt s =
-    let val item = "pt (ph (" ^ s ^ "))"
-    in IT.has_rule ctxt item ("km (" ^ s ^ ") \<Longrightarrow> " ^ item) end;
-\<close>
 
 declare rc_c [concept_extraction] and fc [concept_extraction]
 
@@ -619,31 +484,30 @@ proof -
   show True ..
 qed
 
-text \<open>Under the row Lk the batch of fc stands at kt zm \<Longrightarrow> concept (cg 3), a place with premises, and
+text \<open>Below a premise the batch of fc stands at kt zm \<Longrightarrow> concept (cg 3), a place with premises, and
   is measured by that theorem (13.2).  1, large: at zl, kt's item is moved onto
   monoid (group.monoid (cg 1125899906842624)), whose base fact has 55 symbols; at the limit 100,
-  comm_monoid zl stores kt zl \<Longrightarrow> comm_monoid (wc 1125899906842624), with nothing stopped or
+  Ho \<Longrightarrow> kt zl stores kt zl \<Longrightarrow> comm_monoid (wc 1125899906842624), with nothing stopped or
   capped and no line.\<close>
 
-axiomatization zl :: "int monoid" where tzl: "tz zl = group.monoid (cg 1125899906842624)"
+axiomatization Ho :: bool and zl :: "int monoid"
+  where tzl: "tz zl = group.monoid (cg 1125899906842624)"
 setup \<open>Context.theory_map
   (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms tzl}))\<close>
-
-declare Lk [concept_intro]
 
 lemma
   shows True
 proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "forward_use_stored_base_premised.out";
-    val _ = check "1: under the row Lk, comm_monoid zm stores kt zm \<Longrightarrow> comm_monoid (wc 3)"
-      (IT.has_rule (FU.handed ["comm_monoid zm"] \<^context>) "comm_monoid (wc 3)"
+    val _ = check "1: Ho \<Longrightarrow> kt zm stores kt zm \<Longrightarrow> comm_monoid (wc 3)"
+      (IT.has_rule (FU.handed ["Ho \<Longrightarrow> kt zm"] \<^context>) "comm_monoid (wc 3)"
         "kt zm \<Longrightarrow> comm_monoid (wc 3)");
     val product = "comm_monoid (wc 1125899906842624)";
-    val (large, said) = IT.warned (FU.handed_at 100 \<^context>) "comm_monoid zl";
+    val (large, said) = IT.warned (FU.handed_at 100 \<^context>) "Ho \<Longrightarrow> kt zl";
     val {capped, stopped} = FU.R.destruction_state large;
     val _ =
-      check ("1, large: at the limit 100, comm_monoid zl stores kt zl \<Longrightarrow> " ^ product ^
+      check ("1, large: at the limit 100, Ho \<Longrightarrow> kt zl stores kt zl \<Longrightarrow> " ^ product ^
           "; nothing stopped or capped, no line")
         (IT.has_rule large product ("kt zl \<Longrightarrow> " ^ product) andalso null capped andalso
           null stopped andalso
@@ -655,19 +519,18 @@ qed
 
 text \<open>6: below Big \<dots> \<Longrightarrow> concept (cg 3), whose premise has 91 symbols, rcS gives
   comm_monoid (wc (Suc \<dots> 3)), 20 symbols larger than concept (cg 3).  The batch there, of the
-  forward-use rule fw and the row Lk, counts; its theorem is 20 symbols larger than the fact, so
+  forward-use rule fw, counts; its theorem is 20 symbols larger than the fact, so
   that at the limit 10 it is refused, though its stand-in is smaller than the fact: a piece is
-  left at it, nothing that it gives is stored, and the line is said.  fw's product has premises,
-  which no table holds; the item of the row under kt (wc (Suc \<dots> 3)) shows what the batch
-  gives.\<close>
+  left at it, its product comm_monoid (wd (Suc \<dots> 3)) is not stored, and the line is said.  At
+  the limit 1000 the product is there.\<close>
 
-consts Big :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" rw :: "nat \<Rightarrow> bool"
+consts Big :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" wd :: "nat \<Rightarrow> int monoid"
 
 axiomatization
   where rcS: "rc n \<Longrightarrow>
       comm_monoid (wc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
         (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc n)))))))))))))))))))))"
-    and fw: "comm_monoid (wc n) \<Longrightarrow> rw n"
+    and fw: "comm_monoid (wc n) \<Longrightarrow> comm_monoid (wd n)"
 
 declare rcS [concept_extraction] and fw [concept_extraction]
 
@@ -677,16 +540,18 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "forward_use_stored_base_large_premise.out";
     val ctxt0 = \<^context>;
-    val wc = "wc (" ^ funpow 20 (fn s => "Suc (" ^ s ^ ")") "3" ^ ")";
-    val (ctxt, said) =
-      IT.warned (FU.handed_at 10 ctxt0) "Big 1000000 2000000 3000000 4000000 \<Longrightarrow> concept (cg 3)";
+    val number = funpow 20 (fn s => "Suc (" ^ s ^ ")") "3";
+    val (wc, wd) = ("wc (" ^ number ^ ")", "wd (" ^ number ^ ")");
+    fun handed n =
+      IT.warned (FU.handed_at n ctxt0) "Big 1000000 2000000 3000000 4000000 \<Longrightarrow> concept (cg 3)";
+    val (ctxt, said) = handed 10;
+    fun product ctxt = not (null (FU.concluding ctxt ("comm_monoid (" ^ wd ^ ")")));
     val stand_in = IT.prop ctxt0 ("comm_monoid (" ^ wc ^ ") \<Longrightarrow> comm_monoid (" ^ wc ^ ")");
-    val item = "monoid (tz (" ^ wc ^ "))";
     val at = "6: Big \<dots> \<Longrightarrow> concept (cg 3) at the limit 10: ";
     val _ = check (at ^ "fw's batch is refused: a piece at it")
       (exists (fn (key, _) => key aconv stand_in) (FU.stopped ctxt));
-    val _ = check (at ^ "nothing that it gives: no item under kt (wc (Suc \<dots> 3))")
-      (not (IT.has_rule ctxt item ("kt (" ^ wc ^ ") \<Longrightarrow> " ^ item)));
+    val _ = check (at ^ "not its product comm_monoid (wd (Suc \<dots> 3))") (not (product ctxt));
+    val _ = check "6: at the limit 1000 the product" (product (#1 (handed 1000)));
     val _ = check (at ^ "the line")
       (exists (String.isPrefix "concept extraction stopped at its limit") said);
     val _ = finish ();
@@ -696,17 +561,9 @@ qed
 
 declare rcS [concept_extraction del] and fw [concept_extraction del]
 
-declare Lk [concept_intro del]
-
-text \<open>An entry that strengthening puts beside a fact that goes in too, the base fact here, is
-  activated on a path that holds that fact (31.4).  So the row Lm, filed under the predicate
-  concept, which km (group.monoid (cg 3)) has refused as it gives Lm's conclusion, is not read at
-  its base fact: the item pt (ph (group.monoid (cg 3))) is not stored again under the fact, stated
-  or stored by kz zm; fc still acts at the base fact.  A stopped batch at the base fact that is
-  continued runs on the path of the node that meets it (31.5), which need not hold the fact:
-  there Lm stores the item again, a known exception.\<close>
-
-declare Lm [concept_intro]
+text \<open>The same at the base fact of a fact handed over, which is activated on a path that holds the
+  fact (31.4), and at one stored by kz's item; a stopped batch there is continued, whether the
+  item or the base fact is handed over\<close>
 
 lemma
   shows True
@@ -714,35 +571,24 @@ proof -
   ML_val \<open>
     val {check, finish, ...} = IT.checker \<^theory> "forward_use_base_path.out";
     val ctxt0 = \<^context>;
-    val product = "comm_monoid (wc 3)" and item = "pt (ph (group.monoid (cg 3)))";
-    val _ =
-      [("stated", "km (group.monoid (cg 3))", (" (guard)", "")),
-       ("stored", "kz zm", ("", " (guard)"))]
-      |> List.app (fn (route, s, (guard1, guard2)) =>
-        let val ctxt = FU.handed [s] ctxt0 in
-          check (route ^ ", " ^ s ^ ": comm_monoid (wc 3), an entry and proved" ^ guard1)
-            (IT.has ctxt product andalso IT.proves ctxt product);
-          check (route ^ ", " ^ s ^ ": the item, not stored again under the fact" ^ guard2)
-            (IT.has ctxt item andalso not (km_copied ctxt "group.monoid (cg 3)"))
-        end);
-    (*known exception (1.1 of CONCEPT_STORED_BASE_FACT_PLAN.md, residue (i)): the batch at the
-      base fact, stopped and continued, runs on the meeting node's path, where Lm is read again*)
+    val product = "comm_monoid (wc 3)" and item = "km (group.monoid (cg 3))";
+    val _ = [("stated", item), ("stored", "kz zm")] |> List.app (fn (route, s) =>
+      let val ctxt = FU.handed [s] ctxt0 in
+        check (route ^ ", " ^ s ^ ": " ^ product ^ ", an entry and proved")
+          (IT.has ctxt product andalso IT.proves ctxt product)
+      end);
     val low = FU.handed_at 0 ctxt0 "kz zm";
-    val _ =
-      [("the item", "km (group.monoid (cg 3))"), ("the base fact", "concept (cg 3)")]
-      |> List.app (fn (what, s) =>
-        let val ctxt = FU.handed_at 100 low s in
-          check ("known exception: kz zm at the limit 0, then " ^ what ^
-              " at 100: comm_monoid (wc 3), the item stored again under the fact")
-            (IT.proves ctxt product andalso km_copied ctxt "group.monoid (cg 3)" andalso
-              null (FU.stopped ctxt))
-        end);
+    val _ = [item, "concept (cg 3)"] |> List.app (fn s =>
+      let val ctxt = FU.handed_at 100 low s in
+        check ("kz zm at the limit 0, then " ^ s ^ " at 100: " ^ product ^ ", no work left")
+          (IT.proves ctxt product andalso null (FU.stopped ctxt))
+      end);
     val _ = finish ();
   \<close>
   show True ..
 qed
 
-declare fc [concept_extraction del] and Lm [concept_intro del]
+declare fc [concept_extraction del]
 
 
 section \<open>The count, the limit and the root (28, 31.5)\<close>
@@ -751,31 +597,26 @@ text \<open>bag's list is empty, so that nothing waits in the estimate.  The rel
   rbag (bprod Ba Bb), handed over, gives bag (bprod Ba Bb) by rbag_bag, its own step, which counts
   nothing: bag (bprod Ba Bb) is a node below, and counts 1 as a fact.  pb and bq act on it in one
   batch, which counts 1; their product bag Ba counts 1 as a fact, and bq acts on it in the next
-  round, at the limit 4.  The table of the theory has bag (bprod Bc Bd), and from pb, declared
-  after it, bag Bc (32.5).  bag (bprod Bc Bd), handed over, is not activated, but the forward-use
-  rules act on it as the root of the traversal, whatever the limit: their batch is a step at the
-  fact itself.  A batch refused at the node below is made anew where the relation fact is handed
-  over again at a higher limit: the fact is taken apart again (4A.5).  Where pb gives that node
-  from bag (bprod (bprod Ba Bb) Bc), it is not activated and only meets its entry, and the piece
-  is continued: bag Ba comes from the piece alone.\<close>
+  round, at the limit 4.  The table of the theory has bag (bprod Bc Bd), and of pb nothing;
+  handed over, the forward-use rules act on it as on any root, whatever the limit: their batch is
+  a step at the fact itself.  A batch refused at the node below is made anew where the relation
+  fact is handed over again at a higher limit: the fact is taken apart again (4A.5).  Where pb
+  gives that node from bag (bprod (bprod Ba Bb) Bc), it is not activated and only meets its
+  entry, and the piece is continued: bag Ba comes from the piece alone.\<close>
 
 concept 'a bag = elems :: "'a set"
-concept 'a bag2 = "'a bag" + assumes b2: "elems \<noteq> {}"
 
 axiomatization bprod :: "'a bag \<Rightarrow> 'b bag \<Rightarrow> ('a \<times> 'b) bag"
-  and relb :: "'a bag \<Rightarrow> bool" and fin2 :: "'a bag \<Rightarrow> bool" and rbag :: "'a bag \<Rightarrow> bool"
+  and relb :: "'a bag \<Rightarrow> bool" and rbag :: "'a bag \<Rightarrow> bool"
   where pb: "bag (bprod B C) \<Longrightarrow> bag B"
     and bq: "bag B \<Longrightarrow> relb B"
-    and pb2: "bag2 (bprod B C) \<Longrightarrow> bag2 B"
-    and bI: "bag B \<Longrightarrow> fin2 B \<Longrightarrow> bag2 B"
     and rbag_bag: "rbag B \<Longrightarrow> bag B"
 
 axiomatization Ba :: "int bag" and Bb :: "int bag" and Bc :: "int bag" and Bd :: "int bag"
   where bcd: "bag (bprod Bc Bd)"
 
 declare bcd [concept_intro]
-declare pb [concept_extraction] and bq [concept_extraction] and pb2 [concept_extraction]
-  and rbag_bag [concept_extraction]
+declare pb [concept_extraction] and bq [concept_extraction] and rbag_bag [concept_extraction]
 
 ML_val \<open>
   val {check, note, finish} = IT.checker \<^theory> "forward_use_count.out";
@@ -790,10 +631,9 @@ ML_val \<open>
   val _ = check "the product bag Ba counts 1: relb Ba at 4" (on_product = SOME 4);
   val root = FU.least_in_hand ctxt0 "relb (bprod Bc Bd)" "bag (bprod Bc Bd)";
   val _ = note ("the root that the table has: the least limit " ^ IT.limit_text root);
-  val _ = check "a root whose entry is not new: its batch, a step at the fact itself, is made at 0"
+  val _ = check "a root that the table has: its batch, a step at the fact itself, is made at 0"
     (root = SOME 0);
-  val _ = check "pb has walked the entry that the theory had before it: bag Bc"
-    (IT.has ctxt0 "bag Bc");
+  val _ = check "the table has nothing of pb: no bag Bc" (not (IT.has ctxt0 "bag Bc"));
   val traced = Config.put Concept_Reasoner.extraction_trace true ctxt0;
   val (stopped_ctxt, warnings) = IT.warned (IT.assumed_at_limit 1 traced) fact;
   val _ = List.app note warnings;
@@ -843,107 +683,12 @@ proof -
   show True ..
 qed
 
-text \<open>The theory keeps the batch that the limit 1 refuses where a1, a relation, is declared
-  extract_concepts, at the node below He \<Longrightarrow> bag (bprod Be Bf), on the stand-in and named under
-  that entry.  The batch at a2, whose fact has the same stand-in, is the continuation of that
-  piece.  Its product serves both, so it is on the stand-in, and not under the premise Hf of
-  a2.\<close>
+text \<open>The item bag (bag_holder.hb Bh) is moved to bag (bprod Bc Bd), which the theory has: pb acts
+  there all the same, and not where the context has the fact, handed over before pb is declared
+  (28)\<close>
 
-axiomatization Be :: "int bag" and Bf :: "int bag" and He :: bool and Hf :: bool
-  where a1: "He \<Longrightarrow> rbag (bprod Be Bf)"
-    and a2: "Hf \<Longrightarrow> bag (bprod Be Bf)"
-
-declare [[concept_extraction_limit = 1]]
-declare a1 [extract_concepts]
-declare [[concept_extraction_limit = 100]]
-declare a2 [concept_intro]
-
-ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "forward_use_kept_piece.out";
-  val ctxt = \<^context>;
-  val _ = note ("what concludes bag Be: " ^
-    commas (map (IT.show ctxt) (FU.concluding ctxt "bag Be")));
-  val _ = check "the batch at a2 continues the piece of a1: its product is on the stand-in"
-    (IT.has_rule ctxt "bag Be" "bag (bprod Be Bf) \<Longrightarrow> bag Be");
-  val _ = finish ();
-\<close>
-
-text \<open>A forward-use rule declared late reaches the piece that the limit 1 left at the node below
-  a3, declared extract_concepts, Hg \<Longrightarrow> bag (bprod Bg Bi): its late pass continues the piece, so
-  that pb, whose batch was refused, gives its product with that of the new rule pc, both on the
-  stand-in (31.5, 32.5).\<close>
-
-axiomatization Bg :: "int bag" and Bi :: "int bag" and Hg :: bool
-  where a3: "Hg \<Longrightarrow> rbag (bprod Bg Bi)"
-    and pc: "bag (bprod B C) \<Longrightarrow> bag C"
-
-declare [[concept_extraction_limit = 1]]
-declare a3 [extract_concepts]
-declare [[concept_extraction_limit = 100]]
-
-ML \<open>
-  val {check = check_kept, finish = finish_kept, ...} =
-    IT.checker \<^theory> "forward_use_late_kept_piece.out";
-  (*a batch at a fact on Bg*)
-  fun on_Bg (kind, key) =
-    kind = 3 andalso Term.exists_Const (fn (c, _) => c = \<^const_name>\<open>Bg\<close>) key;
-  val {pieces, begun} = Concept_Reasoner.stored_work \<^theory>;
-  val _ = check_kept "before pc: the batch at a3 is kept, not begun, and there is no product"
-    (exists (fn {kind, key, ...} => on_Bg (kind, key)) pieces andalso
-      not (exists on_Bg begun) andalso null (FU.concluding \<^context> "bag Bg"));
-\<close>
-
-declare pc [concept_extraction]
-
-ML_val \<open>
-  val _ = check_kept "pc, declared late: the piece is begun"
-    (exists on_Bg (#begun (Concept_Reasoner.stored_work \<^theory>)));
-  val _ = check_kept "the product of pb, whose batch was refused"
-    (IT.has_rule \<^context> "bag Bg" "bag (bprod Bg Bi) \<Longrightarrow> bag Bg");
-  val _ = check_kept "the product of pc"
-    (IT.has_rule \<^context> "bag Bi" "bag (bprod Bg Bi) \<Longrightarrow> bag Bi");
-  val _ = finish_kept ();
-\<close>
-
-declare pc [concept_extraction del]
-
-text \<open>With bI, a row under bag, bag2 (bprod Ba Bb) is walked with the stand-in
-  bag2 (bprod Ba Bb) ==> bag2 (bprod Ba Bb): pb2 acts there, on the stand-in; pb and bq, filed
-  under bag, which the path covers on bprod Ba Bb, are not asked again.\<close>
-
-declare bI [concept_intro]
-
-ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "forward_use_walked.out";
-  val fact = "bag (bprod Ba Bb)";
-  val on_stand_in = "bag2 (bprod Ba Bb) \<Longrightarrow> bag2 Ba";
-  val full = IT.assumed_at_limit 100 \<^context> fact;
-  val _ = check "at the walked bag2 (bprod Ba Bb), pb2 acts on the stand-in"
-    (IT.has_rule full "bag2 Ba" on_stand_in);
-  val _ = check "... and gives no bag2 Ba without premises" (not (IT.has full "bag2 Ba"));
-  val _ = check "pb acts at the fact: bag Ba" (IT.has full "bag Ba");
-  val _ = check "the path: pb is not asked again at the walked fact"
-    (not (IT.has_rule full "bag Ba" "bag2 (bprod Ba Bb) \<Longrightarrow> bag Ba"));
-  val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
-  val (stopped_ctxt, warnings) = IT.warned (IT.assumed_at_limit 2 traced) fact;
-  val _ = List.app note warnings;
-  val _ = check "at the limit 2 the batch at the fact runs" (IT.has stopped_ctxt "bag Ba");
-  val _ = check "at the limit 2 the batch at the walked fact is refused"
-    (not (IT.has_rule stopped_ctxt "bag2 Ba" on_stand_in));
-  val _ = check "at the limit 2: the trace says so"
-    (exists (String.isSubstring "not taken further") warnings);
-  val again = IT.assumed_at_limit 100 stopped_ctxt fact;
-  val _ = check "handed over again, taken apart again: the walked batch is made"
-    (IT.has_rule again "bag2 Ba" on_stand_in);
-  val _ = check "handed over again: no work is left" (null (FU.stopped again));
-  val _ = finish ();
-\<close>
-
-text \<open>The item bag (bag_holder.hb Bh) is moved to bag (bprod Bc Bd), which the table has, so
-  that pb and bq are left out there.  bI walks bag2 (bprod Bc Bd) from it, where pb2 is asked:
-  the fact counts 1 and the item waits, so that the limit 2 refuses that batch.  pb is not asked
-  there under bag, as bag2 (bprod Bc Bd) is walked below bag (bprod Bc Bd), whose entry has had
-  pb (28, 31.4).\<close>
+declare pb [concept_extraction del] and bq [concept_extraction del]
+  and rbag_bag [concept_extraction del]
 
 concept 'a bag_holder = hb: "'a bag"
 
@@ -953,21 +698,51 @@ setup \<open>Context.theory_map
   (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms bh}))\<close>
 
 ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "forward_use_walked_left_out.out";
-  val traced = Config.put Concept_Reasoner.extraction_trace true \<^context>;
-  val (_, warnings) = IT.warned (IT.assumed_at_limit 2 traced) "bag_holder Bh";
-  val _ = List.app note warnings;
-  val _ = check "bag2 (bprod Bc Bd) is walked: the limit 2 refuses the batch there"
-    (exists (String.isSubstring "not taken further: bag2 (bprod Bc Bd)") warnings);
-  val ctxt = IT.assumed ["bag_holder Bh"] \<^context>;
-  val _ = check "pb is not asked there under bag, left out at bag (bprod Bc Bd)"
-    (not (IT.has_rule ctxt "bag Bc" "bag2 (bprod Bc Bd) \<Longrightarrow> bag Bc"));
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_known.out";
+  fun gives facts =
+    IT.has (FU.handed ["bag_holder Bh"] (FU.handed_before ["pb"] facts \<^theory>)) "bag Bc";
+  val _ = check "the theory has bag (bprod Bc Bd): pb acts at the item, bag Bc" (gives []);
+  val _ = check "the context has it: pb is not asked at the item"
+    (not (gives ["bag (bprod Bc Bd)"]));
   val _ = finish ();
 \<close>
 
-declare bI [concept_intro del]
-declare pb [concept_extraction del] and bq [concept_extraction del]
-  and pb2 [concept_extraction del] and rbag_bag [concept_extraction del]
+
+section \<open>The estimate of an activation and the limit (31.5)\<close>
+
+text \<open>h5 is asked at the last of the five items of hf5.  There the count is 1, the fact itself;
+  the items formed before are not counted yet, and the five items of the activation wait in the
+  estimate: the batch begins where 1 + 5 is below the limit, at 7.  Without the estimate it would
+  begin sooner, with the items counted twice later.\<close>
+
+axiomatization B1 :: "int monoid" and B2 :: "int monoid" and B3 :: "int monoid"
+  and B4 :: "int monoid" and A5 :: "int group" and r5 :: "int group \<Rightarrow> bool"
+
+concept 'a hf5 = "'a monoid" +
+  assumes b1: "Items_Base.comm_monoid B1" and b2: "Items_Base.comm_monoid B2"
+    and b3: "Items_Base.comm_monoid B3" and b4: "Items_Base.comm_monoid B4"
+    and a5: "Items_Base.group A5"
+
+axiomatization where h5: "Items_Base.group G \<Longrightarrow> r5 G"
+
+declare h5 [concept_extraction]
+
+lemma
+  fixes G :: "int monoid"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_estimate.out";
+    val least = FU.least_in_hand \<^context> "r5 A5" "hf5 G";
+    val _ = note ("the least limit: " ^ IT.limit_text least);
+    val _ = check "the batch at the last item is refused at the limit 6 and begins at 7"
+      (least = SOME 7);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare h5 [concept_extraction del]
 
 
 section \<open>A rule that comes back to itself goes round once (28)\<close>
@@ -984,6 +759,17 @@ axiomatization center :: "'a group \<Rightarrow> 'a group"
 
 declare center_comm [concept_extraction]
 
+ML \<open>
+(*the lines of the message on the round that this rule, as the message prints it, makes at
+  group g*)
+fun round_lines rule g =
+  ["  the round:",
+   "    Items_Base.group " ^ g,
+   "    by " ^ rule ^ ": comm_group (center " ^ g ^ ")",
+   "    by the definition of \"comm_group\": Items_Base.group (center " ^ g ^ ")",
+   "  in general: \"Items_Base.group ?G\" becomes \"Items_Base.group (center ?G)\""];
+\<close>
+
 lemma
   fixes G :: "'a group"
   shows True
@@ -997,10 +783,11 @@ proof -
     val _ = check "center_comm acts on group G" (IT.has ctxt "comm_group (center G)");
     val _ = check "and not on what it gave"
       (not (IT.has ctxt "comm_group (center (center G))"));
-    val _ = check "the loop is stopped after one round"
-      (exists (fn w =>
-        String.isSubstring "stopped a loop of rules after one round" w andalso
-          String.isSubstring "center_comm" w) warnings);
+    val _ = check "the loop is stopped after one round: the message"
+      (member (op =) warnings (cat_lines
+        ("concept extraction stopped a loop of rules after one round: repeated, the round below \
+          \would make larger and larger facts without end" ::
+         "  fact: Items_Base.group G" :: round_lines "center_comm" "G")));
     val next = IT.assumed ["comm_group (center G)"] ctxt;
     val _ = check "comm_group (center G) handed over: the next round"
       (IT.has next "comm_group (center (center G))");
@@ -1015,6 +802,125 @@ proof -
 qed
 
 declare center_comm [concept_extraction del]
+
+text \<open>A rule without a name is printed as its proposition; it acts on t9 only, so that it can stay.
+  A fact with four loops: the message counts them and shows three\<close>
+
+typedecl t9
+
+lemma [concept_extraction]: "Items_Base.group (G :: t9 group) \<Longrightarrow> comm_group (center G)"
+  by (rule center_comm)
+
+lemma
+  fixes A B C D E :: "t9 group"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_loops.out";
+    val four = "Items_Base.group A \<and> Items_Base.group B \<and> Items_Base.group C \<and> Items_Base.group D";
+    fun said fact =
+      let val (_, warnings) = IT.warned (FU.handed [fact]) \<^context>
+      in List.app note warnings; warnings end;
+    val _ = check "four loops of a rule without a name: the message"
+      (said four = [cat_lines
+        (["concept extraction stopped loops of rules after one round, at 4 places: repeated, each \
+          \round below would make larger and larger facts without end",
+          "  fact: " ^ four] @
+         maps (round_lines "\"Items_Base.group ?G \<Longrightarrow> comm_group (center ?G)\"") ["A", "B", "C"] @
+         ["  and 1 more place"])]);
+    val _ = check "five: 2 more places"
+      (map (List.last o split_lines) (said (four ^ " \<and> Items_Base.group E")) =
+        ["  and 2 more places"]);
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+
+section \<open>A selector rewrite interrupts the detection, not the count (31.5)\<close>
+
+text \<open>Qh gives hder (mk G) on comm_group G, whose item comm_group (derived (mk G)) begins the round
+  again.  Where the selector Simpset moves that item to comm_group (st G), the detection does not
+  see the round, and the limit ends it.\<close>
+
+axiomatization derived :: "'a group \<Rightarrow> 'a group" and mk :: "'a group \<Rightarrow> 'a group"
+  and st :: "'a group \<Rightarrow> 'a group" and Zl :: "int group"
+
+concept 'a hder = "'a group" + assumes hd_i: "comm_group (derived \<S>)"
+
+axiomatization where
+  derived_mk: "derived (mk G) = st G"
+  and Qh: "comm_group (G :: int group) \<Longrightarrow> hder (mk G)"
+
+declare Qh [concept_extraction]
+
+ML_val \<open>
+  val {check, note, finish} = IT.checker \<^theory> "forward_use_rewritten_loop.out";
+  val ctxt = Config.put Concept_Reasoner.extraction_trace true \<^context>;
+  val moved = Context.proof_map
+    (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms derived_mk})) ctxt;
+  fun handed n ctxt =
+    let val (result, warnings) = IT.warned (IT.assumed_at_limit n ctxt) "comm_group Zl"
+    in (List.app note warnings; (not (null (FU.stopped result)), warnings)) end;
+  val loop = exists (String.isSubstring "stopped a loop of rules");
+  val _ = [4, 12] |> List.app (fn n =>
+    let
+      val at = " at the limit " ^ string_of_int n;
+      val (stopped, said) = handed n ctxt;
+      val (stopped', said') = handed n moved;
+    in
+      check ("as it stands" ^ at ^ ": the detection stops the round, the limit nothing")
+        (loop said andalso not stopped);
+      check ("the item moved" ^ at ^ ": the limit stops it, the detection nothing")
+        (stopped' andalso not (loop said'))
+    end);
+  val _ = finish ();
+\<close>
+
+declare Qh [concept_extraction del]
+
+
+section \<open>A continuation leaves out the rules that the detection withheld (31.5)\<close>
+
+text \<open>At group (derived A), the product of Qr at group A, the round of Qr would make larger facts,
+  so that the detection withholds it there; Sr is a repeat, so that the batch counts, and the limit
+  1 refuses it.  Another fact that contains group A continues the piece: Sr is used at derived A,
+  and Qr is left out.\<close>
+
+typedecl t8
+
+axiomatization rr :: "t8 group \<Rightarrow> bool" where
+  Qr: "Items_Base.group (G :: t8 group) \<Longrightarrow> comm_group (derived G)"
+  and Sr: "Items_Base.group (G :: t8 group) \<Longrightarrow> rr G"
+
+declare Qr [concept_extraction] and Sr [concept_extraction]
+
+lemma
+  fixes A :: "t8 group"
+  shows True
+proof -
+  ML_val \<open>
+    val {check, note, finish} = IT.checker \<^theory> "forward_use_withheld.out";
+    val ctxt0 = Config.put Concept_Reasoner.extraction_trace true \<^context>;
+    val low = FU.handed_at 1 ctxt0 "Items_Base.group A";
+    val _ = check "at the limit 1 the batch at derived A is refused"
+      (not (null (FU.stopped low)) andalso not (FU.in_hand low "rr (derived A)"));
+    val (next, warnings) =
+      IT.warned (FU.handed_at 100 low) "Items_Base.group A \<and> comm_monoid (undefined :: int monoid)";
+    val _ = List.app note warnings;
+    val _ = check "another fact that contains group A: the piece is continued, none is left"
+      (exists (String.isSubstring "continued 1 piece") warnings andalso null (FU.stopped next));
+    val _ = check "the detection is not asked again"
+      (not (exists (String.isSubstring "stopped a loop of rules") warnings));
+    val _ = check "the continuation uses Sr" (FU.in_hand next "rr (derived A)");
+    val _ = check "the continuation leaves Qr out"
+      (not (IT.has next "comm_group (derived (derived A))"));
+    val _ = finish ();
+  \<close>
+  show True ..
+qed
+
+declare Qr [concept_extraction del] and Sr [concept_extraction del]
 
 
 section \<open>A law of towers is used forward (28)\<close>
@@ -1122,8 +1028,9 @@ text \<open>A forward-use rule is asked at an item passed over on the form recor
   reaches it through the definition of cg2; holder Y counts 1 and the batch 1, so that relg_ex
   acts on relg (holder.h Y) at the limit 3.  Below a fact with premises the theorem at the item is
   the rule of its mark on the recorded term, holder Y ==> cg2 (holder.h Y), and the product has
-  that premise.  The table of the theory has cg2 (holder.h Yc): at that item gr is not asked, at
-  any limit.\<close>
+  that premise.  Where the context has cg2 (holder.h Yd), handed over before gr is declared, gr is
+  not asked at that item, at any limit; what the theory has, here cg2 (holder.h Yc), does not
+  count.\<close>
 
 concept 'a ufield = "'a field" + assumes uc: "comm_group (units (ring.monoid \<S>))"
 concept 'a cg2 = "'a group" + assumes c2: "carrier \<noteq> {}"
@@ -1216,90 +1123,74 @@ proof -
       (IT.has_rule premised "kg (holder.h Y)" "holder Y \<Longrightarrow> kg (holder.h Y)");
     val _ = check "below a fact with premises: none without premises"
       (not (IT.has premised "kg (holder.h Y)"));
-    val skipped = FU.least_in_hand ctxt0 "relg (holder.h Yc)" "holder Yc";
-    val asked = FU.least_in_hand ctxt0 "relg (holder.h Yd)" "holder Yd";
-    val _ = note ("the skip: the least limits for relg (holder.h Yc) " ^ IT.limit_text skipped ^
-      ", for relg (holder.h Yd) " ^ IT.limit_text asked);
-    val _ = check "the skip: where the table has the item, gr is not asked there"
-      (is_none skipped);
-    val _ = check "the skip: where it has not, gr is asked" (is_some asked);
     val _ = finish ();
   \<close>
   show True ..
 qed
 
-text \<open>holder2 has two items on one view, cg2 (holder2.h S) and kg (holder2.h S), and gr is
-  filed under group, which both give.  Where the table has one of them, gr is left out there.
-  That item is on the path of the other, but with the name group as not asked, so that gr is
-  asked at the other and acts there, whichever the table has and whichever comes first.  relg_ex
-  is deleted first: with it the declaration of yg gives the table kg (holder2.h Yg) too.\<close>
-
-declare relg_ex [concept_extraction del]
-
-concept 'a holder2 = h: "'a cg2" + assumes hk: "kg h"
-
-axiomatization Yg :: "int holder2" and Yk :: "int holder2"
-  where yg: "cg2 (holder2.h Yg)" and yk: "kg (holder2.h Yk)"
-
-declare yg [concept_intro] and yk [concept_intro]
+declare gr [concept_extraction del] and relg_ex [concept_extraction del]
 
 ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_names.out";
-  fun acts s = FU.in_hand (FU.handed ["holder2 " ^ s] \<^context>) ("relg (holder2.h " ^ s ^ ")");
-  val _ = check "the table has one of the two items alone"
-    (not (IT.has \<^context> "kg (holder2.h Yg)") andalso
-      not (IT.has \<^context> "cg2 (holder2.h Yk)"));
-  val _ = check "the table has cg2 (holder2.h Yg): gr acts at kg (holder2.h Yg)" (acts "Yg");
-  val _ = check "the table has kg (holder2.h Yk): gr acts at cg2 (holder2.h Yk)" (acts "Yk");
+  val {check, note, finish} = IT.checker \<^theory> "forward_use_skip.out";
+  fun least facts Y =
+    FU.least_in_hand (FU.handed_before ["gr"] facts \<^theory>) ("relg (holder.h " ^ Y ^ ")")
+      ("holder " ^ Y);
+  val (new, in_theory) = (least [] "Yd", least [] "Yc");
+  val in_context = least ["cg2 (holder.h Yd)"] "Yd";
+  val _ =
+    note ("the least limits for relg: " ^
+      commas (map IT.limit_text [new, in_theory, in_context]));
+  val _ = check "the skip: where the context has the item, gr is not asked there"
+    (is_none in_context);
+  val _ = check "where the theory has it, gr is asked as where nothing has it"
+    (is_some new andalso in_theory = new);
   val _ = finish ();
 \<close>
 
-text \<open>The same where the other item has a premise of its own: the table has
-  cg2 (holder3.h Y3), where gr is left out, and gr acts at Ph ==> kg (holder3.h Y3).  relg_late
-  makes of its product Ph ==> comm_group (holder3.h Y3).  The table has no comm_group fact on
-  holder3.h Y3 otherwise: relg_late is declared after y3, and the theory keeps no relation.\<close>
+text \<open>holder2 has two items on one view, cg2 (holder2.h S) and kg (holder2.h S), and gr is
+  filed under group, which both give.  Where the context has one of them, gr is left out there.
+  That item is on the path of the other, but with the name group as not asked, so that gr is
+  asked at the other and acts there, whichever the context has and whichever comes first.  In
+  holder3 the other item has a premise of its own: gr acts at Ph ==> kg (holder3.h Y3), and
+  relg_comm makes of its product Ph ==> comm_group (holder3.h Y3).\<close>
 
 axiomatization Ph :: bool
 
+concept 'a holder2 = h: "'a cg2" + assumes hk: "kg h"
 concept 'a holder3 = h: "'a cg2" + assumes hk3: "Ph \<Longrightarrow> kg h"
 
-axiomatization Y3 :: "int holder3" where y3: "cg2 (holder3.h Y3)"
-
-axiomatization where relg_late: "relg G \<Longrightarrow> comm_group G"
-
-declare y3 [concept_intro]
-declare relg_late [concept_extraction]
+axiomatization Yg :: "int holder2" and Y3 :: "int holder3"
+  where relg_comm: "relg G \<Longrightarrow> comm_group G"
 
 ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_names_premise.out";
-  val _ = check "the table has cg2 (holder3.h Y3), and not comm_group (holder3.h Y3)"
-    (IT.has \<^context> "cg2 (holder3.h Y3)" andalso
-      not (IT.has \<^context> "comm_group (holder3.h Y3)"));
-  val _ = check "gr acts at Ph ==> kg (holder3.h Y3): Ph ==> comm_group (holder3.h Y3)"
-    (IT.has_rule (IT.assumed ["holder3 Y3"] \<^context>) "comm_group (holder3.h Y3)"
-      "Ph \<Longrightarrow> comm_group (holder3.h Y3)");
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_names.out";
+  fun known rules s = FU.handed_before rules [s] \<^theory>;
+  val _ = ["cg2 (holder2.h Yg)", "kg (holder2.h Yg)"] |> List.app (fn s =>
+    let val ctxt = known ["gr"] s in
+      check ("the context has " ^ s ^ " alone: gr acts at the other item")
+        (not (FU.in_hand ctxt "relg (holder2.h Yg)") andalso
+          FU.in_hand (FU.handed ["holder2 Yg"] ctxt) "relg (holder2.h Yg)")
+    end);
+  val ctxt = FU.handed ["holder3 Y3"] (known ["gr", "relg_comm"] "cg2 (holder3.h Y3)");
+  val product = "comm_group (holder3.h Y3)";
+  val _ = check ("the context has cg2 (holder3.h Y3): gr acts at Ph ==> kg (holder3.h Y3): " ^
+      "Ph ==> " ^ product ^ ", and not without Ph")
+    (IT.has_rule ctxt product ("Ph \<Longrightarrow> " ^ product) andalso not (IT.has ctxt product));
   val _ = finish ();
 \<close>
-
-declare relg_late [concept_extraction del]
-
-declare gr [concept_extraction del]
 
 
 section \<open>A root on an instance term; the premises of the theorem in the record of a use (28;
   part_d_plan.md 3.2)\<close>
 
 text \<open>The table of the theory has ring (zz 0): handed over, alone or as a part of a
-  conjunction, it is not activated, but uz acts on it as a fact that came in, and its instance
-  term is still taken apart, which gives Pz 0; both are steps at the fact itself, which begin
+  conjunction, uz acts on it as a fact that came in, and its instance
+  term is taken apart, which gives Pz 0; both are steps at the fact itself, which begin
   whatever the limit, so that at the limits 0 and 1 nothing is stopped and handed over again at
   100 it is passed over.  The table has cring zc, which takes the place of
-  ring zc (strengthen), and uz acts on ring zc all the same.  qu_ufield's row under qu walks
-  ufield Rr with the stand-in ufield Rr ==> ufield Rr, where uz is used first, through the
-  definition of ufield; ufield Rr itself, without premises, still gets qz Rr.  So with a row:
-  uw_int is used first on the stand-in of ufield Ri, and walks uw Ri with premises; at ufield Ri
-  itself it is used again, and uw Ri walked again, without premises, so that wq gives
-  relw Ri.\<close>
+  ring zc (strengthen), and uz acts on ring zc all the same.  Pz 1 \<Longrightarrow> ufield Rr, taken apart
+  first, uses uz through the definition of ufield under its premise; ufield Rr itself, without
+  premises, still gets qz Rr.\<close>
 
 axiomatization Pz :: "nat \<Rightarrow> bool"
 
@@ -1314,25 +1205,15 @@ concept_instance zc: "int cring"
     add.mult = "(+)" (transparent) add.one = "0" (transparent) add.inv = "uminus" (transparent)
   sorry
 
-concept 'a uw = "'a ring" + assumes uw_ne: "carrier \<noteq> {}"
-
-axiomatization qz :: "'a ring \<Rightarrow> bool" and qu :: "'a ring \<Rightarrow> bool"
+axiomatization qz :: "'a ring \<Rightarrow> bool"
   where rz0: "ring (zz 0)"
     and uz: "ring R \<Longrightarrow> qz R"
-    and qu_ufield: "qu R \<Longrightarrow> comm_group (ring.add R) \<Longrightarrow> ufield R"
-
-axiomatization relw :: "'a ring \<Rightarrow> bool"
-  where wq: "uw R \<Longrightarrow> relw R"
-
-axiomatization
-  where uw_int: "ufield (U :: int ring) \<Longrightarrow> uw U"
 
 declare rz0 [concept_intro]
-declare uz [concept_extraction] and qu_ufield [concept_extraction]
-declare uw_int [concept_intro] and wq [concept_extraction]
+declare uz [concept_extraction]
 
 lemma
-  fixes Rr :: "'a ring" and Ri :: "int ring"
+  fixes Rr :: "'a ring"
   shows True
 proof -
   ML_val \<open>
@@ -1359,17 +1240,14 @@ proof -
       end);
     val _ = check "a root that the companion of its instance replaces: uz acts on it"
       (FU.in_hand (FU.handed ["ring zc"] ctxt0) "qz zc");
-    val _ = check "a use under the stand-in does not keep uz from ufield Rr itself"
-      (FU.in_hand (FU.handed ["qu Rr \<and> ufield Rr"] ctxt0) "qz Rr");
-    val _ = check "nor does it keep the row of uw_int from ufield Ri, and wq from uw Ri"
-      (FU.in_hand (FU.handed ["qu Ri \<and> ufield Ri"] ctxt0) "relw Ri");
+    val _ = check "a use under a premise does not keep uz from ufield Rr itself"
+      (FU.in_hand (FU.handed ["(Pz 1 \<longrightarrow> ufield Rr) \<and> ufield Rr"] ctxt0) "qz Rr");
     val _ = finish ();
   \<close>
   show True ..
 qed
 
-declare uz [concept_extraction del] and qu_ufield [concept_extraction del]
-declare uw_int [concept_intro del] and wq [concept_extraction del]
+declare uz [concept_extraction del]
 
 
 section \<open>The activation list of a concept declared after a forward-use rule (DECISION.md 4.7,
@@ -1411,57 +1289,40 @@ ML_val \<open>
 declare gf [concept_extraction del]
 
 
-section \<open>The entries of a theory and the forward-use rules: completion (26, 32.5; DECISION.md 4.7)\<close>
+section \<open>The table of a theory has nothing of a forward-use rule (28)\<close>
 
-text \<open>The tests make their theories in ML, each from the theory here, so that the orders of
-  declarations can be compared.  gm is declared as gp and gq are: its list has the item
-  comm_group (gprod (gm.a S) (gm.b S)), whose item rule is stored without being taken apart.  On
-  that rule gf gives comm_group (gm.a ?S); gcy, through the definition of comm_group,
-  cyc (gm.a ?S); gre a relation, of which the extraction rule rkg makes
-  kg (gprod (gm.a ?S) (gm.b ?S)).  The item rule meets the rules when it is registered, where they
-  come first, and when they are declared, where it comes first.  Then gm S, only given, gives
-  comm_group (gm.a S) backwards (Concept_Fact.covering).\<close>
+text \<open>Each case declares something at whose entries a forward-use rule could act, in both orders
+  with the rule, and by merges with the parents in both orders: each table is that without the
+  rule, so is it after the rule is deleted, and at the limit 0 the theory keeps no batch.  gm is
+  a concept whose item comm_group (gprod (gm.a S) (gm.b S)) gf matches; the item of ring is one
+  of qa, whose product qk acts on; walked is a fact, chained one of which the entailment ccg
+  makes a comm_group fact; passed has an item that the activation passes over; s_kt stores an
+  item with its base fact beside it; and dw_rule and dw_eq complete each other.  In a proof, as
+  a fact handed over, each gives the product wherever the theory has the rules, and not after
+  they are deleted\<close>
 
 axiomatization Pw :: bool and Mw :: "int monoid" and Hw :: "int group"
-  and Gk :: "int group" and Hk :: "int group" and Uf :: "int ring"
-  and Ze :: "int ring" and Zem :: "int monoid"
+  and Gk :: "int group" and Hk :: "int group" and Uf :: "int ring" and Ze :: "int ring"
   and Pa :: "nat \<Rightarrow> bool" and dw :: "nat \<Rightarrow> (int \<times> int) group" and ug :: "nat \<Rightarrow> int group"
-  and mw :: "nat \<Rightarrow> int monoid" and Zs :: "int group"
+  and mw :: "nat \<Rightarrow> int monoid"
 
 concept 'a kmon = "'a monoid" + assumes km: "carrier \<noteq> {}"
 
 axiomatization
-  where gcy: "Items_Base.group (gprod G H) \<Longrightarrow> cyc G"
-    and gre: "comm_group (gprod G H) \<Longrightarrow> relc (gprod G H)"
-    and rkg: "relc G \<Longrightarrow> kg G"
+  where ccg: "cyc G \<Longrightarrow> comm_group G"
     and ukm: "comm_group (Items_Base.units M) \<Longrightarrow> kmon M"
+    and qk: "qr R \<Longrightarrow> kmon (ring.monoid R)"
     and walked: "Pw \<Longrightarrow> comm_group (gprod (Items_Base.units Mw) Hw)"
     and chained: "cyc (gprod Gk Hk)"
     and passed: "ufield Uf"
-    and refused: "sqg Zs"
     and dw_rule: "Pa n \<Longrightarrow> comm_group (dw n)"
     and dw_eq: "dw (Suc n) = gprod (Items_Base.units (mw n)) (ug n)"
-    and qk: "qr R \<Longrightarrow> kmon (ring.monoid R)"
-    and ze_eq: "ring.monoid Ze = Zem"
 
 ML \<open>
 structure FC =
 struct
 
 structure R = Concept_Reasoner;
-
-(*the theory that the attribute text gives on the theorem of this name*)
-fun declared text name thy =
-  let
-    val ctxt = Proof_Context.init_global thy;
-    val toks =
-      Token.explode (Thy_Header.get_keywords thy) Position.none text |> filter Token.is_proper;
-    val src =
-      Attrib.check_src ctxt (Token.make_src (Token.content_of (hd toks), Position.none) (tl toks));
-    val th = Global_Theory.get_thm thy name;
-  in #2 (Thm.theory_attributes [Attrib.attribute_global thy src] th thy) end;
-val extraction = declared "concept_extraction";
-val intro = declared "concept_intro";
 
 (*the theory that the commands of a text give; one that fails is an error*)
 fun run text thy =
@@ -1480,11 +1341,6 @@ fun run text thy =
 fun like_gp C =
   run ("concept 'a " ^ C ^ " = a: \"'a group\" + b: \"'a group\" + " ^
     "assumes ab: \"comm_group (gprod a b)\"");
-(*the same with the item one product deeper, comm_group (gprod (gprod a b) b): gf acts at its item
-  rule and again at its product*)
-fun like_gn C =
-  run ("concept 'a " ^ C ^ " = a: \"'a group\" + b: \"'a group\" + " ^
-    "assumes ab: \"comm_group (gprod (gprod a b) b)\"");
 
 (*the equation of this name fed as this declaration feeds it*)
 fun feed declaration name thy =
@@ -1492,18 +1348,6 @@ fun feed declaration name thy =
     (R.add_instance_equations
       {declaration = declaration, conditioned = false, rewrites = [Global_Theory.get_thm thy name],
        pos = Position.none}) thy;
-
-(*the entry of the theory with this proposition, its types not counted*)
-fun entry thy s =
-  let val p = IT.shape (IT.prop (Proof_Context.init_global thy) s)
-  in find_first (fn q => IT.shape q aconv p) (R.theory_propositions thy) end;
-fun has thy s = is_some (entry thy s);
-
-(*whether the theory has the entry from taking apart alone (32.2)*)
-fun given_alone thy s =
-  (case Option.mapPartial (R.entry_sources thy) (entry thy s) of
-    SOME {rules = [], given = true, completions_of = []} => true
-  | _ => false);
 
 (*the entries of two theories, each with its sources: alike*)
 fun same_table thys =
@@ -1515,24 +1359,9 @@ fun same_table thys =
       eq_set (op aconv) (completions_of, completions_of');
   in eq_set (eq_pair (op aconv) eq_sources) (apply2 table thys) end;
 
-(*whether the rules of the theory prove the statement s with its premises only given, so that
-  nothing acts on them forwards*)
-fun backwards thy s =
-  (case Concept_Fact.covering (Proof_Context.init_global thy) (IT.fake thy s) of
-    Concept_Fact.By_Rules _ => true
-  | _ => false);
-
-(*whether the theory records the forward-use rule of this name*)
-fun records thy name =
-  member (op aconv) (R.forward_use_rules thy) (R.rule_prop (Global_Theory.get_thm thy name));
-
-(*how many batches that the limit has stopped the theory keeps at facts on parts of the concept
-  C*)
-fun batches thy C =
-  #pieces (R.stored_work thy) |> filter (fn {kind, key, ...} =>
-    kind = 3 andalso
-      Term.exists_Const (fn (c, _) => member (op =) (Long_Name.explode c) C) key)
-  |> length;
+(*how many batches the theory keeps*)
+fun batches thy =
+  length (filter (fn {kind, ...} => kind = 3) (#pieces (R.stored_work thy)));
 
 val limit = Config.put_global R.extraction_limit;
 
@@ -1540,363 +1369,97 @@ end
 \<close>
 
 ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "forward_use_late_item_rule.out";
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_table.out";
   val base = \<^theory>;
-  val rules = fold FC.extraction ["rkg", "gf", "gcy", "gre"];
-  val rules_first = base |> rules |> FC.like_gp "gm";
-  val concept_first = base |> FC.like_gp "gm" |> rules;
-  val products =
-    ["gm ?S \<Longrightarrow> comm_group (gm.a ?S)", "gm ?S \<Longrightarrow> cyc (gm.a ?S)",
-     "gm ?S \<Longrightarrow> kg (gprod (gm.a ?S) (gm.b ?S))"];
-  fun backwards thy = FC.backwards thy "gm S \<Longrightarrow> comm_group (gm.a S)";
-  val _ = [("the rules first", rules_first), ("the concept first", concept_first)]
-    |> List.app (fn (order, thy) =>
-      (products |> List.app (fn s =>
-         check (order ^ ": " ^ s ^ ", from taking apart alone") (FC.given_alone thy s));
-       check (order ^ ": gm S, only given, gives comm_group (gm.a S)") (backwards thy);
-       check (order ^ ": the indexes agree") (FC.R.index_agrees thy)));
-  val without = FC.like_gp "gm" base;
-  val _ = check "without the rules: none of the products"
-    (not (exists (FC.has without) products));
-  val _ = check "without the rules: gm S, only given, does not give comm_group (gm.a S)"
-    (not (backwards without));
-  (*the rest of the tables may differ with the order (32.1): only noted*)
-  fun only_in thy thy' =
-    subtract (fn (p, q) => IT.shape p aconv IT.shape q) (FC.R.theory_propositions thy')
-      (FC.R.theory_propositions thy)
-    |> map (IT.show (Proof_Context.init_global thy)) |> commas;
-  val _ = note ("entries only with the rules first: " ^ only_in rules_first concept_first);
-  val _ = note ("entries only with the concept first: " ^ only_in concept_first rules_first);
-  val _ = finish ();
-\<close>
-
-text \<open>walked is a rule of the user whose conclusion gf matches: the product
-  Pw ==> comm_group (units Mw) is taken apart, and the condition of the instance units gives
-  Pw ==> monoid Mw (32.4, 38.4).  Of cyc (gprod Gk Hk) the entailment ccg makes
-  comm_group (gprod Gk Hk), where gf acts: where gf comes late, ccg is only the road to it (32.5).
-  At ufield Uf the item comm_group (units (ring.monoid Uf)) is passed over, and ukm acts on the
-  form recorded for it, late too.  At the item comm_group (gprod Zs Zs) of sqg Zs the path has
-  group Zs, so pg is refused, late too (4.7, test 6).  fc acts at the base fact concept (cg 3) of
-  the item that the activation of kt zm stores, the late pass walking that base fact.\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_entries.out";
-  val base = \<^theory>;
-  val ccg = FC.intro "ccg";
+  val dw_rule = FU.intro "dw_rule";
+  fun dw_eq declaration = FC.feed (declaration "dw_eq") "dw_eq";
+  val gm = FC.like_gp "gm";
+  (*the declaration, the rules, a fact that the theory has of it, and what the rules give of it in
+    a proof*)
+  val cases =
+    [("the item rule of a concept", gm, ["gf"], "gm (undefined :: int gm)",
+      "comm_group (gm.a (undefined :: int gm))"),
+     ("an item rule on a view", I, ["qk", "qa"], "ring Ze", "kmon (ring.monoid Ze)"),
+     ("a fact", FU.intro "walked", ["gf"], "Pw \<Longrightarrow> comm_group (gprod (Items_Base.units Mw) Hw)",
+      "Pw \<Longrightarrow> Items_Base.monoid Mw"),
+     ("through an entailment", FU.intro "ccg" #> FU.intro "chained", ["gf"],
+      "comm_group (gprod Gk Hk)", "comm_group Gk"),
+     ("an item passed over", FU.intro "passed", ["ukm"], "ufield Uf", "kmon (ring.monoid Uf)"),
+     ("the base fact of a stored item", FU.intro "s_kt", ["fc"], "kt zm", "comm_monoid (wc 3)"),
+     ("a completion, by a concept", dw_rule #> dw_eq FC.R.Concept_Definition, ["gf"],
+      "Pa (Suc n) \<Longrightarrow> comm_group (gprod (Items_Base.units (mw n)) (ug n))",
+      "Pa (Suc n) \<Longrightarrow> Items_Base.monoid (mw n)"),
+     ("a completion, by an instance", dw_rule #> dw_eq FC.R.Instance, ["gf"],
+      "Pa (Suc n) \<Longrightarrow> comm_group (gprod (Items_Base.units (mw n)) (ug n))",
+      "Pa (Suc n) \<Longrightarrow> Items_Base.monoid (mw n)")];
   val _ =
-    [("on a rule of the user", I, "walked", "gf",
-      ["Pw \<Longrightarrow> comm_group (Items_Base.units Mw)", "Pw \<Longrightarrow> Items_Base.monoid Mw"]),
-     ("through an entailment", ccg, "chained", "gf", ["comm_group Gk"]),
-     ("at an item passed over", I, "passed", "ukm", ["kmon (ring.monoid Uf)"]),
-     ("at the base fact of a stored item", I, "s_kt", "fc", ["comm_monoid (wc 3)"])]
-    |> List.app (fn (what, prepare, entry, rule, products) =>
+    cases |> List.app (fn (what, declaration, names, fact, product) =>
       let
-        val rule_first = base |> prepare |> FC.extraction rule |> FC.intro entry;
-        val entry_first = base |> prepare |> FC.intro entry |> FC.extraction rule;
-        val without = base |> prepare |> FC.intro entry;
-        val _ = [("the rule first", rule_first), ("the rule last", entry_first)]
-          |> List.app (fn (order, thy) => products |> List.app (fn s =>
-            check (what ^ ", " ^ order ^ ": " ^ s ^ ", from taking apart alone")
-              (FC.given_alone thy s)));
-        val _ = check (what ^ ", without the rule: no product")
-          (not (exists (FC.has without) products));
-      in
-        check (what ^ ": both orders give one table") (FC.same_table (rule_first, entry_first))
-      end);
-  val pg = FC.extraction "pg" and refused = FC.intro "refused";
-  val _ =
-    [("the rule first", base |> pg |> refused), ("the rule last", base |> refused |> pg)]
-    |> List.app (fn (order, thy) =>
-      check ("at the item comm_group (gprod Zs Zs) of sqg Zs the path refuses pg, " ^ order)
-        (not (FC.has thy "Items_Base.group Zs")));
-  val _ = finish ();
-\<close>
-
-text \<open>kt zm declared at the limit 0 under fc: the theory keeps the batch at the base fact
-  concept (cg 3) of the stored item, which the item stated in a proof continues.\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_beside.out";
-  val base = \<^theory>;
-  val kept =
-    base |> FC.extraction "fc" |> FC.limit 0 |> FC.declared "extract_concepts" "s_kt"
-    |> FC.limit 100;
-  val _ = check "kt zm at the limit 0: the theory keeps one batch at concept (cg 3)"
-    (FC.batches kept "cg" = 1);
-  val continued =
-    FU.handed ["monoid (group.monoid (cg 3))"] (Proof_Context.init_global kept);
-  val _ = check "in a proof, the item stated continues it: comm_monoid (wc 3), no work left"
-    (IT.proves continued "comm_monoid (wc 3)" andalso null (FU.stopped continued));
-  val _ = finish ();
-\<close>
-
-text \<open>The equation dw_eq completes dw_rule to
-  Pa (Suc ?n) ==> comm_group (gprod (units (mw ?n)) (ug ?n)).  Fed as a concept feeds its
-  equations that entry is stored alone, as an instance feeds them it is taken apart (32.4); on it
-  gf gives Pa (Suc ?n) ==> comm_group (units (mw ?n)), which is taken apart to
-  Pa (Suc ?n) ==> monoid (mw ?n) (38.4), in every order.  All three have one depth note, with the
-  place of ?n in it, for the forward step gives no values (32.5).\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_completion.out";
-  val base = \<^theory>;
-  val completed =
-    "Pa (Suc ?n) \<Longrightarrow> comm_group (gprod (Items_Base.units (mw ?n)) (ug ?n))";
-  val products =
-    ["Pa (Suc ?n) \<Longrightarrow> comm_group (Items_Base.units (mw ?n))",
-     "Pa (Suc ?n) \<Longrightarrow> Items_Base.monoid (mw ?n)"];
-  val rule = FC.extraction "gf" and entry = FC.intro "dw_rule";
-  fun note thy s = Option.mapPartial (FC.R.entry_note thy) (FC.entry thy s);
-  val _ =
-    [("stored alone", FC.R.Concept_Definition "dw_eq", "concept dw_eq", false),
-     ("taken apart", FC.R.Instance "dw_eq", "instance dw_eq", true)]
-    |> List.app (fn (how, declaration, name, closed) =>
-      let
-        val equation = FC.feed declaration "dw_eq";
-        val expected =
-          (SOME {walked = [name], record = SOME {closed = closed, brought = ([0], [])}}, false);
-      in
-        [("gf, dw_rule, dw_eq", base |> rule |> entry |> equation),
-         ("dw_rule, dw_eq, gf", base |> entry |> equation |> rule),
-         ("gf, dw_eq, dw_rule", base |> rule |> equation |> entry)]
-        |> List.app (fn (order, thy) =>
-          (products |> List.app (fn s =>
-             check (how ^ ", " ^ order ^ ": " ^ s) (FC.given_alone thy s));
-           check (how ^ ", " ^ order ^ ": the completed entry and the products have one depth note")
-             (forall (fn s => note thy s = SOME expected) (completed :: products))));
-        check (how ^ ", without gf: no product")
-          (not (exists (FC.has (base |> entry |> equation)) products))
-      end);
-  val _ = finish ();
-\<close>
-
-text \<open>qa, whose first premise is on ring.add, acts on the rule
-  ring ?R ==> comm_group (ring.add ?R) that the declaration of ring stored; of its relation qk
-  makes ring ?R ==> kmon (ring.monoid ?R), and the equation ze_eq completes that to
-  ring Ze ==> kmon Zem, whichever comes first (DECISION.md 5.8, test 4).  The projection equation of
-  kkm, ring.monoid (kkm.r ?S) = kkm.m ?S, completes it too: both writings are proved from
-  kkm X.\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_part.out";
-  val base = \<^theory>;
-  val rules = FC.extraction "qk" #> FC.extraction "qa";
-  val equation = FC.feed (FC.R.Instance "ze_eq") "ze_eq";
-  val _ =
-    [("the rules first", base |> rules |> equation),
-     ("the equation first", base |> equation |> rules)]
-    |> List.app (fn (order, thy) =>
-      (check (order ^ ": ring ?R \<Longrightarrow> kmon (ring.monoid ?R)")
-        (FC.given_alone thy "ring ?R \<Longrightarrow> kmon (ring.monoid ?R)");
-       check (order ^ ": ring Ze \<Longrightarrow> kmon Zem") (FC.has thy "ring Ze \<Longrightarrow> kmon Zem");
-       check (order ^ ": ring Ze, only given, gives kmon (ring.monoid Ze) and kmon Zem")
-        (FC.backwards thy "ring Ze \<Longrightarrow> kmon (ring.monoid Ze)" andalso
-          FC.backwards thy "ring Ze \<Longrightarrow> kmon Zem")));
-  val _ = check "without the rules: ring Ze, only given, does not give kmon Zem"
-    (not (FC.backwards (equation base) "ring Ze \<Longrightarrow> kmon Zem"));
-  val concept = FC.run "concept 'a kkm = m: \"'a monoid\" + r: \"'a ring\" where monoid = m";
-  val on_part =
-    ["kkm X \<Longrightarrow> kmon (ring.monoid (kkm.r X))", "kkm X \<Longrightarrow> kmon (kkm.m X)"];
-  val _ =
-    [("the rules first", base |> rules |> concept), ("the concept first", base |> concept |> rules)]
-    |> List.app (fn (order, thy) => on_part |> List.app (fn s =>
-      check (order ^ ", under a projection equation: " ^ s) (FC.backwards thy s)));
-  val _ = check "without the rules: neither under the projection equation"
-    (not (exists (FC.backwards (concept base)) on_part));
-  val _ = finish ();
-\<close>
-
-
-section \<open>The beginning of a theory (32.6; DECISION.md 4.7, 6.6)\<close>
-
-text \<open>gf in one parent and the concept in the other: the beginning of the child walks the item
-  rule for gf.  Where one parent has the concept after gf, the child walks nothing: that is seen
-  with a parent that sets the limit to 0, which the merge keeps as it stands first, and the
-  concept gn, whose item gf takes apart in two steps; a walk would begin its own step at the item
-  rule whatever the limit, and leave the batch at the product below as stopped work; the control,
-  where no parent has done it, does, and has the first product.  Then a
-  parent that has deleted gf and then registered walked, beside one that keeps gf: the child has
-  gf back, and its product on walked.  Last, chained in both parents, of which one has done ccg
-  there and the other gf: neither has done both, so the child walks chained for the two together,
-  and gf acts on what ccg gives.\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_merge.out";
-  val base = \<^theory>;
-  val product = "gm ?S \<Longrightarrow> comm_group (gm.a ?S)";
-  val gf = FC.extraction "gf" and gm = FC.like_gp "gm";
-  val with_gf = IT.child "FC_Rule" [base] gf;
-  val with_gm = IT.child "FC_Concept" [base] gm;
-  val _ = check "the parent with the concept does not have the product"
-    (not (FC.has with_gm product));
-  val _ = [("the concept's parent first", "FC_AB", [with_gm, with_gf]),
-      ("the rule's parent first", "FC_BA", [with_gf, with_gm])]
-    |> List.app (fn (order, name, parents) =>
-      let val thy = IT.child name parents I in
-        check (order ^ ": " ^ product) (FC.given_alone thy product);
-        check (order ^ ": the indexes agree") (FC.R.index_agrees thy)
-      end);
-  val gn = FC.like_gn "gn";
-  val (first_n, second_n) =
-    ("gn ?S \<Longrightarrow> comm_group (gprod (gn.a ?S) (gn.b ?S))", "gn ?S \<Longrightarrow> comm_group (gn.a ?S)");
-  val with_gn = IT.child "FC_Concept_N" [base] gn;
-  val finished = IT.child "FC_Done" [base] (gf #> gn);
-  val low = IT.child "FC_Low" [base] (FC.limit 0);
-  val low_gf = IT.child "FC_Low_Rule" [base] (FC.limit 0 #> gf);
-  val skipped = IT.child "FC_Skip" [low, finished] I;
-  val control = IT.child "FC_Control" [low_gf, with_gn] I;
-  val _ = check "the merges keep the limit 0"
-    (forall (fn thy => Config.get_global thy FC.R.extraction_limit = 0) [skipped, control]);
-  val _ = check "a parent has done gf at the item rule: no walk, no stopped batch"
-    (FC.has skipped second_n andalso FC.batches finished "gn" = 0 andalso
-      FC.batches skipped "gn" = 0);
-  val _ = check "the control, no parent has done it: the batch below the walk is stopped"
-    (FC.batches with_gn "gn" = 0 andalso FC.batches control "gn" = 1);
-  val _ = check "the control: the walk's own step begins at the limit 0, the first product"
-    (FC.has control first_n andalso not (FC.has control second_n));
-  val on_walked = "Pw \<Longrightarrow> comm_group (Items_Base.units Mw)";
-  val deleted =
-    IT.child "FC_Deleted" [with_gf]
-      (FC.declared "concept_extraction del" "gf" #> FC.intro "walked");
-  val keeps = IT.child "FC_Keeps" [with_gf] I;
-  val back = IT.child "FC_Back" [deleted, keeps] I;
-  val _ = check "the parent that has deleted gf: no record, no product"
-    (not (FC.records deleted "gf") andalso not (FC.has deleted on_walked));
-  val _ = check "its child with a parent that keeps gf: the record is back" (FC.records back "gf");
-  val _ = check ("and the product: " ^ on_walked) (FC.given_alone back on_walked);
-  val chained = IT.child "FC_Chained" [base] (FC.intro "chained");
-  val did_ccg = IT.child "FC_Did_Ccg" [chained] (FC.intro "ccg");
-  val did_gf = IT.child "FC_Did_Gf" [chained] gf;
-  val _ = check "one parent has done ccg at chained, the other gf: neither has the product"
-    (not (exists (fn thy => FC.has thy "comm_group Gk") [did_ccg, did_gf]));
-  val _ = [("the parent with ccg first", "FC_Ccg_Gf", [did_ccg, did_gf]),
-      ("the parent with gf first", "FC_Gf_Ccg", [did_gf, did_ccg])]
-    |> List.app (fn (order, name, parents) =>
-      check (order ^ ": comm_group Gk, through both rules")
-        (FC.given_alone (IT.child name parents I) "comm_group Gk"));
-  val _ = finish ();
-\<close>
-
-
-section \<open>Deletion (32.8, 35; DECISION.md 6.6)\<close>
-
-text \<open>The deletion of gf takes the rule and its record away.  What it made stays, whichever came
-  first, also where the rule that was walked, or the entailment on the way, is deleted.  After the
-  deletion a concept gets nothing of gf.\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_deletion.out";
-  val base = \<^theory>;
-  val gf = FC.extraction "gf";
-  val delete_gf = FC.declared "concept_extraction del" "gf";
-  val delete = FC.declared "concept_intro del";
-  (*both orders of a declaration and gf*)
-  fun orders declaration =
-    [("gf first", base |> gf |> declaration), ("gf last", base |> declaration |> gf)];
-  val (walked, gm) = (FC.intro "walked", FC.like_gp "gm");
-  val ccg_chained = FC.intro "ccg" #> FC.intro "chained";
-  val on_walked =
-    ["Pw \<Longrightarrow> comm_group (Items_Base.units Mw)", "Pw \<Longrightarrow> Items_Base.monoid Mw"];
-  val _ =
-    [("of gf, on an item rule", gm, delete_gf, ["gm ?S \<Longrightarrow> comm_group (gm.a ?S)"]),
-     ("of gf, on a rule of the user", walked, delete_gf, on_walked),
-     ("of the rule of the user", walked, delete "walked", on_walked),
-     ("of the entailment on the way", ccg_chained, delete "ccg", ["comm_group Gk"])]
-    |> List.app (fn (what, declaration, deletion, products) =>
-      orders declaration |> List.app (fn (order, thy) =>
-        check ("deletion " ^ what ^ ", " ^ order ^ ": the products stay")
-          (forall (FC.given_alone (deletion thy)) products)));
-  val _ = orders walked |> List.app (fn (order, thy) =>
-    check ("deletion of the rule of the user, " ^ order ^ ": its own entry goes")
-      (not (FC.has (delete "walked" thy) "Pw \<Longrightarrow> comm_group (gprod (Items_Base.units Mw) Hw)")));
-  val _ = [("gf", delete_gf), ("walked", delete "walked")] |> List.app (fn (what, deletion) =>
-    check ("deletion of " ^ what ^ ": both orders leave one table")
-      (FC.same_table (apply2 deletion (base |> gf |> walked, base |> walked |> gf))));
-  val after = base |> gf |> delete_gf;
-  val _ = check "after the deletion: no record, and the indexes agree"
-    (FC.records (gf base) "gf" andalso not (FC.records after "gf") andalso
-      FC.R.index_agrees after);
-  val _ = check "after the deletion a concept gets no product"
-    (not (FC.has (gm after) "gm ?S \<Longrightarrow> comm_group (gm.a ?S)"));
-  val _ = check "declared again after the concept, gf gives it"
-    (FC.has (after |> gm |> gf) "gm ?S \<Longrightarrow> comm_group (gm.a ?S)");
-  (*concept_intro del leaves a forward-use rule alone, and says that it has no such rule*)
-  val (kept, warnings) = IT.warned (delete "gf") (gf base);
-  val _ = check "concept_intro del of gf: the rule stays, with the warning"
-    (FC.records kept "gf" andalso
-      exists (String.isPrefix "Not a declared concept_intro rule:") warnings andalso
-      FC.has (gm kept) "gm ?S \<Longrightarrow> comm_group (gm.a ?S)");
+        val rules = fold FU.extraction names;
+        val without = declaration base;
+        val rules_last = rules without;
+        val with_rules = IT.child "FC_Rules" [base] rules;
+        val declared = IT.child "FC_Declared" [base] declaration;
+        (*each theory, the one without the rules that its table is that of, and whether the rules
+          act in it*)
+        val _ =
+          [("the rules first", declaration (rules base), without, true),
+           ("the rules last", rules_last, without, true),
+           ("the rules' parent first", IT.child "FC_M" [with_rules, declared] I, declared, true),
+           ("the rules' parent last", IT.child "FC_N" [declared, with_rules] I, declared, true),
+           ("the rules deleted", fold (FU.declared "concept_extraction del") names rules_last,
+             without, false)]
+          |> List.app (fn (order, thy, thy0, act) =>
+           (check (what ^ ", " ^ order ^ ": the table without the rules")
+              (FC.same_table (thy, thy0));
+            check (what ^ ", " ^ order ^ ": the indexes agree") (FC.R.index_agrees thy);
+            check (what ^ ", " ^ order ^ ", handed over in a proof: " ^
+                (if act then "" else "not ") ^ product)
+              (IT.proves (FC.R.extract_concepts [IT.fake thy fact] (Proof_Context.init_global thy))
+                product = act)));
+        val low = declaration (rules (FC.limit 0 base));
+      in check (what ^ ", at the limit 0: no batch is kept") (FC.batches low = 0) end);
   val _ = finish ();
 \<close>
 
 
 section \<open>The limit at the declaration of a concept (32.4; DECISION.md 4.7, test 7)\<close>
 
-text \<open>At the limit 0 the declaration of gn, whose item comm_group (gprod (gprod a b) b) gf takes
-  apart in two steps, prints two limit lines more than without gf (13.4): one for the item rule
-  of gn, the row that the theory walks for gf, and one for the fact gn \<S> of the block that the
-  command opens as it ends, also without "begin".  At the item rule, the root of the walk, gf
-  begins whatever the limit and gives comm_group (gprod (gn.a \<S>) (gn.b \<S>)) under gn \<S>, where it
-  is refused; at the fact gn \<S> it is refused at the item, a node below.  The trace names the two
-  facts, the first with the premise gn \<S>.  The theory keeps the batch at the first product.  gf,
-  declared again at the limit 100, walks the item rule again.  A fact of a proof of which gf gives
-  the proposition of the first product meets its entry, and the batch is continued, on the
-  stand-in (31.5).\<close>
+text \<open>At the limit 0 the declaration of gm prints one limit line more than without gf (13.4), for
+  the fact gm \<S> of the block that the command opens as it ends, also without "begin": gf is
+  refused at its item, a node below.  The trace names that fact\<close>
 
 ML_val \<open>
-  val {check, note, finish} = IT.checker \<^theory> "forward_use_late_limit.out";
+  val {check, note, finish} = IT.checker \<^theory> "forward_use_limit_concept.out";
   val base = \<^theory>;
-  val first = "gn ?S \<Longrightarrow> comm_group (gprod (gn.a ?S) (gn.b ?S))";
-  val product = "gn ?S \<Longrightarrow> comm_group (gn.a ?S)";
   val line = "concept extraction stopped at its limit (concept_extraction_limit = 0)";
-  val traced = Config.put_global FC.R.extraction_trace;
-  (*the theory with gn, declared at the limit 0, and what the command warns of: the limit lines,
-    and the trace of each fact on which the limit has stopped work*)
-  fun declare_gn what thy =
+  (*what the declaration of gm at the limit 0 warns of: the limit lines, and the trace of each fact
+    on which the limit has stopped work*)
+  fun declare_gm what thy =
     let
-      val (thy', warnings) = IT.warned (FC.like_gn "gn") (thy |> FC.limit 0 |> traced true);
-      val _ = note ("the declaration of gn " ^ what ^ " warns:");
+      val (_, warnings) =
+        IT.warned (FC.like_gp "gm")
+          (thy |> FC.limit 0 |> Config.put_global FC.R.extraction_trace true);
+      val _ = note ("the declaration of gm " ^ what ^ " warns:");
       val _ = List.app note warnings;
       fun those s = filter (String.isSubstring s) warnings;
     in
-      (traced false thy',
-       {lines = length (those line),
-        facts = those "concept extraction stopped the work on a fact at its limit (0)"})
+      (length (those line),
+       those "concept extraction stopped the work on a fact at its limit (0)")
     end;
-  val (with_gf, {lines, facts}) = declare_gn "with gf" (FC.extraction "gf" base);
-  val (without, {lines = lines0, facts = facts0}) = declare_gn "without gf" base;
-  val _ = note ("limit lines: with gf " ^ string_of_int lines ^ ", without " ^
-    string_of_int lines0);
-  val _ = check "two limit lines more with gf: for the item rule and for the fact of the block"
-    (lines = lines0 + 2);
+  val (lines, facts) = declare_gm "with gf" (FU.extraction "gf" base);
+  val (lines0, facts0) = declare_gm "without gf" base;
   val _ = check "without gf the limit stops nothing" (lines0 = 0 andalso null facts0);
-  val _ = check "with gf it stops work on two facts: first on the item rule, then on gn \<S>"
-    (map (String.isSubstring "\<Longrightarrow>") facts = [true, false]);
-  val _ = check "the theory keeps the batch at the first product, without gf none"
-    (FC.batches with_gf "gn" = 1 andalso FC.batches without "gn" = 0);
-  val _ = check "at the item rule gf begins whatever the limit: the first product, not the second"
-    (FC.has with_gf first andalso not (FC.has with_gf product));
-  val again =
-    with_gf |> FC.limit 100 |> FC.declared "concept_extraction del" "gf" |> FC.extraction "gf";
-  val _ = check "gf declared again at the limit 100: the product" (FC.has again product);
-  (*gf gives the proposition of the first product again, whose entry the theory has: the product
-    on the stand-in comes from the work named under that entry alone*)
-  val continued =
-    Config.put FC.R.extraction_limit 100 (Proof_Context.init_global with_gf)
-    |> FC.R.extract_concepts
-      [IT.fake with_gf "gn S \<Longrightarrow> comm_group (gprod (gprod (gn.a S) (gn.b S)) (gn.a S))"];
-  val _ = check "a later fact that meets the first product continues the batch"
-    (IT.has_rule continued "comm_group (gn.a ?S)"
-      "comm_group (gprod (gn.a ?S) (gn.b ?S)) \<Longrightarrow> comm_group (gn.a ?S)");
-  val _ = check "no work is left" (null (FU.stopped continued));
+  val _ = check "with gf: one limit line, and one fact, without premises"
+    (lines = 1 andalso map (String.isSubstring "\<Longrightarrow>") facts = [false]);
   val _ = finish ();
 \<close>
 
 
-section \<open>A forward-use rule declared in a block (32.7)\<close>
+section \<open>A forward-use rule declared in a block (28, 32.7)\<close>
 
-text \<open>The theory is completed for gf, and no layer of the block is: in the block of gx the
-  layer does not have comm_group (gx.a \<S>), which is proved from the theory's rule on gx.  The
+text \<open>It acts on what is handed over after it: in the block of gx, whose fact gx \<S> is there
+  before the rule, comm_group (gx.a \<S>) is not proved.  The
   block opened again takes gx \<S> apart with gf.\<close>
 
 concept 'a gx = a: "'a group" + b: "'a group" + assumes ab: "comm_group (gprod a b)"
@@ -1907,12 +1470,10 @@ begin
 declare gf [concept_extraction]
 
 ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_block.out";
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_block.out";
   val goal = "comm_group (gx.a \<S>)";
-  val _ = check "the theory has the rule on gx"
-    (FC.given_alone \<^theory> "gx ?S \<Longrightarrow> comm_group (gx.a ?S)");
-  val _ = check "the layer does not have comm_group (gx.a S)" (not (IT.has \<^context> goal));
-  val _ = check "it is proved in the block" (IT.proves \<^context> goal);
+  val _ = check "the block has gx S from before gf: comm_group (gx.a S) is not proved"
+    (not (IT.proves \<^context> goal));
   val _ = finish ();
 \<close>
 
@@ -1922,8 +1483,8 @@ context gx
 begin
 
 ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_block_again.out";
-  val _ = check "opened again, the layer has comm_group (gx.a S)"
+  val {check, finish, ...} = IT.checker \<^theory> "forward_use_block_again.out";
+  val _ = check "opened again, the block has comm_group (gx.a S)"
     (IT.has \<^context> "comm_group (gx.a \<S>)");
   val _ = finish ();
 \<close>
@@ -1933,24 +1494,17 @@ end
 declare gf [concept_extraction del]
 
 
-(*kept last: placed before forward_use_late_limit, this section makes gn's declaration at the
-  limit 0 stop work on gn \<S>' twice more, which fails the check there; not yet explained*)
-
 section \<open>A companion kept beside its fact (31.4)\<close>
 
 text \<open>zcm and zq are instances under the condition Pz: the theory has comm_monoid (zcm ?n) and
   group (zq ?n) under it alone, so that km (zcm 3) goes into the table with the companion
   comm_monoid (zcm 3) kept beside it, and km (group.monoid (zq 3)) with group (zq 3); kz's item
-  km (tw \<S>) is moved onto the first at zs.  The companion is activated on a path that holds the
-  fact beside it (31.4): the rows Lmm, under monoid, and Lc, under the companion's own concept,
-  which the fact has refused as it gives their conclusion, do not store km's item
-  pt (ph (zcm 3)) again under km (zcm 3), stated or stored, nor at the companion's item
-  monoid (group.monoid (zq 3)) on the view.  Under a premise, with the rows and forward-use
-  rules, km (zcm 3) is complete at the limit 0.  The forward-use rules that the companion asks
-  still act: rcm (zcm 3), rg (zq 3), and rbg (zq 3) under the predicate concept at the type of
+  km (tw \<S>) is moved onto the first at zs.  Under a premise, with the forward-use rules,
+  km (zcm 3) is complete at the limit 0.  The forward-use rules that the companion asks
+  act: rcm (zcm 3), rg (zq 3), and rbg (zq 3) under the predicate concept at the type of
   groups.  fmp under monoid, at the companion's item on the view under a premise, stores
-  Pz 7 ==> pt (pw (group.monoid (zq 3))) and not its instance under group (zq 3), which the
-  theory's rule on group's item rule gives; concept_fact leaves Pz 7 \<or> Pz 3 either way.\<close>
+  Pz 7 ==> pt (pw (group.monoid (zq 3))) and not its instance under group (zq 3);
+  concept_fact leaves Pz 7.\<close>
 
 concept_instance zcm: "int comm_monoid"
   where carrier = "UNIV" (transparent) mult = "(+)" (transparent) one = "0" (transparent)
@@ -1967,8 +1521,6 @@ axiomatization zs :: "int monoid" and pw :: "'a monoid \<Rightarrow> 'a pt"
   and rm :: "'a monoid \<Rightarrow> bool" and rcm :: "'a monoid \<Rightarrow> bool" and rkm :: "'a monoid \<Rightarrow> bool"
   and rg :: "'a group \<Rightarrow> bool" and rb :: "'a monoid \<Rightarrow> bool" and rbg :: "'a group \<Rightarrow> bool"
   where tzs: "tz zs = zcm 3"
-    and Lmm: "monoid M \<Longrightarrow> Qc M \<Longrightarrow> km M"
-    and Lc: "comm_monoid M \<Longrightarrow> Qc M \<Longrightarrow> km M"
     and fm: "monoid M \<Longrightarrow> rm M"
     and fcm: "comm_monoid M \<Longrightarrow> rcm M"
     and fkm: "km M \<Longrightarrow> rkm M"
@@ -1976,48 +1528,10 @@ axiomatization zs :: "int monoid" and pw :: "'a monoid \<Rightarrow> 'a pt"
     and fb: "concept (M :: 'a monoid) \<Longrightarrow> rb M"
     and fbg: "concept (G :: 'a group) \<Longrightarrow> rbg G"
     and fmp: "monoid M \<Longrightarrow> pt (pw M)"
-    and s_e: "km (zcm 3)"
 
 setup \<open>Context.theory_map
   (Concept_Type.map_selector_simpset (Simplifier.add_simps @{thms tzs}))\<close>
 
-declare Lmm [concept_intro]
-
-lemma
-  shows True
-proof -
-  ML_val \<open>
-    val {check, finish, ...} = IT.checker \<^theory> "forward_use_kept_companion.out";
-    val ctxt0 = \<^context>;
-    val _ = check "Lmm, km (zcm 3) stated: the item, not stored again under the fact"
-      (let val ctxt = FU.handed ["km (zcm 3)"] ctxt0
-       in IT.has ctxt "pt (ph (zcm 3))" andalso not (km_copied ctxt "zcm 3") end);
-    val _ = check "Lmm, kz zs: the item, not stored again under km (zcm 3)"
-      (let val ctxt = FU.handed ["kz zs"] ctxt0
-       in IT.has ctxt "pt (ph (zcm 3))" andalso not (km_copied ctxt "zcm 3") end);
-    val _ = check "Lmm, km (group.monoid (zq 3)) stated: not stored again at the companion's item"
-      (not (km_copied (FU.handed ["km (group.monoid (zq 3))"] ctxt0) "group.monoid (zq 3)"));
-    val _ = finish ();
-  \<close>
-  show True ..
-qed
-
-declare Lmm [concept_intro del] and Lc [concept_intro]
-
-lemma
-  shows True
-proof -
-  ML_val \<open>
-    val {check, finish, ...} = IT.checker \<^theory> "forward_use_kept_companion_own.out";
-    val ctxt = FU.handed ["km (zcm 3)"] \<^context>;
-    val _ = check "Lc, under the companion's concept, km (zcm 3) stated: the item, not stored again"
-      (IT.has ctxt "pt (ph (zcm 3))" andalso not (km_copied ctxt "zcm 3"));
-    val _ = finish ();
-  \<close>
-  show True ..
-qed
-
-declare Lm [concept_intro] and Lmm [concept_intro]
 declare fm [concept_extraction] and fcm [concept_extraction] and fkm [concept_extraction]
   and fg [concept_extraction] and fb [concept_extraction] and fbg [concept_extraction]
 
@@ -2042,7 +1556,6 @@ proof -
   show True ..
 qed
 
-declare Lm [concept_intro del] and Lmm [concept_intro del] and Lc [concept_intro del]
 declare fm [concept_extraction del] and fcm [concept_extraction del]
   and fkm [concept_extraction del] and fg [concept_extraction del] and fb [concept_extraction del]
   and fbg [concept_extraction del]
@@ -2064,30 +1577,13 @@ proof -
         {instantiate = false, conditions = true, max_distance = NONE, warn_goal_limit = false}
         ctxt 1 (Goal.init (Thm.cterm_of ctxt (IT.prop ctxt goal)))
       |> Seq.list_of |> map Thm.prems_of;
-    val _ = check "concept_fact leaves Pz 7 \<or> Pz 3 (guard)"
-      (eq_list (eq_list (op aconv)) (conditions, [[IT.prop ctxt "Pz 7 \<or> Pz 3"]]));
+    val _ = check "concept_fact leaves Pz 7"
+      (eq_list (eq_list (op aconv)) (conditions, [[IT.prop ctxt "Pz 7"]]));
     val _ = finish ();
   \<close>
   show True ..
 qed
 
 declare fmp [concept_extraction del]
-
-text \<open>km (zcm 3) declared after the row Lmm: km's item is not stored again under the fact, as in
-  a proof.  The other way round it is, a known exception: the late pass of the row walks the
-  companion as a root, and the theory does not record beside which fact it was kept (1.1 of
-  CONCEPT_STORED_BASE_FACT_PLAN.md, residue (ii)).\<close>
-
-ML_val \<open>
-  val {check, finish, ...} = IT.checker \<^theory> "forward_use_late_kept_companion.out";
-  val base = \<^theory>;
-  val row = FC.intro "Lmm" and fact = FC.declared "extract_concepts" "s_e";
-  val copy = "km (zcm 3) \<Longrightarrow> pt (ph (zcm 3))";
-  val _ = check "the row Lmm, then km (zcm 3): km's item is not stored again under it"
-    (not (FC.has (base |> row |> fact) copy));
-  val _ = check "known exception: km (zcm 3), then the row Lmm: km's item is stored again"
-    (FC.has (base |> fact |> row) copy);
-  val _ = finish ();
-\<close>
 
 end

@@ -145,7 +145,8 @@ in
             (member (op =) (#kk on_y) E);
           (*the lists, pinned*)
           pins "N = concept d0" on_n (1, [V], [E], [V]);
-          pins "control Y = ck (dk.ck d0)" on_y (1, [V], [E], [V]);
+          (*Y comes to the step itself, so nothing is continued at a meeting*)
+          pins "control Y = ck (dk.ck d0)" on_y (0, [V], [E], [V]);
           (*fact' itself assumed: its stated row serves, nothing derived is filed for it*)
           pins "control fact' = kk (ki.kk cG)" on_f (1, [V], [], [V]);
           pins "control nothing" on_0 (0, [], [], [])
