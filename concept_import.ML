@@ -1895,10 +1895,11 @@ fun import_notes thy
       trivial or empty; whether the copy gives its fact the name; whether what it leaves is named:
       what its inner attributes leave, bound by that name as its command states the fact; what is
       done with each of its declarations and of its inner attributes, these judged as beside the
-      mark.  At a site the notes are judged in parallel; in a call with no site in order, as
-      proof_copy makes the copies after the first that starts a search where the fact is taken
-      apart*)
-    val map_notes = if at_site then Par_List.map else map;
+      mark.  At a site the notes are judged in parallel, an error coming out as map reports it,
+      the first in the list; in a call with no site in order, as proof_copy makes the copies
+      after the first that starts a search where the fact is taken apart*)
+    val map_notes =
+      if at_site then (fn f => Par_List.map (Exn.result f) #> map Exn.release) else map;
     val judged =
       todo |> map_notes (fn (A, u, fact, note as {id, rule, sources, inner, origin, ...}: note) =>
         let
@@ -2793,11 +2794,12 @@ fun number_of_groups taken = Symtab.fold (fn (_, groups) => fn n => n + length g
 fun complete_sites thy : ((Proof.context -> string) * step list) list * theory =
   let
     (*the copies of a call are all made from the theory as it is; the groups taken go from
-      site to site in the order of the sites, and the calls are then made in parallel*)
+      site to site in the order of the sites, and the calls are then made in parallel, an error
+      coming out as map reports it, the first in the list*)
     val (results0, taken) =
       (map (the_site thy) (site_names thy), Groups.get thy)
       |-> fold_map (process thy (valid_notes thy (Groups.get thy)))
-      |>> Par_List.map (fn call => call ());
+      |>> (Par_List.map (Exn.result (fn call => call ())) #> map Exn.release);
     (*A name that several sites would bind, as two instances by one name do, is bound by the
       newest of them; the copies of the others have no name (7.4).  Where the name without the
       theory means what the site has bound for the same copies in an earlier theory, that stays,
