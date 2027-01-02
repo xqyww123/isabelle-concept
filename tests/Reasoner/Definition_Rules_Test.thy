@@ -126,7 +126,7 @@ section \<open>What is read\<close>
 
 text \<open>In a block: the structure of the block by a literal conjunct; by the host of an instance,
   from its destruction lemma ambient; a concept stronger than that of the block; a predicate that
-  is unfolded, twice, one rule.  Nothing stands for a conjunct under a quantifier.\<close>
+  is unfolded, twice, one rule.\<close>
 
 definition (in rng) comax :: "'a set \<Rightarrow> 'a set \<Rightarrow> bool"
   where "comax I J \<longleftrightarrow> rng \<S> \<and> (\<exists>a\<in>I. \<exists>b\<in>J. mult\<^bsub>add\<^esub> a b = one)"
@@ -134,8 +134,6 @@ definition (in rng) prime :: "'a set \<Rightarrow> bool" where "prime I \<longle
 definition (in mon) dvd2 :: "'a \<Rightarrow> 'a \<Rightarrow> bool"
   where "dvd2 a b \<longleftrightarrow> cmon \<S> \<and> (\<exists>c\<in>carrier. b = mult a c)"
 definition (in mon) assoc2 :: "'a \<Rightarrow> 'a \<Rightarrow> bool" where "assoc2 a b \<longleftrightarrow> dvd2 a b \<and> dvd2 b a"
-definition (in mon) exists_only :: bool
-  where "exists_only \<longleftrightarrow> (\<exists>a\<in>carrier. cmon \<S> \<and> mult a a = a) \<and> (\<forall>a\<in>carrier. cmon \<S>)"
 
 ML \<open>
   val thy = \<^theory>;
@@ -143,7 +141,6 @@ ML \<open>
   val _ = DR.check thy \<^const_name>\<open>rng.prime\<close> ["rng.prime R I \<Longrightarrow> rng R"];
   val _ = DR.check thy \<^const_name>\<open>mon.dvd2\<close> ["mon.dvd2 M a b \<Longrightarrow> cmon M"];
   val _ = DR.check thy \<^const_name>\<open>mon.assoc2\<close> ["mon.assoc2 M a b \<Longrightarrow> cmon M"];
-  val _ = DR.check thy \<^const_name>\<open>mon.exists_only\<close> [];
 \<close>
 
 text \<open>Outside a block, each parameter: the structures of a homomorphism.  sgr_hom on the views of
@@ -171,6 +168,69 @@ ML \<open>
   val _ = DR.check thy \<^const_name>\<open>no_conjunct\<close> [];
 \<close>
 
+text \<open>What stands under \<open>\<exists>\<close>, also bounded, nested or \<open>\<exists>!\<close>, is read at a variable that stands for the
+  witness, what stands under \<open>\<forall>\<close> at any value: a concept fact about a parameter gives a rule, also
+  one from an instance or from a predicate that is unfolded.  Of two bounded \<open>\<exists>\<close>, one in the other,
+  Bex calls the variables alike (some_unit).\<close>
+
+definition some_grp :: "'a grp \<Rightarrow> bool" where "some_grp G \<longleftrightarrow> (\<exists>x. grp G \<and> mult\<^bsub>G\<^esub> x x = x)"
+definition (in mon) has_root :: "'a \<Rightarrow> bool" where "has_root x \<longleftrightarrow> (\<exists>a\<in>carrier. cmon \<S> \<and> mult a a = x)"
+definition (in mon) some_unit :: bool
+  where "some_unit \<longleftrightarrow> (\<exists>a\<in>carrier. \<exists>b\<in>carrier. cmon \<S> \<and> mult a b = one)"
+definition mapped :: "'a grp \<Rightarrow> 'b grp \<Rightarrow> bool" where "mapped G H \<longleftrightarrow> (\<exists>f. grp_hom G H f)"
+definition inverse_homs :: "'a grp \<Rightarrow> 'b grp \<Rightarrow> bool"
+  where "inverse_homs G H \<longleftrightarrow> (\<exists>f g. grp_hom G H f \<and> (\<forall>x. g (f x) = x) \<and> grp_hom H G g)"
+definition (in rng) has_prime :: bool where "has_prime \<longleftrightarrow> (\<exists>I. prime I)"
+definition on_mapped :: "'a grp \<Rightarrow> 'b grp \<Rightarrow> bool" where "on_mapped G H \<longleftrightarrow> mapped G H \<and> G = G"
+definition every_grp :: "'a grp \<Rightarrow> bool" where "every_grp G \<longleftrightarrow> (\<forall>x. grp G \<and> mult\<^bsub>G\<^esub> x x = x)"
+definition every_some :: "'a grp \<Rightarrow> bool" where "every_some G \<longleftrightarrow> (\<forall>x. \<exists>y. grp G \<and> mult\<^bsub>G\<^esub> x y = x)"
+definition one_grp :: "'a grp \<Rightarrow> bool" where "one_grp G \<longleftrightarrow> (\<exists>!x. grp G \<and> mult\<^bsub>G\<^esub> x x = x)"
+definition unused :: "'a grp \<Rightarrow> bool" where "unused G \<longleftrightarrow> (\<exists>n::nat. grp G)"
+definition at_image :: "'a grp \<Rightarrow> (nat \<Rightarrow> bool) \<Rightarrow> bool"
+  where "at_image P Q \<longleftrightarrow> (\<exists>x. Q (Suc x) \<and> grp P \<and> Q (x + x))"
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ = DR.check thy \<^const_name>\<open>some_grp\<close> ["some_grp G \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>mon.has_root\<close> ["mon.has_root M x \<Longrightarrow> cmon M"];
+  val _ = DR.check thy \<^const_name>\<open>mon.some_unit\<close> ["mon.some_unit M \<Longrightarrow> cmon M"];
+  val _ = DR.check thy \<^const_name>\<open>mapped\<close> ["mapped G H \<Longrightarrow> grp G", "mapped G H \<Longrightarrow> grp H"];
+  val _ =
+    DR.check thy \<^const_name>\<open>inverse_homs\<close>
+      ["inverse_homs G H \<Longrightarrow> grp G", "inverse_homs G H \<Longrightarrow> grp H"];
+  val _ = DR.check thy \<^const_name>\<open>rng.has_prime\<close> ["rng.has_prime R \<Longrightarrow> rng R"];
+  val _ =
+    DR.check thy \<^const_name>\<open>on_mapped\<close> ["on_mapped G H \<Longrightarrow> grp G", "on_mapped G H \<Longrightarrow> grp H"];
+  val _ = DR.check thy \<^const_name>\<open>every_grp\<close> ["every_grp G \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>every_some\<close> ["every_some G \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>one_grp\<close> ["one_grp G \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>unused\<close> ["unused G \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>at_image\<close> ["at_image P Q \<Longrightarrow> grp P"];
+\<close>
+
+text \<open>Nothing under a bounded \<open>\<forall>\<close>, which holds for an empty set, nor under an implication; nor is a
+  fact about the variable of the quantifier one about a parameter, also where the two are called
+  alike.\<close>
+
+definition (in mon) every_cmon :: bool where "every_cmon \<longleftrightarrow> (\<forall>a\<in>carrier. cmon \<S>)"
+definition if_eq :: "'a grp \<Rightarrow> bool" where "if_eq G \<longleftrightarrow> (\<exists>x. x = one\<^bsub>G\<^esub> \<longrightarrow> grp G)"
+definition if_all :: "'a grp \<Rightarrow> bool"
+  where "if_all G \<longleftrightarrow> (\<forall>x. x = one\<^bsub>G\<^esub> \<longrightarrow> grp G) \<and> (\<forall>x\<in>carrier\<^bsub>G\<^esub>. grp G) \<and> G = G"
+definition some_other :: "'a grp \<Rightarrow> bool"
+  where "some_other G \<longleftrightarrow> (\<exists>H::'a grp. grp H \<and> carrier\<^bsub>H\<^esub> = carrier\<^bsub>G\<^esub>)"
+definition same_name :: "'a grp \<Rightarrow> bool"
+  where "same_name G \<longleftrightarrow> (\<exists>G::'a grp. grp G \<and> G = G) \<and> G = G"
+definition every_other :: "'a grp \<Rightarrow> bool"
+  where "every_other G \<longleftrightarrow> (\<forall>G::'a grp. grp G \<and> G = G) \<and> G = G"
+
+ML \<open>
+  val thy = \<^theory>;
+  val _ =
+    [\<^const_name>\<open>mon.every_cmon\<close>, \<^const_name>\<open>if_eq\<close>, \<^const_name>\<open>if_all\<close>, \<^const_name>\<open>some_other\<close>,
+      \<^const_name>\<open>same_name\<close>, \<^const_name>\<open>every_other\<close>]
+    |> List.app (fn c => DR.check thy c []);
+\<close>
+
 text \<open>Of several facts about one parameter those are left out that another one gives by the
   definitions of the concepts; concept_fact proves them from the predicate all the same.  The
   shapes are those of is_fraction_field and algebraic_extension of the algebra library.\<close>
@@ -181,12 +241,14 @@ definition is_frac :: "'a rng \<Rightarrow> 'b rng \<Rightarrow> ('a \<Rightarro
   where "is_frac R K f \<longleftrightarrow> idom R \<and> is_loc R carrier\<^bsub>R\<^esub> K f"
 definition (in fld) subf :: "'a set \<Rightarrow> bool" where "subf F \<longleftrightarrow> cgrp (idl F) \<and> fld \<S> \<and> one \<in> F"
 definition (in fld) alg_ext :: "'a set \<Rightarrow> bool" where "alg_ext F \<longleftrightarrow> subf F \<and> (\<forall>x\<in>carrier. x = x)"
+definition weak_strong :: "'a rng \<Rightarrow> bool" where "weak_strong R \<longleftrightarrow> rng R \<and> (\<exists>x. idom R \<and> x = one\<^bsub>R\<^esub>)"
 
 ML \<open>
   val thy = \<^theory>;
   val _ =
     DR.check thy \<^const_name>\<open>is_frac\<close> ["is_frac R K f \<Longrightarrow> idom R", "is_frac R K f \<Longrightarrow> crng K"];
   val _ = DR.check thy \<^const_name>\<open>fld.alg_ext\<close> ["fld.alg_ext K F \<Longrightarrow> fld K"];
+  val _ = DR.check thy \<^const_name>\<open>weak_strong\<close> ["weak_strong R \<Longrightarrow> idom R"];
 \<close>
 
 lemma assumes "is_frac R K f" shows "crng R" and "rng R" and "rng K" and "idom R"
@@ -194,12 +256,19 @@ lemma assumes "is_frac R K f" shows "crng R" and "rng R" and "rng K" and "idom R
 lemma assumes "fld.alg_ext K F" shows "rng K" using assms by concept_fact
 
 text \<open>A definition written without all of its arguments is read at all that its type has, also
-  one in a block, and where it stands in another definition.\<close>
+  one in a block, and where it stands in another definition; so is one that is a quantifier by
+  itself.\<close>
 
 definition is_endo :: "'a grp \<Rightarrow> ('a \<Rightarrow> 'a) \<Rightarrow> bool" where "is_endo G = grp_hom G G"
 definition is_grp :: "'a grp \<Rightarrow> bool" where "is_grp = grp"
 definition (in grp) hom_to :: "'b grp \<Rightarrow> ('a \<Rightarrow> 'b) \<Rightarrow> bool" where "hom_to = grp_hom \<S>"
 definition fixed :: "'a grp \<Rightarrow> ('a \<Rightarrow> 'a) \<Rightarrow> 'a \<Rightarrow> bool" where "fixed G f x \<longleftrightarrow> is_endo G f \<and> f x = x"
+definition some_at :: "('a \<Rightarrow> bool) \<Rightarrow> bool" where "some_at = Ex"
+definition every_at :: "('a \<Rightarrow> bool) \<Rightarrow> bool" where "every_at = All"
+definition at_some :: "'a grp \<Rightarrow> bool"
+  where "at_some G \<longleftrightarrow> some_at (\<lambda>x. grp G \<and> mult\<^bsub>G\<^esub> x x = x)"
+definition at_every :: "'a grp \<Rightarrow> bool"
+  where "at_every G \<longleftrightarrow> every_at (\<lambda>x. grp G \<and> mult\<^bsub>G\<^esub> x x = x)"
 
 ML \<open>
   val thy = \<^theory>;
@@ -209,6 +278,8 @@ ML \<open>
     DR.check thy \<^const_name>\<open>grp.hom_to\<close>
       ["grp.hom_to G H f \<Longrightarrow> grp G", "grp.hom_to G H f \<Longrightarrow> grp H"];
   val _ = DR.check thy \<^const_name>\<open>fixed\<close> ["fixed G f x \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>at_some\<close> ["at_some G \<Longrightarrow> grp G"];
+  val _ = DR.check thy \<^const_name>\<open>at_every\<close> ["at_every G \<Longrightarrow> grp G"];
 \<close>
 
 text \<open>What stands at a parameter of a predicate that is unfolded is judged as it stands in the
@@ -472,6 +543,7 @@ text \<open>A copy that the author declares after the definition is used once wi
   it.  The deletion takes all of them.\<close>
 
 lemma grp_hom_source': "grp_hom K L h \<Longrightarrow> grp K" by concept_fact
+lemma some_grp_grp: "some_grp G \<Longrightarrow> grp G" by concept_fact
 
 ML \<open>
   val thy = \<^theory>;
@@ -481,6 +553,9 @@ ML \<open>
   val copy = DR.declared_silently "concept_extraction";
   val _ = named "" thy;
   val _ = named "grp_hom_source" (copy @{thm grp_hom_source} thy);
+  val _ =
+    DR.check_named (copy @{thm some_grp_grp} thy) \<^const_name>\<open>some_grp\<close>
+      [("some_grp G \<Longrightarrow> grp G", "some_grp_grp")];
 
   fun covered_by thy' th =
     (case Concept_Fact.covering (Proof_Context.init_global thy') th of
@@ -514,6 +589,8 @@ lemma assumes "rng.comax R I J" shows "rng R" using assms by concept_fact
 lemma assumes "rng.prime R I" shows "rng R" using assms by concept_fact
 lemma "rng.prime R I \<Longrightarrow> mon (rng.mon R)" by simp
 lemma assumes "mon.rep M G f" shows "mon M" and "grp G" using assms by concept_fact+
+lemma assumes "has_root\<^bsub>M\<^esub> x" shows "cmon M" using assms by concept_fact
+lemma assumes "inverse_homs G H" shows "grp G" and "grp H" using assms by concept_fact+
 
 ML \<open>
   val thy = \<^theory>;

@@ -9137,12 +9137,17 @@ val _ =
 (*A predicate is a constant other than the predicate of a concept, of a declared type
   T1 => ... => Tn => bool, with one definition, at that type.  Where a local theory target
   defines one, p, its definition is read: for each concept fact C x about a parameter x of p that
-  stands there as a conjunct, the predicates in it unfolded and the conditions of instances taken,
-  p ?x1 ... ?xn ==> C ?x is declared as an extraction rule.  The rules of the theory play no part
-  in it*)
+  stands there as a conjunct, also under quantifiers, the predicates in it unfolded and the
+  conditions of instances taken, p ?x1 ... ?xn ==> C ?x is declared as an extraction rule.  The
+  rules of the theory play no part in it*)
 
-(*the definition of the predicate c: the name of its axiom and the head of its right side; none for
-  another constant*)
+(*the head of a formula under its quantifiers*)
+fun head_under (\<^Const_>\<open>Ex _ for A\<close>) = head_under (Term.strip_abs_body A)
+  | head_under (\<^Const_>\<open>All _ for A\<close>) = head_under (Term.strip_abs_body A)
+  | head_under t = Term.head_of t;
+
+(*the definition of the predicate c: the name of its axiom and the head of its right side
+  (head_under); none for another constant*)
 fun predicate_definition thy c =
   (case Defs.specifications_of (Theory.defs_of thy) (Defs.Const, c) of
     [{def = SOME a, lhs, ...}] =>
@@ -9151,14 +9156,16 @@ fun predicate_definition thy c =
       then
         Name_Space.lookup (Theory.axiom_table thy) a
         |> Option.map (fn prop =>
-          (a, Term.head_of (Term.strip_abs_body (#2 (Logic.dest_equals prop)))))
+          (a, head_under (Term.strip_abs_body (#2 (Logic.dest_equals prop)))))
       else NONE
   | _ => NONE);
 
-(*whether a proposition with this head may have a concept fact as a conjunct, by the heads of the
-  definitions alone: none of a quantifier, nor of what inductive defines*)
+(*whether a proposition with this head may state a concept fact, by the heads of the definitions
+  alone: none under a bounded universal quantifier, whose definition has an implication, nor of
+  what inductive defines*)
 fun may_state thy (Const (c, _)) =
-      c = \<^const_name>\<open>conj\<close> orelse is_some (Concept.concept_of_predicate thy c) orelse
+      member (op =) [\<^const_name>\<open>conj\<close>, \<^const_name>\<open>Ex\<close>, \<^const_name>\<open>All\<close>] c orelse
+      is_some (Concept.concept_of_predicate thy c) orelse
       (case predicate_definition thy c of SOME (_, h) => may_state thy h | NONE => false)
   | may_state _ _ = true;
 
@@ -9190,12 +9197,25 @@ fun definition_rule thy c =
         end
       else NONE);
 
+(*for a theorem P ==> EX y. A y a variable y, which stands for the witness, and A y ==> A y*)
+fun at_witness ctxt th =
+  let
+    val A = Thm.dest_arg (HOLogic.dest_judgment (Thm.cconcl_of th));
+    val y = Thm.cterm_of ctxt (Free (hd (#1 (Term.strip_abs_eta 1 (Thm.term_of A)))));
+    val A_y = Thm.rhs_of (Drule.beta_eta_conversion (Thm.apply A y));
+  in (y, Thm.trivial (HOLogic.mk_judgment A_y)) end;
+
+(*the rule (EX y. A y) ==> C from A y ==> C, y not in C*)
+fun from_witness y th = Thm.forall_intr y th COMP_INCR Drule.rotate_prems 1 @{thm exE};
+
 (*The concept facts C x about the variables x of the first premise A of a definition rule that
   the rule gives: each C and x, with the theorem A ==> C x, made where it is asked for.  A
   proposition is read on its text: of a concept fact about an instance, or about views of major
-  parents of it, what the destruction lemmas of the instance say; a conjunction; a predicate by its
-  definition.  One that has premises gives nothing, nor does any other; one met again is not read
-  again.  It ends: definitions are acyclic, and an instance mentions older constants only*)
+  parents of it, what the destruction lemmas of the instance say; a conjunction; what stands under
+  a quantifier, at a variable of its own, none of the parameters; a predicate by its definition, so
+  a bounded quantifier too.  One that has premises gives nothing, nor does any other; one met again
+  is not read again.  It ends: definitions are acyclic, and an instance mentions older constants
+  only*)
 fun definition_facts thy rule =
   let
     val ctxt = Proof_Context.init_global thy;
@@ -9203,9 +9223,16 @@ fun definition_facts thy rule =
     val rule_of = Symtab.apply_unsynchronized_cache (definition_rule thy);
     (*a destruction lemma with its variables above the parameters, which none of them is*)
     val above_params = Thm.incr_indexes (Thm.maxidx_of rule + 1);
-    fun step r th = once (fn () => elim_first ctxt r (th ()));
+    (*the rule of a step may be made for the theorem; no step renames the variables of the
+      theorem, those of its types included, so a witness stays the same*)
+    fun step_by rule_for th =
+      once (fn () => let val th1 = th () in elim_first ctxt (rule_for th1) th1 end);
+    val step = step_by o K;
+    val step_below = step_by (Concept_Package.concept_below ctxt o Thm.trivial o Thm.cconcl_of);
     fun by_rules rules (P, th) =
       rules |> map_filter (fn r => destructed thy P r |> Option.map (rpair (step r th)));
+    (*the body of a quantifier at a fixed variable, which no parameter is*)
+    fun body A = HOLogic.mk_Trueprop (#2 (Term.strip_abs_eta 1 A));
     fun read (P, th) (met, facts) =
       if Termset.member met P then (met, facts)
       else
@@ -9218,7 +9245,7 @@ fun definition_facts thy rule =
               (met', if member (op =) params v then ((C, x), th) :: facts else facts)
           | SOME (_, _, t) =>
               let val u = Concept_Type.below_major_views thy t in
-                (concept_prop thy u, once (fn () => Concept_Package.concept_below ctxt (th ())))
+                (concept_prop thy u, step_below th)
                 |> by_rules (map above_params (instance_destructions thy u)) |> read_all
               end
           | NONE =>
@@ -9227,6 +9254,15 @@ fun definition_facts thy rule =
                   read_all
                     [(HOLogic.mk_Trueprop A, step @{thm conjunct1} th),
                      (HOLogic.mk_Trueprop B, step @{thm conjunct2} th)]
+              | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>All _ for A\<close>\<close>\<close> =>
+                  read_all [(body A, step @{thm spec} th)]
+              | \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>Ex _ for A\<close>\<close>\<close> =>
+                  let
+                    val witness = once (fn () => at_witness ctxt (th ()));
+                    fun close th' =
+                      step_by (fn _ => from_witness (#1 (witness ())) (th' ())) th;
+                    val (met'', found) = read (body A, #2 o witness) (met', []);
+                  in (met'', map (apsnd close) found @ facts) end
               | \<^Const_>\<open>Trueprop for B\<close> =>
                   (case Term.head_of B of
                     Const (c, _) => read_all (by_rules (the_list (rule_of c)) (P, th))
