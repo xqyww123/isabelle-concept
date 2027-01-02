@@ -1017,17 +1017,18 @@ declare mon.nI2 [intro]
 ML \<open>
   (*the notes of mon that the two declarations add: as the notes of the block, source intro*)
   val added = drop mon_notes (Concept_Import.notes_of \<^theory> \<^const_name>\<open>mon\<close>);
-  fun added_as rule =
+  fun added_as rule tagged =
     exists (fn {rule = rule', sources, origin, ...}: note =>
-        Thm.eq_thm_prop (rule, rule') andalso is_none origin andalso
+        Thm.eq_thm_prop (rule, rule') andalso Rule_Cases.is_forward_format rule' = tagged andalso
+          is_none origin andalso
           exists (fn src => #1 (Token.name_of_src src) = "HOL.intro") sources)
       added;
   val _ = check "intro again in a theory after rule del: two notes of mon more"
     (length added = 2);
   val _ = check "intro again in a theory after rule del: fI2 as its note has it, the tag"
-    (added_as fI2_note andalso Rule_Cases.is_forward_format fI2_note);
-  val _ = check "intro again in a theory after rule del: nI2 as its note has it"
-    (added_as nI2_note);
+    (added_as fI2_note true);
+  val _ = check "intro again in a theory after rule del: nI2 as its note has it, no tag"
+    (added_as nI2_note false);
 \<close>
 
 text \<open>A rule with the tag whose copy at an instance in a concept is withheld: the template rule
@@ -1070,10 +1071,11 @@ ML \<open>
 text \<open>The note that a host gets at an instance with a condition in a concept, with the tag: the
   filled premise and concept t in front, the major premise behind them.  Its copies have the
   premises of the place behind the major premise and in front of concept t, at a fact with a
-  premise, at an instance with a condition and at a view; the copy at the view declared again in
-  the block of the view's host is a note of the host\<close>
+  premise, at an instance with a condition and at a view, also where the copy has lost a major
+  premise; the copy at the view declared again in the block of the view's host is a note of the
+  host\<close>
 
-concept 'a bm = bc :: "'a set" + bo :: "'a \<Rightarrow> 'a \<Rightarrow> 'a"
+concept 'a bm = bc :: "'a set" + bo :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + bt :: bool
 
 consts bP :: "'a \<Rightarrow> bool"
 axiomatization where bP_all: "bP x"
@@ -1081,13 +1083,17 @@ axiomatization where bP_all: "bP x"
 lemma (in bm) bfC [consumes 1, case_names sq, forward_format, concept_export]:
   "x \<in> bc \<Longrightarrow> (bP (bo x x) \<Longrightarrow> P) \<Longrightarrow> P"
   by (blast intro: bP_all)
+lemma (in bm) bfD [consumes 2, case_names sq, forward_format, concept_export]:
+  "x \<in> bc \<Longrightarrow> bt \<Longrightarrow> (bP (bo x x) \<Longrightarrow> P) \<Longrightarrow> P"
+  by (blast intro: bP_all)
 
-concept_instance (in bm) bsub: bm where bc = H (transparent) bo = bo (transparent)
+concept_instance (in bm) bsub: bm where bc = H (transparent) bo = bo (transparent) bt = bt (transparent)
   if hs: "H \<subseteq> bc"
   for H :: "'a set"
   .
 
 concept_instance bq: "nat bm" where bc = "Od" (transparent) bo = "(+)" (transparent)
+  bt = "True" (transparent)
   if c: "Cnd"
   .
 
@@ -1131,6 +1137,13 @@ ML \<open>
     (Pattern.equiv \<^theory> (Thm.prop_of th, schematic_prop ctxt
       "\<lbrakk>?x \<in> ?H; concept bq; concept (bm.bsub bq ?H); bP (?x + ?x) \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P"));
   val _ = check_get ctxt "bq.bm.bsub.bm.bfC" th
+    {positions = [2, 3], consumes = 3, own_consumes = 1, cases = ["sq"]};
+  (*the same with a major premise that is True at bq: the copy keeps one major premise*)
+  val th = @{thm bq.bm.bsub.bm.bfD};
+  val _ = check "bq.bm.bsub.bm.bfD: x in H, concept bq, concept (bm.bsub bq H), the case"
+    (Pattern.equiv \<^theory> (Thm.prop_of th, schematic_prop ctxt
+      "\<lbrakk>?x \<in> ?H; concept bq; concept (bm.bsub bq ?H); bP (?x + ?x) \<Longrightarrow> ?P\<rbrakk> \<Longrightarrow> ?P"));
+  val _ = check_get ctxt "bq.bm.bsub.bm.bfD" th
     {positions = [2, 3], consumes = 3, own_consumes = 1, cases = ["sq"]};
   (*at a view, q hb ?S*)
   val th = @{thm hb.W.bm.bsub.bm.bfC};
