@@ -1278,4 +1278,538 @@ in
 end;
 \<close>
 
+
+section \<open>Constants that use the variables of a nested context (2.4)\<close>
+
+text \<open>A constant defined in an unnamed context in a block, which uses variables that this context
+  fixes.  The entry of the table is the constant that awaits them.  Where they are fixed, the bare
+  name reads as Isabelle's abbreviation, the constant applied to them, and the entry is no
+  candidate; elsewhere, and wherever the structure is written, the name is the entry.\<close>
+
+concept 'a nmag = ncar :: "'a set" + nop :: "'a \<Rightarrow> 'a \<Rightarrow> 'a" + assumes nmag_triv: "True"
+
+ML \<open>
+(*s reads in ctxt as t does, up to eta-contraction, and prints there as p, which reads back where
+  the variables of t have their types*)
+fun reads_prints place ctxt s t p =
+  let
+    val label = place ^ ": " ^ quote s;
+    fun same ctxt' s' = Envir.aeconv (Syntax.read_term ctxt' s', Syntax.read_term ctxt' t);
+    val refused = message (fn () => Syntax.read_term ctxt s);
+    val _ = check (label ^ " reads, got:\n" ^ the_default "" refused) (is_none refused);
+    val _ = check (label ^ " reads as " ^ quote t) (same ctxt s);
+    val q = printed ctxt s;
+    val _ = check (label ^ " prints as " ^ quote p ^ ", got: " ^ quote q) (q = p);
+  in
+    check (label ^ ": what it prints as reads back")
+      (same (Variable.declare_term (Syntax.read_term ctxt t) ctxt) p)
+  end;
+
+(*s is Isabelle's type error: its one reading does not fit*)
+fun refused place ctxt s = type_clash ctxt (place ^ ": " ^ quote s ^ " is refused") s;
+
+(*s, where the concept fact is marked in front of it, reads as t does after the fact unmarked*)
+fun reads_marked place ctxt fact (s, t) =
+  let
+    val label = place ^ ", " ^ quote fact ^ " marked: " ^ quote s;
+    fun marked () = Syntax.read_prop ctxt (fact ^ " \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^ s);
+    val refused = message marked;
+    val _ = check (label ^ " reads, got:\n" ^ the_default "" refused) (is_none refused);
+  in
+    check (label ^ " reads as " ^ quote t)
+      (marked () aconv Syntax.read_prop ctxt (fact ^ " \<Longrightarrow> " ^ t))
+  end;
+
+(*the number of candidates of the bare name key, 0 where no structure gives it one*)
+fun count_candidates ctxt key =
+  (case AList.lookup (op =) (Concept_Notation.notations ctxt {names = true}) key of
+    SOME cands => length cands
+  | NONE => 0);
+fun counts place ctxt expected =
+  expected |> List.app (fn (key, n) =>
+    let val m = count_candidates ctxt key in
+      check (place ^ ": candidates of " ^ quote key ^ ", got: " ^ string_of_int m) (m = n)
+    end);
+
+(*the paragraph of 12.2 for the name key, of type 'a set where the variables are fixed, with the
+  structure K of nmag marked at the position pos: the types do not say which is meant*)
+fun ambiguous_with_K key pos =
+  SOME (cat_lines
+    ["Ambiguous name " ^ quote key,
+     "Candidates:",
+     "  nmag." ^ key ^ " K  : 'a set \<Rightarrow> 'a set    (from \"nmag K\"" ^ pos ^ ")",
+     "  local." ^ key ^ "   : 'a set             (without a structure)",
+     "Please annotate " ^ quote key ^ " with its type"]);
+
+(*the names of the constants below in the block of nmag, where the variables are not those that the
+  constants were defined with*)
+fun outside place ctxt =
+  let val outside = reads_prints place ctxt in
+    outside "dH" "nmag.dH \<S>" "dH";
+    outside "dH H" "nmag.dH \<S> H" "dH H";
+    outside "x \<in> dH H" "x \<in> nmag.dH \<S> H" "x \<in> dH H";
+    outside "cb H x y" "nmag.cb \<S> H x y" "cb H x y";
+    outside "ge H x" "nmag.ge \<S> H x" "ge H x";
+    (*the long name does not hold the structure, which would give x its type*)
+    outside "nu H x" "nmag.nu H (x::'a)" "nu H x";
+    outside "ab H" "nmag.ab \<S> H" "ab H";
+    outside "hp H 0" "nmag.hp \<S> H 0" "hp H 0";
+    outside "nn" "nmag.nn \<S>" "nn";
+    outside "dHG H G" "nmag.dHG \<S> H G" "dHG H G";
+    outside "dG G" "nmag.dG \<S> G" "dG G";
+    outside "dO H" "nmag.dO \<S> H" "dO H";
+    outside "dH\<^bsub>\<S>\<^esub> G" "nmag.dH \<S> G" "dH G";
+    outside "dH\<^bsub>(K::'a nmag)\<^esub> H" "nmag.dH (K::'a nmag) H" "dH\<^bsub>K\<^esub> H";
+    (*beside HOL's inv, as a name of the block: the type decides*)
+    outside "inv (H::'a set) x" "nmag.inv \<S> H x" "inv H x";
+    outside "inv (f::'a \<Rightarrow> 'a)" "Hilbert_Choice.inv (f::'a \<Rightarrow> 'a)" "Hilbert_Choice.inv f";
+    refused place ctxt "dH \<union> H";
+    counts place ctxt [("dH", 1), ("ge", 1), ("nn", 1), ("dHG", 1), ("inv", 2)]
+  end;
+\<close>
+
+text \<open>A name of the block that is also an abbreviation of HOL: both stay candidates, as
+  the abbreviation does not apply the entry.\<close>
+
+context nmag
+begin
+
+definition range :: "'a set" where "range = ncar"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "the entry and HOL's abbreviation: the type decides"
+  (reads ctxt "(x::'a) \<in> range" "x \<in> nmag.range \<S>" andalso
+   reads ctxt "range (f::nat \<Rightarrow> bool)" "Set.range (f::nat \<Rightarrow> bool)");
+val _ = counts "the entry and HOL's abbreviation" ctxt [("range", 2)];
+\<close>
+
+end
+
+context nmag
+begin
+
+context fixes H :: "'a set"
+begin
+
+definition dH :: "'a set" where "dH = H \<inter> ncar"
+definition cb :: "'a \<Rightarrow> 'a \<Rightarrow> 'a set" where "cb x y = insert (nop x y) H"
+abbreviation ab :: "'a set" where "ab \<equiv> H \<union> ncar"
+fun hp :: "nat \<Rightarrow> 'a set" where
+  "hp 0 = H"
+| "hp (Suc n) = hp n \<inter> ncar"
+inductive ge :: "'a \<Rightarrow> bool" where
+  "x \<in> H \<Longrightarrow> ge x"
+| "ge x \<Longrightarrow> ge y \<Longrightarrow> ge (nop x y)"
+
+text \<open>One that uses H but not the structure of the block, one that uses no variable of the
+  nested context, and one named like a constant of HOL.\<close>
+
+definition nu :: "'a \<Rightarrow> 'a set" where "nu x = insert x H"
+definition nn :: "'a set" where "nn = ncar"
+definition inv :: "'a \<Rightarrow> 'a set" where "inv x = insert x (H \<inter> ncar)"
+
+ML \<open>
+val ctxt = \<^context>;
+val inside = reads_prints "inside" ctxt;
+val _ = inside "dH" "nmag.dH \<S> H" "dH";
+val _ = inside "dH \<union> H" "nmag.dH \<S> H \<union> H" "dH \<union> H";
+val _ = inside "x \<in> dH" "x \<in> nmag.dH \<S> H" "x \<in> dH";
+val _ = inside "cb" "nmag.cb \<S> H" "cb";
+(*operands without types*)
+val _ = inside "cb x y" "nmag.cb \<S> H x y" "cb x y";
+val _ = inside "ge x" "nmag.ge \<S> H x" "ge x";
+val _ = inside "nu x" "nmag.nu H x" "nu x";
+val _ = inside "ab" "nmag.ab \<S> H" "ab";
+val _ = inside "ab \<union> H" "nmag.ab \<S> H \<union> H" "ab \<union> H";
+val _ = inside "hp 0" "nmag.hp \<S> H 0" "hp 0";
+val _ = inside "hp n \<union> H" "nmag.hp \<S> H n \<union> H" "hp n \<union> H";
+(*an ordinary entry*)
+val _ = inside "nn" "nmag.nn \<S>" "nn";
+(*HOL's inv is hidden; the printer does not ask for the short name where two constants have it
+  (names_unique)*)
+val _ = inside "inv x" "nmag.inv \<S> H x" "local.inv x";
+val _ = List.app (refused "inside" ctxt)
+  ["dH H", "dH (G::'a set)", "cb H x y", "ge H x", "hp H 0", "ab H", "inv H x",
+   "inv (f::'a \<Rightarrow> 'a)"];
+val _ = counts "inside" ctxt
+  [("dH", 0), ("cb", 0), ("ge", 0), ("nu", 0), ("ab", 0), ("hp", 0), ("nn", 1), ("inv", 0)];
+
+(*with the structure written, that of the block or another: the entry*)
+val _ = inside "dH\<^bsub>\<S>\<^esub> G" "nmag.dH \<S> G" "dH\<^bsub>\<S>\<^esub> G";
+val _ = inside "dH\<^bsub>\<S>\<^esub>" "nmag.dH \<S>" "dH\<^bsub>\<S>\<^esub>";
+val _ = inside "dH\<^bsub>\<S>\<^esub> H" "nmag.dH \<S> H" "dH";
+val _ = inside "ge\<^bsub>\<S>\<^esub> G x" "nmag.ge \<S> G x" "ge\<^bsub>\<S>\<^esub> G x";
+val _ = inside "dH\<^bsub>(K::'a nmag)\<^esub> H" "nmag.dH (K::'a nmag) H" "dH\<^bsub>K\<^esub> H";
+\<close>
+
+text \<open>Another structure of the concept marked: its entry is another meaning and stays a candidate.\<close>
+
+ML \<open>
+val ctxt = \<^context>;
+val ([_], with_K) = Proof_Context.add_fixes [(\<^binding>\<open>K\<close>, SOME \<^typ>\<open>'a nmag\<close>, NoSyn)] ctxt;
+val _ =
+  [("x \<in> dH", "x \<in> nmag.dH \<S> H"), ("x \<in> dH H", "x \<in> nmag.dH K H"),
+   ("cb x y = H", "nmag.cb \<S> H x y = H"), ("cb H x y = H", "nmag.cb K H x y = H"),
+   ("x \<in> dH\<^bsub>\<S>\<^esub> G", "x \<in> nmag.dH \<S> G"), ("x \<in> dH\<^bsub>K\<^esub> G", "x \<in> nmag.dH K G"),
+   (*an entry without the structure is one term on both structures: no other meaning*)
+   ("P nu", "P (nmag.nu H)")]
+  |> List.app (reads_marked "inside" with_K "nmag K");
+val open_type =
+  message (fn () => Syntax.read_prop with_K "nmag K \<lbrakk>structure\<rbrakk> \<Longrightarrow> P dH");
+val _ = keep "a name of a nested context, another structure marked, its type open" open_type;
+val _ = check ("inside, K marked, the type open, got:\n" ^ the_default "(none)" open_type)
+  (open_type = ambiguous_with_K "dH" "");
+
+(*a structure of another type: its entry, with or without the structure, is another meaning*)
+val _ =
+  [("y \<in> dH (B::'b set)", "y \<in> nmag.dH K (B::'b set)"),
+   ("y \<in> nu (B::'b set) y", "y \<in> nmag.nu (B::'b set) y")]
+  |> List.app (reads_marked "inside" ctxt "nmag (K::'b nmag)");
+
+(*a variable without a type marked*)
+val _ =
+  [("x \<in> dH", "x \<in> nmag.dH \<S> H"), ("P nu", "P (nmag.nu H)")] |> List.app (fn (s, t) =>
+    check ("inside, a variable without a type marked: " ^ quote s ^ " reads as " ^ quote t)
+      (Term.aconv_untyped
+        (Syntax.read_prop ctxt ("nmag U \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^ s),
+         Syntax.read_prop ctxt ("nmag U \<Longrightarrow> " ^ t))));
+(*it gives dH a candidate, which is closed over it as a copy, and nu none, so no copy*)
+val under_U = Proof_Context.read_bracket [("U", SOME "'a nmag")] ctxt;
+fun count_copies key =
+  let
+    val own: Concept_Notation.candidate =
+      {term = #1 (Proof_Context.check_const {proper = true, strict = false} under_U (key, [])),
+       source = NONE, concept = NONE, entry = NONE, from = K "", wrapped = NONE};
+    val sources = Concept_Notation.sources under_U;
+  in length (#2 (Concept_Notation.candidates under_U true [own] sources key)) end;
+val _ = check "inside, a variable without a type marked: the copies"
+  (count_copies "dH" = 1 andalso count_copies "nu" = 0);
+
+(*the mark took effect after the definition, so K's entry comes first: what the nested context
+  reads prints with its longer name (8.4 step 4)*)
+val marked = Proof_Context.read_bracket [("K", SOME "'a nmag")] with_K;
+val _ = counts "inside, K marked" marked [("dH", 2), ("nu", 0), ("nn", 1)];
+fun prints_marked t p =
+  let val q = printed marked t in
+    check ("inside, K marked: " ^ quote t ^ " prints as " ^ quote p ^ ", got: " ^ quote q) (q = p);
+    check ("inside, K marked: " ^ quote p ^ " reads back") (reads marked p t)
+  end;
+val _ = prints_marked "nmag.dH \<S> H" "local.dH";
+val _ = prints_marked "nmag.dH K (G::'a set)" "dH G";
+val _ = prints_marked "nmag.dH \<S> (G::'a set)" "dH\<^bsub>\<S>\<^esub> G";
+\<close>
+
+text \<open>A nested context in the nested one: constants that use the variables of both, of the inner
+  one alone and of the outer one alone.\<close>
+
+context fixes G :: "'a set"
+begin
+
+definition dHG :: "'a set" where "dHG = G \<inter> dH"
+definition dG :: "'a set" where "dG = G \<inter> ncar"
+definition dO :: "'a set" where "dO = H - ncar"
+
+ML \<open>
+val ctxt = \<^context>;
+val inner = reads_prints "the inner context" ctxt;
+val _ = inner "dHG" "nmag.dHG \<S> H G" "dHG";
+val _ = inner "dG" "nmag.dG \<S> G" "dG";
+val _ = inner "dO" "nmag.dO \<S> H" "dO";
+val _ = inner "dH \<union> G" "nmag.dH \<S> H \<union> G" "dH \<union> G";
+val _ = inner "ge x" "nmag.ge \<S> H x" "ge x";
+val _ = List.app (refused "the inner context" ctxt) ["dHG G", "dHG H G", "dG G", "dO H", "dH H"];
+val _ = counts "the inner context" ctxt [("dHG", 0), ("dG", 0), ("dO", 0), ("dH", 0)];
+\<close>
+
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val middle = reads_prints "after the inner end" ctxt;
+(*the abbreviation awaits G: an abstraction over it*)
+val _ = middle "dHG" "nmag.dHG \<S> H" "dHG";
+val _ = middle "dHG G" "nmag.dHG \<S> H G" "dHG G";
+val _ = middle "dO" "nmag.dO \<S> H" "dO";
+(*G is fixed nowhere here: the entry*)
+val _ = middle "dG" "nmag.dG \<S>" "dG";
+val _ = middle "dG G" "nmag.dG \<S> G" "dG G";
+val _ = List.app (refused "after the inner end" ctxt) ["dHG H G", "dO H"];
+val _ = counts "after the inner end" ctxt [("dHG", 0), ("dO", 0), ("dG", 1)];
+val _ = middle "dHG\<^bsub>\<S>\<^esub> G H" "nmag.dHG \<S> G H" "dHG\<^bsub>\<S>\<^esub> G H";
+\<close>
+
+text \<open>A variable whose type has a type variable that the type of the constant does not have.\<close>
+
+context fixes f :: "'b \<Rightarrow> 'a"
+begin
+
+definition im :: "'a set" where "im = f ` UNIV \<inter> H \<inter> ncar"
+
+ML \<open>val _ = reads_prints "where f is fixed" \<^context> "im" "nmag.im \<S> H f" "im"\<close>
+
+end
+
+ML \<open>
+val ctxt = \<^context>;
+(*the abbreviation is Isabelle's, the same in a locale: it takes that type as an argument first,
+  im :: 'b itself \<Rightarrow> ('b \<Rightarrow> 'a) \<Rightarrow> 'a set, so it does not apply the entry, which stays*)
+val _ = counts "where f is not fixed" ctxt [("im", 2)];
+val _ = reads_prints "where f is not fixed" ctxt
+  "im H (f::'b \<Rightarrow> 'a)" "nmag.im \<S> H (f::'b \<Rightarrow> 'a)" "im H f";
+val _ = ["im", "im f"] |> List.app (fn s =>
+  let val m = the_default "(none)" (message (fn () => Syntax.read_term ctxt s)) in
+    check ("where f is not fixed: " ^ quote s ^ " is ambiguous, got:\n" ^ m)
+      (String.isPrefix "Ambiguous name \"im\"" m)
+  end);
+\<close>
+
+end
+
+ML \<open>val _ = outside "the block after the end" \<^context>\<close>
+
+end
+
+context nmag
+begin
+
+ML \<open>val _ = outside "the block opened again" \<^context>\<close>
+
+text \<open>A variable of the same name does not bring the applied reading back.\<close>
+
+context fixes H :: "'a set"
+begin
+ML \<open>val _ = outside "another nested context" \<^context>\<close>
+end
+
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = check "under a mark outside the block: the entry"
+  (Syntax.read_prop ctxt "nmag (K::'a nmag) \<lbrakk>structure\<rbrakk> \<Longrightarrow> x \<in> dH H" aconv
+    Syntax.read_prop ctxt "nmag (K::'a nmag) \<Longrightarrow> x \<in> nmag.dH K H");
+val _ = check "a structure written outside the block: the entry"
+  (reads ctxt "dH\<^bsub>(K::'a nmag)\<^esub> H" "nmag.dH (K::'a nmag) H");
+\<close>
+
+text \<open>A nested context in the block that declares the concept.\<close>
+
+concept 'a nown = ocar :: "'a set" + assumes nown_triv: "True"
+begin
+
+context fixes H :: "'a set"
+begin
+
+definition oH :: "'a set" where "oH = H \<inter> ocar"
+
+ML \<open>
+val _ = reads_prints "inside, the block of the declaration" \<^context> "oH" "nown.oH \<S> H" "oH";
+val _ = counts "inside, the block of the declaration" \<^context> [("oH", 0)];
+\<close>
+
+end
+
+ML \<open>
+val _ = reads_prints "the block of the declaration after the end" \<^context>
+  "oH H" "nown.oH \<S> H" "oH H";
+\<close>
+
+end
+
+text \<open>A structure marked by the nested context itself, before the definition: the name defined comes
+  first (Marks_Test, step 6), so it prints short; the types decide as above.\<close>
+
+context nmag
+begin
+
+context fixes K :: "'a nmag" (structure) and H :: "'a set"
+begin
+
+definition dK :: "'a set" where "dK = H \<inter> ncar\<^bsub>\<S>\<^esub>"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = reads_prints "K marked by the nested context" ctxt
+  "x \<in> dK" "x \<in> nmag.dK \<S> H" "x \<in> dK";
+val _ = reads_prints "K marked by the nested context" ctxt "dK H" "nmag.dK K H" "dK H";
+val _ = reads_prints "K marked by the nested context" ctxt
+  "dK\<^bsub>\<S>\<^esub> G" "nmag.dK \<S> G" "dK\<^bsub>\<S>\<^esub> G";
+val here =
+  let val {block, outer, ...} = Proof_Context.marks_of ctxt
+  in Protocol_Message.clean_output (Position.here (#pos (hd (block @ outer)))) end;
+val open_type = message (fn () => Syntax.read_term ctxt "dK");
+val _ = check ("K marked by the nested context, the type open, got:\n" ^ the_default "(none)" open_type)
+  (open_type = ambiguous_with_K "dK" here);
+\<close>
+
+end
+
+end
+
+text \<open>The context of an instance, with the table of the instance.\<close>
+
+concept_instance (in nmag) nsub: nmag
+  where ncar = "H" (transparent)  nop = "nmag.nop \<S>" (transparent)
+  for H :: "'a set"
+  by -
+
+context nmag.nsub
+begin
+
+context fixes A :: "'a set"
+begin
+
+definition iA :: "'a set" where "iA = A \<inter> ncar"
+
+ML \<open>
+val ctxt = \<^context>;
+val inside = reads_prints "inside, an instance" ctxt;
+val _ = inside "iA" "nmag.nsub.iA \<S> H A" "iA";
+val _ = inside "iA \<union> A" "nmag.nsub.iA \<S> H A \<union> A" "iA \<union> A";
+val _ = refused "inside, an instance" ctxt "iA A";
+val _ = counts "inside, an instance" ctxt [("iA", 0)];
+val _ = check "inside, an instance: the structure written"
+  (reads ctxt "iA\<^bsub>nmag.nsub \<S> H\<^esub> B" "nmag.nsub.iA \<S> H B");
+\<close>
+
+end
+
+ML \<open>
+val outside = reads_prints "an instance context after the end" \<^context>;
+val _ = outside "iA" "nmag.nsub.iA \<S> H" "iA";
+val _ = outside "iA A" "nmag.nsub.iA \<S> H A" "iA A";
+\<close>
+
+end
+
+text \<open>A name that the host's concept has at the type of the instance's entry: that entry hides the
+  host's (5.2), in the nested context too, where it is no candidate itself.\<close>
+
+concept 'a nhost = hcar :: "'a set" + assumes nhost_triv: "True"
+
+context nhost
+begin
+definition hA :: "'a set \<Rightarrow> 'a set" where "hA B = B \<inter> hcar"
+end
+
+concept_instance (in nhost) hsub: nmag
+  where ncar = "nhost.hcar \<S>" (transparent)  nop = "\<lambda>(x::'a) y. x" (transparent)
+  by -
+
+context nhost.hsub
+begin
+
+context fixes A :: "'a set"
+begin
+
+definition hA :: "'a set" where "hA = A \<inter> ncar"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = reads_prints "inside, a name of the host" ctxt "hA" "nhost.hsub.hA \<S> A" "hA";
+val _ = refused "inside, a name of the host" ctxt "hA A";
+val _ = counts "inside, a name of the host" ctxt [("hA", 0)];
+val _ = check "inside, a name of the host: its structure written"
+  (reads ctxt "hA\<^bsub>\<S>\<^esub> A" "nhost.hA \<S> A");
+\<close>
+
+end
+
+ML \<open>
+val _ = reads_prints "after the end, a name of the host" \<^context>
+  "hA A" "nhost.hsub.hA \<S> A" "hA A";
+\<close>
+
+end
+
+text \<open>Other abbreviations named like an entry, under a mark.  An alias of the entry, which applies it
+  to nothing more, leaves both candidates, in its context and, as an abstraction over the
+  structure, in the theory afterwards.  One that applies the entry of the structure marked is as
+  above, and leaves that of another structure.\<close>
+
+context fixes K :: "'a nmag" (structure)
+begin
+
+abbreviation dH :: "'a set \<Rightarrow> 'a set" where "dH \<equiv> nmag.dH K"
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = counts "an alias of the entry" ctxt [("dH", 2)];
+val _ = check "an alias of the entry" (reads ctxt "x \<in> dH A" "x \<in> nmag.dH K A");
+\<close>
+
+end
+
+consts nmag0 :: "nat nmag"
+consts nset0 :: "nat set"
+abbreviation hp :: "nat \<Rightarrow> nat set" where "hp \<equiv> nmag.hp nmag0 nset0"
+
+ML \<open>
+fun marked s = Proof_Context.read_bracket [(s, SOME "nat nmag")] \<^context>;
+val _ = counts "abbreviations of the theory" (marked "nmag0") [("dH", 2), ("hp", 0)];
+val _ = check "an abbreviation that applies the entry"
+  (reads (marked "nmag0") "hp 0" "nmag.hp nmag0 nset0 0");
+val _ = refused "an abbreviation that applies the entry" (marked "nmag0") "hp nset0 0";
+val _ = counts "abbreviations of the theory, another structure marked" (marked "L") [("hp", 2)];
+\<close>
+
+text \<open>A polymorphic structure, marked at the type of the abbreviation and at another.\<close>
+
+consts nmag1 :: "'a nmag"
+abbreviation ge :: "nat \<Rightarrow> bool" where "ge \<equiv> nmag.ge nmag1 nset0"
+
+ML \<open>
+val _ = reads_marked "a polymorphic structure" \<^context> "nmag (nmag1::nat nmag)"
+  ("ge z", "nmag.ge nmag1 nset0 z");
+val _ = reads_marked "a polymorphic structure" \<^context> "nmag (nmag1::bool nmag)"
+  ("ge (C::bool set) z", "nmag.ge nmag1 (C::bool set) z");
+\<close>
+
+text \<open>Between the ends of two nested contexts, where none of the variables is fixed: the name is the
+  entry alone, also on a structure that the outer context marks.\<close>
+
+context nmag
+begin
+
+context
+begin
+
+context
+  fixes H :: "'a set"
+begin
+definition oH :: "'a \<Rightarrow> 'a set" where "oH x = insert (nop x x) H"
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val _ = reads_prints "an outer nested context" ctxt "oH G x" "nmag.oH \<S> G x" "oH G x";
+val _ = counts "an outer nested context" ctxt [("oH", 1)];
+\<close>
+
+end
+
+context
+  fixes K :: "'a nmag"
+  assumes "nmag K \<lbrakk>structure\<rbrakk>"
+begin
+
+context
+  fixes H :: "'a set"
+begin
+definition kH :: "'a \<Rightarrow> 'a set" where "kH x = insert (nop\<^bsub>\<S>\<^esub> x x) H"
+definition k0 :: "'a \<Rightarrow> 'a" where "k0 x = nop\<^bsub>\<S>\<^esub> x x"
+end
+
+ML \<open>
+val outer = reads_prints "an outer nested context that marks K" \<^context>;
+val _ = outer "kH G x" "nmag.kH K G x" "kH G x";
+val _ = outer "k0 x" "nmag.k0 K x" "k0 x";
+val _ = outer "kH\<^bsub>\<S>\<^esub> G x" "nmag.kH \<S> G x" "kH\<^bsub>\<S>\<^esub> G x";
+\<close>
+
+end
+
+end
+
 end
