@@ -50,12 +50,14 @@ val one = Concept_Notation.merge_warning_text [(key, r, merged)];
 val two = Concept_Notation.merge_warning_text [(key, r, merged), (key, merged, r)];
 val _ = check "D16, one symbol"
   (one = SOME ("The mixfix syntax of \"\<otimes>\" is already specified as infixl \<open>\<otimes>\<close> 70, " ^
-    "and the incompatible specification \"infixr \<open>\<otimes>\<close> 65\" of theory \"Concept_Notation_Test.Merge_Lib2\" is ignored"));
+    "and the incompatible specification \"infixr \<open>\<otimes>\<close> 65\" of theory \"Concept_Notation_Test.Merge_Lib2\" is ignored" ^
+    "\nPlease use the attribute \"notation_precedence\" to give \"\<otimes>\" another precedence"));
 val _ = check "D16, two rows"
   (two = SOME (cat_lines
     ["The mixfix syntax of the following symbols is already specified, and the incompatible specifications are ignored:",
      "  \"\<otimes>\"    infixl \<open>\<otimes>\<close> 70   ignored: infixr \<open>\<otimes>\<close> 65 of theory \"Concept_Notation_Test.Merge_Lib2\"",
-     "  \"\<otimes>\"    infixr \<open>\<otimes>\<close> 65   ignored: infixl \<open>\<otimes>\<close> 70 of theory \"Concept_Notation_Test.Merge_Lib1\""]));
+     "  \"\<otimes>\"    infixr \<open>\<otimes>\<close> 65   ignored: infixl \<open>\<otimes>\<close> 70 of theory \"Concept_Notation_Test.Merge_Lib1\"",
+     "Please use the attribute \"notation_precedence\" to give a symbol another precedence"]));
 \<close>
 
 end

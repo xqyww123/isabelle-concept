@@ -192,8 +192,8 @@ text \<open>two has two structures of kc; the instance pk.two A B has A as its l
   form stays kc a.  A goal whose form is that of a goal under way on its branch is tried
   through its form only (4.5 of the search plan): the premise of grow gets no step of grow.
   The top goal has a solution that leaves a condition, so the search goes on to collect the
-  solutions that tie; it ends after 9 goals.  (Tried in full after a wait, the premise grew to
-  the bound of the depth: 2549 goals.)\<close>
+  solutions that tie; it ends after 8 goals.  (Tried in full after a wait, the premise would
+  grow to the bound of the depth.)\<close>
 
 concept 'a kc = kv :: 'a
 concept 'a two = l: "'a kc" + r: "'a kc"
@@ -232,7 +232,7 @@ proof -
     fun forms s = S.forms ctxt (fn ctxt' => S.search ctxt' NONE s);
     val _ = S.expect
      [("a rule that writes its goal larger is tried once",
-        "9 goals, found: kc (Search_Written_Test.top a b) by top_kc [(kc (two.l (pk.two a b)) " ^
+        "8 goals, found: kc (Search_Written_Test.top a b) by top_kc [(kc (two.l (pk.two a b)) " ^
           "by form [(kc a by k)]), cond wish a]; conditions [wish a]",
         S.counted ctxt "kc (top a b)"),
       (*the second way of writing the goal is tried through its form only, which the count of
@@ -242,7 +242,7 @@ proof -
         "kc l\<^bsub>pk.two a b\<^esub> ~> kc a",
         forms "kc (top a b)"),
       ("the goal of the rule alone",
-        "8 goals, found: kc (two.l (pk.two a b)) by form [(kc a by k)]; conditions []",
+        "7 goals, found: kc (two.l (pk.two a b)) by form [(kc a by k)]; conditions []",
         S.counted ctxt "kc (two.l (pk.two a b))")];
   \<close>
   show ?thesis ..

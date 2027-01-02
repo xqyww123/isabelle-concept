@@ -138,7 +138,8 @@ val _ = check "two declarations of one command"
    forall (null o productions_of (Sign.syntax_of thy2)) [\<^const_name>\<open>nprod\<close>, \<^const_name>\<open>iprod\<close>]);
 val _ = check ("the warning for the second, got " ^ commas_quote ws2)
   (ws2 =
-    ["The mixfix syntax of \"\<otimes>\<otimes>\" is already specified as infixl \<open>\<otimes>\<otimes>\<close> 70 by \"nprod\", and the incompatible specification \"infixr \<open>\<otimes>\<otimes>\<close> 65\" in the notation of \"iprod\" is ignored"]);
+    ["The mixfix syntax of \"\<otimes>\<otimes>\" is already specified as infixl \<open>\<otimes>\<otimes>\<close> 70 by \"nprod\", and the incompatible specification \"infixr \<open>\<otimes>\<otimes>\<close> 65\" in the notation of \"iprod\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"\<otimes>\<otimes>\" another precedence"]);
 \<close>
 
 text \<open>The declarations that \<open>Stock_Merge_Test\<close> makes with the option off, on top of symbols that a
@@ -157,7 +158,8 @@ val _ = check "no production targets a constant declared on top of a registered 
   (forall (null o productions_of (Sign.syntax_of thy3)) [const "pmul", const "padd", \<^const_name>\<open>smul\<close>]);
 val _ = check ("the warning for padd alone, got " ^ commas_quote ws3)
   (ws3 =
-    ["The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65" ^ here ^ ", and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" in the notation of \"padd\" is ignored"]);
+    ["The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65" ^ here ^ ", and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" in the notation of \"padd\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"\<oplus>\" another precedence"]);
 val ctxt3 = Proof_Context.init_global thy3;
 val _ = check "i \<otimes> j reads pmul" (reads ctxt3 ("(i::int) \<otimes> j", "pmul i j"));
 val _ = check "m \<otimes> n reads smul" (reads ctxt3 ("(m::nat) \<otimes> n", "smul m n"));

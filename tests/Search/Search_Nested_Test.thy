@@ -477,7 +477,8 @@ ML \<open>
 
 text \<open>The searches below run with g as the one fact of the context.  The limit counts the
   goals told in all the searches of a call: a case with a limit sets the least one that
-  suffices, or fewer; the numbers of calls are those of the procedure.  A branch that can only
+  suffices, or fewer.  The numbers of calls are those of the procedure; one run of the selector
+  Simpset asks it once for a condition that it meets several times.  A branch that can only
   end in a solution that contains an admitted solution of its goal tells no goal more (but the
   goal it waited for by WAIT, which it tells again first); where that goal is solved without
   conditions, that is every other branch inside it.  The limits are those of the search
@@ -794,13 +795,12 @@ proof -
           "grp (gprod I (\<lambda>j. gprod I (\<lambda>i. center G)))",
         S.forms ctxt (fn ctxt' =>
           S.search ctxt' NONE "grp (gprod (gcore I G) (\<lambda>j. gprod I (\<lambda>i. center G)))")),
-      (*core G stands twice in the goal, and the selector Simpset asks for cgrp (center G)
-        twice where the goal is given its form.  sub_grp on each of the two goals as they are
-        written; each has a second solution that ties, by the goal of its form, and the
-        conditions are the same.  The selector Simpset asks for the form of the premise and for
-        the two conditions as they are read; seven calls, of which the first proves the fact and
-        the others take it from the cache.  With fifteen goals the solution of the top goal by
-        the goal of its form stays in what the search gives.
+      (*sub_grp on each of the two goals as they are written; each has a second solution that
+        ties, by the goal of its form, and the conditions are the same.  The selector Simpset
+        asks for cgrp (center G) where the goal is given its form, where the premise is, which
+        is told twice, and where each of the two conditions is read; five calls, of which the
+        first proves the fact and the others take it from the cache.  With thirteen goals the
+        solution of the top goal by the goal of its form stays in what the search gives.
         That a search inside takes what an earlier one proved shows on tcore below*)
       ("sub_grp on two goals",
         "grp (sub (sub G (core G)) (core G)) by sub_grp " ^
@@ -812,18 +812,18 @@ proof -
           "cond " ^ carrier ^ " \<subseteq> mon.carrier (grp.mon (sub G (" ^ carrier ^ ")))])] |- " ^
           "\<lbrakk>" ^ trivial ^ "; " ^
           carrier ^ " \<subseteq> mon.carrier (grp.mon (sub G (" ^ carrier ^ ")))\<rbrakk> \<Longrightarrow> " ^
-          "grp (sub (sub G (core G)) (core G)); calls 7",
-        proving 15 "grp (sub (sub G (core G)) (core G))"),
+          "grp (sub (sub G (core G)) (core G)); calls 5",
+        proving 13 "grp (sub (sub G (core G)) (core G))"),
       ("with one goal less the second condition stays as written",
         "grp (sub (sub G (core G)) (core G)) by sub_grp " ^
           "[(grp (sub G (core G)) by " ^ written "core G" ^ "), " ^
           "cond core G \<subseteq> mon.carrier (grp.mon (sub G (core G)))] |- " ^
           "\<lbrakk>" ^ trivial ^ "; core G \<subseteq> mon.carrier (grp.mon (sub G (core G)))\<rbrakk> \<Longrightarrow> " ^
-          "grp (sub (sub G (core G)) (core G)); calls 7",
-        proving 14 "grp (sub (sub G (core G)) (core G))"),
+          "grp (sub (sub G (core G)) (core G)); calls 5",
+        proving 12 "grp (sub (sub G (core G)) (core G))"),
       ("stopped before the first solution",
-        "stopped; calls 4",
-        proving 11 "grp (sub (sub G (core G)) (core G))"),
+        "stopped; calls 3",
+        proving 10 "grp (sub (sub G (core G)) (core G))"),
       (*A goal that the call has proved is not taken where it is under way around.  This
         search has cgrp (sb G) under way, by sb_d and sb_f, when the search inside for
         cgrp (sq1 G), started on the branch of st_a, proves it by sb_f.  The search inside for
@@ -1070,15 +1070,16 @@ proof -
           "[!!i_. i_ \<in> I ==> (grp (box G {y. Q i_ \<longrightarrow> y \<in> hcore G I}) by box_grp" ^
           ")]; conditions []; calls 2",
         search 8 "grp (gprod I (\<lambda>i. box G {y. Q i \<longrightarrow> y \<in> hcore G I}))"),
-      (*tcore G stands twice in the goal, and the selector Simpset asks for cgrp (tcen G) twice
-        where the goal is given its form, and once more for the form of the premise of
-        box_grp: the first search inside proves it by tcen_comm, whose premise on tick G is
-        given its form once; the others take it from the cache*)
+      (*box_grp twice, so three goals.  The selector Simpset asks for cgrp (tcen G) where each
+        of them is given its form, once, however often tcore G stands there: the first search
+        inside proves it by tcen_comm, whose premise on tick G is given its form once; the
+        others take it from the cache*)
       ("a fact needed three times in one call is proved once",
-        "grp (box (box G (tcore G)) (tcore G)) by box_grp " ^
-          "[(grp (box G (tcore G)) by box_grp)] |- " ^
-          "grp (box (box G (tcore G)) (tcore G)); calls 3; ticks 1",
-        proving 9 "grp (box (box G (tcore G)) (tcore G))"),
+        "grp (box (box (box G (tcore G)) (tcore G)) (tcore G)) by box_grp " ^
+          "[(grp (box (box G (tcore G)) (tcore G)) by box_grp " ^
+          "[(grp (box G (tcore G)) by box_grp)])] |- " ^
+          "grp (box (box (box G (tcore G)) (tcore G)) (tcore G)); calls 3; ticks 1",
+        proving 12 "grp (box (box (box G (tcore G)) (tcore G)) (tcore G))"),
       (*For the first premise of tpair_grp the selector Simpset proves cgrp (tcen G) inside and
         then reaches its bound of steps on spin.  The search inside had ended before, with room
         on that bound, and is kept in the cache: for the second premise it is taken there*)
@@ -1149,8 +1150,8 @@ ML \<open>
    [("a fact with a schematic variable is proved once in a call",
       "grp (box (box G0 (ycore G0 ?y)) (ycore G0 ?y)) by box_grp " ^
         "[(grp (box G0 (ycore G0 ?y)) by box_grp)] |- " ^
-        "grp (box (box G0 (ycore G0 ?y)) (ycore G0 ?y)); calls 3; ticks 1",
-      proving \<^context> 11 "grp (box (box (G0 :: 'a grp) (ycore G0 ?y)) (ycore G0 ?y))"),
+        "grp (box (box G0 (ycore G0 ?y)) (ycore G0 ?y)); calls 2; ticks 1",
+      proving \<^context> 7 "grp (box (box (G0 :: 'a grp) (ycore G0 ?y)) (ycore G0 ?y))"),
     ("the forms of that goal and of the premise of box_grp",
       "grp (box (box G0 (ycore G0 ?y)) (ycore G0 ?y)) ~> " ^
         "grp (box (box G0 carrier\<^bsub>G0\<^esub>) carrier\<^bsub>G0\<^esub>); " ^

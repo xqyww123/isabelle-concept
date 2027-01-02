@@ -63,7 +63,8 @@ val (_, warnings) =
 val mixfix_warnings = filter (String.isPrefix "The mixfix syntax") warnings;
 val _ = check ("the warning at the theory line, got " ^ commas_quote mixfix_warnings)
   (mixfix_warnings =
-    ["The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" of theory \"Concept_Notation_Test.Stock_Merge_Test\" is ignored"]);
+    ["The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" of theory \"Concept_Notation_Test.Stock_Merge_Test\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"\<oplus>\" another precedence"]);
 \<close>
 
 end

@@ -42,7 +42,8 @@ val one =
     (productions_of (Sign.syntax_of (lib "AbelCoset")) set_add);
 val _ = check ("the sentence for <+>, got " ^ the_default "(none)" one)
   (one = SOME
-    "The mixfix syntax of \"<+>\" is already specified as infixr \<open><+>\<close> 65, and the incompatible specification \"infixl \<open><+>\<index>\<close> 60\" of theory \"HOL-Algebra.AbelCoset\" is ignored");
+    ("The mixfix syntax of \"<+>\" is already specified as infixr \<open><+>\<close> 65, and the incompatible specification \"infixl \<open><+>\<index>\<close> 60\" of theory \"HOL-Algebra.AbelCoset\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"<+>\" another precedence"));
 
 val _ = check "with an index, by the type of the structure"
   (reads ctxt ("I <+>\<^bsub>(R::('a, 'm) ring_scheme)\<^esub> J", "set_add (R::('a, 'm) ring_scheme) I J"));

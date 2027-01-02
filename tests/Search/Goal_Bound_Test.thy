@@ -620,8 +620,11 @@ fun run_nesting ctxt0 =
       end;
   in
     (*two nestings without end, which the depth bound ends where the nesting limit is out of
-      reach.  Each search of the second one tells one goal: the outermost one and the n inside
-      it that the limit n allows*)
+      reach.  In the first one the closings of the top goal ask for m (pc (pf a)) five times:
+      twice for each of its two conditions, and once for the condition that joins them, since
+      one run of the simplifier asks once for a condition that it meets twice.  Each search of
+      the second one tells one goal: the outermost one and the n inside it that the limit n
+      allows*)
     List.app (case_at "P1 doubled" counting (search "m (pc a)") p1) [0, 1, 2, 4, 32, 1000];
     List.app (case_at "a condition without end, by simp" plain
       (simp "nqcond S") nq) [0, 1, 2, 4, 32, 1000];
@@ -645,7 +648,7 @@ fun run_nesting ctxt0 =
     records 3 [dn2, dn3, dn4];
     records 2 [dn2, dn3];
     records 2 [dn3, dn3, dn2, dn1];
-    (*the line of the trace: once in a call, however many searches were not made, here 24 and 12;
+    (*the line of the trace: once in a call, however many searches were not made, here 20 and 10;
       whatever made the call.  By simp the goal is the condition m (nq (gh S)) of nq_cond*)
     said "P1 doubled, the nesting limit 2" counting (search "m (pc a)") (with_trace (limited 2 p1));
     said "P1 doubled, the nesting limit 1" counting (search "m (pc a)") (with_trace (limited 1 p1));
@@ -699,9 +702,9 @@ val expected =
     "four calls side by side: found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51, found, conditions [gcond S]; goals 51",
     "a counter of goals around a call: found, conditions [gcond S]; goals 51; the counter around counted 0",
     "P1 doubled, the nesting limit 0: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 1; the stand-in: greatest nesting 1",
-    "P1 doubled, the nesting limit 1: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 7; the stand-in: greatest nesting 2",
-    "P1 doubled, the nesting limit 2: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 19; the stand-in: greatest nesting 3",
-    "P1 doubled, the nesting limit 4: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 91; the stand-in: greatest nesting 5",
+    "P1 doubled, the nesting limit 1: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 6; the stand-in: greatest nesting 2",
+    "P1 doubled, the nesting limit 2: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 16; the stand-in: greatest nesting 3",
+    "P1 doubled, the nesting limit 4: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 76; the stand-in: greatest nesting 5",
     "P1 doubled, the nesting limit 32: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: greatest nesting 33",
     "P1 doubled, the nesting limit 1000: found, conditions [pq (pf a) \<or> pp (pf a)]; goals 506; the stand-in: greatest nesting 101",
     "a condition without end, by simp, the nesting limit 0: left; goals 1",
@@ -720,14 +723,14 @@ val expected =
     "one table, the nesting limit 3: m (dn (dn S)) found, conditions [], searches made 3, m (dn (dn (dn S))) found, conditions [], searches made 2, m (dn (dn (dn (dn S)))) found, conditions [dncond (dn (dn (dn S)))], searches made 5",
     "one table, the nesting limit 2: m (dn (dn S)) found, conditions [], searches made 3, m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 4",
     "one table, the nesting limit 2: m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 4, m (dn (dn (dn S))) found, conditions [dncond (dn (dn S))], searches made 0, m (dn (dn S)) found, conditions [], searches made 3, m (dn S) found, conditions [], searches made 1",
-    "the trace, P1 doubled, the nesting limit 2, calls of the stand-in 42: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
-    "the trace, P1 doubled, the nesting limit 1, calls of the stand-in 18: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 1 search around it",
+    "the trace, P1 doubled, the nesting limit 2, calls of the stand-in 35: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
+    "the trace, P1 doubled, the nesting limit 1, calls of the stand-in 15: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 1 search around it",
     "the trace, by simp: concept_fact: in the search for the goal \"m (nq (gh S))\", a search was not made: it would have had more than 32 searches around it",
     "the trace, by the method: concept_fact: in the search for the goal \"m (nq S)\", a search was not made: it would have had more than 32 searches around it",
     "the trace, by the attribute: concept_fact: in the search for the goal \"m (nq S)\", a search was not made: it would have had more than 32 searches around it",
     "the trace, P1 doubled, the nesting limit 2, after the same call without the trace: concept_fact: in the search for the goal \"m (pc a)\", a search was not made: it would have had more than 2 searches around it",
     "the trace, a proof that nests three times, the nesting limit 3, calls of the stand-in 3: none",
-    "the trace, P1 doubled, the depth bound 4, calls of the stand-in 186: none"];
+    "the trace, P1 doubled, the depth bound 4, calls of the stand-in 155: none"];
 
 fun check () =
   let

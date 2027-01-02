@@ -23,6 +23,7 @@ axiomatization swg :: "'a grp \<Rightarrow> 'a grp"
     and c1 c2 :: "'a grp \<Rightarrow> 'a set \<Rightarrow> 'a grp"
     and gpair :: "nat set \<Rightarrow> (nat \<Rightarrow> 'a grp) \<Rightarrow> nat set \<Rightarrow> 'a grp"
     and dq :: "nat set \<Rightarrow> 'a grp"
+    and dcore :: "'a grp \<Rightarrow> 'a set"
   where wsw_grp: "wsw G \<Longrightarrow> grp (swg G)"
     and wsw_t: "wsw G = True"
     and kk_eq: "kk (Suc n) = kk n"
@@ -32,6 +33,7 @@ axiomatization swg :: "'a grp \<Rightarrow> 'a grp"
     and dh_s: "grp G \<Longrightarrow> grp (dh x G H)"
     and gp_r: "grp (gprod J K) \<Longrightarrow> (\<And>i. i \<in> I \<Longrightarrow> grp (gprod J K)) \<Longrightarrow> grp (gpair J K I)"
     and dq_r: "(\<And>x. x \<in> I \<Longrightarrow> dqc x) \<Longrightarrow> grp (dq I)"
+    and dcore_eq: "cgrp (cen G) \<Longrightarrow> dcore G = mon.carrier (grp.mon G)"
 
 declare wsw_grp [concept_intro] and c1_r [concept_intro] and c2_r [concept_intro]
   and dh_r [concept_intro] and dh_s [concept_intro] and gp_r [concept_intro] and dq_r [concept_intro]
@@ -102,7 +104,8 @@ ML \<open>
 text \<open>13. The method concept_fact, prove_proposition and extract_concepts on a subgoal or fact
   with premises run without the table: twice in one table, every search is made twice; without
   premises the second time is given.  The handler of simp takes a premise apart without the
-  table: the two searches for cgrp (center G), one for each core G, are both made.\<close>
+  table: the searches for cgrp (center G) of its two runs of the selector Simpset are both
+  made.\<close>
 
 lemma
   fixes G :: "'a grp" and H L :: "'a set"
@@ -146,15 +149,19 @@ proof -
     val _ = expect "13, extract_concepts without a premise" (m1 >= 1 andalso m2 < 2 * m1);
     fun taken_apart s c =
       ignore (Simplifier.mksimps_context (Thm.assume (Thm.cterm_of c (S.goal c s))) c);
-    val one = taken_apart "grp (sub G (core G))" and two = taken_apart "grp (sub G (core G \<inter> core G))";
+    val one = taken_apart "grp (sub G (core G))" and two = taken_apart "grp (sub G (core G \<inter> dcore G))";
+    val ctxt_d =
+      Context.proof_map (Concept_Type.map_selector_simpset (Simplifier.add_simp @{thm dcore_eq})) ctxt;
     val rows =
       [[one], [two], [one, one], [two, two]] |> map (fn fs =>
-        let val _ = calls := 0; val n = made_by ctxt fs in (! calls, n) end);
+        let val _ = calls := 0; val n = made_by ctxt_d fs in (! calls, n) end);
     val _ = out ("13, the handler, calls and made: " ^
       commas (map (fn (k, n) => string_of_int k ^ "/" ^ string_of_int n) rows));
-    (*one core G: the search for cgrp (center G) in two runs of the selector Simpset inside one
-      with_premise, each made; two core G: within one run the second is given, by the table
-      of that simp call; the handler twice: nothing shared*)
+    (*core G: the search for cgrp (center G) in two runs of the selector Simpset inside one
+      with_premise, each made.  core G and dcore G: their conditions differ as they are written
+      and both come to cgrp (center G), so one run asks for it twice (for one condition met
+      twice the simplifier asks once); the second search is given, by the table of that simp
+      call.  The handler twice: nothing shared*)
     val _ =
       expect "13, the handler"
         (case rows of

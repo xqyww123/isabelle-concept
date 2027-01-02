@@ -75,7 +75,8 @@ val _ = check ("the warning for h, got " ^ commas_quote ws3)
     ["The mixfix syntax of \"$\" is already specified as infixl \<open>$\<close> 75" ^
       Protocol_Message.clean_output (Position.here pos) ^
       ", and the incompatible specification \"infixl \<open>$\<close> 90\" \
-      \in the notation of \"h\" is ignored"]);
+      \in the notation of \"h\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"$\" another precedence"]);
 val _ = check "h is read at 75"
   (at_75 thy3 andalso
    reads (Proof_Context.init_global thy3) ("(P::bool) $ n ^ 2", "h P (n ^ 2)"));
@@ -157,7 +158,8 @@ val _ =
         (ws =
           ["The mixfix syntax of \"$\" is already specified as " ^ annotation ^
             ", and the incompatible specification " ^ quote ignored ^ " of theory " ^
-            quote theory_name ^ " is ignored"]);
+            quote theory_name ^ " is ignored" ^
+            "\nPlease use the attribute \"notation_precedence\" to give \"$\" another precedence"]);
       (*a precedence that neither import has*)
       check "the attribute said again"
         (let val thy'' = theory thy' "declare [[notation_precedence infixl \"$\" 60]]" in
