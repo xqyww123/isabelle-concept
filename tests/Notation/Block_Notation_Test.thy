@@ -65,7 +65,8 @@ val _ = check "D15, one row"
   (run thy "context monoid begin notation mult (infixr \"\<star>\" 60) end" |> (fn (e, ws) =>
     is_none e andalso d15 ws =
       ["The mixfix syntax of \"\<star>\" is already specified as infixl \<open>\<star>\<close> 70" ^ here ^
-       ", and the incompatible specification \"infixr \<open>\<star>\<close> 60\" in the notation of \"mult\" is ignored"]));
+       ", and the incompatible specification \"infixr \<open>\<star>\<close> 60\" in the notation of \"mult\" is ignored" ^
+       "\nPlease use the attribute \"notation_precedence\" to give \"\<star>\" another precedence"]));
 val _ = check "D15, two rows"
   (run thy "context monoid begin notation mult (infixr \"\<star>\" 60) and carrier (\"\<C>\") and mult (infix \"\<star>\" 50) end"
     |> (fn (e, ws) =>
@@ -73,7 +74,8 @@ val _ = check "D15, two rows"
         [cat_lines
           ["The mixfix syntax of the following symbols is already specified, and the incompatible specifications are ignored:",
            "  \"\<star>\"    infixl \<open>\<star>\<close> 70" ^ here ^ "   ignored: infixr \<open>\<star>\<close> 60 in the notation of \"mult\"",
-           "  \"\<star>\"    infixl \<open>\<star>\<close> 70" ^ here ^ "   ignored: infix \<open>\<star>\<close> 50 in the notation of \"mult\""]]));
+           "  \"\<star>\"    infixl \<open>\<star>\<close> 70" ^ here ^ "   ignored: infix \<open>\<star>\<close> 50 in the notation of \"mult\"",
+           "Please use the attribute \"notation_precedence\" to give a symbol another precedence"]]));
 \<close>
 
 text \<open>The term of the block's notation is read as any term of the block, a bare name included

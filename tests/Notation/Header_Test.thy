@@ -97,7 +97,8 @@ val _ = check "D15 for a field, one row"
     |> (fn (e, ws) =>
       is_none e andalso d15 ws =
         ["The mixfix syntax of \"\<odot>\" is already specified as infixl \<open>\<odot>\<close> 70" ^ here "\<odot>" ^
-         ", and the incompatible specification \"infixr \<open>\<odot>\<close> 65\" of the component \"meet\" is ignored"]));
+         ", and the incompatible specification \"infixr \<open>\<odot>\<close> 65\" of the component \"meet\" is ignored" ^
+         "\nPlease use the attribute \"notation_precedence\" to give \"\<odot>\" another precedence"]));
 val _ = check "D15 for fields, one table"
   (run thy
     "concept 'a ht_lat2 = meet :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixr \"\<odot>\" 65) + join :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixr \"\<oplus>\" 60)"
@@ -106,7 +107,8 @@ val _ = check "D15 for fields, one table"
         [cat_lines
           ["The mixfix syntax of the following symbols is already specified, and the incompatible specifications are ignored:",
            "  \"\<odot>\"    infixl \<open>\<odot>\<close> 70" ^ here "\<odot>" ^ "   ignored: infixr \<open>\<odot>\<close> 65 of the component \"meet\"",
-           "  \"\<oplus>\"    infixl \<open>\<oplus>\<close> 65" ^ here "\<oplus>" ^ "   ignored: infixr \<open>\<oplus>\<close> 60 of the component \"join\""]]));
+           "  \"\<oplus>\"    infixl \<open>\<oplus>\<close> 65" ^ here "\<oplus>" ^ "   ignored: infixr \<open>\<oplus>\<close> 60 of the component \"join\"",
+           "Please use the attribute \"notation_precedence\" to give a symbol another precedence"]]));
 val _ = check "a field's annotation as in force: no warning"
   (run thy "concept 'a ht_lat3 = meet :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixl \"\<odot>\" 70)"
     |> (fn (e, ws) => is_none e andalso null (d15 ws)));

@@ -118,7 +118,8 @@ val _ = check ("the warning at the theory line, got " ^ commas_quote mixfix_warn
   (mixfix_warnings = [cat_lines
     ["The mixfix syntax of the following symbols is already specified, and the incompatible specifications are ignored:",
      "  \"\<oplus>\"    infixl \<open>\<oplus>\<close> 65   ignored: infixr \<open>\<oplus>\<close> 65 of theory \"Concept_Notation_Test.Stock_Lib\"",
-     "  \"\<circledast>\"    infixl \<open>\<circledast>\<close> 70   ignored: infixl \<open>\<circledast>\<index>\<close> 65 of theory \"Concept_Notation_Test.Stock_Lib\""]]);
+     "  \"\<circledast>\"    infixl \<open>\<circledast>\<close> 70   ignored: infixl \<open>\<circledast>\<index>\<close> 65 of theory \"Concept_Notation_Test.Stock_Lib\"",
+     "Please use the attribute \"notation_precedence\" to give a symbol another precedence"]]);
 
 (*the sentence for one plain notation (12.5)*)
 val reg = registration "_infix_oplus";
@@ -127,7 +128,8 @@ val one =
     (productions_of stock_lib (plain \<^const_name>\<open>sadd\<close>));
 val _ = check ("the sentence for one plain notation, got " ^ the_default "(none)" one)
   (one = SOME
-    "The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" of theory \"Concept_Notation_Test.Stock_Lib\" is ignored");
+    ("The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixr \<open>\<oplus>\<close> 65\" of theory \"Concept_Notation_Test.Stock_Lib\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"\<oplus>\" another precedence"));
 \<close>
 
 text \<open>Stock notation declared on top of registered keys, at another type, with the option

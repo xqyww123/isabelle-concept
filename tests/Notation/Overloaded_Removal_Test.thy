@@ -119,7 +119,8 @@ val _ = check "90 stays in force without f"
 val (thy10, ws10) = run thy9 "notation f (infixl \<open>$\<close> 75)";
 val _ = check ("the warning for f, got " ^ commas_quote ws10)
   (ws10 =
-    ["The mixfix syntax of \"$\" is already specified as infixl \<open>$\<close> 90 by \"f\", and the incompatible specification \"infixl \<open>$\<close> 75\" in the notation of \"f\" is ignored"]);
+    ["The mixfix syntax of \"$\" is already specified as infixl \<open>$\<close> 90 by \"f\", and the incompatible specification \"infixl \<open>$\<close> 75\" in the notation of \"f\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"$\" another precedence"]);
 val _ = check "f joins and is read at 90"
   (constants thy10 dollar = SOME ([f, g], []) andalso
    reads (Proof_Context.init_global thy10) ("(x::nat) $ n ^ 2", "(f x n) ^ 2"));

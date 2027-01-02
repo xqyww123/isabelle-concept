@@ -24,7 +24,8 @@ val lib = the (find_first (fn t => Context.theory_long_name t = "Concept_Notatio
 val text = Concept_Notation.displaced_warning_text thy [(#key (#template reg), reg)] (productions_of lib);
 val _ = check ("D16's variant names only the displaced notation: " ^ the_default "(none)" text)
   (text = SOME
-    "The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixl \<open>\<oplus>\<index>\<close> 70\" of theory \"Concept_Notation_Test.Indexed_Two_Lib\" is ignored");
+    ("The mixfix syntax of \"\<oplus>\" is already specified as infixl \<open>\<oplus>\<close> 65, and the incompatible specification \"infixl \<open>\<oplus>\<index>\<close> 70\" of theory \"Concept_Notation_Test.Indexed_Two_Lib\" is ignored" ^
+      "\nPlease use the attribute \"notation_precedence\" to give \"\<oplus>\" another precedence"));
 \<close>
 
 context fixes M :: "'a nstruct" and x y :: 'a
