@@ -329,8 +329,8 @@ val _ = check "a written structure of written type: read at once"
     (t, []) => plain t aconv c mult $ (c group_monoid $ v "G") $ v "x" $ v "y"
   | _ => false);
 
-(*an entry of an instance's table that needs parts of the written structure: the parts first,
-  then the structure, then the operands; the candidate closed over the parts*)
+(*an entry of an instance's table that needs parts of the written structure: the structure first,
+  then the parts, then the operands; the candidate closed over the structure and the parts*)
 val s = "twice\<^bsub>sub ?K\<^esub> ?x";
 val r = search1 ctxt s;
 val _ = record ctxt s [r];
@@ -339,9 +339,7 @@ val _ = check "an instance's entry on parts: the placeholder's arguments"
   (case r of
     (t, [_]) =>
       (case strip_comb t of
-        (Var _, [p1, p2, w, x]) =>
-          eq_set (op aconv) ([plain p1, plain p2], [v "_S", v "K"]) andalso
-          plain w aconv sub_term andalso plain x aconv v "x"
+        (Var _, args) => eq_list (op aconv) (map plain args, [sub_term, v "_S", v "K", v "x"])
       | _ => false)
   | _ => false);
 val _ = check "an instance's entry on parts: one candidate, as the contract reads it"
@@ -414,6 +412,31 @@ val _ = check "T13 the type variables of a placeholder's type: some, all of the 
     (t, _) =>
       not (null (Term.add_tvars t [])) andalso
       forall (fn (_, S) => S = \<^sort>\<open>type\<close>) (Term.add_tvars t []));
+\<close>
+
+
+text \<open>A \<open>_\<close> inside a part of the written structure stands in the structure and in the part, as two
+  variables.  The candidate of \<open>\<natural>\<close> uses both, so its reading has the two (5.11).\<close>
+
+context group.sub
+begin
+notation "carrier \<inter> H" (\<open>\<natural>\<close>)
+end
+
+ML \<open>
+val ctxt = \<^context>;
+val s = "\<natural>\<^bsub>group.sub ?G (?f _)\<^esub>";
+val r = search1 ctxt s;
+val _ = record ctxt s [r];
+val part = v "f" $ v "_dummy_";
+val _ = check "a _ in a part: in the structure and in the part"
+  (length (candidates_of r) = 1 andalso
+    reads_as r
+      (c \<^const_name>\<open>inf\<close> $
+        (c \<^const_name>\<open>monoid.carrier\<close> $
+          (c group_monoid $ (c \<^const_name>\<open>group.sub\<close> $ v "G" $ part))) $ part));
+val _ = check "a _ in a part: two variables"
+  (length (filter (fn (x, _) => x = "_dummy_") (Term.add_var_names (reading r hd) [])) = 2);
 \<close>
 
 
@@ -626,6 +649,10 @@ parse_translation \<open>
   end
 \<close>
 
+text \<open>an abbreviation that the check of a part expands\<close>
+
+abbreviation (input) idt :: "'u \<Rightarrow> 'u" where "idt x \<equiv> x"
+
 ML \<open>
 val ctxt = \<^context>;
 fun error_of s = let val m = message (fn () => search ctxt s) in keep s m; m end;
@@ -685,6 +712,12 @@ val r = read_and_record ("CHECKED (" ^ s ^ ")");
 val twice_read = c twice_name $ v "_S" $ v "K" $ v "x";
 val _ = check "T6 CHECKED, an instance's entry on parts: as the text itself"
   (same (r, search1 ctxt s) andalso reads_as r twice_read);
+val s' = "twice\<^bsub>group.sub ?G (idt ?K)\<^esub> ?x";
+val r' = read_and_record ("CHECKED (" ^ s' ^ ")");
+val _ = check "T6 CHECKED, an abbreviation in a part: as the text itself, the candidate closed"
+  (same (r', search1 ctxt s') andalso
+    reads_as r' (c twice_name $ v "G" $ v "K" $ v "x") andalso
+    forall (fn t => null (Term.add_frees t [])) (candidates_of r'));
 val r = read_and_record ("GUARDED (" ^ s ^ ")");
 val _ = check "T7 GUARDED, an instance's entry on parts: two entries, as the contract reads them"
   (length (#2 r) = 2 andalso reads_as r (c pair_name $ twice_read $ twice_read));

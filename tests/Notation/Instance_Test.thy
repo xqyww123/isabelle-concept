@@ -542,11 +542,28 @@ val _ = check "sq\<^bsub>pset\<^esub>: the instance's entry"
   (Syntax.read_term ctxt "sq\<^bsub>pset\<^esub> (X::nat set)" aconv pset_sq);
 val _ = prints ctxt "sq\<^bsub>pset\<^esub> X" pset_sq;
 (*the instance term is found in the structure as read, also where its type is open (5.5); the
-  premise's pset keeps a type of its own, as if written by hand, until the node kind links the
-  instance's entry (section 13)*)
+  type of the instance's entry is that of the premise's pset*)
 val _ = check "a mark on the instance: the instance's entry"
   (Syntax.read_prop ctxt "monoid pset \<lbrakk>structure\<rbrakk> \<Longrightarrow> sq (X::nat set) = Y" aconv
-    Syntax.read_prop ctxt "monoid pset \<Longrightarrow> Instance_Test.pset.sq (X::nat set) = Y");
+    Syntax.read_prop ctxt
+      "monoid (pset :: nat set monoid) \<Longrightarrow> Instance_Test.pset.sq (X::nat set) = Y");
+(*one mark has one set of type parameters (5.5)*)
+val two_types =
+  the_default "(none)" (message (fn () =>
+    Syntax.read_prop (Config.put Subtyping.coercion_enabled false ctxt)
+      ("monoid pset \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+        "sq (X::nat set) = Y \<and> sq (Z::bool set) = W")));
+val _ = check ("a mark on the instance, used at two types: refused, got:\n" ^ two_types)
+  (String.isSubstring "Clash of types \"bool\" and \"nat\"" two_types andalso
+   String.isSubstring "Operator:  sq :: nat set \<Rightarrow> nat set" two_types andalso
+   String.isSubstring "Operand:   Z :: bool set" two_types);
+(*the type of {} is neither in the type of the structure nor fixed by its variables (5.5)*)
+val separate =
+  Syntax.read_prop ctxt
+    "group (pinned {} G) \<lbrakk>structure\<rbrakk> \<Longrightarrow> mult (x::'a) y = z \<and> mult z x = y";
+val _ = check "a type variable that only a constant of the structure has: apart at each use"
+  (length (Term.fold_aterms
+    (fn Const (c, T) => c = \<^const_name>\<open>pinned\<close> ? insert (op =) T | _ => I) separate []) = 3);
 \<close>
 
 text \<open>Two notations for one symbol in one instance context: the later supersedes, as in a concept
@@ -714,8 +731,8 @@ val _ = check "the type on a split subscript is checked"
 val _ =
   let
     fun observe _ ts =
-      (check "an instance parameter occurs only once before inference"
-        (Term.fold_aterms (fn Free ("H", _) => Integer.add 1 | _ => I) (hd ts) 0 = 1); ts);
+      (check "before inference an instance parameter stands in its slot and in the structure"
+        (Term.fold_aterms (fn Free ("H", _) => Integer.add 1 | _ => I) (hd ts) 0 = 4); ts);
     val ctxt' = Context.proof_map (Syntax_Phases.term_check ~199 "observe" observe) ctxt;
     val nested = Syntax.implode_input
       \<open>hset\<^bsub>group.sub G (hset\<^bsub>group.sub G (H::nat set)\<^esub>)\<^esub>\<close>;
@@ -875,6 +892,65 @@ ML \<open>
 val T = Logic.unvarifyT_global (Sign.the_const_type \<^theory> \<^const_name>\<open>lfam.lgroup\<close>);
 val _ = check ("the member link gives the type of H: " ^ Syntax.string_of_typ \<^context> T)
   (T = \<^typ>\<open>'a lgroup \<Rightarrow> 'a set \<Rightarrow> 'a lgroup\<close>);
+\<close>
+
+section \<open>What a check reports (2.2, 5.7)\<close>
+
+ML_file "../thread_messages.ML"
+
+ML \<open>
+val ctxt = \<^context>;
+(*what the check of a term reports, also where it fails*)
+fun reports_of ctxt = Thread_Messages.reports_of (try (Syntax.read_term ctxt));
+(*the types reported at the first symbol of the text*)
+fun types_at_start ctxt text =
+  maps YXML.parse_body (reports_of ctxt text)
+  |> map_filter (fn XML.Elem ((name, props), body) =>
+      if name = Markup.typingN andalso Properties.get props Markup.offsetN = SOME "1"
+      then SOME (XML.content_of body) else NONE
+    | _ => NONE)
+  |> distinct (op =);
+fun type_at_start name ctxt text T =
+  let val got = types_at_start ctxt text
+  in check (name ^ ", got: " ^ commas_quote got) (got = [T]) end;
+
+(*at an occurrence written with its structure, the type after the structure*)
+val _ = type_at_start "the type at an explicit form" ctxt
+  "mult\<^bsub>M\<^esub> (x::'a) y = z \<and> M = (N::'a monoid)" "'a \<Rightarrow> 'a \<Rightarrow> 'a";
+val _ = type_at_start "the type at an instance's entry that takes parts of the structure" ctxt
+  "twice\<^bsub>group.sub (G::'a group) K\<^esub> (x::'a)" "'a \<Rightarrow> 'a";
+val _ = type_at_start "the type at a name with two candidates"
+  (Proof_Context.read_bracket [("group.sub G K", SOME "'a group")] ctxt)
+  "twice (x::'a)" "'a \<Rightarrow> 'a";
+
+(*a type error at an instance's entry that takes parts of the structure: as written*)
+val parts_error =
+  the_default "(none)" (message (fn () =>
+    Syntax.read_term ctxt "twice\<^bsub>group.sub (G::nat group) K\<^esub> (b::bool)"));
+val _ = check ("a type error at an entry that takes parts, got:\n" ^ parts_error)
+  (String.isPrefix "Type unification failed" parts_error andalso
+   String.isSubstring "twice\<^bsub>group.sub G K\<^esub> :: nat \<Rightarrow> nat" parts_error);
+
+(*the entity of an operation is reported only where the whole check succeeds*)
+fun reports_mult text = exists (String.isSubstring "monoid.mult") (reports_of ctxt text);
+val _ = check "the operation of a term that reads is reported"
+  (reports_mult "mult\<^bsub>(M::'a monoid)\<^esub> (x::'a) y");
+val _ = check "the operation of a term with a type error is not reported"
+  (not (reports_mult "mult\<^bsub>(M::'a monoid)\<^esub> (x::'a) (b::bool)"));
+
+(*an occurrence in a part stands twice in the term under check*)
+val outer = "hset\<^bsub>group.sub (G::'a group) (";
+val hsets =
+  maps YXML.parse_body (reports_of ctxt (outer ^ "hset\<^bsub>group.sub (G::'a group) K\<^esub>)\<^esub>"))
+  |> map_filter (fn XML.Elem ((name, props), _) =>
+      if name = Markup.entityN andalso
+        Properties.get props Markup.nameN = SOME \<^const_name>\<open>group.sub.hset\<close>
+      then SOME props else NONE
+    | _ => NONE);
+val offsets = map (fn props => the (Properties.get props Markup.offsetN)) hsets;
+val _ = check ("an occurrence in a part: each position reported once, got: " ^ commas offsets)
+  (not (has_duplicates (op =) hsets) andalso
+   eq_set (op =) (offsets, ["1", string_of_int (1 + length (Symbol.explode outer))]));
 \<close>
 
 section \<open>A mark written in a value of an instance (4.6)\<close>
@@ -1895,6 +1971,187 @@ val _ =
   reads_like \<^context> "a type on the name, the structure's type not declared"
     "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> (sub :: 'b set \<Rightarrow> 'b group) K"
     "group (G :: 'b group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> group (group.sub G K)";
+\<close>
+
+section \<open>The parts of a written structure that the candidates take (5.7)\<close>
+
+text \<open>The step that inserts the views of major parents (7.2) reads each part in the structure
+  only, and the candidate takes the part with the views inserted there.\<close>
+
+concept 'a egroup = "'a group" + extra :: 'a
+
+context group.sub
+begin
+notation "carrier \<inter> H" (\<open>\<natural>\<close>)
+definition inter :: "'a monoid \<Rightarrow> 'a set" where "inter M = H \<inter> monoid.carrier M"
+end
+
+concept_instance pgrp: "'a set group"
+  where carrier = "{{}}" (transparent)  mult = "\<lambda>x y. {}" (transparent)  one = "{}" (transparent)
+    inv = "\<lambda>x. {}" (transparent)
+  by auto
+
+ML \<open>
+val off = Config.put Subtyping.coercion_enabled false \<^context>;
+val on = Config.put Subtyping.coercion_enabled true \<^context>;
+fun both_read_like name s t =
+ (reads_like off (name ^ ", without coercions") s t;
+  reads_like on (name ^ ", with coercions") s t);
+
+(*the view is found only by the type of id L or fst P alone*)
+val _ = both_read_like "a view below a binder in a part"
+  "hset\<^bsub>group.sub (G::nat group) {x. x \<in> monoid.carrier (id (L::nat group))}\<^esub> = B"
+  "group.sub.hset {x. x \<in> monoid.carrier (group.monoid (id (L::nat group)))} = B";
+val _ = both_read_like "the same with fst"
+  "hset\<^bsub>group.sub (G::nat group) {x. x \<in> monoid.carrier (fst (P :: nat group \<times> bool))}\<^esub> = B"
+  "group.sub.hset {x. x \<in> monoid.carrier (group.monoid (fst (P :: nat group \<times> bool)))} = B";
+val _ = both_read_like "a view on a part: on the whole part"
+  ("egroup (C::nat egroup) \<Longrightarrow> " ^
+    "twice\<^bsub>group.sub (if b then C else C) (H::nat set)\<^esub> (x::nat) = y")
+  ("egroup (C::nat egroup) \<Longrightarrow> " ^
+    "group.sub.twice (egroup.group (if b then C else C)) (H::nat set) (x::nat) = y");
+val _ = both_read_like "a view on an operand, after the parts"
+  "inter\<^bsub>group.sub (G::nat group) K\<^esub> (L::nat group) = B"
+  "group.sub.inter K (group.monoid (L::nat group)) = B";
+
+(*a type error in the structure is found there, where the user wrote it*)
+val part_type =
+  the_default "(none)" (message (fn () =>
+    Syntax.read_prop off "K = (A::int set) \<and> hset\<^bsub>group.sub (G::nat group) K\<^esub> = B"));
+val _ = check ("a part of another type: the error at the structure, got:\n" ^ part_type)
+  (String.isPrefix "Type unification failed" part_type andalso
+   String.isSubstring "Operator:  sub\<^bsub>G\<^esub> :: nat set \<Rightarrow> nat group" part_type andalso
+   String.isSubstring "Operand:   K :: int set" part_type);
+
+(*A mark in a part stands in the structure and in the part, and once in the term read.  Pure gives
+  the marks their positions by number (Syntax_Phases.check_terms_marks), so here none.*)
+val in_part =
+  Syntax.implode_input (Input.source true
+    ("group (N::'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+      "hset\<^bsub>group.sub (G::'a group) {x. group (M::'a group) \<lbrakk>structure\<rbrakk>}\<^esub> = A")
+    (Position.put_id "0" Position.start, Position.none));
+val marks = #2 (Syntax.check_terms_marks off [Syntax.parse_prop off in_part]);
+val _ = check "a mark in a part: each mark once, without a position"
+  (map (fn (t, pos) => (Term.add_free_names t [], pos)) marks =
+    [(["N"], Position.none), (["M"], Position.none)]);
+\<close>
+
+text \<open>A part is the largest proper subterm of the structure that a candidate holds: below a view
+  that the subscript adds to the marked structure, or an argument of an instance.\<close>
+
+ML \<open>
+(*the arguments of the first occurrence in s that stage ~200 leaves open, constraints aside*)
+fun arguments ctxt s =
+  let
+    fun args_of t =
+      (case strip_comb t of
+        (Var (("_concept_placeholder", _), _), ts) => SOME ts
+      | (Abs (_, _, b), ts) => get_first args_of (b :: ts)
+      | (_, ts) => get_first args_of ts);
+    val seen = Synchronized.var "arguments" (NONE: term list option);
+    fun observe _ ts =
+      (Synchronized.change seen
+        (fn NONE => get_first (args_of o Type.strip_constraints) ts | found => found); ts);
+    val _ =
+      Syntax.read_prop (Context.proof_map (Syntax_Phases.term_check ~199 "observe" observe) ctxt) s;
+  in these (Synchronized.value seen) end;
+
+fun arguments_are ctxt name s us =
+  let val ts = arguments ctxt s in
+    check (name ^ ", the arguments: " ^ commas (map (Syntax.string_of_term ctxt) ts))
+      (eq_list Term.aconv_untyped (ts, map (Syntax.read_term ctxt) us))
+  end;
+
+(*s reads like t, and its occurrence has the arguments us*)
+fun parts_read_like name s t us =
+  (both_read_like name s t; List.app (fn ctxt => arguments_are ctxt name s us) [off, on]);
+
+val _ = parts_read_like "a view added to the marked structure"
+  "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv\<^bsub>group.monoid G\<^esub> (x::'a) = y"
+  "group G \<Longrightarrow> group.inv G (x::'a) = y"
+  ["group.monoid G", "G", "x"];
+val _ = parts_read_like "the same with the type written on the structure"
+  "group (G::'a group) \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv\<^bsub>group.monoid G\<^esub> x = y"
+  "group (G::'a group) \<Longrightarrow> group.inv G x = y"
+  ["group.monoid G", "G", "x"];
+val _ =
+  let
+    val declared = Variable.declare_term \<^term>\<open>G::'a group\<close> off;
+    val s = "group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv\<^bsub>group.monoid G\<^esub> x = y";
+  in
+    reads_like declared "the same with the structure declared" s "group G \<Longrightarrow> group.inv G x = y";
+    arguments_are declared "the same with the structure declared: no part" s ["group.monoid G", "x"]
+  end;
+val _ = parts_read_like "an application as the marked structure: one part"
+  "group (f a) \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv\<^bsub>group.monoid (f a)\<^esub> (x::'a) = y"
+  "group (f a) \<Longrightarrow> group.inv (f a) (x::'a) = y"
+  ["group.monoid (f a)", "f a", "x"];
+val _ = parts_read_like "two views added, an entry between them"
+  "egroup C \<lbrakk>structure\<rbrakk> \<Longrightarrow> inv\<^bsub>group.monoid (egroup.group C)\<^esub> (x::'a) = y"
+  "egroup C \<Longrightarrow> group.inv (egroup.group C) (x::'a) = y"
+  ["group.monoid (egroup.group C)", "egroup.group C", "x"];
+val _ = parts_read_like "two views added, an entry below them"
+  "egroup C \<lbrakk>structure\<rbrakk> \<Longrightarrow> extra\<^bsub>group.monoid (egroup.group C)\<^esub> = (z::'a)"
+  "egroup C \<Longrightarrow> egroup.extra C = (z::'a)"
+  ["group.monoid (egroup.group C)", "C"];
+\<close>
+
+ML \<open>
+val _ = parts_read_like "the structure and a parameter in one entry"
+  "\<natural>\<^bsub>group.sub (G::'a group) K\<^esub> = (A::'a set)"
+  "monoid.carrier (group.monoid (group.sub (G::'a group) K)) \<inter> K = (A::'a set)"
+  ["group.sub G K", "K"];
+\<close>
+
+ML \<open>
+val _ = parts_read_like "a view inserted over the part"
+  ("egroup (C::'a egroup) \<Longrightarrow> Instance_Test.group C \<lbrakk>structure\<rbrakk> \<Longrightarrow> " ^
+    "inv\<^bsub>group.monoid C\<^esub> (x::'a) = y")
+  ("egroup (C::'a egroup) \<Longrightarrow> Instance_Test.group (egroup.group C) \<Longrightarrow> " ^
+    "group.inv (egroup.group C) (x::'a) = y")
+  ["group.monoid (egroup.group C)", "egroup.group C", "x"];
+\<close>
+
+text \<open>The inference parameters of a mark (5.5).  A mark on an undeclared variable is read at a new
+  instance of its types each time, so none of them ties an argument to the rest of the statement
+  where the views are inserted (7.2).  A linked mark keeps its parameters.\<close>
+
+ML \<open>
+val _ = both_read_like "a mark on an undeclared variable, read before and inside an argument of id"
+  ("group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> one \<in> carrier \<Longrightarrow> " ^
+    "z \<in> monoid.carrier (id (group.sub G (carrier\<^bsub>G\<^esub>)))")
+  ("group G \<Longrightarrow> monoid.one (group.monoid G) \<in> monoid.carrier (group.monoid G) \<Longrightarrow> " ^
+    "z \<in> monoid.carrier (group.monoid (id (group.sub G (monoid.carrier (group.monoid G)))))");
+val _ = both_read_like "the same inside an argument of fst"
+  ("group G \<lbrakk>structure\<rbrakk> \<Longrightarrow> one \<in> carrier \<Longrightarrow> " ^
+    "z \<in> monoid.carrier (fst (group.sub G (carrier\<^bsub>G\<^esub>), b))")
+  ("group G \<Longrightarrow> monoid.one (group.monoid G) \<in> monoid.carrier (group.monoid G) \<Longrightarrow> " ^
+    "z \<in> monoid.carrier (group.monoid (fst (group.sub G (monoid.carrier (group.monoid G)), b)))");
+
+(*a type known only in part is printed without an inference parameter*)
+val _ = [off, on] |> List.app (fn ctxt =>
+  let
+    val msg =
+      the_default "(none)" (message (fn () =>
+        Syntax.read_term ctxt "inv\<^bsub>(M :: _ monoid)\<^esub> x"));
+  in
+    check ("a structure of a type written in part, got:\n" ^ msg)
+      (msg = "The name \"inv\<^bsub>M::_ monoid\<^esub>\" cannot be resolved: " ^
+        "no concept with the type \"?'a monoid\" of \"M::_ monoid\" provides \"inv\"")
+  end);
+\<close>
+
+ML \<open>
+val _ =
+  let val P = "(pgrp :: 'a set group)" in
+    both_read_like "a linked mark, read before and inside an argument of id: one type throughout"
+      ("group pgrp \<lbrakk>structure\<rbrakk> \<Longrightarrow> one \<in> carrier \<Longrightarrow> " ^
+        "z \<in> monoid.carrier (id (group.sub pgrp (carrier\<^bsub>pgrp\<^esub>)))")
+      ("group " ^ P ^ " \<Longrightarrow> " ^
+        "monoid.one (group.monoid " ^ P ^ ") \<in> monoid.carrier (group.monoid " ^ P ^ ") \<Longrightarrow> " ^
+        "z \<in> monoid.carrier (group.monoid (id (group.sub " ^ P ^
+          " (monoid.carrier (group.monoid " ^ P ^ ")))))")
+  end;
 \<close>
 
 section \<open>Without the bundle of names with a structure (last: its syntax declarations are global)\<close>

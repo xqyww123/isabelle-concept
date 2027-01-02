@@ -603,8 +603,8 @@ fun alone ctxt env site bs a =
 fun is_trigger (Const (c, _)) = c = \<^const_name>\<open>Pure.concept_notation\<close>
   | is_trigger _ = false;
 
-(*clause: the answer where only the clause decides.  A trigger shape, which the hiding meets,
-  has no concept, the only answer that inference could give (D 8.5)*)
+(*clause: the answer where only the clause decides.  A trigger shape, which the hiding meets, and
+  a "_" have no concept, the only answer that inference could give (D 8.5)*)
 fun concept_by clause ctxt env bs a =
   let
     val (h, args) = spine a;
@@ -627,7 +627,7 @@ fun concept_by clause ctxt env bs a =
         | NONE => NONE)
     | c $ _ => (case written c of SOME T => from_type T | NONE => clause ())
     | h' as Const (c, _) =>
-        if is_trigger h' then NONE
+        if is_trigger h' orelse n = 0 andalso Term.is_dummy_pattern h' then NONE
         else
           (case const_info ctxt c of
             SOME (_, results) =>
@@ -699,7 +699,8 @@ fun insertion_pass run ts =
 (*SPEC_v4 3.8, the early exit at reading: no head's own type and no written type of the batch
   mentions a concept type, so no position asks a concept and A0 has nothing to copy.  Each
   constant's own type is tested once; the TYPE terms of the positions, which the check gets after
-  the batch (Syntax_Phases.check_terms), carry type parameters only.*)
+  the batch (Syntax_Phases.check_terms), carry type parameters, or the type of a placeholder
+  after some of its arguments.*)
 fun needs_step ctxt ts =
   let
     val thy = Proof_Context.theory_of ctxt;
